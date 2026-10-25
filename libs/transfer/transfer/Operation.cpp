@@ -1,0 +1,89 @@
+#include "Operation.hpp"
+
+#include <Lattice/tools/Exception.hpp>
+#include <mutex>
+#include <utility>
+
+namespace Transfer {
+using Error = Lattice::Exception<Operation>;
+TransferJob::TransferJob(Snapshot source, Candidate destination, TransferMode mode,
+                         RangeSet ranges, std::optional<Snapshot> base)
+    : source_(std::move(source)), destination_(std::move(destination)), mode_(mode),
+      ranges_(source_.layout().bytes, ranges.ranges()), base_(std::move(base)) {
+    if (destination_.stamp() != source_.stamp() || destination_.storage().layout() != source_.layout())
+        throw Error("Transfer destination must preserve source stamp and layout");
+    if (mode_ == TransferMode::Full) {
+        if (base_ || ranges_.bytes() != source_.layout().bytes)
+            throw Error("Full transfer requires complete coverage and no delta base");
+    } else if (mode_ == TransferMode::Delta) {
+        if (!base_ || base_->stamp().dataset != source_.stamp().dataset ||
+            base_->stamp().version.epoch != source_.stamp().version.epoch ||
+            base_->stamp().version >= source_.stamp().version || base_->layout() != source_.layout())
+            throw Error("Delta requires an older compatible base from the same dataset epoch");
+        if (base_->domain() != destination_.storage().domain())
+            throw Error("Delta base must already be available in the destination domain");
+    } else throw Error("Unknown transfer mode");
+}
+namespace Detail {
+struct OperationState {
+    explicit OperationState(TransferJob job) : job(std::move(job)) {}
+    std::mutex mutex;
+    std::optional<TransferJob> job;
+    std::optional<Snapshot> result;
+    CompletionSource done;
+    TransferStats stats;
+    std::atomic<bool> cancel{};
+    bool settled{};
+};
+}
+Operation::Operation(std::shared_ptr<Detail::OperationState> state) : state_(std::move(state)) {}
+Completion Operation::completion() const { return state_->done.completion(); }
+Snapshot Operation::result() const {
+    completion().requireReady();
+    std::lock_guard lock(state_->mutex);
+    return *state_->result;
+}
+TransferStats Operation::stats() const {
+    std::lock_guard lock(state_->mutex);
+    return state_->stats;
+}
+void Operation::requestCancel() const { state_->cancel.store(true); }
+OperationSource::OperationSource(TransferJob job)
+    : state_(std::make_shared<Detail::OperationState>(std::move(job))),
+      abandoned_(std::make_exception_ptr(Error("Backend abandoned transfer operation"))) {}
+OperationSource::~OperationSource() { finish(abandoned_, {}); }
+Operation OperationSource::operation() const { return Operation{state_}; }
+TransferJob& OperationSource::job() {
+    std::lock_guard lock(state_->mutex);
+    if (state_->settled) throw Error("Transfer operation is already settled");
+    return *state_->job;
+}
+bool OperationSource::cancelRequested() const { return state_->cancel.load(); }
+bool OperationSource::succeed(TransferStats stats) { return finish({}, stats); }
+bool OperationSource::fail(std::exception_ptr error, TransferStats stats) {
+    if (!error) throw Error("Failure requires an exception");
+    return finish(std::move(error), stats);
+}
+bool OperationSource::finish(std::exception_ptr error, TransferStats stats) {
+    const auto state = state_; // completion callbacks can destroy the backend owner
+    std::optional<TransferJob> released;
+    {
+        std::lock_guard lock(state->mutex);
+        if (state->settled) return false;
+        if (!error) {
+            try {
+                state->job->source().produced().requireReady();
+                if (state->job->base()) state->job->base()->produced().requireReady();
+                state->result = std::move(state->job->destination()).seal();
+            } catch (...) { error = std::current_exception(); }
+        }
+        state->settled = true;
+        state->stats = stats;
+        released.swap(state->job);
+    }
+    released.reset(); // source/base pins and failed candidates outside the lock
+    if (error) state->done.fail(std::move(error));
+    else state->done.succeed();
+    return true;
+}
+}

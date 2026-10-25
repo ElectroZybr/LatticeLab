@@ -2,7 +2,10 @@
 
 Проект публичной границы расширения [Transfer](DataTransfer.md). Одна реализация должна
 работать обычным C++-объектом и подключаться внешним пакетом Lattice. Это следующий этап
-после базовой модели; описанные ниже новые интерфейсы **ещё не реализованы**.
+после базовой модели. Контракты StorageProviderAPI/TransportAPI/ExecutorAPI/ProgressAPI,
+Candidate, TransferJob и Operation/OperationSource уже добавлены в публичные заголовки.
+Есть CPU provider и управляемый тестовый транспорт. Link, производственные транспорты,
+лимиты и доставка/остановка через очереди пока не реализованы.
 Текущее состояние — в [README библиотеки](../../../libs/transfer/README.md), задачи —
 в [плане](../plans/DataTransfer.md).
 
@@ -46,8 +49,8 @@ Lattice. Ни runtime, ни дерево, ни загрузчик пакетов
 switch в базовой библиотеке. Native-доступ предоставляют типизированные backend-контракты:
 например, доступ к host-памяти или GPU buffer. В базу не добавляется универсальный void*.
 
-Предлагаемое разбиение заголовков: Types, Storage, Snapshot, Completion, Transport,
-Operation, Executor, Link. Оно уточняется при выделении текущего Transfer.hpp; слой
+Заголовки: Types, Storage, Snapshot, Completion, Source, Replica, TransferJob, Transport,
+Operation, Executor; Link будет добавлен отдельно. Transfer.hpp — общий include; слой
 контрактов не включает заголовки конкретных CPU/WGPU/сетевых реализаций.
 
 ## Storage и требования к ресурсу
@@ -69,11 +72,11 @@ GPU usage/native-ограничения дополняет типизирова�
 
 ## Candidate: недостающее звено текущей модели
 
-Сегодня Snapshot создаёт только Source, поэтому внешний транспорт не может легально
+В исходном базовом срезе Snapshot создавал только Source: внешний транспорт не мог легально
 создать размещение той же версии в другом домене. Создавать второй Source с тем же
 DatasetId или назначать новую revision для копии нельзя.
 
-Добавляется публичный move-only Candidate:
+Добавлен публичный move-only Candidate:
 
 1. База создаёт его для конкретного исходного Snapshot и WriteLease назначения.
 2. Stamp берётся из исходного снимка, Layout проверяется базой; destination DomainId
@@ -90,19 +93,18 @@ Alias использует закреплённый исходный storage и 
 
 ## Transport и план одной операции
 
-Предварительная форма контракта (имена и формы результатов фиксируются заголовками
-следующего этапа):
+Текущая форма контракта — `<transfer/Transport.hpp>`:
 
 ```cpp
 struct TransportAPI {
     virtual ~TransportAPI() = default;
-    virtual Support inspect(const TransferIntent&) const = 0;
+    virtual TransportSupport inspect(const TransferIntent&) const = 0;
     virtual Operation start(TransferJob job) = 0;
 };
 ```
 
 TransferIntent описывает закреплённый source, описание destination/provider, требования
-доступа и желаемый режим. Support возвращает возможности либо явную причину отказа:
+доступа. TransportSupport возвращает возможности либо явную причину отказа:
 направление, возможность alias/full/ranges, гранулу/выравнивание, максимальный размер
 одной операции/число ranges и способ исполнения producer dependency. Поддержка
 проверяется для конкретной пары ресурсов, а не только по названиям CPU/GPU.
@@ -119,7 +121,7 @@ padding за концом payload нельзя. Уничтоженная/утр�
 Operation. Статистика различает полезные, реально скопированные и подготовленные байты.
 
 Вначале producer dependency исполняется host-уведомлением, без блокирующего wait.
-Native GPU queue wait — отдельная объявленная capability. Сетевой адаптер позднее
+Native GPU queue wait — отдельная capability, пока не реализованная OperationSource. Сетевой адаптер позднее
 исполняет тот же логический контракт через свой протокол и представление remote storage;
 локальный ReadLease не объявляется адресом в чужом процессе.
 

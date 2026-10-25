@@ -1,0 +1,43 @@
+#pragma once
+
+#include "TransferJob.hpp"
+#include <atomic>
+
+namespace Transfer {
+struct TransferStats {
+    std::uint64_t logicalBytes{}, copiedBytes{}, preparedBytes{};
+};
+namespace Detail { struct OperationState; }
+
+// Dropping the consumer's Operation does not cancel backend work or release its pins.
+class Operation {
+public:
+    Completion completion() const;
+    Snapshot result() const; // exact target, even if Replica has since advanced
+    TransferStats stats() const;
+    void requestCancel() const;
+private:
+    explicit Operation(std::shared_ptr<Detail::OperationState> state);
+    std::shared_ptr<Detail::OperationState> state_;
+    friend class OperationSource;
+};
+
+// The backend captures/owns this object until native work actually stops. It owns
+// the job independently of public Operation objects. Cancelling delivery is separate.
+class OperationSource {
+public:
+    explicit OperationSource(TransferJob job);
+    OperationSource(const OperationSource&) = delete;
+    OperationSource& operator=(const OperationSource&) = delete;
+    ~OperationSource();
+    Operation operation() const;
+    TransferJob& job(); // backend owner only; invalid after succeed/fail
+    bool cancelRequested() const;
+    bool succeed(TransferStats stats = {});
+    bool fail(std::exception_ptr error, TransferStats stats = {});
+private:
+    bool finish(std::exception_ptr error, TransferStats stats);
+    std::shared_ptr<Detail::OperationState> state_;
+    std::exception_ptr abandoned_;
+};
+}

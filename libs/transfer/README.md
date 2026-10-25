@@ -5,7 +5,7 @@
 WGPU и фоновые потоки не подключаются. Проект расширения —
 [DataTransfer](../../docs/ru/articles/DataTransfer.md),
 [план](../../docs/ru/plans/DataTransfer.md).
-Следующий этап — [публичные контракты внешних адаптеров](../../docs/ru/articles/DataTransferAdapters.md),
+Публичная граница описана в [контрактах внешних адаптеров](../../docs/ru/articles/DataTransferAdapters.md),
 одинаково используемых напрямую и через compose.cpp пакета Lattice.
 
 ## Что работает
@@ -23,9 +23,46 @@ WGPU и фоновые потоки не подключаются. Проект 
 - `Replica`: alias снимка в том же домене и атомарная публикация только готовой версии;
   поздний старый результат не откатывает реплику. Отказ сохраняет предыдущий результат.
 
+Публичные контракты адаптеров находятся в самой цели `Transfer`:
+
+| Заголовок | Содержимое |
+| --- | --- |
+| `<transfer/Storage.hpp>` | StorageAPI, StorageProviderAPI, backend-defined StorageRequirementsAPI |
+| `<transfer/Snapshot.hpp>` | Snapshot/ReadLease и Candidate с сохранением исходного Stamp |
+| `<transfer/TransferJob.hpp>` | Проверенная move-only задача full/delta с pin источника и базы |
+| `<transfer/Operation.hpp>` | Operation и backend-owned OperationSource, результат/completion/статистика/advisory cancel |
+| `<transfer/Transport.hpp>` | TransferIntent/TransportSupport, TransportAPI::inspect/start/close/drain |
+| `<transfer/Executor.hpp>` | ExecutorAPI::post и необязательный ProgressAPI::progress |
+
+Types, Completion, Source и Replica также имеют отдельные публичные заголовки;
+`<transfer/Transfer.hpp>` подключает весь API. `Transfer.cpu` реализует StorageProviderAPI
+классом `Cpu::Provider`; неизвестные native requirements отклоняются.
+
+Candidate создаётся из целевого Snapshot и WriteLease назначения. `std::move(candidate).seal()`
+возвращает снимок с исходными Stamp/Layout и доменом нового storage. Это размещение той же
+версии, а не публикация новой revision. После seal mutable-доступ закрыт.
+
+Transport inspect — предварительная проверка; start обязан проверить фактические ресурсы.
+Native capabilities расширяются типизированными контрактами адаптера, без перечисления
+всех будущих устройств в базовом enum. Первая OperationSource проверяет host-готовность
+producer/base перед успешным завершением; native queue dependency пока не реализована.
+
+Backend держит OperationSource до фактического окончания native-работы. Его job удерживает
+source, base и destination независимо от пользовательских Operation. requestCancel только
+ставит флаг; backend подтверждает остановку вызовом fail либо завершает уже начатую работу.
+После успеха Operation::result возвращает точную версию. Потеря публичного Operation не
+отменяет работу. Разрушение OperationSource до quiescence является ошибкой backend,
+аналогично преждевременному разрушению CompletionSource.
+
+Проверочный сторонний адаптер — `tests/ExternalAdapter.cpp`, отдельная единица трансляции:
+только публичные заголовки, собственные storage/provider/transport, без CPU backend и
+friend-доступа. Проверяются full/delta, подготовка базы, перестановки завершений, producer
+pending, отмена, close/drain и удержание памяти при потере публичного Operation.
+
 Это основа, а не готовая система доставки между устройствами. `Link`, exact/followLatest,
-события публикации Source, транспортные candidates, copy/full/delta-исполнители, общий
-лимит памяти, backpressure и close/drain ещё впереди. Сейчас `changesSince` планирует
+события публикации Source, производственные copy/full/delta-исполнители, общий
+лимит памяти, backpressure, адаптер Tasks::Queue и общий close/drain Link ещё впереди.
+Сейчас `changesSince` планирует
 диапазоны; сам не копирует байты. `Replica::publish` не делает перенос между доменами.
 
 ## CPU-пример

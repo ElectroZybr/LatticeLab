@@ -50,6 +50,14 @@ TEST(Transfer_ranges, Lattice::Fixture) {
     REQUIRE((Cpu::map(empty).empty()), "Empty CPU allocation");
     auto aligned = bytes();
     REQUIRE((reinterpret_cast<std::uintptr_t>(Cpu::map(aligned).data()) % 64 == 0), "CPU alignment");
+    Cpu::Provider provider{Host};
+    auto provided = provider.allocate({16, 64, 1});
+    REQUIRE((provider.acceptsAlias(provided.storage())), "CPU provider recognizes compatible resource");
+    Cpu::Provider other{{2}};
+    REQUIRE((!other.acceptsAlias(provided.storage())), "CPU provider checks domain identity");
+    struct Unsupported : StorageRequirementsAPI {} requirements;
+    rejects([&] { provider.allocate({16}, &requirements); });
+    REQUIRE((!provider.acceptsAlias(provided.storage(), &requirements)), "Unknown native requirements aren't ignored");
 }
 TEST(Transfer_versions, Lattice::Fixture) {
     Source source{Dataset, 2};

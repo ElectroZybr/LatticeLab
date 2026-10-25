@@ -186,9 +186,22 @@ Stamp Snapshot::stamp() const { return state_->stamp; }
 Layout Snapshot::layout() const { return state_->storage->layout(); }
 DomainId Snapshot::domain() const { return state_->storage->domain(); }
 Completion Snapshot::produced() const { return state_->produced; }
+const StorageAPI& Snapshot::storage() const { return *state_->storage; }
 ReadLease Snapshot::read() const {
     state_->produced.requireReady();
     return ReadLease{state_};
+}
+Candidate::Candidate(const Snapshot& target, WriteLease destination)
+    : stamp_(target.stamp()), destination_(std::move(destination)) {
+    if (destination_.storage().layout() != target.layout())
+        throw Error("Candidate layout differs from source snapshot");
+}
+StorageAPI& Candidate::storage() const { return destination_.storage(); }
+Snapshot Candidate::seal(Completion produced) && {
+    destination_.storage(); // reject a consumed candidate before creating a snapshot
+    std::shared_ptr<const StorageAPI> storage{std::move(destination_.storage_)};
+    produced.retain(storage);
+    return Snapshot{std::make_shared<Detail::SnapshotState>(stamp_, std::move(storage), std::move(produced))};
 }
 Changes Changes::since(Stamp base, std::vector<ByteRange> ranges) {
     return {base, std::move(ranges)};

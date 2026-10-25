@@ -1,6 +1,6 @@
 #pragma once
 
-#include <transfer/Transfer.hpp>
+#include <transfer/Snapshot.hpp>
 #include <cstddef>
 
 namespace Transfer::Cpu {
@@ -19,4 +19,15 @@ private:
 WriteLease allocate(DomainId domain, Layout layout);
 std::span<std::byte> map(WriteLease& write);
 std::span<const std::byte> map(const ReadLease& read);
+
+class Provider final : public StorageProviderAPI {
+public:
+    explicit Provider(DomainId domain);
+    DomainId domain() const override { return domain_; }
+    WriteLease allocate(Layout layout, const StorageRequirementsAPI* requirements = nullptr) override;
+    bool acceptsAlias(const StorageAPI& storage,
+                      const StorageRequirementsAPI* requirements = nullptr) const override;
+private:
+    DomainId domain_;
+};
 }

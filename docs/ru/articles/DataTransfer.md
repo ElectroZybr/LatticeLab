@@ -9,18 +9,20 @@
 Lattice использовать можно. Основание выбора —
 [сравнение готовых решений и CPU-пробы](DataTransferAlternatives.md). WGPU и сетевой
 адаптеры требуют отдельных проверок; UCX остаётся кандидатом для транспорта.
-Следующий этап — [публичный API внешних адаптеров](DataTransferAdapters.md): provider,
+Публичная граница — [API внешних адаптеров](DataTransferAdapters.md): provider,
 transport, candidate/operation и одинаковое подключение напрямую или через пакет Lattice.
 
 ## Текущий срез
 
 Реализованы идентичности, layout/epoch, RangeSet, leases и Snapshot, Source с ограниченным
-журналом, Completion/Subscription, CPU storage и публикация alias в Replica одного домена.
+журналом, Completion/Subscription, CPU storage/provider и публикация alias в Replica одного домена.
+Добавлены публичные контракты адаптеров, Candidate/seal и Operation/OperationSource;
+перенос между доменами проверен управляемым тестовым адаптером.
 Актуальные сигнатуры и договорённости — в
 [README библиотеки](../../../libs/transfer/README.md) и
 [Transfer.hpp](../../../libs/transfer/transfer/Transfer.hpp).
 
-`Link`, exact/followLatest, события публикации Source, междоменные копии, транспортный
+`Link`, exact/followLatest, события публикации Source, производственные транспорты, общий
 planner/store, лимиты памяти/backpressure и close/drain пока не реализованы. Ниже описана
 целевая архитектура; примеры Link/Executor и таблицы будущих сущностей — проект API.
 Текущий `Source::changesSince` только рассчитывает full/dirty ranges, а Replica принимает
@@ -209,15 +211,17 @@ native fence, GPU callback или сетевое подтверждение. Hos
 ```cpp
 struct TransportAPI {
     virtual ~TransportAPI() = default;
-    virtual Capabilities capabilities(const StorageAPI& source,
-                                      const StorageAPI& destination) const = 0;
+    virtual TransportSupport inspect(const TransferIntent& intent) const = 0;
     virtual Operation start(TransferJob job) = 0;
+    virtual void close() = 0;
+    virtual Completion drain() const = 0;
 };
 ```
 
 `TransferJob` владеет pin исходного Snapshot, непубличным candidate назначения,
 необходимой базой, диапазонами и producer-зависимостью. `Operation` содержит completion,
-статистику и запрос отмены. Конкретные поля и move-only формы уточняются при реализации.
+статистику и запрос отмены. Актуальные формы — в TransferJob.hpp и Operation.hpp;
+Link и выбор плана ещё реализуются отдельно.
 
 Capabilities описывают допустимые направления, alias, минимальное выравнивание/гранулу,
 ограничения размера/числа диапазонов и способы готовности. Расширение диапазона под

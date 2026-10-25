@@ -29,14 +29,15 @@
 библиотека; пакет Lattice только размещает её через compose.cpp.
 
 - [x] Описать роли StorageProviderAPI/TransportAPI/Operation/ExecutorAPI и необязательного progress; границу C++ API и бинарного ABI
-- [ ] Выделить публичные заголовки контрактов без включения конкретных backend и runtime
-- [ ] Добавить Candidate/seal: внешнее размещение с исходным Stamp, без второго Source и доступа к SnapshotState
-- [ ] StorageProviderAPI: domain, требования доступа, allocation; типизированный native-доступ и проверка совместимости фактических ресурсов
-- [ ] TransportAPI: inspect конкретного направления, alias/full/ranges, alignment/лимиты и producer dependency; move-only TransferJob
-- [ ] Operation: результат/completion/статистика, advisory cancel, удержание ресурсов независимо от Request до физического завершения
+- [x] Выделить публичные заголовки контрактов без включения конкретных backend и runtime
+- [x] Добавить Candidate/seal: внешнее размещение с исходным Stamp, без второго Source и доступа к SnapshotState
+- [x] StorageProviderAPI: domain, требования доступа, allocation; типизированный native-доступ и проверка совместимости фактических ресурсов
+- [x] TransportAPI: inspect конкретного направления, alias/full/ranges, alignment/лимиты и producer dependency; move-only TransferJob
+- [x] Operation: результат/completion/статистика, advisory cancel, удержание ресурсов независимо от Request до физического завершения
+- [x] Объявить ExecutorAPI и необязательный ProgressAPI без зависимости от runtime
 - [ ] ExecutorAPI поверх Tasks::Queue/внешней очереди; reentrancy, явный отказ доставки; progress без скрытого worker
 - [ ] close/drain: отказ новых операций, завершение in-flight и callbacks до выгрузки внешнего модуля
-- [ ] Проверить сторонним тестовым адаптером в отдельной единице трансляции: только публичные заголовки, без friend/internal-доступа и runtime
+- [x] Проверить сторонним тестовым адаптером в отдельной единице трансляции: только публичные заголовки, без friend/internal-доступа, CPU backend и runtime; full/delta, перестановки, отмена/drain и потеря Operation
 - [ ] Реализовать CPU transport по этим же контрактам, затем Link exact/followLatest и лимиты
 - [ ] При подключении в Lattice: внешний compose.cpp, существующие slots/choice, зависимости и lifecycle; без нового реестра backend
 
@@ -51,7 +52,8 @@
 - [ ] Replica/Link/Request: exact и followLatest, общий результат нескольких потребителей, reuse/alias/full/delta
 - [ ] Planner/ReplicaStore: candidate вне видимости читателей, правильная база delta, атомарный commit
 - [ ] Доставка через адаптер Tasks::Queue; close/drain и защита lifetime получателя исполняющегося callback
-- [ ] Эталонный CPU storage/transport и управляемый fake transport: задержки и смена порядка завершения
+- [x] Управляемый внешний fake transport: задержки, отказы и смена порядка завершения
+- [ ] Эталонный CPU transport поверх публичных контрактов
 - [x] `Transfer.tests` без runtime: старый читатель при новой записи, потеря базы → full, новая раскладка, empty payload, переполнение, поздний старый ответ, отказ producer, pin до конца чтения/записи и гонка регистрации callback
 - [ ] Тесты частичного отказа и отмены реальной передачи, reorder fake transport
 - [ ] Тесты нескольких читателей, ограничения staging/in-flight/pins, backpressure, отсутствие starvation latest и потерь exact
