@@ -56,5 +56,3 @@ TEST(Integrators_verletFollowsConstantForce, Lattice::Fixture) {
     REQUIRE((std::abs(velocity.y - 2.0f * t) < 1e-4f), "velocity under a constant force");
 }
 }
-
-int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

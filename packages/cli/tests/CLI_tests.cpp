@@ -374,5 +374,3 @@ TEST(CLI_removingTerminalCancelsRequestsAndStopDoesNotWait, Lattice::Fixture) {
 }
 
 }
-
-int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

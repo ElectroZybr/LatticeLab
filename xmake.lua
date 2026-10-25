@@ -30,6 +30,7 @@ local lattice_source = path.absolute(get_config("lattice_source") or "../Lattice
 add_repositories("lattice-local " .. lattice_source)
 add_requires("lattice", {configs = {shared = true}})
 add_requires("lattice-logger", "lbm-runner", "lattice-test")
+add_requires("ltest", {system = false})
 add_requires("glm 1.0.1", "toml++ 3.4.0", "yaml-cpp >=0.8.0")
 
 -- Existing plugin targets inherit the installed external package through this target.
@@ -66,3 +67,10 @@ target("LatticeLab")
     add_files("main.cpp")
 
     add_deps("Lattice")
+    -- `LatticeLab -t` hands its arguments to ltest from the package.
+    add_packages("ltest")
+    after_load(function (target)
+        local package = target:pkg("ltest")
+        if not package then return end
+        target:add("defines", 'LTEST="' .. path.join(package:installdir(), "bin", is_plat("windows") and "ltest.exe" or "ltest") .. '"')
+    end)

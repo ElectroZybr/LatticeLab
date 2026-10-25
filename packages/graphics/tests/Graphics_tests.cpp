@@ -333,5 +333,3 @@ bool sceneResourcesOnDevice() {
 }
 
 TEST(Graphics_sceneResourcesOnDevice, Lattice::Fixture) { (void)sceneResourcesOnDevice(); }
-
-int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

@@ -62,5 +62,3 @@ TEST(StdIo_contracts, Lattice::Fixture) {
         std::cout << "StdIo: standalone parsers, explicit loaders and ambiguity checks passed\n";
     }
 }
-
-int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

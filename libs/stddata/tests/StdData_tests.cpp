@@ -108,5 +108,3 @@ TEST(StdData_csrGroupsValues, Lattice::Fixture) {
     REQUIRE((csr.size() == 2 && csr[0].size() == 1 && csr[1].size() == 2 && csr[1][1] == 9), "csr rows");
 }
 }
-
-int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

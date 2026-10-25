@@ -224,8 +224,7 @@ TEST(Boundaries_wgpuMatchesTheCpu, Lattice::Fixture) {
     try {
         device = std::make_unique<::Wgpu::Device>(instance);
     } catch (const std::exception& error) {
-        std::cout << "Boundaries.wgpu: no adapter, skipped (" << error.what() << ")\n";
-        return;
+        SKIP(error.what());
     }
     const auto errors = ::Wgpu::errorCount();
     distancesMatchTheCpu(*device);

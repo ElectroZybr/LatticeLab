@@ -30,6 +30,8 @@
 
 ## Готово
 
+- [x] [Инструменты тестов](TestTooling.md) — lattice-test, стандартный main без main в файлах тестов, ltest без истории прогонов, LatticeLab -t
+
 - [x] [Lattice Test](LatticeTest.md) — библиотека и пакет `lattice-test` без runtime, тесты ядра, библиотек и LatticeLab на одном фреймворке
 
 - [x] [Документация](Docs.md) — правила, архитектура, антипаттерны, сборка; тонкий `AGENTS.md`

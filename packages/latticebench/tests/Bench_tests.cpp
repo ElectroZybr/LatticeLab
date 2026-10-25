@@ -28,5 +28,3 @@ TEST(Bench_contracts, Lattice::Fixture) {
     REQUIRE((bench.resultCount() == 0), "no results yet");
     std::cout << "Bench: list and result lookup passed\n";
 }
-
-int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

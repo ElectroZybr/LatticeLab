@@ -54,5 +54,3 @@ TEST(ParticleDynamics_spatialGridGroupsParticlesByCell, Lattice::Fixture) {
     REQUIRE((failed), "invalid cell size");
 }
 }
-
-int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

@@ -78,5 +78,3 @@ TEST(Actions_contracts, Lattice::Fixture) {
     runtime.nodes.ops.destroyBranch(rootId);
     std::cout << "Actions: press, modifier chains and param bindings passed\n";
 }
-
-int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

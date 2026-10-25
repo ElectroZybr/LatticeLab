@@ -86,5 +86,3 @@ TEST(Tasks_poolCoversEveryRowOnce, Lattice::Fixture) {
     }
     REQUIRE((thrown), "a kernel's exception is rethrown");
 }
-
-int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

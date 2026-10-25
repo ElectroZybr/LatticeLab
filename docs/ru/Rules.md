@@ -117,7 +117,7 @@ packages/stdio/
 ## Тесты
 
 - Фреймворк — [lattice-test](../../../Lattice/libs/lattice-test/README.md):
-  `<lattice-test/Tests.hpp>`, `TEST`, `REQUIRE`, `CHECK`; цель подключает пакет `lattice-test`.
+  `<lattice-test/Tests.hpp>`, `TEST`, `REQUIRE`, `CHECK`; цель подключает пакет `lattice-test` и не пишет `main`; запуск наборов — `ltest` (бинарный пакет `ltest`).
   Свои `check()` и ручные списки запуска сценариев не нужны.
 
 - Тесты модуля — `tests/`, одна цель `<Name>.tests`, без runtime: модель, бэкенды и их

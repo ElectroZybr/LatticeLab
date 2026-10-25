@@ -241,4 +241,3 @@ TEST(Transfer_replicas, Lattice::Fixture) {
     REQUIRE((valid), "Concurrent readers see whole immutable versions");
 }
 }
-int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

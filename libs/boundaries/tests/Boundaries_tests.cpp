@@ -311,6 +311,3 @@ TEST(Boundaries_periodicSeamsAreChecked, Lattice::Fixture) {
 }
 
 }
-
-
-int main() { return Lattice::Test::instance().runAll(LogMode::Clean) == 0 ? 0 : 1; }

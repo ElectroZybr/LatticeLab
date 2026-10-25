@@ -260,8 +260,7 @@ bool resourcesRegisterOnDevice() {
     try {
         device = new Wgpu::Device(instance);
     } catch (const std::exception& error) {
-        std::cout << "Wgpu: no adapter, device checks skipped (" << error.what() << ")\n";
-        return false;
+        SKIP(error.what());
     }
     {
         Wgpu::Buffer uniform{*device, {.size = 16,
@@ -295,5 +294,3 @@ bool resourcesRegisterOnDevice() {
 }
 
 TEST(Wgpu_resourcesRegisterOnDevice, Lattice::Fixture) { (void)resourcesRegisterOnDevice(); }
-
-int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

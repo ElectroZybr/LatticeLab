@@ -162,5 +162,3 @@ TEST(ClassicMD_atomDataHasNamedRows, Lattice::Fixture) {
     REQUIRE((data.requireRow("H") == h && data.columns() == 3), "atom data");
 }
 }
-
-int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

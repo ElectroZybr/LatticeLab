@@ -490,9 +490,3 @@ TEST(Serialization_pendingChoice, Lattice::Fixture) {
     const auto& run = saved.get("Lattice")->require<Object>().at("PendingRun:pending").require<Object>();
     REQUIRE((run.at("backend").get<std::string>() == "Fast"), "The choice is saved as an explicit value");
 }
-
-int main(int argc, char** argv) {
-    if (argc != 2) { std::cerr << "Pass the LatticeLab project directory\n"; return 2; }
-    std::filesystem::current_path(std::filesystem::absolute(argv[1]));
-    return Lattice::Test::instance().runAll() == 0 ? 0 : 1;
-}

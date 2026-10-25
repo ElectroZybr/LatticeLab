@@ -102,5 +102,3 @@ TEST(Shell_contracts, Lattice::Fixture) {
     std::filesystem::remove(file);
     std::cout << "Shell: keybinds load through IO and drive the router\n";
 }
-
-int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

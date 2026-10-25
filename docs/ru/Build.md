@@ -83,3 +83,26 @@ lbm regressions                            # что стало хуже
 
 Результаты — git-репозиторий `lbm-results/` в корне проекта. Подробно —
 [BmRunner](../../../Lattice/docs/ru/articles/BmRunner.md), [BmHistory](../../../Lattice/docs/ru/articles/BmHistory.md).
+
+### Поиск и запуск через ltest
+
+```sh
+ltest list                               # наборы
+ltest run                                # всё, краткая сводка
+ltest run Boundaries '*Walls*' --json
+ltest list '*' '*Walls*'                 # что будет запущено
+ltest run Tasks -v                       # живой ход тестов
+```
+
+Установка из ядра: `xmake install-ltest`. Логи прогона временные; `--logs <dir>` сохраняет их.
+[Протокол и API](../../../Lattice/docs/ru/articles/Testing.md). Прямой вход до создания runtime —
+те же аргументы после `-t`:
+
+```sh
+./LatticeLab -t                          # все тесты
+./LatticeLab -t list                     # наборы
+./LatticeLab -t Tasks -v                 # один набор, живой ход
+./LatticeLab -t run Boundaries '*Walls*' --json
+```
+
+Набор можно запустить и сам: `./build/tests/Tasks.tests ['фильтр'] [-v] [--list] [--json]`.
