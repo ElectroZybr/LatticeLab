@@ -1,6 +1,7 @@
 #include <lattice-test/Tests.hpp>
 // Plain data structures: no NodeSystem, builders or plugin loading in this executable.
 #include <iostream>
+#include <array>
 #include <stdexcept>
 #include <string_view>
 #include <Lattice/kernel/TableAPI.hpp>
@@ -86,14 +87,31 @@ TEST(StdData_soaAddsTypedRowsAndKeepsDataOnGrowth, Lattice::Fixture) {
     rejects([&] { table.addRow(1.0f); });
 }
 
+struct Symbol { using type = std::array<char, 8>; static constexpr std::string_view name = "Element"; };
+
 TEST(StdData_namedSoAFindsRowsByName, Lattice::Fixture) {
     StdData::NamedSoA soa;
+    soa.addCol<Symbol>();
     soa.addCol<Mass>();
-    const size_t h = soa.addRow("H", 1.008f);
-    const size_t he = soa.addRow("He", 4.003f);
+    soa.setKey<Symbol>();
+    const size_t h = soa.addRow("H");
+    const size_t he = soa.addRow("He");
+    soa.at<Mass>(he) = 4.003f;
     REQUIRE((soa.requireRow("He") == he && soa.find("H") == h), "named rows");
     REQUIRE((soa.hasRow("H") && !soa.hasRow("Li")), "has row");
     rejects([&] { (void)soa.requireRow("Li"); });
+    rejects([&] { (void)soa.addRow("H"); });
+
+    // The key is the data: a write through the plain Table contract moves the name.
+    Lattice::Table& table = soa;
+    const auto key = *table.findColumn("Element");
+    const std::array<char, 8> li{'L', 'i'};
+    table.write(key, h, li.data(), Lattice::tableType<std::array<char, 8>>());
+    REQUIRE((soa.find("Li") == h && !soa.hasRow("H")), "the index follows a contract write");
+    rejects([&] { table.write(key, he, li.data(), Lattice::tableType<std::array<char, 8>>()); });
+    rejects([&] { table.write(1 - key, he, li.data(), Lattice::tableType<std::array<char, 8>>()); });
+    soa.resize(1);
+    REQUIRE((!soa.hasRow("He") && soa.hasRow("Li")), "removed rows leave the index");
 }
 
 TEST(StdData_csrGroupsValues, Lattice::Fixture) {
