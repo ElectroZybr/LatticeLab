@@ -1,0 +1,13 @@
+# The scene of the main viewport.
+[Shell.render.main]
+controller = "FreeCamera"          # FreeCamera, OrbitCamera, TrackballCamera, Camera2D
+
+[Shell.render.main.Light.sun]
+color = [1.0, 0.96, 0.9]
+intensity = 0.9
+direction = [-0.4, -1.0, -0.6]
+
+[Shell.render.main.Light.fill]
+color = [0.6, 0.7, 1.0]
+intensity = 0.35
+direction = [0.7, 0.2, 0.5]

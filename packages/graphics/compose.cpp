@@ -8,6 +8,7 @@
 #include <graphics/Camera.hpp>
 #include <graphics/GpuBoundaries.hpp>
 #include <graphics/GpuMesh.hpp>
+#include <Lattice/tools/TypeName.hpp>
 #include <graphics/Light.hpp>
 #include <graphics/MeshObject.hpp>
 #include <graphics/MeshShapes.hpp>
@@ -38,19 +39,25 @@ Lattice::ObjectBuild<T> exportControls(Lattice::ObjectBuild<T> controller) {
     return controller;
 }
 
-// Controller variants live on the slot node itself; the controller belongs to the
-// viewport that owns the slot.
-auto composeFreeCamera(NodeBuild& slot) {
-    return exportControls(slot.construct<FreeCameraController, TransformController, InputTargetAPI>(
+// Every controller variant is built the same way, on the slot node itself; the controller
+// belongs to the viewport that owns the slot.
+template<class Controller>
+auto composeController(NodeBuild& slot) {
+    return exportControls(slot.construct<Controller, TransformController, InputTargetAPI>(
         slot.require<Camera>("camera"), slot.owner<Viewport>()));
 }
 
-auto composeOrbitCamera(NodeBuild& slot) {
-    return exportControls(slot.construct<OrbitCameraController, TransformController, InputTargetAPI>(
-        slot.require<Camera>("camera"), slot.owner<Viewport>()));
+/// A variant of the `controller` slot, named after its type: FreeCameraController → FreeCamera.
+template<class Controller>
+constexpr Lattice::Implementation controller() {
+    constexpr std::string_view type = Lattice::typeName<Controller>();
+    constexpr auto colon = type.rfind(':');
+    constexpr auto name = type.substr(colon == std::string_view::npos ? 0 : colon + 1);
+    constexpr std::string_view suffix = "Controller";
+    return Lattice::implementation<TransformController, composeController<Controller>>(
+        name.ends_with(suffix) ? name.substr(0, name.size() - suffix.size()) : name);
 }
 
-// Material and display modes of a drawn mesh.
 void exportMesh(Lattice::ObjectBuild<MeshObject>& mesh) {
     mesh.param("display", &MeshObject::display)
         .choices({"shaded", "shaded-edges", "hidden-removed", "hidden-visible", "wireframe"});
@@ -71,15 +78,16 @@ void exportMesh(Lattice::ObjectBuild<MeshObject>& mesh) {
     mesh.param("triangleWidth", &MeshObject::triangleWidth).range(0.1f, 16.0f);
 }
 
-Lattice::ObjectBuild<Light> addLight(NodeBuild& scene, std::string_view name, Light light) {
-    auto node = scene.emplace<Light>(name, light);
-    node.param("color", &Light::color);
-    node.param("intensity", &Light::intensity);
-    node.param("point", &Light::point);
-    node.param("direction", &Light::direction);
-    node.param("position", &Light::position);
-    node.param("range", &Light::range);
-    return node;
+// A light of a scene: built here or by the configuration (`[Shell.render.main.Light.sun]`).
+auto composeLight(NodeBuild& node) {
+    auto light = node.construct<Light>();
+    light.param("color", &Light::color);
+    light.param("intensity", &Light::intensity);
+    light.param("point", &Light::point);
+    light.param("direction", &Light::direction);
+    light.param("position", &Light::position);
+    light.param("range", &Light::range);
+    return light;
 }
 
 
@@ -90,7 +98,11 @@ Lattice::ObjectBuild<Light> addLight(NodeBuild& scene, std::string_view name, Li
 //   GPU data shared by the viewports (a copy of the simulation's particles) →
 //   viewports: each is a scene — area, camera, controller and what it draws.
 constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<TransformController, composeFreeCamera>("FreeCamera"),
+    controller<FreeCameraController>(),
+    controller<OrbitCameraController>(),
+    controller<TrackballCameraController>(),
+    controller<Camera2DController>(),
+    Lattice::implementation<Light, composeLight>("Light"),
 };
 
 extern "C" constinit const Lattice::Package lattice_package{
@@ -149,8 +161,7 @@ extern "C" void compose(NodeBuild root) {
         mesh->setPosition({3.2f, 0.0f, 0.0f});
         mesh->display = "shaded-edges";
         exportMesh(mesh);
-        addLight(viewport, "sun", Light{.color = {1.0f, 0.96f, 0.9f}, .intensity = 0.9f, .direction = {-0.4f, -1.0f, -0.6f}});
-        addLight(viewport, "fill", Light{.color = {0.6f, 0.7f, 1.0f}, .intensity = 0.35f, .direction = {0.7f, 0.2f, 0.5f}});
+        // Lights come from the configuration of the scene (config/Scene.toml).
     };
     addViewport("main", {0.0f, 0.0f, 5.0f});
 
