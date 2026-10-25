@@ -17,6 +17,7 @@ target("Transfer.cpu")
     if not is_plat("windows", "mingw") then add_cxflags("-fPIC") end
 
 target("Transfer.tests")
+    add_packages("lattice-test")
     set_kind("binary")
     set_targetdir("$(builddir)/tests")
     add_files("tests/*.cpp")

@@ -1,3 +1,4 @@
+#include <lattice-test/Tests.hpp>
 // Router over runtime exports; inputs are plain test objects.
 #include <iostream>
 #include <set>
@@ -11,9 +12,6 @@
 using namespace Lattice;
 
 namespace {
-void check(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
 
 class TestInput final : public InputAPI {
 public:
@@ -40,7 +38,7 @@ struct Settings {
 };
 }
 
-int main() {
+TEST(Actions_contracts, Lattice::Fixture) {
     Settings settings;
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
@@ -59,24 +57,26 @@ int main() {
         input.held = {"A"};
         router.tick();
         router.tick();
-        check(settings.fired == 1, "OnPress fires once while held");
+        REQUIRE((settings.fired == 1), "OnPress fires once while held");
 
         input.held = {};
         router.tick();
         input.held = {"A", "Shift"};
         router.tick();
-        check(settings.enabled && settings.fired == 1, "more specific chain wins");
+        REQUIRE((settings.enabled && settings.fired == 1), "more specific chain wins");
 
         input.held = {"B"};
         router.tick();
-        check(settings.speed == 1.5, "add binding changes param");
-        check(router.down(runtime.nodes.context.role("speed")), "binding state is queryable");
+        REQUIRE((settings.speed == 1.5), "add binding changes param");
+        REQUIRE((router.down(runtime.nodes.context.role("speed"))), "binding state is queryable");
 
         router.unregisterInput(input);
         input.held = {"A"};
         router.tick();
-        check(settings.fired == 1, "unregistered input is ignored");
+        REQUIRE((settings.fired == 1), "unregistered input is ignored");
     }
     runtime.nodes.ops.destroyBranch(rootId);
     std::cout << "Actions: press, modifier chains and param bindings passed\n";
 }
+
+int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

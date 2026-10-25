@@ -14,6 +14,7 @@ target("Integrators")
     add_packages("lattice", {links = {}, syslinks = {}, public = true})
 
 target("Integrators.tests")
+    add_packages("lattice-test")
     set_kind("binary")
     set_targetdir("$(builddir)/tests")
     add_files("tests/*.cpp")

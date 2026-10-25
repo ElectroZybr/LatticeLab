@@ -1,3 +1,4 @@
+#include <lattice-test/Tests.hpp>
 // Ordinary MD classes without NodeSystem, builders or package loading: the step pipeline
 // is put together by hand as composition would.
 #include <algorithm>
@@ -18,9 +19,6 @@
 #include <tasks/Queue.hpp>
 
 namespace {
-void check(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
 
 using Verlet = Integrators::Verlet;
 
@@ -55,30 +53,30 @@ struct World {
     ClassicMD::ClassicMD simulation;
 };
 
-void simulationWithoutAnIntegratorWaits() {
+TEST(ClassicMD_simulationWithoutAnIntegratorWaits, Lattice::Fixture) {
     ClassicMD::AtomStorage atoms;
     atoms.add({0, 0, 0}, {1, 0, 0});
     Tasks::Queue commands;
     ClassicMD::ClassicMD simulation{atoms, commands};
     simulation.step();
-    check(simulation.steps() == 0 && atoms.get<Pos>(0).x == 0.0f, "no integrator, no step");
+    REQUIRE((simulation.steps() == 0 && atoms.get<Pos>(0).x == 0.0f), "no integrator, no step");
 }
 
-void simulationStepsThroughThePipeline() {
+TEST(ClassicMD_simulationStepsThroughThePipeline, Lattice::Fixture) {
     World world;
     world.atoms.add({0, 0, 0}, {1, 10, 0});
     world.verlet.dt = 0.01f;
-    check(world.atoms.has("Energy") && world.atoms.has("PrevForceX"), "atoms and columns");
+    REQUIRE((world.atoms.has("Energy") && world.atoms.has("PrevForceX")), "atoms and columns");
     world.simulation.step();
-    check(world.atoms.get<Pos>(0).y > 0.0f, "the step moved the atom");
-    check(world.simulation.boundaries().space == &world.domain.space() &&
-          world.simulation.boundaries().program == &world.domain.geometry().program(), "the simulation shows its boundaries");
+    REQUIRE((world.atoms.get<Pos>(0).y > 0.0f), "the step moved the atom");
+    REQUIRE((world.simulation.boundaries().space == &world.domain.space() &&
+          world.simulation.boundaries().program == &world.domain.geometry().program()), "the simulation shows its boundaries");
 }
 
-void atomsStayInsideAndKeepTheirEnergy() {
+TEST(ClassicMD_atomsStayInsideAndKeepTheirEnergy, Lattice::Fixture) {
     World world;
     ClassicMD::fillRegion(world.atoms, world.domain, 500, 0.05f, 2.0f);
-    check(world.atoms.mobileCount() == 500, "the region is filled");
+    REQUIRE((world.atoms.mobileCount() == 500), "the region is filled");
     world.verlet.dt = 0.005f;
     const float before = world.kineticEnergy();
     for (int i = 0; i < 4000; ++i)
@@ -86,18 +84,18 @@ void atomsStayInsideAndKeepTheirEnergy() {
     float deepest = 0.0f;
     for (size_t i = 0; i < world.atoms.size(); ++i)
         deepest = std::min(deepest, world.domain.geometry().distance(world.atoms.get<Pos>(i)));
-    check(deepest > -1e-3f, "no atom leaves the region");
-    check(std::abs(world.kineticEnergy() - before) < 1e-3f * before, "elastic walls keep the energy");
+    REQUIRE((deepest > -1e-3f), "no atom leaves the region");
+    REQUIRE((std::abs(world.kineticEnergy() - before) < 1e-3f * before), "elastic walls keep the energy");
 }
 
 /// A smaller vessel reaches the walls on the next step; inelastic walls take energy.
-void wallsFollowTheDomainAndTheirLaws() {
+TEST(ClassicMD_wallsFollowTheDomainAndTheirLaws, Lattice::Fixture) {
     World world;
     ClassicMD::fillRegion(world.atoms, world.domain, 300, 0.05f, 2.0f);
     world.verlet.dt = 0.005f;
     const auto version = world.simulation.boundaries().version;
     world.domain.setShape(Boundaries::Shape::sphere(1.0f));
-    check(world.simulation.boundaries().version > version, "a new shape is a new version for readers");
+    REQUIRE((world.simulation.boundaries().version > version), "a new shape is a new version for readers");
     world.laws.setRestitution(0.5f);
     const float before = world.kineticEnergy();
     for (int i = 0; i < 2000; ++i)
@@ -105,13 +103,13 @@ void wallsFollowTheDomainAndTheirLaws() {
     float deepest = 0.0f;
     for (size_t i = 0; i < world.atoms.size(); ++i)
         deepest = std::min(deepest, world.domain.geometry().distance(world.atoms.get<Pos>(i)));
-    check(deepest > -1e-3f, "atoms are pushed into the smaller vessel");
-    check(world.kineticEnergy() < 0.9f * before, "inelastic walls take energy");
+    REQUIRE((deepest > -1e-3f), "atoms are pushed into the smaller vessel");
+    REQUIRE((world.kineticEnergy() < 0.9f * before), "inelastic walls take energy");
 }
 
 /// A hard wall reflects the normal velocity scaled by restitution: an atom flying along x
 /// meets the sphere of 1.5 at t = 1.5 and comes back at half its speed.
-void hardWallReflectsWithRestitution() {
+TEST(ClassicMD_hardWallReflectsWithRestitution, Lattice::Fixture) {
     World world;
     world.atoms.add({0, 0, 0}, {1, 0, 0});
     world.atoms.at<InvMass>(0) = 1.0f;
@@ -121,31 +119,30 @@ void hardWallReflectsWithRestitution() {
         world.simulation.step();
     const auto position = world.atoms.get<Pos>(0);
     const auto velocity = world.atoms.get<Vel>(0);
-    check(std::abs(velocity.x + 0.5f) < 1e-3f, "the normal velocity is reflected and halved");
-    check(std::abs(position.x - 1.25f) < 0.02f, "the atom comes back from the wall");
+    REQUIRE((std::abs(velocity.x + 0.5f) < 1e-3f), "the normal velocity is reflected and halved");
+    REQUIRE((std::abs(position.x - 1.25f) < 0.02f), "the atom comes back from the wall");
 }
 
-void commandsRunOnTheSimulationThread() {
+TEST(ClassicMD_commandsRunOnTheSimulationThread, Lattice::Fixture) {
     World world{std::chrono::hours(1)};
     auto& simulation = world.simulation;
     simulation.commands().post([&] { world.verlet.dt = 0.5f; });
-    check(world.verlet.dt == 0.5f, "without a running loop a command runs at once");
+    REQUIRE((world.verlet.dt == 0.5f), "without a running loop a command runs at once");
 
     std::thread worker([&] { simulation.run(); });
     // The loop's first step comes right away, the next one in an hour.
     while (simulation.steps() == 0)
         std::this_thread::yield();
     const auto thread = simulation.commands().call([] { return std::this_thread::get_id(); });
-    check(thread == worker.get_id(), "commands run on the simulation thread");
+    REQUIRE((thread == worker.get_id()), "commands run on the simulation thread");
     const auto before = simulation.commands().call([&] { return simulation.steps(); });
     simulation.commands().call([&] { simulation.step(); return 0; });
-    check(simulation.commands().call([&] { return simulation.steps(); }) == before + 1,
-          "an extra step runs between the loop's steps");
+    REQUIRE((simulation.commands().call([&] { return simulation.steps(); }) == before + 1), "an extra step runs between the loop's steps");
     simulation.requestStop();
     worker.join();
 }
 
-void loopStopsPromptly() {
+TEST(ClassicMD_loopStopsPromptly, Lattice::Fixture) {
     World world{std::chrono::hours(1)};
     auto& simulation = world.simulation;
     std::thread worker([&] { simulation.run(); });
@@ -154,26 +151,16 @@ void loopStopsPromptly() {
     const auto started = std::chrono::steady_clock::now();
     simulation.requestStop();
     worker.join();
-    check(std::chrono::steady_clock::now() - started < std::chrono::seconds(1), "stop wakes the loop");
-    check(simulation.steps() == 1, "one step per period");
+    REQUIRE((std::chrono::steady_clock::now() - started < std::chrono::seconds(1)), "stop wakes the loop");
+    REQUIRE((simulation.steps() == 1), "one step per period");
 }
 
-void atomDataHasNamedRows() {
+TEST(ClassicMD_atomDataHasNamedRows, Lattice::Fixture) {
     ClassicMD::AtomData data;
     const size_t h = data.addRow("H");
     data.at<ClassicMD::Mass>(h) = 1.008f;
-    check(data.requireRow("H") == h && data.columns() == 3, "atom data");
+    REQUIRE((data.requireRow("H") == h && data.columns() == 3), "atom data");
 }
 }
 
-int main() {
-    simulationWithoutAnIntegratorWaits();
-    simulationStepsThroughThePipeline();
-    atomsStayInsideAndKeepTheirEnergy();
-    hardWallReflectsWithRestitution();
-    wallsFollowTheDomainAndTheirLaws();
-    commandsRunOnTheSimulationThread();
-    loopStopsPromptly();
-    atomDataHasNamedRows();
-    std::cout << "ClassicMD: pipeline, walls, commands, loop and atom data passed\n";
-}
+int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

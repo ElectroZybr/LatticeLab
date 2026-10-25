@@ -17,6 +17,7 @@ target("CLI")
     add_deps("CLI.core")
 
 target("CLI.tests")
+    add_packages("lattice-test")
     set_kind("binary")
     set_targetdir("$(builddir)/tests")
     add_files("tests/*.cpp")

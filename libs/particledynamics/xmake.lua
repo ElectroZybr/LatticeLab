@@ -10,6 +10,7 @@ target("ParticleDynamics")
     add_packages("lattice", {links = {}, syslinks = {}, public = true})
 
 target("ParticleDynamics.tests")
+    add_packages("lattice-test")
     set_kind("binary")
     set_targetdir("$(builddir)/tests")
     add_files("tests/*.cpp")

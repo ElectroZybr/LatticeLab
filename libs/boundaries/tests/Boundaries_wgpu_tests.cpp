@@ -1,3 +1,4 @@
+#include <lattice-test/Tests.hpp>
 // The GPU backend against the CPU one on the same data; skipped without an adapter.
 #include <algorithm>
 #include <cmath>
@@ -25,10 +26,6 @@ using namespace Boundaries;
 namespace Gpu = Boundaries::Wgpu;
 
 namespace {
-
-void check(bool condition, const std::string& message) {
-    if (!condition) throw std::runtime_error(message);
-}
 
 struct PX { using type = float; };
 struct PY { using type = float; };
@@ -133,7 +130,7 @@ void distancesMatchTheCpu(::Wgpu::Device& device) {
         float worst = 0;
         for (size_t i = 0; i < n; ++i)
             worst = std::max(worst, std::abs(got[i] - expected[i]));
-        check(worst < 1e-5f, std::string(how) + " distances of " + name + ": max difference " + std::to_string(worst));
+        REQUIRE((worst < 1e-5f), std::string(how) + " distances of " + name + ": max difference " + std::to_string(worst));
     }
 }
 
@@ -159,8 +156,8 @@ void manyRowsAreCovered(::Wgpu::Device& device) {
     float worst = 0;
     for (size_t i = 0; i < n; ++i)
         worst = std::max(worst, std::abs(got[i] - expected[i]));
-    check(worst < 1e-5f, "5M distances: max difference " + std::to_string(worst));
-    check(::Wgpu::workgroupGrid(n, 64).y == 2, "5M rows fold into two rows of workgroups");
+    REQUIRE((worst < 1e-5f), "5M distances: max difference " + std::to_string(worst));
+    REQUIRE((::Wgpu::workgroupGrid(n, 64).y == 2), "5M rows fold into two rows of workgroups");
 }
 
 void wallsMatchTheCpu(::Wgpu::Device& device) {
@@ -188,13 +185,13 @@ void wallsMatchTheCpu(::Wgpu::Device& device) {
     const auto onGpu = readBack(device, table, onCpu);
 
     for (auto* column : {&layout.x, &layout.y, &layout.z, &layout.vx, &layout.vy, &layout.vz})
-        check(maxDifference(onCpu, onGpu, *column) < 1e-4f, "walls: " + *column + " differs by " +
+        REQUIRE((maxDifference(onCpu, onGpu, *column) < 1e-4f), "walls: " + *column + " differs by " +
             std::to_string(maxDifference(onCpu, onGpu, *column)));
     // Forces grow fast with depth (exponent 6): compare relative to the largest force.
     for (auto* column : {&layout.fx, &layout.fy, &layout.fz}) {
         float largest = 1e-6f;
         for (float f : onCpu.span<float>(*column)) largest = std::max(largest, std::abs(f));
-        check(maxDifference(onCpu, onGpu, *column) / largest < 1e-3f, "walls: " + *column + " differs");
+        REQUIRE((maxDifference(onCpu, onGpu, *column) / largest < 1e-3f), "walls: " + *column + " differs");
     }
 }
 
@@ -215,13 +212,13 @@ void deepProgramsAreRejected(::Wgpu::Device& device) {
     } catch (const Lattice::ExceptionBase&) {
         thrown = true;
     }
-    check(tree.compile().depth > Gpu::MaxDepth && thrown, "a program deeper than the GPU stack is rejected");
+    REQUIRE((tree.compile().depth > Gpu::MaxDepth && thrown), "a program deeper than the GPU stack is rejected");
 }
 
 }
 
-/// Called from main (Boundaries_tests.cpp): one test binary for the model and every backend.
-void wgpuMatchesTheCpu() {
+// One test binary for the model and every backend.
+TEST(Boundaries_wgpuMatchesTheCpu, Lattice::Fixture) {
     ::Wgpu::Instance instance;
     std::unique_ptr<::Wgpu::Device> device;
     try {
@@ -235,7 +232,7 @@ void wgpuMatchesTheCpu() {
     manyRowsAreCovered(*device);
     wallsMatchTheCpu(*device);
     deepProgramsAreRejected(*device);
-    check(::Wgpu::errorCount() == errors, "no GPU validation errors");
-    check(device->resources().size() == 0, "every GPU resource is released");
+    REQUIRE((::Wgpu::errorCount() == errors), "no GPU validation errors");
+    REQUIRE((device->resources().size() == 0), "every GPU resource is released");
     std::cout << "Boundaries.wgpu: distances of every primitive and operation (interpreted and generated), walls, 5M rows and depth limit match the CPU\n";
 }

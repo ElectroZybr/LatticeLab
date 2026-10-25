@@ -1,3 +1,4 @@
+#include <lattice-test/Tests.hpp>
 // Keybinds loaded through IO into the router; no window or GPU required.
 #include <chrono>
 #include <filesystem>
@@ -17,9 +18,6 @@
 using namespace Lattice;
 
 namespace {
-void check(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
 
 class TestInput final : public InputAPI {
 public:
@@ -40,7 +38,7 @@ private:
 };
 }
 
-int main() {
+TEST(Shell_contracts, Lattice::Fixture) {
     const auto file = std::filesystem::temp_directory_path() /
         ("shell-keybinds-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
     std::ofstream(file) << "[keybinds]\nfire = \"A\"\nspeed.add = [\"B\", 0.5, \"hold\"]\n";
@@ -64,8 +62,8 @@ int main() {
         input.held = {"A", "B"};
         router.tick();
         router.tick();
-        check(fired == 1, "press binding fires once");
-        check(speed == 2.0, "hold binding adds every frame");
+        REQUIRE((fired == 1), "press binding fires once");
+        REQUIRE((speed == 2.0), "hold binding adds every frame");
         router.unregisterInput(input);
 
         GlfwKeyboard keyboard;
@@ -91,12 +89,12 @@ int main() {
         mouse.onButton(GLFW_MOUSE_BUTTON_RIGHT, GLFW_PRESS);
         mouse.onScroll(0, 2);
         router.tick();
-        check(forward == 1 && look == glm::vec2(4, 6) && zoom == 2, "keyboard/mouse bindings reach runtime exports");
+        REQUIRE((forward == 1 && look == glm::vec2(4, 6) && zoom == 2), "keyboard/mouse bindings reach runtime exports");
         mouse.beginFrame();
         mouse.onButton(GLFW_MOUSE_BUTTON_RIGHT, GLFW_RELEASE);
         router.tick();
-        check(forward == 2 && look == glm::vec2{} && zoom == 0, "hold repeats while mouse deltas clear");
-        check(cursor == glm::vec2(104, 106), "absolute cursor survives an idle frame");
+        REQUIRE((forward == 2 && look == glm::vec2{} && zoom == 0), "hold repeats while mouse deltas clear");
+        REQUIRE((cursor == glm::vec2(104, 106)), "absolute cursor survives an idle frame");
         router.unregisterInput(mouse);
         router.unregisterInput(keyboard);
     }
@@ -104,3 +102,5 @@ int main() {
     std::filesystem::remove(file);
     std::cout << "Shell: keybinds load through IO and drive the router\n";
 }
+
+int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

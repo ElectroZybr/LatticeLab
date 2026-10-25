@@ -21,6 +21,7 @@ target("StdIo")
     add_deps("Lattice", "StdIo.core", "Serialization.core")
 
 target("StdIo.tests")
+    add_packages("lattice-test")
     set_kind("binary")
     set_targetdir("$(builddir)/tests")
     add_files("tests/*.cpp")

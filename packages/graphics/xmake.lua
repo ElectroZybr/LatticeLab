@@ -24,6 +24,7 @@ target("Graphics")
     add_deps("Lattice", "Graphics.core", "ParticleDynamics")
 
 target("Graphics.tests")
+    add_packages("lattice-test")
     set_kind("binary")
     set_targetdir("$(builddir)/tests")
     add_rules("utils.bin2c", {extensions = {".wgsl"}})

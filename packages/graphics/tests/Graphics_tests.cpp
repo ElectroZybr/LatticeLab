@@ -1,3 +1,4 @@
+#include <lattice-test/Tests.hpp>
 // Camera math and controllers without GPU; scene resources only when an adapter exists.
 #include <algorithm>
 #include <array>
@@ -27,50 +28,47 @@
 #include <Lattice/tools/Exception.hpp>
 
 namespace {
-void check(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
 
-void cameraProjectsCenterRayForward() {
+TEST(Graphics_cameraProjectsCenterRayForward, Lattice::Fixture) {
     Camera camera;
     camera.setPosition({0, 0, 2});
     const Ray ray = camera.screenRay({640, 360}, {1280, 720});
-    check(std::abs(ray.direction.z + 1.0f) < 1e-3f, "center ray looks down -Z");
+    REQUIRE((std::abs(ray.direction.z + 1.0f) < 1e-3f), "center ray looks down -Z");
     const glm::vec3 hit = camera.screenToPlane({640, 360}, {1280, 720});
-    check(glm::length(hit) < 1e-3f, "center hits the origin plane");
+    REQUIRE((glm::length(hit) < 1e-3f), "center hits the origin plane");
 }
 
-void freeControllerConsumesInput() {
+TEST(Graphics_freeControllerConsumesInput, Lattice::Fixture) {
     Camera camera;
     ViewportArea viewport;
     FreeCameraController controller{camera, viewport};
     controller.move = {0, 0, 1};
     TransformController& generic = controller;
     generic.update();
-    check(camera.transform().position.z < 0.0f, "moved forward along -Z");
-    check(controller.move == glm::vec3{}, "input is consumed per frame");
+    REQUIRE((camera.transform().position.z < 0.0f), "moved forward along -Z");
+    REQUIRE((controller.move == glm::vec3{}), "input is consumed per frame");
 }
 
-void viewportHitTestAndLocalCursor() {
+TEST(Graphics_viewportHitTestAndLocalCursor, Lattice::Fixture) {
     ViewportArea panel;
     panel.setPosition({100, 50});
     panel.setSize({200, 100});
-    check(panel.contains({150, 60}, {1280, 720}), "inside the panel");
-    check(!panel.contains({50, 60}, {1280, 720}) && !panel.contains({150, 200}, {1280, 720}), "outside the panel");
+    REQUIRE((panel.contains({150, 60}, {1280, 720})), "inside the panel");
+    REQUIRE((!panel.contains({50, 60}, {1280, 720}) && !panel.contains({150, 200}, {1280, 720})), "outside the panel");
     panel.hover(glm::vec2{50, 10});
-    check(panel.hovered() && panel.cursor() == glm::vec2{50, 10}, "local cursor while hovered");
+    REQUIRE((panel.hovered() && panel.cursor() == glm::vec2{50, 10}), "local cursor while hovered");
     panel.hover(std::nullopt);
-    check(!panel.hovered(), "cursor left the panel");
+    REQUIRE((!panel.hovered()), "cursor left the panel");
 }
 
-void orbitControllerKeepsDistance() {
+TEST(Graphics_orbitControllerKeepsDistance, Lattice::Fixture) {
     Camera camera;
     camera.setPosition({0, 0, 5});
     ViewportArea viewport;
     OrbitCameraController controller{camera, viewport};
     controller.look = {100, 0};
     controller.update();
-    check(std::abs(glm::length(camera.transform().position) - 5.0f) < 1e-3f, "orbit keeps the distance to the pivot");
+    REQUIRE((std::abs(glm::length(camera.transform().position) - 5.0f) < 1e-3f), "orbit keeps the distance to the pivot");
 }
 
 /// Closed and consistently oriented: welded by position, every edge is walked as often in
@@ -83,59 +81,58 @@ void checkClosed(const MeshData& mesh, const char* name) {
         const glm::vec3 p = mesh.vertices[i].position * 1e4f;
         id[i] = welded.try_emplace({std::lround(p.x), std::lround(p.y), std::lround(p.z)}, uint32_t(welded.size()))
             .first->second;
-        check(std::abs(glm::length(mesh.vertices[i].normal) - 1.0f) < 1e-4f, name);
+        REQUIRE((std::abs(glm::length(mesh.vertices[i].normal) - 1.0f) < 1e-4f), name);
     }
     std::map<std::pair<uint32_t, uint32_t>, int> edges;
     for (size_t t = 0; t < mesh.indices.size(); t += 3) {
         const auto& a = mesh.vertices[mesh.indices[t]];
         const auto& b = mesh.vertices[mesh.indices[t + 1]];
         const auto& c = mesh.vertices[mesh.indices[t + 2]];
-        check(glm::dot(glm::cross(b.position - a.position, c.position - a.position), a.normal + b.normal + c.normal) > 0,
-              name);
+        REQUIRE((glm::dot(glm::cross(b.position - a.position, c.position - a.position), a.normal + b.normal + c.normal) > 0), name);
         for (int k = 0; k < 3; ++k)
             ++edges[{id[mesh.indices[t + k]], id[mesh.indices[t + (k + 1) % 3]]}];
     }
     for (const auto& [edge, count] : edges)
-        check(edges.contains({edge.second, edge.first}) && edges.at({edge.second, edge.first}) == count, name);
+        REQUIRE((edges.contains({edge.second, edge.first}) && edges.at({edge.second, edge.first}) == count), name);
 }
 
-void meshEdgesOfShapes() {
+TEST(Graphics_meshEdgesOfShapes, Lattice::Fixture) {
     const auto count = [](const std::vector<MeshEdge>& edges, auto predicate) {
         return std::ranges::count_if(edges, predicate);
     };
     const auto crease = [](const MeshEdge& e) { return e.second.w > 0 && glm::dot(glm::vec3(e.first), glm::vec3(e.second)) < 0.866f; };
     const auto boundary = [](const MeshEdge& e) { return e.second.w == 0; };
     const auto box = meshEdges(MeshShapes::box({1.0f, 0.5f, 0.25f}));
-    check(box.size() == 18 && count(box, crease) == 12 && count(box, boundary) == 0, "a box: 12 creases, 6 flat diagonals");
+    REQUIRE((box.size() == 18 && count(box, crease) == 12 && count(box, boundary) == 0), "a box: 12 creases, 6 flat diagonals");
     const auto sphere = meshEdges(MeshShapes::sphere(1.0f, 32, 16));
-    check(count(sphere, crease) == 0 && count(sphere, boundary) == 0, "a fine sphere has no creases");
+    REQUIRE((count(sphere, crease) == 0 && count(sphere, boundary) == 0), "a fine sphere has no creases");
 }
 
-void meshShapesAreClosed() {
+TEST(Graphics_meshShapesAreClosed, Lattice::Fixture) {
     checkClosed(MeshShapes::box({1.0f, 0.5f, 0.25f}), "box is closed and outward");
     checkClosed(MeshShapes::sphere(1.0f, 24, 12), "sphere is closed and outward");
     const MeshData torus = MeshShapes::torus(1.0f, 0.3f, 32, 12);
     checkClosed(torus, "torus is closed and outward");
-    check(torus.triangles() == 2 * 32 * 12, "torus has 2 · segments · sides triangles");
+    REQUIRE((torus.triangles() == 2 * 32 * 12), "torus has 2 · segments · sides triangles");
 }
 
-void surfaceNetsOfSphereAndPlane() {
+TEST(Graphics_surfaceNetsOfSphereAndPlane, Lattice::Fixture) {
     const SurfaceGrid grid{.origin = glm::vec3(-1.0f), .cellSize = glm::vec3(0.0625f), .cells = glm::uvec3(32)};
     const auto sphere = [](glm::vec3 p) { return 0.7f - glm::length(p - glm::vec3(0.05f, -0.02f, 0.03f)); };
     const MeshData mesh = surfaceNets(grid, sampleGrid(grid, sphere));
-    check(!mesh.indices.empty(), "the sphere has a surface");
+    REQUIRE((!mesh.indices.empty()), "the sphere has a surface");
     checkClosed(mesh, "the sphere net is closed and faces the region");
     float worst = 0.0f;
     for (const MeshVertex& vertex : mesh.vertices) {
         worst = std::max(worst, std::abs(sphere(vertex.position)));
-        check(glm::dot(vertex.normal, glm::vec3(0.05f, -0.02f, 0.03f) - vertex.position) > 0.0f, "normals point inward");
+        REQUIRE((glm::dot(vertex.normal, glm::vec3(0.05f, -0.02f, 0.03f) - vertex.position) > 0.0f), "normals point inward");
     }
-    check(worst < 0.2f * 0.0625f, "sphere net vertices lie on the surface");
+    REQUIRE((worst < 0.2f * 0.0625f), "sphere net vertices lie on the surface");
 
     const MeshData plane = surfaceNets(grid, sampleGrid(grid, [](glm::vec3 p) { return p.y - 0.3f; }));
-    check(plane.triangles() == 2 * 31 * 31, "a plane through the grid: a quad per inner crossed edge");
+    REQUIRE((plane.triangles() == 2 * 31 * 31), "a plane through the grid: a quad per inner crossed edge");
     for (const MeshVertex& vertex : plane.vertices)
-        check(std::abs(vertex.position.y - 0.3f) < 1e-5f && vertex.normal.y > 0.999f, "plane net is flat and faces +y");
+        REQUIRE((std::abs(vertex.position.y - 0.3f) < 1e-5f && vertex.normal.y > 0.999f), "plane net is flat and faces +y");
 }
 
 /// A frame of 64×64 into a texture, read back as RGBA8.
@@ -178,11 +175,11 @@ void meshIsDrawnAndLit(Wgpu::Device& device) {
 
         auto pixels = drawFrame(device, layout, viewport);
         const auto at = [&](uint32_t x, uint32_t y) { return pixels[(y * 64 + x) * 4]; };
-        check(at(32, 32) > 100, "the lit sphere covers the center");
-        check(at(1, 1) == 0, "corners stay clear");
+        REQUIRE((at(32, 32) > 100), "the lit sphere covers the center");
+        REQUIRE((at(1, 1) == 0), "corners stay clear");
         viewport.setLights({});
         pixels = drawFrame(device, layout, viewport);
-        check(at(32, 32) < 50, "without lights only the ambient light is left");
+        REQUIRE((at(32, 32) < 50), "without lights only the ambient light is left");
 
         object.triangles = true;
         object.opacity = 0.5f;
@@ -194,13 +191,13 @@ void meshIsDrawnAndLit(Wgpu::Device& device) {
             object.display = display;
             pixels = drawFrame(device, layout, viewport);
         }
-        check(at(32, 32) == 0 && at(32 + 31, 32) == 0, "a sphere in wireframe: no faces, no creases inside");
+        REQUIRE((at(32, 32) == 0 && at(32 + 31, 32) == 0), "a sphere in wireframe: no faces, no creases inside");
         object.display = "hidden-removed";
         pixels = drawFrame(device, layout, viewport);
-        check(at(32, 32) > 200, "hidden lines removed: faces are filled");
+        REQUIRE((at(32, 32) > 200), "hidden lines removed: faces are filled");
     }
-    check(device.resources().size() == 0, "mesh resources are released");
-    check(Wgpu::errorCount() == errors, "mesh pipelines in every mode match the layouts");
+    REQUIRE((device.resources().size() == 0), "mesh resources are released");
+    REQUIRE((Wgpu::errorCount() == errors), "mesh pipelines in every mode match the layouts");
 }
 
 MeshData readMesh(Wgpu::Device& device, const SdfMesh& mesh) {
@@ -222,12 +219,12 @@ void sdfMeshMatchesTheCpu(Wgpu::Device& device) {
         const Boundaries::Space space{glm::vec3(-1.0f), glm::vec3(2.0f)};
         GpuBoundaries boundaries{device};
         SdfMesh mesh{device, boundaries, 48};
-        check(mesh.indexCount() == 0, "no boundaries, no surface");
+        REQUIRE((mesh.indexCount() == 0), "no boundaries, no surface");
         boundaries.set(space, shape.compile());
-        check(mesh.update(), "arrived boundaries build the net");
+        REQUIRE((mesh.update()), "arrived boundaries build the net");
         const Boundaries::Cpu::Geometry cpu{shape};
         const SurfaceGrid grid = mesh.grid();
-        check(grid.cells == glm::uvec3(48), "the grid covers the space in whole bricks");
+        REQUIRE((grid.cells == glm::uvec3(48)), "the grid covers the space in whole bricks");
         const MeshData expected = surfaceNets(grid, sampleGrid(grid, [&](glm::vec3 p) { return cpu.distance(p); }));
         const MeshData actual = readMesh(device, mesh);
         checkClosed(actual, "the GPU net is closed and faces the region");
@@ -245,28 +242,27 @@ void sdfMeshMatchesTheCpu(Wgpu::Device& device) {
             if (found != cpuVertices.end() && glm::length(found->second - vertex.position) < 1e-3f * grid.cellSize.x)
                 ++matched;
         }
-        check(matched * 1000 >= expected.vertices.size() * 998 && actual.vertices.size() * 1000 <= expected.vertices.size() * 1002,
-              "GPU vertices are the CPU ones");
-        check(actual.indices.size() * 1000 >= expected.indices.size() * 995 &&
-              actual.indices.size() * 1000 <= expected.indices.size() * 1005, "GPU faces are the CPU ones");
-        check(mesh.activeBricks() < 6 * 6 * 6, "empty bricks are skipped");
+        REQUIRE((matched * 1000 >= expected.vertices.size() * 998 && actual.vertices.size() * 1000 <= expected.vertices.size() * 1002), "GPU vertices are the CPU ones");
+        REQUIRE((actual.indices.size() * 1000 >= expected.indices.size() * 995 &&
+              actual.indices.size() * 1000 <= expected.indices.size() * 1005), "GPU faces are the CPU ones");
+        REQUIRE((mesh.activeBricks() < 6 * 6 * 6), "empty bricks are skipped");
 
         std::vector<MeshEdge> edges(mesh.edgeCount());
         device.readBuffer(*mesh.edges(), 0, std::as_writable_bytes(std::span(edges)));
-        check(std::ranges::none_of(edges, [](const MeshEdge& e) { return e.second.w == 0; }), "a closed net has no boundary");
+        REQUIRE((std::ranges::none_of(edges, [](const MeshEdge& e) { return e.second.w == 0; })), "a closed net has no boundary");
         // Two closed quad surfaces (the cylinder and the sphere): E = 2V − 8.
         const auto expectedEdges = 2 * int64_t(actual.vertices.size()) - 8;
-        check(std::abs(int64_t(edges.size()) - expectedEdges) * 200 <= expectedEdges, "one edge between neighbouring cells");
+        REQUIRE((std::abs(int64_t(edges.size()) - expectedEdges) * 200 <= expectedEdges), "one edge between neighbouring cells");
 
-        check(!mesh.update(), "nothing changed, nothing rebuilt");
+        REQUIRE((!mesh.update()), "nothing changed, nothing rebuilt");
         boundaries.set(space, (Shape::cylinder(0.37f, 0.57f).rounded(0.17f) - Shape::sphere(0.21f)).compile());
         const uint32_t before = mesh.indexCount();
-        check(mesh.update() && mesh.indexCount() < before, "new parameters rebuild the net");
+        REQUIRE((mesh.update() && mesh.indexCount() < before), "new parameters rebuild the net");
         mesh.resolution = 96;
-        check(mesh.update() && mesh.indexCount() > 2 * before, "a finer grid rebuilds the net");
+        REQUIRE((mesh.update() && mesh.indexCount() > 2 * before), "a finer grid rebuilds the net");
     }
-    check(device.resources().size() == 0, "the SDF mesh releases its resources");
-    check(Wgpu::errorCount() == errors, "surface nets passes are valid");
+    REQUIRE((device.resources().size() == 0), "the SDF mesh releases its resources");
+    REQUIRE((Wgpu::errorCount() == errors), "surface nets passes are valid");
 }
 
 constexpr unsigned char LayoutShader[] = {
@@ -287,7 +283,7 @@ void pipelinesShareTheCameraLayout(Wgpu::Device& device) {
         RenderPipeline deep{device, shader, {.depthFormat = Wgpu::TextureFormat::Depth32Float,
             .layouts = {&cameraLayout, &dataLayout}, .label = "deep"}};
     }
-    check(Wgpu::errorCount() == errors, "pipelines with and without depth on one camera layout");
+    REQUIRE((Wgpu::errorCount() == errors), "pipelines with and without depth on one camera layout");
     {
         const std::array<Wgpu::LayoutEntry, 1> cameraEntries{{{.binding = 0, .type = Wgpu::BindingType::Uniform}}};
         Wgpu::BindingLayout cameraLayout{device, cameraEntries, "camera"};
@@ -296,7 +292,7 @@ void pipelinesShareTheCameraLayout(Wgpu::Device& device) {
             RenderPipeline missing{device, shader, {.layouts = {&cameraLayout}, .label = "missing group 1"}};
         } catch (const Lattice::ExceptionBase&) {}
     }
-    check(Wgpu::errorCount() > errors, "a pipeline without the data group is reported");
+    REQUIRE((Wgpu::errorCount() > errors), "a pipeline without the data group is reported");
 }
 
 bool sceneResourcesOnDevice() {
@@ -310,21 +306,21 @@ bool sceneResourcesOnDevice() {
             Viewport viewport{layout, camera};
             TestObject marker{layout, GRAPHICS_SHADERS "/circle.wgsl"};
             viewport.setObjects({&marker});
-            check(viewport.objects().size() == 1, "viewport draws its objects");
+            REQUIRE((viewport.objects().size() == 1), "viewport draws its objects");
             // layout (camera group) + viewport (camera, lights, group) + object (layout,
             // uniform, group, shader, pipeline)
-            check(device.resources().size() == 9, "scene owns its GPU resources");
+            REQUIRE((device.resources().size() == 9), "scene owns its GPU resources");
         }
-        check(device.resources().size() == 0, "scene releases its resources");
+        REQUIRE((device.resources().size() == 0), "scene releases its resources");
         {
             RenderLayout layout{device, Wgpu::TextureFormat::BGRA8Unorm};
             Wgpu::GpuSoA table{device, "particles"};
             Spheres spheres{layout, table, {.x = "x", .y = "y", .z = "z"}, GRAPHICS_SHADERS "/spheres3d.wgsl"};
             spheres.setPalette({{1, 0, 0, 0.5f}, {0, 1, 0, 0.25f}});
-            check(spheres.count() == 0, "nothing drawn before a frame");
+            REQUIRE((spheres.count() == 0), "nothing drawn before a frame");
         }
-        check(device.resources().size() == 0, "spheres release their resources");
-        check(Wgpu::errorCount() == errors, "object pipeline matches the shared camera layout");
+        REQUIRE((device.resources().size() == 0), "spheres release their resources");
+        REQUIRE((Wgpu::errorCount() == errors), "object pipeline matches the shared camera layout");
         pipelinesShareTheCameraLayout(device);
         meshIsDrawnAndLit(device);
         sdfMeshMatchesTheCpu(device);
@@ -336,14 +332,6 @@ bool sceneResourcesOnDevice() {
 }
 }
 
-int main() {
-    cameraProjectsCenterRayForward();
-    freeControllerConsumesInput();
-    viewportHitTestAndLocalCursor();
-    orbitControllerKeepsDistance();
-    meshShapesAreClosed();
-    meshEdgesOfShapes();
-    surfaceNetsOfSphereAndPlane();
-    const bool gpu = sceneResourcesOnDevice();
-    std::cout << "Graphics: camera, controllers, mesh shapes, surface nets" << (gpu ? " and scene/spheres/mesh/SDF mesh resources" : "") << " passed\n";
-}
+TEST(Graphics_sceneResourcesOnDevice, Lattice::Fixture) { (void)sceneResourcesOnDevice(); }
+
+int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

@@ -1,3 +1,4 @@
+#include <lattice-test/Tests.hpp>
 // Registry logic always; device and resources only when an adapter is available.
 #include <algorithm>
 #include <array>
@@ -16,19 +17,16 @@
 #include <wgpu/Timer.hpp>
 
 namespace {
-void check(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
 
-void registryTracksLiveResources() {
+TEST(Wgpu_registryTracksLiveResources, Lattice::Fixture) {
     Wgpu::ResourceRegistry registry;
     const auto a = registry.add("Buffer", "uniform", 64);
     const auto b = registry.add("Shader", "scene", 0);
-    check(registry.size() == 2 && registry.bytes() == 64, "two live resources");
+    REQUIRE((registry.size() == 2 && registry.bytes() == 64), "two live resources");
     registry.remove(a);
     const auto rows = registry.snapshot();
-    check(rows.size() == 1 && rows[0].id == b && rows[0].label == "scene", "snapshot after removal");
-    check(registry.report().find("1 live, 0 bytes") != std::string::npos, "report summary");
+    REQUIRE((rows.size() == 1 && rows[0].id == b && rows[0].label == "scene"), "snapshot after removal");
+    REQUIRE((registry.report().find("1 live, 0 bytes") != std::string::npos), "report summary");
 }
 
 constexpr unsigned char TriangleShader[] = {
@@ -51,16 +49,16 @@ void gpuSoAMirrorsCpuTable(Wgpu::Device& device) {
     atoms.addCol<Kind>();
     atoms.addCol<PosY>();
     atoms.resize(3);
-    check(atoms.bytes().size() % 4 == 0, "SoA block is whole words");
+    REQUIRE((atoms.bytes().size() % 4 == 0), "SoA block is whole words");
 
     Wgpu::GpuSoA table{device, "atoms"};
-    check(table.wanted(), "an empty table wants the first upload");
+    REQUIRE((table.wanted()), "an empty table wants the first upload");
     table.upload(atoms);
     const auto first = table.generation();
-    check(table.rows() == 3 && table.columns() == 3, "schema follows the source");
-    check(table.column(1).type().is<uint8_t>() && table.column(2).size() == 3, "column views");
-    check(table.offset(atoms.column(2).name()) == atoms.columnOffset(2), "same layout as the source");
-    check(!table.wanted(), "upload is pending until read");
+    REQUIRE((table.rows() == 3 && table.columns() == 3), "schema follows the source");
+    REQUIRE((table.column(1).type().is<uint8_t>() && table.column(2).size() == 3), "column views");
+    REQUIRE((table.offset(atoms.column(2).name()) == atoms.columnOffset(2)), "same layout as the source");
+    REQUIRE((!table.wanted()), "upload is pending until read");
 
     atoms.at<PosX>(1) = 7.5f;
     table.upload(atoms);
@@ -70,19 +68,19 @@ void gpuSoAMirrorsCpuTable(Wgpu::Device& device) {
         const auto copy = device.readBuffer(view.buffer, 0, atoms.bytes().size());
         same = std::equal(copy.begin(), copy.end(), atoms.bytes().begin());
     });
-    check(same, "the GPU block is a byte copy of the CPU block");
-    check(seen && table.wanted(), "read takes the upload");
+    REQUIRE((same), "the GPU block is a byte copy of the CPU block");
+    REQUIRE((seen && table.wanted()), "read takes the upload");
 
     atoms.at<PosX>(0) = 1.0f;
     table.upload(atoms);
-    check(table.generation() == first, "same layout keeps the buffer");
+    REQUIRE((table.generation() == first), "same layout keeps the buffer");
     atoms.resize(100);
     table.upload(atoms);
-    check(table.generation() != first && table.rows() == 100, "growth recreates the buffer");
+    REQUIRE((table.generation() != first && table.rows() == 100), "growth recreates the buffer");
 
-    check(throws([&] { (void)table.column(0).values<float>(); }), "no host access to GPU columns");
-    check(throws([&] { table.addRow(1.0f, uint8_t{1}, 2.0f); }), "no host writes");
-    check(throws([&] { (void)table.offset("missing"); }), "unknown column");
+    REQUIRE((throws([&] { (void)table.column(0).values<float>(); })), "no host access to GPU columns");
+    REQUIRE((throws([&] { table.addRow(1.0f, uint8_t{1}, 2.0f); })), "no host writes");
+    REQUIRE((throws([&] { (void)table.offset("missing"); })), "unknown column");
 
     // GPU-owned table: columns and growth on the device, rows are kept by a GPU copy.
     Wgpu::GpuSoA owned{device, "owned"};
@@ -91,8 +89,8 @@ void gpuSoAMirrorsCpuTable(Wgpu::Device& device) {
     const auto before = owned.generation();
     owned.addColumn("kind", Lattice::tableType<uint32_t>());
     owned.resize(1000);
-    check(owned.rows() == 1000 && owned.columns() == 2 && owned.generation() != before, "GPU-owned growth");
-    check(owned.offset("kind") % 4 == 0, "GPU-owned offsets are word aligned");
+    REQUIRE((owned.rows() == 1000 && owned.columns() == 2 && owned.generation() != before), "GPU-owned growth");
+    REQUIRE((owned.offset("kind") % 4 == 0), "GPU-owned offsets are word aligned");
 
     // Writer thread uploads while this thread submits frames.
     std::thread writer([&] {
@@ -125,13 +123,12 @@ void layoutsAndTexturesOnDevice(Wgpu::Device& device) {
 
         Wgpu::Texture depth{device, {.width = 64, .height = 32, .format = Wgpu::TextureFormat::Depth32Float,
             .usage = Wgpu::TextureUsage::RenderAttachment, .label = "depth"}};
-        check(depth.view() && depth.width() == 64 && depth.format() == Wgpu::TextureFormat::Depth32Float,
-            "texture has a view");
+        REQUIRE((depth.view() && depth.width() == 64 && depth.format() == Wgpu::TextureFormat::Depth32Float), "texture has a view");
         Wgpu::CommandList commands{device};
         commands.submit();
     }
-    check(Wgpu::errorCount() == errors, "explicit layouts, bind groups and textures are valid");
-    check(device.resources().size() == 0, "layouts and textures are released");
+    REQUIRE((Wgpu::errorCount() == errors), "explicit layouts, bind groups and textures are valid");
+    REQUIRE((device.resources().size() == 0), "layouts and textures are released");
 }
 
 constexpr unsigned char DoubleShader[] = {
@@ -163,7 +160,7 @@ void computeDoublesAnArray(Wgpu::Device& device) {
             pass.setPipeline(pipeline);
             pass.setBindings(0, set);
             pass.dispatch(Wgpu::workgroups(count, 64));
-            check(throws([&] { commands.submit(); }), "submit waits for the open pass");
+            REQUIRE((throws([&] { commands.submit(); })), "submit waits for the open pass");
         }
         commands.submit();
 
@@ -172,11 +169,11 @@ void computeDoublesAnArray(Wgpu::Device& device) {
         bool all = true;
         for (size_t i = 0; i < count; ++i)
             all &= doubled[i] == 2.0f * float(i);
-        check(all, "every element doubled, the tail of the last workgroup included");
-        check(device.readBuffer(data, 4, 8).size() == 8, "partial read");
-        check(throws([&] { device.readBuffer(data, 2, 4); }), "unaligned read is rejected");
+        REQUIRE((all), "every element doubled, the tail of the last workgroup included");
+        REQUIRE((device.readBuffer(data, 4, 8).size() == 8), "partial read");
+        REQUIRE((throws([&] { device.readBuffer(data, 2, 4); })), "unaligned read is rejected");
     }
-    check(Wgpu::errorCount() == errors, "compute pipeline, pass and readback are valid");
+    REQUIRE((Wgpu::errorCount() == errors), "compute pipeline, pass and readback are valid");
 }
 
 void timerMeasuresPasses(Wgpu::Device& device) {
@@ -213,13 +210,13 @@ void timerMeasuresPasses(Wgpu::Device& device) {
         const double wall = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - started).count();
 
         const auto intervals = timer.read();
-        check(intervals.size() == 2 && intervals[0].name == "double", "intervals by name");
-        check(intervals[0].count == 2 && intervals[0].skipped == 1, "a full timer skips and counts");
-        check(intervals[0].nanoseconds > 0 && intervals[0].nanoseconds < wall, "GPU time within the wall");
-        check(intervals[1].count == 0 && intervals[1].skipped == 1, "no room for the copy interval");
-        check(timer.read()[0].count == 0, "read starts over");
+        REQUIRE((intervals.size() == 2 && intervals[0].name == "double"), "intervals by name");
+        REQUIRE((intervals[0].count == 2 && intervals[0].skipped == 1), "a full timer skips and counts");
+        REQUIRE((intervals[0].nanoseconds > 0 && intervals[0].nanoseconds < wall), "GPU time within the wall");
+        REQUIRE((intervals[1].count == 0 && intervals[1].skipped == 1), "no room for the copy interval");
+        REQUIRE((timer.read()[0].count == 0), "read starts over");
     }
-    check(Wgpu::errorCount() == errors, "timestamp queries are valid");
+    REQUIRE((Wgpu::errorCount() == errors), "timestamp queries are valid");
 }
 
 void mirrorCopiesOnTheOwnerThread(Wgpu::Device& device) {
@@ -229,7 +226,7 @@ void mirrorCopiesOnTheOwnerThread(Wgpu::Device& device) {
     Tasks::Queue owner;
     {
         Wgpu::GpuSoA table{device, {.table = atoms, .owner = owner}, "mirrored"};
-        check(table.rows() == 2 && table.idle(), "the first copy is made at once without a running owner");
+        REQUIRE((table.rows() == 2 && table.idle()), "the first copy is made at once without a running owner");
 
         std::atomic<bool> stop{false};
         std::thread thread([&] {
@@ -246,11 +243,11 @@ void mirrorCopiesOnTheOwnerThread(Wgpu::Device& device) {
         table.read([](const Wgpu::GpuSoA::View&) {});
         while (!table.idle())
             std::this_thread::yield();
-        check(table.rows() == 5, "the next copy is made by a command of the owner");
+        REQUIRE((table.rows() == 5), "the next copy is made by a command of the owner");
 
         table.detach();
         table.read([](const Wgpu::GpuSoA::View&) {});
-        check(table.idle(), "a detached mirror requests no copies");
+        REQUIRE((table.idle()), "a detached mirror requests no copies");
         stop = true;
         owner.wake();
         thread.join();
@@ -274,16 +271,16 @@ bool resourcesRegisterOnDevice() {
         Wgpu::BindingLayout layout{*device, entries, "scale"};
         const Wgpu::Binding binding{.binding = 0, .buffer = &uniform};
         Wgpu::BindingSet bindings{*device, layout, std::span(&binding, 1)};
-        check(device->resources().size() == 4 && device->resources().bytes() == 16, "resources are tracked");
+        REQUIRE((device->resources().size() == 4 && device->resources().bytes() == 16), "resources are tracked");
         const float scale[4] = {1, 1, 1, 1};
         device->writeBuffer(uniform, 0, std::as_bytes(std::span(scale)));
         Wgpu::CommandList commands{*device};
         commands.submit();
     }
-    check(device->resources().size() == 0, "RAII resources unregister");
+    REQUIRE((device->resources().size() == 0), "RAII resources unregister");
     // The adapter's limits, not WebGPU's defaults: room for tables of millions of rows.
     const auto limits = device->limits();
-    check(limits.maxStorageBinding >= (128ull << 20) && limits.maxBufferSize >= (256ull << 20), "device limits");
+    REQUIRE((limits.maxStorageBinding >= (128ull << 20) && limits.maxBufferSize >= (256ull << 20)), "device limits");
     std::cout << "Wgpu: limits — buffer " << (limits.maxBufferSize >> 20) << " MiB, storage binding "
               << (limits.maxStorageBinding >> 20) << " MiB, " << limits.maxWorkgroupsPerDimension << " workgroups\n";
     layoutsAndTexturesOnDevice(*device);
@@ -291,14 +288,12 @@ bool resourcesRegisterOnDevice() {
     timerMeasuresPasses(*device);
     gpuSoAMirrorsCpuTable(*device);
     mirrorCopiesOnTheOwnerThread(*device);
-    check(device->resources().size() == 0, "GpuSoA releases its buffers");
+    REQUIRE((device->resources().size() == 0), "GpuSoA releases its buffers");
     delete device;
     return true;
 }
 }
 
-int main() {
-    registryTracksLiveResources();
-    const bool device = resourcesRegisterOnDevice();
-    std::cout << "Wgpu: registry" << (device ? ", device resources, layouts, textures, compute, timer, readback and GpuSoA (mirror)" : "") << " passed\n";
-}
+TEST(Wgpu_resourcesRegisterOnDevice, Lattice::Fixture) { (void)resourcesRegisterOnDevice(); }
+
+int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

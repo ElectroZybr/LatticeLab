@@ -54,7 +54,8 @@ CLI = ["on"]
 
 ## Тесты
 
-У каждого модуля одна цель тестов, без runtime:
+У каждого модуля одна цель тестов на [lattice-test](../../../Lattice/libs/lattice-test/README.md).
+Тесты библиотек не линкуют runtime; интеграционные тесты композиции подключают его явно:
 
 ```sh
 xmake build -y Boundaries.tests && xmake run Boundaries.tests

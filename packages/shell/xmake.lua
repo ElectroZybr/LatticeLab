@@ -30,6 +30,7 @@ target("Shell")
     add_deps("Shell.core")
 
 target("Shell.tests")
+    add_packages("lattice-test")
     set_kind("binary")
     set_targetdir("$(builddir)/tests")
     add_files("tests/*.cpp")

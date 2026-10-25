@@ -7,6 +7,7 @@ target("StdData")
     add_packages("lattice", {links = {}, syslinks = {}, public = true})
 
 target("StdData.tests")
+    add_packages("lattice-test")
     set_kind("binary")
     set_targetdir("$(builddir)/tests")
     add_files("tests/*.cpp")

@@ -1,3 +1,4 @@
+#include <lattice-test/Tests.hpp>
 // Plain integrators over plain storage: no runtime in this executable.
 #include <cmath>
 #include <functional>
@@ -8,9 +9,6 @@
 using namespace ParticleDynamics;
 
 namespace {
-void check(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
-}
 
 /// The rest of a step, as a pipeline would run it between the integrator's halves.
 struct Rest final : Lattice::PipelineAPI {
@@ -19,7 +17,7 @@ struct Rest final : Lattice::PipelineAPI {
     void run() override { ++runs; if (work) work(); }
 };
 
-void verletMovesMobileParticles() {
+TEST(Integrators_verletMovesMobileParticles, Lattice::Fixture) {
     ParticleStorage storage;
     storage.add({0, 0, 0}, {1, 2, 0});
     storage.add({5, 5, 5}, {1, 1, 1}, true);
@@ -28,18 +26,18 @@ void verletMovesMobileParticles() {
         Rest rest;
         Integrators::Verlet verlet{storage, rest};
         verlet.dt = 0.5f;
-        check(storage.has("PrevForceX"), "Verlet adds its columns");
+        REQUIRE((storage.has("PrevForceX")), "Verlet adds its columns");
         verlet.step();
-        check(rest.runs == 1, "the rest of the step runs once, between the halves");
+        REQUIRE((rest.runs == 1), "the rest of the step runs once, between the halves");
         const auto position = storage.get<Pos>(0);
-        check(std::abs(position.x - 0.5f) < 1e-6f && std::abs(position.y - 1.0f) < 1e-6f, "mobile particle moved");
-        check(storage.get<Pos>(1).x == 5.0f, "fixed particle stays");
+        REQUIRE((std::abs(position.x - 0.5f) < 1e-6f && std::abs(position.y - 1.0f) < 1e-6f), "mobile particle moved");
+        REQUIRE((storage.get<Pos>(1).x == 5.0f), "fixed particle stays");
     }
-    check(!storage.has("PrevForceX"), "Verlet removes its columns");
+    REQUIRE((!storage.has("PrevForceX")), "Verlet removes its columns");
 }
 
 /// Under a constant force the position follows x = v·t + ½(F/m)·t² exactly.
-void verletFollowsConstantForce() {
+TEST(Integrators_verletFollowsConstantForce, Lattice::Fixture) {
     ParticleStorage storage;
     storage.add({0, 0, 0}, {1, 0, 0});
     storage.at<InvMass>(0) = 0.5f;
@@ -54,13 +52,9 @@ void verletFollowsConstantForce() {
     const float t = 5.0f;
     const auto position = storage.get<Pos>(0);
     const auto velocity = storage.get<Vel>(0);
-    check(std::abs(position.x - t) < 1e-4f && std::abs(position.y - 0.5f * 2.0f * t * t) < 1e-3f, "position under a constant force");
-    check(std::abs(velocity.y - 2.0f * t) < 1e-4f, "velocity under a constant force");
+    REQUIRE((std::abs(position.x - t) < 1e-4f && std::abs(position.y - 0.5f * 2.0f * t * t) < 1e-3f), "position under a constant force");
+    REQUIRE((std::abs(velocity.y - 2.0f * t) < 1e-4f), "velocity under a constant force");
 }
 }
 
-int main() {
-    verletMovesMobileParticles();
-    verletFollowsConstantForce();
-    std::cout << "Integrators: Verlet passed\n";
-}
+int main() { return Lattice::Test::instance().runAll() == 0 ? 0 : 1; }

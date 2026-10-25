@@ -17,6 +17,7 @@ target("Bench")
     add_deps("Bench.core")
 
 target("Bench.tests")
+    add_packages("lattice-test")
     set_kind("binary")
     set_targetdir("$(builddir)/tests")
     add_files("tests/*.cpp")

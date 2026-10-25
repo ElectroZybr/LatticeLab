@@ -19,6 +19,7 @@ target("Wgpu")
     add_packages("lattice-logger", {public = true})
 
 target("Wgpu.tests")
+    add_packages("lattice-test")
     set_kind("binary")
     set_targetdir("$(builddir)/tests")
     add_rules("utils.bin2c", {extensions = {".wgsl"}})

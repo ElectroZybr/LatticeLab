@@ -41,6 +41,7 @@ target("Boundaries.wgpu")
 
 -- The model, every backend and their equivalence on the same data (GPU skipped without an adapter).
 target("Boundaries.tests")
+    add_packages("lattice-test")
     set_kind("binary")
     set_targetdir("$(builddir)/tests")
     add_files("tests/*.cpp")

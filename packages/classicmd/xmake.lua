@@ -14,6 +14,7 @@ target("ClassicMD")
     add_deps("Lattice", "ClassicMD.core")
 
 target("ClassicMD.tests")
+    add_packages("lattice-test")
     set_kind("binary")
     set_targetdir("$(builddir)/tests")
     add_files("tests/*.cpp")

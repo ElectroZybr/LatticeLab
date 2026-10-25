@@ -116,6 +116,10 @@ packages/stdio/
 
 ## Тесты
 
+- Фреймворк — [lattice-test](../../../Lattice/libs/lattice-test/README.md):
+  `<lattice-test/Tests.hpp>`, `TEST`, `REQUIRE`, `CHECK`; цель подключает пакет `lattice-test`.
+  Свои `check()` и ручные списки запуска сценариев не нужны.
+
 - Тесты модуля — `tests/`, одна цель `<Name>.tests`, без runtime: модель, бэкенды и их
   эквивалентность вместе.
 - GPU-проверки пропускаются без адаптера; после них — ни одной ошибки валидации и ни одного
