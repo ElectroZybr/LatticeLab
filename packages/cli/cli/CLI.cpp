@@ -83,9 +83,10 @@ std::string formatExport(
             formattedValue = std::format("{} {}", preview.markup(), formattedValue);
         }
         return std::format(
-            "<param>@</> {} <mut>= {}</> <mut2>#{}</>",
+            "<param>@</> {} <mut>= {}{}</> <mut2>#{}</>",
             name,
             formattedValue,
+            Lattice::TextMarkup::escape(formatRules(exports.rules(entry.exportId))),
             entry.exportId
         );
     }
@@ -230,7 +231,8 @@ void CLI::showExports(Lattice::ActionContext& context) const {
                 preview.append("●", Lattice::parseTextStyle(value->get<std::string>()));
                 text = std::format("{} {}", preview.markup(), text);
             }
-            return std::format("<param>@</> {} <mut>= {}</> <mut2>#{}</>", name, text, id);
+            return std::format("<param>@</> {} <mut>= {}{}</> <mut2>#{}</>", name, text,
+                Lattice::TextMarkup::escape(formatRules(exports_.rules(id))), id);
         }
         std::string arguments;
         const auto types = exports_.argumentTypes(id);

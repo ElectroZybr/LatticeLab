@@ -27,7 +27,7 @@ struct Settings {
 };
 void composeRun(NodeBuild root) {
     auto settings = root.emplace<Settings>("settings");
-    settings.param("dt", &Settings::dt);
+    settings.param("dt", &Settings::dt).range(0.0, 10.0);
     settings.param("iterations", &Settings::iterations);
     settings.param("untouched", &Settings::untouched);
     settings.param("enabled", &Settings::enabled);
@@ -111,6 +111,9 @@ struct Fixture {
         return path;
     }
     void load(const Document& document) { action("load", write(document).string()); }
+    const std::vector<std::string>& warnings() {
+        return static_cast<Serialization::Serializer*>(runtime.nodes.registry.require(serializer).object.ptr)->warnings();
+    }
     Ref<Settings> settings() {
         const auto run = runtime.nodes.registry.find("run", root, runtime.blueprints.resolve("TestRun"));
         check(run != InvalidNodeId, "Run branch was not created");
@@ -132,9 +135,9 @@ void roundTrip(const std::filesystem::path& project) {
     check(settings->untouched == 99, "Unlisted parameter was changed");
     f.action("load");
     check(constructions == before + 1, "Reload duplicated an existing branch");
-    f.runtime.nodes.exports.set(f.runtime.nodes.exports.find(settings.id(), "dt"), Value{0.5});
+    check(f.runtime.nodes.exports.set(f.runtime.nodes.exports.find(settings.id(), "dt"), Value{0.5}).ok(), "dt write");
     settings->untouched = 123;
-    f.runtime.nodes.exports.set(f.runtime.nodes.exports.find(settings.id(), "label"), Value{"saved"});
+    check(f.runtime.nodes.exports.set(f.runtime.nodes.exports.find(settings.id(), "label"), Value{"saved"}).ok(), "label write");
     f.action("save");
     auto saved = f.io->read(f.directory / "config.yaml");
     check(params(saved).at("dt").get<double>() == 0.5, "Current parameter was not saved");
@@ -161,7 +164,7 @@ void explicitLayer(const std::filesystem::path& project) {
     settings->untouched = 456;
     auto& nested = *std::get<ArrayPtr>(settings->metadata.at("nested"));
     *std::get<StringPtr>(nested.front()) = "internal";
-    rejects([&] { nodes.exports.set(dt, Value{"wrong type"}); });
+    check(!nodes.exports.set(dt, Value{"wrong type"}), "A value of another type is refused");
     f.action("save");
     auto saved = f.io->read(f.directory / "config.yaml");
     auto& values = params(saved);
@@ -249,23 +252,30 @@ void existingAndTypes(const std::filesystem::path& project) {
     f.load(configuration(Object{{"dt", 1.0}}));
     f.load(configuration(Object{{"dt", int64_t(2)}, {"iterations", 8.0}}, false));
     check(f.settings()->dt == 2 && f.settings()->iterations == 8, "Numeric conversion failed");
-    rejects([&] { f.load(configuration(Object{{"dt", "wrong"}})); });
-    rejects([&] { f.load(configuration(Object{{"enabled", int64_t(1)}})); });
-    rejects([&] { f.load(configuration(Object{{"iterations", 1.25}})); });
-    rejects([&] { f.load(configuration(Object{{"color", Array{1.0, 2.0}}})); });
-    rejects([&] { f.load(configuration(Object{{"missing", 1.0}})); });
+    // Values that do not fit and keys that name nothing are skipped with a warning.
+    for (const auto& skipped : {Object{{"dt", "wrong"}}, Object{{"dt", 50.0}}, Object{{"enabled", int64_t(1)}},
+                                Object{{"iterations", 1.25}}, Object{{"color", Array{1.0, 2.0}}},
+                                Object{{"missing", 1.0}}, Object{{"missing", Object{}}}}) {
+        f.load(configuration(skipped, false));
+        check(f.warnings().size() == 1, "A skipped key is reported once");
+    }
+    check(f.settings()->dt == 2 && f.settings()->iterations == 8 && f.settings()->enabled, "Skipped values were applied");
+    f.load(configuration(Object{{"dt", 3.0}, {"missing", 1.0}}, false));
+    check(f.settings()->dt == 3 && f.warnings().size() == 1, "Valid values load next to skipped ones");
     rejects([&] { f.load(configuration(Object{{"step", int64_t(1)}})); });
 }
 
 void treeErrors(const std::filesystem::path& project) {
     Fixture f(project);
-    rejects([&] { f.load(configuration({}, false)); });
+    f.load(configuration({}, false));
+    check(f.warnings().size() == 1, "A plain key for a missing branch is skipped: it cannot be built");
     auto doc = tree(Object{{"Missing:x", Object{}}});
     rejects([&] { f.load(doc); });
     f.load(configuration({}));
     doc = tree(Object{{"Serialization:run", Object{}}});
     rejects([&] { f.load(doc); });
-    rejects([&] { f.load(Document{Object{{"Lattice", Object{{"typo", true}}}}}); });
+    f.load(Document{Object{{"Lattice", Object{{"typo", true}}}}});
+    check(f.warnings().size() == 1, "An unknown top-level key is a warning");
     doc = tree(Object{{"run", Object{}}, {"TestRun:run", Object{}}});
     rejects([&] { f.load(doc); });
     const auto run = f.runtime.nodes.registry.find("run", f.root, f.runtime.blueprints.resolve("TestRun"));

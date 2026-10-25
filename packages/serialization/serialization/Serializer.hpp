@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 #include <Lattice/kernel/NodeSystem.hpp>
 #include <stdio/IOSubsystem.hpp>
 
@@ -23,6 +24,8 @@ public:
     void load(std::optional<std::string> path);
     void save(std::optional<std::string> path);
     std::string status() const;
+    /// What the last load skipped: values that were refused, keys that name nothing.
+    const std::vector<std::string>& warnings() const { return warnings_; }
 
 private:
     Lattice::NodeSystem& nodes_;
@@ -35,12 +38,14 @@ private:
     uint64_t observer_;
     std::unordered_map<Lattice::ExportId, Lattice::Value> overrides_;
     std::unordered_map<Lattice::NodeId, uint64_t> declarations_;
+    std::vector<std::string> warnings_;
 
     void changed(Lattice::ExportId id, Lattice::ParamChange change);
     Lattice::Object layer(Lattice::NodeId owner);
     std::string key(Lattice::NodeId owner) const;
     bool declared(Lattice::NodeId owner) const;
     void checkRoot() const;
+    void warn(std::string text);
     void visit(Lattice::NodeId owner, Lattice::Object& config, const std::string& path);
     Lattice::NodeId child(Lattice::NodeId parent, std::string_view key, const std::string& path);
 };

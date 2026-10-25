@@ -49,7 +49,7 @@ extern "C" void compose(NodeBuild root) {
 
     auto integrator = root.emplace<Integrators::Verlet>("integrator", atoms);
     integrator.executeOn(commands);
-    integrator.param("dt", &Integrators::Verlet::dt);
+    integrator.param("dt", &Integrators::Verlet::dt).range(1e-6f, 0.1f);
 
     // The step: the integrator's halves around constraints and forces, each a node.
     auto step = root.branch("step");

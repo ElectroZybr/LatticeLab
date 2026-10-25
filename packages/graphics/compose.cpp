@@ -58,22 +58,23 @@ auto composeOrbitCamera(NodeBuild& slot) {
 
 // Material and display modes of a drawn mesh.
 void exportMesh(Lattice::ObjectBuild<MeshObject>& mesh) {
-    mesh.param("display", &MeshObject::display);
+    mesh.param("display", &MeshObject::display)
+        .choices({"shaded", "shaded-edges", "hidden-removed", "hidden-visible", "wireframe"});
     mesh.param("color", &MeshObject::color);
-    mesh.param("opacity", &MeshObject::opacity);
+    mesh.param("opacity", &MeshObject::opacity).range(0.0f, 1.0f);
     mesh.param("specular", &MeshObject::specular);
     mesh.param("shininess", &MeshObject::shininess);
     mesh.param("cullBack", &MeshObject::cullBack);
     mesh.param("fillColor", &MeshObject::fillColor);
     mesh.param("edgeColor", &MeshObject::edgeColor);
-    mesh.param("edgeWidth", &MeshObject::edgeWidth);
+    mesh.param("edgeWidth", &MeshObject::edgeWidth).range(0.1f, 16.0f);
     mesh.param("hiddenColor", &MeshObject::hiddenColor);
-    mesh.param("hiddenWidth", &MeshObject::hiddenWidth);
+    mesh.param("hiddenWidth", &MeshObject::hiddenWidth).range(0.1f, 16.0f);
     mesh.param("dashLength", &MeshObject::dashLength);
-    mesh.param("creaseAngle", &MeshObject::creaseAngle);
+    mesh.param("creaseAngle", &MeshObject::creaseAngle).range(0.0f, 180.0f);
     mesh.param("triangles", &MeshObject::triangles);
     mesh.param("triangleColor", &MeshObject::triangleColor);
-    mesh.param("triangleWidth", &MeshObject::triangleWidth);
+    mesh.param("triangleWidth", &MeshObject::triangleWidth).range(0.1f, 16.0f);
 }
 
 Lattice::ObjectBuild<Light> addLight(NodeBuild& scene, std::string_view name, Light light) {
@@ -114,7 +115,7 @@ extern "C" void compose(NodeBuild root) {
     boundaries.onRetire([](GpuBoundaries& self) { self.detach(); });
     boundaries.readyToDestroy([](const GpuBoundaries& self) { return self.idle(); });
     auto walls = root.emplace<SdfMesh>("walls", device.ref(), boundaries, 128u);
-    walls.param("resolution", &SdfMesh::resolution);
+    walls.param("resolution", &SdfMesh::resolution).range(8u, 1024u);
     walls.onMaintain([](SdfMesh& mesh) { mesh.update(); });
 
     // Demo mesh: shared data, drawn by the viewports' mesh objects.

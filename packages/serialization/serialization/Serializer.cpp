@@ -1,4 +1,5 @@
 #include "Serializer.hpp"
+#include <lattice-logger/Logger.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -150,6 +151,11 @@ Object Serializer::layer(NodeId owner) {
     return result;
 }
 
+void Serializer::warn(std::string text) {
+    Logger::warning("Serializer", "{}", text);
+    warnings_.push_back(std::move(text));
+}
+
 void Serializer::checkRoot() const {
     const auto* node = nodes_.registry.get(root_);
     if (!node || node->state != NodeState::Active || nodes_.registry.generation(root_) != generation_)
@@ -168,6 +174,7 @@ void Serializer::load(std::optional<std::string> path) {
         return;
     }
     auto document = io_.read(input);
+    warnings_.clear();
     auto* section = document.get("Lattice");
     if (!section) throw Error("'{}' has no [Lattice] section", input.string());
     visit(root_, object(*section, "Lattice"), "Lattice");
@@ -234,6 +241,8 @@ NodeId Serializer::child(NodeId parent, std::string_view key, const std::string&
     } else {
         if (typed && named && !name.empty()) throw Error("Blueprint does not match existing branch '{}'", path);
         const auto* blueprint = nodes_.blueprints.get(type);
+        // A plain key that names nothing is a typo or a leftover, not a branch to build.
+        if (!typed && (!blueprint || !blueprint->meta.compose)) return InvalidNodeId;
         if (!blueprint || !blueprint->meta.compose)
             throw Error("Missing branch '{}' needs a composable Type:name key", path);
         id = nodes_.builder.add(parent, type, typed ? name : std::string_view{});
@@ -256,15 +265,28 @@ void Serializer::visit(NodeId owner, Object& config, const std::string& path) {
         }
         if (nodes_.exports.get(id)->kind != ExportKind::Param)
             throw Error("'{}.{}' is an action, not a parameter", path, name);
-        auto converted = parameter(value, nodes_.exports.value(id), path + "." + name);
-        nodes_.exports.set(id, converted);
+        // A value that does not fit is skipped: the param keeps its value, the launch goes on.
+        const auto param = path + "." + name;
+        Value converted;
+        try {
+            converted = parameter(value, nodes_.exports.value(id), param);
+        } catch (const Error& error) {
+            warn(std::format("{}; not applied", error.what()));
+            continue;
+        }
+        if (const auto result = nodes_.exports.set(id, converted); !result)
+            warn(std::format("'{}' not applied: {}", param, result.rejection().message));
     }
     std::ranges::sort(children);
     std::unordered_set<NodeId> visited;
     for (const auto& name : children) {
         const auto childPath = path + "/" + name;
-        auto& branch = object(config.at(name), childPath);
         const auto id = child(owner, name, childPath);
+        if (id == InvalidNodeId) {
+            warn(std::format("'{}' names no parameter or branch: skipped", childPath));
+            continue;
+        }
+        auto& branch = object(config.at(name), childPath);
         if (!visited.insert(id).second) throw Error("Duplicate child at '{}'", childPath);
         visit(id, branch, childPath);
     }

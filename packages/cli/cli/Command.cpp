@@ -25,6 +25,59 @@ std::optional<Lattice::ExportId> parseExportId(std::string_view command) {
     return id;
 }
 
+std::string number(double value) {
+    return Lattice::Value{value}.toString();
+}
+
+}
+
+std::string formatRules(const Lattice::ParamRules& rules) {
+    std::string result;
+    if (rules.min && rules.max)
+        result += std::format(" [{} … {}]", number(*rules.min), number(*rules.max));
+    if (!rules.choices.empty()) {
+        result += " ∈ {";
+        for (size_t i = 0; i < rules.choices.size(); ++i)
+            result += (i ? ", " : "") + rules.choices[i].toString();
+        result += "}";
+    }
+    if (rules.maxLength)
+        result += std::format(" ≤ {} chars", *rules.maxLength);
+    return result;
+}
+
+void CommandDispatcher::refused(
+    Terminal& terminal,
+    std::string_view name,
+    std::string_view input,
+    const Lattice::ParamRejection& rejection,
+    const Lattice::ParamRules& rules
+) const {
+    reply(terminal, Level::Warning, std::format("Cannot set '{}': {}", name, rejection.message));
+    using Lattice::TextMarkup::escape;
+    std::string details;
+    // The part of the input at fault, under the input as it was typed.
+    if (rejection.begin < rejection.end && rejection.end <= input.size()) {
+        const std::string indent(4 + name.size() + 1, ' ');
+        details += std::format("    <mut>{}</> {}<err><b>{}</></>{}\n", escape(name),
+            escape(input.substr(0, rejection.begin)),
+            escape(input.substr(rejection.begin, rejection.end - rejection.begin)),
+            escape(input.substr(rejection.end)));
+        details += std::format("{}{}<err>^{}</>\n", indent, std::string(rejection.begin, ' '),
+            std::string(rejection.end - rejection.begin - 1, '~'));
+    }
+    if (!rejection.expected.empty()) {
+        std::string expected;
+        for (const auto& item : rejection.expected)
+            expected += (expected.empty() ? "" : ", ") + escape(item);
+        details += std::format("    <mut>expected:</> {}\n", expected);
+    }
+    // Range and choice refusals name what is allowed already.
+    const bool named = rejection.code == Lattice::ParamError::Range || rejection.code == Lattice::ParamError::Choice;
+    if (const auto allowed = formatRules(rules); !allowed.empty() && !named)
+        details += std::format("    <mut>allowed:</>{}\n", escape(allowed));
+    if (!details.empty())
+        terminal.write(TextFormatter::format(*theme_, "{}", details).render());
 }
 
 void CommandDispatcher::reply(Terminal& terminal, Level level, std::string_view text) const {
@@ -182,7 +235,10 @@ void CommandDispatcher::execute(
             return;
         }
 
-        exports_.set(resolved, *value);
+        if (const auto result = exports_.set(resolved, *value); !result) {
+            refused(terminal, name, argument, result.rejection(), exports_.rules(resolved.id));
+            return;
+        }
         reply(terminal, std::format("{} = {}", name, resolved.get(resolved.object).toString()));
     } catch (const std::exception& error) {
         reply(terminal, Level::Error, std::format("Command failed: {}", error.what()));

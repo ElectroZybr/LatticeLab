@@ -250,8 +250,9 @@ void ActionRouter::tick() {
                     if (input)
                         value += input->axis(source);
 
+            // Input writes the axis as it is: a refusal leaves the param, nothing to report.
             if (target.set)
-                target.set(target.object, Lattice::Value{value});
+                (void)target.set(target.object, Lattice::Value{value});
 
             continue;
         }
@@ -264,8 +265,9 @@ void ActionRouter::tick() {
                     if (input)
                         value += input->axis2(source);
 
+            // Input writes the axis as it is: a refusal leaves the param, nothing to report.
             if (target.set)
-                target.set(target.object, Lattice::Value{value});
+                (void)target.set(target.object, Lattice::Value{value});
 
             continue;
         }
@@ -307,13 +309,13 @@ void ActionRouter::tick() {
                     break;
 
                 case Target::Toggle:
-                    target.set(target.object, Lattice::Value{
+                    (void)target.set(target.object, Lattice::Value{
                         !target.get(target.object).get<bool>()
                     });
                     break;
 
                 case Target::Add:
-                    target.set(target.object, Lattice::Value{
+                    (void)target.set(target.object, Lattice::Value{
                         target.get(target.object).get<double>() + binding->delta
                     });
                     break;
