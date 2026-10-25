@@ -215,6 +215,45 @@ void showsRefusalsAndRules() {
     runtime.nodes.ops.destroyBranch(rootId);
 }
 
+struct Backend {
+    virtual ~Backend() = default;
+    virtual int kind() const = 0;
+};
+struct SlowBackend final : Backend { int kind() const override { return 1; } };
+struct FastBackend final : Backend { int kind() const override { return 2; } };
+auto composeSlow(NodeBuild& slot) { return slot.construct<SlowBackend, Backend>(); }
+auto composeFast(NodeBuild& slot) { return slot.construct<FastBackend, Backend>(); }
+struct BackendUser {
+    explicit BackendUser(Backend& backend) : backend(backend) {}
+    Backend& backend;
+};
+void composePendingRun(NodeBuild root) {
+    auto backend = root.addSlot<Backend>("backend");
+    root.emplace<BackendUser>("user", backend.ref());
+}
+
+void listsAndMakesPendingChoices() {
+    Context runtime;
+    const auto rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
+    runtime.blueprints.addImplementation(implementation<Backend, composeSlow>("Slow"), "Test");
+    runtime.blueprints.addImplementation(implementation<Backend, composeFast>("Fast"), "Test");
+    const auto branch = runtime.nodes.builder.add(rootId, runtime.blueprints.addComposition("PendingRun", composePendingRun), "pending");
+    {
+        NodeBuild root{rootId, runtime.nodes};
+        auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
+        const auto choice = root.exports().pending().front().param;
+        terminal->lines = {"choices", std::format("#{} Fast", choice)};
+        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
+        cli.globalAction("choices", &Console::CLI::showChoices);
+        cli->setTerminals({terminal.get()});
+        cli->run([&] { cli->processCommands(); });
+        check(terminal->output.find("backend ∈ {Slow, Fast}") != std::string::npos, "pending choices are listed");
+        runtime.nodes.ops.maintain();
+        check(NodeBuild{branch, runtime.nodes}.require<BackendUser>("user")->backend.kind() == 2, "the CLI choice built the branch");
+    }
+    runtime.nodes.ops.destroyBranch(rootId);
+}
+
 struct RunningCLI {
     Console::CLI& cli;
     std::thread thread;
@@ -310,6 +349,7 @@ int main() {
     explicitAssignmentsAndReset();
     assignsByExportIdWithoutContext();
     showsRefusalsAndRules();
+    listsAndMakesPendingChoices();
     commandsRunOnHostAndSurviveErrors();
     removingTerminalCancelsRequestsAndStopDoesNotWait();
     std::cout << "CLI: arguments, tree paths and scripted terminal passed\n";

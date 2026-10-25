@@ -37,6 +37,22 @@ void composeRun(NodeBuild root) {
     settings.param("metadata", &Settings::metadata);
     settings.action("step", &Settings::step);
 }
+struct Backend {
+    virtual ~Backend() = default;
+    virtual int kind() const = 0;
+};
+struct SlowBackend final : Backend { int kind() const override { return 1; } };
+struct FastBackend final : Backend { int kind() const override { return 2; } };
+auto composeSlow(NodeBuild& slot) { return slot.construct<SlowBackend, Backend>(); }
+auto composeFast(NodeBuild& slot) { return slot.construct<FastBackend, Backend>(); }
+struct BackendUser {
+    explicit BackendUser(Backend& backend) : backend(backend) {}
+    Backend& backend;
+};
+void composePendingRun(NodeBuild root) {
+    auto backend = root.addSlot<Backend>("backend");
+    root.emplace<BackendUser>("user", backend.ref());
+}
 void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
@@ -452,6 +468,25 @@ void separateIOBranches(const std::filesystem::path& project) {
 
 }
 
+// A branch that needs a choice waits; the configuration makes it, maintain builds the branch.
+void pendingChoice(const std::filesystem::path& project) {
+    Fixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.blueprints.addImplementation(implementation<Backend, composeSlow>("Slow"), "Test");
+    nodes.blueprints.addImplementation(implementation<Backend, composeFast>("Fast"), "Test");
+    nodes.blueprints.addComposition("PendingRun", composePendingRun);
+    f.load(tree(Object{{"PendingRun:pending", Object{{"backend", "Fast"}}}}));
+    check(f.warnings().empty(), "A choice for a pending branch is not a skipped key");
+    nodes.ops.maintain();
+    const auto branch = nodes.registry.find("pending", f.root, nodes.blueprints.resolve("PendingRun"));
+    check(branch != InvalidNodeId, "Pending branch is missing");
+    check(NodeBuild{branch, nodes}.require<BackendUser>("user")->backend.kind() == 2, "The loaded choice built the branch");
+    f.action("save");
+    auto saved = f.io->read(f.directory / "config.yaml");
+    const auto& run = saved.get("Lattice")->require<Object>().at("PendingRun:pending").require<Object>();
+    check(run.at("backend").get<std::string>() == "Fast", "The choice is saved as an explicit value");
+}
+
 int main(int argc, char** argv) {
     if (argc != 2) { std::cerr << "Pass the LatticeLab project directory\n"; return 2; }
     try {
@@ -470,7 +505,8 @@ int main(int argc, char** argv) {
         yamlIO(project);
         compositionLifetime(project);
         separateIOBranches(project);
-        std::cout << "Serialization: 12 integration scenarios passed\n";
+        pendingChoice(project);
+        std::cout << "Serialization: 13 integration scenarios passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

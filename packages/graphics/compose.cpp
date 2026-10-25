@@ -20,12 +20,6 @@
 #include <shell/WindowAPI.hpp>
 #include <wgpu/GpuSoA.hpp>
 
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "Graphics",
-    .version = {1, 0, 0},
-    .dependencies = {{.id = "WGPU", .min = {1, 0, 0}}},
-};
-
 namespace {
 
 // Input of any camera controller, declared once on TransformController.
@@ -95,6 +89,17 @@ Lattice::ObjectBuild<Light> addLight(NodeBuild& scene, std::string_view name, Li
 //   Render (surface, depth, pipeline layout inside) →
 //   GPU data shared by the viewports (a copy of the simulation's particles) →
 //   viewports: each is a scene — area, camera, controller and what it draws.
+constinit const Lattice::Implementation implementations[] = {
+    Lattice::implementation<TransformController, composeFreeCamera>("FreeCamera"),
+};
+
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "Graphics",
+    .version = {1, 0, 0},
+    .dependencies = {{.id = "WGPU", .min = {1, 0, 0}}},
+    .implementations = implementations,
+};
+
 extern "C" void compose(NodeBuild root) {
     auto device = root.mount<Wgpu::Device>();
     auto render = root.construct<Render, FrameAPI>(device.ref(), root.require<WindowAPI>("window"));
@@ -129,8 +134,7 @@ extern "C" void compose(NodeBuild root) {
         camera.param("position", camera->transform().position);
         auto view = viewport.construct<Viewport>(render->layout(), camera);
         view.param("ambient", &Viewport::ambient);
-        auto controller = viewport.addSlot<TransformController>("controller");
-        controller.choice("Graphics::FreeCamera", composeFreeCamera);
+        viewport.addSlot<TransformController>("controller");
         viewport.emplace<Spheres, SceneObject>("particles", render->layout(), particles,
             SphereColumns{
                 .x = std::string(Lattice::typeName<Pos::X>()),

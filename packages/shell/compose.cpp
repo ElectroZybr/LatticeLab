@@ -11,12 +11,6 @@
 #include <shell/Window.hpp>
 #include <shell/WindowAPI.hpp>
 
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "Shell",
-    .version = {1, 0, 0},
-    .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}, {.id = "Graphics", .min = {1, 0, 0}}},
-};
-
 namespace {
 
 // Window variant: the window owns its input devices.
@@ -30,6 +24,17 @@ auto composeGlfwWindow(NodeBuild& slot) {
 
 // Application shell: the input router, keybinds, the window with its input, the
 // render branch of the window (Graphics) and the window loop as the host service.
+constinit const Lattice::Implementation implementations[] = {
+    Lattice::implementation<WindowAPI, composeGlfwWindow>("Glfw"),
+};
+
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "Shell",
+    .version = {1, 0, 0},
+    .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}, {.id = "Graphics", .min = {1, 0, 0}}},
+    .implementations = implementations,
+};
+
 extern "C" void compose(NodeBuild root) {
     auto io = root.mount<IOSubsystem>();
     auto router = root.emplace<ActionRouter>("router", root.exports(), root.id());
@@ -46,8 +51,7 @@ extern "C" void compose(NodeBuild root) {
             } else exports->invoke(load, context);
         });
 
-    auto window = root.addSlot<WindowAPI>("window");
-    window.choice("Shell::Glfw", composeGlfwWindow);
+    root.addSlot<WindowAPI>("window");          // filled from the implementations of WindowAPI
     root.compose("Graphics", "render");
 
     auto loop = root.construct<WindowSystem>(router);

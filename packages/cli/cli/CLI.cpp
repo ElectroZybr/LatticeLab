@@ -147,6 +147,21 @@ void CLI::showLogo() const {
 </>)");
 }
 
+void CLI::showChoices(Lattice::ActionContext& context) const {
+    const auto pending = exports_.pending();
+    if (pending.empty()) {
+        context.emit(Lattice::Value{std::string("Nothing waits for a choice")});
+        return;
+    }
+    for (const auto& choice : pending) {
+        std::string options;
+        for (const auto& option : choice.options) options += (options.empty() ? "" : ", ") + option;
+        context.emit(Lattice::Value{TextFormatter::format(theme_, "<h>{}</> <mut>waits:</> {} ∈ {{{}}} <mut2>#{}</>",
+            Lattice::TextMarkup::escape(tree_.label(choice.branch)), Lattice::TextMarkup::escape(choice.name),
+            Lattice::TextMarkup::escape(options), choice.param).render()});
+    }
+}
+
 void CLI::showList(Lattice::ActionContext& context) const {
     for (Lattice::NodeId child : tree_.children(context.node()))
         context.emit(Lattice::Value{TextFormatter::format(theme_, "<h>{}</>", tree_.label(child)).render()});

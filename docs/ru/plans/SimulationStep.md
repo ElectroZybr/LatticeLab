@@ -27,7 +27,7 @@ ClassicMD::Universe1 [service]           шаг: integrator.step()
 ## ClassicMD
 
 - [ ] `ParticleDynamics::IntegratorAPI { step() }`; `Verlet(atoms, step)`: `predict` → `step.run()` → `correct`
-- [ ] Интегратор — слот (`ClassicMD::Verlet`); симуляция получает его из `configure` (`setIntegrator`), смена слота её не задевает
+- [ ] Интегратор — слот `IntegratorAPI`, реализация `Verlet` в `lattice_package.implementations` пакета; симуляция получает его из `configure` (`setIntegrator`), смена слота её не задевает
 - [ ] `Domain`: коробка и `Cpu::Geometry` внутри; `shape` со своим сеттером (`parseShape`), `size`, `periodic`; смена поднимает версию границ
 - [ ] `BoundaryLaws` (ребёнок `space`): `Cpu::Walls` и материалы внутри; `constrain`/`addForces` — стадии `boundary` и `forces`; параметры законов с диапазонами
 - [ ] `step` — `Pipeline` с группами `boundary` и `forces`; переходник `Boundary` и узлы `geometry`/`walls` удалены
@@ -35,5 +35,5 @@ ClassicMD::Universe1 [service]           шаг: integrator.step()
 
 ## Потом
 
-- [ ] Смена варианта слота из CLI (retire → maintain → choice)
+- [x] Смена варианта слота из CLI — параметр выбора ядра (`integrator Verlet`)
 - [ ] Коробка из габаритов формы
