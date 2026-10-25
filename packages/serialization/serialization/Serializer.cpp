@@ -1,9 +1,9 @@
 #include "Serializer.hpp"
 #include <lattice-logger/Logger.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
-#include <unordered_set>
 
 namespace Serialization {
 using namespace Lattice;
@@ -32,17 +32,12 @@ Value copy(const Value& value) {
     return value;
 }
 
-Object& object(Value& value, const std::string& path) {
-    if (!value.is<Object>() || !std::get<ObjectPtr>(value)) throw Error("'{}' must be a table", path);
-    return *std::get<ObjectPtr>(value);
+const Object* asObject(const Value& value) {
+    return value.is<Object>() && std::get<ObjectPtr>(value) ? std::get<ObjectPtr>(value).get() : nullptr;
 }
 
-// A single ':' separates type and instance; '::' remains part of a C++ type.
-size_t separator(std::string_view key) {
-    for (size_t i = 0; i < key.size(); ++i)
-        if (key[i] == ':' && (i == 0 || key[i - 1] != ':') &&
-            (i + 1 == key.size() || key[i + 1] != ':')) return i;
-    return std::string_view::npos;
+std::string join(const std::string& keys, std::string_view key) {
+    return keys.empty() ? std::string(key) : keys + "." + std::string(key);
 }
 
 double number(const Value& value, const std::string& path) {
@@ -81,21 +76,160 @@ Value parameter(const Value& supplied, const Value& current, const std::string& 
     if (current.is<glm::vec4>()) return vector<glm::vec4>(supplied, path);
     throw Error("Parameter '{}' has an incompatible value type", path);
 }
+
+template<class T>
+bool cell(std::string& bytes, TableType type, const Value& value) {
+    if (!type.is<T>()) return false;
+    T result{};
+    if constexpr (std::is_same_v<T, bool>) {
+        if (!value.is<bool>()) throw Error("expected a bool");
+        result = value.get<bool>();
+    } else if constexpr (std::is_integral_v<T>) {
+        if (!value.is<int64_t>()) throw Error("expected an integer");
+        const auto number = value.get<int64_t>();
+        if (number < int64_t(std::numeric_limits<T>::min()) || (number > 0 && uint64_t(number) > uint64_t(std::numeric_limits<T>::max())))
+            throw Error("{} does not fit the column", number);
+        result = static_cast<T>(number);
+    } else if constexpr (std::is_floating_point_v<T>) {
+        if (!value.is<double>() && !value.is<int64_t>()) throw Error("expected a number");
+        result = static_cast<T>(value.is<double>() ? value.get<double>() : double(value.get<int64_t>()));
+    } else {
+        // Text into a fixed char array, with a terminating zero.
+        if (!value.is<std::string>()) throw Error("expected a string");
+        const auto text = value.get<std::string>();
+        if (text.size() >= result.size()) throw Error("'{}' is longer than {} characters", text, result.size() - 1);
+        std::copy(text.begin(), text.end(), result.begin());
+    }
+    bytes.assign(reinterpret_cast<const char*>(&result), sizeof(T));
+    return true;
 }
 
-Serializer::Serializer(NodeSystem& nodes, NodeId root, IOSubsystem& io)
+/// The bytes of a cell of `type` from a configuration value.
+std::string cell(TableType type, const Value& value) {
+    std::string bytes;
+    if (!(cell<float>(bytes, type, value) || cell<double>(bytes, type, value) || cell<bool>(bytes, type, value) ||
+          cell<int8_t>(bytes, type, value) || cell<int16_t>(bytes, type, value) ||
+          cell<int32_t>(bytes, type, value) || cell<int64_t>(bytes, type, value) ||
+          cell<uint8_t>(bytes, type, value) || cell<uint16_t>(bytes, type, value) ||
+          cell<uint32_t>(bytes, type, value) || cell<uint64_t>(bytes, type, value) ||
+          cell<std::array<char, 8>>(bytes, type, value) || cell<std::array<char, 16>>(bytes, type, value) ||
+          cell<std::array<char, 32>>(bytes, type, value)))
+        throw Error("a column of '{}' cannot be read from configuration", type.name);
+    return bytes;
+}
+
+/// A data column names a table column, or the last part of its type name ("Mass" for "ClassicMD::Mass").
+bool sameName(std::string_view column, std::string_view data) {
+    if (column == data) return true;
+    const auto at = column.rfind("::");
+    return at != std::string_view::npos && column.substr(at + 2) == data;
+}
+
+/**
+ * Rows from `{columns, rows}` (the shape a TSV gives) through the plain Table contract. The
+ * first data column is the key: a row with that value is updated, others are added. A column
+ * the table lacks is an error; a column the data lacks keeps its value.
+ */
+void fill(Table& table, const Value& data) {
+    const auto* object = asObject(data);
+    if (!object || !object->contains("columns") || !object->contains("rows") ||
+        !object->at("columns").is<Array>() || !object->at("rows").is<Array>())
+        throw Error("rows need 'columns' and 'rows' arrays");
+    std::vector<size_t> targets;
+    std::vector<std::string> names;
+    for (const auto& name : object->at("columns").require<Array>()) {
+        if (!name.is<std::string>()) throw Error("column names must be strings");
+        names.push_back(name.get<std::string>());
+        size_t found = table.columns();
+        for (size_t index = 0; index < table.columns(); ++index)
+            if (sameName(table.column(index).name(), names.back())) found = index;
+        if (found == table.columns()) throw Error("the table has no column '{}'", names.back());
+        targets.push_back(found);
+    }
+    if (targets.empty()) return;
+    // The rows by key, once per load: then each row of the data is found at once.
+    const auto key = table.column(targets.front());
+    std::unordered_map<std::string, size_t> rows;
+    for (size_t row = 0; row < table.rows(); ++row)
+        rows.emplace(std::string(static_cast<const char*>(key.element(row)), key.type().size), row);
+    size_t line = 0;
+    for (const auto& item : object->at("rows").require<Array>()) {
+        ++line;
+        if (!item.is<Array>() || item.require<Array>().size() != targets.size())
+            throw Error("row {} must have {} values", line, targets.size());
+        const auto& values = item.require<Array>();
+        try {
+            const auto keyBytes = cell(key.type(), values.front());
+            auto [found, added] = rows.try_emplace(keyBytes, table.rows());
+            if (added) {
+                table.addRows(1);
+                table.write(targets.front(), found->second, keyBytes.data(), key.type());
+            }
+            for (size_t index = 1; index < values.size(); ++index) {
+                const auto type = table.column(targets[index]).type();
+                table.write(targets[index], found->second, cell(type, values[index]).data(), type);
+            }
+        } catch (const std::exception& error) {
+            throw Error("row {}: {}", line, error.what());
+        }
+    }
+}
+
+/// A file of the project layer merged into the layer: a key set by two files is a conflict,
+/// the first file keeps it.
+void merge(Object& target, const Object& source, const std::string& keys, const std::string& file,
+           const Document& document, std::unordered_map<std::string, std::string>& origins,
+           std::vector<std::string>& conflicts) {
+    for (const auto& [name, value] : source) {
+        const auto path = join(keys, name);
+        const auto line = document.location(path);
+        const auto origin = line.empty() ? file : file + ":" + line;
+        const auto found = target.find(name);
+        if (found == target.end()) {
+            target.emplace(name, copy(value));
+            origins.emplace(path, origin);
+            // Every key below a new table comes from this file too.
+            if (const auto* nested = asObject(value)) {
+                Object ignored;
+                std::vector<std::string> none;
+                merge(ignored, *nested, path, file, document, origins, none);
+            }
+            continue;
+        }
+        const auto* left = asObject(found->second);
+        const auto* right = asObject(value);
+        if (left && right) {
+            merge(*std::get<ObjectPtr>(found->second), *right, path, file, document, origins, conflicts);
+            continue;
+        }
+        conflicts.push_back(std::format("'{}' is set in {} and in {}; the first is kept",
+                                        path, origins.contains(path) ? origins.at(path) : "another file", origin));
+    }
+}
+}
+
+Serializer::Serializer(NodeSystem& nodes, NodeId root, IOSubsystem& io, std::filesystem::path project)
     : nodes_(nodes), root_(root), generation_(nodes.registry.generation(root)), io_(io),
+      projectDirectory_(std::move(project)),
       observer_(nodes.exports.observeParameters([this](ExportId id, ParamChange change) {
           changed(id, change);
-      })) {}
+      })),
+      builds_(nodes.ops.observeBuilds([this] { built(); })) {
+    project_.project = true;
+}
 
-Serializer::~Serializer() { nodes_.exports.unobserveParameters(observer_); }
+Serializer::~Serializer() {
+    nodes_.ops.unobserveBuilds(builds_);
+    nodes_.exports.unobserveParameters(observer_);
+}
 
 void Serializer::changed(ExportId id, ParamChange change) {
     if (change != ParamChange::Set) {
         overrides_.erase(id);
         return;
     }
+    // A value of the project layer is not the user's: it is not saved.
+    if (applyingProject_) return;
     const auto* root = nodes_.registry.get(root_);
     if (!root || root->state != NodeState::Active || nodes_.registry.generation(root_) != generation_)
         return;
@@ -107,30 +241,81 @@ void Serializer::changed(ExportId id, ParamChange change) {
     if (owner == root_) overrides_.insert_or_assign(id, copy(nodes_.exports.value(id)));
 }
 
+void Serializer::built() {
+    if (!loaded_ || applying_) return;
+    const auto* root = nodes_.registry.get(root_);
+    if (!root || root->state != NodeState::Active || nodes_.registry.generation(root_) != generation_) return;
+    const auto since = seen_;
+    try {
+        apply(project_, since);
+        apply(user_, since);
+    } catch (const std::exception& error) {
+        warn(std::format("configuration of new nodes: {}", error.what()));
+    }
+    seen_ = {nodes_.registry.lastGeneration(), nodes_.exports.size()};
+}
+
+void Serializer::apply(const Layer& layer, Since since) {
+    if (layer.tree.empty()) return;
+    struct Restore {
+        bool& project;
+        bool& applying;
+        bool previous;
+        ~Restore() { project = previous; applying = false; }
+    } restore{applyingProject_, applying_, applyingProject_};
+    applyingProject_ = layer.project;
+    applying_ = true;
+    visit(root_, layer.tree, {}, {layer, since});
+}
+
+void Serializer::loadProject() {
+    project_.tree.clear();
+    project_.origins.clear();
+    std::error_code error;
+    if (!std::filesystem::is_directory(projectDirectory_, error)) return;
+    std::vector<std::filesystem::path> files;
+    // Only the top of the folder: tables and other data live in its subfolders.
+    for (const auto& entry : std::filesystem::directory_iterator(projectDirectory_))
+        if (entry.is_regular_file()) files.push_back(entry.path());
+    std::ranges::sort(files);
+    for (const auto& file : files) {
+        Document document;
+        try {
+            document = io_.read(file);
+        } catch (const std::exception& failure) {
+            warn(std::format("{}: {}", file.string(), failure.what()));
+            continue;
+        }
+        std::vector<std::string> conflicts;
+        merge(project_.tree, document.root(), {}, file.string(), document, project_.origins, conflicts);
+        for (auto& conflict : conflicts) warn(std::move(conflict));
+    }
+}
+
 bool Serializer::declared(NodeId owner) const {
     const auto found = declarations_.find(owner);
     return found != declarations_.end() && found->second == nodes_.registry.generation(owner);
 }
 
-std::string Serializer::key(NodeId owner) const {
+std::string Serializer::typeName(BlueprintId type) const {
+    const auto& blueprint = nodes_.blueprints.require(type);
+    const auto shortName = blueprint.shortName();
+    return nodes_.blueprints.resolve(shortName) == type ? shortName : blueprint.name;
+}
+
+std::pair<std::string, std::string> Serializer::key(NodeId owner) const {
     const auto& node = nodes_.registry.require(owner);
     const auto* blueprint = nodes_.blueprints.get(node.bp);
-    const std::string type = blueprint ? blueprint->name : "";
+    const std::string label = blueprint ? typeName(node.bp) : "";
     // A composition boundary carries its type so a missing branch can be rebuilt.
-    if (blueprint && blueprint->meta.compose)
-        return node.name.empty() ? type : type + ":" + node.name;
-    if (!node.name.empty() && separator(node.name) == std::string_view::npos &&
-        nodes_.exports.find(node.parent, node.name) == InvalidExportId) {
+    if (blueprint && blueprint->meta.compose) return {label, node.name};
+    if (!node.name.empty() && nodes_.exports.find(node.parent, node.name) == InvalidExportId) {
         size_t matches = 0;
-        for (auto id : nodes_.registry.children(node.parent)) {
-            const auto& sibling = nodes_.registry.require(id);
-            const auto* siblingType = nodes_.blueprints.get(sibling.bp);
-            if (sibling.name == node.name || (sibling.name.empty() && siblingType &&
-                (siblingType->name == node.name || siblingType->shortName() == node.name))) ++matches;
-        }
-        if (matches == 1) return node.name;
+        for (auto id : nodes_.registry.children(node.parent))
+            if (nodes_.registry.require(id).name == node.name) ++matches;
+        if (matches == 1 && type(node.name) == InvalidBlueprintId) return {"", node.name};
     }
-    return type + ":" + node.name;
+    return {label, node.name};
 }
 
 Object Serializer::layer(NodeId owner) {
@@ -141,17 +326,45 @@ Object Serializer::layer(NodeId owner) {
         if (entry && entry->owner == owner) result.emplace(entry->name, copy(value));
     }
     for (auto id : nodes_.registry.children(owner)) {
-        if (nodes_.registry.require(id).state != NodeState::Active) continue;
+        const auto& node = nodes_.registry.require(id);
+        if (node.state != NodeState::Active) continue;
         auto config = layer(id);
-        if (config.empty() && !declared(id)) continue;
-        const auto name = key(id);
-        if (!result.emplace(name, std::move(config)).second)
-            throw Error("Configuration key '{}' collides with another child or parameter", name);
+        // A table the user layer filled is written as it was given: `data = "file.tsv"`.
+        const auto written = tables_.find(id);
+        const bool filled = written != tables_.end() && written->second.first == nodes_.registry.generation(id);
+        if (config.empty() && !declared(id) && !filled) continue;
+        Value entry = filled && config.empty() ? copy(written->second.second) : Value{std::move(config)};
+        // A slot under its choice: `slot.Implementation.param`, or the params alone when the
+        // choice was not made explicitly.
+        if (node.kind == NodeKind::Slot) {
+            if (const auto choice = nodes_.exports.find(owner, node.name); choice != InvalidExportId) {
+                const auto found = result.find(node.name);
+                if (found != result.end() && found->second.is<std::string>()) {
+                    const auto implementation = found->second.require<std::string>();
+                    found->second = Object{{implementation, std::move(entry)}};
+                } else if (found == result.end()) result.emplace(node.name, std::move(entry));
+                else throw Error("Slot '{}' collides with its choice", node.name);
+                continue;
+            }
+        }
+        const auto [type, name] = key(id);
+        if (type.empty() || name.empty()) {
+            const auto& key = type.empty() ? name : type;
+            if (!result.emplace(key, std::move(entry)).second)
+                throw Error("Configuration key '{}' collides with another child or parameter", key);
+            continue;
+        }
+        auto [group, created] = result.try_emplace(type, Object{});
+        if (!asObject(group->second)) throw Error("Configuration key '{}' collides with a parameter", type);
+        if (!std::get<ObjectPtr>(group->second)->emplace(name, std::move(entry)).second)
+            throw Error("Configuration key '{}.{}' is not unique", type, name);
     }
     return result;
 }
 
 void Serializer::warn(std::string text) {
+    // Configuration applies again to every new node: a skipped key is reported once.
+    if (!warned_.insert(text).second) return;
     Logger::warning("Serializer", "{}", text);
     warnings_.push_back(std::move(text));
 }
@@ -164,6 +377,14 @@ void Serializer::checkRoot() const {
 
 void Serializer::load(std::optional<std::string> path) {
     checkRoot();
+    warnings_.clear();
+    warned_.clear();
+    if (!path && !loaded_) {
+        loadProject();
+        loaded_ = true;
+        apply(project_, {});
+    }
+    loaded_ = true;
     const std::filesystem::path input = path ? std::filesystem::path(*path) :
         (document_ ? path_ : std::filesystem::path("user/runtime.yaml"));
     // A first launch has no saved user layer yet. Explicitly requested or
@@ -171,13 +392,19 @@ void Serializer::load(std::optional<std::string> path) {
     if (!path && !document_ && !std::filesystem::exists(input)) {
         path_ = input;
         document_.emplace();
+        seen_ = {nodes_.registry.lastGeneration(), nodes_.exports.size()};
         return;
     }
     auto document = io_.read(input);
-    warnings_.clear();
     auto* section = document.get("Lattice");
     if (!section) throw Error("'{}' has no [Lattice] section", input.string());
-    visit(root_, object(*section, "Lattice"), "Lattice");
+    const auto* tree = asObject(*section);
+    if (!tree) throw Error("'Lattice' must be a table");
+    user_ = {copy(*section).get<Object>(), {}, false};
+    for (const auto& [where, line] : document.locations)
+        if (where.starts_with("Lattice.")) user_.origins.emplace(where.substr(8), input.string() + ":" + line);
+    apply(user_, {});
+    seen_ = {nodes_.registry.lastGeneration(), nodes_.exports.size()};
     path_ = input;
     document.root().erase("Lattice"); // Retain only unrelated sections; the layer owns explicit values.
     document_ = std::move(document);
@@ -203,92 +430,272 @@ void Serializer::save(std::optional<std::string> path) {
     document_ = std::move(document);
 }
 
-NodeId Serializer::child(NodeId parent, std::string_view key, const std::string& path) {
-    const auto split = separator(key);
-    const bool typed = split != std::string_view::npos;
-    const auto typeName = typed ? key.substr(0, split) : key;
-    const auto name = typed ? key.substr(split + 1) : key;
-    BlueprintId type = InvalidBlueprintId;
-    if (!typeName.empty()) {
-        type = nodes_.blueprints.find(typeName);
-        // Plain instance names do not need any type lookup. Resolve short type
-        // names only if no matching named child was found below.
-        if (typed && type == InvalidBlueprintId) type = nodes_.blueprints.resolve(typeName);
-        if (typed && type == InvalidBlueprintId) throw Error("Unknown blueprint '{}' at '{}'", typeName, path);
-    }
-    std::vector<NodeId> matching;
-    bool named = false;
+// Resolution
+
+NodeId Serializer::named(NodeId parent, std::string_view name) const {
+    NodeId found = InvalidNodeId;
     for (auto id : nodes_.registry.children(parent)) {
-        const auto& node = nodes_.registry.require(id);
-        if (node.name == name) named = true;
-        if (typed ? node.name == name && node.bp == type :
-            node.name == key || (node.name.empty() && type != InvalidBlueprintId && node.bp == type))
-            matching.push_back(id);
+        if (nodes_.registry.require(id).name != name) continue;
+        if (found != InvalidNodeId) throw Error("Two children are named '{}'", name);
+        found = id;
     }
-    if (!typed && matching.empty() && type == InvalidBlueprintId) {
-        type = nodes_.blueprints.resolve(typeName);
-        for (auto id : nodes_.registry.children(parent)) {
-            const auto& node = nodes_.registry.require(id);
-            if (node.name.empty() && type != InvalidBlueprintId && node.bp == type) matching.push_back(id);
-        }
-    }
-    if (matching.size() > 1) throw Error("Branch '{}' is ambiguous; use Type:name", path);
-    NodeId id;
-    if (matching.size() == 1) {
-        id = matching.front();
-        if (nodes_.registry.require(id).state != NodeState::Active)
-            throw Error("Branch '{}' is retiring; retry after maintain()", path);
-    } else {
-        if (typed && named && !name.empty()) throw Error("Blueprint does not match existing branch '{}'", path);
-        const auto* blueprint = nodes_.blueprints.get(type);
-        // A plain key that names nothing is a typo or a leftover, not a branch to build.
-        if (!typed && (!blueprint || !blueprint->meta.compose)) return InvalidNodeId;
-        if (!blueprint || !blueprint->meta.compose)
-            throw Error("Missing branch '{}' needs a composable Type:name key", path);
-        id = nodes_.builder.add(parent, type, typed ? name : std::string_view{});
-    }
-    const auto* blueprint = nodes_.blueprints.get(nodes_.registry.require(id).bp);
-    if (blueprint && blueprint->meta.compose)
-        declarations_.insert_or_assign(id, nodes_.registry.generation(id));
-    return id;
+    return found;
 }
 
-void Serializer::visit(NodeId owner, Object& config, const std::string& path) {
-    std::vector<std::string> children;
-    // Resolve exported names before considering objects as child branches: an
-    // Object-valued parameter is still one parameter, with no reserved wrappers.
-    for (const auto& [name, value] : config) {
-        const auto id = nodes_.exports.find(owner, name);
-        if (id == InvalidExportId) {
-            children.push_back(name);
-            continue;
-        }
-        if (nodes_.exports.get(id)->kind != ExportKind::Param)
-            throw Error("'{}.{}' is an action, not a parameter", path, name);
-        // A value that does not fit is skipped: the param keeps its value, the launch goes on.
-        const auto param = path + "." + name;
-        Value converted;
-        try {
-            converted = parameter(value, nodes_.exports.value(id), param);
-        } catch (const Error& error) {
-            warn(std::format("{}; not applied", error.what()));
-            continue;
-        }
-        if (const auto result = nodes_.exports.set(id, converted); !result)
-            warn(std::format("'{}' not applied: {}", param, result.rejection().message));
+BlueprintId Serializer::type(std::string_view name) const {
+    const auto exact = nodes_.blueprints.find(name);
+    return exact != InvalidBlueprintId ? exact : nodes_.blueprints.resolve(name);
+}
+
+bool Serializer::isType(NodeId node, BlueprintId type) const {
+    const auto& entry = nodes_.registry.require(node);
+    // By the node or by its object: a child built from an implementation is the type it built.
+    return entry.bp == type || nodes_.blueprints.isA(entry.bp, type) || entry.choice == type ||
+        (entry.object.bp != InvalidBlueprintId &&
+         (entry.object.bp == type || nodes_.blueprints.isA(entry.object.bp, type)));
+}
+
+BlueprintId Serializer::buildable(BlueprintId type, std::string_view key) const {
+    const auto composes = [&](BlueprintId id) {
+        const auto* blueprint = nodes_.blueprints.get(id);
+        return blueprint && (blueprint->meta.compose || blueprint->meta.composeSlot);
+    };
+    if (composes(type)) return type;
+    BlueprintId found = InvalidBlueprintId;
+    for (BlueprintId id = 0; id < nodes_.blueprints.size(); ++id) {
+        const auto* blueprint = nodes_.blueprints.get(id);
+        if (!blueprint || !blueprint->meta.composeSlot || (blueprint->name != key && blueprint->shortName() != key)) continue;
+        if (found != InvalidBlueprintId) return InvalidBlueprintId;
+        found = id;
     }
-    std::ranges::sort(children);
-    std::unordered_set<NodeId> visited;
-    for (const auto& name : children) {
-        const auto childPath = path + "/" + name;
-        const auto id = child(owner, name, childPath);
-        if (id == InvalidNodeId) {
-            warn(std::format("'{}' names no parameter or branch: skipped", childPath));
+    return found;
+}
+
+bool Serializer::member(const std::vector<NodeId>& instances, std::string_view key) const {
+    const auto keyType = type(key);
+    for (auto instance : instances) {
+        if (nodes_.exports.find(instance, key) != InvalidExportId || named(instance, key) != InvalidNodeId) return true;
+        if (keyType != InvalidBlueprintId)
+            for (auto child : nodes_.registry.children(instance))
+                if (isType(child, keyType)) return true;
+    }
+    return false;
+}
+
+Table* Serializer::table(NodeId node) const {
+    const auto api = nodes_.blueprints.find<Table>();
+    return api == InvalidBlueprintId ? nullptr : static_cast<Table*>(nodes_.factory.resolve(node, api));
+}
+
+bool Serializer::value(NodeId node, const Value& supplied, const std::string& keys, const Scope& scope) {
+    auto* target = table(node);
+    if (!target) return false;
+    // Rows in place are a table none of whose keys is a param or a child of the node.
+    if (const auto* data = asObject(supplied))
+        for (const auto& [key, item] : *data)
+            if (member({node}, key)) return false;
+    if (!fresh(node, scope)) return true;
+    std::vector<Value> sources;
+    if (supplied.is<Array>()) for (const auto& item : supplied.require<Array>()) sources.push_back(item);
+    else sources.push_back(supplied);
+    for (const auto& source : sources) {
+        Value data = source;
+        try {
+            if (source.is<std::string>()) {
+                auto document = io_.read(source.get<std::string>());
+                // A file of one section (a TSV gives `[Section]`) holds the data in it.
+                const auto& root = document.root();
+                data = root.size() == 1 && asObject(root.begin()->second) ? copy(root.begin()->second) : Value{copy(Value{root})};
+            }
+            fill(*target, data);
+        } catch (const std::exception& error) {
+            warn(std::format("'{}' not loaded{}: {}", keys, where(scope, keys), error.what()));
+        }
+    }
+    // The user layer keeps what was written — the path, not the rows read from it.
+    if (!scope.layer.project) tables_.insert_or_assign(node, std::pair{nodes_.registry.generation(node), copy(supplied)});
+    return true;
+}
+
+bool Serializer::fresh(NodeId node, const Scope& scope) const {
+    return nodes_.registry.generation(node) > scope.since.generation;
+}
+
+std::string Serializer::where(const Scope& scope, const std::string& keys) const {
+    const auto found = scope.layer.origins.find(keys);
+    return found == scope.layer.origins.end() ? std::string{} : " (" + found->second + ")";
+}
+
+// Application
+
+void Serializer::visit(NodeId owner, const Object& config, const std::string& keys, const Scope& scope) {
+    std::vector<std::string> others;
+    // Exported names first: an Object-valued parameter is still one parameter.
+    for (const auto& [name, value] : config) {
+        if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId)
+            param(owner, id, name, value, keys, scope);
+        else others.push_back(name);
+    }
+    std::ranges::sort(others);
+    for (const auto& name : others) {
+        const auto path = join(keys, name);
+        const auto& item = config.at(name);
+        const auto* branch = asObject(item);
+        if (const auto child = named(owner, name); child != InvalidNodeId) {
+            if (nodes_.registry.require(child).state == NodeState::Active && value(child, item, path, scope)) continue;
+            if (!branch) {
+                warn(std::format("'{}' is a branch, not a value{}: skipped", path, where(scope, path)));
+                continue;
+            }
+            if (nodes_.registry.require(child).state != NodeState::Active) continue;
+            visit(child, *branch, path, scope);
             continue;
         }
-        auto& branch = object(config.at(name), childPath);
-        if (!visited.insert(id).second) throw Error("Duplicate child at '{}'", childPath);
-        visit(id, branch, childPath);
+        const auto childType = type(name);
+        if (childType != InvalidBlueprintId && !branch) {
+            bool taken = false;
+            for (auto id : nodes_.registry.children(owner))
+                if (nodes_.registry.require(id).state == NodeState::Active && isType(id, childType))
+                    taken = value(id, item, path, scope) || taken;
+            if (taken) continue;
+        }
+        if (childType == InvalidBlueprintId || !branch) {
+            warn(std::format("'{}' names no parameter, branch or type{}: skipped", path, where(scope, path)));
+            continue;
+        }
+        instances(owner, childType, name, *branch, path, scope);
+    }
+}
+
+void Serializer::param(NodeId owner, ExportId id, const std::string& name, const Value& supplied,
+                       const std::string& keys, const Scope& scope) {
+    const auto path = join(keys, name);
+    if (nodes_.exports.get(id)->kind != ExportKind::Param) {
+        warn(std::format("'{}' is an action, not a parameter{}: skipped", path, where(scope, path)));
+        return;
+    }
+    const auto* branch = asObject(supplied);
+    const auto choices = branch ? nodes_.exports.rules(id).choices : std::vector<Value>{};
+    if (!branch || choices.empty()) {
+        if (id >= scope.since.exports) assign(id, supplied, path, scope);
+        return;
+    }
+    // A slot: `slot.Implementation.param` chooses and configures; other keys configure
+    // whatever implementation is on the slot.
+    std::string chosen;
+    Object common;
+    const auto isChoice = [&](const std::string& key) {
+        return std::ranges::any_of(choices, [&](const Value& choice) {
+            return choice.is<std::string>() && choice.get<std::string>() == key;
+        });
+    };
+    for (const auto& [key, item] : *branch) {
+        if (isChoice(key)) {
+            if (!chosen.empty()) {
+                warn(std::format("'{}' chooses both {} and {}{}: {} is kept", path, chosen, key, where(scope, path), chosen));
+                continue;
+            }
+            chosen = key;
+        } else common.emplace(key, item);
+    }
+    if (!chosen.empty() && id >= scope.since.exports) assign(id, Value{chosen}, path, scope);
+    const auto slot = named(owner, name);
+    if (slot == InvalidNodeId || nodes_.registry.require(slot).state != NodeState::Active) return;
+    if (!common.empty()) visit(slot, common, path, scope);
+    // The chosen implementation is built at the next maintain; its params apply then.
+    if (!chosen.empty() && nodes_.exports.value(id).get<std::string>() == chosen)
+        if (const auto* own = asObject(branch->at(chosen))) visit(slot, *own, join(path, chosen), scope);
+}
+
+void Serializer::assign(ExportId id, const Value& value, const std::string& path, const Scope& scope) {
+    // A value that does not fit is skipped: the param keeps its value, the launch goes on.
+    Value converted;
+    try {
+        converted = parameter(value, nodes_.exports.value(id), path);
+    } catch (const Error& error) {
+        warn(std::format("{}{}; not applied", error.what(), where(scope, path)));
+        return;
+    }
+    if (const auto result = nodes_.exports.set(id, converted); !result)
+        warn(std::format("'{}' not applied{}: {}", path, where(scope, path), result.rejection().message));
+}
+
+void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key, const Object& config,
+                           const std::string& keys, const Scope& scope) {
+    const auto existing = [&] {
+        std::vector<NodeId> result;
+        for (auto id : nodes_.registry.children(owner))
+            if (nodes_.registry.require(id).state == NodeState::Active && isType(id, type)) result.push_back(id);
+        return result;
+    };
+    auto all = existing();
+    // The user layer restores a missing unnamed branch: `Type` with its values and no instance.
+    const auto build = buildable(type, key);
+    const auto unnamed = [&]() -> bool {
+        if (scope.layer.project || build == InvalidBlueprintId || !fresh(owner, scope)) return false;
+        try {
+            const auto instance = nodes_.builder.add(owner, build, "");
+            declarations_.insert_or_assign(instance, nodes_.registry.generation(instance));
+        } catch (const std::exception& error) {
+            warn(std::format("'{}' was not built{}: {}", keys, where(scope, keys), error.what()));
+            return false;
+        }
+        instances(owner, type, key, config, keys, scope);
+        return true;
+    };
+    // A key under a type is common to every instance when an instance has it (a param, a
+    // child, a type among its children); a table that none has names an instance.
+    Object common;
+    std::vector<std::string> names;
+    for (const auto& [key, value] : config) {
+        if (asObject(value) && !member(all, key)) names.push_back(key);
+        else common.emplace(key, value);
+    }
+    std::ranges::sort(names);
+    if (all.empty() && names.empty() && !common.empty() && unnamed()) return;
+    for (auto instance : all)
+        if (!common.empty() && !value(instance, Value{config}, keys, scope)) visit(instance, common, keys, scope);
+    std::vector<NodeId> created;
+    for (const auto& name : names) {
+        const auto path = join(keys, name);
+        const auto& value = config.at(name);
+        // With no instance to tell a common key from a name at first, the first one built
+        // decides for the rest: a key it has is common to all.
+        if (all.empty() && !created.empty() && member(created, name)) {
+            common.emplace(name, value);
+            for (auto instance : created) visit(instance, Object{{name, value}}, keys, scope);
+            continue;
+        }
+        NodeId instance = InvalidNodeId;
+        for (auto id : all)
+            if (nodes_.registry.require(id).name == name) instance = id;
+        if (instance == InvalidNodeId) {
+            // Only where the parent is new (or at load): a removed instance stays removed.
+            if (!fresh(owner, scope)) continue;
+            if (build == InvalidBlueprintId) {
+                warn(std::format("'{}': '{}' cannot be built from configuration{}", path, key, where(scope, path)));
+                continue;
+            }
+            try {
+                instance = nodes_.builder.add(owner, build, name);
+            } catch (const std::exception& error) {
+                warn(std::format("'{}' was not built{}: {}", path, where(scope, path), error.what()));
+                continue;
+            }
+            // The first instance built may show that its own name was a common key.
+            if (all.empty() && created.empty() && member({instance}, name)) {
+                nodes_.ops.destroyBranch(instance);
+                if (unnamed()) return;
+                warn(std::format("'{}' is a key of every {} and no instance exists to take it{}: skipped",
+                                 path, key, where(scope, path)));
+                return;
+            }
+            created.push_back(instance);
+            // A branch the user layer built is part of it: saved even without values.
+            if (!scope.layer.project) declarations_.insert_or_assign(instance, nodes_.registry.generation(instance));
+            if (!common.empty()) visit(instance, common, keys, scope);
+        }
+        if (const auto* own = asObject(value)) visit(instance, *own, path, scope);
     }
 }
 }

@@ -1,0 +1,5 @@
+# Every ClassicMD branch: what composition leaves open.
+[ClassicMD]
+integrator.Verlet.dt = 0.01
+AtomData = "config/Atoms/BaseData.tsv"
+space.shape = "cylinder(5, 10)"

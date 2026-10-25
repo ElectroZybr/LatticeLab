@@ -19,7 +19,7 @@ public:
     KeybindsLoader(ActionRouter& actionMap, IOSubsystem& io) : actionMap_(actionMap), io_(io) {}
 
     void loadFile(std::optional<std::string> path) {
-        auto document = io_.read(path.value_or("config/keybinds.toml"));
+        auto document = io_.read(path.value_or("config/Shell/keybinds.toml"));
         if (const auto* bindings = document.section(section())) load(*bindings);
     }
 

@@ -1,4 +1,5 @@
 #include <lattice-test/Tests.hpp>
+#include <array>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -9,6 +10,7 @@
 #include <stdio/IOSubsystem.hpp>
 #include <stdio/YamlParser.hpp>
 #include <stdio/LoaderAPI.hpp>
+#include <stddata/NamedSoA.hpp>
 #include <type_traits>
 
 using namespace Lattice;
@@ -43,9 +45,17 @@ struct Backend {
     virtual int kind() const = 0;
 };
 struct SlowBackend final : Backend { int kind() const override { return 1; } };
-struct FastBackend final : Backend { int kind() const override { return 2; } };
+struct FastBackend final : Backend {
+    int speed = 1;
+    int kind() const override { return 2; }
+};
 auto composeSlow(NodeBuild& slot) { return slot.construct<SlowBackend, Backend>(); }
-auto composeFast(NodeBuild& slot) { return slot.construct<FastBackend, Backend>(); }
+auto composeFast(NodeBuild& slot) {
+    auto backend = slot.construct<FastBackend, Backend>();
+    backend.param("speed", &FastBackend::speed);
+    return backend;
+}
+void composeSlotRun(NodeBuild root) { root.addSlot<Backend>("backend"); }
 struct BackendUser {
     explicit BackendUser(Backend& backend) : backend(backend) {}
     Backend& backend;
@@ -60,7 +70,8 @@ template<class F> void rejects(F&& action) {
     REQUIRE((failed), "Expected an error");
 }
 Object branch(Object params, bool blueprint = true) {
-    return Object{{blueprint ? "TestRun:run" : "run", Object{{"settings", std::move(params)}}}};
+    Object run{{"run", Object{{"settings", std::move(params)}}}};
+    return blueprint ? Object{{"TestRun", std::move(run)}} : run;
 }
 Document configuration(Object params, bool blueprint = true) {
     return Document{Object{{"Lattice", branch(std::move(params), blueprint)},
@@ -71,7 +82,7 @@ Document tree(Object children) {
 }
 Object& params(Document& document) {
     auto& root = *std::get<ObjectPtr>(*document.get("Lattice"));
-    auto& run = *std::get<ObjectPtr>(root.at("TestRun:run"));
+    auto& run = *std::get<ObjectPtr>(std::get<ObjectPtr>(root.at("TestRun"))->at("run"));
     return *std::get<ObjectPtr>(run.at("settings"));
 }
 
@@ -239,25 +250,31 @@ TEST(Serialization_compactNamesAndAmbiguity, Lattice::Fixture) {
     struct OtherSettings { double dt = .1; };
     auto other = NodeBuild{run, nodes}.emplace<OtherSettings>("settings");
     other.param("dt", &OtherSettings::dt);
-    rejects([&] { f.load(tree(Object{{"TestRun:run", Object{{"settings", Object{{"dt", .5}}}}}})); });
-    const auto firstKey = nodes.blueprints.require(nodes.registry.require(first.id()).bp).name + ":settings";
-    const auto otherKey = nodes.blueprints.require(nodes.registry.require(other.id()).bp).name + ":settings";
-    f.load(tree(Object{{"TestRun:run", Object{{firstKey, Object{{"dt", .5}}}, {otherKey, Object{{"dt", .75}}}}}}));
-    REQUIRE((first->dt == .5 && other->dt == .75), "Typed keys did not resolve ambiguous siblings");
+    const auto run_ = [](Object config) { return tree(Object{{"TestRun", Object{{"run", std::move(config)}}}}); };
+    rejects([&] { f.load(run_(Object{{"settings", Object{{"dt", .5}}}})); });
+    const auto firstType = nodes.blueprints.require(nodes.registry.require(first.id()).bp).name;
+    const auto otherType = nodes.blueprints.require(nodes.registry.require(other.id()).bp).name;
+    f.load(run_(Object{{firstType, Object{{"settings", Object{{"dt", .5}}}}}, {otherType, Object{{"settings", Object{{"dt", .75}}}}}}));
+    REQUIRE((first->dt == .5 && other->dt == .75), "Type.name keys did not resolve ambiguous siblings");
     f.action("save");
     auto saved = f.io->read(f.directory / "config.yaml");
-    const auto& runConfig = saved.get("Lattice")->require<Object>().at("TestRun:run").require<Object>();
-    REQUIRE((runConfig.contains(firstKey) && runConfig.contains(otherKey) && !runConfig.contains("settings")), "Ambiguous siblings lost type qualification on save");
+    const auto& runConfig = saved.get("Lattice")->require<Object>().at("TestRun").require<Object>().at("run").require<Object>();
+    const auto typed = [&](const std::string& type) {
+        for (const auto& [key, value] : runConfig)
+            if ((key == type || type.ends_with("::" + key)) && value.is<Object>() && value.require<Object>().contains("settings")) return true;
+        return false;
+    };
+    REQUIRE((typed(firstType) && typed(otherType) && !runConfig.contains("settings")), "Ambiguous siblings lost type qualification on save");
 
     // A parameter and a child may have the same name. Parameter identity wins
-    // for plain keys; the child remains accessible through Type:name.
+    // for plain keys; the child remains accessible through Type.name.
     auto build = NodeBuild{run, nodes};
     build.param("settings", first->untouched);
-    f.load(tree(Object{{"TestRun:run", Object{{"settings", int64_t(123)}, {firstKey, Object{{"dt", .625}}}}}}));
-    REQUIRE((first->untouched == 123 && first->dt == .625), "Child/parameter collision was not resolved by typed key");
+    f.load(run_(Object{{"settings", int64_t(123)}, {firstType, Object{{"settings", Object{{"dt", .625}}}}}}));
+    REQUIRE((first->untouched == 123 && first->dt == .625), "Child/parameter collision was not resolved by Type.name");
     f.action("save");
     saved = f.io->read(f.directory / "config.yaml");
-    REQUIRE((saved.get("Lattice")->require<Object>().at("TestRun:run").require<Object>().at("settings").get<int64_t>() == 123), "Parent parameter lost to a same-named child");
+    REQUIRE((saved.get("Lattice")->require<Object>().at("TestRun").require<Object>().at("run").require<Object>().at("settings").get<int64_t>() == 123), "Parent parameter lost to a same-named child");
 }
 
 TEST(Serialization_existingAndTypes, Lattice::Fixture) {
@@ -276,7 +293,8 @@ TEST(Serialization_existingAndTypes, Lattice::Fixture) {
     REQUIRE((f.settings()->dt == 2 && f.settings()->iterations == 8 && f.settings()->enabled), "Skipped values were applied");
     f.load(configuration(Object{{"dt", 3.0}, {"missing", 1.0}}, false));
     REQUIRE((f.settings()->dt == 3 && f.warnings().size() == 1), "Valid values load next to skipped ones");
-    rejects([&] { f.load(configuration(Object{{"step", int64_t(1)}})); });
+    f.load(configuration(Object{{"step", int64_t(1)}}));
+    REQUIRE((f.warnings().size() == 1), "An action is not a parameter: skipped");
 }
 
 TEST(Serialization_treeErrors, Lattice::Fixture) {
@@ -284,18 +302,17 @@ TEST(Serialization_treeErrors, Lattice::Fixture) {
     SerializerFixture f(project);
     f.load(configuration({}, false));
     REQUIRE((f.warnings().size() == 1), "A plain key for a missing branch is skipped: it cannot be built");
-    auto doc = tree(Object{{"Missing:x", Object{}}});
-    rejects([&] { f.load(doc); });
+    f.load(tree(Object{{"Missing", Object{{"x", Object{}}}}}));
+    REQUIRE((f.warnings().size() == 1), "An unknown type is a warning");
     f.load(configuration({}));
-    doc = tree(Object{{"Serialization:run", Object{}}});
-    rejects([&] { f.load(doc); });
+    f.load(tree(Object{{f.runtime.blueprints.require(f.runtime.blueprints.id<Settings>()).name, Object{{"other", Object{}}}}}));
+    REQUIRE((f.warnings().size() == 1), "A type without a composition cannot be built: a warning");
     f.load(Document{Object{{"Lattice", Object{{"typo", true}}}}});
     REQUIRE((f.warnings().size() == 1), "An unknown top-level key is a warning");
-    doc = tree(Object{{"run", Object{}}, {"TestRun:run", Object{}}});
-    rejects([&] { f.load(doc); });
     const auto run = f.runtime.nodes.registry.find("run", f.root, f.runtime.blueprints.resolve("TestRun"));
     f.runtime.nodes.ops.retireBranch(run);
-    rejects([&] { f.load(configuration({})); });
+    f.load(configuration(Object{{"dt", .5}}));
+    REQUIRE((f.warnings().size() == 1), "A retiring branch is not configured; its rebuild waits for maintain");
     f.runtime.nodes.ops.maintain();
     f.load(configuration(Object{{"dt", .75}}));
     REQUIRE((f.settings()->dt == .75), "Missing branch was not restored after retirement");
@@ -371,10 +388,11 @@ TEST(Serialization_yamlIO, Lattice::Fixture) {
         std::ofstream file(input);
         file << R"yaml(# Human-written YAML, not generated by the writer.
 Lattice:
-  TestRun:run:
-    settings:
-      dt: 0.2
-      label: "true"
+  TestRun:
+    run:
+      settings:
+        dt: 0.2
+        label: "true"
 Extra:
   "null": "string key"
   quoted: ["true", "123", "1.0", "null", ""]
@@ -479,7 +497,7 @@ TEST(Serialization_pendingChoice, Lattice::Fixture) {
     nodes.blueprints.addImplementation(implementation<Backend, composeSlow>("Slow"), "Test");
     nodes.blueprints.addImplementation(implementation<Backend, composeFast>("Fast"), "Test");
     nodes.blueprints.addComposition("PendingRun", composePendingRun);
-    f.load(tree(Object{{"PendingRun:pending", Object{{"backend", "Fast"}}}}));
+    f.load(tree(Object{{"PendingRun", Object{{"pending", Object{{"backend", "Fast"}}}}}}));
     REQUIRE((f.warnings().empty()), "A choice for a pending branch is not a skipped key");
     nodes.ops.maintain();
     const auto branch = nodes.registry.find("pending", f.root, nodes.blueprints.resolve("PendingRun"));
@@ -487,6 +505,177 @@ TEST(Serialization_pendingChoice, Lattice::Fixture) {
     REQUIRE((NodeBuild{branch, nodes}.require<BackendUser>("user")->backend.kind() == 2), "The loaded choice built the branch");
     f.action("save");
     auto saved = f.io->read(f.directory / "config.yaml");
-    const auto& run = saved.get("Lattice")->require<Object>().at("PendingRun:pending").require<Object>();
+    const auto& run = saved.get("Lattice")->require<Object>().at("PendingRun").require<Object>().at("pending").require<Object>();
     REQUIRE((run.at("backend").get<std::string>() == "Fast"), "The choice is saved as an explicit value");
+}
+
+namespace {
+/// The project layer from `config/` of a directory: a default load there, as at startup.
+void loadProject(SerializerFixture& f, const std::filesystem::path& project) {
+    std::filesystem::current_path(f.directory);
+    try { f.action("load"); }
+    catch (...) { std::filesystem::current_path(project); throw; }
+    std::filesystem::current_path(project);
+}
+void writeFile(const std::filesystem::path& path, std::string_view text) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream(path) << text;
+}
+bool warned(SerializerFixture& f, std::string_view text) {
+    return std::ranges::any_of(f.warnings(), [&](const auto& warning) { return warning.find(text) != std::string::npos; });
+}
+}
+
+// Type and instance: `[TestRun]` for every run, `[TestRun.second]` builds one and overrides.
+TEST(Serialization_projectLayer, Lattice::Fixture) {
+    const auto project = std::filesystem::current_path();
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "first");
+    writeFile(f.directory / "config/a.toml", R"toml(
+[TestRun]
+settings.dt = 1.5
+settings.label = "project"
+
+[TestRun.second]
+settings.iterations = 9
+)toml");
+    writeFile(f.directory / "config/b.toml", "[TestRun]\nsettings.dt = 2.5\nsettings.missing = 1\n");
+    writeFile(f.directory / "config/Atoms/data.tsv", "Element\tMass\nH\t1\n"); // data, not a layer
+    loadProject(f, project);
+    const auto settings = [&](std::string_view name) {
+        const auto run = nodes.registry.find(name, f.root, nodes.blueprints.resolve("TestRun"));
+        REQUIRE((run != InvalidNodeId), "Run is missing");
+        return NodeBuild{run, nodes}.require<Settings>("settings");
+    };
+    REQUIRE((settings("first")->dt == 1.5 && settings("first")->label == "project"), "Type rule did not apply");
+    REQUIRE((settings("second")->dt == 1.5 && settings("second")->iterations == 9), "Instance was not built over the type");
+    REQUIRE((settings("first")->iterations == 3), "Instance values leaked to other instances");
+    REQUIRE((warned(f, "a.toml") && warned(f, "b.toml:2:")), "A key set by two files names both, with the line");
+    REQUIRE((warned(f, "settings.missing") && warned(f, "b.toml:3:")), "An unknown key names its file and line");
+    REQUIRE((!warned(f, "data.tsv")), "Data in a subfolder is not a layer");
+
+    // A node built later gets the layer too.
+    nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "third");
+    REQUIRE((settings("third")->dt == 1.5), "A new instance did not get the type rule");
+
+    // Project values are not the user's: only an explicit write is saved.
+    f.action("save", (f.directory / "user.yaml").string());
+    REQUIRE((f.io->read(f.directory / "user.yaml").get("Lattice")->require<Object>().empty()), "Project values leaked into the user layer");
+    nodes.exports.set(nodes.exports.find(settings("first").id(), "dt"), Value{4.0});
+    f.action("save", (f.directory / "user.yaml").string());
+    const auto saved = f.io->read(f.directory / "user.yaml");
+    REQUIRE((saved.get("Lattice")->require<Object>().at("TestRun").require<Object>().at("first").require<Object>()
+        .at("settings").require<Object>().at("dt").get<double>() == 4.0), "The user's write was not saved under Type.name");
+}
+
+// `slot.Implementation.param`: the choice now, the params when the implementation is built.
+TEST(Serialization_projectSlot, Lattice::Fixture) {
+    const auto project = std::filesystem::current_path();
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.blueprints.addImplementation(implementation<Backend, composeSlow>("Slow"), "Test");
+    nodes.blueprints.addImplementation(implementation<Backend, composeFast>("Fast"), "Test");
+    nodes.blueprints.addComposition("SlotRun", composeSlotRun);
+    const auto run = nodes.builder.add(f.root, nodes.blueprints.resolve("SlotRun"), "run");
+    writeFile(f.directory / "config/slot.toml", "[SlotRun]\nbackend.Fast.speed = 7\n");
+    loadProject(f, project);
+    REQUIRE((f.warnings().empty()), "A slot key is not a skipped key");
+    nodes.ops.maintain();
+    const auto slot = nodes.registry.find("backend", run, nodes.blueprints.id<Backend>());
+    REQUIRE((slot != InvalidNodeId), "Slot is missing");
+    const auto* backend = static_cast<const Backend*>(nodes.registry.require(slot).object.ptr);
+    REQUIRE((backend && backend->kind() == 2), "The choice was not made");
+    REQUIRE((static_cast<const FastBackend*>(backend)->speed == 7), "The implementation's param was not applied after it was built");
+}
+
+namespace {
+struct Element { using type = std::array<char, 8>; static constexpr std::string_view name = "Element"; };
+struct Mass { using type = float; };
+struct Valence { using type = int32_t; };
+/// A table of named rows, as ClassicMD keeps its elements.
+struct Elements final : StdData::NamedSoA {
+    Elements() { addCol<Element>(); addCol<Mass>(); addCol<Valence>(); setKey<Element>(); }
+};
+void composeTableRun(NodeBuild root) { root.emplace<Elements, StdData::NamedSoA, Table>("data"); }
+}
+
+// `Elements = "file.tsv"`, a list of files, or the rows in place; the user layer keeps the path.
+TEST(Serialization_tableValue, Lattice::Fixture) {
+    const auto project = std::filesystem::current_path();
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.blueprints.addComposition("TableRun", composeTableRun);
+    const auto first = nodes.builder.add(f.root, nodes.blueprints.resolve("TableRun"), "first");
+    const auto second = nodes.builder.add(f.root, nodes.blueprints.resolve("TableRun"), "second");
+    const auto data = [&](NodeId run) { return NodeBuild{run, nodes}.require<Elements>("data"); };
+    writeFile(f.directory / "config/Data/a.tsv", "[NamedSoA]\n#target\tElements\n\nElement\tMass\nH\t1.008\nHe\t4\n");
+    writeFile(f.directory / "config/Data/b.tsv", "Element\tValence\nH\t1\nLi\t1\n");
+    writeFile(f.directory / "config/Data/bad.tsv", "Element\tCharge\nH\t1\n");
+    writeFile(f.directory / "config/tables.toml", R"toml(
+[TableRun]
+Elements = "config/Data/a.tsv"
+
+[TableRun.second]
+Elements = ["config/Data/a.tsv", "config/Data/b.tsv", "config/Data/bad.tsv"]
+
+[TableRun.third.Elements]
+columns = ["Element", "Mass"]
+rows = [["Li", 6.94]]
+)toml");
+    loadProject(f, project);
+    REQUIRE((data(first)->rows() == 2 && data(first)->at<Mass>(data(first)->requireRow("He")) == 4.0f), "Rows from a file, an integer into a float");
+    const auto both = data(second);
+    REQUIRE((both->rows() == 3 && both->at<Valence>(both->requireRow("H")) == 1), "A second file updates rows by key and adds others");
+    REQUIRE((both->at<Mass>(both->requireRow("H")) == 1.008f), "A column the file lacks keeps its value");
+    REQUIRE((warned(f, "TableRun.second") && warned(f, "Charge")), "A column the table lacks is reported");
+    const auto third = nodes.registry.find("third", f.root, nodes.blueprints.resolve("TableRun"));
+    REQUIRE((third != InvalidNodeId && data(third)->rows() == 3 && data(third)->at<Mass>(data(third)->requireRow("Li")) == 6.94f),
+            "Rows in place, after the type's file");
+
+    // The user layer saves what it was given: the path.
+    const auto user = f.write(tree(Object{{"TableRun", Object{{"first", Object{{"Elements", "config/Data/b.tsv"}}}}}}), "user.yaml");
+    const auto inProject = [&](auto&& action) {
+        std::filesystem::current_path(f.directory);
+        try { action(); }
+        catch (...) { std::filesystem::current_path(project); throw; }
+        std::filesystem::current_path(project);
+    };
+    inProject([&] { f.action("load", user.string()); });
+    REQUIRE((data(first)->rows() == 3), "The user's file was not loaded");
+    f.action("save", user.string());
+    const auto saved = f.io->read(user);
+    REQUIRE((saved.get("Lattice")->require<Object>().at("TableRun").require<Object>().at("first").require<Object>()
+        .at("data").get<std::string>() == "config/Data/b.tsv"), "The path was not kept as the table's value");
+    inProject([&] { f.action("load", user.string()); });
+    REQUIRE((f.warnings().empty()), "The saved value loads back");
+}
+
+// `Type.name` with an implementation from the catalog: a child, the same object a slot would hold.
+TEST(Serialization_childFromImplementation, Lattice::Fixture) {
+    const auto project = std::filesystem::current_path();
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.blueprints.addImplementation(implementation<Backend, composeFast>("Fast"), "Test");
+    nodes.blueprints.addComposition("Scene", [](NodeBuild) {});
+    const auto scene = nodes.builder.add(f.root, nodes.blueprints.resolve("Scene"), "scene");
+    writeFile(f.directory / "config/scene.toml", R"toml(
+[Scene.scene.Fast.near]
+speed = 3
+
+[Scene.scene.Fast.far]
+speed = 9
+
+[Scene.scene.Slow.none]
+)toml");
+    loadProject(f, project);
+    const auto speed = [&](std::string_view name) {
+        const auto child = nodes.registry.find(name, scene, nodes.blueprints.resolve("Test::Fast"));
+        REQUIRE((child != InvalidNodeId), "Child was not built");
+        return static_cast<const FastBackend*>(nodes.factory.resolve(child, nodes.blueprints.id<Backend>()))->speed;
+    };
+    REQUIRE((speed("near") == 3 && speed("far") == 9), "Children from the catalog with their params");
+    REQUIRE((nodes.exports.find(scene, "fast") == InvalidExportId && nodes.exports.find(scene, "backend") == InvalidExportId),
+            "Parts of a scene are not a choice");
+    REQUIRE((warned(f, "Scene.scene.Slow")), "A type with no implementation of that name is reported");
 }

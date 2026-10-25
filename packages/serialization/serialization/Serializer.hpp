@@ -4,49 +4,112 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 #include <Lattice/kernel/NodeSystem.hpp>
+#include <Lattice/kernel/TableAPI.hpp>
 #include <stdio/IOSubsystem.hpp>
 
 namespace Serialization {
 
 /**
- * Applies a partial runtime tree and stores explicitly assigned parameter values.
+ * Applies configuration layers to the runtime tree and stores explicitly assigned values.
+ *
+ * Two layers over the defaults of composition: the project (every file at the top of
+ * `config/`, read only) and the user (`user/runtime.yaml`, explicit writes, saved). Keys:
+ * `name` — a child or a param, `Type` — every child of that type, `Type.name` — one
+ * instance, built when missing; a slot takes `slot = "Implementation"` or
+ * `slot.Implementation.param`; a table (a node with Lattice::Table) takes a file, a list of
+ * files or the data itself, `{columns, rows}`. Both layers apply again to every node built later, so a
+ * branch from the CLI or a replaced implementation gets the same values.
+ *
  * This infrastructure object uses NodeSystem directly; it retains no NodeBuild.
  * File parsing/writing belongs to the supplied StdIo subsystem.
  */
 class Serializer {
 public:
-    Serializer(Lattice::NodeSystem& nodes, Lattice::NodeId root, IOSubsystem& io);
+    Serializer(Lattice::NodeSystem& nodes, Lattice::NodeId root, IOSubsystem& io,
+               std::filesystem::path project = "config");
     ~Serializer();
     Serializer(const Serializer&) = delete;
     Serializer& operator=(const Serializer&) = delete;
+    /// Without a path: the project layer (once) and the user layer; with one: that user file.
     void load(std::optional<std::string> path);
     void save(std::optional<std::string> path);
     std::string status() const;
-    /// What the last load skipped: values that were refused, keys that name nothing.
+    /// What loading skipped: values that were refused, keys that name nothing.
     const std::vector<std::string>& warnings() const { return warnings_; }
 
 private:
+    struct Layer {
+        Lattice::Object tree;
+        /// Dotted key path → "file:line:column" (or the file when positions are unknown).
+        std::unordered_map<std::string, std::string> origins;
+        bool project = false;
+    };
+    /// What counts as new: nodes and params built after the last application.
+    struct Since {
+        uint64_t generation = 0;
+        Lattice::ExportId exports = 0;
+    };
+
     Lattice::NodeSystem& nodes_;
     Lattice::NodeId root_;
     uint64_t generation_;
     IOSubsystem& io_;
+    std::filesystem::path projectDirectory_;
     std::filesystem::path path_;
     std::optional<Document> document_;
 
+    Layer project_, user_;
+    bool loaded_ = false;
+    bool applyingProject_ = false;
+    bool applying_ = false; // builds made while applying are visited by that application
+    Since seen_;
+
     uint64_t observer_;
+    uint64_t builds_;
     std::unordered_map<Lattice::ExportId, Lattice::Value> overrides_;
     std::unordered_map<Lattice::NodeId, uint64_t> declarations_;
+    /// What the user layer wrote to a table — a path, not the rows read from it — by node.
+    std::unordered_map<Lattice::NodeId, std::pair<uint64_t, Lattice::Value>> tables_;
     std::vector<std::string> warnings_;
+    std::unordered_set<std::string> warned_;
 
     void changed(Lattice::ExportId id, Lattice::ParamChange change);
+    void built();
+    void loadProject();
+    void apply(const Layer& layer, Since since);
+
     Lattice::Object layer(Lattice::NodeId owner);
-    std::string key(Lattice::NodeId owner) const;
+    /// The key of a node in a saved layer: {type, name}; an empty type is a plain name.
+    std::pair<std::string, std::string> key(Lattice::NodeId owner) const;
+    std::string typeName(Lattice::BlueprintId type) const;
     bool declared(Lattice::NodeId owner) const;
     void checkRoot() const;
     void warn(std::string text);
-    void visit(Lattice::NodeId owner, Lattice::Object& config, const std::string& path);
-    Lattice::NodeId child(Lattice::NodeId parent, std::string_view key, const std::string& path);
+
+    struct Scope { const Layer& layer; Since since; };
+    void visit(Lattice::NodeId owner, const Lattice::Object& config, const std::string& keys, const Scope& scope);
+    void param(Lattice::NodeId owner, Lattice::ExportId id, const std::string& name, const Lattice::Value& value,
+               const std::string& keys, const Scope& scope);
+    void instances(Lattice::NodeId owner, Lattice::BlueprintId type, std::string_view key,
+                   const Lattice::Object& config, const std::string& keys, const Scope& scope);
+    /// What builds an instance of `key`: the type when it composes, or the one implementation
+    /// from the catalog of that name (`Light` → `Graphics::Light`).
+    Lattice::BlueprintId buildable(Lattice::BlueprintId type, std::string_view key) const;
+    void assign(Lattice::ExportId id, const Lattice::Value& value, const std::string& keys, const Scope& scope);
+    Lattice::NodeId named(Lattice::NodeId parent, std::string_view name) const;
+    Lattice::BlueprintId type(std::string_view name) const;
+    bool isType(Lattice::NodeId node, Lattice::BlueprintId type) const;
+    /// A key of every instance of a type: its param, its child, or a type among its children.
+    bool member(const std::vector<Lattice::NodeId>& instances, std::string_view key) const;
+    bool fresh(Lattice::NodeId node, const Scope& scope) const;
+    /// A table node takes rows: a file, a list of files (read by IO) or `{columns, rows}` in
+    /// place. False when the node is not a table or the value is its configuration.
+    bool value(Lattice::NodeId node, const Lattice::Value& value, const std::string& keys, const Scope& scope);
+    Lattice::Table* table(Lattice::NodeId node) const;
+    std::string where(const Scope& scope, const std::string& keys) const;
 };
 }

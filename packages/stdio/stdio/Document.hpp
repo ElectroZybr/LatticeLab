@@ -2,6 +2,7 @@
 
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 #include <Lattice/kernel/Value.hpp>
 
@@ -41,6 +42,15 @@ public:
 
     Lattice::Object& root() {
         return root_;
+    }
+
+    /// Where a key was written, by its dotted path ("ClassicMD.space.shape"): "line:column".
+    /// Filled by parsers that know positions; empty for documents built in code.
+    std::unordered_map<std::string, std::string> locations;
+
+    std::string location(const std::string& path) const {
+        const auto found = locations.find(path);
+        return found == locations.end() ? std::string{} : found->second;
     }
 
 private:

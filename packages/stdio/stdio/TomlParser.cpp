@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <chrono>
+#include <format>
 #include <string>
 
 #include <toml++/toml.hpp>
@@ -55,12 +56,18 @@ toml::array writeArray(const Lattice::Array& values) {
         }, static_cast<const Lattice::Value::variant&>(value));
     return array;
 }
-void parseTable(
-    const toml::table& table,
-    Lattice::Object& output
-) {
+void parseTable(const toml::table& table, Lattice::Object& output, Document* document = nullptr, const std::string& prefix = {}) {
     for (const auto& [key, node] : table) {
-        output.emplace(std::string(key.str()), parseValue(node));
+        const auto path = prefix.empty() ? std::string(key.str()) : prefix + "." + std::string(key.str());
+        if (document) {
+            const auto& at = key.source().begin;
+            document->locations.emplace(path, std::format("{}:{}", at.line, at.column));
+        }
+        if (const auto* child = node.as_table(); child && document) {
+            Lattice::Object nested;
+            parseTable(*child, nested, document, path);
+            output.emplace(std::string(key.str()), std::move(nested));
+        } else output.emplace(std::string(key.str()), parseValue(node));
     }
 }
 
@@ -103,7 +110,7 @@ Document TomlParser::parseFile(const std::filesystem::path& path) const {
     try {
         const toml::table table = toml::parse_file(path.string());
 
-        parseTable(table, document.root());
+        parseTable(table, document.root(), &document);
     }
     catch (const toml::parse_error& error) {
         throw Error("Failed to parse '{}': {}", path.string(), error.what());
