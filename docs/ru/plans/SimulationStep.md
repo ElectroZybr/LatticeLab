@@ -20,16 +20,17 @@ ClassicMD::Universe1 [service]           шаг: integrator.step()
 
 ## Язык форм (`libs/boundaries`, модель)
 
-- [ ] `parseShape(text)` → `Shape` или ошибка с позицией (код, сообщение, участок, ожидаемые имена)
-- [ ] Примитивы `cube`, `box`/`rectangle`, `sphere`, `cylinder`, `capsule`, `halfspace`; операторы `+ - &`; `smooth`, `rounded`, `shell`, `move`, `rotate` (градусы), `scale`
-- [ ] Тесты: каждая конструкция совпадает с формой из `Shape` на сетке точек; ошибки — с верной позицией
+- [x] `parseShape(text)` → `Shape` или `ShapeError` с участком и ожидаемым (`boundaries/ShapeText`); близкое имя подсказывается
+- [x] Примитивы `cube`, `box`/`rectangle`, `sphere`, `cylinder`, `capsule`, `halfspace`, `tube`; операторы `+ - &` (`&` сильнее); `smooth`, `rounded`, `shell`, `move`, `rotate` (градусы), `scale`; полные размеры, центр в начале координат
+- [x] Тесты: каждая конструкция совпадает с формой из `Shape` на сетке точек; ошибки — с верной позицией
 
 ## ClassicMD
 
 - [x] `ParticleDynamics::IntegratorAPI { step() }`; `Verlet(atoms, step)`: `predict` → `step.run()` → `correct`
 - [x] Интегратор — слот `IntegratorAPI`, реализация `Verlet` в `lattice_package.implementations` пакета (`dt` на ней); симуляция получает его из `configure` (`setIntegrator` через очередь, между шагами), смена слота её не задевает; без интегратора шаг ничего не делает
 - [x] `Domain`: коробка и `Cpu::Geometry` внутри; `origin`, `size` со своими сеттерами; смена поднимает версию границ
-- [ ] `shape` строкой со своим сеттером (`parseShape`); `periodic` — когда у параметров будет `bvec3`
+- [x] `shape` строкой со своим сеттером (`parseShape` в потоке симуляции, отказ с участком в CLI); сосуд по умолчанию — строкой, `vessel()` удалён
+- [ ] `periodic` — когда у параметров будет `bvec3`
 - [x] `WallLaws` (ребёнок `space`) — данные стенок: материалы и `Cpu::Walls`, следует версии `Domain`; `restitution [0..1]`
 - [x] Контракты стадий в `ParticleDynamics`: `ForceField` и `BoundaryCondition` (оба — `PipelineAPI`); `PeriodicWrap`, `HardWalls` — граничные условия, `SoftWalls` — сила; переходник `CallStage` не нужен
 - [ ] Мягкий слой и материалы по поверхностям в параметрах законов
@@ -37,7 +38,7 @@ ClassicMD::Universe1 [service]           шаг: integrator.step()
 - [x] Переходник `Boundary` и узлы `geometry`/`walls` удалены
 - [x] Имена столбцов уникальны: `Pos/Vel/Force::X` назывались одинаково (`X`), и стенки по имени писали скорость и силу в позицию; теперь тег объявляет `name` (`x`, `vx`, `fx`), `SoA` отказывает на повторе
 - [x] Тесты: шаг без интегратора, отскок с восстановлением, стенки следуют за формой и законами, частицы внутри и энергия
-- [ ] Тесты: смена формы сеттером, отказ на неверной формуле
+- [x] Отказ на неверной формуле и смена формы — проверены в CLI живого приложения; тест сеттера без runtime — вместе с тестами композиции пакетов
 
 ## Потом
 

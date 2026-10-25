@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <random>
+#include <string>
 
 #include <boundaries/Shape.hpp>
 #include <boundaries/Space.hpp>
@@ -11,16 +12,18 @@
 namespace ClassicMD {
 
 /// The region of a simulation: the box it lives in (origin, size, periodic axes) and the
-/// SDF shape of its vessel. `version` grows with every change, so readers (the walls,
-/// the rendering) rebuild what they made from it.
+/// SDF shape of its vessel, with the text it was written as (Boundaries::parseShape).
+/// `version` grows with every change, so readers (the walls, the rendering) rebuild what
+/// they made from it.
 class Domain final {
 public:
-    Domain(Boundaries::Space box, const Boundaries::Shape& shape)
-        : origin(box.origin()), size(box.size()), space_(box), geometry_(shape) {}
+    Domain(Boundaries::Space box, const Boundaries::Shape& shape, std::string text = {})
+        : origin(box.origin()), size(box.size()), shape(std::move(text)), space_(box), geometry_(shape) {}
 
-    /// The box as params show it; change it with setBox().
+    /// The box and the shape as params show them; change them with setBox(), setShape().
     glm::vec3 origin;
     glm::vec3 size;
+    std::string shape;
 
     void setBox(glm::vec3 newOrigin, glm::vec3 newSize) {
         origin = newOrigin;
@@ -29,8 +32,9 @@ public:
         ++version_;
     }
 
-    void setShape(const Boundaries::Shape& shape) {
-        geometry_ = Boundaries::Cpu::Geometry(shape);
+    void setShape(const Boundaries::Shape& value, std::string text = {}) {
+        geometry_ = Boundaries::Cpu::Geometry(value);
+        shape = std::move(text);
         ++version_;
     }
 

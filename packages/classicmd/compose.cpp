@@ -1,5 +1,5 @@
 #include <Lattice/Composition.hpp>
-#include <boundaries/Shape.hpp>
+#include <boundaries/ShapeText.hpp>
 #include <classicmd/AtomData.hpp>
 #include <classicmd/AtomStorage.hpp>
 #include <classicmd/BoundaryConditions.hpp>
@@ -19,12 +19,12 @@ using Lattice::Pipeline;
 using Lattice::PipelineAPI;
 
 // A rounded cylindrical vessel with an obstacle in the middle, until scenes are loaded.
-Boundaries::Shape vessel() {
-    using Boundaries::Shape;
-    const auto container = Shape::cylinder(1.4f, 1.4f).rounded(0.3f);
-    const auto obstacle = Shape::smoothUnion(Shape::sphere(0.5f),
-        Shape::capsule({-1.2f, 0.0f, 0.0f}, {1.2f, 0.0f, 0.0f}, 0.15f), 0.25f);
-    return container - obstacle;
+constexpr std::string_view Vessel = "cube(10)";
+
+Boundaries::Shape shapeOf(std::string_view text) {
+    auto shape = Boundaries::parseShape(text);
+    if (!shape) throw Lattice::Exception<ClassicMD::Domain>("shape '{}': {}", text, shape.error().message);
+    return std::move(*shape);
 }
 
 // An integrator on the slot of a simulation: its atoms, the step it runs between its halves
@@ -63,8 +63,21 @@ extern "C" void compose(NodeBuild root) {
 
     // The region: the box and the vessel's shape; the laws of its walls below it.
     auto region = root.branch("space");
-    auto space = region.construct<ClassicMD::Domain>(Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), vessel());
+    auto space = region.construct<ClassicMD::Domain>(Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)),
+        shapeOf(Vessel), std::string(Vessel));
     space.executeOn(commands);
+    // The shape as text: parsed on the simulation thread, refused with the part at fault.
+    space.param("shape", &ClassicMD::Domain::shape,
+        [](ClassicMD::Domain& domain, const std::string& text) -> Lattice::ParamResult {
+            auto shape = Boundaries::parseShape(text);
+            if (!shape) {
+                auto& error = shape.error();
+                return Lattice::reject(Lattice::ParamError::Invalid, error.message, error.begin, error.end,
+                    std::move(error.expected));
+            }
+            domain.setShape(*shape, text);
+            return {};
+        });
     space.param("origin", &ClassicMD::Domain::origin,
         [](ClassicMD::Domain& domain, const glm::vec3& origin) -> Lattice::ParamResult {
             domain.setBox(origin, domain.size);
