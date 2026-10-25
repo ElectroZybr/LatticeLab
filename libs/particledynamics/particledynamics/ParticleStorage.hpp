@@ -1,26 +1,28 @@
 #pragma once
 
+#include <string_view>
+
 #include <glm/vec3.hpp>
 
 #include <stddata/SoA.hpp>
 
 
 struct Pos {
-    struct X { using type = float; };
-    struct Y { using type = float; };
-    struct Z { using type = float; };
+    struct X { using type = float; static constexpr std::string_view name = "x"; };
+    struct Y { using type = float; static constexpr std::string_view name = "y"; };
+    struct Z { using type = float; static constexpr std::string_view name = "z"; };
 };
 
 struct Vel {
-    struct X { using type = float; };
-    struct Y { using type = float; };
-    struct Z { using type = float; };
+    struct X { using type = float; static constexpr std::string_view name = "vx"; };
+    struct Y { using type = float; static constexpr std::string_view name = "vy"; };
+    struct Z { using type = float; static constexpr std::string_view name = "vz"; };
 };
 
 struct Force {
-    struct X { using type = float; };
-    struct Y { using type = float; };
-    struct Z { using type = float; };
+    struct X { using type = float; static constexpr std::string_view name = "fx"; };
+    struct Y { using type = float; static constexpr std::string_view name = "fy"; };
+    struct Z { using type = float; static constexpr std::string_view name = "fz"; };
 };
 
 struct InvMass { using type = float; };

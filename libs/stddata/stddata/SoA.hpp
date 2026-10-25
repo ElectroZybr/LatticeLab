@@ -18,6 +18,17 @@
 
 namespace StdData {
 
+/// Name of a column: the tag's own `name` (`static constexpr std::string_view name`) or its
+/// type name. Columns are looked up by name too, so names are unique within a table.
+template<class Tag>
+constexpr std::string_view columnName() {
+    if constexpr (requires { Tag::name; })
+        return Tag::name;
+    else
+        return Lattice::typeName<Tag>();
+}
+
+
 /**
  @brief Контейнер табличных данных в формате Structure of Arrays.
 
@@ -162,7 +173,11 @@ public:
             return getCol<Tag>();
         }
 
-        col.name = Lattice::typeName<Tag>();
+        const std::string_view name = columnName<Tag>();
+        for (size_t other = 0; other < columns_.size(); ++other)
+            if (other != id && columns_[other].active && columns_[other].name == name)
+                throw Lattice::Exception<SoA>("Column '{}' already exists: give the tag a `name`", name);
+        col.name = name;
         col.elementSize = sizeof(T);
         col.alignment   = alignof(T);
         col.type        = Lattice::tableType<T>();
@@ -178,7 +193,7 @@ public:
         const size_t id = typeId<Tag>();
 
         if (id >= columns_.size() || !columns_[id].active) {
-            throw Lattice::Exception<SoA>("Column '{}' not found", Lattice::typeName<Tag>());
+            throw Lattice::Exception<SoA>("Column '{}' not found", columnName<Tag>());
         }
 
         columns_[id] = Column{};
@@ -233,7 +248,7 @@ public:
         using T = typename Tag::type;
         auto* column = findColumn<Tag>();
         if (!column) {
-            throw Lattice::Exception<SoA>("Column '{}' not found", Lattice::typeName<Tag>());
+            throw Lattice::Exception<SoA>("Column '{}' not found", columnName<Tag>());
         }
         return reinterpret_cast<T*>(storage_ + column->offset);
     }
@@ -243,7 +258,7 @@ public:
         using T = typename Tag::type;
         const auto* column = findColumn<Tag>();
         if (!column) {
-            throw Lattice::Exception<SoA>("Column '{}' not found", Lattice::typeName<Tag>());
+            throw Lattice::Exception<SoA>("Column '{}' not found", columnName<Tag>());
         }
         return reinterpret_cast<const T*>(storage_ + column->offset);
     }

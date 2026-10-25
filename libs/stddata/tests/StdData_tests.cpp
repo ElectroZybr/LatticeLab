@@ -1,6 +1,7 @@
 // Plain data structures: no NodeSystem, builders or plugin loading in this executable.
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 #include <Lattice/kernel/TableAPI.hpp>
 #include <stddata/CSR.hpp>
 #include <stddata/NamedSoA.hpp>
@@ -9,6 +10,9 @@
 namespace {
 struct Mass { using type = float; };
 struct Charge { using type = int; };
+struct Velocity { struct X { using type = float; }; };
+struct Force { struct X { using type = float; }; };
+struct NamedVelocity { struct X { using type = float; static constexpr std::string_view name = "vx"; }; };
 
 void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -33,6 +37,16 @@ void soaColumnsByName() {
         missing = std::string(e.what()).find(Lattice::typeName<Charge>()) != std::string::npos;
     }
     check(wrongType && missing, "wrong type and missing name are reported, with the column list");
+}
+
+/// Columns are found by name, so two tags with one name ("X" of Velocity and Force) are
+/// refused; a tag's own `name` keeps them apart.
+void soaColumnNamesAreUnique() {
+    StdData::SoA soa;
+    soa.addCol<Velocity::X>();
+    rejects([&] { soa.addCol<Force::X>(); });
+    soa.addCol<NamedVelocity::X>();
+    check(soa.span<float>("vx").data() == soa.getCol<NamedVelocity::X>(), "the tag's own name");
 }
 
 void soaImplementsTableContract() {
@@ -100,6 +114,7 @@ void csrGroupsValues() {
 int main() {
     soaImplementsTableContract();
     soaColumnsByName();
+    soaColumnNamesAreUnique();
     soaAddsTypedRowsAndKeepsDataOnGrowth();
     namedSoAFindsRowsByName();
     csrGroupsValues();

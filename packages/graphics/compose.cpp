@@ -137,9 +137,9 @@ extern "C" void compose(NodeBuild root) {
         viewport.addSlot<TransformController>("controller");
         viewport.emplace<Spheres, SceneObject>("particles", render->layout(), particles,
             SphereColumns{
-                .x = std::string(Lattice::typeName<Pos::X>()),
-                .y = std::string(Lattice::typeName<Pos::Y>()),
-                .z = std::string(Lattice::typeName<Pos::Z>()),
+                .x = std::string(StdData::columnName<Pos::X>()),
+                .y = std::string(StdData::columnName<Pos::Y>()),
+                .z = std::string(StdData::columnName<Pos::Z>()),
             },
             std::filesystem::path("packages/graphics/shaders/spheres3d.wgsl"));
         auto wallsView = viewport.emplace<MeshObject, SceneObject>("walls", render->layout(), walls);
