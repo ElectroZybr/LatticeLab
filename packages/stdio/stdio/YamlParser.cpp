@@ -91,7 +91,7 @@ Value parse(const YAML::Node& node, std::vector<YAML::Node>& ancestors) {
 void emitNumber(YAML::Emitter& out, double value) {
     if (std::isnan(value)) { out << YAML::Auto << ".nan"; return; }
     if (std::isinf(value)) { out << YAML::Auto << (value < 0 ? "-.inf" : ".inf"); return; }
-    auto text = std::format("{:.17g}", value);
+    auto text = Lattice::formatNumber(value);
     if (text.find_first_of(".eE") == std::string::npos) text += ".0";
     out << YAML::Auto << text;
 }
