@@ -3,11 +3,11 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <boundaries/Laws.hpp>
 #include <boundaries/ParticleLayout.hpp>
 #include <boundariescpu/Walls.hpp>
-#include <boundariescpu/Wrap.hpp>
 #include <particledynamics/ParticleStorage.hpp>
 
 #include "Domain.hpp"
@@ -21,12 +21,12 @@ inline Boundaries::ParticleLayout particleLayout() {
             name(Force::X{}), name(Force::Y{}), name(Force::Z{})};
 }
 
-/// What the walls of a domain do to the atoms: constrain() after the positions move
-/// (wrap along periodic axes, out of hard walls), addForces() with the other forces.
-/// The walls follow the domain: a new shape or box reaches them on the next stage.
-class BoundaryLaws final {
+/// What the walls of a domain do: the materials of its surfaces. Data, not a stage — the
+/// stages that act at the walls (HardWalls, SoftWalls) read them. walls() follows the
+/// domain: a new shape or box, or new laws, rebuild it on the next use.
+class WallLaws final {
 public:
-    BoundaryLaws(ParticleDynamics::ParticleStorage& atoms, const Domain& domain) : atoms_(atoms), domain_(domain) {}
+    explicit WallLaws(const Domain& domain) : domain_(domain) {}
 
     /// Normal velocity kept by a hard wall: 1 — elastic, 0 — the atom stops at the wall.
     float restitution = 1.0f;
@@ -36,15 +36,6 @@ public:
         walls_.reset();
     }
 
-    void constrain() {
-        const size_t mobile = atoms_.mobileCount();
-        Boundaries::Cpu::wrapPositions(domain_.space(), atoms_, walls().layout(), mobile);
-        walls().constrain(atoms_, mobile);
-    }
-
-    void addForces() { walls().addForces(atoms_, atoms_.mobileCount()); }
-
-private:
     const Boundaries::Cpu::Walls& walls() {
         if (!walls_ || built_ != domain_.version()) {
             walls_.emplace(domain_.geometry(), particleLayout(),
@@ -54,7 +45,7 @@ private:
         return *walls_;
     }
 
-    ParticleDynamics::ParticleStorage& atoms_;
+private:
     const Domain& domain_;
     std::optional<Boundaries::Cpu::Walls> walls_;
     uint64_t built_ = 0;

@@ -6,6 +6,8 @@ target("ParticleDynamics")
     add_includedirs(".", {public = true})
     add_deps("StdData", "Tasks", "Boundaries", {public = true})
     add_packages("glm", {public = true})
+    -- Header-only Lattice::PipelineAPI under ForceField and BoundaryCondition; no runtime.
+    add_packages("lattice", {links = {}, syslinks = {}, public = true})
 
 target("ParticleDynamics.tests")
     set_kind("binary")

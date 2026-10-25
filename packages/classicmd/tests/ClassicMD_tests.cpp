@@ -9,7 +9,9 @@
 #include <boundaries/Shape.hpp>
 #include <classicmd/AtomData.hpp>
 #include <classicmd/AtomStorage.hpp>
-#include <classicmd/BoundaryLaws.hpp>
+#include <classicmd/BoundaryConditions.hpp>
+#include <classicmd/WallForces.hpp>
+#include <classicmd/WallLaws.hpp>
 #include <classicmd/Domain.hpp>
 #include <classicmd/ClassicMD.hpp>
 #include <integrators/Verlet.hpp>
@@ -20,15 +22,14 @@ void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-using Lattice::CallStage;
 using Verlet = Integrators::Verlet;
 
 /// A sphere of radius 1.5 in a box of 4: Verlet runs boundary → forces between its halves.
 struct World {
     explicit World(std::chrono::milliseconds period = std::chrono::milliseconds(16))
         : simulation(atoms, commands, domain, period) {
-        boundaries.setStages({&constrain});
-        forces.setStages({&addForces});
+        boundaries.setStages({&wrap, &hardWalls});
+        forces.setStages({&softWalls});
         step.setStages({&boundaries, &forces});
         simulation.setIntegrator(&verlet);
     }
@@ -44,9 +45,10 @@ struct World {
 
     ClassicMD::AtomStorage atoms;
     ClassicMD::Domain domain{Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), Boundaries::Shape::sphere(1.5f)};
-    ClassicMD::BoundaryLaws laws{atoms, domain};
-    CallStage<ClassicMD::BoundaryLaws> constrain{laws, &ClassicMD::BoundaryLaws::constrain};
-    CallStage<ClassicMD::BoundaryLaws> addForces{laws, &ClassicMD::BoundaryLaws::addForces};
+    ClassicMD::WallLaws laws{domain};
+    ClassicMD::PeriodicWrap wrap{atoms, domain};
+    ClassicMD::HardWalls hardWalls{atoms, laws};
+    ClassicMD::SoftWalls softWalls{atoms, laws};
     Lattice::Pipeline boundaries, forces, step;
     Verlet verlet{atoms, step};
     Tasks::Queue commands;

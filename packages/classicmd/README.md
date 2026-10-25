@@ -9,18 +9,21 @@ ClassicMD:<name> [service]     ClassicMD (shared ParticleSystemAPI) → atoms, c
 ├── AtomData:data              NamedSoA, Table (view/addRow)
 ├── AtomStorage:atoms          ParticleStorage, Table (view/addRow)
 ├── space                      Domain: коробка (origin, size) и SDF-форма сосуда
-│   └── laws                   BoundaryLaws: законы стенок (restitution [0..1])
+│   └── laws                   WallLaws: материалы стенок (restitution [0..1]) — данные
 ├── step                       Pipeline: всё между половинами интегратора, по порядку детей
 │   ├── boundary               Pipeline
-│   │   └── walls              CallStage<BoundaryLaws>::constrain — заворот, выталкивание
+│   │   ├── wrap               PeriodicWrap (BoundaryCondition) — заворот по периодическим осям
+│   │   └── walls              HardWalls (BoundaryCondition) — выталкивание и отражение
 │   └── forces                 Pipeline
-│       └── walls              CallStage<BoundaryLaws>::addForces — мягкие стенки
+│       └── walls              SoftWalls (ForceField) — мягкий слой стенок
 └── integrator                 слот IntegratorAPI: Verlet (dt) — predict → step.run() → correct
 ```
 
 Шаг ведёт интегратор: его схема решает, когда двигать частицы, а когда выполнить `step`.
-`step` — конвейер узлов (`Lattice::Pipeline`, ядро): новая сила — узел в `forces`, порядок —
-порядок детей. Интегратор — слот: реализации объявляют пакеты (`Verlet` — этот), одна
+`step` — конвейер узлов (`Lattice::Pipeline`, ядро). Его стадии реализуют контракты
+`ParticleDynamics`: граничные условия (`BoundaryCondition`) — в `boundary`, силы
+(`ForceField`: стенки, позже LJ, кулон) — в `forces`; новая сила — узел в `forces`,
+порядок — порядок детей. Интегратор — слот: реализации объявляют пакеты (`Verlet` — этот), одна
 заполняет его сама, несколько — выбор `integrator`. `configure` пакета назначает стадии
 (`Lattice::configurePipelines`) и отдаёт симуляции интегратор слота (`setIntegrator`):
 симуляция от него не зависит, смена слота её не останавливает.

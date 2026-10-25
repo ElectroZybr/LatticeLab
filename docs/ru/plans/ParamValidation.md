@@ -7,7 +7,7 @@ Serializer показывают его одинаково. Механизм — 
 ## Ядро
 
 - [x] Правила, свои сеттеры и отказ при записи — [план ядра](../../../../Lattice/docs/ru/plans/ParamValidation.md)
-- [ ] Имя шаблонного типа в дереве — [план ядра](../../../../Lattice/docs/ru/plans/Kernel.md)
+- [x] Имя шаблонного типа в дереве — [план ядра](../../../../Lattice/docs/ru/plans/Kernel.md)
 
 ## CLI
 

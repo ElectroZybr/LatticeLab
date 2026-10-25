@@ -2,16 +2,19 @@
 #include <boundaries/Shape.hpp>
 #include <classicmd/AtomData.hpp>
 #include <classicmd/AtomStorage.hpp>
-#include <classicmd/BoundaryLaws.hpp>
+#include <classicmd/BoundaryConditions.hpp>
 #include <classicmd/Domain.hpp>
+#include <classicmd/WallForces.hpp>
+#include <classicmd/WallLaws.hpp>
 #include <classicmd/ClassicMD.hpp>
 #include <integrators/Verlet.hpp>
+#include <particledynamics/BoundaryCondition.hpp>
+#include <particledynamics/ForceField.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
 #include <tasks/Queue.hpp>
 
 namespace {
 
-using Lattice::CallStage;
 using Lattice::Pipeline;
 using Lattice::PipelineAPI;
 
@@ -74,10 +77,10 @@ extern "C" void compose(NodeBuild root) {
             domain.setBox(domain.origin, size);
             return {};
         });
-    auto laws = region.emplace<ClassicMD::BoundaryLaws>("laws", atoms, space);
+    auto laws = region.emplace<ClassicMD::WallLaws>("laws", space);
     laws.executeOn(commands);
-    laws.param("restitution", &ClassicMD::BoundaryLaws::restitution,
-        [](ClassicMD::BoundaryLaws& walls, const float& value) -> Lattice::ParamResult {
+    laws.param("restitution", &ClassicMD::WallLaws::restitution,
+        [](ClassicMD::WallLaws& walls, const float& value) -> Lattice::ParamResult {
             walls.setRestitution(value);
             return {};
         }).range(0.0f, 1.0f);
@@ -86,10 +89,11 @@ extern "C" void compose(NodeBuild root) {
     // The step: everything between the integrator's halves, in tree order.
     auto step = root.branch("step");
     auto boundaries = step.branch("boundary");
-    boundaries.emplace<CallStage<ClassicMD::BoundaryLaws>, PipelineAPI>("walls", laws, &ClassicMD::BoundaryLaws::constrain);
+    boundaries.emplace<ClassicMD::PeriodicWrap, ParticleDynamics::BoundaryCondition, PipelineAPI>("wrap", atoms, space);
+    boundaries.emplace<ClassicMD::HardWalls, ParticleDynamics::BoundaryCondition, PipelineAPI>("walls", atoms, laws);
     boundaries.construct<Pipeline, PipelineAPI>();
     auto forces = step.branch("forces");
-    forces.emplace<CallStage<ClassicMD::BoundaryLaws>, PipelineAPI>("walls", laws, &ClassicMD::BoundaryLaws::addForces);
+    forces.emplace<ClassicMD::SoftWalls, ParticleDynamics::ForceField, PipelineAPI>("walls", atoms, laws);
     forces.construct<Pipeline, PipelineAPI>();
     step.construct<Pipeline, PipelineAPI>();
 
