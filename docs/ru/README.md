@@ -31,6 +31,9 @@ docs/ru/
 │   ├── Architecture.md    общее устройство
 │   ├── Glossary.md        термины
 │   ├── Boundaries.md      границы симуляции: пространство, SDF-форма, стенки
+│   ├── DataTransfer.md    проект библиотеки версий данных, реплик и транспортов
+│   ├── DataTransferAdapters.md  публичные контракты внешних адаптеров и подключение без runtime
+│   ├── DataTransferAlternatives.md  сравнение готовых решений и автономные CPU-пробы
 │   └── Serialization.md   сохранение и загрузка конфигурации runtime
 └── plans/             планы: список крупных блоков и план каждого
 ```

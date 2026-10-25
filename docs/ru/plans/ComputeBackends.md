@@ -4,6 +4,9 @@
 `<Name>.cpu`, `<Name>.wgpu`, позже `<Name>.cuda`. Нижние библиотеки — по бэкенду:
 `libs/wgpu` для GPU, `libs/tasks` для потоков CPU.
 
+Согласованность размещений и асинхронная передача данных — отдельная
+[библиотека Transfer](DataTransfer.md), независимо от алгоритмов и их бэкендов.
+
 ## libs/wgpu
 
 - [x] Вычислительная GPU-библиотека (namespace `Wgpu`): Device, Buffer, Texture, Shader, BindingLayout/BindingSet, CommandList, ошибки, учёт ресурсов, `GpuSoA`; без рендера; `packages/wgpu` — только `compose.cpp`
