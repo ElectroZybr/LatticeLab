@@ -10,7 +10,6 @@
 
 namespace Console {
 
-/// Rules of a param as the CLI shows them after its value: ` [1e-06 … 0.1]`, ` ∈ {a, b}`.
 std::string formatRules(const Lattice::ParamRules& rules);
 
 class CommandDispatcher {

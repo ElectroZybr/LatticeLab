@@ -12,7 +12,7 @@ Serializer показывают его одинаково. Механизм — 
 ## CLI
 
 - [x] Отказ с подсветкой участка ввода и списком допустимого
-- [x] Правила параметров в `exports` и `help`: `dt = 0.01 [1e-06 … 0.1]`, `display ∈ {…}`
+- [x] Правила параметров в `exports` и `help`: `dt = 0.01 [1e-06..0.1]`, `display ∈ {…}`
 
 ## Serializer
 
@@ -21,4 +21,4 @@ Serializer показывают его одинаково. Механизм — 
 
 ## Правила существующих параметров
 
-- [x] `MeshObject::display` — `choices`; `opacity`, ширины линий, `creaseAngle` — `range`; `SdfMesh::resolution` — `range`; `Verlet::dt` — `[1e-06 … 0.1]`
+- [x] `MeshObject::display` — `choices`; `opacity`, ширины линий, `creaseAngle` — `range`; `SdfMesh::resolution` — `range`; `Verlet::dt` — `[1e-06..0.1]`

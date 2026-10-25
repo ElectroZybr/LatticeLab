@@ -30,7 +30,16 @@ public:
     std::string output;
     std::string path;
     std::thread::id wroteOn;
+    bool menus = false;                 // pick from menus like a person would
+    size_t pick = 0;
+    std::vector<Menu> opened;
 protected:
+    bool onMenu(const Menu& menu) override {
+        if (!menus) return false;
+        opened.push_back(menu);
+        lines.push_front(menu.command + " " + menu.options[pick]);
+        return true;
+    }
     void onAttach() override {}
     void onDetach() override {}
     Input onPoll() override {
@@ -180,6 +189,7 @@ void assignsByExportIdWithoutContext() {
 struct Vessel {
     float dt = 0.01f;
     std::string shape = "sphere";
+    std::string mode = "fast";
 
     ParamResult setShape(const std::string& text) {
         if (const auto at = text.find('?'); at != std::string::npos)
@@ -210,7 +220,7 @@ void showsRefusalsAndRules() {
         check(out.find("Cannot set 'shape': unexpected '?'") != std::string::npos, "setter refusal message");
         check(out.find("^") != std::string::npos, "the part at fault is marked");
         check(out.find("sphere, box") != std::string::npos, "what was expected");
-        check(out.find("[1e-06 … 0.1") != std::string::npos, "rules in the exports listing");
+        check(out.find("[1e-06..0.1]") != std::string::npos, "rules in the exports listing");
     }
     runtime.nodes.ops.destroyBranch(rootId);
 }
@@ -252,6 +262,33 @@ void listsAndMakesPendingChoices() {
         check(NodeBuild{branch, runtime.nodes}.require<BackendUser>("user")->backend.kind() == 2, "the CLI choice built the branch");
     }
     runtime.nodes.ops.destroyBranch(rootId);
+}
+
+void picksChoicesFromAMenu() {
+    for (const bool menus : {true, false}) {
+        Context runtime;
+        const auto rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
+        {
+            NodeBuild root{rootId, runtime.nodes};
+            auto vessel = root.emplace<Vessel>("vessel");
+            const ExportId mode = vessel.param("mode", &Vessel::mode).choices({"fast", "exact"});
+            auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
+            terminal->menus = menus;
+            terminal->pick = 1;
+            terminal->lines = {std::format("#{}", mode)};
+            auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
+            cli->setTerminals({terminal.get()});
+            cli->run([&] { cli->processCommands(); });
+            if (menus) {
+                check(terminal->opened.size() == 1 && terminal->opened.front().selected == 0, "a choice opens a menu at its value");
+                check(vessel->mode == "exact", "the picked option is applied as a typed line");
+            } else {
+                check(vessel->mode == "fast", "no menu, no change");
+                check(terminal->output.find("∈ {fast, exact}") != std::string::npos, "a terminal without menus lists the options");
+            }
+        }
+        runtime.nodes.ops.destroyBranch(rootId);
+    }
 }
 
 struct RunningCLI {
@@ -350,6 +387,7 @@ int main() {
     assignsByExportIdWithoutContext();
     showsRefusalsAndRules();
     listsAndMakesPendingChoices();
+    picksChoicesFromAMenu();
     commandsRunOnHostAndSurviveErrors();
     removingTerminalCancelsRequestsAndStopDoesNotWait();
     std::cout << "CLI: arguments, tree paths and scripted terminal passed\n";

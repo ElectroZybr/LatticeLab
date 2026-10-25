@@ -303,7 +303,10 @@ class CommandTerminal final : public Terminal {
 public:
     std::string output;
     std::string path;
+    std::optional<Menu> menu;
 protected:
+    // The real terminal decides on the I/O thread whether it can show the menu.
+    bool onMenu(const Menu& value) override { menu = value; return true; }
     void onAttach() override {}
     void onDetach() override {}
     Input onPoll() override { return {}; }
@@ -343,7 +346,8 @@ void CLI::processCommands() {
             if (session == sessions_.end() || stop_) continue; // Removed or stopped during the command.
             session->current = terminal.current();
             --session->pending;
-            session->replies.push_back({std::move(terminal.output), terminal.current(), std::move(terminal.path)});
+            session->replies.push_back({std::move(terminal.output), terminal.current(), std::move(terminal.path),
+                std::move(terminal.menu)});
         }
     }
 }
@@ -390,14 +394,26 @@ void CLI::run(const std::function<void()>& idle) {
     std::lock_guard lock(mutex_);
     requests_.clear();
     for (auto& session : sessions_) {
-        for (const auto& reply : session.replies) {
-            if (!reply.path.empty()) session.terminal->setCurrent(reply.current, reply.path);
-            session.terminal->write(reply.text);
+        for (auto& reply : session.replies) {
+            reply.menu.reset();
+            deliver(*session.terminal, reply);
         }
         session.replies.clear();
         session.pending = 0;
         session.terminal->detach();
     }
+}
+
+void CLI::deliver(Terminal& terminal, Reply& reply) {
+    if (!reply.path.empty()) terminal.setCurrent(reply.current, std::move(reply.path));
+    terminal.write(reply.text);
+    if (!reply.menu || terminal.openMenu(*reply.menu)) return;
+    std::string options;
+    for (const auto& option : reply.menu->options) options += (options.empty() ? "" : ", ") + option;
+    terminal.write(TextFormatter::format(theme_, "{} <mut>= {} ∈ {{{}}}</>\n",
+        Lattice::TextMarkup::escape(reply.menu->name.empty() ? reply.menu->command : reply.menu->name),
+        Lattice::TextMarkup::escape(reply.menu->current),
+        Lattice::TextMarkup::escape(options)).render());
 }
 
 bool CLI::pollTerminals() {
@@ -410,10 +426,8 @@ bool CLI::pollTerminals() {
             requests_.push_back({session.id, {}, true});
             ++session.pending;
         }
-        for (auto& reply : session.replies) {
-            if (!reply.path.empty()) terminal.setCurrent(reply.current, std::move(reply.path));
-            terminal.write(reply.text);
-        }
+        for (auto& reply : session.replies)
+            deliver(terminal, reply);
         session.replies.clear();
         if (!session.closed) {
             auto input = terminal.poll();

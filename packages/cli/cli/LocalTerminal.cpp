@@ -14,6 +14,7 @@
 #else
 #include <poll.h>
 #include <termios.h>
+#include <optional>
 #include <unistd.h>
 #endif
 
@@ -107,7 +108,8 @@ struct LocalTerminal::Impl {
             if (transientVisible)
                 std::cout << '\n';
             transientVisible = false;
-            std::cout << "\033[0 q" << std::flush;
+            menu.reset();
+            std::cout << "\033[0 q\033[?25h" << std::flush;
         }
 
         #if defined(_WIN32)
@@ -160,29 +162,17 @@ struct LocalTerminal::Impl {
             return {.closed = byte == EndOfInput};
 
         std::lock_guard lock(mutex);
+        if (menu)
+            return menuKeyUnlocked(byte);
+
         if (byte == 3 || byte == 4)
             return {.closed = true};
 
         if (byte == '\r' || byte == '\n') {
             std::string line = std::move(input);
-            if (interactive) {
-                const auto& style = owner.style();
-                std::cout
-                    << "\r\033[2K"
-                    << styled(style.prompt, style.promptColor) << ' '
-                    << line
-                    << '\n'
-                    << std::flush;
-                promptVisible = false;
-                if (!line.empty()) {
-                    if (history.empty() || history.back() != line)
-                        history.push_back(line);
-                    historyIndex = history.size();
-                }
-            }
             input.clear();
             cursor = 0;
-            redrawUnlocked();
+            submitUnlocked(line);
             return {.line = std::move(line)};
         }
 
@@ -266,11 +256,105 @@ struct LocalTerminal::Impl {
         }
     }
 
+    /// Echo a submitted line in place of the prompt and keep it in the history.
+    void submitUnlocked(const std::string& line) {
+        if (interactive) {
+            const auto& style = owner.style();
+            clearPromptUnlocked();
+            std::cout
+                << styled(path, style.pathColor) << '\n'
+                << styled(style.prompt, style.promptColor) << ' '
+                << line
+                << '\n'
+                << std::flush;
+            if (!line.empty()) {
+                if (history.empty() || history.back() != line)
+                    history.push_back(line);
+                historyIndex = history.size();
+            }
+        }
+        redrawUnlocked();
+    }
+
+    bool openMenu(const Terminal::Menu& value) {
+        std::lock_guard lock(mutex);
+        if (!started || !interactive || value.options.empty())
+            return false;
+        menu = value;
+        if (menu->selected >= menu->options.size())
+            menu->selected = 0;
+        redrawUnlocked();
+        return true;
+    }
+
+    void closeMenuUnlocked() {
+        clearPromptUnlocked();
+        menu.reset();
+        std::cout << "\033[?25h";
+    }
+
+    Terminal::Input menuKeyUnlocked(int byte) {
+        auto& current = *menu;
+        const auto move = [&](int step) {
+            const auto count = current.options.size();
+            current.selected = (current.selected + (step < 0 ? count - 1 : 1)) % count;
+        };
+        if (byte == '\r' || byte == '\n') {
+            std::string line = current.command + ' ' + current.options[current.selected];
+            closeMenuUnlocked();
+            submitUnlocked(line);
+            return {.line = std::move(line)};
+        }
+        if (byte == 27) {
+            if (readByte(10) != '[') {
+                closeMenuUnlocked();          // a plain Esc
+            } else {
+                const int key = readByte(10);
+                if (key == 'A') move(-1);
+                if (key == 'B') move(1);
+            }
+        } else if (byte == 'k') {
+            move(-1);
+        } else if (byte == 'j' || byte == '\t') {
+            move(1);
+        } else if (byte == 'q' || byte == 3) {
+            closeMenuUnlocked();
+        }
+        redrawUnlocked();
+        return {};
+    }
+
+    void drawMenuUnlocked() {
+        const auto& style = owner.style();
+        const auto& current = *menu;
+        std::cout
+            << "\033[?25l\r\033[2K"
+            << styled(path, style.pathColor) << '\n'
+            << styled(style.prompt, style.promptColor) << ' ' << (current.name.empty() ? current.command : current.name) << "  "
+            << styled("↑↓ choose · Enter accept · Esc cancel", Lattice::TextStyle::Dim);
+        for (size_t i = 0; i < current.options.size(); ++i) {
+            const auto& option = current.options[i];
+            std::cout << "\n  " << (i == current.selected
+                ? styled("› " + option, style.promptColor | Lattice::TextStyle::Bold)
+                : "  " + option);
+            if (option == current.current)
+                std::cout << styled("  •", Lattice::TextStyle::Dim);
+        }
+        std::cout << std::flush;
+        shownLines = 2 + current.options.size();
+        promptVisible = true;
+    }
+
     void redrawUnlocked() {
         if (!started || !interactive)
             return;
 
         clearPromptUnlocked();
+
+        if (menu) {
+            drawMenuUnlocked();
+            return;
+        }
 
         const auto& style = owner.style();
 
@@ -287,6 +371,7 @@ struct LocalTerminal::Impl {
             std::cout << "\033[" << tail << 'D';
 
         std::cout << std::flush;
+        shownLines = 2;
         promptVisible = true;
     }
 
@@ -294,7 +379,9 @@ struct LocalTerminal::Impl {
         if (!promptVisible)
             return;
 
-        std::cout << "\r\033[2K\033[1A\r\033[2K";
+        std::cout << "\r\033[2K";
+        for (size_t line = 1; line < shownLines; ++line)
+            std::cout << "\033[1A\r\033[2K";
         promptVisible = false;
     }
 
@@ -314,6 +401,8 @@ struct LocalTerminal::Impl {
     bool started = false;
     bool promptVisible = false;
     bool transientVisible = false;
+    std::optional<Terminal::Menu> menu;
+    size_t shownLines = 2;
 
     #if defined(_WIN32)
         HANDLE inputHandle = INVALID_HANDLE_VALUE;
@@ -340,5 +429,6 @@ void LocalTerminal::onDetach() { impl_->finish(); }
 Terminal::Input LocalTerminal::onPoll() { return impl_->pollInput(); }
 void LocalTerminal::onWrite(std::string_view text) { impl_->write(text); }
 void LocalTerminal::onPathChanged(std::string path) { impl_->setPath(std::move(path)); }
+bool LocalTerminal::onMenu(const Menu& menu) { return impl_->openMenu(menu); }
 
 }

@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <Lattice/kernel/Consts.hpp>
 #include "TerminalStyle.hpp"
@@ -33,6 +34,16 @@ public:
     struct Input {
         std::optional<std::string> line;
         bool closed = false;
+    };
+
+    /// A choice offered as a list: the picked option comes back as the input line
+    /// `command option`, as if typed.
+    struct Menu {
+        std::string command;
+        std::string name;               // what is chosen, for the heading
+        std::string current;
+        std::vector<std::string> options;
+        size_t selected = 0;
     };
 
     virtual ~Terminal() = default;
@@ -64,12 +75,16 @@ public:
             onWrite(text);
     }
 
+    /// Show `menu` to pick from; false when this terminal cannot (not interactive).
+    bool openMenu(const Menu& menu) { return attached() && onMenu(menu); }
+
 protected:
     virtual void onAttach() = 0;
     virtual void onDetach() = 0;
     virtual Input onPoll() = 0;
     virtual void onWrite(std::string_view text) = 0;
     virtual void onPathChanged(std::string path) = 0;
+    virtual bool onMenu(const Menu&) { return false; }
 };
 
 }

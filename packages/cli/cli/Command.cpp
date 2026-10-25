@@ -34,7 +34,7 @@ std::string number(double value) {
 std::string formatRules(const Lattice::ParamRules& rules) {
     std::string result;
     if (rules.min && rules.max)
-        result += std::format(" [{} … {}]", number(*rules.min), number(*rules.max));
+        result += std::format(" [{}..{}]", number(*rules.min), number(*rules.max));
     if (!rules.choices.empty()) {
         result += " ∈ {";
         for (size_t i = 0; i < rules.choices.size(); ++i)
@@ -225,7 +225,17 @@ void CommandDispatcher::execute(
 
         const Lattice::Value current = resolved.get(resolved.object);
         if (argument.empty()) {
-            reply(terminal, std::format("{} = {}", name, current.toString()));
+            // A choice without a value: pick it from a list.
+            const auto rules = exports_.rules(resolved.id);
+            if (!rules.choices.empty()) {
+                Terminal::Menu menu{.command = std::string(selector), .name = std::string(name), .current = current.toString()};
+                for (const auto& option : rules.choices) {
+                    if (option.toString() == menu.current) menu.selected = menu.options.size();
+                    menu.options.push_back(option.toString());
+                }
+                if (terminal.openMenu(menu)) return;
+            }
+            reply(terminal, std::format("{} = {}{}", name, current.toString(), formatRules(rules)));
             return;
         }
 

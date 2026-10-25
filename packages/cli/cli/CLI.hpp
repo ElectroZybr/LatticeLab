@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <atomic>
 #include <deque>
 #include <functional>
@@ -67,7 +69,10 @@ private:
         std::string text;
         Lattice::NodeId current = Lattice::InvalidNodeId;
         std::string path;
+        std::optional<Terminal::Menu> menu;
     };
+    /// Give a reply to its terminal: text, navigation, a menu (as text where it cannot be shown).
+    void deliver(Terminal& terminal, Reply& reply);
     struct Session {
         uint64_t id;
         Terminal* terminal; // Borrowed only under mutex_; requests carry the id.
