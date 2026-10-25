@@ -1,17 +1,21 @@
 # Integrators
 
-Статическая библиотека (`libs/`, цель `Integrators`): интеграторы как половины шага (`predict`, `correct`), которые композиция ставит стадиями конвейера вокруг сил.
+Статическая библиотека (`libs/`, цель `Integrators`): реализации `ParticleDynamics::IntegratorAPI` — схема шага вокруг остальной его части (`Lattice::PipelineAPI`: границы, силы).
 Подключение: `#include <integrators/Verlet.hpp>`, в xmake — `add_deps("Integrators")`.
-Пакет размещает интегратор в своей ветке, например ClassicMD:
+
+| Класс | Схема |
+|---|---|
+| `Verlet(ParticleStorage&, PipelineAPI& rest)` | скоростной Верле: `predict` → `rest.run()` → `correct`; добавляет колонки прежних сил и удаляет их при уничтожении |
+| `KDK(ParticleStorage&, PipelineAPI& rest)` | kick-drift-kick: та же траектория, без колонок прежних сил |
+
+Пакет ставит интегратор реализацией слота, например ClassicMD:
 
 ```cpp
-auto verlet = root.emplace<Integrators::Verlet>("integrator", atoms);
-step.emplace<Lattice::CallStage<Integrators::Verlet>, Lattice::PipelineAPI>("predict", verlet, &Integrators::Verlet::predict);
-verlet.param("dt", &Integrators::Verlet::dt);
+constinit const Lattice::Implementation implementations[] = {
+    Lattice::implementation<ParticleDynamics::IntegratorAPI, composeIntegrator<Integrators::Verlet>>("Verlet"),
+    Lattice::implementation<ParticleDynamics::IntegratorAPI, composeIntegrator<Integrators::KDK>>("KDK"),
+};
 ```
-
-`Verlet(ParticleStorage&)` добавляет свои колонки при создании и удаляет при уничтожении.
-`KDK` — заглушка; `integrators/KDK.cpp` и `integrators/StepOps.hpp` ещё не перенесены.
 
 ```sh
 xmake build Integrators.tests && xmake run Integrators.tests

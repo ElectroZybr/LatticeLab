@@ -1,70 +1,66 @@
-// #include "KDK.h"
+#include "KDK.hpp"
 
-// #include "Lattice/Engine/metrics/Profiler.h"
-// #include "integrators/StepOps.h"
+#include <algorithm>
+
+#include <Lattice/kernel/Restrict.hpp>
+
 
 namespace Integrators {
 
-// void KDK::pipeline(StepContext& stepContext) const {
-//     PROFILE_SCOPE("KDK::pipeline");
-//     halfKick(stepContext.world.getAtomStorage(), stepContext.dt);
-//     StepOps::predictAndSync(stepContext, &KDK::drift);
-//     StepOps::computeForces(stepContext);
-//     halfKick(stepContext.world.getAtomStorage(), stepContext.dt);
-//     StepOps::applyThermostat(stepContext);
-//     StepOps::postProcessVelocities(stepContext);
-// }
+void KDK::kick() {
+    const size_t n = particles->mobileCount();
 
-// void KDK::halfKick(AtomStorage& atomStorage, float dt) {
-//     PROFILE_SCOPE("KDK::halfKick");
-//     const float* RESTRICT fx = atomStorage.fx().data();
-//     const float* RESTRICT fy = atomStorage.fy().data();
-//     const float* RESTRICT fz = atomStorage.fz().data();
+    float* RESTRICT vx = particles->getCol<Vel::X>();
+    float* RESTRICT vy = particles->getCol<Vel::Y>();
+    float* RESTRICT vz = particles->getCol<Vel::Z>();
 
-//     float* RESTRICT vx = atomStorage.vx().data();
-//     float* RESTRICT vy = atomStorage.vy().data();
-//     float* RESTRICT vz = atomStorage.vz().data();
+    const float* RESTRICT fx = particles->getCol<Force::X>();
+    const float* RESTRICT fy = particles->getCol<Force::Y>();
+    const float* RESTRICT fz = particles->getCol<Force::Z>();
 
-//     const float* RESTRICT invMass = atomStorage.invMass().data();
-//     const size_t mobileCount = atomStorage.mobileCount();
+    const float* RESTRICT invMass = particles->getCol<InvMass>();
 
-//     #pragma GCC ivdep
-//     for (size_t i = 0; i < mobileCount; ++i) {
-//         vx[i] += 0.5f * fx[i] * invMass[i] * dt;
-//     }
-//     #pragma GCC ivdep
-//     for (size_t i = 0; i < mobileCount; ++i) {
-//         vy[i] += 0.5f * fy[i] * invMass[i] * dt;
-//     }
-//     #pragma GCC ivdep
-//     for (size_t i = 0; i < mobileCount; ++i) {
-//         vz[i] += 0.5f * fz[i] * invMass[i] * dt;
-//     }
-// }
+    #pragma GCC ivdep
+    for (size_t i = 0; i < n; ++i) {
+        vx[i] += fx[i] * invMass[i] * 0.5f * dt;
+    }
+    #pragma GCC ivdep
+    for (size_t i = 0; i < n; ++i) {
+        vy[i] += fy[i] * invMass[i] * 0.5f * dt;
+    }
+    #pragma GCC ivdep
+    for (size_t i = 0; i < n; ++i) {
+        vz[i] += fz[i] * invMass[i] * 0.5f * dt;
+    }
+}
 
-// void KDK::drift(AtomStorage& atomStorage, float dt) {
-//     PROFILE_SCOPE("KDK::drift");
-//     float* RESTRICT x = atomStorage.x().data();
-//     float* RESTRICT y = atomStorage.y().data();
-//     float* RESTRICT z = atomStorage.z().data();
+void KDK::drift() {
+    const size_t n = particles->mobileCount();
 
-//     const float* RESTRICT vx = atomStorage.vx().data();
-//     const float* RESTRICT vy = atomStorage.vy().data();
-//     const float* RESTRICT vz = atomStorage.vz().data();
+    float* RESTRICT x = particles->getCol<Pos::X>();
+    float* RESTRICT y = particles->getCol<Pos::Y>();
+    float* RESTRICT z = particles->getCol<Pos::Z>();
 
-//     const size_t mobileCount = atomStorage.mobileCount();
-//     #pragma GCC ivdep
-//     for (size_t i = 0; i < mobileCount; ++i) {
-//         x[i] += vx[i] * dt;
-//     }
-//     #pragma GCC ivdep
-//     for (size_t i = 0; i < mobileCount; ++i) {
-//         y[i] += vy[i] * dt;
-//     }
-//     #pragma GCC ivdep
-//     for (size_t i = 0; i < mobileCount; ++i) {
-//         z[i] += vz[i] * dt;
-//     }
-// }
+    const float* RESTRICT vx = particles->getCol<Vel::X>();
+    const float* RESTRICT vy = particles->getCol<Vel::Y>();
+    const float* RESTRICT vz = particles->getCol<Vel::Z>();
 
+    #pragma GCC ivdep
+    for (size_t i = 0; i < n; ++i) {
+        x[i] += vx[i] * dt;
+    }
+    #pragma GCC ivdep
+    for (size_t i = 0; i < n; ++i) {
+        y[i] += vy[i] * dt;
+    }
+    #pragma GCC ivdep
+    for (size_t i = 0; i < n; ++i) {
+        z[i] += vz[i] * dt;
+    }
+
+    const size_t rows = particles->size();
+    std::fill_n(particles->getCol<Force::X>(), rows, 0.0f);
+    std::fill_n(particles->getCol<Force::Y>(), rows, 0.0f);
+    std::fill_n(particles->getCol<Force::Z>(), rows, 0.0f);
+}
 }

@@ -1,12 +1,8 @@
 #include <lattice-test/Tests.hpp>
-// Plain particle storage and spatial index: no runtime in this executable.
-#include <algorithm>
+// Plain particle storage: no runtime in this executable.
 #include <iostream>
-#include <stdexcept>
 #include <type_traits>
-#include <particledynamics/ParticleAPI.hpp>
 #include <particledynamics/ParticleStorage.hpp>
-#include <particledynamics/SpatialGrid.hpp>
 
 using namespace ParticleDynamics;
 static_assert(std::is_default_constructible_v<ParticleStorage>);
@@ -30,27 +26,5 @@ TEST(ParticleDynamics_storageKeepsMobileParticlesFirst, Lattice::Fixture) {
 
     storage.remove(0);
     REQUIRE((storage.size() == 1 && storage.mobileCount() == 0 && storage.get<Pos>(0).x == 1.0f), "remove");
-}
-
-TEST(ParticleDynamics_spatialGridGroupsParticlesByCell, Lattice::Fixture) {
-    ParticleStorage storage;
-    storage.add({0.5f, 0.5f, 0.5f}, {});
-    storage.add({0.6f, 0.4f, 0.5f}, {});
-    storage.add({2.5f, 2.5f, 2.5f}, {});
-
-    SpatialGrid grid{storage};
-    grid.setCellSize(1.0f);
-    grid.setSize({4, 4, 4});
-    REQUIRE((grid.cellCount() == 6 * 6 * 6), "grid has ghost layers");
-    grid.rebuild();
-
-    auto first = grid.particlesInCell(1, 1, 1);
-    REQUIRE((first.size() == 2), "two particles share a cell");
-    REQUIRE((std::ranges::find(first, 0u) != first.end() && std::ranges::find(first, 1u) != first.end()), "cell members");
-    REQUIRE((grid.particlesInCell(3, 3, 3).size() == 1), "third particle");
-
-    bool failed = false;
-    try { grid.setCellSize(0); } catch (const std::invalid_argument&) { failed = true; }
-    REQUIRE((failed), "invalid cell size");
 }
 }

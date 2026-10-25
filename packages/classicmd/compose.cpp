@@ -7,6 +7,7 @@
 #include <classicmd/WallForces.hpp>
 #include <classicmd/WallLaws.hpp>
 #include <classicmd/ClassicMD.hpp>
+#include <integrators/KDK.hpp>
 #include <integrators/Verlet.hpp>
 #include <particledynamics/BoundaryCondition.hpp>
 #include <particledynamics/ForceField.hpp>
@@ -29,18 +30,20 @@ Boundaries::Shape shapeOf(std::string_view text) {
 
 // An integrator on the slot of a simulation: its atoms, the step it runs between its halves
 // and the commands of the simulation thread are the slot's neighbours.
-auto composeVerlet(NodeBuild& slot) {
-    auto verlet = slot.construct<Integrators::Verlet, ParticleDynamics::IntegratorAPI>(
+template <class Integrator>
+auto composeIntegrator(NodeBuild& slot) {
+    auto integrator = slot.construct<Integrator, ParticleDynamics::IntegratorAPI>(
         slot.require<ClassicMD::AtomStorage>("atoms"), slot.require<Lattice::PipelineAPI>("step"));
-    verlet.executeOn(slot.require<Tasks::Queue>("commands"));
-    verlet.param("dt", &Integrators::Verlet::dt).range(1e-6f, 0.1f);
-    return verlet;
+    integrator.executeOn(slot.require<Tasks::Queue>("commands"));
+    integrator.param("dt", &Integrator::dt).range(1e-6f, 0.1f);
+    return integrator;
 }
 
 }
 
 constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<ParticleDynamics::IntegratorAPI, composeVerlet>("Verlet"),
+    Lattice::implementation<ParticleDynamics::IntegratorAPI, composeIntegrator<Integrators::Verlet>>("Verlet"),
+    Lattice::implementation<ParticleDynamics::IntegratorAPI, composeIntegrator<Integrators::KDK>>("KDK"),
 };
 
 extern "C" constinit const Lattice::Package lattice_package{

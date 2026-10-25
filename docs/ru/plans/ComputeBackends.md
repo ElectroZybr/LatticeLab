@@ -22,7 +22,7 @@
 ## CPU
 
 - [x] `Tasks::Pool::forPartitions`; ядра принимают раздел строк `[begin, end)` (`Walls`)
-- [ ] Перевести `Integrators`, `ParticleDynamics::SpatialGrid` на раскладку «модель + `cpu`» при переносе соответствующих пунктов
+- [ ] Перевести `Integrators` на раскладку «модель + `cpu`» при переносе соответствующих пунктов
 
 ## Позже
 

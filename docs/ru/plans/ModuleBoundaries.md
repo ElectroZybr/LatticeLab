@@ -21,11 +21,11 @@ packages    classicmd (атомы, симуляция), graphics (вьюпорт
 
 ## 1. Мёртвый код
 
-- [ ] `libs/particledynamics`: удалить `IThermostat` (ссылается на несуществующий `StepContext`) и `INeighborSearch` — не используются
-- [ ] `libs/particledynamics`: `NeighborList` (не собирается), `SpatialGrid`, `SpatialIndexAPI` — удалить вместе с тестом; вернутся с сеткой соседей по `Space` ([границы](Boundaries.md))
-- [ ] `libs/integrators`: удалить закомментированные `KDK.*` и `StepOps.hpp`; KDK — новой реализацией `IntegratorAPI`, когда понадобится
-- [ ] `packages/forcefields` (закомментированный `xmake.lua`, `LJForceField` старого образца) — удалить; LJ переписывается в `libs/forcefields` (п. 6)
-- [ ] `packages/graphics`: `TestObject` — из кода продукта в `tests/`
+- [x] `libs/particledynamics`: удалить `IThermostat` (ссылается на несуществующий `StepContext`) и `INeighborSearch` — не используются
+- [x] `libs/particledynamics`: `NeighborList` (не собирается), `SpatialGrid`, `SpatialIndexAPI` — удалить вместе с тестом; вернутся с сеткой соседей по `Space` ([границы](Boundaries.md))
+- [x] `libs/integrators`: `StepOps.hpp` удалён; `KDK` — реализация `IntegratorAPI` (kick-drift-kick), в ClassicMD — второй вариант слота `integrator`, тест против Верле на пружине
+- [x] `packages/forcefields` (закомментированный `xmake.lua`, `LJForceField` старого образца) — удалить; LJ переписывается в `libs/forcefields` (п. 6)
+- [x] `packages/graphics`: `TestObject` — из кода продукта в `tests/`
 
 ## 2. Контракты окна и кадра — `libs/platform`
 

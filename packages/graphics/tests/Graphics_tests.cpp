@@ -22,7 +22,7 @@
 #include <graphics/RenderLayout.hpp>
 #include <graphics/RenderPipeline.hpp>
 #include <graphics/Spheres.hpp>
-#include <graphics/TestObject.hpp>
+#include "TestObject.hpp"
 #include <graphics/Viewport.hpp>
 #include <graphics/TransformMode.hpp>
 #include <Lattice/tools/Exception.hpp>
@@ -326,8 +326,7 @@ bool sceneResourcesOnDevice() {
         sdfMeshMatchesTheCpu(device);
         return true;
     } catch (const Lattice::ExceptionBase& error) {
-        std::cout << "Graphics: GPU checks skipped (" << error.what() << ")\n";
-        return false;
+        SKIP(error.what());
     }
 }
 }

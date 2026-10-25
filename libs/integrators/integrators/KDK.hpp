@@ -1,16 +1,39 @@
 #pragma once
 
+#include <Lattice/kernel/PipelineAPI.hpp>
+#include <particledynamics/IntegratorAPI.hpp>
+#include <particledynamics/ParticleStorage.hpp>
 
 
 namespace Integrators {
 
-class KDK final {
+/// Kick-drift-kick (leapfrog): half a kick with the old forces, a drift with the half-step
+/// velocities, the rest of the step (boundaries, forces) on cleared forces, half a kick with
+/// the new ones. Same trajectory as velocity Verlet, without columns of previous forces.
+class KDK final : public ParticleDynamics::IntegratorAPI {
 public:
-    KDK() = default;
+    KDK(ParticleDynamics::ParticleStorage& storage, Lattice::PipelineAPI& rest)
+        : particles(&storage), rest_(&rest) {}
 
-    // void pipeline(StepContext& stepContext) const;
-    // static void halfKick(AtomStorage& atomStorage, float dt);
-    // static void drift(AtomStorage& atomStorage, float dt);
+    KDK(const KDK&) = delete;
+    KDK& operator=(const KDK&) = delete;
+
+    float dt = 0.01f;
+
+    void step() override {
+        kick();
+        drift();
+        rest_->run();
+        kick();
+    }
+
+    /// Mobile velocities += ½·dt·F/m.
+    void kick();
+    /// Mobile positions += dt·v, then all forces are cleared for the rest of the step.
+    void drift();
+
+private:
+    ParticleDynamics::ParticleStorage* particles;
+    Lattice::PipelineAPI* rest_;
 };
-
 }

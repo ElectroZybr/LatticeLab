@@ -5,11 +5,12 @@ Header-only библиотека (`libs/`, цель `ParticleDynamics`): обы�
 
 | Файл | Содержимое |
 |---|---|
-| `ParticleAPI.hpp` | `SpatialIndexAPI` — интерфейс с виртуальным деструктором |
 | `ParticleStorage.hpp` | `ParticleStorage : StdData::SoA` — позиции, скорости, силы; подвижные частицы первыми |
-| `SpatialGrid.hpp` | `SpatialGrid(ParticleStorage&)` — сетка ячеек с ghost-слоями |
+| `IntegratorAPI.hpp` | схема шага: когда двигать частицы, запускать остальной шаг и обновлять скорости |
+| `ForceField.hpp`, `BoundaryCondition.hpp` | контракты стадий шага |
+| `ParticleSystemAPI.hpp` | частицы, границы и очередь симуляции для потребителей |
 
-`particledynamics/NeighborList.*` ещё не перенесён и не собирается.
+Сетка соседей вернётся вместе с `Space` ([границы](../../docs/ru/plans/Boundaries.md)).
 
 ```sh
 xmake build ParticleDynamics.tests && xmake run ParticleDynamics.tests

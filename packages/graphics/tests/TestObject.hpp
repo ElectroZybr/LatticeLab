@@ -4,9 +4,9 @@
 
 #include <wgpu/Resources.hpp>
 
-#include "RenderLayout.hpp"
-#include "RenderPipeline.hpp"
-#include "SceneObject.hpp"
+#include <graphics/RenderLayout.hpp>
+#include <graphics/RenderPipeline.hpp>
+#include <graphics/SceneObject.hpp>
 
 /// A unit disc at its transform: the simplest scene object, owns its GPU resources.
 class TestObject final : public SceneObject {

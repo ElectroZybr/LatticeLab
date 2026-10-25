@@ -1,5 +1,4 @@
--- Plain particle contracts, storage and spatial index.
--- src/NeighborList.* is not ported yet and is not built.
+-- Plain particle contracts and storage.
 target("ParticleDynamics")
     set_kind("headeronly")
     add_headerfiles("(particledynamics/*.hpp)")
