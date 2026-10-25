@@ -1,21 +1,24 @@
 #pragma once
 
 
+#include <Lattice/kernel/PipelineAPI.hpp>
+#include <particledynamics/IntegratorAPI.hpp>
 #include <particledynamics/ParticleStorage.hpp>
 
 
 namespace Integrators {
 
-/// Velocity Verlet in two halves around the forces of a step: predict() moves the mobile
-/// particles and keeps their forces as the previous ones, then clears them; the forces are
-/// added anew; correct() updates the velocities with the mean of the old and new forces.
-class Verlet final {
+/// Velocity Verlet: predict() moves the mobile particles and keeps their forces as the
+/// previous ones, then clears them; the rest of the step (boundaries, forces) runs; correct()
+/// updates the velocities with the mean of the old and new forces.
+class Verlet final : public ParticleDynamics::IntegratorAPI {
 public:
     struct PrevForceX {using type = float;};
     struct PrevForceY {using type = float;};
     struct PrevForceZ {using type = float;};
 
-    explicit Verlet(ParticleDynamics::ParticleStorage& storage) : particles(&storage) {
+    Verlet(ParticleDynamics::ParticleStorage& storage, Lattice::PipelineAPI& rest)
+        : particles(&storage), rest_(&rest) {
         particles->addCol<PrevForceX>();
         particles->addCol<PrevForceY>();
         particles->addCol<PrevForceZ>();
@@ -26,10 +29,16 @@ public:
 
     float dt = 0.01f;
 
+    void step() override {
+        predict();
+        rest_->run();
+        correct();
+    }
+
     void predict();
     void correct();
 
-    ~Verlet() {
+    ~Verlet() override {
         particles->removeCol<PrevForceX>();
         particles->removeCol<PrevForceY>();
         particles->removeCol<PrevForceZ>();
@@ -37,5 +46,6 @@ public:
 
 private:
     ParticleDynamics::ParticleStorage* particles;
+    Lattice::PipelineAPI* rest_;
 };
 }

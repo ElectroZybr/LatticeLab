@@ -1,4 +1,4 @@
--- Plain integrators: halves of a step that composition places around the forces.
+-- Plain integrators: the scheme of a step around the rest of it (a Lattice::PipelineAPI).
 -- src/KDK.cpp and src/StepOps.hpp are not ported yet and are not built.
 target("Integrators")
     set_kind("static")
@@ -10,6 +10,8 @@ target("Integrators")
     add_headerfiles("(integrators/*.hpp)")
     add_includedirs(".", {public = true})
     add_deps("ParticleDynamics", {public = true})
+    -- Header-only Lattice::PipelineAPI; no runtime linkage.
+    add_packages("lattice", {links = {}, syslinks = {}, public = true})
 
 target("Integrators.tests")
     set_kind("binary")

@@ -2,15 +2,12 @@
 #include <boundaries/Shape.hpp>
 #include <classicmd/AtomData.hpp>
 #include <classicmd/AtomStorage.hpp>
-#include <classicmd/Boundary.hpp>
+#include <classicmd/BoundaryLaws.hpp>
+#include <classicmd/Domain.hpp>
 #include <classicmd/ClassicMD.hpp>
 #include <integrators/Verlet.hpp>
+#include <particledynamics/IntegratorAPI.hpp>
 #include <tasks/Queue.hpp>
-
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "ClassicMD",
-    .version = {1, 0, 0},
-};
 
 namespace {
 
@@ -27,7 +24,27 @@ Boundaries::Shape vessel() {
     return container - obstacle;
 }
 
+// An integrator on the slot of a simulation: its atoms, the step it runs between its halves
+// and the commands of the simulation thread are the slot's neighbours.
+auto composeVerlet(NodeBuild& slot) {
+    auto verlet = slot.construct<Integrators::Verlet, ParticleDynamics::IntegratorAPI>(
+        slot.require<ClassicMD::AtomStorage>("atoms"), slot.require<Lattice::PipelineAPI>("step"));
+    verlet.executeOn(slot.require<Tasks::Queue>("commands"));
+    verlet.param("dt", &Integrators::Verlet::dt).range(1e-6f, 0.1f);
+    return verlet;
 }
+
+}
+
+constinit const Lattice::Implementation implementations[] = {
+    Lattice::implementation<ParticleDynamics::IntegratorAPI, composeVerlet>("Verlet"),
+};
+
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "ClassicMD",
+    .version = {1, 0, 0},
+    .implementations = implementations,
+};
 
 extern "C" void compose(NodeBuild root) {
     // Commands of the simulation thread: every export below runs through them, so
@@ -41,38 +58,60 @@ extern "C" void compose(NodeBuild root) {
     atoms.executeOn(commands);
     Lattice::exportTable(atoms);
 
-    auto space = root.emplace<Boundaries::Space>("space", glm::vec3(-2.0f), glm::vec3(4.0f));
-    auto geometry = root.emplace<Boundaries::Cpu::Geometry>("geometry", vessel());
-    auto walls = root.emplace<Boundaries::Cpu::Walls>("walls", geometry, ClassicMD::particleLayout());
-    auto boundary = root.emplace<ClassicMD::Boundary>("boundary", atoms, space, walls);
-    ClassicMD::fillRegion(*atoms, *space, *geometry, 1000, 0.05f, 1.0f);
+    // The region: the box and the vessel's shape; the laws of its walls below it.
+    auto region = root.branch("space");
+    auto space = region.construct<ClassicMD::Domain>(Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), vessel());
+    space.executeOn(commands);
+    space.param("origin", &ClassicMD::Domain::origin,
+        [](ClassicMD::Domain& domain, const glm::vec3& origin) -> Lattice::ParamResult {
+            domain.setBox(origin, domain.size);
+            return {};
+        });
+    space.param("size", &ClassicMD::Domain::size,
+        [](ClassicMD::Domain& domain, const glm::vec3& size) -> Lattice::ParamResult {
+            if (!(size.x > 0.0f && size.y > 0.0f && size.z > 0.0f))
+                return Lattice::reject(Lattice::ParamError::Range, "every side of the box must be positive");
+            domain.setBox(domain.origin, size);
+            return {};
+        });
+    auto laws = region.emplace<ClassicMD::BoundaryLaws>("laws", atoms, space);
+    laws.executeOn(commands);
+    laws.param("restitution", &ClassicMD::BoundaryLaws::restitution,
+        [](ClassicMD::BoundaryLaws& walls, const float& value) -> Lattice::ParamResult {
+            walls.setRestitution(value);
+            return {};
+        }).range(0.0f, 1.0f);
+    ClassicMD::fillRegion(*atoms, *space, 1000, 0.05f, 1.0f);
 
-    auto integrator = root.emplace<Integrators::Verlet>("integrator", atoms);
-    integrator.executeOn(commands);
-    integrator.param("dt", &Integrators::Verlet::dt).range(1e-6f, 0.1f);
-
-    // The step: the integrator's halves around constraints and forces, each a node.
+    // The step: everything between the integrator's halves, in tree order.
     auto step = root.branch("step");
-    step.emplace<CallStage<Integrators::Verlet>, PipelineAPI>("predict", integrator, &Integrators::Verlet::predict);
-    auto constraints = step.branch("constraints");
-    constraints.emplace<CallStage<ClassicMD::Boundary>, PipelineAPI>("walls", boundary, &ClassicMD::Boundary::constrain);
-    constraints.construct<Pipeline, PipelineAPI>();
+    auto boundaries = step.branch("boundary");
+    boundaries.emplace<CallStage<ClassicMD::BoundaryLaws>, PipelineAPI>("walls", laws, &ClassicMD::BoundaryLaws::constrain);
+    boundaries.construct<Pipeline, PipelineAPI>();
     auto forces = step.branch("forces");
-    forces.emplace<CallStage<ClassicMD::Boundary>, PipelineAPI>("walls", boundary, &ClassicMD::Boundary::addForces);
+    forces.emplace<CallStage<ClassicMD::BoundaryLaws>, PipelineAPI>("walls", laws, &ClassicMD::BoundaryLaws::addForces);
     forces.construct<Pipeline, PipelineAPI>();
-    step.emplace<CallStage<Integrators::Verlet>, PipelineAPI>("correct", integrator, &Integrators::Verlet::correct);
-    auto pipeline = step.construct<Pipeline, PipelineAPI>();
+    step.construct<Pipeline, PipelineAPI>();
+
+    // The scheme of the step: any IntegratorAPI a package implements (one fills it itself).
+    root.addSlot<ParticleDynamics::IntegratorAPI>("integrator");
 
     // The branch object is the simulation itself, run as the branch service and shared
     // with readers (rendering) as a particle system with its boundaries.
     auto simulation = root.constructShared<ClassicMD::ClassicMD, ParticleDynamics::ParticleSystemAPI>(
-        atoms, pipeline, commands, boundary);
+        atoms, commands, space);
     simulation.executeOn(commands);
     simulation.param("cell_size", &ClassicMD::ClassicMD::cellSize);
     simulation.action("step", &ClassicMD::ClassicMD::step);
     simulation.service(&ClassicMD::ClassicMD::run, &ClassicMD::ClassicMD::requestStop);
 }
 
+// The simulation takes the integrator now on the slot: replacing it reaches the simulation
+// here, before the old one goes, and the simulation never depends on it.
 extern "C" void configure(NodeConfigure root) {
     Lattice::configurePipelines(root);
+    auto* simulation = root.self<ClassicMD::ClassicMD>();
+    auto* integrator = root.find<ParticleDynamics::IntegratorAPI>("integrator");
+    if (simulation->integrator() != integrator)
+        simulation->setIntegrator(integrator);
 }

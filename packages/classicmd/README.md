@@ -3,27 +3,27 @@
 Пакет Lattice: `compose.cpp` собирает ветку классической MD. Остальное — обычные классы.
 
 ```text
-ClassicMD:<name> [service]     ClassicMD (shared ParticleSystemAPI) → atoms, step, commands, boundary
+ClassicMD:<name> [service]     ClassicMD (shared ParticleSystemAPI) → atoms, commands, space
 │                              param cell_size, action step
 ├── Queue:commands             очередь потока симуляции
 ├── AtomData:data              NamedSoA, Table (view/addRow)
 ├── AtomStorage:atoms          ParticleStorage, Table (view/addRow)
-├── Space:space                коробка и периодичность
-├── Geometry:geometry          SDF-программа сосуда (Boundaries::Cpu)
-├── Walls:walls                законы стенок по материалам
-├── Boundary:boundary          заворот и стенки над atoms; показывает границы читателям
-├── Verlet:integrator          param dt
-└── step                       Pipeline: шаг симуляции, стадии по порядку
-    ├── predict                CallStage<Verlet>: позиции, prev ← F, F = 0
-    ├── constraints            Pipeline
-    │   └── walls              CallStage<Boundary>::constrain
-    ├── forces                 Pipeline
-    │   └── walls              CallStage<Boundary>::addForces
-    └── correct                CallStage<Verlet>: скорости
+├── space                      Domain: коробка (origin, size) и SDF-форма сосуда
+│   └── laws                   BoundaryLaws: законы стенок (restitution [0..1])
+├── step                       Pipeline: всё между половинами интегратора, по порядку детей
+│   ├── boundary               Pipeline
+│   │   └── walls              CallStage<BoundaryLaws>::constrain — заворот, выталкивание
+│   └── forces                 Pipeline
+│       └── walls              CallStage<BoundaryLaws>::addForces — мягкие стенки
+└── integrator                 слот IntegratorAPI: Verlet (dt) — predict → step.run() → correct
 ```
 
-Шаг — конвейер узлов (`Lattice::Pipeline`, ядро): новая сила — узел в `forces`, порядок —
-порядок детей. `configure` пакета назначает стадии (`Lattice::configurePipelines`).
+Шаг ведёт интегратор: его схема решает, когда двигать частицы, а когда выполнить `step`.
+`step` — конвейер узлов (`Lattice::Pipeline`, ядро): новая сила — узел в `forces`, порядок —
+порядок детей. Интегратор — слот: реализации объявляют пакеты (`Verlet` — этот), одна
+заполняет его сама, несколько — выбор `integrator`. `configure` пакета назначает стадии
+(`Lattice::configurePipelines`) и отдаёт симуляции интегратор слота (`setIntegrator`):
+симуляция от него не зависит, смена слота её не останавливает.
 
 `ClassicMD::run()` шагает симуляцию с периодом (по умолчанию 16 мс) до `requestStop` и
 между шагами выполняет команды очереди `commands` (`Tasks::Queue`). Поток `run` —

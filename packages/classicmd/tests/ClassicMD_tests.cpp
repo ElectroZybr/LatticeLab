@@ -9,7 +9,8 @@
 #include <boundaries/Shape.hpp>
 #include <classicmd/AtomData.hpp>
 #include <classicmd/AtomStorage.hpp>
-#include <classicmd/Boundary.hpp>
+#include <classicmd/BoundaryLaws.hpp>
+#include <classicmd/Domain.hpp>
 #include <classicmd/ClassicMD.hpp>
 #include <integrators/Verlet.hpp>
 #include <tasks/Queue.hpp>
@@ -22,13 +23,14 @@ void check(bool condition, const char* message) {
 using Lattice::CallStage;
 using Verlet = Integrators::Verlet;
 
-/// A sphere of radius 1.5 in a box of 4: predict → constraints → forces → correct.
+/// A sphere of radius 1.5 in a box of 4: Verlet runs boundary → forces between its halves.
 struct World {
     explicit World(std::chrono::milliseconds period = std::chrono::milliseconds(16))
-        : simulation(atoms, step, commands, boundary, period) {
-        constraints.setStages({&constrain});
+        : simulation(atoms, commands, domain, period) {
+        boundaries.setStages({&constrain});
         forces.setStages({&addForces});
-        step.setStages({&predict, &constraints, &forces, &correct});
+        step.setStages({&boundaries, &forces});
+        simulation.setIntegrator(&verlet);
     }
 
     float kineticEnergy() const {
@@ -41,19 +43,24 @@ struct World {
     }
 
     ClassicMD::AtomStorage atoms;
-    Boundaries::Space space{glm::vec3(-2.0f), glm::vec3(4.0f)};
-    Boundaries::Cpu::Geometry geometry{Boundaries::Shape::sphere(1.5f)};
-    Boundaries::Cpu::Walls walls{geometry, ClassicMD::particleLayout()};
-    ClassicMD::Boundary boundary{atoms, space, walls};
-    Verlet verlet{atoms};
-    CallStage<Verlet> predict{verlet, &Verlet::predict};
-    CallStage<ClassicMD::Boundary> constrain{boundary, &ClassicMD::Boundary::constrain};
-    CallStage<ClassicMD::Boundary> addForces{boundary, &ClassicMD::Boundary::addForces};
-    CallStage<Verlet> correct{verlet, &Verlet::correct};
-    Lattice::Pipeline constraints, forces, step;
+    ClassicMD::Domain domain{Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), Boundaries::Shape::sphere(1.5f)};
+    ClassicMD::BoundaryLaws laws{atoms, domain};
+    CallStage<ClassicMD::BoundaryLaws> constrain{laws, &ClassicMD::BoundaryLaws::constrain};
+    CallStage<ClassicMD::BoundaryLaws> addForces{laws, &ClassicMD::BoundaryLaws::addForces};
+    Lattice::Pipeline boundaries, forces, step;
+    Verlet verlet{atoms, step};
     Tasks::Queue commands;
     ClassicMD::ClassicMD simulation;
 };
+
+void simulationWithoutAnIntegratorWaits() {
+    ClassicMD::AtomStorage atoms;
+    atoms.add({0, 0, 0}, {1, 0, 0});
+    Tasks::Queue commands;
+    ClassicMD::ClassicMD simulation{atoms, commands};
+    simulation.step();
+    check(simulation.steps() == 0 && atoms.get<Pos>(0).x == 0.0f, "no integrator, no step");
+}
 
 void simulationStepsThroughThePipeline() {
     World world;
@@ -62,13 +69,13 @@ void simulationStepsThroughThePipeline() {
     check(world.atoms.has("Energy") && world.atoms.has("PrevForceX"), "atoms and columns");
     world.simulation.step();
     check(world.atoms.get<Pos>(0).y > 0.0f, "the step moved the atom");
-    check(world.simulation.boundaries().space == &world.space &&
-          world.simulation.boundaries().program == &world.geometry.program(), "the simulation shows its boundaries");
+    check(world.simulation.boundaries().space == &world.domain.space() &&
+          world.simulation.boundaries().program == &world.domain.geometry().program(), "the simulation shows its boundaries");
 }
 
 void atomsStayInsideAndKeepTheirEnergy() {
     World world;
-    ClassicMD::fillRegion(world.atoms, world.space, world.geometry, 500, 0.05f, 2.0f);
+    ClassicMD::fillRegion(world.atoms, world.domain, 500, 0.05f, 2.0f);
     check(world.atoms.mobileCount() == 500, "the region is filled");
     world.verlet.dt = 0.005f;
     const float before = world.kineticEnergy();
@@ -76,9 +83,44 @@ void atomsStayInsideAndKeepTheirEnergy() {
         world.simulation.step();
     float deepest = 0.0f;
     for (size_t i = 0; i < world.atoms.size(); ++i)
-        deepest = std::min(deepest, world.geometry.distance(world.atoms.get<Pos>(i)));
+        deepest = std::min(deepest, world.domain.geometry().distance(world.atoms.get<Pos>(i)));
     check(deepest > -1e-3f, "no atom leaves the region");
     check(std::abs(world.kineticEnergy() - before) < 1e-3f * before, "elastic walls keep the energy");
+}
+
+/// A smaller vessel reaches the walls on the next step; inelastic walls take energy.
+void wallsFollowTheDomainAndTheirLaws() {
+    World world;
+    ClassicMD::fillRegion(world.atoms, world.domain, 300, 0.05f, 2.0f);
+    world.verlet.dt = 0.005f;
+    const auto version = world.simulation.boundaries().version;
+    world.domain.setShape(Boundaries::Shape::sphere(1.0f));
+    check(world.simulation.boundaries().version > version, "a new shape is a new version for readers");
+    world.laws.setRestitution(0.5f);
+    const float before = world.kineticEnergy();
+    for (int i = 0; i < 2000; ++i)
+        world.simulation.step();
+    float deepest = 0.0f;
+    for (size_t i = 0; i < world.atoms.size(); ++i)
+        deepest = std::min(deepest, world.domain.geometry().distance(world.atoms.get<Pos>(i)));
+    check(deepest > -1e-3f, "atoms are pushed into the smaller vessel");
+    check(world.kineticEnergy() < 0.9f * before, "inelastic walls take energy");
+}
+
+/// A hard wall reflects the normal velocity scaled by restitution: an atom flying along x
+/// meets the sphere of 1.5 at t = 1.5 and comes back at half its speed.
+void hardWallReflectsWithRestitution() {
+    World world;
+    world.atoms.add({0, 0, 0}, {1, 0, 0});
+    world.atoms.at<InvMass>(0) = 1.0f;
+    world.verlet.dt = 0.01f;
+    world.laws.setRestitution(0.5f);
+    for (int i = 0; i < 200; ++i)
+        world.simulation.step();
+    const auto position = world.atoms.get<Pos>(0);
+    const auto velocity = world.atoms.get<Vel>(0);
+    check(std::abs(velocity.x + 0.5f) < 1e-3f, "the normal velocity is reflected and halved");
+    check(std::abs(position.x - 1.25f) < 0.02f, "the atom comes back from the wall");
 }
 
 void commandsRunOnTheSimulationThread() {
@@ -88,7 +130,8 @@ void commandsRunOnTheSimulationThread() {
     check(world.verlet.dt == 0.5f, "without a running loop a command runs at once");
 
     std::thread worker([&] { simulation.run(); });
-    while (!simulation.commands().serving())
+    // The loop's first step comes right away, the next one in an hour.
+    while (simulation.steps() == 0)
         std::this_thread::yield();
     const auto thread = simulation.commands().call([] { return std::this_thread::get_id(); });
     check(thread == worker.get_id(), "commands run on the simulation thread");
@@ -122,8 +165,11 @@ void atomDataHasNamedRows() {
 }
 
 int main() {
+    simulationWithoutAnIntegratorWaits();
     simulationStepsThroughThePipeline();
     atomsStayInsideAndKeepTheirEnergy();
+    hardWallReflectsWithRestitution();
+    wallsFollowTheDomainAndTheirLaws();
     commandsRunOnTheSimulationThread();
     loopStopsPromptly();
     atomDataHasNamedRows();
