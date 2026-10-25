@@ -15,6 +15,8 @@ target("Bench")
     set_targetdir(".")
     add_files("compose.cpp")
     add_deps("Bench.core")
+    -- The run path of lbm-runner does not pass through the static core.
+    add_packages("lbm-runner")
 
 target("Bench.tests")
     add_packages("lattice-test")
