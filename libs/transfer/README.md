@@ -4,9 +4,96 @@
 `Lattice::Exception`, `Transfer.cpu` добавляет host-память. Runtime Lattice, пакеты,
 WGPU и фоновые потоки не подключаются. Проект расширения —
 [DataTransfer](../../docs/ru/articles/DataTransfer.md),
-[план](../../docs/ru/plans/DataTransfer.md).
+[план](../../docs/ru/plans/Execution.md#передача-данных).
 Публичная граница описана в [контрактах внешних адаптеров](../../docs/ru/articles/DataTransferAdapters.md),
 одинаково используемых напрямую и через compose.cpp пакета Lattice.
+
+## Пользовательский CPU-сценарий
+
+```cpp
+#include <transfer/Transfer.hpp>
+#include <transfercpu/Storage.hpp>
+#include <transfercpu/Transport.hpp>
+#include <transfertasks/Executor.hpp>
+#include <algorithm>
+
+Tasks::Queue queue;                         // очередь владельца; приложение её обслуживает
+Transfer::Tasks::Executor executor{queue};
+Transfer::Cpu::Provider host{{1}}, receiver{{2}};
+Transfer::Cpu::Transport transport;
+Transfer::Source positions{{1, 42}, host, {1024, 64, 1}, {.buffers = 2}};
+Transfer::Link link{positions, receiver, transport, executor};
+
+auto updates = link.followLatest([](Transfer::ReadLease ready) {
+    auto bytes = Transfer::Cpu::map(ready);  // использовать, пока жив ready
+    // Потребитель может сохранить ready или вызвать releaseAfter(completion).
+});
+
+if (auto write = positions.tryWrite()) {
+    std::ranges::fill(Transfer::Cpu::map(*write), std::byte{7});
+    write->publish();                       // дальше доставка выполняется Link
+}
+
+link.close();
+// Дождаться link.drain() через событие, продолжая обслуживать очередь и backend.
+// Затем закрыть transport и дождаться transport.drain().
+```
+
+Подключение: `add_deps("Transfer.cpu", "Transfer.tasks")`. Реализация `Transfer` не
+зависит от Tasks; адаптер очереди — отдельная header-only цель. Очередь без обслуживающего
+потока исполняет post синхронно, как обычно в Tasks. Отдельные runtime-пакеты не нужны.
+
+Управляемый Source имеет фиксированный Layout и собственный BufferPool. tryWrite получает
+готовый allocation, а не выделяет новый на каждом шаге. Заполняется полный результат;
+содержимое повторно выданного буфера не обязано соответствовать предыдущей версии.
+Managed Source принимает публикации только из своего пула. Низкоуровневый Source без
+provider по-прежнему принимает внешний WriteLease.
+
+Если tryWrite вернул пустой результат, `whenWritable()` возвращает Completion-подсказку:
+сохранить подписку, после уведомления повторить попытку в очереди производителя. Событие
+уже Ready, если память освободилась между попыткой и подпиской: уведомление не теряется.
+Это не резервирование и не FIFO-очередь запросов; несколько желающих могут конкурировать.
+Отмена подписки отменяет только уведомление. Нет периодического опроса и скрытого потока.
+
+PoolLimits ограничивает число allocation и сумму StorageProviderAPI::allocationBytes,
+включая свободные и закреплённые. Для CPU это payload, для WGPU — физический размер
+с padding; служебные C++-объекты и накладные расходы драйвера не учитываются. Счётчики allocations/reuses
+показывает poolStats. Пул назначения Link ограничен независимо от источника. Readback staging и ожидающий upload payload ограничиваются отдельно в WGPU-транспорте.
+Это не универсальный лимит всей внутренней памяти драйвера.
+
+Когда пул занят, Source снимает свой cached latest, сохраняя счётчик версий и журнал.
+Существующие Snapshot и ReadLease остаются неизменными. В режиме одного буфера Link
+также снимает cached alias/назначение: tryRead временно пуст, пока память записывается.
+Активный читатель или releaseAfter всё равно запрещает повторное использование.
+При двух буферах готовый результат сохраняется, пока другой allocation готовится; если
+оба заняты, доставка ждёт возврата старого читателя. Один буфер не обещает сохранение
+предыдущего результата при ошибке новой записи в том же allocation.
+
+Link держит максимум одну физическую передачу; ожидающие followLatest объединяются.
+Наступившая новая публикация не отменяет начатую работу. После завершения берётся последняя
+доступная версия. Регистрация followLatest доставляет и уже готовую текущую версию;
+повторные пробуждения не повторяют уведомление для того же Stamp. reset отменяет будущие
+уведомления, но не останавливает callback, который уже исполняется. Ошибки producer,
+transport и пользовательских callbacks доступны через link.error().
+
+CPU transport синхронно копирует готовые данные на контексте Link. Full копирует payload,
+delta сначала копирует базу в приватное назначение, затем изменённые ranges. Цена подготовки
+базы отражается в preparedBytes отдельно от copiedBytes. При совместимом домене Link
+предпочитает alias с нулём скопированных байтов. Большие CPU-копии пока не выносятся в worker.
+
+close прекращает доставку, снимает подписки и запрашивает отмену текущей операции. drain
+становится Ready после её физического завершения и освобождения ресурсов Link; внешние
+читатели могут продолжать владеть своими leases. Link не закрывает общий transport.
+Source/provider/transport/serial executor должны жить до drain. Native-устройство и
+код внешнего адаптера должны жить до освобождения всех внешних leases, даже после drain. Деструктор Link не ждёт,
+но незавершённая операция удерживает своё состояние до completion. При отказе post ошибка
+явная, drain остаётся Pending: нужно восстановить обслуживание и повторить close.
+Executor нельзя закрывать до drain всех использующих его связей.
+
+Первый срез поддерживает фиксированный Layout, followLatest и full/delta. Exact-запросы,
+FIFO-запись, импорт внешней памяти, изменение Layout с единым бюджетом старых allocation,
+разделение одного большого storage на независимые чанки ещё не реализованы. Для
+упакованного гало сейчас используется отдельный Source с ограниченными буферами.
 
 ## Что работает
 
@@ -59,11 +146,9 @@ source, base и destination независимо от пользовательс
 friend-доступа. Проверяются full/delta, подготовка базы, перестановки завершений, producer
 pending, отмена, close/drain и удержание памяти при потере публичного Operation.
 
-Это основа, а не готовая система доставки между устройствами. `Link`, exact/followLatest,
-события публикации Source, производственные copy/full/delta-исполнители, общий
-лимит памяти, backpressure, адаптер Tasks::Queue и общий close/drain Link ещё впереди.
-Сейчас `changesSince` планирует
-диапазоны; сам не копирует байты. `Replica::publish` не делает перенос между доменами.
+Это рабочий локальный CPU-путь и расширяемые контракты. Асинхронное выполнение и
+WGPU требуют отдельного backend; пакеты Lattice будут подключать те же классы через
+compose.cpp.
 
 ## CPU-пример
 
@@ -130,7 +215,7 @@ Completion; пользовательский код исполняется вн�
 
 ```sh
 xmake build -y Transfer.tests Transfer.bench
-xmake run -y Transfer.tests
+xmake run Transfer.tests
 xmake run -y Transfer.bench --tsv /tmp/transfer-core.tsv
 ```
 
@@ -141,3 +226,82 @@ xmake run -y Transfer.bench --tsv /tmp/transfer-core.tsv
 Бенчи `TransferCore/NormalizeRanges` и `TransferCore/AliasRead`: от 1 000 до 1 000 000
 областей или байтов соответственно, фазы Execute/Issue. Второй измеряет получение lease
 и отображение существующего allocation; скорость копирования он не измеряет.
+
+Дополнительные бенчи TransferFlow/PooledAlias и TransferFlow/PooledCopy измеряют полный
+цикл с ограниченными переиспользуемыми CPU-буферами: Prepare, TransferIn, Complete.
+Размеры — 1 000–1 000 000 байт; включены заполнение источника и служебная стоимость Link.
+
+
+## WGPU: CPU↔GPU и GPU↔GPU
+
+Цель `Transfer.wgpu` добавляет `<transferwgpu/Storage.hpp>` и
+`<transferwgpu/Transport.hpp>`. Базовые Transfer/Transfer.cpu/Transfer.tasks не зависят
+от неё. GPU-проверки и бенчмарки в общем наборе включаются отдельно:
+
+```sh
+xmake f -y --transfer_gpu=y
+xmake build -y Transfer.tests Transfer.bench Wgpu.tests
+xmake run Transfer.tests
+xmake run Wgpu.tests
+xmake run Transfer.bench --filter 'TransferGpu/*' --tsv /tmp/transfer-gpu.tsv
+```
+
+Без `--transfer_gpu=y` Transfer.tests остаётся CPU-набором. GPU-сценарии пропускаются,
+если нет доступного адаптера. Для возврата к CPU-набору: `xmake f -y --transfer_gpu=n`.
+
+Настройка такая же, как для CPU; меняются provider и транспорт:
+
+```cpp
+#include <transferwgpu/Storage.hpp>
+#include <transferwgpu/Transport.hpp>
+
+Transfer::Cpu::Provider cpu{{1}};
+Transfer::Wgpu::Provider gpu{{2}, device};
+Transfer::Wgpu::Transport transport{device,
+    {.inFlight = 2, .stagingBytes = 64ull << 20}};
+Transfer::Source positions{{1, 42}, cpu, {1024, 64, 1}, {.buffers = 2}};
+Transfer::Link upload{positions, gpu, transport, executor};
+
+// В цикле/сервисе владельца Device, без wait и без собственного worker:
+transport.progress();
+// После получения ReadLease: Transfer::Wgpu::buffer(read) — native GPU buffer.
+```
+
+`progress()` обрабатывает события устройства, а не сравнивает таблицы источников. Его
+обслуживание надо продолжать до drain. Всё исполнение одного транспорта — в контексте
+владельца Device; очередь Link при использовании того же транспорта также должна
+исполнять start в этом контексте. Несколько транспортов одного Device могут обслуживаться
+через `device.progress()`, если нет отложенной регистрации после ошибки выделения памяти.
+
+Поддержаны full/delta CPU→GPU, GPU→CPU, GPU→GPU на одном Device и alias совместимого
+GPU storage. Native requirements расширяют usage при allocation; import внешнего GPU
+allocation и native queue dependency между независимыми producer ещё не реализованы.
+`inspect` пока принимает направления без дополнительных requirements; фактический
+Device/usage ресурсов повторно проверяются в start. Между разными Device явный отказ.
+
+GPU storage содержит logical Layout и физический размер с округлением до 4 байт (минимум 4).
+Диапазоны расширяются до слов и объединяются; нельзя читать CPU payload за концом: хвост
+upload дополняется нулями. D2H упаковывает только расширенные диапазоны в readback, затем
+накладывает их на приватное CPU-назначение после mapping. Для delta сначала сохраняется база.
+CPU→GPU delta использует отдельную отправку копии GPU-базы перед queue writes patches;
+ожидания на CPU между ними нет. При alias не требуются CopySource/CopyDestination, если
+доступы потребителя уже совместимы.
+
+Лимит inFlight ограничивает принятую работу. stagingBytes учитывает все удерживаемые
+readback allocations (включая idle) плюс округлённый payload ожидающих queue uploads.
+Readback переиспользуется; старые idle allocation удаляются при смене размера или нехватке
+бюджета. Нет дополнительного полного upload GPU-buffer, однако native writeBuffer может
+иметь внутренние расходы staging сверх размера payload. stats показывает inFlight,
+stagingBytes/stagingBuffers, allocations/reuses. Превышение лимита — отказ до принятия;
+автоматическая очередь повторного admission при общем транспорте пока не реализована.
+
+Producer GPU публикует WriteLease с Completion отправки. Consumer GPU вызывает
+releaseAfter с completion своих команд. `Device::onSubmittedWorkDone` можно связать с
+CompletionSource; источник завершения и все native ресурсы живут до фактического окончания.
+Отмена операции не освобождает pins до native callback. close запрещает новые работы;
+drain разрешается после окончания принятых. Уничтожение Transport не ждёт: callback
+сохраняет состояние уже принятой работы; Device и код backend обязаны жить до drain.
+
+Бенч TransferGpu/CpuGpuCpu измеряет host end-to-end цикл с Prepare/TransferIn/TransferOut,
+включая submit, progress и mapping, на 1 000–1 000 000 байт. Это wall time переноса,
+не GPU timestamps и не сравнение с прямым доступом на дискретном/интегрированном GPU.

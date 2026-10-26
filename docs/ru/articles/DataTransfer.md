@@ -3,7 +3,7 @@
 Проект библиотеки `libs/transfer` (namespace и цель `Transfer`).
 Библиотека обеспечивает согласованные версии данных на асинхронных исполнителях;
 адаптеры реализуют хранение, готовность и транспорт CPU/GPU/сеть/NUMA.
-План реализации — [DataTransfer.md](../plans/DataTransfer.md).
+План реализации — [Передача данных](../plans/Execution.md#передача-данных).
 
 Начат собственный слой версий без runtime; обычные библиотеки и заголовочные инструменты
 Lattice использовать можно. Основание выбора —
@@ -18,12 +18,15 @@ transport, candidate/operation и одинаковое подключение н
 журналом, Completion/Subscription, CPU storage/provider и публикация alias в Replica одного домена.
 Добавлены публичные контракты адаптеров, Candidate/seal и Operation/OperationSource;
 перенос между доменами проверен управляемым тестовым адаптером.
+Добавлен рабочий CPU-путь: управляемый Source/BufferPool, CPU transport, Link followLatest
+с ограниченным назначением и адаптер Tasks::Queue. Пользовательский пример — в README.
 Актуальные сигнатуры и договорённости — в
 [README библиотеки](../../../libs/transfer/README.md) и
 [Transfer.hpp](../../../libs/transfer/transfer/Transfer.hpp).
 
-`Link`, exact/followLatest, события публикации Source, производственные транспорты, общий
-planner/store, лимиты памяти/backpressure и close/drain пока не реализованы. Ниже описана
+Добавлен Transfer.wgpu с CPU↔GPU/GPU↔GPU и native completion/map через libs/wgpu.
+Exact-запросы, изменение Layout управляемого Source/Link с единым бюджетом и сеть пока не реализованы. CPU-пулы ограничены числом allocation и логическими байтами;
+планировщик Link выбирает alias/full/delta и ожидает освобождения назначения. Ниже описана
 целевая архитектура; примеры Link/Executor и таблицы будущих сущностей — проект API.
 Текущий `Source::changesSince` только рассчитывает full/dirty ranges, а Replica принимает
 готовый снимок без переноса payload. Общий DomainId сам по себе не доказывает совместимость

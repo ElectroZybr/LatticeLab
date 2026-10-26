@@ -6,6 +6,7 @@ namespace Transfer {
 class ExecutorAPI {
 public:
     virtual ~ExecutorAPI() = default;
+    // Serial context: accepted work must run to completion and never overlap.
     // true = accepted (may run inline), false = closed, callback was not invoked.
     virtual bool post(std::function<void()> work) = 0;
 };

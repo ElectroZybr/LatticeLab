@@ -1,6 +1,7 @@
 #pragma once
 
 #include <transfer/Snapshot.hpp>
+#include <transfer/Source.hpp>
 #include <cstddef>
 
 namespace Transfer::Cpu {
@@ -15,10 +16,13 @@ private:
     std::size_t alignment_;
     friend std::span<std::byte> map(WriteLease&);
     friend std::span<const std::byte> map(const ReadLease&);
+    friend std::span<std::byte> map(Candidate&);
 };
 WriteLease allocate(DomainId domain, Layout layout);
 std::span<std::byte> map(WriteLease& write);
+inline std::span<std::byte> map(Source::Write& write) { return map(write.lease()); }
 std::span<const std::byte> map(const ReadLease& read);
+std::span<std::byte> map(Candidate& candidate);
 
 class Provider final : public StorageProviderAPI {
 public:

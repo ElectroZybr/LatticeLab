@@ -30,7 +30,7 @@ WGPUCommandEncoder CommandList::encoder() {
     return encoder_;
 }
 
-void CommandList::copyBuffer(Buffer& source, uint64_t sourceOffset, Buffer& target, uint64_t targetOffset,
+void CommandList::copyBuffer(const Buffer& source, uint64_t sourceOffset, Buffer& target, uint64_t targetOffset,
                              uint64_t size) {
     requireRecording();
     if (openPasses_)

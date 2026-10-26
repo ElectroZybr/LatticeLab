@@ -9,6 +9,7 @@
 | `BindingLayout`, `BindingSet` | Явные layout'ы bind group и наборы привязок (общие для разных pipeline) |
 | `CommandList` | Пакет команд: `copyBuffer`, `submit`; кодировщик для проходов (render — в Graphics) |
 | `ComputePipeline`, `ComputePass` | Compute-шейдер на явных layout'ах; проход (RAII): `setPipeline`, `setBindings`, `dispatch`; `workgroups(n, size)` |
+| `Device::submitWrites`, `onSubmittedWorkDone`, `mapReadAsync`, `progress` | Неблокирующая отправка queue writes, completion префикса очереди, mapping и обслуживание событий |
 | `Device::readBuffer`, `Device::wait` | Чтение буфера на CPU с ожиданием (тесты, проверки — не путь кадра), ожидание завершения работы GPU |
 | `GpuSoA` | Таблица колонок на GPU (`Lattice::Table`); зеркало CPU-таблицы (`CpuSource`: копия — команда очереди владельца) или GPU-владеемая |
 
@@ -20,3 +21,15 @@
 xmake build Wgpu.tests && xmake run Wgpu.tests
 xmake build Wgpu.bench && xmake run Wgpu.bench [имя]   # GPU против CPU, загрузка, чтение
 ```
+
+
+Асинхронные операции используют callbacks обычного C++ и не зависят от Transfer.
+`onSubmittedWorkDone(done)` относится к очереди на момент регистрации; более поздняя
+отправка не расширяет зависимость. После writeBuffer вызывается submit/submitWrites.
+`mapReadAsync(staging, size, consume, done)` требует MapRead, offset=0 и размер кратный 4;
+consume видит mapped span только во время вызова, затем буфер unmap, и только потом done.
+Исключение consume передаётся в done; исключение done сохраняется в callbackError.
+Callbacks обслуживаются `progress()` без блокирующего poll. pendingCallbacks показывает
+ещё не доставленные native callbacks. Device должен жить до их завершения; в деструкторе
+нет скрытого wait. Source/выходная память и native-ресурсы удерживаются вызывающим кодом.
+Ограниченный readback pool и связку с версиями предоставляет Transfer.wgpu.

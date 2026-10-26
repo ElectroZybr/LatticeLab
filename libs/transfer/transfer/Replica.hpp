@@ -13,6 +13,7 @@ public:
     Replica(DatasetId dataset, DomainId domain);
     Result publish(const Snapshot& candidate);
     std::optional<ReadLease> tryRead() const;
+    void clear();
 private:
     DatasetId dataset_;
     DomainId domain_;

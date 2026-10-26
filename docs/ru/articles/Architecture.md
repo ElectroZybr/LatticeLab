@@ -85,7 +85,7 @@ Root
 | --- | --- |
 | [StdData](../../../libs/stddata/README.md) | Таблицы структур массивов (`SoA`) |
 | [Tasks](../../../libs/tasks/) | Очередь команд потока-владельца, пул потоков |
-| [Transfer](../../../libs/transfer/README.md) | Версии и снимки данных, журнал изменений, completion, закрепление storage и alias-реплики; базовый слой и CPU storage без runtime |
+| [Transfer](../../../libs/transfer/README.md) | Версии, пулы, Link и CPU/WGPU-транспорт; базовая цель без GPU, адаптеры без runtime |
 | [ParticleDynamics](../../../libs/particledynamics/README.md) | Хранилище частиц и контракты симуляции |
 | [Integrators](../../../libs/integrators/README.md) | Интеграторы |
 | [Boundaries](../../../libs/boundaries/) | Границы: пространство, SDF-форма, законы стенок; модель и бэкенды CPU/WGPU ([проект](Boundaries.md)) |

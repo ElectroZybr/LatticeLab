@@ -1,8 +1,10 @@
 #include <transfer/Transfer.hpp>
 #include <transfercpu/Storage.hpp>
+#include <transfercpu/Transport.hpp>
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
 #include <algorithm>
+#include <stdexcept>
 
 namespace {
 using namespace Transfer;
@@ -44,3 +46,44 @@ BENCH_GROUPED(TransferCore, AliasRead, Resident, "read an existing N-byte replic
     });
 }
 int main(int argc, char** argv) { return Lattice::Benchmarks::main(argc, argv); }
+
+namespace {
+class Immediate : public Transfer::ExecutorAPI {
+public:
+    bool post(std::function<void()> task) override { task(); return true; }
+};
+struct Flow : Lattice::Fixture {
+    Flow(std::size_t n, bool copy)
+        : host({1}), destination(copy ? Transfer::DomainId{2} : Transfer::DomainId{1}),
+          source({2, 1}, host, {n, 64, 1}), link(source, destination, transport, executor) {}
+    Transfer::Cpu::Provider host, destination;
+    Transfer::Source source;
+    Transfer::Cpu::Transport transport;
+    Immediate executor;
+    Transfer::Link link;
+};
+struct AliasFlow : Flow { explicit AliasFlow(std::size_t n) : Flow(n, false) {} };
+struct CopyFlow : Flow { explicit CopyFlow(std::size_t n) : Flow(n, true) {} };
+std::size_t step(Flow& flow, Trace& trace) {
+    auto write = flow.source.tryWrite();
+    if (!write) throw std::runtime_error("Unexpected backpressure in single-consumer benchmark");
+    {
+        auto prepare = trace.span(Phase::Prepare);
+        std::ranges::fill(Transfer::Cpu::map(*write), std::byte{7});
+    }
+    {
+        auto transfer = trace.span(Phase::TransferIn);
+        write->publish();
+    }
+    auto complete = trace.span(Phase::Complete);
+    auto read = flow.link.tryRead();
+    return Transfer::Cpu::map(*read).size();
+}
+}
+BENCH_GROUP(TransferFlow) { bench.config.sizes = {1'000, 10'000, 100'000, 1'000'000}; }
+BENCH_GROUPED(TransferFlow, PooledAlias, AliasFlow, "fill, publish and read a reusable same-domain buffer") {
+    bench.measure<AliasFlow>([](AliasFlow& flow, Trace& trace) { return step(flow, trace); });
+}
+BENCH_GROUPED(TransferFlow, PooledCopy, CopyFlow, "fill, publish, copy to another CPU domain and read; bounded pools") {
+    bench.measure<CopyFlow>([](CopyFlow& flow, Trace& trace) { return step(flow, trace); });
+}

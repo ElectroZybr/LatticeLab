@@ -20,6 +20,8 @@ private:
     explicit Subscription(std::shared_ptr<Detail::Observer> observer);
     std::shared_ptr<Detail::Observer> observer_;
     friend class Completion;
+    friend class Source;
+    friend class Link;
 };
 
 class Completion {

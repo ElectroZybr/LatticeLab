@@ -1,4 +1,5 @@
 #include "Transfer.hpp"
+#include "detail/Observer.hpp"
 
 #include <Lattice/tools/Exception.hpp>
 #include <algorithm>
@@ -8,10 +9,6 @@
 namespace Transfer {
 using Error = Lattice::Exception<Source>;
 namespace Detail {
-struct Observer {
-    std::mutex mutex;
-    std::function<void()> callback;
-};
 struct CompletionState {
     std::mutex mutex;
     Completion::Status status{Completion::Status::Pending};
@@ -163,6 +160,8 @@ StorageAPI::StorageAPI(DomainId domain, Layout layout) : domain_(domain), layout
 WriteLease::WriteLease(std::unique_ptr<StorageAPI> storage) : storage_(std::move(storage)) {
     if (!storage_) throw Error("Empty write lease");
 }
+WriteLease::WriteLease(std::shared_ptr<StorageAPI> storage, Pooled, const void* pool)
+    : storage_(std::move(storage)), poolIdentity_(pool) {}
 StorageAPI& WriteLease::storage() const {
     if (!storage_) throw Error("Consumed write lease");
     return *storage_;
@@ -209,33 +208,110 @@ Changes Changes::since(Stamp base, std::vector<ByteRange> ranges) {
 Source::Source(DatasetId dataset, std::size_t journalLimit) : dataset_(dataset), journalLimit_(journalLimit) {
     if (dataset == DatasetId{}) throw Error("Zero dataset identity");
 }
+Source::Source(DatasetId dataset, StorageProviderAPI& provider, Layout layout, PoolLimits limits,
+               std::size_t journalLimit) : Source(dataset, journalLimit) {
+    pool_ = std::make_unique<BufferPool>(provider, layout, limits);
+}
+Source::~Source() { close(); }
+Snapshot Source::Write::publish(Changes changes, Completion produced) {
+    if (lifetime_.expired()) throw Error("Write owner no longer exists");
+    return source_->publish(std::move(lease_), std::move(changes), std::move(produced));
+}
+std::optional<Source::Write> Source::tryWrite() {
+    if (!pool_) throw Error("Source has no managed pool");
+    if (isClosed()) return {};
+    if (auto write = pool_->tryAcquire()) return Write{*this, std::move(*write)};
+    std::optional<Snapshot> retired;
+    {
+        std::lock_guard lock(mutex_);
+        retired.swap(latest_);
+    }
+    // Withdraw source-owned caches, never externally pinned snapshots/readers.
+    // The publication counter lives in head_, independently of this cache.
+    if (retired) {
+        retired.reset();
+        notify();
+    }
+    if (auto write = pool_->tryAcquire()) return Write{*this, std::move(*write)};
+    return {};
+}
+Completion Source::whenWritable() const {
+    if (!pool_) throw Error("Source has no managed pool");
+    return pool_->available();
+}
+PoolStats Source::poolStats() const {
+    if (!pool_) throw Error("Source has no managed pool");
+    return pool_->stats();
+}
+std::size_t Source::bufferCapacity() const { return pool_ ? pool_->capacity() : 0; }
+Subscription Source::subscribe(std::function<void()> changed) {
+    if (!changed) throw Error("Empty source callback");
+    auto observer = std::make_shared<Detail::Observer>();
+    observer->callback = std::move(changed);
+    std::lock_guard lock(mutex_);
+    if (closed_) throw Error("Source closed");
+    std::erase_if(observers_, [](const auto& p) { return p.expired(); });
+    observers_.push_back(observer);
+    return Subscription{std::move(observer)};
+}
+void Source::notify() {
+    std::vector<std::weak_ptr<Detail::Observer>> observers;
+    { std::lock_guard lock(mutex_); observers = observers_; }
+    for (const auto& weak : observers) if (auto observer = weak.lock()) {
+        if (auto error = Detail::invoke(observer)) {
+            std::lock_guard lock(mutex_);
+            observerError_ = error;
+        }
+    }
+}
+bool Source::isClosed() const { std::lock_guard lock(mutex_); return closed_; }
+std::exception_ptr Source::observerError() const { std::lock_guard lock(mutex_); return observerError_; }
+void Source::close() {
+    std::optional<Snapshot> retired;
+    {
+        std::lock_guard lock(mutex_);
+        if (closed_) return;
+        closed_ = true;
+        retired.swap(latest_);
+    }
+    if (pool_) pool_->close();
+    retired.reset();
+    notify();
+}
 Snapshot Source::publish(WriteLease write, Changes changes, Completion produced) {
     const auto layout = write.storage().layout();
+    if (pool_ && layout != pool_->layout()) throw Error("Managed source layout is fixed");
+    if (pool_ && !pool_->owns(write)) throw Error("Managed source requires a lease from its own pool");
     RangeSet ranges(layout.bytes, changes.ranges);
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
+    if (closed_) throw Error("Source closed");
     Version version{1, 1};
-    if (latest_) {
-        version = latest_->stamp().version;
-        auto& counter = layout == latest_->layout() ? version.revision : version.epoch;
+    if (head_) {
+        version = head_->stamp.version;
+        auto& counter = layout == head_->layout ? version.revision : version.epoch;
         if (counter == std::numeric_limits<std::uint64_t>::max()) throw Error("Version exhausted");
         ++counter;
-        if (layout != latest_->layout()) version.revision = 1;
+        if (layout != head_->layout) version.revision = 1;
     }
     if (changes.base) {
-        if (!latest_ || *changes.base != latest_->stamp() || layout != latest_->layout())
+        if (!head_ || *changes.base != head_->stamp || layout != head_->layout)
             throw Error("Dirty ranges require the latest stamp and the same layout");
-        latest_->produced().requireReady();
+        head_->produced.requireReady();
     } else if (!changes.ranges.empty()) throw Error("Dirty ranges require a base stamp");
     const Stamp stamp{dataset_, version};
     std::shared_ptr<const StorageAPI> storage{std::move(write.storage_)};
-    // A pending producer may still use the allocation after all snapshots disappear.
-    // Retain storage alone: retaining SnapshotState here would form an event cycle.
     produced.retain(storage);
     Snapshot snapshot{std::make_shared<Detail::SnapshotState>(
         stamp, std::move(storage), std::move(produced))};
     journal_.push_back({stamp, changes.base, std::move(ranges)});
     while (journal_.size() > journalLimit_) journal_.pop_front();
+    std::optional<Snapshot> retired;
+    retired.swap(latest_);
+    head_ = Head{stamp, layout, snapshot.produced()};
     latest_ = snapshot;
+    lock.unlock();
+    retired.reset();
+    notify();
     return snapshot;
 }
 std::optional<Snapshot> Source::latest() const {
@@ -274,13 +350,20 @@ Replica::Result Replica::publish(const Snapshot& candidate) {
         throw Error("Replica dataset or domain mismatch");
     if (candidate.produced().status() == Completion::Status::Pending) return Result::NotReady;
     candidate.produced().requireReady();
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
     if (visible_) {
         if (candidate.stamp() == visible_->stamp()) return Result::Unchanged;
         if (candidate.stamp().version < visible_->stamp().version) return Result::Outdated;
     }
+    std::optional<Snapshot> retired;
+    retired.swap(visible_);
     visible_ = candidate;
+    lock.unlock();
     return Result::Published;
+}
+void Replica::clear() {
+    std::optional<Snapshot> retired;
+    { std::lock_guard lock(mutex_); retired.swap(visible_); }
 }
 std::optional<ReadLease> Replica::tryRead() const {
     std::lock_guard lock(mutex_);

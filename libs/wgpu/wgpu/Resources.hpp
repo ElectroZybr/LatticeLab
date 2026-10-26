@@ -17,10 +17,13 @@ public:
 
     WGPUBuffer native() const noexcept { return buffer_; }
     uint64_t size() const noexcept { return size_; }
+    BufferUsage usage() const noexcept { return usage_; }
+    Device& device() const noexcept { return Tracked::device(); }
 
 private:
     WGPUBuffer buffer_ = nullptr;
     uint64_t size_ = 0;
+    BufferUsage usage_;
 };
 
 class Texture final : Tracked {

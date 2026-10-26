@@ -13,6 +13,29 @@
 
 namespace Wgpu {
 
+namespace Detail {
+struct AsyncState {
+    std::atomic<std::size_t> pending{};
+    std::mutex mutex;
+    std::exception_ptr error;
+};
+struct AsyncCallback {
+    std::shared_ptr<AsyncState> state;
+    Device::Done done;
+    WGPUBuffer mapped{};
+    std::uint64_t size{};
+    std::function<void(std::span<const std::byte>)> consume;
+    ~AsyncCallback() { if (mapped) wgpuBufferRelease(mapped); }
+    void complete(std::exception_ptr error) noexcept {
+        if (mapped) { wgpuBufferRelease(mapped); mapped = nullptr; }
+        consume = {};
+        --state->pending;
+        try { done(std::move(error)); }
+        catch (...) { std::lock_guard lock(state->mutex); state->error = std::current_exception(); }
+    }
+};
+}
+
 namespace {
 std::atomic<uint64_t> errors{0};
 }
@@ -189,7 +212,7 @@ std::string ResourceRegistry::report() const {
     return text;
 }
 
-Device::Device(Instance& instance) {
+Device::Device(Instance& instance) : async_(std::make_shared<Detail::AsyncState>()) {
     device_ = instance.createDevice(adapter_);
     instance_ = instance.native();
     wgpuInstanceAddRef(instance_);
@@ -197,6 +220,7 @@ Device::Device(Instance& instance) {
 }
 
 Device::~Device() {
+    if (async_->pending.load()) Logger::warning("WGPU", "device destroyed with pending asynchronous callbacks");
     if (const auto leaked = resources_.snapshot(); !leaked.empty()) {
         Logger::warning("WGPU", "device destroyed with {} live resources", leaked.size());
         for (const auto& info : leaked)
@@ -305,4 +329,82 @@ std::vector<std::byte> Device::readBuffer(Buffer& buffer, uint64_t offset, uint6
     return result;
 }
 
+}
+
+namespace Wgpu {
+void Device::onSubmittedWorkDone(Done done) {
+    using Error = Lattice::Exception<Device>;
+    if (!done) throw Error("Empty submission callback");
+    auto data = std::make_unique<Detail::AsyncCallback>();
+    data->state = async_;
+    data->done = std::move(done);
+    WGPUQueueWorkDoneCallbackInfo callback{};
+    callback.mode = WGPUCallbackMode_AllowProcessEvents;
+    callback.userdata1 = data.get();
+    callback.callback = [](WGPUQueueWorkDoneStatus status, void* user, void*) {
+        std::unique_ptr<Detail::AsyncCallback> self{static_cast<Detail::AsyncCallback*>(user)};
+        std::exception_ptr error;
+        if (status != WGPUQueueWorkDoneStatus_Success) {
+            try { throw Error("Submission failed ({})", static_cast<int>(status)); }
+            catch (...) { error = std::current_exception(); }
+        }
+        self->complete(error);
+    };
+    ++async_->pending;
+    auto* raw = data.release();
+    callback.userdata1 = raw;
+    wgpuQueueOnSubmittedWorkDone(queue_, callback);
+}
+void Device::mapReadAsync(Buffer& buffer, uint64_t size,
+                          std::function<void(std::span<const std::byte>)> consume, Done done) {
+    using Error = Lattice::Exception<Device>;
+    if (&buffer.device() != this || !Wgpu::has(buffer.usage(), BufferUsage::MapRead) ||
+        !size || size % 4 || size > buffer.size() || !consume || !done)
+        throw Error("Invalid asynchronous readback mapping");
+    auto data = std::make_unique<Detail::AsyncCallback>();
+    data->state = async_;
+    data->done = std::move(done);
+    data->consume = std::move(consume);
+    data->size = size;
+    data->mapped = buffer.native();
+    wgpuBufferAddRef(data->mapped);
+    WGPUBufferMapCallbackInfo callback{};
+    callback.mode = WGPUCallbackMode_AllowProcessEvents;
+    callback.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* user, void*) {
+        std::unique_ptr<Detail::AsyncCallback> self{static_cast<Detail::AsyncCallback*>(user)};
+        std::exception_ptr error;
+        if (status == WGPUMapAsyncStatus_Success) {
+            try {
+                auto* bytes = static_cast<const std::byte*>(wgpuBufferGetConstMappedRange(self->mapped, 0, self->size));
+                if (!bytes) throw Error("Readback mapping returned no bytes");
+                self->consume({bytes, static_cast<std::size_t>(self->size)});
+            } catch (...) { error = std::current_exception(); }
+            wgpuBufferUnmap(self->mapped);
+        } else {
+            try { throw Error("Readback mapping failed ({})", static_cast<int>(status)); }
+            catch (...) { error = std::current_exception(); }
+        }
+        self->complete(error);
+    };
+    ++async_->pending;
+    callback.userdata1 = data.release();
+    wgpuBufferMapAsync(buffer.native(), WGPUMapMode_Read, 0, size, callback);
+}
+void Device::progress() {
+    // Callback code may release its owner; do not access Device fields afterwards.
+    const auto nativeDevice = device_;
+    const auto nativeInstance = instance_;
+    wgpuDeviceAddRef(nativeDevice);
+    wgpuInstanceAddRef(nativeInstance);
+    wgpuDevicePoll(nativeDevice, false, nullptr);
+    wgpuInstanceProcessEvents(nativeInstance);
+    wgpuDeviceRelease(nativeDevice);
+    wgpuInstanceRelease(nativeInstance);
+}
+void Device::submitWrites() { wgpuQueueSubmit(queue_, 0, nullptr); }
+std::size_t Device::pendingCallbacks() const { return async_->pending.load(); }
+std::exception_ptr Device::callbackError() const {
+    std::lock_guard lock(async_->mutex);
+    return async_->error;
+}
 }

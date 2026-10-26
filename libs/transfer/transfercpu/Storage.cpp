@@ -32,6 +32,11 @@ std::span<const std::byte> map(const ReadLease& read) {
 Provider::Provider(DomainId domain) : domain_(domain) {
     if (!domain.value) throw Error("Zero CPU provider domain");
 }
+std::span<std::byte> map(Candidate& candidate) {
+    auto* storage = dynamic_cast<Storage*>(&candidate.storage());
+    if (!storage) throw Error("Candidate is not CPU storage");
+    return {storage->data_, static_cast<std::size_t>(storage->layout().bytes)};
+}
 WriteLease Provider::allocate(Layout layout, const StorageRequirementsAPI* requirements) {
     if (requirements) throw Error("Unsupported CPU storage requirements");
     return Cpu::allocate(domain_, layout);

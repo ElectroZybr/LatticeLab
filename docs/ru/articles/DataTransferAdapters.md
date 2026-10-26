@@ -4,10 +4,11 @@
 работать обычным C++-объектом и подключаться внешним пакетом Lattice. Это следующий этап
 после базовой модели. Контракты StorageProviderAPI/TransportAPI/ExecutorAPI/ProgressAPI,
 Candidate, TransferJob и Operation/OperationSource уже добавлены в публичные заголовки.
-Есть CPU provider и управляемый тестовый транспорт. Link, производственные транспорты,
-лимиты и доставка/остановка через очереди пока не реализованы.
+Есть CPU provider/transport, управляемый тестовый транспорт, ограниченные пулы,
+Link followLatest и доставка через Tasks::Queue с close/drain. Добавлен Transfer.wgpu
+с native completion и CPU↔GPU/GPU↔GPU; exact и сеть остаются следующими этапами; пользовательский CPU-сценарий описан в README библиотеки.
 Текущее состояние — в [README библиотеки](../../../libs/transfer/README.md), задачи —
-в [плане](../plans/DataTransfer.md).
+в [плане](../plans/Execution.md#передача-данных).
 
 ## Два способа подключения
 
@@ -56,7 +57,9 @@ Operation, Executor; Link будет добавлен отдельно. Transfer
 ## Storage и требования к ресурсу
 
 DomainId — идентичность размещения, а не доказательство совместимости. До выделения
-назначения Link получает описание provider и проверяет транспорт. Provider получает
+назначения Link получает описание provider и проверяет транспорт. allocationBytes(Layout)
+объявляет физическую стоимость allocation, которую BufferPool проверяет по StorageAPI;
+это включает GPU padding, но не внутренние накладные расходы драйвера. Provider получает
 Layout и явные требования к ресурсу: необходимые виды доступа и ограничения размещения.
 GPU usage/native-ограничения дополняет типизированный backend-контракт; их не надо заранее
 перечислять для всех будущих устройств в одном enum.

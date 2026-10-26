@@ -30,7 +30,7 @@ WGPUTextureFormat nativeFormat(TextureFormat format) {
 }
 
 Buffer::Buffer(Device& device, const BufferDesc& desc)
-    : Tracked(device, "Buffer", desc.label, desc.size), size_(desc.size) {
+    : Tracked(device, "Buffer", desc.label, desc.size), size_(desc.size), usage_(desc.usage) {
     WGPUBufferDescriptor nativeDesc{};
     nativeDesc.label = nativeString(desc.label);
     nativeDesc.size = desc.size;
