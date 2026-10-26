@@ -73,7 +73,7 @@ Documentation is in Russian for now: [docs/ru/README.md](docs/ru/README.md).
 - [Architecture](docs/ru/articles/Architecture.md) — how the project is built on the Lattice runtime
 - [Build and run](docs/ru/Build.md)
 - [Development rules](docs/ru/Rules.md) and [antipatterns](docs/ru/Antipatterns.md)
-- [Plans](docs/ru/plans/README.md)
+- [Plans](docs/ru/plans/Roadmap.md)
 
 ---
 

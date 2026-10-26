@@ -10,7 +10,7 @@ Header-only библиотека (`libs/`, цель `ParticleDynamics`): обы�
 | `ForceField.hpp`, `BoundaryCondition.hpp` | контракты стадий шага |
 | `ParticleSystemAPI.hpp` | частицы, границы и очередь симуляции для потребителей |
 
-Сетка соседей вернётся вместе с `Space` ([границы](../../docs/ru/plans/Boundaries.md)).
+Сетка соседей вернётся вместе с `Space` ([границы](../../docs/ru/plans/Simulation.md#границы-симуляции)).
 
 ```sh
 xmake build ParticleDynamics.tests && xmake run ParticleDynamics.tests
