@@ -11,6 +11,7 @@ public:
     ~Storage() override;
     Storage(const Storage&) = delete;
     Storage& operator=(const Storage&) = delete;
+
 private:
     std::byte* data_;
     std::size_t alignment_;
@@ -18,6 +19,7 @@ private:
     friend std::span<const std::byte> map(const ReadLease&);
     friend std::span<std::byte> map(Candidate&);
 };
+
 WriteLease allocate(DomainId domain, Layout layout);
 std::span<std::byte> map(WriteLease& write);
 inline std::span<std::byte> map(Source::Write& write) { return map(write.lease()); }
@@ -29,8 +31,8 @@ public:
     explicit Provider(DomainId domain);
     DomainId domain() const override { return domain_; }
     WriteLease allocate(Layout layout, const StorageRequirementsAPI* requirements = nullptr) override;
-    bool acceptsAlias(const StorageAPI& storage,
-                      const StorageRequirementsAPI* requirements = nullptr) const override;
+    bool acceptsAlias(const StorageAPI& storage, const StorageRequirementsAPI* requirements = nullptr) const override;
+
 private:
     DomainId domain_;
 };

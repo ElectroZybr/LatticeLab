@@ -16,8 +16,11 @@ public:
     ~Buffer();
 
     WGPUBuffer native() const noexcept { return buffer_; }
+
     uint64_t size() const noexcept { return size_; }
+
     BufferUsage usage() const noexcept { return usage_; }
+
     Device& device() const noexcept { return Tracked::device(); }
 
 private:
@@ -32,10 +35,14 @@ public:
     ~Texture();
 
     WGPUTexture native() const noexcept { return texture_; }
+
     /// Default view of the whole texture (render attachments).
     WGPUTextureView view() const noexcept { return view_; }
+
     uint32_t width() const noexcept { return width_; }
+
     uint32_t height() const noexcept { return height_; }
+
     TextureFormat format() const noexcept { return format_; }
 
 private:
@@ -63,6 +70,7 @@ public:
     ~ComputePipeline();
 
     WGPUComputePipeline native() const noexcept { return pipeline_; }
+
     Device& device() const noexcept { return Tracked::device(); }
 
 private:

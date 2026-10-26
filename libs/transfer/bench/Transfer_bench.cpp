@@ -18,9 +18,11 @@ struct Ranges : Lattice::Fixture {
     std::uint64_t extent;
     std::vector<ByteRange> input;
 };
+
 struct Resident : Lattice::Fixture {
-    explicit Resident(std::size_t n) : source({1, 1}), replica({1, 1}, {1}),
-        snapshot(source.publish(initial(n))) { replica.publish(snapshot); }
+    explicit Resident(std::size_t n) : source({1, 1}), replica({1, 1}, {1}), snapshot(source.publish(initial(n))) {
+        replica.publish(snapshot);
+    }
     static WriteLease initial(std::size_t n) {
         auto write = Cpu::allocate({1}, {n, 64});
         std::ranges::fill(Cpu::map(write), std::byte{});
@@ -50,8 +52,12 @@ int main(int argc, char** argv) { return Lattice::Benchmarks::main(argc, argv); 
 namespace {
 class Immediate : public Transfer::ExecutorAPI {
 public:
-    bool post(std::function<void()> task) override { task(); return true; }
+    bool post(std::function<void()> task) override {
+        task();
+        return true;
+    }
 };
+
 struct Flow : Lattice::Fixture {
     Flow(std::size_t n, bool copy)
         : host({1}), destination(copy ? Transfer::DomainId{2} : Transfer::DomainId{1}),
@@ -62,8 +68,15 @@ struct Flow : Lattice::Fixture {
     Immediate executor;
     Transfer::Link link;
 };
-struct AliasFlow : Flow { explicit AliasFlow(std::size_t n) : Flow(n, false) {} };
-struct CopyFlow : Flow { explicit CopyFlow(std::size_t n) : Flow(n, true) {} };
+
+struct AliasFlow : Flow {
+    explicit AliasFlow(std::size_t n) : Flow(n, false) {}
+};
+
+struct CopyFlow : Flow {
+    explicit CopyFlow(std::size_t n) : Flow(n, true) {}
+};
+
 std::size_t step(Flow& flow, Trace& trace) {
     auto write = flow.source.tryWrite();
     if (!write) throw std::runtime_error("Unexpected backpressure in single-consumer benchmark");

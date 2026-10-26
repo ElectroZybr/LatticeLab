@@ -15,7 +15,8 @@ inline glm::vec3 cameraRight(const Camera& c) { return c.transform().rotation * 
 inline glm::vec3 cameraUp(const Camera& c) { return c.transform().rotation * glm::vec3{0, 1, 0}; }
 
 inline glm::vec3 panDelta(Camera& camera, ViewportArea& viewport, glm::vec2 delta, glm::vec3 planePoint) {
-    return camera.screenDeltaToPlane(viewport.cursor(), delta, glm::vec2(viewport.size()), planePoint, cameraForward(camera));
+    return camera.screenDeltaToPlane(viewport.cursor(), delta, glm::vec2(viewport.size()), planePoint,
+                                     cameraForward(camera));
 }
 
 inline glm::vec3 rotateAroundAxis(glm::vec3 v, glm::vec3 axis, float angle) {
@@ -28,8 +29,7 @@ using namespace TransformModeDetail;
 
 class Camera2DController final : public TransformController {
 public:
-    Camera2DController(Camera& camera, ViewportArea& viewport)
-        : camera_(&camera), viewport_(&viewport) {}
+    Camera2DController(Camera& camera, ViewportArea& viewport) : camera_(&camera), viewport_(&viewport) {}
 
     void update() override {
         if (!camera_ || !viewport_) return;
@@ -44,7 +44,8 @@ public:
             glm::vec3 offset = t.position - pivot_;
             const float distance = glm::length(offset);
             if (distance > 1e-6f)
-                t.position = pivot_ + glm::normalize(offset) * std::max(minDistance_, distance * (1.0f - zoom * zoomSpeed_));
+                t.position =
+                    pivot_ + glm::normalize(offset) * std::max(minDistance_, distance * (1.0f - zoom * zoomSpeed_));
             zoom = 0.0f;
         }
     }
@@ -59,8 +60,7 @@ private:
 
 class FreeCameraController final : public TransformController {
 public:
-    FreeCameraController(Camera& camera, ViewportArea& viewport)
-        : camera_(&camera), viewport_(&viewport) {}
+    FreeCameraController(Camera& camera, ViewportArea& viewport) : camera_(&camera), viewport_(&viewport) {}
 
     void update() override {
         if (!camera_) return;
@@ -81,7 +81,8 @@ public:
             pan = {};
         }
         if (move != glm::vec3{}) {
-            camera_->move(cameraRight(*camera_) * move.x * moveSpeed_ + cameraUp(*camera_) * move.y * moveSpeed_ + cameraForward(*camera_) * move.z * moveSpeed_);
+            camera_->move(cameraRight(*camera_) * move.x * moveSpeed_ + cameraUp(*camera_) * move.y * moveSpeed_ +
+                          cameraForward(*camera_) * move.z * moveSpeed_);
             move = {};
         }
     }
@@ -94,21 +95,26 @@ private:
 
 class OrbitCameraController final : public TransformController {
 public:
-    OrbitCameraController(Camera& camera, ViewportArea& viewport)
-        : camera_(&camera), viewport_(&viewport) {
+    OrbitCameraController(Camera& camera, ViewportArea& viewport) : camera_(&camera), viewport_(&viewport) {
         lookAtPivot();
     }
 
     void update() override {
         if (!camera_) return;
-        if (viewport_ && look != glm::vec2{}) { orbitBy(look); look = {}; }
+        if (viewport_ && look != glm::vec2{}) {
+            orbitBy(look);
+            look = {};
+        }
         if (viewport_ && pan != glm::vec2{}) {
             const glm::vec3 d = panDelta(*camera_, *viewport_, pan, pivot_);
             camera_->move(d);
             pivot_ += d;
             pan = {};
         }
-        if (zoom != 0.0f) { zoomBy(zoom); zoom = 0.0f; }
+        if (zoom != 0.0f) {
+            zoomBy(zoom);
+            zoom = 0.0f;
+        }
     }
 
 private:
@@ -156,8 +162,7 @@ private:
 
 class TrackballCameraController final : public TransformController {
 public:
-    TrackballCameraController(Camera& camera, ViewportArea& viewport)
-        : camera_(&camera), viewport_(&viewport) {
+    TrackballCameraController(Camera& camera, ViewportArea& viewport) : camera_(&camera), viewport_(&viewport) {
         orbitUp_ = camera_->transform().rotation * glm::vec3{0, 1, 0};
         if (glm::dot(orbitUp_, orbitUp_) <= 1e-8f) orbitUp_ = {0, 1, 0};
         orbitUp_ = glm::normalize(orbitUp_);
@@ -166,14 +171,20 @@ public:
 
     void update() override {
         if (!camera_) return;
-        if (viewport_ && look != glm::vec2{}) { orbitBy(look); look = {}; }
+        if (viewport_ && look != glm::vec2{}) {
+            orbitBy(look);
+            look = {};
+        }
         if (viewport_ && pan != glm::vec2{}) {
             const glm::vec3 d = panDelta(*camera_, *viewport_, pan, pivot_);
             camera_->move(d);
             pivot_ += d;
             pan = {};
         }
-        if (zoom != 0.0f) { zoomBy(zoom); zoom = 0.0f; }
+        if (zoom != 0.0f) {
+            zoomBy(zoom);
+            zoom = 0.0f;
+        }
     }
 
 private:

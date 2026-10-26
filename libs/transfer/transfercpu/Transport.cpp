@@ -9,8 +9,10 @@ TransportSupport Transport::inspect(const TransferIntent& intent) const {
     if (closed_ || intent.requirements || !dynamic_cast<const Storage*>(&intent.source.storage()) ||
         !dynamic_cast<const Provider*>(&intent.destination))
         return {.rejection = "Unsupported CPU resources/requirements or closed transport"};
-    return {.full = true, .delta = true,
-            .alias = intent.destination.acceptsAlias(intent.source.storage()), .rejection = {}};
+    return {.full = true,
+            .delta = true,
+            .alias = intent.destination.acceptsAlias(intent.source.storage()),
+            .rejection = {}};
 }
 Operation Transport::start(TransferJob job) {
     if (closed_) throw Error("Transport closed");

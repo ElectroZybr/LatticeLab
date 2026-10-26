@@ -16,8 +16,7 @@ constexpr uint64_t alignUp(uint64_t value, uint64_t alignment) noexcept {
     return (value + alignment - 1) / alignment * alignment;
 }
 
-constexpr BufferUsage tableUsage =
-    BufferUsage::Storage | BufferUsage::CopyDestination | BufferUsage::CopySource;
+constexpr BufferUsage tableUsage = BufferUsage::Storage | BufferUsage::CopyDestination | BufferUsage::CopySource;
 
 bool sameLayout(const std::vector<GpuSoA::Column>& a, const std::vector<GpuSoA::Column>& b) {
     return std::ranges::equal(a, b, [](const auto& x, const auto& y) {
@@ -27,13 +26,9 @@ bool sameLayout(const std::vector<GpuSoA::Column>& a, const std::vector<GpuSoA::
 
 }
 
-GpuSoA::GpuSoA(Device& device, std::string label)
-    : device_(device), label_(std::move(label)) {
-    allocate(4);
-}
+GpuSoA::GpuSoA(Device& device, std::string label) : device_(device), label_(std::move(label)) { allocate(4); }
 
-GpuSoA::GpuSoA(Device& device, CpuSource source, std::string label)
-    : GpuSoA(device, std::move(label)) {
+GpuSoA::GpuSoA(Device& device, CpuSource source, std::string label) : GpuSoA(device, std::move(label)) {
     source_ = &source.table;
     owner_ = &source.owner;
     attached_ = true;
@@ -43,8 +38,7 @@ GpuSoA::GpuSoA(Device& device, CpuSource source, std::string label)
 GpuSoA::~GpuSoA() = default;
 
 void GpuSoA::requestCopy() {
-    if (!attached_ || !wanted() || pending_.exchange(true))
-        return;
+    if (!attached_ || !wanted() || pending_.exchange(true)) return;
     owner_->post([this] {
         upload(*source_);
         pending_ = false;
@@ -63,8 +57,7 @@ size_t GpuSoA::columns() const noexcept {
 
 Lattice::ColumnView GpuSoA::column(size_t index) const {
     std::lock_guard lock(mutex_);
-    if (index >= columns_.size())
-        throw Error("Column {} is out of range [0, {})", index, columns_.size());
+    if (index >= columns_.size()) throw Error("Column {} is out of range [0, {})", index, columns_.size());
     const auto& column = columns_[index];
     // No host pointer: the column lives on the device.
     return {column.name, column.type, nullptr, rows_, column.type.size};
@@ -77,11 +70,9 @@ void* GpuSoA::mutableElement(size_t, size_t) {
 uint64_t GpuSoA::offset(std::string_view name) const {
     std::lock_guard lock(mutex_);
     for (const auto& column : columns_)
-        if (column.name == name)
-            return column.offset;
+        if (column.name == name) return column.offset;
     std::string names;
-    for (const auto& column : columns_)
-        names += (names.empty() ? "" : ", ") + column.name;
+    for (const auto& column : columns_) names += (names.empty() ? "" : ", ") + column.name;
     throw Error("GpuSoA '{}' has no column '{}'; columns: [{}]", label_, name, names);
 }
 
@@ -96,8 +87,8 @@ bool GpuSoA::wanted() const noexcept {
 }
 
 void GpuSoA::allocate(uint64_t bytes) {
-    buffer_ = std::make_unique<Buffer>(device_, BufferDesc{
-        .size = std::max<uint64_t>(alignUp(bytes, 4), 4), .usage = tableUsage, .label = label_});
+    buffer_ = std::make_unique<Buffer>(
+        device_, BufferDesc{.size = std::max<uint64_t>(alignUp(bytes, 4), 4), .usage = tableUsage, .label = label_});
     ++generation_;
 }
 
@@ -114,8 +105,7 @@ void GpuSoA::resize(size_t rows) {
     std::lock_guard lock(mutex_);
     if (rows > capacity_) {
         size_t capacity = capacity_ ? capacity_ : rows;
-        while (capacity < rows)
-            capacity = capacity * 3 / 2 + 1;
+        while (capacity < rows) capacity = capacity * 3 / 2 + 1;
         relayout(capacity, columns_);
     }
     rows_ = rows;
@@ -139,7 +129,7 @@ void GpuSoA::relayout(size_t capacity, std::vector<Column> columns) {
             for (const auto& old : columns_)
                 if (old.name == column.name)
                     commands.copyBuffer(*previous, old.offset, *buffer_, column.offset,
-                        alignUp(column.type.size * rows_, 4));
+                                        alignUp(column.type.size * rows_, 4));
         commands.submit();
     }
     columns_ = std::move(columns);
@@ -167,8 +157,7 @@ void GpuSoA::upload(const StdData::SoA& source) {
     taken_ = false;
 
     // One writeBuffer: a frame sees either the previous upload or this one.
-    if (!block.empty())
-        device_.writeBuffer(*buffer_, 0, block);
+    if (!block.empty()) device_.writeBuffer(*buffer_, 0, block);
 }
 
 }

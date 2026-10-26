@@ -7,8 +7,8 @@ namespace Transfer {
 using Error = Lattice::Exception<Link>;
 namespace Detail {
 struct LinkState : std::enable_shared_from_this<LinkState> {
-    LinkState(Source& source, StorageProviderAPI& destination, TransportAPI& transport,
-              ExecutorAPI& executor, LinkOptions options)
+    LinkState(Source& source, StorageProviderAPI& destination, TransportAPI& transport, ExecutorAPI& executor,
+              LinkOptions options)
         : source(source), destination(destination), transport(transport), executor(executor), options(options) {}
     Source& source;
     StorageProviderAPI& destination;
@@ -40,7 +40,10 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
     }
     void withdraw() {
         std::optional<Snapshot> retired;
-        { std::lock_guard lock(viewMutex); retired.swap(visible); }
+        {
+            std::lock_guard lock(viewMutex);
+            retired.swap(visible);
+        }
         placed.reset();
     }
     void publish(Snapshot snapshot) {
@@ -57,7 +60,11 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
         if (posted.exchange(true)) return;
         auto self = shared_from_this();
         try {
-            if (executor.post([self] { self->posted = false; self->run(); })) return;
+            if (executor.post([self] {
+                    self->posted = false;
+                    self->run();
+                }))
+                return;
         } catch (...) { record(std::current_exception()); }
         posted = false;
         closing = true;
@@ -69,19 +76,27 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
     }
     void emit() {
         std::vector<std::weak_ptr<Observer>> watchers;
-        { std::lock_guard lock(viewMutex); watchers = followers; }
+        {
+            std::lock_guard lock(viewMutex);
+            watchers = followers;
+        }
         for (const auto& weak : watchers) {
             if (closing) break;
-            if (auto observer = weak.lock()) if (auto error = invoke(observer)) record(error);
+            if (auto observer = weak.lock())
+                if (auto error = invoke(observer)) record(error);
         }
     }
     void run() {
-        if (running) { again = true; return; }
+        if (running) {
+            again = true;
+            return;
+        }
         running = true;
         do {
             again = false;
-            try { step(); }
-            catch (...) { record(std::current_exception()); }
+            try {
+                step();
+            } catch (...) { record(std::current_exception()); }
         } while (again);
         running = false;
     }
@@ -103,7 +118,10 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
             return;
         }
         if (operation) {
-            if (operation->completion().status() == Completion::Status::Pending) { emit(); return; }
+            if (operation->completion().status() == Completion::Status::Pending) {
+                emit();
+                return;
+            }
             operationSubscription.reset();
             try {
                 auto result = operation->result();
@@ -125,7 +143,10 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
             if (alias && source.bufferCapacity() == 1) withdraw();
             return;
         }
-        if (attempted == target->stamp()) { emit(); return; }
+        if (attempted == target->stamp()) {
+            emit();
+            return;
+        }
         const auto producerStatus = target->produced().status();
         if (producerStatus == Completion::Status::Pending) {
             if (!awaitingProducer || awaitingProducer->stamp() != target->stamp()) {
@@ -142,7 +163,9 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
         awaitingProducer.reset();
         if (producerStatus == Completion::Status::Failed) {
             attempted = target->stamp();
-            try { target->produced().requireReady(); } catch (...) { record(std::current_exception()); }
+            try {
+                target->produced().requireReady();
+            } catch (...) { record(std::current_exception()); }
             emit();
             return;
         }
@@ -183,7 +206,8 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
         if (placed && support.delta) plan = source.changesSince(placed->stamp(), *target);
         auto valid = [&](const RangeSet& ranges) {
             if (!support.offsetAlignment || !support.sizeGranularity || ranges.ranges().size() > support.maxRanges ||
-                ranges.bytes() > support.maxBytes) return false;
+                ranges.bytes() > support.maxBytes)
+                return false;
             for (auto range : ranges.ranges())
                 if (range.offset % support.offsetAlignment || range.size % support.sizeGranularity) return false;
             return true;
@@ -195,8 +219,8 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
         }
         attempted = target->stamp();
         operation = transport.start({*target, Candidate{*target, std::move(*write)},
-            plan.full ? TransferMode::Full : TransferMode::Delta, std::move(plan.ranges),
-            plan.full ? std::nullopt : placed});
+                                     plan.full ? TransferMode::Full : TransferMode::Delta, std::move(plan.ranges),
+                                     plan.full ? std::nullopt : placed});
         // Strong ownership only while physical work is in flight. The one-shot
         // callback breaks the cycle at completion, including after Link destruction.
         operationSubscription = operation->completion().subscribe([self = shared_from_this()] { self->wake(); });
@@ -204,8 +228,8 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
     }
 };
 }
-Link::Link(Source& source, StorageProviderAPI& destination, TransportAPI& transport,
-           ExecutorAPI& executor, LinkOptions options)
+Link::Link(Source& source, StorageProviderAPI& destination, TransportAPI& transport, ExecutorAPI& executor,
+           LinkOptions options)
     : state_(std::make_shared<Detail::LinkState>(source, destination, transport, executor, options)) {
     if (!options.destination.buffers) throw Error("Link requires a nonzero destination buffer limit");
     state_->sourceSubscription = source.subscribe([weak = std::weak_ptr{state_}, &source] {
@@ -239,13 +263,25 @@ Subscription Link::followLatest(std::function<void(ReadLease)> callback) {
     return Subscription{std::move(observer)};
 }
 std::optional<ReadLease> Link::tryRead() const { return state_->read(); }
-TransferStats Link::stats() const { std::lock_guard lock(state_->viewMutex); return state_->counters; }
+TransferStats Link::stats() const {
+    std::lock_guard lock(state_->viewMutex);
+    return state_->counters;
+}
 PoolStats Link::poolStats() const {
     std::shared_ptr<BufferPool> pool;
-    { std::lock_guard lock(state_->viewMutex); pool = state_->pool; }
+    {
+        std::lock_guard lock(state_->viewMutex);
+        pool = state_->pool;
+    }
     return pool ? pool->stats() : PoolStats{};
 }
-std::exception_ptr Link::error() const { std::lock_guard lock(state_->viewMutex); return state_->lastError; }
-void Link::close() { state_->closing = true; state_->wake(); }
+std::exception_ptr Link::error() const {
+    std::lock_guard lock(state_->viewMutex);
+    return state_->lastError;
+}
+void Link::close() {
+    state_->closing = true;
+    state_->wake();
+}
 Completion Link::drain() const { return state_->drained.completion(); }
 }

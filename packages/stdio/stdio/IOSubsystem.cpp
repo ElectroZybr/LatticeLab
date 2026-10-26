@@ -7,9 +7,7 @@ namespace {
 using Error = Lattice::Exception<IOSubsystem>;
 }
 
-IOSubsystem::IOSubsystem(std::vector<ParserAPI*> parsers) {
-    setParsers(std::move(parsers));
-}
+IOSubsystem::IOSubsystem(std::vector<ParserAPI*> parsers) { setParsers(std::move(parsers)); }
 
 void IOSubsystem::setParsers(std::vector<ParserAPI*> parsers) {
     for (auto* parser : parsers)

@@ -22,8 +22,7 @@ extern "C" void compose(NodeBuild root) {
     exportStyle(local);
 
     auto cli = root.construct<Console::CLI>(root.exports(), root.tree(), root.id());
-    for (auto& entry : cli->theme().entries())
-        cli.param(std::format("theme.{}", entry.name), entry.style);
+    for (auto& entry : cli->theme().entries()) cli.param(std::format("theme.{}", entry.name), entry.style);
 
     cli.globalAction("ls", &Console::CLI::showList);
     cli.globalAction("help", &Console::CLI::showHelp);

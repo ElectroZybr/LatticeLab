@@ -23,15 +23,17 @@ public:
 
     void upload(Program program) {
         using Error = Lattice::Exception<GpuGeometry>;
-        if (program.code.empty())
-            throw Error("geometry program is empty");
+        if (program.code.empty()) throw Error("geometry program is empty");
         if (program.depth > MaxDepth)
             throw Error("geometry needs a stack of {}, the GPU machine has {}", program.depth, MaxDepth);
         const uint64_t bytes = program.code.size() * sizeof(Instruction);
         if (!code_ || code_->size() != bytes) {
             // The buffer is exactly the program: the machine runs arrayLength() instructions.
-            code_ = std::make_unique<::Wgpu::Buffer>(device_, ::Wgpu::BufferDesc{.size = bytes,
-                .usage = ::Wgpu::BufferUsage::Storage | ::Wgpu::BufferUsage::CopyDestination, .label = "geometry/code"});
+            code_ = std::make_unique<::Wgpu::Buffer>(
+                device_,
+                ::Wgpu::BufferDesc{.size = bytes,
+                                   .usage = ::Wgpu::BufferUsage::Storage | ::Wgpu::BufferUsage::CopyDestination,
+                                   .label = "geometry/code"});
             ++generation_;
         }
         device_.writeBuffer(*code_, 0, std::as_bytes(std::span(program.code)));

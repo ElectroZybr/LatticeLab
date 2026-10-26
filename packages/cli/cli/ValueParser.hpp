@@ -10,16 +10,9 @@
 namespace Console {
 
 std::string_view trim(std::string_view value);
-std::optional<Lattice::Value> parseValue(
-    std::string_view source,
-    const Lattice::Value& current
-);
+std::optional<Lattice::Value> parseValue(std::string_view source, const Lattice::Value& current);
 
-Lattice::NodeId resolveTreePath(
-    const Lattice::TreeView& tree,
-    Lattice::NodeId current,
-    std::string_view expression
-);
+Lattice::NodeId resolveTreePath(const Lattice::TreeView& tree, Lattice::NodeId current, std::string_view expression);
 
 std::optional<std::vector<std::string>> parseArguments(std::string_view source);
 

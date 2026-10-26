@@ -35,7 +35,8 @@ public:
     void end();
 
 private:
-    void begin(WGPUTextureView target, Color clear, Wgpu::Texture* depth, const WGPURenderPassTimestampWrites* timestamps);
+    void begin(WGPUTextureView target, Color clear, Wgpu::Texture* depth,
+               const WGPURenderPassTimestampWrites* timestamps);
     void requireActive() const;
 
     Wgpu::CommandList& commands_;

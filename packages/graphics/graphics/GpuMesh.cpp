@@ -9,11 +9,12 @@ namespace {
 
 /// A storage buffer of at least `bytes`: kept while large enough, else recreated.
 bool fit(Wgpu::Device& device, std::unique_ptr<Wgpu::Buffer>& buffer, uint64_t bytes, const std::string& label) {
-    if (buffer && buffer->size() >= bytes)
-        return false;
+    if (buffer && buffer->size() >= bytes) return false;
     buffer = std::make_unique<Wgpu::Buffer>(device, Wgpu::BufferDesc{.size = bytes,
-        .usage = Wgpu::BufferUsage::Storage | Wgpu::BufferUsage::CopyDestination | Wgpu::BufferUsage::CopySource,
-        .label = label});
+                                                                     .usage = Wgpu::BufferUsage::Storage |
+                                                                              Wgpu::BufferUsage::CopyDestination |
+                                                                              Wgpu::BufferUsage::CopySource,
+                                                                     .label = label});
     return true;
 }
 
@@ -36,8 +37,7 @@ void GpuMesh::upload(const MeshData& data) {
             throw Error("mesh '{}': index {} of {} vertices", label_, index, data.vertices.size());
     indexCount_ = uint32_t(data.indices.size());
     edgeCount_ = 0;
-    if (data.indices.empty())
-        return;
+    if (data.indices.empty()) return;
     reserve(data.vertices.size() * sizeof(MeshVertex), data.indices.size() * sizeof(uint32_t));
     device_.writeBuffer(*vertices_, 0, std::as_bytes(std::span(data.vertices)));
     device_.writeBuffer(*indices_, 0, std::as_bytes(std::span(data.indices)));
@@ -50,11 +50,9 @@ void GpuMesh::upload(const MeshData& data) {
 void GpuMesh::reserve(uint64_t vertexBytes, uint64_t indexBytes) {
     bool recreated = fit(device_, vertices_, std::max<uint64_t>(vertexBytes, 4), label_ + "/vertices");
     recreated |= fit(device_, indices_, std::max<uint64_t>(indexBytes, 4), label_ + "/indices");
-    if (recreated)
-        ++generation_;
+    if (recreated) ++generation_;
 }
 
 void GpuMesh::reserveEdges(uint64_t bytes) {
-    if (fit(device_, edges_, std::max<uint64_t>(bytes, sizeof(MeshEdge)), label_ + "/edges"))
-        ++generation_;
+    if (fit(device_, edges_, std::max<uint64_t>(bytes, sizeof(MeshEdge)), label_ + "/edges")) ++generation_;
 }

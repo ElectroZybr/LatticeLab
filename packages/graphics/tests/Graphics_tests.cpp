@@ -68,7 +68,8 @@ TEST(Graphics_orbitControllerKeepsDistance, Lattice::Fixture) {
     OrbitCameraController controller{camera, viewport};
     controller.look = {100, 0};
     controller.update();
-    REQUIRE((std::abs(glm::length(camera.transform().position) - 5.0f) < 1e-3f), "orbit keeps the distance to the pivot");
+    REQUIRE((std::abs(glm::length(camera.transform().position) - 5.0f) < 1e-3f),
+            "orbit keeps the distance to the pivot");
 }
 
 /// Closed and consistently oriented: welded by position, every edge is walked as often in
@@ -80,7 +81,7 @@ void checkClosed(const MeshData& mesh, const char* name) {
     for (size_t i = 0; i < mesh.vertices.size(); ++i) {
         const glm::vec3 p = mesh.vertices[i].position * 1e4f;
         id[i] = welded.try_emplace({std::lround(p.x), std::lround(p.y), std::lround(p.z)}, uint32_t(welded.size()))
-            .first->second;
+                    .first->second;
         REQUIRE((std::abs(glm::length(mesh.vertices[i].normal) - 1.0f) < 1e-4f), name);
     }
     std::map<std::pair<uint32_t, uint32_t>, int> edges;
@@ -88,9 +89,10 @@ void checkClosed(const MeshData& mesh, const char* name) {
         const auto& a = mesh.vertices[mesh.indices[t]];
         const auto& b = mesh.vertices[mesh.indices[t + 1]];
         const auto& c = mesh.vertices[mesh.indices[t + 2]];
-        REQUIRE((glm::dot(glm::cross(b.position - a.position, c.position - a.position), a.normal + b.normal + c.normal) > 0), name);
-        for (int k = 0; k < 3; ++k)
-            ++edges[{id[mesh.indices[t + k]], id[mesh.indices[t + (k + 1) % 3]]}];
+        REQUIRE((glm::dot(glm::cross(b.position - a.position, c.position - a.position),
+                          a.normal + b.normal + c.normal) > 0),
+                name);
+        for (int k = 0; k < 3; ++k) ++edges[{id[mesh.indices[t + k]], id[mesh.indices[t + (k + 1) % 3]]}];
     }
     for (const auto& [edge, count] : edges)
         REQUIRE((edges.contains({edge.second, edge.first}) && edges.at({edge.second, edge.first}) == count), name);
@@ -100,10 +102,13 @@ TEST(Graphics_meshEdgesOfShapes, Lattice::Fixture) {
     const auto count = [](const std::vector<MeshEdge>& edges, auto predicate) {
         return std::ranges::count_if(edges, predicate);
     };
-    const auto crease = [](const MeshEdge& e) { return e.second.w > 0 && glm::dot(glm::vec3(e.first), glm::vec3(e.second)) < 0.866f; };
+    const auto crease = [](const MeshEdge& e) {
+        return e.second.w > 0 && glm::dot(glm::vec3(e.first), glm::vec3(e.second)) < 0.866f;
+    };
     const auto boundary = [](const MeshEdge& e) { return e.second.w == 0; };
     const auto box = meshEdges(MeshShapes::box({1.0f, 0.5f, 0.25f}));
-    REQUIRE((box.size() == 18 && count(box, crease) == 12 && count(box, boundary) == 0), "a box: 12 creases, 6 flat diagonals");
+    REQUIRE((box.size() == 18 && count(box, crease) == 12 && count(box, boundary) == 0),
+            "a box: 12 creases, 6 flat diagonals");
     const auto sphere = meshEdges(MeshShapes::sphere(1.0f, 32, 16));
     REQUIRE((count(sphere, crease) == 0 && count(sphere, boundary) == 0), "a fine sphere has no creases");
 }
@@ -125,25 +130,37 @@ TEST(Graphics_surfaceNetsOfSphereAndPlane, Lattice::Fixture) {
     float worst = 0.0f;
     for (const MeshVertex& vertex : mesh.vertices) {
         worst = std::max(worst, std::abs(sphere(vertex.position)));
-        REQUIRE((glm::dot(vertex.normal, glm::vec3(0.05f, -0.02f, 0.03f) - vertex.position) > 0.0f), "normals point inward");
+        REQUIRE((glm::dot(vertex.normal, glm::vec3(0.05f, -0.02f, 0.03f) - vertex.position) > 0.0f),
+                "normals point inward");
     }
     REQUIRE((worst < 0.2f * 0.0625f), "sphere net vertices lie on the surface");
 
     const MeshData plane = surfaceNets(grid, sampleGrid(grid, [](glm::vec3 p) { return p.y - 0.3f; }));
     REQUIRE((plane.triangles() == 2 * 31 * 31), "a plane through the grid: a quad per inner crossed edge");
     for (const MeshVertex& vertex : plane.vertices)
-        REQUIRE((std::abs(vertex.position.y - 0.3f) < 1e-5f && vertex.normal.y > 0.999f), "plane net is flat and faces +y");
+        REQUIRE((std::abs(vertex.position.y - 0.3f) < 1e-5f && vertex.normal.y > 0.999f),
+                "plane net is flat and faces +y");
 }
 
 /// A frame of 64×64 into a texture, read back as RGBA8.
 std::vector<uint8_t> drawFrame(Wgpu::Device& device, RenderLayout& layout, Viewport& viewport) {
     constexpr uint32_t size = 64, row = Wgpu::CommandList::RowAlignment;
-    Wgpu::Texture color{device, {.width = size, .height = size, .format = Wgpu::TextureFormat::RGBA8Unorm,
-        .usage = Wgpu::TextureUsage::RenderAttachment | Wgpu::TextureUsage::CopySource, .label = "test/color"}};
-    Wgpu::Texture depth{device, {.width = size, .height = size, .format = layout.depthFormat(),
-        .usage = Wgpu::TextureUsage::RenderAttachment, .label = "test/depth"}};
-    Wgpu::Buffer staging{device, {.size = row * size,
-        .usage = Wgpu::BufferUsage::CopySource | Wgpu::BufferUsage::CopyDestination, .label = "test/frame"}};
+    Wgpu::Texture color{device,
+                        {.width = size,
+                         .height = size,
+                         .format = Wgpu::TextureFormat::RGBA8Unorm,
+                         .usage = Wgpu::TextureUsage::RenderAttachment | Wgpu::TextureUsage::CopySource,
+                         .label = "test/color"}};
+    Wgpu::Texture depth{device,
+                        {.width = size,
+                         .height = size,
+                         .format = layout.depthFormat(),
+                         .usage = Wgpu::TextureUsage::RenderAttachment,
+                         .label = "test/depth"}};
+    Wgpu::Buffer staging{device,
+                         {.size = row * size,
+                          .usage = Wgpu::BufferUsage::CopySource | Wgpu::BufferUsage::CopyDestination,
+                          .label = "test/frame"}};
     Wgpu::CommandList commands{device};
     {
         RenderPass pass{commands, color, {0, 0, 0, 1}, &depth};
@@ -153,8 +170,7 @@ std::vector<uint8_t> drawFrame(Wgpu::Device& device, RenderLayout& layout, Viewp
     commands.submit();
     const auto bytes = device.readBuffer(staging, 0, staging.size());
     std::vector<uint8_t> pixels(size * size * 4);
-    for (uint32_t y = 0; y < size; ++y)
-        std::memcpy(pixels.data() + y * size * 4, bytes.data() + y * row, size * 4);
+    for (uint32_t y = 0; y < size; ++y) std::memcpy(pixels.data() + y * size * 4, bytes.data() + y * row, size * 4);
     return pixels;
 }
 
@@ -234,25 +250,29 @@ void sdfMeshMatchesTheCpu(Wgpu::Device& device) {
             return (size_t(c.z) * grid.cells.y + c.y) * grid.cells.x + c.x;
         };
         std::map<size_t, glm::vec3> cpuVertices;
-        for (const MeshVertex& vertex : expected.vertices)
-            cpuVertices[cellOf(vertex.position)] = vertex.position;
+        for (const MeshVertex& vertex : expected.vertices) cpuVertices[cellOf(vertex.position)] = vertex.position;
         size_t matched = 0;
         for (const MeshVertex& vertex : actual.vertices) {
             const auto found = cpuVertices.find(cellOf(vertex.position));
             if (found != cpuVertices.end() && glm::length(found->second - vertex.position) < 1e-3f * grid.cellSize.x)
                 ++matched;
         }
-        REQUIRE((matched * 1000 >= expected.vertices.size() * 998 && actual.vertices.size() * 1000 <= expected.vertices.size() * 1002), "GPU vertices are the CPU ones");
+        REQUIRE((matched * 1000 >= expected.vertices.size() * 998 &&
+                 actual.vertices.size() * 1000 <= expected.vertices.size() * 1002),
+                "GPU vertices are the CPU ones");
         REQUIRE((actual.indices.size() * 1000 >= expected.indices.size() * 995 &&
-              actual.indices.size() * 1000 <= expected.indices.size() * 1005), "GPU faces are the CPU ones");
+                 actual.indices.size() * 1000 <= expected.indices.size() * 1005),
+                "GPU faces are the CPU ones");
         REQUIRE((mesh.activeBricks() < 6 * 6 * 6), "empty bricks are skipped");
 
         std::vector<MeshEdge> edges(mesh.edgeCount());
         device.readBuffer(*mesh.edges(), 0, std::as_writable_bytes(std::span(edges)));
-        REQUIRE((std::ranges::none_of(edges, [](const MeshEdge& e) { return e.second.w == 0; })), "a closed net has no boundary");
+        REQUIRE((std::ranges::none_of(edges, [](const MeshEdge& e) { return e.second.w == 0; })),
+                "a closed net has no boundary");
         // Two closed quad surfaces (the cylinder and the sphere): E = 2V − 8.
         const auto expectedEdges = 2 * int64_t(actual.vertices.size()) - 8;
-        REQUIRE((std::abs(int64_t(edges.size()) - expectedEdges) * 200 <= expectedEdges), "one edge between neighbouring cells");
+        REQUIRE((std::abs(int64_t(edges.size()) - expectedEdges) * 200 <= expectedEdges),
+                "one edge between neighbouring cells");
 
         REQUIRE((!mesh.update()), "nothing changed, nothing rebuilt");
         boundaries.set(space, (Shape::cylinder(0.37f, 0.57f).rounded(0.17f) - Shape::sphere(0.21f)).compile());
@@ -273,15 +293,18 @@ void pipelinesShareTheCameraLayout(Wgpu::Device& device) {
     const auto errors = Wgpu::errorCount();
     {
         const std::array<Wgpu::LayoutEntry, 1> cameraEntries{{{.binding = 0, .type = Wgpu::BindingType::Uniform}}};
-        const std::array<Wgpu::LayoutEntry, 1> dataEntries{{{.binding = 0,
-            .type = Wgpu::BindingType::ReadOnlyStorage, .visibility = Wgpu::ShaderStage::Vertex}}};
+        const std::array<Wgpu::LayoutEntry, 1> dataEntries{
+            {{.binding = 0, .type = Wgpu::BindingType::ReadOnlyStorage, .visibility = Wgpu::ShaderStage::Vertex}}};
         Wgpu::BindingLayout cameraLayout{device, cameraEntries, "camera"};
         Wgpu::BindingLayout dataLayout{device, dataEntries, "data"};
         Wgpu::Shader shader{device, {.source = reinterpret_cast<const char*>(LayoutShader), .label = "layouts"}};
         // Two pipelines on the same camera layout: one bind group serves both.
         RenderPipeline flat{device, shader, {.layouts = {&cameraLayout, &dataLayout}, .label = "flat"}};
-        RenderPipeline deep{device, shader, {.depthFormat = Wgpu::TextureFormat::Depth32Float,
-            .layouts = {&cameraLayout, &dataLayout}, .label = "deep"}};
+        RenderPipeline deep{device,
+                            shader,
+                            {.depthFormat = Wgpu::TextureFormat::Depth32Float,
+                             .layouts = {&cameraLayout, &dataLayout},
+                             .label = "deep"}};
     }
     REQUIRE((Wgpu::errorCount() == errors), "pipelines with and without depth on one camera layout");
     {
@@ -325,9 +348,7 @@ bool sceneResourcesOnDevice() {
         meshIsDrawnAndLit(device);
         sdfMeshMatchesTheCpu(device);
         return true;
-    } catch (const Lattice::ExceptionBase& error) {
-        SKIP(error.what());
-    }
+    } catch (const Lattice::ExceptionBase& error) { SKIP(error.what()); }
 }
 }
 

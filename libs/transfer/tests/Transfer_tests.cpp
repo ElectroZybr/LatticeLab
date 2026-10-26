@@ -14,8 +14,11 @@ using namespace Transfer;
 namespace {
 constexpr DatasetId Dataset{1, 2};
 constexpr DomainId Host{1};
-template<class F> void rejects(F&& f) {
-    try { f(); } catch (const Lattice::ExceptionBase&) { return; }
+template<class F>
+void rejects(F&& f) {
+    try {
+        f();
+    } catch (const Lattice::ExceptionBase&) { return; }
     throw std::runtime_error("Expected a Transfer exception");
 }
 WriteLease bytes(std::size_t n = 16, unsigned char value = 0) {
@@ -28,8 +31,7 @@ WriteLease changed(const Snapshot& base, std::span<const ByteRange> ranges, unsi
     auto read = base.read();
     auto destination = Cpu::map(write);
     std::ranges::copy(Cpu::map(read), destination.begin());
-    for (auto range : ranges)
-        std::ranges::fill(destination.subspan(range.offset, range.size), std::byte{value});
+    for (auto range : ranges) std::ranges::fill(destination.subspan(range.offset, range.size), std::byte{value});
     return write;
 }
 TEST(Transfer_ranges, Lattice::Fixture) {
@@ -40,8 +42,14 @@ TEST(Transfer_ranges, Lattice::Fixture) {
     const auto max = std::numeric_limits<std::uint64_t>::max();
     const ByteRange valid[]{{max - 1, 1}};
     REQUIRE((RangeSet{max, valid}.bytes() == 1), "Max extent");
-    rejects([&] { const ByteRange r[]{ {max - 1, 3} }; RangeSet bad{max, r}; });
-    rejects([] { const ByteRange r[]{{17, 0}}; RangeSet bad{16, r}; });
+    rejects([&] {
+        const ByteRange r[]{{max - 1, 3}};
+        RangeSet bad{max, r};
+    });
+    rejects([] {
+        const ByteRange r[]{{17, 0}};
+        RangeSet bad{16, r};
+    });
     rejects([] { Layout{0, 3, 0}.validate(); });
     rejects([] { Layout{0, 0, 0}.validate(); });
     rejects([] { Source bad{{}}; });
@@ -55,7 +63,8 @@ TEST(Transfer_ranges, Lattice::Fixture) {
     REQUIRE((provider.acceptsAlias(provided.storage())), "CPU provider recognizes compatible resource");
     Cpu::Provider other{{2}};
     REQUIRE((!other.acceptsAlias(provided.storage())), "CPU provider checks domain identity");
-    struct Unsupported : StorageRequirementsAPI {} requirements;
+    struct Unsupported : StorageRequirementsAPI {
+    } requirements;
     rejects([&] { provider.allocate({16}, &requirements); });
     REQUIRE((!provider.acceptsAlias(provided.storage(), &requirements)), "Unknown native requirements aren't ignored");
 }
@@ -122,14 +131,21 @@ TEST(Transfer_completions, Lattice::Fixture) {
     auto nextObserver = ownedEvent.subscribe([&] { ++calls; });
     owner->succeed();
     REQUIRE((!owner && calls == 5), "Callback can destroy producer without invalidating notification");
-    auto abandoned = [] { CompletionSource producer; return producer.completion(); }();
+    auto abandoned = [] {
+        CompletionSource producer;
+        return producer.completion();
+    }();
     REQUIRE((abandoned.status() == Completion::Status::Failed), "Abandoned producer fails");
     rejects([&] { abandoned.requireReady(); });
     CompletionSource failed;
     rejects([&] { failed.fail({}); });
     failed.fail(std::make_exception_ptr(std::runtime_error("Backend failed")));
-    try { failed.completion().requireReady(); throw std::logic_error("Missing backend failure"); }
-    catch (const std::runtime_error& error) { REQUIRE((std::string(error.what()) == "Backend failed"), "Failure preserved"); }
+    try {
+        failed.completion().requireReady();
+        throw std::logic_error("Missing backend failure");
+    } catch (const std::runtime_error& error) {
+        REQUIRE((std::string(error.what()) == "Backend failed"), "Failure preserved");
+    }
 
     // Exercise registration vs resolution without timing assumptions.
     for (int iteration = 0; iteration != 100; ++iteration) {
@@ -137,7 +153,10 @@ TEST(Transfer_completions, Lattice::Fixture) {
         auto done = producer.completion();
         std::barrier start{2};
         std::atomic<int> count{};
-        std::thread worker([&] { start.arrive_and_wait(); producer.succeed(); });
+        std::thread worker([&] {
+            start.arrive_and_wait();
+            producer.succeed();
+        });
         start.arrive_and_wait();
         auto token = done.subscribe([&] { ++count; });
         worker.join();
@@ -164,6 +183,7 @@ struct TrackedStorage : StorageAPI {
     ~TrackedStorage() override { ++destroyed; }
     int& destroyed;
 };
+
 TEST(Transfer_pins, Lattice::Fixture) {
     int destroyed = 0;
     CompletionSource consumed;
@@ -180,8 +200,8 @@ TEST(Transfer_pins, Lattice::Fixture) {
     CompletionSource produced;
     {
         Source source{Dataset};
-        auto snapshot = source.publish(WriteLease{std::make_unique<TrackedStorage>(destroyed)},
-                                       Changes::full(), produced.completion());
+        auto snapshot = source.publish(WriteLease{std::make_unique<TrackedStorage>(destroyed)}, Changes::full(),
+                                       produced.completion());
         rejects([&] { snapshot.read(); });
     }
     REQUIRE((destroyed == 1), "Producer retains allocation after source destruction");
@@ -227,14 +247,15 @@ TEST(Transfer_replicas, Lattice::Fixture) {
     std::atomic<bool> valid{true};
     std::barrier start{5};
     std::vector<std::thread> readers;
-    for (int i = 0; i != 4; ++i) readers.emplace_back([&] {
-        start.arrive_and_wait();
-        for (int j = 0; j != 500; ++j) {
-            auto read = replica.tryRead();
-            auto data = Cpu::map(*read);
-            if (!std::ranges::all_of(data, [&](auto b) { return b == data.front(); })) valid = false;
-        }
-    });
+    for (int i = 0; i != 4; ++i)
+        readers.emplace_back([&] {
+            start.arrive_and_wait();
+            for (int j = 0; j != 500; ++j) {
+                auto read = replica.tryRead();
+                auto data = Cpu::map(*read);
+                if (!std::ranges::all_of(data, [&](auto b) { return b == data.front(); })) valid = false;
+            }
+        });
     start.arrive_and_wait();
     for (int i = 0; i != 100; ++i) replica.publish(source.publish(bytes(16, static_cast<unsigned char>(i))));
     for (auto& reader : readers) reader.join();

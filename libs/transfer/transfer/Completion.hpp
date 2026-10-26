@@ -5,7 +5,10 @@
 #include <memory>
 
 namespace Transfer {
-namespace Detail { struct CompletionState; struct Observer; }
+namespace Detail {
+struct CompletionState;
+struct Observer;
+}
 
 // Cancellation prevents callbacks that have not yet been claimed. It does not join
 // an executing callback; receivers must have an independent lifetime (e.g. weak_ptr).
@@ -16,6 +19,7 @@ public:
     Subscription& operator=(Subscription&&) noexcept;
     ~Subscription();
     void reset();
+
 private:
     explicit Subscription(std::shared_ptr<Detail::Observer> observer);
     std::shared_ptr<Detail::Observer> observer_;
@@ -32,6 +36,7 @@ public:
     void requireReady() const;
     Subscription subscribe(std::function<void()> callback) const;
     std::exception_ptr observerError() const;
+
 private:
     explicit Completion(std::shared_ptr<Detail::CompletionState> state);
     void retain(std::shared_ptr<const void> pin) const;
@@ -53,6 +58,7 @@ public:
     Completion completion() const;
     bool succeed();
     bool fail(std::exception_ptr error);
+
 private:
     bool finish(std::exception_ptr error);
     std::shared_ptr<Detail::CompletionState> state_;

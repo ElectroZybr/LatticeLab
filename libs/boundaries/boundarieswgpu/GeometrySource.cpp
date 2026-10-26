@@ -20,14 +20,13 @@ static_assert(sameOp("OP_SPHERE", Op::Sphere) && sameOp("OP_BOX", Op::Box) && sa
               sameOp("OP_CYLINDER", Op::Cylinder) && sameOp("OP_HALF_SPACE", Op::HalfSpace) &&
               sameOp("OP_INFINITE_CYLINDER", Op::InfiniteCylinder) && sameOp("OP_UNION", Op::Union) &&
               sameOp("OP_INTERSECT", Op::Intersect) && sameOp("OP_SUBTRACT", Op::Subtract) &&
-              sameOp("OP_SMOOTH_UNION", Op::SmoothUnion) && sameOp("OP_ROUND", Op::Round) && sameOp("OP_SHELL", Op::Shell));
+              sameOp("OP_SMOOTH_UNION", Op::SmoothUnion) && sameOp("OP_ROUND", Op::Round) &&
+              sameOp("OP_SHELL", Op::Shell));
 // The machine relies on the order primitives < binary < unary.
 static_assert(Op::InfiniteCylinder < Op::Union && Op::SmoothUnion < Op::Round && Op::Round < Op::Shell);
 
 }
 
-std::string_view geometrySource() {
-    return ::Wgpu::shaderText(Geometry);
-}
+std::string_view geometrySource() { return ::Wgpu::shaderText(Geometry); }
 
 }

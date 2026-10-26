@@ -4,10 +4,10 @@
 #include <atomic>
 
 namespace Transfer {
-struct TransferStats {
-    std::uint64_t logicalBytes{}, copiedBytes{}, preparedBytes{};
-};
-namespace Detail { struct OperationState; }
+struct TransferStats { std::uint64_t logicalBytes{}, copiedBytes{}, preparedBytes{}; };
+namespace Detail {
+struct OperationState;
+}
 
 // Dropping the consumer's Operation does not cancel backend work or release its pins.
 class Operation {
@@ -16,6 +16,7 @@ public:
     Snapshot result() const; // exact target, even if Replica has since advanced
     TransferStats stats() const;
     void requestCancel() const;
+
 private:
     explicit Operation(std::shared_ptr<Detail::OperationState> state);
     std::shared_ptr<Detail::OperationState> state_;
@@ -35,6 +36,7 @@ public:
     bool cancelRequested() const;
     bool succeed(TransferStats stats = {});
     bool fail(std::exception_ptr error, TransferStats stats = {});
+
 private:
     bool finish(std::exception_ptr error, TransferStats stats);
     std::shared_ptr<Detail::OperationState> state_;

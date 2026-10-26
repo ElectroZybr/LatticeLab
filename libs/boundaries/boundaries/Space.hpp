@@ -17,9 +17,12 @@ public:
     Space(glm::vec3 origin, glm::vec3 size, glm::bvec3 periodic = glm::bvec3(false));
 
     glm::vec3 origin() const noexcept { return origin_; }
+
     glm::vec3 size() const noexcept { return size_; }
+
     /// 1 / size per axis (for batch executors).
     glm::vec3 inverseSize() const noexcept { return inverse_; }
+
     glm::bvec3 periodic() const noexcept { return periodic_; }
 
     /// Nearest periodic image of a separation `a − b` (unchanged along non-periodic axes).

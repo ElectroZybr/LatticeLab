@@ -10,7 +10,6 @@
 
 #include "ValueParser.hpp"
 
-
 namespace Console {
 
 namespace {
@@ -19,29 +18,21 @@ std::string formatTreeNode(const Lattice::TreeNodeInfo& node) {
     std::string line;
 
     switch (node.kind) {
-        case Lattice::NodeKind::Folder:
-            line = std::format("{} <a>F</>", node.name);
-            break;
+    case Lattice::NodeKind::Folder: line = std::format("{} <a>F</>", node.name); break;
 
-        case Lattice::NodeKind::Object:
-            line = node.name.empty()
-                ? std::format("{} <param>C</>", node.type)
-                : std::format("{}<mut2>::{}</> <param>C</>", node.type, node.name);
-            break;
+    case Lattice::NodeKind::Object:
+        line = node.name.empty() ? std::format("{} <param>C</>", node.type)
+                                 : std::format("{}<mut2>::{}</> <param>C</>", node.type, node.name);
+        break;
 
-        case Lattice::NodeKind::Slot:
-            line = node.name.empty()
-                ? node.type
-                : std::format("{}<mut2>::{}</>", node.type, node.name);
-            // Composition slots own their implementation in a child node: no object here.
-            line += !node.implementation.empty()
-                ? std::format("<mut2>::</><a2>{}</> <a2>S</>", node.implementation)
-                : "<mut2>::</><a2>empty</> <a2>S</>";
-            break;
+    case Lattice::NodeKind::Slot:
+        line = node.name.empty() ? node.type : std::format("{}<mut2>::{}</>", node.type, node.name);
+        // Composition slots own their implementation in a child node: no object here.
+        line += !node.implementation.empty() ? std::format("<mut2>::</><a2>{}</> <a2>S</>", node.implementation)
+                                             : "<mut2>::</><a2>empty</> <a2>S</>";
+        break;
 
-        case Lattice::NodeKind::Binding:
-            line = std::format("{} <action>λ</>", node.name);
-            break;
+    case Lattice::NodeKind::Binding: line = std::format("{} <action>λ</>", node.name); break;
     }
 
     if (node.service) line += " <a2>[service]</>";
@@ -60,11 +51,7 @@ std::string_view valueType(const Lattice::Value& value) {
     return "table";
 }
 
-std::string formatExport(
-    const ExportsView& exports,
-    const Lattice::VisibleExport& entry,
-    std::string_view name
-) {
+std::string formatExport(const ExportsView& exports, const Lattice::VisibleExport& entry, std::string_view name) {
     if (entry.state == Lattice::ContextResolutionState::Ambiguous) {
         std::string candidates;
         for (Lattice::NodeId candidate : exports.candidates(entry)) {
@@ -82,24 +69,16 @@ std::string formatExport(
             preview.append("●", Lattice::parseTextStyle(value->get<std::string>()));
             formattedValue = std::format("{} {}", preview.markup(), formattedValue);
         }
-        return std::format(
-            "<param>@</> {} <mut>= {}{}</> <mut2>#{}</>",
-            name,
-            formattedValue,
-            Lattice::TextMarkup::escape(formatRules(exports.rules(entry.exportId))),
-            entry.exportId
-        );
+        return std::format("<param>@</> {} <mut>= {}{}</> <mut2>#{}</>", name, formattedValue,
+                           Lattice::TextMarkup::escape(formatRules(exports.rules(entry.exportId))), entry.exportId);
     }
 
     std::string arguments;
     const auto argumentTypes = exports.argumentTypes(entry);
     const size_t requiredArguments = exports.requiredArguments(entry);
     for (size_t index = 0; index < argumentTypes.size(); ++index) {
-        arguments += std::format(
-            " <mut><{}{}></>",
-            index < requiredArguments ? "" : "?",
-            valueType(argumentTypes[index])
-        );
+        arguments +=
+            std::format(" <mut><{}{}></>", index < requiredArguments ? "" : "?", valueType(argumentTypes[index]));
     }
 
     return std::format("<action>λ</> {}{} <mut2>#{}</>", name, arguments, entry.exportId);
@@ -107,12 +86,9 @@ std::string formatExport(
 
 }
 
-CLI::CLI(ExportsView exports, Lattice::TreeView tree, Lattice::NodeId context)
-    : exports_(exports), tree_(tree) {
-    if (theme_.find("param") == Lattice::TextTheme::InvalidTextStyleId)
-        theme_.add("param", TextStyle::rgb(0x28D08A));
-    if (theme_.find("action") == Lattice::TextTheme::InvalidTextStyleId)
-        theme_.add("action", TextStyle::rgb(0xffff55));
+CLI::CLI(ExportsView exports, Lattice::TreeView tree, Lattice::NodeId context) : exports_(exports), tree_(tree) {
+    if (theme_.find("param") == Lattice::TextTheme::InvalidTextStyleId) theme_.add("param", TextStyle::rgb(0x28D08A));
+    if (theme_.find("action") == Lattice::TextTheme::InvalidTextStyleId) theme_.add("action", TextStyle::rgb(0xffff55));
 
     commands_.setExports(exports_);
     commands_.setTree(tree_);
@@ -157,8 +133,10 @@ void CLI::showChoices(Lattice::ActionContext& context) const {
         std::string options;
         for (const auto& option : choice.options) options += (options.empty() ? "" : ", ") + option;
         context.emit(Lattice::Value{TextFormatter::format(theme_, "<h>{}</> <mut>waits:</> {} ∈ {{{}}} <mut2>#{}</>",
-            Lattice::TextMarkup::escape(tree_.label(choice.branch)), Lattice::TextMarkup::escape(choice.name),
-            Lattice::TextMarkup::escape(options), choice.param).render()});
+                                                          Lattice::TextMarkup::escape(tree_.label(choice.branch)),
+                                                          Lattice::TextMarkup::escape(choice.name),
+                                                          Lattice::TextMarkup::escape(options), choice.param)
+                                        .render()});
     }
 }
 
@@ -173,27 +151,21 @@ void CLI::showHelp(Lattice::ActionContext& context) const {
     Lattice::TreeFormatter output(std::format("Context {}", tree_.path(context.node())), theme_);
     const auto appendSection = [&](bool global) {
         for (const auto entry : entries) {
-            if (entry.global != global)
-                continue;
+            if (entry.global != global) continue;
 
             std::string names{exports_.name(entry)};
             if (entry.exportId != Lattice::InvalidExportId) {
                 bool first = true;
                 for (const auto candidate : entries) {
-                    if (candidate.global != global || candidate.exportId != entry.exportId)
-                        continue;
-                    if (candidate.role == entry.role)
-                        break;
+                    if (candidate.global != global || candidate.exportId != entry.exportId) continue;
+                    if (candidate.role == entry.role) break;
                     first = false;
                     break;
                 }
-                if (!first)
-                    continue;
+                if (!first) continue;
 
                 for (const auto alias : entries) {
-                    if (alias.global != global ||
-                        alias.exportId != entry.exportId ||
-                        alias.role == entry.role)
+                    if (alias.global != global || alias.exportId != entry.exportId || alias.role == entry.role)
                         continue;
                     names += " | ";
                     names += exports_.name(alias);
@@ -208,8 +180,7 @@ void CLI::showHelp(Lattice::ActionContext& context) const {
     appendSection(true);
 
     bool hasLocal = false;
-    for (const auto entry : entries)
-        hasLocal = hasLocal || !entry.global;
+    for (const auto entry : entries) hasLocal = hasLocal || !entry.global;
     if (hasLocal) {
         output.node("<a2><b>Local<//>", 0);
         appendSection(false);
@@ -247,7 +218,7 @@ void CLI::showExports(Lattice::ActionContext& context) const {
                 text = std::format("{} {}", preview.markup(), text);
             }
             return std::format("<param>@</> {} <mut>= {}{}</> <mut2>#{}</>", name, text,
-                Lattice::TextMarkup::escape(formatRules(exports_.rules(id))), id);
+                               Lattice::TextMarkup::escape(formatRules(exports_.rules(id))), id);
         }
         std::string arguments;
         const auto types = exports_.argumentTypes(id);
@@ -270,17 +241,14 @@ void CLI::showExports(Lattice::ActionContext& context) const {
 
     // A node is shown only when it or a descendant owns exports.
     const auto owns = [&](auto&& self, Lattice::NodeId node) -> bool {
-        if (!local(node).empty())
-            return true;
+        if (!local(node).empty()) return true;
         for (Lattice::NodeId child : tree_.children(node))
             if (self(self, child)) return true;
         return false;
     };
     const auto append = [&](auto&& self, Lattice::NodeId node, size_t depth) -> void {
-        if (depth > 0)
-            output.node(std::format("<h>{}</> <mut2>#{}</>", tree_.label(node), node), depth - 1);
-        for (Lattice::ExportId id : local(node))
-            output.node(formatOwned(id), depth);
+        if (depth > 0) output.node(std::format("<h>{}</> <mut2>#{}</>", tree_.label(node), node), depth - 1);
+        for (Lattice::ExportId id : local(node)) output.node(formatOwned(id), depth);
         for (Lattice::NodeId child : tree_.children(node))
             if (owns(owns, child)) self(self, child, depth + 1);
     };
@@ -291,8 +259,7 @@ void CLI::showExports(Lattice::ActionContext& context) const {
 
 void CLI::changeDirectory(Lattice::ActionContext& context, std::string path) const {
     const Lattice::NodeId target = Console::resolveTreePath(tree_, context.node(), path);
-    if (target == Lattice::InvalidNodeId)
-        throw Lattice::Exception<CLI>("Path '{}' not found", path);
+    if (target == Lattice::InvalidNodeId) throw Lattice::Exception<CLI>("Path '{}' not found", path);
 
     context.setNode(target);
 }
@@ -304,9 +271,13 @@ public:
     std::string output;
     std::string path;
     std::optional<Menu> menu;
+
 protected:
     // The real terminal decides on the I/O thread whether it can show the menu.
-    bool onMenu(const Menu& value) override { menu = value; return true; }
+    bool onMenu(const Menu& value) override {
+        menu = value;
+        return true;
+    }
     void onAttach() override {}
     void onDetach() override {}
     Input onPoll() override { return {}; }
@@ -318,7 +289,10 @@ protected:
 void CLI::processCommands() {
     if (processing_) return;
     processing_ = true;
-    struct Guard { bool& active; ~Guard() { active = false; } } guard{processing_};
+    struct Guard {
+        bool& active;
+        ~Guard() { active = false; }
+    } guard{processing_};
     // A bounded batch keeps one busy console from monopolizing the host checkpoint.
     for (size_t count = 0; count < 32 && !stop_; ++count) {
         Request request;
@@ -339,15 +313,16 @@ void CLI::processCommands() {
         if (request.startup) {
             for (std::string_view name : {"logo", "config"})
                 if (exports_.resolve(exports_.role(name), current)) commands_.execute(terminal, name);
-        } else commands_.execute(terminal, request.line);
+        } else
+            commands_.execute(terminal, request.line);
         {
             std::lock_guard lock(mutex_);
             const auto session = std::ranges::find(sessions_, request.session, &Session::id);
             if (session == sessions_.end() || stop_) continue; // Removed or stopped during the command.
             session->current = terminal.current();
             --session->pending;
-            session->replies.push_back({std::move(terminal.output), terminal.current(), std::move(terminal.path),
-                std::move(terminal.menu)});
+            session->replies.push_back(
+                {std::move(terminal.output), terminal.current(), std::move(terminal.path), std::move(terminal.menu)});
         }
     }
 }
@@ -357,14 +332,14 @@ void CLI::run(const std::function<void()>& idle) {
         std::mutex mutex;
         std::deque<std::string> lines;
     };
+
     // A logger callback already copied by another thread may outlive its registration.
     // It owns only this mailbox, never the CLI or a physical terminal.
     auto output = std::make_shared<Output>();
-    const auto writer = LogSystem::setConsoleWriter(
-        [output](std::string_view text) {
-            std::lock_guard lock(output->mutex);
-            output->lines.emplace_back(text);
-        });
+    const auto writer = LogSystem::setConsoleWriter([output](std::string_view text) {
+        std::lock_guard lock(output->mutex);
+        output->lines.emplace_back(text);
+    });
     struct WriterGuard {
         decltype(writer) token;
         ~WriterGuard() { LogSystem::resetConsoleWriter(token); }
@@ -410,10 +385,11 @@ void CLI::deliver(Terminal& terminal, Reply& reply) {
     if (!reply.menu || terminal.openMenu(*reply.menu)) return;
     std::string options;
     for (const auto& option : reply.menu->options) options += (options.empty() ? "" : ", ") + option;
-    terminal.write(TextFormatter::format(theme_, "{} <mut>= {} ∈ {{{}}}</>\n",
-        Lattice::TextMarkup::escape(reply.menu->name.empty() ? reply.menu->command : reply.menu->name),
-        Lattice::TextMarkup::escape(reply.menu->current),
-        Lattice::TextMarkup::escape(options)).render());
+    terminal.write(TextFormatter::format(
+                       theme_, "{} <mut>= {} ∈ {{{}}}</>\n",
+                       Lattice::TextMarkup::escape(reply.menu->name.empty() ? reply.menu->command : reply.menu->name),
+                       Lattice::TextMarkup::escape(reply.menu->current), Lattice::TextMarkup::escape(options))
+                       .render());
 }
 
 bool CLI::pollTerminals() {
@@ -426,8 +402,7 @@ bool CLI::pollTerminals() {
             requests_.push_back({session.id, {}, true});
             ++session.pending;
         }
-        for (auto& reply : session.replies)
-            deliver(terminal, reply);
+        for (auto& reply : session.replies) deliver(terminal, reply);
         session.replies.clear();
         if (!session.closed) {
             auto input = terminal.poll();
@@ -437,8 +412,10 @@ bool CLI::pollTerminals() {
             }
             session.closed = input.closed;
         }
-        if (session.closed && !session.pending) terminal.detach();
-        else active = true; // Drain accepted commands and replies before handling EOF.
+        if (session.closed && !session.pending)
+            terminal.detach();
+        else
+            active = true; // Drain accepted commands and replies before handling EOF.
     }
     return active;
 }

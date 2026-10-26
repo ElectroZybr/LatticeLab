@@ -36,11 +36,27 @@ public:
         state.down = down;
     }
 
-    void setAxis(TriggerId id, double value) { if (id == InvalidTriggerId) return; ensure(id); axes_[id] = value; }
-    void addAxis(TriggerId id, double value) { if (id == InvalidTriggerId) return; ensure(id); axes_[id] += value; }
+    void setAxis(TriggerId id, double value) {
+        if (id == InvalidTriggerId) return;
+        ensure(id);
+        axes_[id] = value;
+    }
+    void addAxis(TriggerId id, double value) {
+        if (id == InvalidTriggerId) return;
+        ensure(id);
+        axes_[id] += value;
+    }
 
-    void setAxis2(TriggerId id, glm::vec2 value) { if (id == InvalidTriggerId) return; ensure(id); axes2_[id] = value; }
-    void addAxis2(TriggerId id, glm::vec2 value) { if (id == InvalidTriggerId) return; ensure(id); axes2_[id] += value; }
+    void setAxis2(TriggerId id, glm::vec2 value) {
+        if (id == InvalidTriggerId) return;
+        ensure(id);
+        axes2_[id] = value;
+    }
+    void addAxis2(TriggerId id, glm::vec2 value) {
+        if (id == InvalidTriggerId) return;
+        ensure(id);
+        axes2_[id] += value;
+    }
 
     bool down(TriggerId id) const { return id < buttons_.size() && buttons_[id].down; }
     bool pressed(TriggerId id) const { return id < buttons_.size() && buttons_[id].pressed; }

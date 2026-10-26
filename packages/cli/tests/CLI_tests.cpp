@@ -28,9 +28,10 @@ public:
     std::string output;
     std::string path;
     std::thread::id wroteOn;
-    bool menus = false;                 // pick from menus like a person would
+    bool menus = false; // pick from menus like a person would
     size_t pick = 0;
     std::vector<Menu> opened;
+
 protected:
     bool onMenu(const Menu& menu) override {
         if (!menus) return false;
@@ -46,7 +47,10 @@ protected:
         lines.pop_front();
         return input;
     }
-    void onWrite(std::string_view text) override { wroteOn = std::this_thread::get_id(); output += text; }
+    void onWrite(std::string_view text) override {
+        wroteOn = std::this_thread::get_id();
+        output += text;
+    }
     void onPathChanged(std::string value) override { path = std::move(value); }
 };
 
@@ -74,7 +78,8 @@ TEST(CLI_resolvesTreePaths, Lattice::Fixture) {
         REQUIRE((Console::resolveTreePath(tree, component.id(), "/") == rootId), "root");
         REQUIRE((Console::resolveTreePath(tree, component.id(), "Root/folder") == folderId), "absolute");
         REQUIRE((Console::resolveTreePath(tree, rootId, "missing") == InvalidNodeId), "missing");
-        REQUIRE((Console::resolveTreePath(tree, rootId, std::format("#{}", component.id())) == component.id()), "node id");
+        REQUIRE((Console::resolveTreePath(tree, rootId, std::format("#{}", component.id())) == component.id()),
+                "node id");
         REQUIRE((Console::resolveTreePath(tree, rootId, "#999999") == InvalidNodeId), "missing node id");
     }
     runtime.nodes.ops.destroyBranch(rootId);
@@ -96,11 +101,16 @@ TEST(CLI_servesScriptedTerminal, Lattice::Fixture) {
 
         cli->theme().style(cli->theme().find("err")) = TextStyle::rgb(0x336688);
         int idles = 0;
-        cli->run([&] { ++idles; cli->processCommands(); });
+        cli->run([&] {
+            ++idles;
+            cli->processCommands();
+        });
         REQUIRE((idles > 0), "idle is called while serving");
-        REQUIRE((terminal->current() != rootId && terminal->path.find("folder") != std::string::npos), "cd moved terminal");
+        REQUIRE((terminal->current() != rootId && terminal->path.find("folder") != std::string::npos),
+                "cd moved terminal");
         REQUIRE((terminal->output.find("Unknown command 'nope'") != std::string::npos), "unknown command reported");
-        REQUIRE((terminal->output.find("38;2;51;102;136m") != std::string::npos), "CLI errors must use configured theme.err");
+        REQUIRE((terminal->output.find("38;2;51;102;136m") != std::string::npos),
+                "CLI errors must use configured theme.err");
         REQUIRE((!terminal->attached()), "closed terminal detached");
     }
     runtime.nodes.ops.destroyBranch(rootId);
@@ -117,12 +127,10 @@ TEST(CLI_terminalsChangeWhileServing, Lattice::Fixture) {
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
         cli->setTerminals({first.get()});
         std::thread worker([&] { cli->run([] {}); });
-        while (!first->attached())
-            std::this_thread::yield();
+        while (!first->attached()) std::this_thread::yield();
 
         cli->setTerminals({first.get(), second.get()});
-        for (int i = 0; i < 1000 && !second->attached(); ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        for (int i = 0; i < 1000 && !second->attached(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         REQUIRE((second->attached() && !second->path.empty()), "added terminal attaches at the root");
         cli->setTerminals({second.get()});
         REQUIRE((!first->attached()), "removed terminal is detached and no longer served");
@@ -205,8 +213,8 @@ TEST(CLI_showsRefusalsAndRules, Lattice::Fixture) {
         const ExportId dt = vessel.param("dt", &Vessel::dt).range(1e-6f, 0.1f);
         const ExportId shape = vessel.param("shape", &Vessel::shape, &Vessel::setShape);
         auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
-        terminal->lines = {std::format("#{} 5", dt), std::format("#{} box(?)", shape),
-            std::format("#{} 0.05", dt), "exports"};
+        terminal->lines = {std::format("#{} 5", dt), std::format("#{} box(?)", shape), std::format("#{} 0.05", dt),
+                           "exports"};
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
         cli.globalAction("exports", &Console::CLI::showExports);
         cli->setTerminals({terminal.get()});
@@ -226,14 +234,22 @@ struct Backend {
     virtual ~Backend() = default;
     virtual int kind() const = 0;
 };
-struct SlowBackend final : Backend { int kind() const override { return 1; } };
-struct FastBackend final : Backend { int kind() const override { return 2; } };
+
+struct SlowBackend final : Backend {
+    int kind() const override { return 1; }
+};
+
+struct FastBackend final : Backend {
+    int kind() const override { return 2; }
+};
+
 auto composeSlow(NodeBuild& slot) { return slot.construct<SlowBackend, Backend>(); }
 auto composeFast(NodeBuild& slot) { return slot.construct<FastBackend, Backend>(); }
 struct BackendUser {
     explicit BackendUser(Backend& backend) : backend(backend) {}
     Backend& backend;
 };
+
 void composePendingRun(NodeBuild root) {
     auto backend = root.addSlot<Backend>("backend");
     root.emplace<BackendUser>("user", backend.ref());
@@ -244,7 +260,8 @@ TEST(CLI_listsAndMakesPendingChoices, Lattice::Fixture) {
     const auto rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
     runtime.blueprints.addImplementation(implementation<Backend, composeSlow>("Slow"), "Test");
     runtime.blueprints.addImplementation(implementation<Backend, composeFast>("Fast"), "Test");
-    const auto branch = runtime.nodes.builder.add(rootId, runtime.blueprints.addComposition("PendingRun", composePendingRun), "pending");
+    const auto branch = runtime.nodes.builder.add(
+        rootId, runtime.blueprints.addComposition("PendingRun", composePendingRun), "pending");
     {
         NodeBuild root{rootId, runtime.nodes};
         auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
@@ -256,7 +273,8 @@ TEST(CLI_listsAndMakesPendingChoices, Lattice::Fixture) {
         cli->run([&] { cli->processCommands(); });
         REQUIRE((terminal->output.find("backend ∈ {Slow, Fast}") != std::string::npos), "pending choices are listed");
         runtime.nodes.ops.maintain();
-        REQUIRE((NodeBuild{branch, runtime.nodes}.require<BackendUser>("user")->backend.kind() == 2), "the CLI choice built the branch");
+        REQUIRE((NodeBuild{branch, runtime.nodes}.require<BackendUser>("user")->backend.kind() == 2),
+                "the CLI choice built the branch");
     }
     runtime.nodes.ops.destroyBranch(rootId);
 }
@@ -277,11 +295,13 @@ TEST(CLI_picksChoicesFromAMenu, Lattice::Fixture) {
             cli->setTerminals({terminal.get()});
             cli->run([&] { cli->processCommands(); });
             if (menus) {
-                REQUIRE((terminal->opened.size() == 1 && terminal->opened.front().selected == 0), "a choice opens a menu at its value");
+                REQUIRE((terminal->opened.size() == 1 && terminal->opened.front().selected == 0),
+                        "a choice opens a menu at its value");
                 REQUIRE((vessel->mode == "exact"), "the picked option is applied as a typed line");
             } else {
                 REQUIRE((vessel->mode == "fast"), "no menu, no change");
-                REQUIRE((terminal->output.find("∈ {fast, exact}") != std::string::npos), "a terminal without menus lists the options");
+                REQUIRE((terminal->output.find("∈ {fast, exact}") != std::string::npos),
+                        "a terminal without menus lists the options");
             }
         }
         runtime.nodes.ops.destroyBranch(rootId);
@@ -292,8 +312,12 @@ struct RunningCLI {
     Console::CLI& cli;
     std::thread thread;
     explicit RunningCLI(Console::CLI& cli) : cli(cli), thread([&cli] { cli.run([] {}); }) {}
-    ~RunningCLI() { cli.requestStop(); thread.join(); }
+    ~RunningCLI() {
+        cli.requestStop();
+        thread.join();
+    }
 };
+
 template<class Predicate>
 void waitFor(Predicate done, const char* message) {
     for (int i = 0; i < 2000; ++i) {
@@ -323,10 +347,12 @@ TEST(CLI_commandsRunOnHostAndSurviveErrors, Lattice::Fixture) {
         waitFor([&] { return terminal->attached(); }, "terminal did not attach");
         std::this_thread::sleep_for(std::chrono::milliseconds(70));
         REQUIRE((executed == std::thread::id{}), "worker must not execute commands without a host checkpoint");
-        waitFor([&] {
-            runtime.nodes.ops.maintain();
-            return executed == host && !terminal->attached();
-        }, "host did not execute queued commands or drain EOF");
+        waitFor(
+            [&] {
+                runtime.nodes.ops.maintain();
+                return executed == host && !terminal->attached();
+            },
+            "host did not execute queued commands or drain EOF");
     }
     REQUIRE((terminal->path.find("folder") != std::string::npos), "navigation replies preserve command order");
     REQUIRE((terminal->output.find("expected failure") != std::string::npos), "action exception returned to terminal");

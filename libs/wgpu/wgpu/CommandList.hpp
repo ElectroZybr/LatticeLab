@@ -29,7 +29,9 @@ public:
 
     /// For passes: the encoder to record into, and the open pass count submit checks.
     WGPUCommandEncoder encoder();
+
     void passBegan() noexcept { ++openPasses_; }
+
     void passEnded() noexcept { --openPasses_; }
 
 private:

@@ -12,19 +12,18 @@ using Error = Lattice::Exception<Timer>;
 
 Timer::Timer(Device& device, uint32_t capacity, std::string label)
     : Tracked(device, "Timer", label, uint64_t(capacity) * 16), device_(device), capacity_(capacity) {
-    if (!capacity)
-        throw Error("timer '{}' needs room for at least one interval", label);
-    if (!device.has(Feature::Timestamps))
-        return;
+    if (!capacity) throw Error("timer '{}' needs room for at least one interval", label);
+    if (!device.has(Feature::Timestamps)) return;
     WGPUQuerySetDescriptor desc{};
     desc.label = nativeString(label);
     desc.type = WGPUQueryType_Timestamp;
     desc.count = capacity * 2;
     querySet_ = wgpuDeviceCreateQuerySet(device.native(), &desc);
-    if (!querySet_)
-        throw Error("failed to create the query set of timer '{}'", label);
-    resolved_ = std::make_unique<Buffer>(device, BufferDesc{.size = uint64_t(capacity) * 16,
-        .usage = BufferUsage::QueryResolve | BufferUsage::CopySource, .label = label + "/resolved"});
+    if (!querySet_) throw Error("failed to create the query set of timer '{}'", label);
+    resolved_ =
+        std::make_unique<Buffer>(device, BufferDesc{.size = uint64_t(capacity) * 16,
+                                                    .usage = BufferUsage::QueryResolve | BufferUsage::CopySource,
+                                                    .label = label + "/resolved"});
     owners_.reserve(capacity);
     // Stable addresses: a pass keeps the pointer until it begins.
     writes_.reserve(capacity);
@@ -33,8 +32,7 @@ Timer::Timer(Device& device, uint32_t capacity, std::string label)
 
 Timer::~Timer() {
     // Release only: in wgpu-native Destroy already frees the query set.
-    if (querySet_)
-        wgpuQuerySetRelease(querySet_);
+    if (querySet_) wgpuQuerySetRelease(querySet_);
 }
 
 std::string_view Timer::unavailableReason() const noexcept {
@@ -43,10 +41,8 @@ std::string_view Timer::unavailableReason() const noexcept {
 
 uint32_t Timer::take(std::string_view name) {
     uint32_t owner = 0;
-    while (owner < intervals_.size() && intervals_[owner].name != name)
-        ++owner;
-    if (owner == intervals_.size())
-        intervals_.push_back({.name = std::string(name)});
+    while (owner < intervals_.size() && intervals_[owner].name != name) ++owner;
+    if (owner == intervals_.size()) intervals_.push_back({.name = std::string(name)});
     if (!available() || owners_.size() == capacity_) {
         ++intervals_[owner].skipped;
         return NoInterval;
@@ -57,38 +53,33 @@ uint32_t Timer::take(std::string_view name) {
 
 const WGPUComputePassTimestampWrites* Timer::pass(std::string_view name) {
     const uint32_t interval = take(name);
-    if (interval == NoInterval)
-        return nullptr;
-    writes_.push_back({.querySet = querySet_, .beginningOfPassWriteIndex = interval * 2,
-                       .endOfPassWriteIndex = interval * 2 + 1});
+    if (interval == NoInterval) return nullptr;
+    writes_.push_back(
+        {.querySet = querySet_, .beginningOfPassWriteIndex = interval * 2, .endOfPassWriteIndex = interval * 2 + 1});
     return &writes_.back();
 }
 
 const WGPURenderPassTimestampWrites* Timer::renderPass(std::string_view name) {
     const uint32_t interval = take(name);
-    if (interval == NoInterval)
-        return nullptr;
-    renderWrites_.push_back({.querySet = querySet_, .beginningOfPassWriteIndex = interval * 2,
-                             .endOfPassWriteIndex = interval * 2 + 1});
+    if (interval == NoInterval) return nullptr;
+    renderWrites_.push_back(
+        {.querySet = querySet_, .beginningOfPassWriteIndex = interval * 2, .endOfPassWriteIndex = interval * 2 + 1});
     return &renderWrites_.back();
 }
 
 uint32_t Timer::begin(CommandList& commands, std::string_view name) {
     if (!device_.has(Feature::EncoderTimestamps)) {
-        take(name);   // counted as skipped when unavailable
+        take(name); // counted as skipped when unavailable
         return NoInterval;
     }
     const uint32_t interval = take(name);
-    if (interval != NoInterval)
-        wgpuCommandEncoderWriteTimestamp(commands.encoder(), querySet_, interval * 2);
+    if (interval != NoInterval) wgpuCommandEncoderWriteTimestamp(commands.encoder(), querySet_, interval * 2);
     return interval;
 }
 
 void Timer::end(CommandList& commands, uint32_t interval) {
-    if (interval == NoInterval)
-        return;
-    if (interval >= owners_.size())
-        throw Error("end of an interval {} that was not begun", interval);
+    if (interval == NoInterval) return;
+    if (interval >= owners_.size()) throw Error("end of an interval {} that was not begun", interval);
     wgpuCommandEncoderWriteTimestamp(commands.encoder(), querySet_, interval * 2 + 1);
 }
 
@@ -112,8 +103,7 @@ std::vector<Timer::Interval> Timer::read() {
         }
     }
     std::vector<Interval> result = intervals_;
-    for (auto& interval : intervals_)
-        interval = {.name = std::move(interval.name)};
+    for (auto& interval : intervals_) interval = {.name = std::move(interval.name)};
     owners_.clear();
     writes_.clear();
     renderWrites_.clear();

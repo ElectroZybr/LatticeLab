@@ -27,10 +27,8 @@ public:
     /// Inputs feed the router: removed ones are unregistered, new ones registered.
     void setInputs(std::vector<InputAPI*> inputs) {
         for (InputAPI* input : inputs_)
-            if (std::ranges::find(inputs, input) == inputs.end())
-                router_.unregisterInput(*input);
-        for (InputAPI* input : inputs)
-            router_.registerInput(*input);
+            if (std::ranges::find(inputs, input) == inputs.end()) router_.unregisterInput(*input);
+        for (InputAPI* input : inputs) router_.registerInput(*input);
         inputs_ = std::move(inputs);
     }
 
@@ -44,13 +42,11 @@ public:
             idle();
             bool active = false;
             for (WindowAPI* window : windows_) {
-                if (window->shouldClose())
-                    continue;
+                if (window->shouldClose()) continue;
                 window->pollEvents();
                 active = true;
             }
-            if (!active)
-                break;
+            if (!active) break;
 
             router_.tick();
 
@@ -58,8 +54,7 @@ public:
             const float dt = std::min(std::chrono::duration<float>(now - previous).count(), 0.1f);
             previous = now;
 
-            for (FrameAPI* frame : frames_)
-                frame->frame(dt);
+            for (FrameAPI* frame : frames_) frame->frame(dt);
         }
     }
 

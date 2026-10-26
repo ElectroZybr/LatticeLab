@@ -15,9 +15,7 @@ struct Color {
 };
 
 /// Pixel coordinates, measured from the top-left of the surface.
-struct Rect {
-    uint32_t x = 0, y = 0, width = 0, height = 0;
-};
+struct Rect { uint32_t x = 0, y = 0, width = 0, height = 0; };
 
 /// Faces a pipeline discards; front faces are counter-clockwise.
 enum class CullMode { None, Back };

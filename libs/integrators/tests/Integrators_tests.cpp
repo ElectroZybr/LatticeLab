@@ -17,7 +17,10 @@ namespace {
 struct Rest final : Lattice::PipelineAPI {
     std::function<void()> work;
     int runs = 0;
-    void run() override { ++runs; if (work) work(); }
+    void run() override {
+        ++runs;
+        if (work) work();
+    }
 };
 
 TEST(Integrators_verletMovesMobileParticles, Lattice::Fixture) {
@@ -50,12 +53,12 @@ TEST(Integrators_verletFollowsConstantForce, Lattice::Fixture) {
     const auto force = [&] { storage.at<Force::Y>(0) += 4.0f; };
     rest.work = force;
     force();
-    for (int step = 0; step < 50; ++step)
-        verlet.step();
+    for (int step = 0; step < 50; ++step) verlet.step();
     const float t = 5.0f;
     const auto position = storage.get<Pos>(0);
     const auto velocity = storage.get<Vel>(0);
-    REQUIRE((std::abs(position.x - t) < 1e-4f && std::abs(position.y - 0.5f * 2.0f * t * t) < 1e-3f), "position under a constant force");
+    REQUIRE((std::abs(position.x - t) < 1e-4f && std::abs(position.y - 0.5f * 2.0f * t * t) < 1e-3f),
+            "position under a constant force");
     REQUIRE((std::abs(velocity.y - 2.0f * t) < 1e-4f), "velocity under a constant force");
 }
 
@@ -70,13 +73,13 @@ TEST(Integrators_kdkFollowsConstantForce, Lattice::Fixture) {
     const auto force = [&] { storage.at<Force::Y>(0) += 4.0f; };
     rest.work = force;
     force();
-    for (int step = 0; step < 50; ++step)
-        kdk.step();
+    for (int step = 0; step < 50; ++step) kdk.step();
     const float t = 5.0f;
     const auto position = storage.get<Pos>(0);
     const auto velocity = storage.get<Vel>(0);
     REQUIRE((rest.runs == 50), "the rest of the step runs once per step");
-    REQUIRE((std::abs(position.x - t) < 1e-4f && std::abs(position.y - 0.5f * 2.0f * t * t) < 1e-3f), "position under a constant force");
+    REQUIRE((std::abs(position.x - t) < 1e-4f && std::abs(position.y - 0.5f * 2.0f * t * t) < 1e-3f),
+            "position under a constant force");
     REQUIRE((std::abs(velocity.y - 2.0f * t) < 1e-4f), "velocity under a constant force");
     REQUIRE((storage.get<Pos>(1).x == 5.0f), "fixed particle stays");
 }
@@ -92,13 +95,13 @@ TEST(Integrators_kdkMatchesVerletOnSpring, Lattice::Fixture) {
         rest.work();
         auto integrator = make(storage, rest);
         integrator->dt = 0.05f;
-        for (int step = 0; step < 400; ++step)
-            integrator->step();
+        for (int step = 0; step < 400; ++step) integrator->step();
         return std::pair{storage.get<Pos>(0).x, storage.get<Vel>(0).x};
     };
     const auto kdk = run([](auto& s, auto& r) { return std::make_unique<Integrators::KDK>(s, r); });
     const auto verlet = run([](auto& s, auto& r) { return std::make_unique<Integrators::Verlet>(s, r); });
-    REQUIRE((std::abs(kdk.first - verlet.first) < 1e-4f && std::abs(kdk.second - verlet.second) < 1e-4f), "same trajectory");
+    REQUIRE((std::abs(kdk.first - verlet.first) < 1e-4f && std::abs(kdk.second - verlet.second) < 1e-4f),
+            "same trajectory");
     const float energy = 0.5f * (kdk.first * kdk.first + kdk.second * kdk.second);
     REQUIRE((std::abs(energy - 0.5f) < 1e-2f), "energy of the spring is kept");
 }

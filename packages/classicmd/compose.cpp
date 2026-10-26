@@ -30,7 +30,7 @@ Boundaries::Shape shapeOf(std::string_view text) {
 
 // An integrator on the slot of a simulation: its atoms, the step it runs between its halves
 // and the commands of the simulation thread are the slot's neighbours.
-template <class Integrator>
+template<class Integrator>
 auto composeIntegrator(NodeBuild& slot) {
     auto integrator = slot.construct<Integrator, ParticleDynamics::IntegratorAPI>(
         slot.require<ClassicMD::AtomStorage>("atoms"), slot.require<Lattice::PipelineAPI>("step"));
@@ -67,39 +67,40 @@ extern "C" void compose(NodeBuild root) {
     // The region: the box and the vessel's shape; the laws of its walls below it.
     auto region = root.branch("space");
     auto space = region.construct<ClassicMD::Domain>(Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)),
-        shapeOf(Vessel), std::string(Vessel));
+                                                     shapeOf(Vessel), std::string(Vessel));
     space.executeOn(commands);
     // The shape as text: parsed on the simulation thread, refused with the part at fault.
     space.param("shape", &ClassicMD::Domain::shape,
-        [](ClassicMD::Domain& domain, const std::string& text) -> Lattice::ParamResult {
-            auto shape = Boundaries::parseShape(text);
-            if (!shape) {
-                auto& error = shape.error();
-                return Lattice::reject(Lattice::ParamError::Invalid, error.message, error.begin, error.end,
-                    std::move(error.expected));
-            }
-            domain.setShape(*shape, text);
-            return {};
-        });
+                [](ClassicMD::Domain& domain, const std::string& text) -> Lattice::ParamResult {
+                    auto shape = Boundaries::parseShape(text);
+                    if (!shape) {
+                        auto& error = shape.error();
+                        return Lattice::reject(Lattice::ParamError::Invalid, error.message, error.begin, error.end,
+                                               std::move(error.expected));
+                    }
+                    domain.setShape(*shape, text);
+                    return {};
+                });
     space.param("origin", &ClassicMD::Domain::origin,
-        [](ClassicMD::Domain& domain, const glm::vec3& origin) -> Lattice::ParamResult {
-            domain.setBox(origin, domain.size);
-            return {};
-        });
+                [](ClassicMD::Domain& domain, const glm::vec3& origin) -> Lattice::ParamResult {
+                    domain.setBox(origin, domain.size);
+                    return {};
+                });
     space.param("size", &ClassicMD::Domain::size,
-        [](ClassicMD::Domain& domain, const glm::vec3& size) -> Lattice::ParamResult {
-            if (!(size.x > 0.0f && size.y > 0.0f && size.z > 0.0f))
-                return Lattice::reject(Lattice::ParamError::Range, "every side of the box must be positive");
-            domain.setBox(domain.origin, size);
-            return {};
-        });
+                [](ClassicMD::Domain& domain, const glm::vec3& size) -> Lattice::ParamResult {
+                    if (!(size.x > 0.0f && size.y > 0.0f && size.z > 0.0f))
+                        return Lattice::reject(Lattice::ParamError::Range, "every side of the box must be positive");
+                    domain.setBox(domain.origin, size);
+                    return {};
+                });
     auto laws = region.emplace<ClassicMD::WallLaws>("laws", space);
     laws.executeOn(commands);
     laws.param("restitution", &ClassicMD::WallLaws::restitution,
-        [](ClassicMD::WallLaws& walls, const float& value) -> Lattice::ParamResult {
-            walls.setRestitution(value);
-            return {};
-        }).range(0.0f, 1.0f);
+               [](ClassicMD::WallLaws& walls, const float& value) -> Lattice::ParamResult {
+                   walls.setRestitution(value);
+                   return {};
+               })
+        .range(0.0f, 1.0f);
     ClassicMD::fillRegion(*atoms, *space, 1000, 0.05f, 1.0f);
 
     // The step: everything between the integrator's halves, in tree order.
@@ -118,8 +119,8 @@ extern "C" void compose(NodeBuild root) {
 
     // The branch object is the simulation itself, run as the branch service and shared
     // with readers (rendering) as a particle system with its boundaries.
-    auto simulation = root.constructShared<ClassicMD::ClassicMD, ParticleDynamics::ParticleSystemAPI>(
-        atoms, commands, space);
+    auto simulation =
+        root.constructShared<ClassicMD::ClassicMD, ParticleDynamics::ParticleSystemAPI>(atoms, commands, space);
     simulation.executeOn(commands);
     simulation.param("cell_size", &ClassicMD::ClassicMD::cellSize);
     simulation.action("step", &ClassicMD::ClassicMD::step);
@@ -132,6 +133,5 @@ extern "C" void configure(NodeConfigure root) {
     Lattice::configurePipelines(root);
     auto* simulation = root.self<ClassicMD::ClassicMD>();
     auto* integrator = root.find<ParticleDynamics::IntegratorAPI>("integrator");
-    if (simulation->integrator() != integrator)
-        simulation->setIntegrator(integrator);
+    if (simulation->integrator() != integrator) simulation->setIntegrator(integrator);
 }

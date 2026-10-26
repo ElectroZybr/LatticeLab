@@ -31,18 +31,18 @@ const std::array<Function, 14> Functions{{
     {"box", "box(x, y, z)", "nnn", boxOf},
     {"rectangle", "rectangle(x, y, z)", "nnn", boxOf},
     {"cylinder", "cylinder(r, h)", "nn", [](auto&, const auto& n) { return Shape::cylinder(n[0], n[1] * 0.5f); }},
-    {"capsule", "capsule(r, l)", "nn", [](auto&, const auto& n) {
-        return Shape::capsule({0.0f, -n[1] * 0.5f, 0.0f}, {0.0f, n[1] * 0.5f, 0.0f}, n[0]); }},
-    {"halfspace", "halfspace(nx, ny, nz, d)", "nnnn", [](auto&, const auto& n) {
-        return Shape::halfSpace({n[0], n[1], n[2]}, n[3]); }},
-    {"smooth", "smooth(a, b, k)", "ssn", [](auto& s, const auto& n) {
-        return Shape::smoothUnion(std::move(s[0]), std::move(s[1]), n[0]); }},
+    {"capsule", "capsule(r, l)", "nn",
+     [](auto&, const auto& n) { return Shape::capsule({0.0f, -n[1] * 0.5f, 0.0f}, {0.0f, n[1] * 0.5f, 0.0f}, n[0]); }},
+    {"halfspace", "halfspace(nx, ny, nz, d)", "nnnn",
+     [](auto&, const auto& n) { return Shape::halfSpace({n[0], n[1], n[2]}, n[3]); }},
+    {"smooth", "smooth(a, b, k)", "ssn",
+     [](auto& s, const auto& n) { return Shape::smoothUnion(std::move(s[0]), std::move(s[1]), n[0]); }},
     {"rounded", "rounded(a, r)", "sn", [](auto& s, const auto& n) { return std::move(s[0]).rounded(n[0]); }},
     {"shell", "shell(a, t)", "sn", [](auto& s, const auto& n) { return std::move(s[0]).shell(n[0] * 0.5f); }},
-    {"move", "move(a, x, y, z)", "snnn", [](auto& s, const auto& n) {
-        return std::move(s[0]).translated({n[0], n[1], n[2]}); }},
-    {"rotate", "rotate(a, x, y, z)", "snnn", [](auto& s, const auto& n) {
-        return std::move(s[0]).rotated(degrees(n[0], n[1], n[2])); }},
+    {"move", "move(a, x, y, z)", "snnn",
+     [](auto& s, const auto& n) { return std::move(s[0]).translated({n[0], n[1], n[2]}); }},
+    {"rotate", "rotate(a, x, y, z)", "snnn",
+     [](auto& s, const auto& n) { return std::move(s[0]).rotated(degrees(n[0], n[1], n[2])); }},
     {"scale", "scale(a, k)", "sn", [](auto& s, const auto& n) { return std::move(s[0]).scaled(n[0]); }},
     {"tube", "tube(r)", "n", [](auto&, const auto& n) { return Shape::infiniteCylinder(n[0]); }},
 }};
@@ -68,9 +68,7 @@ size_t editDistance(std::string_view a, std::string_view b) {
     return row[b.size()];
 }
 
-struct Failure {
-    ShapeError error;
-};
+struct Failure { ShapeError error; };
 
 class Parser {
 public:
@@ -78,12 +76,10 @@ public:
 
     Shape parse() {
         skip();
-        if (at_ == text_.size())
-            fail("empty shape", at_, at_, names());
+        if (at_ == text_.size()) fail("empty shape", at_, at_, names());
         Shape shape = sum();
         skip();
-        if (at_ != text_.size())
-            fail(std::format("unexpected '{}'", text_[at_]), at_, at_ + 1, {"+", "-", "&"});
+        if (at_ != text_.size()) fail(std::format("unexpected '{}'", text_[at_]), at_, at_ + 1, {"+", "-", "&"});
         return shape;
     }
 
@@ -91,7 +87,8 @@ private:
     std::string_view text_;
     size_t at_ = 0;
 
-    [[noreturn]] static void fail(std::string message, size_t begin, size_t end, std::vector<std::string> expected = {}) {
+    [[noreturn]] static void fail(std::string message, size_t begin, size_t end,
+                                  std::vector<std::string> expected = {}) {
         throw Failure{{std::move(message), begin, end, std::move(expected)}};
     }
 
@@ -117,9 +114,12 @@ private:
     Shape sum() {
         Shape shape = product();
         while (true) {
-            if (take('+')) shape = std::move(shape) | product();
-            else if (take('-')) shape = std::move(shape) - product();
-            else return shape;
+            if (take('+'))
+                shape = std::move(shape) | product();
+            else if (take('-'))
+                shape = std::move(shape) - product();
+            else
+                return shape;
         }
     }
 
@@ -137,11 +137,12 @@ private:
             if (!take(')')) fail("expected ')'", at_, at_ + (at_ < text_.size()), {")"});
             return shape;
         }
-        if (at_ < text_.size() && std::isalpha(static_cast<unsigned char>(text_[at_])))
-            return call();
-        if (at_ < text_.size() && (std::isdigit(static_cast<unsigned char>(text_[at_])) || text_[at_] == '-' || text_[at_] == '.'))
+        if (at_ < text_.size() && std::isalpha(static_cast<unsigned char>(text_[at_]))) return call();
+        if (at_ < text_.size() &&
+            (std::isdigit(static_cast<unsigned char>(text_[at_])) || text_[at_] == '-' || text_[at_] == '.'))
             fail("expected a shape, not a number", begin, numberEnd(), names());
-        fail(at_ == text_.size() ? std::string("expected a shape") : std::format("expected a shape, not '{}'", text_[at_]),
+        fail(at_ == text_.size() ? std::string("expected a shape")
+                                 : std::format("expected a shape, not '{}'", text_[at_]),
              begin, at_ + (at_ < text_.size()), names());
     }
 
@@ -163,8 +164,8 @@ private:
             std::ranges::stable_sort(expected, {}, [&](const std::string& other) { return editDistance(name, other); });
             // The message reads `expected` before it is moved into the error.
             std::string message = editDistance(name, expected.front()) <= 2
-                ? std::format("unknown shape '{}'; did you mean '{}'?", name, expected.front())
-                : std::format("unknown shape '{}'", name);
+                                      ? std::format("unknown shape '{}'; did you mean '{}'?", name, expected.front())
+                                      : std::format("unknown shape '{}'", name);
             fail(std::move(message), begin, at_, std::move(expected));
         }
         const Function& function = *found;
@@ -176,11 +177,13 @@ private:
         for (size_t index = 0; index < function.arguments.size(); ++index) {
             if (index != 0 && !take(',')) {
                 skip();
-                fail(std::format("{} needs {} arguments", function.signature, function.arguments.size()),
-                     at_, at_ + (at_ < text_.size()), {","});
+                fail(std::format("{} needs {} arguments", function.signature, function.arguments.size()), at_,
+                     at_ + (at_ < text_.size()), {","});
             }
-            if (function.arguments[index] == 's') shapes.push_back(sum());
-            else numbers.push_back(number(function));
+            if (function.arguments[index] == 's')
+                shapes.push_back(sum());
+            else
+                numbers.push_back(number(function));
         }
         if (!take(')')) {
             skip();
@@ -201,18 +204,21 @@ private:
         const size_t begin = at_;
         size_t end = at_;
         if (end < text_.size() && (text_[end] == '-' || text_[end] == '+')) ++end;
-        while (end < text_.size() && (std::isdigit(static_cast<unsigned char>(text_[end])) || text_[end] == '.' ||
-                                      text_[end] == 'e' || text_[end] == 'E' ||
-                                      ((text_[end] == '-' || text_[end] == '+') && (text_[end - 1] == 'e' || text_[end - 1] == 'E'))))
+        while (end < text_.size() &&
+               (std::isdigit(static_cast<unsigned char>(text_[end])) || text_[end] == '.' || text_[end] == 'e' ||
+                text_[end] == 'E' ||
+                ((text_[end] == '-' || text_[end] == '+') && (text_[end - 1] == 'e' || text_[end - 1] == 'E'))))
             ++end;
         float value = 0.0f;
         const char* first = text_.data() + begin + (begin < text_.size() && text_[begin] == '+');
         const auto [last, error] = std::from_chars(first, text_.data() + end, value);
         if (end == begin || error != std::errc{} || last != text_.data() + end) {
             size_t bad = begin;
-            while (bad < text_.size() && !std::isspace(static_cast<unsigned char>(text_[bad])) && text_[bad] != ',' && text_[bad] != ')')
+            while (bad < text_.size() && !std::isspace(static_cast<unsigned char>(text_[bad])) && text_[bad] != ',' &&
+                   text_[bad] != ')')
                 ++bad;
-            fail(std::format("expected a number: {}", function.signature), begin, std::max(bad, begin + (begin < text_.size())));
+            fail(std::format("expected a number: {}", function.signature), begin,
+                 std::max(bad, begin + (begin < text_.size())));
         }
         at_ = end;
         return value;
@@ -224,9 +230,7 @@ private:
 std::expected<Shape, ShapeError> parseShape(std::string_view text) {
     try {
         return Parser{text}.parse();
-    } catch (const Failure& failure) {
-        return std::unexpected(failure.error);
-    }
+    } catch (const Failure& failure) { return std::unexpected(failure.error); }
 }
 
 std::span<const std::string_view> shapeSignatures() {

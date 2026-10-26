@@ -11,17 +11,18 @@ using Wgpu::nativeString;
 
 RenderPipeline::RenderPipeline(Wgpu::Device& device, Wgpu::Shader& shader, const RenderPipelineDesc& desc)
     : Tracked(device, "Pipeline", desc.label, 0) {
-    if (desc.layouts.empty())
-        throw Error("pipeline '{}' needs explicit bind group layouts", desc.label);
+    if (desc.layouts.empty()) throw Error("pipeline '{}' needs explicit bind group layouts", desc.label);
 
     WGPUColorTargetState color{};
     color.format = nativeFormat(desc.colorFormat);
     color.writeMask = WGPUColorWriteMask_All;
     WGPUBlendState blend{};
     if (desc.blend) {
-        blend.color = {.operation = WGPUBlendOperation_Add, .srcFactor = WGPUBlendFactor_SrcAlpha,
+        blend.color = {.operation = WGPUBlendOperation_Add,
+                       .srcFactor = WGPUBlendFactor_SrcAlpha,
                        .dstFactor = WGPUBlendFactor_OneMinusSrcAlpha};
-        blend.alpha = {.operation = WGPUBlendOperation_Add, .srcFactor = WGPUBlendFactor_One,
+        blend.alpha = {.operation = WGPUBlendOperation_Add,
+                       .srcFactor = WGPUBlendFactor_One,
                        .dstFactor = WGPUBlendFactor_OneMinusSrcAlpha};
         color.blend = &blend;
     }
@@ -62,8 +63,7 @@ RenderPipeline::RenderPipeline(Wgpu::Device& device, Wgpu::Shader& shader, const
 
     std::vector<WGPUBindGroupLayout> groups;
     for (const Wgpu::BindingLayout* group : desc.layouts) {
-        if (!group)
-            throw Error("pipeline '{}': layout of group {} is null", desc.label, groups.size());
+        if (!group) throw Error("pipeline '{}': layout of group {} is null", desc.label, groups.size());
         groups.push_back(group->native());
     }
     WGPUPipelineLayoutDescriptor layoutDesc{};
@@ -71,17 +71,14 @@ RenderPipeline::RenderPipeline(Wgpu::Device& device, Wgpu::Shader& shader, const
     layoutDesc.bindGroupLayoutCount = groups.size();
     layoutDesc.bindGroupLayouts = groups.data();
     WGPUPipelineLayout layout = wgpuDeviceCreatePipelineLayout(device.native(), &layoutDesc);
-    if (!layout)
-        throw Error("failed to create layout of pipeline '{}'", desc.label);
+    if (!layout) throw Error("failed to create layout of pipeline '{}'", desc.label);
     pipeline.layout = layout;
 
     pipeline_ = wgpuDeviceCreateRenderPipeline(device.native(), &pipeline);
     wgpuPipelineLayoutRelease(layout);
-    if (!pipeline_)
-        throw Error("failed to create pipeline '{}'", desc.label);
+    if (!pipeline_) throw Error("failed to create pipeline '{}'", desc.label);
 }
 
 RenderPipeline::~RenderPipeline() {
-    if (pipeline_)
-        wgpuRenderPipelineRelease(pipeline_);
+    if (pipeline_) wgpuRenderPipelineRelease(pipeline_);
 }

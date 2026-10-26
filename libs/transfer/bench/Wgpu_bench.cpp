@@ -20,15 +20,15 @@ using Lattice::Benchmarks::Trace;
 }
 struct RoundTrip : Lattice::Fixture {
     explicit RoundTrip(std::size_t n)
-        : host({1}), receiver({3}), gpu({2}, gpuDevice()),
-          source({7, 1}, host, {n, 64, 1}), gpuPool(gpu, {n, 64, 1}), cpuPool(receiver, {n, 64, 1}),
-          transport(gpuDevice()) {}
+        : host({1}), receiver({3}), gpu({2}, gpuDevice()), source({7, 1}, host, {n, 64, 1}), gpuPool(gpu, {n, 64, 1}),
+          cpuPool(receiver, {n, 64, 1}), transport(gpuDevice()) {}
     Transfer::Cpu::Provider host, receiver;
     Gpu::Provider gpu;
     Transfer::Source source;
     Transfer::BufferPool gpuPool, cpuPool;
     Gpu::Transport transport;
 };
+
 void wait(RoundTrip& fixture, Transfer::Completion completion) {
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (completion.status() == Transfer::Completion::Status::Pending) {
@@ -43,7 +43,8 @@ Transfer::Operation start(RoundTrip& fixture, const Transfer::Snapshot& source, 
     if (!destination) throw std::runtime_error("Unexpected benchmark pool pressure");
     const Transfer::ByteRange all{0, source.layout().bytes};
     return fixture.transport.start({source, Transfer::Candidate{source, std::move(*destination)},
-        Transfer::TransferMode::Full, Transfer::RangeSet{source.layout().bytes, std::span{&all, 1}}});
+                                    Transfer::TransferMode::Full,
+                                    Transfer::RangeSet{source.layout().bytes, std::span{&all, 1}}});
 }
 }
 BENCH_GROUP(TransferGpu) { bench.config.sizes = {1'000, 10'000, 100'000, 1'000'000}; }

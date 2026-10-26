@@ -3,7 +3,6 @@
 
 #include <Lattice/kernel/Restrict.hpp>
 
-
 namespace Integrators {
 
 void Verlet::predict() {
@@ -27,25 +26,18 @@ void Verlet::predict() {
 
     const float* RESTRICT invMass = particles->getCol<InvMass>();
 
-    #pragma GCC ivdep
-    for (size_t i = 0; i < n; ++i) {
-        x[i] += (vx[i] + fx[i] * invMass[i] * 0.5f * dt) * dt;
-    }
-    #pragma GCC ivdep
-    for (size_t i = 0; i < n; ++i) {
-        y[i] += (vy[i] + fy[i] * invMass[i] * 0.5f * dt) * dt;
-    }
-    #pragma GCC ivdep
-    for (size_t i = 0; i < n; ++i) {
-        z[i] += (vz[i] + fz[i] * invMass[i] * 0.5f * dt) * dt;
-    }
+#pragma GCC ivdep
+    for (size_t i = 0; i < n; ++i) { x[i] += (vx[i] + fx[i] * invMass[i] * 0.5f * dt) * dt; }
+#pragma GCC ivdep
+    for (size_t i = 0; i < n; ++i) { y[i] += (vy[i] + fy[i] * invMass[i] * 0.5f * dt) * dt; }
+#pragma GCC ivdep
+    for (size_t i = 0; i < n; ++i) { z[i] += (vz[i] + fz[i] * invMass[i] * 0.5f * dt) * dt; }
 
     const size_t rows = particles->size();
     for (size_t i = 0; i < rows; ++i) {
         pfx[i] = fx[i], pfy[i] = fy[i], pfz[i] = fz[i];
         fx[i] = 0.0f, fy[i] = 0.0f, fz[i] = 0.0f;
     }
-
 }
 
 void Verlet::correct() {
@@ -65,17 +57,17 @@ void Verlet::correct() {
 
     const float* RESTRICT invMass = particles->getCol<InvMass>();
 
-    #pragma GCC ivdep
+#pragma GCC ivdep
     for (size_t i = 0; i < n; ++i) {
         const float halfDtInvMass = 0.5f * dt * invMass[i];
         vx[i] += (pfx[i] + fx[i]) * halfDtInvMass;
     }
-    #pragma GCC ivdep
+#pragma GCC ivdep
     for (size_t i = 0; i < n; ++i) {
         const float halfDtInvMass = 0.5f * dt * invMass[i];
         vy[i] += (pfy[i] + fy[i]) * halfDtInvMass;
     }
-    #pragma GCC ivdep
+#pragma GCC ivdep
     for (size_t i = 0; i < n; ++i) {
         const float halfDtInvMass = 0.5f * dt * invMass[i];
         vz[i] += (pfz[i] + fz[i]) * halfDtInvMass;

@@ -30,7 +30,9 @@ public:
     uint32_t resolution;
 
     SurfaceGrid grid() const noexcept { return grid_; }
+
     uint32_t activeBricks() const noexcept { return activeBricks_; }
+
     uint32_t vertexCount() const noexcept { return vertexCount_; }
 
 private:

@@ -13,7 +13,9 @@
 
 #include "InputAPI.hpp"
 
-namespace Lattice { class Node; }
+namespace Lattice {
+class Node;
+}
 
 enum class ActionMode { OnPress, OnHold, OnRelease };
 enum class Target { Action, Toggle, Add, Axis };
@@ -36,8 +38,7 @@ private:
         size_t operator()(const BindKey& key) const noexcept {
             size_t h = std::hash<uint32_t>{}(key.role);
             h ^= std::hash<uint32_t>{}(key.source) + 0x9e3779b9 + (h << 6) + (h >> 2);
-            for (auto id : key.modifiers)
-                h ^= std::hash<uint32_t>{}(id) + 0x9e3779b9 + (h << 6) + (h >> 2);
+            for (auto id : key.modifiers) h ^= std::hash<uint32_t>{}(id) + 0x9e3779b9 + (h << 6) + (h >> 2);
             return h;
         }
     };
@@ -50,18 +51,22 @@ private:
         std::vector<TriggerId> modifiers;
     };
 
-    static bool sameTrigger(const TriggerChain& a, const TriggerChain& b) { return a.source == b.source && a.modifiers == b.modifiers; }
+    static bool sameTrigger(const TriggerChain& a, const TriggerChain& b) {
+        return a.source == b.source && a.modifiers == b.modifiers;
+    }
 
-    enum BindingFlags : uint8_t {
-        WasDown  = 1 << 0,
-        Down     = 1 << 1,
-        Pressed  = 1 << 2,
-        Released = 1 << 3
-    };
+    enum BindingFlags : uint8_t { WasDown = 1 << 0, Down = 1 << 1, Pressed = 1 << 2, Released = 1 << 3 };
 
-    static BindKey bindKey(Lattice::RoleId role, const TriggerChain& chain) { return {role, chain.source, chain.modifiers}; }
+    static BindKey bindKey(Lattice::RoleId role, const TriggerChain& chain) {
+        return {role, chain.source, chain.modifiers};
+    }
     static bool hasFlag(const Binding& b, BindingFlags f) { return (b.flags & f) != 0; }
-    static void setFlag(Binding& b, BindingFlags f, bool value) { if (value) b.flags |= f; else b.flags &= ~f; }
+    static void setFlag(Binding& b, BindingFlags f, bool value) {
+        if (value)
+            b.flags |= f;
+        else
+            b.flags &= ~f;
+    }
 
     struct Binding {
         Lattice::RoleId role = Lattice::InvalidRoleId;
@@ -107,7 +112,7 @@ public:
     bool released(Lattice::RoleId role) const { return any(role, BindingFlags::Released); }
 
     void clearBinds() { bindings_.clear(); }
-    
+
 private:
     ExportsView exports;
     Lattice::NodeId context_ = Lattice::InvalidNodeId;

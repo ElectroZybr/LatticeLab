@@ -40,8 +40,7 @@ public:
 
     /// One step, on the owner thread (from run() or a command).
     void step() {
-        if (!integrator_)
-            return;
+        if (!integrator_) return;
         integrator_->step();
         ++steps_;
     }
@@ -51,8 +50,7 @@ public:
         auto next = std::chrono::steady_clock::now();
         while (!stop_) {
             commands_.runUntil(next, [this] { return stop_.load(); });
-            if (stop_)
-                break;
+            if (stop_) break;
             step();
             next = std::chrono::steady_clock::now() + period_;
         }
@@ -67,8 +65,8 @@ public:
     const ParticleDynamics::ParticleStorage& particles() const override { return atoms_; }
     ParticleDynamics::BoundaryView boundaries() const override {
         return domain_ ? ParticleDynamics::BoundaryView{.space = &domain_->space(),
-                                                         .program = &domain_->geometry().program(),
-                                                         .version = domain_->version()}
+                                                        .program = &domain_->geometry().program(),
+                                                        .version = domain_->version()}
                        : ParticleDynamics::BoundaryView{};
     }
     Tasks::Queue& commands() override { return commands_; }

@@ -17,21 +17,23 @@ struct CompletionState {
     std::size_t sweepAt{64};
     std::vector<std::shared_ptr<const void>> pins;
 };
+
 struct SnapshotState {
     Stamp stamp;
     std::shared_ptr<const StorageAPI> storage;
     Completion produced;
 };
-static void notify(std::shared_ptr<CompletionState> state,
-                   const std::shared_ptr<Observer>& observer) {
+
+static void notify(std::shared_ptr<CompletionState> state, const std::shared_ptr<Observer>& observer) {
     std::function<void()> callback;
     {
         std::lock_guard lock(observer->mutex);
         callback = std::move(observer->callback);
     }
     if (!callback) return;
-    try { callback(); }
-    catch (...) {
+    try {
+        callback();
+    } catch (...) {
         std::lock_guard lock(state->mutex);
         if (!state->observerError) state->observerError = std::current_exception();
     }
@@ -39,14 +41,12 @@ static void notify(std::shared_ptr<CompletionState> state,
 }
 
 void Layout::validate() const {
-    if (!alignment || (alignment & (alignment - 1)))
-        throw Error("Alignment must be a nonzero power of two");
+    if (!alignment || (alignment & (alignment - 1))) throw Error("Alignment must be a nonzero power of two");
 }
 RangeSet::RangeSet(std::uint64_t extent, std::span<const ByteRange> ranges) {
     ranges_.reserve(ranges.size());
     for (auto r : ranges) {
-        if (r.offset > extent || r.size > extent - r.offset)
-            throw Error("Byte range exceeds storage extent");
+        if (r.offset > extent || r.size > extent - r.offset) throw Error("Byte range exceeds storage extent");
         if (r.size) ranges_.push_back(r);
     }
     std::ranges::sort(ranges_, {}, &ByteRange::offset);
@@ -55,7 +55,8 @@ RangeSet::RangeSet(std::uint64_t extent, std::span<const ByteRange> ranges) {
         if (count && r.offset <= ranges_[count - 1].offset + ranges_[count - 1].size) {
             auto& last = ranges_[count - 1];
             last.size = std::max(last.offset + last.size, r.offset + r.size) - last.offset;
-        } else ranges_[count++] = r;
+        } else
+            ranges_[count++] = r;
     }
     ranges_.resize(count);
 }
@@ -64,10 +65,12 @@ std::uint64_t RangeSet::bytes() const {
     for (auto r : ranges_) result += r.size;
     return result;
 }
-Subscription::Subscription(std::shared_ptr<Detail::Observer> observer)
-    : observer_(std::move(observer)) {}
+Subscription::Subscription(std::shared_ptr<Detail::Observer> observer) : observer_(std::move(observer)) {}
 Subscription& Subscription::operator=(Subscription&& other) noexcept {
-    if (this != &other) { reset(); observer_ = std::move(other.observer_); }
+    if (this != &other) {
+        reset();
+        observer_ = std::move(other.observer_);
+    }
     return *this;
 }
 Subscription::~Subscription() { reset(); }
@@ -80,9 +83,7 @@ void Subscription::reset() {
         removed = std::move(observer->callback);
     }
 }
-Completion::Completion() : state_(std::make_shared<Detail::CompletionState>()) {
-    state_->status = Status::Ready;
-}
+Completion::Completion() : state_(std::make_shared<Detail::CompletionState>()) { state_->status = Status::Ready; }
 Completion::Completion(std::shared_ptr<Detail::CompletionState> state) : state_(std::move(state)) {}
 Completion::Status Completion::status() const {
     std::lock_guard lock(state_->mutex);
@@ -125,8 +126,9 @@ void Completion::retain(std::shared_ptr<const void> pin) const {
     std::lock_guard lock(state_->mutex);
     if (state_->status == Status::Pending) state_->pins.push_back(std::move(pin));
 }
-CompletionSource::CompletionSource() : state_(std::make_shared<Detail::CompletionState>()),
-    abandoned_(std::make_exception_ptr(Error("Producer abandoned completion"))) {}
+CompletionSource::CompletionSource()
+    : state_(std::make_shared<Detail::CompletionState>()),
+      abandoned_(std::make_exception_ptr(Error("Producer abandoned completion"))) {}
 CompletionSource::~CompletionSource() { finish(abandoned_); }
 Completion CompletionSource::completion() const { return Completion{state_}; }
 bool CompletionSource::succeed() { return finish({}); }
@@ -202,14 +204,13 @@ Snapshot Candidate::seal(Completion produced) && {
     produced.retain(storage);
     return Snapshot{std::make_shared<Detail::SnapshotState>(stamp_, std::move(storage), std::move(produced))};
 }
-Changes Changes::since(Stamp base, std::vector<ByteRange> ranges) {
-    return {base, std::move(ranges)};
-}
+Changes Changes::since(Stamp base, std::vector<ByteRange> ranges) { return {base, std::move(ranges)}; }
 Source::Source(DatasetId dataset, std::size_t journalLimit) : dataset_(dataset), journalLimit_(journalLimit) {
     if (dataset == DatasetId{}) throw Error("Zero dataset identity");
 }
 Source::Source(DatasetId dataset, StorageProviderAPI& provider, Layout layout, PoolLimits limits,
-               std::size_t journalLimit) : Source(dataset, journalLimit) {
+               std::size_t journalLimit)
+    : Source(dataset, journalLimit) {
     pool_ = std::make_unique<BufferPool>(provider, layout, limits);
 }
 Source::~Source() { close(); }
@@ -256,16 +257,26 @@ Subscription Source::subscribe(std::function<void()> changed) {
 }
 void Source::notify() {
     std::vector<std::weak_ptr<Detail::Observer>> observers;
-    { std::lock_guard lock(mutex_); observers = observers_; }
-    for (const auto& weak : observers) if (auto observer = weak.lock()) {
-        if (auto error = Detail::invoke(observer)) {
-            std::lock_guard lock(mutex_);
-            observerError_ = error;
-        }
+    {
+        std::lock_guard lock(mutex_);
+        observers = observers_;
     }
+    for (const auto& weak : observers)
+        if (auto observer = weak.lock()) {
+            if (auto error = Detail::invoke(observer)) {
+                std::lock_guard lock(mutex_);
+                observerError_ = error;
+            }
+        }
 }
-bool Source::isClosed() const { std::lock_guard lock(mutex_); return closed_; }
-std::exception_ptr Source::observerError() const { std::lock_guard lock(mutex_); return observerError_; }
+bool Source::isClosed() const {
+    std::lock_guard lock(mutex_);
+    return closed_;
+}
+std::exception_ptr Source::observerError() const {
+    std::lock_guard lock(mutex_);
+    return observerError_;
+}
 void Source::close() {
     std::optional<Snapshot> retired;
     {
@@ -297,12 +308,12 @@ Snapshot Source::publish(WriteLease write, Changes changes, Completion produced)
         if (!head_ || *changes.base != head_->stamp || layout != head_->layout)
             throw Error("Dirty ranges require the latest stamp and the same layout");
         head_->produced.requireReady();
-    } else if (!changes.ranges.empty()) throw Error("Dirty ranges require a base stamp");
+    } else if (!changes.ranges.empty())
+        throw Error("Dirty ranges require a base stamp");
     const Stamp stamp{dataset_, version};
     std::shared_ptr<const StorageAPI> storage{std::move(write.storage_)};
     produced.retain(storage);
-    Snapshot snapshot{std::make_shared<Detail::SnapshotState>(
-        stamp, std::move(storage), std::move(produced))};
+    Snapshot snapshot{std::make_shared<Detail::SnapshotState>(stamp, std::move(storage), std::move(produced))};
     journal_.push_back({stamp, changes.base, std::move(ranges)});
     while (journal_.size() > journalLimit_) journal_.pop_front();
     std::optional<Snapshot> retired;
@@ -327,7 +338,8 @@ ChangePlan Source::changesSince(Stamp base, const Snapshot& target) const {
     };
     if (base == target.stamp()) return {false, RangeSet{extent, {}}};
     if (base.dataset != dataset_ || base.version.epoch != target.stamp().version.epoch ||
-        base.version > target.stamp().version) return full();
+        base.version > target.stamp().version)
+        return full();
     std::lock_guard lock(mutex_);
     std::vector<ByteRange> ranges;
     auto current = base;
@@ -363,7 +375,10 @@ Replica::Result Replica::publish(const Snapshot& candidate) {
 }
 void Replica::clear() {
     std::optional<Snapshot> retired;
-    { std::lock_guard lock(mutex_); retired.swap(visible_); }
+    {
+        std::lock_guard lock(mutex_);
+        retired.swap(visible_);
+    }
 }
 std::optional<ReadLease> Replica::tryRead() const {
     std::lock_guard lock(mutex_);

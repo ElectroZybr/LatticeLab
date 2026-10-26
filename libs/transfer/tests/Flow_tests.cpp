@@ -22,10 +22,14 @@ public:
         return true;
     }
 };
+
 // Deterministic delivery control for tests only; production uses Tasks::Queue.
 class Queued final : public ExecutorAPI {
 public:
-    bool post(std::function<void()> task) override { tasks.push_back(std::move(task)); return true; }
+    bool post(std::function<void()> task) override {
+        tasks.push_back(std::move(task));
+        return true;
+    }
     void run() {
         while (!tasks.empty()) {
             auto task = std::move(tasks.front());
@@ -35,8 +39,12 @@ public:
     }
     std::deque<std::function<void()>> tasks;
 };
-template<class F> void rejects(F f) {
-    try { f(); } catch (const Lattice::ExceptionBase&) { return; }
+
+template<class F>
+void rejects(F f) {
+    try {
+        f();
+    } catch (const Lattice::ExceptionBase&) { return; }
     throw std::runtime_error("Expected Transfer rejection");
 }
 Stamp publish(Source& source, unsigned char value, Changes changes = Changes::full(), Completion produced = {}) {
@@ -47,7 +55,9 @@ Stamp publish(Source& source, unsigned char value, Changes changes = Changes::fu
 }
 class Delayed final : public TransportAPI {
 public:
-    TransportSupport inspect(const TransferIntent&) const override { return {.full = true, .delta = true, .rejection = {}}; }
+    TransportSupport inspect(const TransferIntent&) const override {
+        return {.full = true, .delta = true, .rejection = {}};
+    }
     Operation start(TransferJob job) override {
         auto work = std::make_shared<OperationSource>(std::move(job));
         auto operation = work->operation();
@@ -76,7 +86,10 @@ public:
         }
         if (closed && pending.empty()) drained.succeed();
     }
-    void close() override { closed = true; if (pending.empty()) drained.succeed(); }
+    void close() override {
+        closed = true;
+        if (pending.empty()) drained.succeed();
+    }
     Completion drain() const override { return drained.completion(); }
     std::deque<std::shared_ptr<OperationSource>> pending;
     std::size_t starts{};
@@ -118,7 +131,10 @@ TEST(Transfer_single_buffer_alias_and_notification, Lattice::Fixture) {
     Link link{source, memory, transport, executor};
     std::optional<ReadLease> slow;
     int updates = 0;
-    auto token = link.followLatest([&](ReadLease read) { ++updates; slow = std::move(read); });
+    auto token = link.followLatest([&](ReadLease read) {
+        ++updates;
+        slow = std::move(read);
+    });
     auto first = publish(source, 1);
     const auto* allocation = &slow->storage();
     REQUIRE(updates == 1);
@@ -239,7 +255,9 @@ TEST(Transfer_latest_coalescing_and_queued_close, Lattice::Fixture) {
         ++updates;
         last = static_cast<unsigned char>(Cpu::map(read).front());
     });
-    send(1); send(2); send(3);
+    send(1);
+    send(2);
+    send(3);
     executor.run();
     REQUIRE(updates == 1 && last == 3);
     REQUIRE(link.stats().copiedBytes == 16);

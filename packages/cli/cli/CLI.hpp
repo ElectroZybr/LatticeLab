@@ -23,7 +23,7 @@ namespace Console {
  @brief Интерактивный интерфейс управления runtime Lattice
 
  обрабатывает подключенные терминалы, позволяет работать с экспортируемыми параметрами
- позволяет просматривать, вызывать, менять значения параметров и таблиц. 
+ позволяет просматривать, вызывать, менять значения параметров и таблиц.
  предоставляет навигацию по дереву компонентов.
 
  Инфраструктурный объект: получает runtime views через конструктор, а текущий набор
@@ -71,6 +71,7 @@ private:
         std::string path;
         std::optional<Terminal::Menu> menu;
     };
+
     /// Give a reply to its terminal: text, navigation, a menu (as text where it cannot be shown).
     void deliver(Terminal& terminal, Reply& reply);
     struct Session {
@@ -82,11 +83,13 @@ private:
         size_t pending = 0;
         std::deque<Reply> replies;
     };
+
     struct Request {
         uint64_t session;
         std::string line;
         bool startup = false;
     };
+
     std::mutex mutex_;
     std::vector<Session> sessions_;
     std::deque<Request> requests_;

@@ -27,9 +27,7 @@ struct Params {
     glm::uvec4 capacity;
 };
 
-struct Counters {
-    uint32_t slots, vertices, indices, edges;
-};
+struct Counters { uint32_t slots, vertices, indices, edges; };
 
 constexpr uint32_t BrickCells = SdfMesh::Brick * SdfMesh::Brick * SdfMesh::Brick;
 constexpr uint32_t BrickCorners = (SdfMesh::Brick + 1) * (SdfMesh::Brick + 1) * (SdfMesh::Brick + 1);
@@ -49,8 +47,9 @@ constexpr std::array<Wgpu::LayoutEntry, 9> Entries{{
 }};
 
 std::unique_ptr<Wgpu::Buffer> storage(Wgpu::Device& device, uint64_t bytes, const char* label) {
-    return std::make_unique<Wgpu::Buffer>(device, Wgpu::BufferDesc{.size = std::max<uint64_t>(bytes, 4),
-        .usage = Wgpu::BufferUsage::Storage, .label = label});
+    return std::make_unique<Wgpu::Buffer>(
+        device,
+        Wgpu::BufferDesc{.size = std::max<uint64_t>(bytes, 4), .usage = Wgpu::BufferUsage::Storage, .label = label});
 }
 
 }
@@ -58,8 +57,9 @@ std::unique_ptr<Wgpu::Buffer> storage(Wgpu::Device& device, uint64_t bytes, cons
 struct SdfMesh::Pipelines {
     Pipelines(Wgpu::Device& device, Wgpu::BindingLayout& layout, const Boundaries::Program& program)
         : shader(device, {.source = std::string(Boundaries::Wgpu::geometrySource()) +
-              Boundaries::Wgpu::generateDistance(program, "sdfDistance") + std::string(Wgpu::shaderText(Shader)),
-              .label = "sdf-mesh"}),
+                                    Boundaries::Wgpu::generateDistance(program, "sdfDistance") +
+                                    std::string(Wgpu::shaderText(Shader)),
+                          .label = "sdf-mesh"}),
           clear(device, shader, {.layouts = {&layout}, .entry = "clear", .label = "sdf-mesh/clear"}),
           classify(device, shader, {.layouts = {&layout}, .entry = "classify", .label = "sdf-mesh/classify"}),
           sample(device, shader, {.layouts = {&layout}, .entry = "sample", .label = "sdf-mesh/sample"}),
@@ -72,31 +72,28 @@ struct SdfMesh::Pipelines {
 };
 
 SdfMesh::SdfMesh(Wgpu::Device& device, const GpuBoundaries& boundaries, uint32_t resolution)
-    : GpuMesh(device, "sdf-mesh"),
-      resolution(resolution),
-      boundaries_(boundaries),
-      device_(device),
+    : GpuMesh(device, "sdf-mesh"), resolution(resolution), boundaries_(boundaries), device_(device),
       layout_(device, Entries, "sdf-mesh"),
-      params_(device, {.size = sizeof(Params), .usage = Wgpu::BufferUsage::Uniform | Wgpu::BufferUsage::CopyDestination,
-          .label = "sdf-mesh/params"}),
+      params_(device, {.size = sizeof(Params),
+                       .usage = Wgpu::BufferUsage::Uniform | Wgpu::BufferUsage::CopyDestination,
+                       .label = "sdf-mesh/params"}),
       counters_(device, {.size = sizeof(Counters),
-          .usage = Wgpu::BufferUsage::Storage | Wgpu::BufferUsage::CopyDestination | Wgpu::BufferUsage::CopySource,
-          .label = "sdf-mesh/counters"}) {
+                         .usage = Wgpu::BufferUsage::Storage | Wgpu::BufferUsage::CopyDestination |
+                                  Wgpu::BufferUsage::CopySource,
+                         .label = "sdf-mesh/counters"}) {
     build();
 }
 
 SdfMesh::~SdfMesh() = default;
 
 bool SdfMesh::update() {
-    if (boundaries_.version() == builtVersion_ && resolution == builtResolution_)
-        return false;
+    if (boundaries_.version() == builtVersion_ && resolution == builtResolution_) return false;
     build();
     return true;
 }
 
 void SdfMesh::prepare(const Boundaries::Wgpu::GpuGeometry& geometry, const Boundaries::Space& space) {
-    if (!resolution)
-        throw Error("resolution must be positive");
+    if (!resolution) throw Error("resolution must be positive");
     const glm::vec3 size = space.size();
     const float cell = std::max({size.x, size.y, size.z}) / float(resolution);
     const glm::uvec3 bricks = glm::max(glm::uvec3(glm::ceil(size / (cell * float(Brick)))), glm::uvec3(1u));
@@ -106,8 +103,8 @@ void SdfMesh::prepare(const Boundaries::Wgpu::GpuGeometry& geometry, const Bound
         const uint64_t total = uint64_t(bricks.x) * bricks.y * bricks.z;
         slotOf_ = storage(device_, total * 4, "sdf-mesh/slot-of");
         // A first guess from the area of the box in bricks; run() grows what overflows.
-        const uint64_t area = 2ull * (uint64_t(bricks.x) * bricks.y + uint64_t(bricks.y) * bricks.z +
-            uint64_t(bricks.z) * bricks.x);
+        const uint64_t area =
+            2ull * (uint64_t(bricks.x) * bricks.y + uint64_t(bricks.y) * bricks.z + uint64_t(bricks.z) * bricks.x);
         capacity_ = {uint32_t(std::min(total, area * 2)), 0, 0};
         capacity_[1] = capacity_[0] * 128;
         capacity_[2] = capacity_[1] * 7;
@@ -131,14 +128,10 @@ bool SdfMesh::run(const Boundaries::Wgpu::GpuGeometry& geometry) {
     reserveEdges(uint64_t(capacity_[3]) * sizeof(MeshEdge));
 
     const std::array bindings{
-        Wgpu::Binding{.binding = 0, .buffer = &geometry.code()},
-        Wgpu::Binding{.binding = 1, .buffer = &params_},
-        Wgpu::Binding{.binding = 2, .buffer = &counters_},
-        Wgpu::Binding{.binding = 3, .buffer = slotOf_.get()},
-        Wgpu::Binding{.binding = 4, .buffer = brickOf_.get()},
-        Wgpu::Binding{.binding = 5, .buffer = slotData_.get()},
-        Wgpu::Binding{.binding = 6, .buffer = vertices()},
-        Wgpu::Binding{.binding = 7, .buffer = indices()},
+        Wgpu::Binding{.binding = 0, .buffer = &geometry.code()}, Wgpu::Binding{.binding = 1, .buffer = &params_},
+        Wgpu::Binding{.binding = 2, .buffer = &counters_},       Wgpu::Binding{.binding = 3, .buffer = slotOf_.get()},
+        Wgpu::Binding{.binding = 4, .buffer = brickOf_.get()},   Wgpu::Binding{.binding = 5, .buffer = slotData_.get()},
+        Wgpu::Binding{.binding = 6, .buffer = vertices()},       Wgpu::Binding{.binding = 7, .buffer = indices()},
         Wgpu::Binding{.binding = 8, .buffer = edges()},
     };
     set_.reset();
@@ -198,8 +191,7 @@ void SdfMesh::build() {
     const uint64_t before = Wgpu::errorCount();
     prepare(*geometry, *space);
     // An overflow grows the capacities and runs again; the counts of the first run are exact.
-    if (!run(*geometry) && !run(*geometry))
-        throw Error("surface does not fit the grown buffers");
+    if (!run(*geometry) && !run(*geometry)) throw Error("surface does not fit the grown buffers");
     if (Wgpu::errorCount() != before)
         throw Error("the GPU rejected the surface nets passes (see the WGPU error above)");
 }

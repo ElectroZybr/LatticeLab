@@ -34,6 +34,7 @@ struct Flight {
     bool armed{}, readback{};
     std::exception_ptr error;
 };
+
 struct TransportState : std::enable_shared_from_this<TransportState> {
     TransportState(::Wgpu::Device& device, Limits limits) : device(device), limits(limits) {
         if (!limits.inFlight) throw Error("GPU transport requires a nonzero in-flight limit");
@@ -76,9 +77,10 @@ struct TransportState : std::enable_shared_from_this<TransportState> {
             free.pop_back();
         }
         makeRoom(bytes);
-        auto result = std::make_unique<::Wgpu::Buffer>(device, ::Wgpu::BufferDesc{
-            .size = static_cast<std::size_t>(bytes), .usage = Usage::MapRead | Usage::CopyDestination,
-            .label = "Transfer/readback"});
+        auto result = std::make_unique<::Wgpu::Buffer>(
+            device, ::Wgpu::BufferDesc{.size = static_cast<std::size_t>(bytes),
+                                       .usage = Usage::MapRead | Usage::CopyDestination,
+                                       .label = "Transfer/readback"});
         allocated += bytes;
         ++buffers;
         ++allocations;
@@ -87,16 +89,22 @@ struct TransportState : std::enable_shared_from_this<TransportState> {
     void finish(const std::shared_ptr<Flight>& flight, std::exception_ptr error) {
         if (flight->error) error = flight->error;
         if (flight->stage) {
-            if (closed) { allocated -= flight->stage->size(); --buffers; flight->stage.reset(); }
-            else free.push_back(std::move(flight->stage));
+            if (closed) {
+                allocated -= flight->stage->size();
+                --buffers;
+                flight->stage.reset();
+            } else
+                free.push_back(std::move(flight->stage));
         }
         uploads -= flight->upload;
         flight->upload = 0;
         std::erase(active, flight);
         if (flight->work.cancelRequested() && !error)
             error = std::make_exception_ptr(Error("GPU operation cancelled after physical completion"));
-        if (error) flight->work.fail(error, flight->stats);
-        else flight->work.succeed(flight->stats);
+        if (error)
+            flight->work.fail(error, flight->stats);
+        else
+            flight->work.succeed(flight->stats);
         if (closed && active.empty()) drained.succeed();
         if (active.empty()) keepAlive.reset();
     }
@@ -105,7 +113,8 @@ struct TransportState : std::enable_shared_from_this<TransportState> {
         try {
             auto self = shared_from_this();
             if (flight->readback && !flight->error) {
-                device.mapReadAsync(*flight->stage, flight->ranges.bytes(),
+                device.mapReadAsync(
+                    *flight->stage, flight->ranges.bytes(),
                     [flight](std::span<const std::byte> mapped) {
                         auto destination = Cpu::map(flight->work.job().destination());
                         const auto logical = flight->work.job().source().layout().bytes;
@@ -115,13 +124,21 @@ struct TransportState : std::enable_shared_from_this<TransportState> {
                             std::copy_n(mapped.begin() + packed, count, destination.begin() + range.offset);
                             packed += range.size;
                         }
-                    }, [self, flight](std::exception_ptr error) { self->finish(flight, error); });
-            } else device.onSubmittedWorkDone([self, flight](std::exception_ptr error) { self->finish(flight, error); });
-        } catch (...) { flight->armed = false; throw; }
+                    },
+                    [self, flight](std::exception_ptr error) { self->finish(flight, error); });
+            } else
+                device.onSubmittedWorkDone([self, flight](std::exception_ptr error) { self->finish(flight, error); });
+        } catch (...) {
+            flight->armed = false;
+            throw;
+        }
     }
     void close() {
         closed = true;
-        for (auto& buffer : free) { allocated -= buffer->size(); --buffers; }
+        for (auto& buffer : free) {
+            allocated -= buffer->size();
+            --buffers;
+        }
         free.clear();
         if (active.empty()) drained.succeed();
     }
@@ -136,16 +153,15 @@ TransportSupport Transport::inspect(const TransferIntent& intent) const {
     auto* sourceCpu = dynamic_cast<const Cpu::Storage*>(&intent.source.storage());
     auto* targetGpu = dynamic_cast<const Provider*>(&intent.destination);
     auto* targetCpu = dynamic_cast<const Cpu::Provider*>(&intent.destination);
-    const bool gpuTarget = targetGpu && &targetGpu->device() == &state.device &&
-        ::Wgpu::has(targetGpu->usage(), Usage::CopyDestination);
+    const bool gpuTarget =
+        targetGpu && &targetGpu->device() == &state.device && ::Wgpu::has(targetGpu->usage(), Usage::CopyDestination);
     const bool gpuSource = on(sourceGpu, state.device, Usage::CopySource);
     const bool alias = targetGpu && &targetGpu->device() == &state.device &&
-        targetGpu->acceptsAlias(intent.source.storage(), intent.requirements);
+                       targetGpu->acceptsAlias(intent.source.storage(), intent.requirements);
     const bool canCopy = (sourceCpu && gpuTarget) || (gpuSource && (gpuTarget || targetCpu));
     if (state.closed || intent.requirements || (!canCopy && !alias))
         return {.rejection = "Unsupported GPU direction/device/usage/requirements or closed transport"};
-    return {.full = canCopy, .delta = canCopy,
-            .alias = alias, .rejection = {}};
+    return {.full = canCopy, .delta = canCopy, .alias = alias, .rejection = {}};
 }
 Operation Transport::start(TransferJob job) {
     auto state = state_;
@@ -158,15 +174,16 @@ Operation Transport::start(TransferJob job) {
     auto* toGpu = dynamic_cast<Storage*>(&job.destination().storage());
     auto* toCpu = dynamic_cast<Cpu::Storage*>(&job.destination().storage());
     if (!((fromCpu && on(toGpu, state->device, Usage::CopyDestination)) ||
-        (on(fromGpu, state->device, Usage::CopySource) &&
-         (toCpu || on(toGpu, state->device, Usage::CopyDestination)))))
+          (on(fromGpu, state->device, Usage::CopySource) &&
+           (toCpu || on(toGpu, state->device, Usage::CopyDestination)))))
         throw Error("Incompatible actual GPU transfer resources");
     const Storage* baseGpu = nullptr;
     if (job.base()) {
         if (toGpu) {
             baseGpu = dynamic_cast<const Storage*>(&job.base()->storage());
             if (!on(baseGpu, state->device, Usage::CopySource)) throw Error("Invalid GPU delta base");
-        } else if (!dynamic_cast<const Cpu::Storage*>(&job.base()->storage())) throw Error("Invalid CPU delta base");
+        } else if (!dynamic_cast<const Cpu::Storage*>(&job.base()->storage()))
+            throw Error("Invalid CPU delta base");
     }
     auto ranges = expanded(job);
     auto flight = std::make_shared<Detail::Flight>(std::move(job), std::move(ranges));
@@ -212,7 +229,8 @@ Operation Transport::start(TransferJob job) {
                 const auto end = range.offset + range.size;
                 const auto whole = std::min(end, logical & ~std::uint64_t{3});
                 if (whole > range.offset)
-                    state->device.writeBuffer(toGpu->buffer(), range.offset, bytes.subspan(range.offset, whole - range.offset));
+                    state->device.writeBuffer(toGpu->buffer(), range.offset,
+                                              bytes.subspan(range.offset, whole - range.offset));
                 if (end > logical) {
                     std::array<std::byte, 4> tail{};
                     const auto begin = end - 4;
@@ -230,8 +248,8 @@ Operation Transport::start(TransferJob job) {
             }
             std::uint64_t packed = 0;
             for (auto range : flight->ranges.ranges()) {
-                commands.copyBuffer(fromGpu->buffer(), range.offset,
-                    toGpu ? toGpu->buffer() : *flight->stage, toGpu ? range.offset : packed, range.size);
+                commands.copyBuffer(fromGpu->buffer(), range.offset, toGpu ? toGpu->buffer() : *flight->stage,
+                                    toGpu ? range.offset : packed, range.size);
                 packed += range.size;
             }
             commands.submit();
@@ -243,8 +261,11 @@ Operation Transport::start(TransferJob job) {
         if (submitted) {
             // Keep all pins after a partially submitted failure; progress retries
             // fence registration if allocation of callback state itself failed.
-            try { state->arm(flight); } catch (...) {}
-        } else state->finish(flight, flight->error);
+            try {
+                state->arm(flight);
+            } catch (...) {}
+        } else
+            state->finish(flight, flight->error);
     }
     return operation;
 }
@@ -252,9 +273,12 @@ void Transport::progress() {
     auto state = state_;
     state->device.progress();
     const auto pending = state->active;
-    for (const auto& flight : pending) if (!flight->armed) {
-        try { state->arm(flight); } catch (...) { flight->error = std::current_exception(); }
-    }
+    for (const auto& flight : pending)
+        if (!flight->armed) {
+            try {
+                state->arm(flight);
+            } catch (...) { flight->error = std::current_exception(); }
+        }
 }
 void Transport::close() { state_->close(); }
 Completion Transport::drain() const {
@@ -262,7 +286,7 @@ Completion Transport::drain() const {
     return state_->drained.completion();
 }
 Stats Transport::stats() const {
-    return {state_->active.size(), state_->buffers, state_->allocated + state_->uploads,
-            state_->allocations, state_->reuses};
+    return {state_->active.size(), state_->buffers, state_->allocated + state_->uploads, state_->allocations,
+            state_->reuses};
 }
 }

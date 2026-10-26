@@ -18,6 +18,7 @@
 class GpuBoundaries final {
 public:
     explicit GpuBoundaries(Wgpu::Device& device) : device_(device) {}
+
     GpuBoundaries(Wgpu::Device& device, ParticleDynamics::ParticleSystemAPI& system);
     ~GpuBoundaries();
 
@@ -25,11 +26,14 @@ public:
     void update();
 
     void detach() noexcept { attached_ = false; }
+
     bool idle() const noexcept { return !pending_; }
 
     /// Null until boundaries arrive (or when the simulation has none).
     const Boundaries::Wgpu::GpuGeometry* geometry() const noexcept { return geometry_.get(); }
+
     const Boundaries::Space* space() const noexcept { return space_ ? &*space_ : nullptr; }
+
     uint64_t version() const noexcept { return version_; }
 
 private:

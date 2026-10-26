@@ -1,10 +1,8 @@
 #pragma once
 
-
 #include <Lattice/kernel/PipelineAPI.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
 #include <particledynamics/ParticleStorage.hpp>
-
 
 namespace Integrators {
 
@@ -13,12 +11,13 @@ namespace Integrators {
 /// updates the velocities with the mean of the old and new forces.
 class Verlet final : public ParticleDynamics::IntegratorAPI {
 public:
-    struct PrevForceX {using type = float;};
-    struct PrevForceY {using type = float;};
-    struct PrevForceZ {using type = float;};
+    // clang-format off
+    struct PrevForceX { using type = float; };
+    struct PrevForceY { using type = float; };
+    struct PrevForceZ { using type = float; };
+    // clang-format on
 
-    Verlet(ParticleDynamics::ParticleStorage& storage, Lattice::PipelineAPI& rest)
-        : particles(&storage), rest_(&rest) {
+    Verlet(ParticleDynamics::ParticleStorage& storage, Lattice::PipelineAPI& rest) : particles(&storage), rest_(&rest) {
         particles->addCol<PrevForceX>();
         particles->addCol<PrevForceY>();
         particles->addCol<PrevForceZ>();

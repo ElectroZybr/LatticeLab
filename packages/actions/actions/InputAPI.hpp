@@ -8,7 +8,6 @@
 
 #include <glm/glm.hpp>
 
-
 using TriggerId = uint32_t;
 inline constexpr TriggerId InvalidTriggerId = std::numeric_limits<TriggerId>::max();
 enum class InputKind : uint8_t { Button, Axis, Axis2 };
@@ -19,7 +18,6 @@ struct Trigger {
 };
 
 using TriggerRegistry = Lattice::ObjectRegistry<Trigger, TriggerId, std::string>;
-
 
 /// Plain input device contract. Registration and ownership belong to composition.
 class InputAPI {

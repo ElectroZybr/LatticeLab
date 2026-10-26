@@ -8,24 +8,23 @@
 
 namespace Wgpu {
 
-
 WGPUTextureFormat nativeFormat(TextureFormat format) {
     switch (format) {
-        case TextureFormat::R8Unorm:             return WGPUTextureFormat_R8Unorm;
-        case TextureFormat::RG8Unorm:            return WGPUTextureFormat_RG8Unorm;
-        case TextureFormat::RGBA8Unorm:          return WGPUTextureFormat_RGBA8Unorm;
-        case TextureFormat::BGRA8Unorm:          return WGPUTextureFormat_BGRA8Unorm;
-        case TextureFormat::R16Float:            return WGPUTextureFormat_R16Float;
-        case TextureFormat::RG16Float:           return WGPUTextureFormat_RG16Float;
-        case TextureFormat::RGBA16Float:         return WGPUTextureFormat_RGBA16Float;
-        case TextureFormat::R32Float:            return WGPUTextureFormat_R32Float;
-        case TextureFormat::RG32Float:           return WGPUTextureFormat_RG32Float;
-        case TextureFormat::RGBA32Float:         return WGPUTextureFormat_RGBA32Float;
-        case TextureFormat::Depth16Unorm:        return WGPUTextureFormat_Depth16Unorm;
-        case TextureFormat::Depth24Plus:         return WGPUTextureFormat_Depth24Plus;
-        case TextureFormat::Depth24PlusStencil8: return WGPUTextureFormat_Depth24PlusStencil8;
-        case TextureFormat::Depth32Float:        return WGPUTextureFormat_Depth32Float;
-        default:                                 return WGPUTextureFormat_Undefined;
+    case TextureFormat::R8Unorm: return WGPUTextureFormat_R8Unorm;
+    case TextureFormat::RG8Unorm: return WGPUTextureFormat_RG8Unorm;
+    case TextureFormat::RGBA8Unorm: return WGPUTextureFormat_RGBA8Unorm;
+    case TextureFormat::BGRA8Unorm: return WGPUTextureFormat_BGRA8Unorm;
+    case TextureFormat::R16Float: return WGPUTextureFormat_R16Float;
+    case TextureFormat::RG16Float: return WGPUTextureFormat_RG16Float;
+    case TextureFormat::RGBA16Float: return WGPUTextureFormat_RGBA16Float;
+    case TextureFormat::R32Float: return WGPUTextureFormat_R32Float;
+    case TextureFormat::RG32Float: return WGPUTextureFormat_RG32Float;
+    case TextureFormat::RGBA32Float: return WGPUTextureFormat_RGBA32Float;
+    case TextureFormat::Depth16Unorm: return WGPUTextureFormat_Depth16Unorm;
+    case TextureFormat::Depth24Plus: return WGPUTextureFormat_Depth24Plus;
+    case TextureFormat::Depth24PlusStencil8: return WGPUTextureFormat_Depth24PlusStencil8;
+    case TextureFormat::Depth32Float: return WGPUTextureFormat_Depth32Float;
+    default: return WGPUTextureFormat_Undefined;
     }
 }
 
@@ -38,17 +37,14 @@ Buffer::Buffer(Device& device, const BufferDesc& desc)
     nativeDesc.mappedAtCreation = false;
 
     buffer_ = wgpuDeviceCreateBuffer(device.native(), &nativeDesc);
-    if (!buffer_)
-        throw Lattice::Exception<Buffer>("failed to create buffer '{}'", desc.label);
+    if (!buffer_) throw Lattice::Exception<Buffer>("failed to create buffer '{}'", desc.label);
 }
 
 Buffer::~Buffer() {
-    if (buffer_)
-        wgpuBufferRelease(buffer_);
+    if (buffer_) wgpuBufferRelease(buffer_);
 }
 
-Texture::Texture(Device& device, const TextureDesc& desc)
-    : Tracked(device, "Texture", desc.label, 0) {
+Texture::Texture(Device& device, const TextureDesc& desc) : Tracked(device, "Texture", desc.label, 0) {
     WGPUTextureDescriptor nativeDesc{};
     nativeDesc.label = nativeString(desc.label);
     nativeDesc.size = {desc.width, desc.height, desc.depth};
@@ -59,8 +55,7 @@ Texture::Texture(Device& device, const TextureDesc& desc)
     nativeDesc.usage = static_cast<WGPUTextureUsage>(desc.usage);
 
     texture_ = wgpuDeviceCreateTexture(device.native(), &nativeDesc);
-    if (!texture_)
-        throw Lattice::Exception<Texture>("failed to create texture '{}'", desc.label);
+    if (!texture_) throw Lattice::Exception<Texture>("failed to create texture '{}'", desc.label);
     view_ = wgpuTextureCreateView(texture_, nullptr);
     if (!view_) {
         wgpuTextureRelease(texture_);
@@ -72,14 +67,11 @@ Texture::Texture(Device& device, const TextureDesc& desc)
 }
 
 Texture::~Texture() {
-    if (view_)
-        wgpuTextureViewRelease(view_);
-    if (texture_)
-        wgpuTextureRelease(texture_);
+    if (view_) wgpuTextureViewRelease(view_);
+    if (texture_) wgpuTextureRelease(texture_);
 }
 
-Shader::Shader(Device& device, const ShaderDesc& desc)
-    : Tracked(device, "Shader", desc.label, 0) {
+Shader::Shader(Device& device, const ShaderDesc& desc) : Tracked(device, "Shader", desc.label, 0) {
     WGPUShaderSourceWGSL source{};
     source.chain.sType = WGPUSType_ShaderSourceWGSL;
     source.code = nativeString(desc.source);
@@ -89,22 +81,20 @@ Shader::Shader(Device& device, const ShaderDesc& desc)
     nativeDesc.label = nativeString(desc.label);
 
     shader_ = wgpuDeviceCreateShaderModule(device.native(), &nativeDesc);
-    if (!shader_)
-        throw Lattice::Exception<Shader>("failed to create shader '{}'", desc.label);
+    if (!shader_) throw Lattice::Exception<Shader>("failed to create shader '{}'", desc.label);
 }
 
 Shader::~Shader() {
-    if (shader_)
-        wgpuShaderModuleRelease(shader_);
+    if (shader_) wgpuShaderModuleRelease(shader_);
 }
 
 namespace {
 
 WGPUBufferBindingType nativeBindingType(BindingType type) {
     switch (type) {
-        case BindingType::Uniform:         return WGPUBufferBindingType_Uniform;
-        case BindingType::Storage:         return WGPUBufferBindingType_Storage;
-        case BindingType::ReadOnlyStorage: return WGPUBufferBindingType_ReadOnlyStorage;
+    case BindingType::Uniform: return WGPUBufferBindingType_Uniform;
+    case BindingType::Storage: return WGPUBufferBindingType_Storage;
+    case BindingType::ReadOnlyStorage: return WGPUBufferBindingType_ReadOnlyStorage;
     }
     return WGPUBufferBindingType_Undefined;
 }
@@ -116,7 +106,8 @@ ComputePipeline::ComputePipeline(Device& device, Shader& shader, const ComputePi
     std::vector<WGPUBindGroupLayout> groups;
     for (const BindingLayout* group : desc.layouts) {
         if (!group)
-            throw Lattice::Exception<ComputePipeline>("pipeline '{}': layout of group {} is null", desc.label, groups.size());
+            throw Lattice::Exception<ComputePipeline>("pipeline '{}': layout of group {} is null", desc.label,
+                                                      groups.size());
         groups.push_back(group->native());
     }
     WGPUPipelineLayoutDescriptor layoutDesc{};
@@ -124,8 +115,7 @@ ComputePipeline::ComputePipeline(Device& device, Shader& shader, const ComputePi
     layoutDesc.bindGroupLayoutCount = groups.size();
     layoutDesc.bindGroupLayouts = groups.data();
     WGPUPipelineLayout layout = wgpuDeviceCreatePipelineLayout(device.native(), &layoutDesc);
-    if (!layout)
-        throw Lattice::Exception<ComputePipeline>("failed to create layout of pipeline '{}'", desc.label);
+    if (!layout) throw Lattice::Exception<ComputePipeline>("failed to create layout of pipeline '{}'", desc.label);
 
     WGPUComputePipelineDescriptor pipeline{};
     pipeline.label = nativeString(desc.label);
@@ -134,13 +124,11 @@ ComputePipeline::ComputePipeline(Device& device, Shader& shader, const ComputePi
     pipeline.compute.entryPoint = nativeString(desc.entry);
     pipeline_ = wgpuDeviceCreateComputePipeline(device.native(), &pipeline);
     wgpuPipelineLayoutRelease(layout);
-    if (!pipeline_)
-        throw Lattice::Exception<ComputePipeline>("failed to create pipeline '{}'", desc.label);
+    if (!pipeline_) throw Lattice::Exception<ComputePipeline>("failed to create pipeline '{}'", desc.label);
 }
 
 ComputePipeline::~ComputePipeline() {
-    if (pipeline_)
-        wgpuComputePipelineRelease(pipeline_);
+    if (pipeline_) wgpuComputePipelineRelease(pipeline_);
 }
 
 BindingLayout::BindingLayout(Device& device, std::span<const LayoutEntry> entries, std::string label)
@@ -156,13 +144,11 @@ BindingLayout::BindingLayout(Device& device, std::span<const LayoutEntry> entrie
     desc.entryCount = native.size();
     desc.entries = native.data();
     layout_ = wgpuDeviceCreateBindGroupLayout(device.native(), &desc);
-    if (!layout_)
-        throw Lattice::Exception<BindingLayout>("failed to create bind group layout '{}'", label);
+    if (!layout_) throw Lattice::Exception<BindingLayout>("failed to create bind group layout '{}'", label);
 }
 
 BindingLayout::~BindingLayout() {
-    if (layout_)
-        wgpuBindGroupLayoutRelease(layout_);
+    if (layout_) wgpuBindGroupLayoutRelease(layout_);
 }
 
 BindingSet::BindingSet(Device& device, BindingLayout& layout, std::span<const Binding> bindings)
@@ -174,8 +160,7 @@ void BindingSet::create(WGPUBindGroupLayout layout, std::span<const Binding> bin
     std::vector<WGPUBindGroupEntry> entries;
     entries.reserve(bindings.size());
     for (const auto& binding : bindings) {
-        if (!binding.buffer)
-            throw Lattice::Exception<BindingSet>("binding {} has no buffer", binding.binding);
+        if (!binding.buffer) throw Lattice::Exception<BindingSet>("binding {} has no buffer", binding.binding);
         WGPUBindGroupEntry entry{};
         entry.binding = binding.binding;
         entry.buffer = binding.buffer->native();
@@ -190,13 +175,11 @@ void BindingSet::create(WGPUBindGroupLayout layout, std::span<const Binding> bin
     desc.entries = entries.data();
 
     bindGroup_ = wgpuDeviceCreateBindGroup(device().native(), &desc);
-    if (!bindGroup_)
-        throw Lattice::Exception<BindingSet>("failed to create bind group");
+    if (!bindGroup_) throw Lattice::Exception<BindingSet>("failed to create bind group");
 }
 
 BindingSet::~BindingSet() {
-    if (bindGroup_)
-        wgpuBindGroupRelease(bindGroup_);
+    if (bindGroup_) wgpuBindGroupRelease(bindGroup_);
 }
 
 }

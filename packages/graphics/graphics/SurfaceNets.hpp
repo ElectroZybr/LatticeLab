@@ -14,7 +14,10 @@ struct SurfaceGrid {
     glm::uvec3 cells;
 
     glm::uvec3 corners() const noexcept { return cells + 1u; }
-    size_t sampleCount() const noexcept { const auto c = corners(); return size_t(c.x) * c.y * c.z; }
+    size_t sampleCount() const noexcept {
+        const auto c = corners();
+        return size_t(c.x) * c.y * c.z;
+    }
     glm::vec3 corner(glm::uvec3 index) const noexcept { return origin + glm::vec3(index) * cellSize; }
 };
 
@@ -26,8 +29,7 @@ std::vector<float> sampleGrid(const SurfaceGrid& grid, Distance&& distance) {
     const glm::uvec3 n = grid.corners();
     for (uint32_t z = 0; z < n.z; ++z)
         for (uint32_t y = 0; y < n.y; ++y)
-            for (uint32_t x = 0; x < n.x; ++x)
-                samples.push_back(distance(grid.corner({x, y, z})));
+            for (uint32_t x = 0; x < n.x; ++x) samples.push_back(distance(grid.corner({x, y, z})));
     return samples;
 }
 

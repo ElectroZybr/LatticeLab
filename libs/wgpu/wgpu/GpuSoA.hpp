@@ -60,6 +60,7 @@ public:
 
     /// Mirror: stop requesting copies; one already requested still completes.
     void detach() noexcept { attached_ = false; }
+
     /// Mirror: no copy is requested or running — safe to destroy.
     bool idle() const noexcept { return !pending_; }
 

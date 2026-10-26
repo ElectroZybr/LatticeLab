@@ -13,15 +13,15 @@ public:
             return triggers.create({.name = std::string(name), .kind = kind});
         };
 
-        buttons_[GLFW_MOUSE_BUTTON_LEFT]   = add("MouseLeft", InputKind::Button);
-        buttons_[GLFW_MOUSE_BUTTON_RIGHT]  = add("MouseRight", InputKind::Button);
+        buttons_[GLFW_MOUSE_BUTTON_LEFT] = add("MouseLeft", InputKind::Button);
+        buttons_[GLFW_MOUSE_BUTTON_RIGHT] = add("MouseRight", InputKind::Button);
         buttons_[GLFW_MOUSE_BUTTON_MIDDLE] = add("MouseMiddle", InputKind::Button);
-        buttons_[GLFW_MOUSE_BUTTON_4]      = add("MouseX1", InputKind::Button);
-        buttons_[GLFW_MOUSE_BUTTON_5]      = add("MouseX2", InputKind::Button);
+        buttons_[GLFW_MOUSE_BUTTON_4] = add("MouseX1", InputKind::Button);
+        buttons_[GLFW_MOUSE_BUTTON_5] = add("MouseX2", InputKind::Button);
 
         position_ = add("MousePos", InputKind::Axis2);
-        delta_    = add("MouseDelta", InputKind::Axis2);
-        wheel_    = add("MouseWheel", InputKind::Axis);
+        delta_ = add("MouseDelta", InputKind::Axis2);
+        wheel_ = add("MouseWheel", InputKind::Axis);
 
         state_.ensure(position_);
         state_.ensure(delta_);
@@ -58,9 +58,7 @@ public:
         state_.button(id, action != GLFW_RELEASE);
     }
 
-    void onScroll(double, double y) {
-        state_.addAxis(wheel_, y);
-    }
+    void onScroll(double, double y) { state_.addAxis(wheel_, y); }
 
 private:
     InputState state_;

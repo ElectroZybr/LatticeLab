@@ -44,8 +44,8 @@ Wgpu::Device& device() {
 Boundaries::Program container() {
     using Boundaries::Shape;
     const auto vessel = Shape::cylinder(1.4f, 1.4f).rounded(0.3f);
-    const auto obstacle = Shape::smoothUnion(Shape::sphere(0.5f),
-        Shape::capsule({-1.2f, 0.0f, 0.0f}, {1.2f, 0.0f, 0.0f}, 0.15f), 0.25f);
+    const auto obstacle =
+        Shape::smoothUnion(Shape::sphere(0.5f), Shape::capsule({-1.2f, 0.0f, 0.0f}, {1.2f, 0.0f, 0.0f}, 0.15f), 0.25f);
     return (vessel - obstacle).compile();
 }
 
@@ -53,14 +53,18 @@ Boundaries::Program container() {
 /// recorded, submitted and waited for, the pass time comes from the timer.
 struct Target {
     explicit Target(glm::uvec2 size)
-        : size(size),
-          layout(device(), Wgpu::TextureFormat::RGBA8Unorm),
-          color(device(), {.width = size.x, .height = size.y, .format = Wgpu::TextureFormat::RGBA8Unorm,
-              .usage = Wgpu::TextureUsage::RenderAttachment | Wgpu::TextureUsage::CopySource, .label = "bench/color"}),
-          depth(device(), {.width = size.x, .height = size.y, .format = Wgpu::TextureFormat::Depth32Float,
-              .usage = Wgpu::TextureUsage::RenderAttachment, .label = "bench/depth"}),
-          viewport(layout, camera),
-          timer(device(), 1024, "bench/frame") {
+        : size(size), layout(device(), Wgpu::TextureFormat::RGBA8Unorm),
+          color(device(), {.width = size.x,
+                           .height = size.y,
+                           .format = Wgpu::TextureFormat::RGBA8Unorm,
+                           .usage = Wgpu::TextureUsage::RenderAttachment | Wgpu::TextureUsage::CopySource,
+                           .label = "bench/color"}),
+          depth(device(), {.width = size.x,
+                           .height = size.y,
+                           .format = Wgpu::TextureFormat::Depth32Float,
+                           .usage = Wgpu::TextureUsage::RenderAttachment,
+                           .label = "bench/depth"}),
+          viewport(layout, camera), timer(device(), 1024, "bench/frame") {
         viewport.setLights({&sun, &fill});
     }
 
@@ -100,9 +104,7 @@ namespace {
 struct MeshFrame : Lattice::Fixture {
     static constexpr bool Reuse = true;
     explicit MeshFrame(size_t triangles)
-        : target({1920, 1080}),
-          mesh(device(), torus(triangles), "bench/torus"),
-          object(target.layout, mesh) {
+        : target({1920, 1080}), mesh(device(), torus(triangles), "bench/torus"), object(target.layout, mesh) {
         target.camera.setPosition({0.0f, 0.6f, 2.4f});
         target.viewport.setObjects({&object});
     }
@@ -152,9 +154,7 @@ namespace {
 struct ContainerMesh : Lattice::Fixture {
     static constexpr bool Reuse = true;
     explicit ContainerMesh(size_t resolution)
-        : target({1920, 1080}),
-          boundaries(device()),
-          mesh(device(), boundaries, uint32_t(resolution)),
+        : target({1920, 1080}), boundaries(device()), mesh(device(), boundaries, uint32_t(resolution)),
           object(target.layout, mesh) {
         boundaries.set(Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), container());
         mesh.build();

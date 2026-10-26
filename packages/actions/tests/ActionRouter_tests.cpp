@@ -17,8 +17,7 @@ class TestInput final : public InputAPI {
 public:
     std::set<std::string> held;
     void registerTriggers(TriggerRegistry& triggers) override {
-        for (const char* name : {"A", "B", "Shift"})
-            ids_[name] = triggers.create({.name = name}, name);
+        for (const char* name : {"A", "B", "Shift"}) ids_[name] = triggers.create({.name = name}, name);
     }
     bool down(TriggerId trigger) const override {
         for (const auto& name : held)
@@ -27,6 +26,7 @@ public:
     }
     bool pressed(TriggerId) const override { return false; }
     bool released(TriggerId) const override { return false; }
+
 private:
     std::unordered_map<std::string, TriggerId> ids_;
 };

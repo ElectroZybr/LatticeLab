@@ -6,8 +6,8 @@
 
 namespace Transfer {
 using Error = Lattice::Exception<Operation>;
-TransferJob::TransferJob(Snapshot source, Candidate destination, TransferMode mode,
-                         RangeSet ranges, std::optional<Snapshot> base)
+TransferJob::TransferJob(Snapshot source, Candidate destination, TransferMode mode, RangeSet ranges,
+                         std::optional<Snapshot> base)
     : source_(std::move(source)), destination_(std::move(destination)), mode_(mode),
       ranges_(source_.layout().bytes, ranges.ranges()), base_(std::move(base)) {
     if (destination_.stamp() != source_.stamp() || destination_.storage().layout() != source_.layout())
@@ -22,7 +22,8 @@ TransferJob::TransferJob(Snapshot source, Candidate destination, TransferMode mo
             throw Error("Delta requires an older compatible base from the same dataset epoch");
         if (base_->domain() != destination_.storage().domain())
             throw Error("Delta base must already be available in the destination domain");
-    } else throw Error("Unknown transfer mode");
+    } else
+        throw Error("Unknown transfer mode");
 }
 namespace Detail {
 struct OperationState {
@@ -82,8 +83,10 @@ bool OperationSource::finish(std::exception_ptr error, TransferStats stats) {
         released.swap(state->job);
     }
     released.reset(); // source/base pins and failed candidates outside the lock
-    if (error) state->done.fail(std::move(error));
-    else state->done.succeed();
+    if (error)
+        state->done.fail(std::move(error));
+    else
+        state->done.succeed();
     return true;
 }
 }

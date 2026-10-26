@@ -17,12 +17,13 @@ class TransformController;
 /// Lights of a scene on the GPU (group 0, binding 1): the header, then `count` records.
 /// WGSL mirrors both (`Lights` in the lit shaders).
 struct LightsHeader {
-    glm::vec4 ambient;      // rgb
-    glm::uvec4 count;       // x
+    glm::vec4 ambient; // rgb
+    glm::uvec4 count;  // x
 };
+
 struct LightRecord {
-    glm::vec4 position;     // point: xyz position, w 1; directional: xyz direction of the rays, w 0
-    glm::vec4 color;        // rgb × intensity, w range (point)
+    glm::vec4 position; // point: xyz position, w 1; directional: xyz direction of the rays, w 0
+    glm::vec4 color;    // rgb × intensity, w range (point)
 };
 
 /// A view of a scene: an area of the surface, a camera, the objects it draws and the

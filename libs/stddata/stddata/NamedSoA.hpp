@@ -33,7 +33,8 @@ public:
     template<class Tag>
     void setKey() {
         using T = typename Tag::type;
-        static_assert(std::is_same_v<T, std::array<char, sizeof(T)>>, "The key of a NamedSoA is text: std::array<char, N>");
+        static_assert(std::is_same_v<T, std::array<char, sizeof(T)>>,
+                      "The key of a NamedSoA is text: std::array<char, N>");
         const auto column = Lattice::Table::findColumn(columnName<Tag>());
         if (!column) throw Lattice::Exception<NamedSoA>("Key column '{}' is not in the table", columnName<Tag>());
         key_ = *column;
@@ -68,8 +69,7 @@ public:
 
     [[nodiscard]] size_t requireRow(std::string_view name) const {
         const size_t row = find(name);
-        if (row == npos)
-            throw Lattice::Exception<NamedSoA>("Row '{}' not found", name);
+        if (row == npos) throw Lattice::Exception<NamedSoA>("Row '{}' not found", name);
         return row;
     }
 
@@ -95,7 +95,8 @@ protected:
         auto next = text(static_cast<const char*>(key.element(row)), key.type().size);
         std::erase_if(rows_, [&](const auto& entry) { return entry.second == row; });
         if (!next.empty() && !rows_.emplace(std::move(next), row).second)
-            throw Lattice::Exception<NamedSoA>("Two rows have the key '{}'", text(static_cast<const char*>(key.element(row)), key.type().size));
+            throw Lattice::Exception<NamedSoA>("Two rows have the key '{}'",
+                                               text(static_cast<const char*>(key.element(row)), key.type().size));
     }
 
 private:

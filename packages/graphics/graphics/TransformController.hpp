@@ -9,6 +9,7 @@
 class TransformController : public InputTargetAPI {
 public:
     virtual ~TransformController() = default;
+
     virtual void update() {}
 
     glm::vec3 move{};

@@ -28,28 +28,23 @@ std::string styled(std::string_view text, Lattice::TextStyle style) {
 }
 
 size_t previousCharacter(std::string_view text, size_t position) {
-    if (position == 0)
-        return 0;
+    if (position == 0) return 0;
     --position;
-    while (position != 0 && (static_cast<unsigned char>(text[position]) & 0xc0) == 0x80)
-        --position;
+    while (position != 0 && (static_cast<unsigned char>(text[position]) & 0xc0) == 0x80) --position;
     return position;
 }
 
 size_t nextCharacter(std::string_view text, size_t position) {
-    if (position >= text.size())
-        return text.size();
+    if (position >= text.size()) return text.size();
     ++position;
-    while (position < text.size() && (static_cast<unsigned char>(text[position]) & 0xc0) == 0x80)
-        ++position;
+    while (position < text.size() && (static_cast<unsigned char>(text[position]) & 0xc0) == 0x80) ++position;
     return position;
 }
 
 size_t characterCount(std::string_view text) {
     size_t count = 0;
     for (const unsigned char byte : text)
-        if ((byte & 0xc0) != 0x80)
-            ++count;
+        if ((byte & 0xc0) != 0x80) ++count;
     return count;
 }
 
@@ -61,15 +56,13 @@ struct LocalTerminal::Impl {
 
     LocalTerminal& owner;
 
-    explicit Impl(LocalTerminal& owner)
-        : owner(owner) {}
+    explicit Impl(LocalTerminal& owner) : owner(owner) {}
 
     void start() {
         std::lock_guard lock(mutex);
-        if (started)
-            return;
+        if (started) return;
 
-    #if defined(_WIN32)
+#if defined(_WIN32)
         interactive = _isatty(_fileno(stdin)) && _isatty(_fileno(stdout));
         if (interactive) {
             inputHandle = GetStdHandle(STD_INPUT_HANDLE);
@@ -77,11 +70,11 @@ struct LocalTerminal::Impl {
             inputConfigured = GetConsoleMode(inputHandle, &oldInputMode) != 0;
             outputConfigured = GetConsoleMode(outputHandle, &oldOutputMode) != 0;
             if (inputConfigured)
-                SetConsoleMode(inputHandle, oldInputMode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT));
-            if (outputConfigured)
-                SetConsoleMode(outputHandle, oldOutputMode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+                SetConsoleMode(inputHandle,
+                               oldInputMode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT));
+            if (outputConfigured) SetConsoleMode(outputHandle, oldOutputMode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
         }
-    #else
+#else
         interactive = isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
         if (interactive && tcgetattr(STDIN_FILENO, &oldTermios) == 0) {
             termios raw = oldTermios;
@@ -91,39 +84,33 @@ struct LocalTerminal::Impl {
             raw.c_cc[VTIME] = 0;
             terminalConfigured = tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == 0;
         }
-    #endif
-    
+#endif
+
         started = true;
-        if (interactive)
-            redrawUnlocked();
+        if (interactive) redrawUnlocked();
     }
 
     void finish() {
         std::lock_guard lock(mutex);
-        if (!started)
-            return;
+        if (!started) return;
 
         if (interactive) {
             clearPromptUnlocked();
-            if (transientVisible)
-                std::cout << '\n';
+            if (transientVisible) std::cout << '\n';
             transientVisible = false;
             menu.reset();
             std::cout << "\033[0 q\033[?25h" << std::flush;
         }
 
-        #if defined(_WIN32)
-            if (inputConfigured)
-                SetConsoleMode(inputHandle, oldInputMode);
-            if (outputConfigured)
-                SetConsoleMode(outputHandle, oldOutputMode);
-            inputConfigured = false;
-            outputConfigured = false;
-        #else
-            if (terminalConfigured)
-                tcsetattr(STDIN_FILENO, TCSAFLUSH, &oldTermios);
-            terminalConfigured = false;
-        #endif
+#if defined(_WIN32)
+        if (inputConfigured) SetConsoleMode(inputHandle, oldInputMode);
+        if (outputConfigured) SetConsoleMode(outputHandle, oldOutputMode);
+        inputConfigured = false;
+        outputConfigured = false;
+#else
+        if (terminalConfigured) tcsetattr(STDIN_FILENO, TCSAFLUSH, &oldTermios);
+        terminalConfigured = false;
+#endif
 
         interactive = false;
         started = false;
@@ -137,8 +124,7 @@ struct LocalTerminal::Impl {
             clearPromptUnlocked();
             std::cout << text << std::flush;
             transientVisible = text.back() != '\n';
-            if (!transientVisible)
-                redrawUnlocked();
+            if (!transientVisible) redrawUnlocked();
             return;
         }
 
@@ -158,15 +144,12 @@ struct LocalTerminal::Impl {
 
     Terminal::Input pollInput() {
         const int byte = readByte(0);
-        if (byte < 0)
-            return {.closed = byte == EndOfInput};
+        if (byte < 0) return {.closed = byte == EndOfInput};
 
         std::lock_guard lock(mutex);
-        if (menu)
-            return menuKeyUnlocked(byte);
+        if (menu) return menuKeyUnlocked(byte);
 
-        if (byte == 3 || byte == 4)
-            return {.closed = true};
+        if (byte == 3 || byte == 4) return {.closed = true};
 
         if (byte == '\r' || byte == '\n') {
             std::string line = std::move(input);
@@ -201,35 +184,30 @@ struct LocalTerminal::Impl {
     }
 
     int readByte(int timeoutMs) {
-    #if defined(_WIN32)
-        if (timeoutMs == 0 && !_kbhit())
-            return NoInput;
+#if defined(_WIN32)
+        if (timeoutMs == 0 && !_kbhit()) return NoInput;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
         while (!_kbhit()) {
-            if (std::chrono::steady_clock::now() >= deadline)
-                return NoInput;
+            if (std::chrono::steady_clock::now() >= deadline) return NoInput;
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         return _getch();
-    #else
+#else
         pollfd descriptor{.fd = STDIN_FILENO, .events = POLLIN, .revents = 0};
         const int result = ::poll(&descriptor, 1, timeoutMs);
-        if (result == 0)
-            return NoInput;
-        if (result < 0 || (descriptor.revents & (POLLERR | POLLNVAL)))
-            return NoInput;
+        if (result == 0) return NoInput;
+        if (result < 0 || (descriptor.revents & (POLLERR | POLLNVAL))) return NoInput;
         if (descriptor.revents & POLLIN) {
             unsigned char byte = 0;
             const ssize_t count = ::read(STDIN_FILENO, &byte, 1);
             return count == 1 ? byte : (count == 0 ? EndOfInput : NoInput);
         }
         return descriptor.revents & POLLHUP ? EndOfInput : NoInput;
-    #endif
+#endif
     }
 
     void handleEscapeUnlocked() {
-        if (readByte(10) != '[')
-            return;
+        if (readByte(10) != '[') return;
         switch (readByte(10)) {
         case 'A':
             if (!history.empty() && historyIndex != 0) {
@@ -261,15 +239,11 @@ struct LocalTerminal::Impl {
         if (interactive) {
             const auto& style = owner.style();
             clearPromptUnlocked();
-            std::cout
-                << styled(path, style.pathColor) << '\n'
-                << styled(style.prompt, style.promptColor) << ' '
-                << line
-                << '\n'
-                << std::flush;
+            std::cout << styled(path, style.pathColor) << '\n'
+                      << styled(style.prompt, style.promptColor) << ' ' << line << '\n'
+                      << std::flush;
             if (!line.empty()) {
-                if (history.empty() || history.back() != line)
-                    history.push_back(line);
+                if (history.empty() || history.back() != line) history.push_back(line);
                 historyIndex = history.size();
             }
         }
@@ -278,11 +252,9 @@ struct LocalTerminal::Impl {
 
     bool openMenu(const Terminal::Menu& value) {
         std::lock_guard lock(mutex);
-        if (!started || !interactive || value.options.empty())
-            return false;
+        if (!started || !interactive || value.options.empty()) return false;
         menu = value;
-        if (menu->selected >= menu->options.size())
-            menu->selected = 0;
+        if (menu->selected >= menu->options.size()) menu->selected = 0;
         redrawUnlocked();
         return true;
     }
@@ -307,7 +279,7 @@ struct LocalTerminal::Impl {
         }
         if (byte == 27) {
             if (readByte(10) != '[') {
-                closeMenuUnlocked();          // a plain Esc
+                closeMenuUnlocked(); // a plain Esc
             } else {
                 const int key = readByte(10);
                 if (key == 'A') move(-1);
@@ -327,18 +299,16 @@ struct LocalTerminal::Impl {
     void drawMenuUnlocked() {
         const auto& style = owner.style();
         const auto& current = *menu;
-        std::cout
-            << "\033[?25l\r\033[2K"
-            << styled(path, style.pathColor) << '\n'
-            << styled(style.prompt, style.promptColor) << ' ' << (current.name.empty() ? current.command : current.name) << "  "
-            << styled("↑↓ choose · Enter accept · Esc cancel", Lattice::TextStyle::Dim);
+        std::cout << "\033[?25l\r\033[2K" << styled(path, style.pathColor) << '\n'
+                  << styled(style.prompt, style.promptColor) << ' '
+                  << (current.name.empty() ? current.command : current.name) << "  "
+                  << styled("↑↓ choose · Enter accept · Esc cancel", Lattice::TextStyle::Dim);
         for (size_t i = 0; i < current.options.size(); ++i) {
             const auto& option = current.options[i];
-            std::cout << "\n  " << (i == current.selected
-                ? styled("› " + option, style.promptColor | Lattice::TextStyle::Bold)
-                : "  " + option);
-            if (option == current.current)
-                std::cout << styled("  •", Lattice::TextStyle::Dim);
+            std::cout << "\n  "
+                      << (i == current.selected ? styled("› " + option, style.promptColor | Lattice::TextStyle::Bold)
+                                                : "  " + option);
+            if (option == current.current) std::cout << styled("  •", Lattice::TextStyle::Dim);
         }
         std::cout << std::flush;
         shownLines = 2 + current.options.size();
@@ -346,8 +316,7 @@ struct LocalTerminal::Impl {
     }
 
     void redrawUnlocked() {
-        if (!started || !interactive)
-            return;
+        if (!started || !interactive) return;
 
         clearPromptUnlocked();
 
@@ -358,17 +327,12 @@ struct LocalTerminal::Impl {
 
         const auto& style = owner.style();
 
-        std::cout
-            << "\033[" << static_cast<int>(style.cursor) << " q"
-            << "\r\033[2K"
-            << styled(path, style.pathColor)
-            << '\n'
-            << styled(style.prompt, style.promptColor) << ' '
-            << input;
+        std::cout << "\033[" << static_cast<int>(style.cursor) << " q"
+                  << "\r\033[2K" << styled(path, style.pathColor) << '\n'
+                  << styled(style.prompt, style.promptColor) << ' ' << input;
 
         const size_t tail = characterCount(std::string_view(input).substr(cursor));
-        if (tail != 0)
-            std::cout << "\033[" << tail << 'D';
+        if (tail != 0) std::cout << "\033[" << tail << 'D';
 
         std::cout << std::flush;
         shownLines = 2;
@@ -376,12 +340,10 @@ struct LocalTerminal::Impl {
     }
 
     void clearPromptUnlocked() {
-        if (!promptVisible)
-            return;
+        if (!promptVisible) return;
 
         std::cout << "\r\033[2K";
-        for (size_t line = 1; line < shownLines; ++line)
-            std::cout << "\033[1A\r\033[2K";
+        for (size_t line = 1; line < shownLines; ++line) std::cout << "\033[1A\r\033[2K";
         promptVisible = false;
     }
 
@@ -404,25 +366,22 @@ struct LocalTerminal::Impl {
     std::optional<Terminal::Menu> menu;
     size_t shownLines = 2;
 
-    #if defined(_WIN32)
-        HANDLE inputHandle = INVALID_HANDLE_VALUE;
-        HANDLE outputHandle = INVALID_HANDLE_VALUE;
-        DWORD oldInputMode = 0;
-        DWORD oldOutputMode = 0;
-        bool inputConfigured = false;
-        bool outputConfigured = false;
-    #else
-        termios oldTermios{};
-        bool terminalConfigured = false;
-    #endif
+#if defined(_WIN32)
+    HANDLE inputHandle = INVALID_HANDLE_VALUE;
+    HANDLE outputHandle = INVALID_HANDLE_VALUE;
+    DWORD oldInputMode = 0;
+    DWORD oldOutputMode = 0;
+    bool inputConfigured = false;
+    bool outputConfigured = false;
+#else
+    termios oldTermios{};
+    bool terminalConfigured = false;
+#endif
 };
 
-LocalTerminal::LocalTerminal()
-    : impl_(std::make_unique<Impl>(*this)) {}
+LocalTerminal::LocalTerminal() : impl_(std::make_unique<Impl>(*this)) {}
 
-LocalTerminal::~LocalTerminal() {
-    detach();
-}
+LocalTerminal::~LocalTerminal() { detach(); }
 
 void LocalTerminal::onAttach() { impl_->start(); }
 void LocalTerminal::onDetach() { impl_->finish(); }

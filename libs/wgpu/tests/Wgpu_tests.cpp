@@ -33,13 +33,17 @@ constexpr unsigned char TriangleShader[] = {
 #include "triangle.wgsl.h"
 };
 
+// clang-format off
 struct PosX { using type = float; };
 struct PosY { using type = float; };
 struct Kind { using type = uint8_t; };
+// clang-format on
 
 template<class F>
 bool throws(F&& f) {
-    try { f(); } catch (const Lattice::ExceptionBase&) { return true; }
+    try {
+        f();
+    } catch (const Lattice::ExceptionBase&) { return true; }
     return false;
 }
 
@@ -110,20 +114,28 @@ void gpuSoAMirrorsCpuTable(Wgpu::Device& device) {
 void layoutsAndTexturesOnDevice(Wgpu::Device& device) {
     const auto errors = Wgpu::errorCount();
     {
-        const std::array<Wgpu::LayoutEntry, 2> entries{{
-            {.binding = 0, .type = Wgpu::BindingType::Uniform},
-            {.binding = 1, .type = Wgpu::BindingType::ReadOnlyStorage, .visibility = Wgpu::ShaderStage::Vertex}}};
+        const std::array<Wgpu::LayoutEntry, 2> entries{
+            {{.binding = 0, .type = Wgpu::BindingType::Uniform},
+             {.binding = 1, .type = Wgpu::BindingType::ReadOnlyStorage, .visibility = Wgpu::ShaderStage::Vertex}}};
         Wgpu::BindingLayout layout{device, entries, "camera+data"};
-        Wgpu::Buffer camera{device, {.size = 64,
-            .usage = Wgpu::BufferUsage::Uniform | Wgpu::BufferUsage::CopyDestination, .label = "camera"}};
-        Wgpu::Buffer data{device, {.size = 16,
-            .usage = Wgpu::BufferUsage::Storage | Wgpu::BufferUsage::CopyDestination, .label = "data"}};
-        const std::array bindings{Wgpu::Binding{.binding = 0, .buffer = &camera}, Wgpu::Binding{.binding = 1, .buffer = &data}};
+        Wgpu::Buffer camera{
+            device,
+            {.size = 64, .usage = Wgpu::BufferUsage::Uniform | Wgpu::BufferUsage::CopyDestination, .label = "camera"}};
+        Wgpu::Buffer data{
+            device,
+            {.size = 16, .usage = Wgpu::BufferUsage::Storage | Wgpu::BufferUsage::CopyDestination, .label = "data"}};
+        const std::array bindings{Wgpu::Binding{.binding = 0, .buffer = &camera},
+                                  Wgpu::Binding{.binding = 1, .buffer = &data}};
         Wgpu::BindingSet set{device, layout, bindings};
 
-        Wgpu::Texture depth{device, {.width = 64, .height = 32, .format = Wgpu::TextureFormat::Depth32Float,
-            .usage = Wgpu::TextureUsage::RenderAttachment, .label = "depth"}};
-        REQUIRE((depth.view() && depth.width() == 64 && depth.format() == Wgpu::TextureFormat::Depth32Float), "texture has a view");
+        Wgpu::Texture depth{device,
+                            {.width = 64,
+                             .height = 32,
+                             .format = Wgpu::TextureFormat::Depth32Float,
+                             .usage = Wgpu::TextureUsage::RenderAttachment,
+                             .label = "depth"}};
+        REQUIRE((depth.view() && depth.width() == 64 && depth.format() == Wgpu::TextureFormat::Depth32Float),
+                "texture has a view");
         Wgpu::CommandList commands{device};
         commands.submit();
     }
@@ -138,16 +150,18 @@ constexpr unsigned char DoubleShader[] = {
 void computeDoublesAnArray(Wgpu::Device& device) {
     const auto errors = Wgpu::errorCount();
     {
-        constexpr size_t count = 1000;   // not a multiple of the workgroup size
+        constexpr size_t count = 1000; // not a multiple of the workgroup size
         std::vector<float> values(count);
-        for (size_t i = 0; i < count; ++i)
-            values[i] = float(i);
-        Wgpu::Buffer data{device, {.size = count * sizeof(float), .usage = Wgpu::BufferUsage::Storage |
-            Wgpu::BufferUsage::CopyDestination | Wgpu::BufferUsage::CopySource, .label = "data"}};
+        for (size_t i = 0; i < count; ++i) values[i] = float(i);
+        Wgpu::Buffer data{
+            device,
+            {.size = count * sizeof(float),
+             .usage = Wgpu::BufferUsage::Storage | Wgpu::BufferUsage::CopyDestination | Wgpu::BufferUsage::CopySource,
+             .label = "data"}};
         device.writeBuffer(data, 0, std::as_bytes(std::span(values)));
 
-        const std::array<Wgpu::LayoutEntry, 1> entries{{{.binding = 0, .type = Wgpu::BindingType::Storage,
-            .visibility = Wgpu::ShaderStage::Compute}}};
+        const std::array<Wgpu::LayoutEntry, 1> entries{
+            {{.binding = 0, .type = Wgpu::BindingType::Storage, .visibility = Wgpu::ShaderStage::Compute}}};
         Wgpu::BindingLayout layout{device, entries, "data"};
         const Wgpu::Binding binding{.binding = 0, .buffer = &data};
         Wgpu::BindingSet set{device, layout, std::span(&binding, 1)};
@@ -167,8 +181,7 @@ void computeDoublesAnArray(Wgpu::Device& device) {
         const auto bytes = device.readBuffer(data, 0, count * sizeof(float));
         const auto* doubled = reinterpret_cast<const float*>(bytes.data());
         bool all = true;
-        for (size_t i = 0; i < count; ++i)
-            all &= doubled[i] == 2.0f * float(i);
+        for (size_t i = 0; i < count; ++i) all &= doubled[i] == 2.0f * float(i);
         REQUIRE((all), "every element doubled, the tail of the last workgroup included");
         REQUIRE((device.readBuffer(data, 4, 8).size() == 8), "partial read");
         REQUIRE((throws([&] { device.readBuffer(data, 2, 4); })), "unaligned read is rejected");
@@ -184,10 +197,11 @@ void timerMeasuresPasses(Wgpu::Device& device) {
             std::cout << "Wgpu: " << timer.unavailableReason() << ", timer checks skipped\n";
             return;
         }
-        constexpr size_t count = 1 << 21;   // 32768 groups of 64: under the 65535 limit
-        Wgpu::Buffer data{device, {.size = count * sizeof(float), .usage = Wgpu::BufferUsage::Storage, .label = "data"}};
-        const std::array<Wgpu::LayoutEntry, 1> entries{{{.binding = 0, .type = Wgpu::BindingType::Storage,
-            .visibility = Wgpu::ShaderStage::Compute}}};
+        constexpr size_t count = 1 << 21; // 32768 groups of 64: under the 65535 limit
+        Wgpu::Buffer data{device,
+                          {.size = count * sizeof(float), .usage = Wgpu::BufferUsage::Storage, .label = "data"}};
+        const std::array<Wgpu::LayoutEntry, 1> entries{
+            {{.binding = 0, .type = Wgpu::BindingType::Storage, .visibility = Wgpu::ShaderStage::Compute}}};
         Wgpu::BindingLayout layout{device, entries, "data"};
         const Wgpu::Binding binding{.binding = 0, .buffer = &data};
         Wgpu::BindingSet set{device, layout, std::span(&binding, 1)};
@@ -207,7 +221,8 @@ void timerMeasuresPasses(Wgpu::Device& device) {
         timer.end(commands, copy);
         commands.submit();
         device.wait();
-        const double wall = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - started).count();
+        const double wall =
+            std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - started).count();
 
         const auto intervals = timer.read();
         REQUIRE((intervals.size() == 2 && intervals[0].name == "double"), "intervals by name");
@@ -233,16 +248,14 @@ void mirrorCopiesOnTheOwnerThread(Wgpu::Device& device) {
             owner.beginServing();
             while (!stop)
                 owner.runUntil(std::chrono::steady_clock::now() + std::chrono::milliseconds(2),
-                    [&] { return stop.load(); });
+                               [&] { return stop.load(); });
             owner.endServing();
         });
-        while (!owner.serving())
-            std::this_thread::yield();
+        while (!owner.serving()) std::this_thread::yield();
         // The owner changes its data; the reader takes a copy and asks for the next one.
         owner.call([&] { atoms.resize(5); });
         table.read([](const Wgpu::GpuSoA::View&) {});
-        while (!table.idle())
-            std::this_thread::yield();
+        while (!table.idle()) std::this_thread::yield();
         REQUIRE((table.rows() == 5), "the next copy is made by a command of the owner");
 
         table.detach();
@@ -259,12 +272,11 @@ bool resourcesRegisterOnDevice() {
     Wgpu::Device* device = nullptr;
     try {
         device = new Wgpu::Device(instance);
-    } catch (const std::exception& error) {
-        SKIP(error.what());
-    }
+    } catch (const std::exception& error) { SKIP(error.what()); }
     {
-        Wgpu::Buffer uniform{*device, {.size = 16,
-            .usage = Wgpu::BufferUsage::Uniform | Wgpu::BufferUsage::CopyDestination, .label = "scale"}};
+        Wgpu::Buffer uniform{
+            *device,
+            {.size = 16, .usage = Wgpu::BufferUsage::Uniform | Wgpu::BufferUsage::CopyDestination, .label = "scale"}};
         Wgpu::Shader shader{*device, {.source = reinterpret_cast<const char*>(TriangleShader), .label = "triangle"}};
         const std::array<Wgpu::LayoutEntry, 1> entries{{{.binding = 0, .type = Wgpu::BindingType::Uniform}}};
         Wgpu::BindingLayout layout{*device, entries, "scale"};

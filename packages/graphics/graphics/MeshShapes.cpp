@@ -24,9 +24,8 @@ MeshData box(glm::vec3 h) {
     MeshData mesh;
     // Per face: the normal and two axes spanning it, right-handed (u × v = normal).
     const glm::vec3 faces[6][3] = {
-        {{1, 0, 0}, {0, 0, -1}, {0, 1, 0}}, {{-1, 0, 0}, {0, 0, 1}, {0, 1, 0}},
-        {{0, 1, 0}, {1, 0, 0}, {0, 0, -1}}, {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}},
-        {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}}, {{0, 0, -1}, {-1, 0, 0}, {0, 1, 0}},
+        {{1, 0, 0}, {0, 0, -1}, {0, 1, 0}}, {{-1, 0, 0}, {0, 0, 1}, {0, 1, 0}}, {{0, 1, 0}, {1, 0, 0}, {0, 0, -1}},
+        {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}}, {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}},  {{0, 0, -1}, {-1, 0, 0}, {0, 1, 0}},
     };
     for (const auto& [n, u, v] : faces) {
         const auto base = uint32_t(mesh.vertices.size());
@@ -46,7 +45,8 @@ MeshData sphere(float radius, uint32_t segments, uint32_t rings) {
         const float polar = std::numbers::pi_v<float> * float(r) / float(rings);
         for (uint32_t s = 0; s < segments; ++s) {
             const float azimuth = Tau * float(s) / float(segments);
-            const glm::vec3 n{std::sin(polar) * std::cos(azimuth), std::cos(polar), -std::sin(polar) * std::sin(azimuth)};
+            const glm::vec3 n{std::sin(polar) * std::cos(azimuth), std::cos(polar),
+                              -std::sin(polar) * std::sin(azimuth)};
             mesh.vertices.push_back({.position = n * radius, .normal = n});
         }
     }
@@ -56,8 +56,7 @@ MeshData sphere(float radius, uint32_t segments, uint32_t rings) {
     const auto at = [&](uint32_t ring, uint32_t s) { return 1 + (ring - 1) * segments + s % segments; };
     for (uint32_t s = 0; s < segments; ++s) {
         mesh.indices.insert(mesh.indices.end(), {0, at(1, s), at(1, s + 1)});
-        for (uint32_t r = 1; r + 1 < rings; ++r)
-            quad(mesh, at(r, s), at(r + 1, s), at(r + 1, s + 1), at(r, s + 1));
+        for (uint32_t r = 1; r + 1 < rings; ++r) quad(mesh, at(r, s), at(r + 1, s), at(r + 1, s + 1), at(r, s + 1));
         mesh.indices.insert(mesh.indices.end(), {south, at(rings - 1, s + 1), at(rings - 1, s)});
     }
     return mesh;
@@ -80,8 +79,7 @@ MeshData torus(float major, float minor, uint32_t segments, uint32_t sides) {
     const auto at = [&](uint32_t s, uint32_t t) { return (s % segments) * sides + t % sides; };
     mesh.indices.reserve(size_t(segments) * sides * 6);
     for (uint32_t s = 0; s < segments; ++s)
-        for (uint32_t t = 0; t < sides; ++t)
-            quad(mesh, at(s, t), at(s + 1, t), at(s + 1, t + 1), at(s, t + 1));
+        for (uint32_t t = 0; t < sides; ++t) quad(mesh, at(s, t), at(s + 1, t), at(s + 1, t + 1), at(s, t + 1));
     return mesh;
 }
 

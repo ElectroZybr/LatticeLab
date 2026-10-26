@@ -19,19 +19,29 @@ struct AsyncState {
     std::mutex mutex;
     std::exception_ptr error;
 };
+
 struct AsyncCallback {
     std::shared_ptr<AsyncState> state;
     Device::Done done;
     WGPUBuffer mapped{};
     std::uint64_t size{};
     std::function<void(std::span<const std::byte>)> consume;
-    ~AsyncCallback() { if (mapped) wgpuBufferRelease(mapped); }
+    ~AsyncCallback() {
+        if (mapped) wgpuBufferRelease(mapped);
+    }
     void complete(std::exception_ptr error) noexcept {
-        if (mapped) { wgpuBufferRelease(mapped); mapped = nullptr; }
+        if (mapped) {
+            wgpuBufferRelease(mapped);
+            mapped = nullptr;
+        }
         consume = {};
         --state->pending;
-        try { done(std::move(error)); }
-        catch (...) { std::lock_guard lock(state->mutex); state->error = std::current_exception(); }
+        try {
+            done(std::move(error));
+        } catch (...) {
+            std::lock_guard lock(state->mutex);
+            state->error = std::current_exception();
+        }
     }
 };
 }
@@ -40,28 +50,24 @@ namespace {
 std::atomic<uint64_t> errors{0};
 }
 
-uint64_t errorCount() noexcept {
-    return errors.load(std::memory_order_relaxed);
-}
+uint64_t errorCount() noexcept { return errors.load(std::memory_order_relaxed); }
 
 Instance::Instance() {
     WGPUInstanceDescriptor desc{};
 
-    #ifndef NDEBUG
-        WGPUInstanceExtras extras{};
-        extras.chain.sType = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
-        extras.flags = WGPUInstanceFlag_Debug | WGPUInstanceFlag_Validation;
-        desc.nextInChain = &extras.chain;
-    #endif
+#ifndef NDEBUG
+    WGPUInstanceExtras extras{};
+    extras.chain.sType = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
+    extras.flags = WGPUInstanceFlag_Debug | WGPUInstanceFlag_Validation;
+    desc.nextInChain = &extras.chain;
+#endif
 
     instance_ = wgpuCreateInstance(&desc);
-    if (!instance_)
-        throw Lattice::Exception<Instance>("failed to create instance");
+    if (!instance_) throw Lattice::Exception<Instance>("failed to create instance");
 }
 
 Instance::~Instance() {
-    if (instance_)
-        wgpuInstanceRelease(instance_);
+    if (instance_) wgpuInstanceRelease(instance_);
 }
 
 std::vector<WGPUAdapter> Instance::enumerateAdapters() {
@@ -77,16 +83,14 @@ std::vector<WGPUAdapter> Instance::enumerateAdapters() {
 
 std::string Instance::adapterName() {
     auto adapters = enumerateAdapters();
-    if (adapters.empty())
-        throw Lattice::Exception<Instance>("no GPU adapters found");
+    if (adapters.empty()) throw Lattice::Exception<Instance>("no GPU adapters found");
     WGPUAdapterInfo info{};
     std::string name;
     if (wgpuAdapterGetInfo(adapters.front(), &info) == WGPUStatus_Success) {
         name.assign(info.device.data, info.device.length);
         wgpuAdapterInfoFreeMembers(info);
     }
-    for (auto adapter : adapters)
-        wgpuAdapterRelease(adapter);
+    for (auto adapter : adapters) wgpuAdapterRelease(adapter);
     return name.empty() ? std::string{"device"} : name;
 }
 
@@ -95,22 +99,19 @@ WGPUDevice Instance::createDevice(WGPUAdapter& selectedAdapter) {
     struct AdapterCleanup {
         std::vector<WGPUAdapter>& adapters;
         ~AdapterCleanup() {
-            for (auto adapter : adapters)
-                wgpuAdapterRelease(adapter);
+            for (auto adapter : adapters) wgpuAdapterRelease(adapter);
         }
     } cleanup{adapters};
 
-    if (adapters.empty())
-        throw Lattice::Exception<Instance>("no GPU adapters found");
+    if (adapters.empty()) throw Lattice::Exception<Instance>("no GPU adapters found");
     const auto adapter = adapters.front();
 
     // Timestamps (GPU time of passes and copies) when the adapter has them: measuring
     // tools use them, everything else works without.
     std::vector<WGPUFeatureName> features;
-    for (const auto feature : {WGPUFeatureName_TimestampQuery,
-                               static_cast<WGPUFeatureName>(WGPUNativeFeature_TimestampQueryInsideEncoders)})
-        if (wgpuAdapterHasFeature(adapter, feature))
-            features.push_back(feature);
+    for (const auto feature :
+         {WGPUFeatureName_TimestampQuery, static_cast<WGPUFeatureName>(WGPUNativeFeature_TimestampQueryInsideEncoders)})
+        if (wgpuAdapterHasFeature(adapter, feature)) features.push_back(feature);
 
     // The adapter's own limits instead of WebGPU's defaults (256 MB buffers, 128 MB storage
     // bindings): a table of millions of particles needs more.
@@ -121,18 +122,19 @@ WGPUDevice Instance::createDevice(WGPUAdapter& selectedAdapter) {
     WGPUDeviceDescriptor desc{};
     desc.requiredFeatureCount = features.size();
     desc.requiredFeatures = features.data();
-    if (haveLimits)
-        desc.requiredLimits = &limits;
+    if (haveLimits) desc.requiredLimits = &limits;
     desc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
-    desc.deviceLostCallbackInfo.callback =
-        [](WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringView message, void*, void*) {
-            Logger::error("WGPU", "device lost ({}): {}", static_cast<int>(reason), std::string_view(message.data, message.length));
-        };
-    desc.uncapturedErrorCallbackInfo.callback =
-        [](WGPUDevice const*, WGPUErrorType type, WGPUStringView message, void*, void*) {
-            errors.fetch_add(1, std::memory_order_relaxed);
-            Logger::error("WGPU", "error ({}): {}", static_cast<int>(type), std::string_view(message.data, message.length));
-        };
+    desc.deviceLostCallbackInfo.callback = [](WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringView message,
+                                              void*, void*) {
+        Logger::error("WGPU", "device lost ({}): {}", static_cast<int>(reason),
+                      std::string_view(message.data, message.length));
+    };
+
+    desc.uncapturedErrorCallbackInfo.callback = [](WGPUDevice const*, WGPUErrorType type, WGPUStringView message, void*,
+                                                   void*) {
+        errors.fetch_add(1, std::memory_order_relaxed);
+        Logger::error("WGPU", "error ({}): {}", static_cast<int>(type), std::string_view(message.data, message.length));
+    };
 
     struct UserData {
         WGPUDevice device = nullptr;
@@ -142,23 +144,22 @@ WGPUDevice Instance::createDevice(WGPUAdapter& selectedAdapter) {
 
     WGPURequestDeviceCallbackInfo callback{};
     callback.mode = WGPUCallbackMode_AllowSpontaneous;
-    callback.callback =
-        [](WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView message, void* userdata1, void*) {
-            auto* data = static_cast<UserData*>(userdata1);
-            if (status == WGPURequestDeviceStatus_Success)
-                data->device = device;
-            else
-                data->error = std::string(message.data, message.length);
-            data->done.store(true, std::memory_order_release);
-        };
+    callback.callback = [](WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView message, void* userdata1,
+                           void*) {
+        auto* data = static_cast<UserData*>(userdata1);
+        if (status == WGPURequestDeviceStatus_Success)
+            data->device = device;
+        else
+            data->error = std::string(message.data, message.length);
+        data->done.store(true, std::memory_order_release);
+    };
+
     callback.userdata1 = &data;
 
     wgpuAdapterRequestDevice(adapter, &desc, callback);
-    while (!data.done.load(std::memory_order_acquire))
-        wgpuInstanceProcessEvents(instance_);
+    while (!data.done.load(std::memory_order_acquire)) wgpuInstanceProcessEvents(instance_);
 
-    if (!data.device)
-        throw Lattice::Exception<Instance>("failed to create device: {}", data.error);
+    if (!data.device) throw Lattice::Exception<Instance>("failed to create device: {}", data.error);
 
     wgpuAdapterAddRef(adapter);
     selectedAdapter = adapter;
@@ -190,8 +191,7 @@ size_t ResourceRegistry::size() const {
 uint64_t ResourceRegistry::bytes() const {
     std::lock_guard lock(mutex_);
     uint64_t total = 0;
-    for (const auto& info : live_)
-        total += info.bytes;
+    for (const auto& info : live_) total += info.bytes;
     return total;
 }
 
@@ -204,10 +204,11 @@ std::string ResourceRegistry::report() const {
         labelWidth = std::max(labelWidth, row.label.size());
         total += row.bytes;
     }
-    std::string text = std::format("{:>4}  {:<{}}  {:<{}}  {:>10}\n", "id", "kind", kindWidth, "label", labelWidth, "bytes");
+    std::string text =
+        std::format("{:>4}  {:<{}}  {:<{}}  {:>10}\n", "id", "kind", kindWidth, "label", labelWidth, "bytes");
     for (const auto& row : rows)
         text += std::format("{:>4}  {:<{}}  {:<{}}  {:>10}\n", row.id, row.kind, kindWidth, row.label, labelWidth,
-            row.bytes ? std::to_string(row.bytes) : std::string{"-"});
+                            row.bytes ? std::to_string(row.bytes) : std::string{"-"});
     text += std::format("{} live, {} bytes", rows.size(), total);
     return text;
 }
@@ -223,19 +224,13 @@ Device::~Device() {
     if (async_->pending.load()) Logger::warning("WGPU", "device destroyed with pending asynchronous callbacks");
     if (const auto leaked = resources_.snapshot(); !leaked.empty()) {
         Logger::warning("WGPU", "device destroyed with {} live resources", leaked.size());
-        for (const auto& info : leaked)
-            Logger::warning("WGPU", "  {} '{}'", info.kind, info.label);
+        for (const auto& info : leaked) Logger::warning("WGPU", "  {} '{}'", info.kind, info.label);
     }
-    if (readback_)
-        wgpuBufferRelease(readback_);
-    if (queue_)
-        wgpuQueueRelease(queue_);
-    if (device_)
-        wgpuDeviceRelease(device_);
-    if (adapter_)
-        wgpuAdapterRelease(adapter_);
-    if (instance_)
-        wgpuInstanceRelease(instance_);
+    if (readback_) wgpuBufferRelease(readback_);
+    if (queue_) wgpuQueueRelease(queue_);
+    if (device_) wgpuDeviceRelease(device_);
+    if (adapter_) wgpuAdapterRelease(adapter_);
+    if (instance_) wgpuInstanceRelease(instance_);
 }
 
 void Device::writeBuffer(Buffer& buffer, uint64_t offset, std::span<const std::byte> data) {
@@ -244,29 +239,25 @@ void Device::writeBuffer(Buffer& buffer, uint64_t offset, std::span<const std::b
 
 bool Device::has(Feature feature) const noexcept {
     switch (feature) {
-        case Feature::Timestamps:
-            return wgpuDeviceHasFeature(device_, WGPUFeatureName_TimestampQuery);
-        case Feature::EncoderTimestamps:
-            return wgpuDeviceHasFeature(device_, static_cast<WGPUFeatureName>(WGPUNativeFeature_TimestampQueryInsideEncoders));
+    case Feature::Timestamps: return wgpuDeviceHasFeature(device_, WGPUFeatureName_TimestampQuery);
+    case Feature::EncoderTimestamps:
+        return wgpuDeviceHasFeature(device_,
+                                    static_cast<WGPUFeatureName>(WGPUNativeFeature_TimestampQueryInsideEncoders));
     }
     return false;
 }
 
 DeviceLimits Device::limits() const noexcept {
     WGPULimits limits{};
-    if (wgpuDeviceGetLimits(device_, &limits) != WGPUStatus_Success)
-        return {};
-    return {.maxBufferSize = limits.maxBufferSize, .maxStorageBinding = limits.maxStorageBufferBindingSize,
+    if (wgpuDeviceGetLimits(device_, &limits) != WGPUStatus_Success) return {};
+    return {.maxBufferSize = limits.maxBufferSize,
+            .maxStorageBinding = limits.maxStorageBufferBindingSize,
             .maxWorkgroupsPerDimension = limits.maxComputeWorkgroupsPerDimension};
 }
 
-double Device::timestampPeriod() const noexcept {
-    return double(wgpuQueueGetTimestampPeriod(queue_));
-}
+double Device::timestampPeriod() const noexcept { return double(wgpuQueueGetTimestampPeriod(queue_)); }
 
-void Device::wait() {
-    wgpuDevicePoll(device_, true, nullptr);
-}
+void Device::wait() { wgpuDevicePoll(device_, true, nullptr); }
 
 void Device::flush() {
     CommandList{*this}.submit();
@@ -278,14 +269,13 @@ void Device::readBuffer(Buffer& buffer, uint64_t offset, std::span<std::byte> ou
     if (offset % 4 || size % 4)
         throw Lattice::Exception<Device>("readBuffer: offset {} and size {} must be multiples of 4", offset, size);
     if (offset + size > buffer.size())
-        throw Lattice::Exception<Device>("readBuffer: {} bytes at {} exceed the buffer of {}", size, offset, buffer.size());
-    if (!size)
-        return;
+        throw Lattice::Exception<Device>("readBuffer: {} bytes at {} exceed the buffer of {}", size, offset,
+                                         buffer.size());
+    if (!size) return;
 
     std::lock_guard lock(readbackMutex_);
     if (!readback_ || readbackSize_ < size) {
-        if (readback_)
-            wgpuBufferRelease(readback_);
+        if (readback_) wgpuBufferRelease(readback_);
         WGPUBufferDescriptor desc{};
         desc.label = {"readback", 8};
         desc.size = std::max(size, readbackSize_ * 2);
@@ -345,8 +335,9 @@ void Device::onSubmittedWorkDone(Done done) {
         std::unique_ptr<Detail::AsyncCallback> self{static_cast<Detail::AsyncCallback*>(user)};
         std::exception_ptr error;
         if (status != WGPUQueueWorkDoneStatus_Success) {
-            try { throw Error("Submission failed ({})", static_cast<int>(status)); }
-            catch (...) { error = std::current_exception(); }
+            try {
+                throw Error("Submission failed ({})", static_cast<int>(status));
+            } catch (...) { error = std::current_exception(); }
         }
         self->complete(error);
     };
@@ -355,11 +346,11 @@ void Device::onSubmittedWorkDone(Done done) {
     callback.userdata1 = raw;
     wgpuQueueOnSubmittedWorkDone(queue_, callback);
 }
-void Device::mapReadAsync(Buffer& buffer, uint64_t size,
-                          std::function<void(std::span<const std::byte>)> consume, Done done) {
+void Device::mapReadAsync(Buffer& buffer, uint64_t size, std::function<void(std::span<const std::byte>)> consume,
+                          Done done) {
     using Error = Lattice::Exception<Device>;
-    if (&buffer.device() != this || !Wgpu::has(buffer.usage(), BufferUsage::MapRead) ||
-        !size || size % 4 || size > buffer.size() || !consume || !done)
+    if (&buffer.device() != this || !Wgpu::has(buffer.usage(), BufferUsage::MapRead) || !size || size % 4 ||
+        size > buffer.size() || !consume || !done)
         throw Error("Invalid asynchronous readback mapping");
     auto data = std::make_unique<Detail::AsyncCallback>();
     data->state = async_;
@@ -381,8 +372,9 @@ void Device::mapReadAsync(Buffer& buffer, uint64_t size,
             } catch (...) { error = std::current_exception(); }
             wgpuBufferUnmap(self->mapped);
         } else {
-            try { throw Error("Readback mapping failed ({})", static_cast<int>(status)); }
-            catch (...) { error = std::current_exception(); }
+            try {
+                throw Error("Readback mapping failed ({})", static_cast<int>(status));
+            } catch (...) { error = std::current_exception(); }
         }
         self->complete(error);
     };

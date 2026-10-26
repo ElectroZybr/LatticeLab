@@ -90,7 +90,6 @@ auto composeLight(NodeBuild& node) {
     return light;
 }
 
-
 }
 
 // Render branch of one window. The window and its input belong to the shell; here:
@@ -120,8 +119,8 @@ extern "C" void compose(NodeBuild root) {
     // The GPU copy belongs to the render branch: removing it frees the copy and the
     // simulation keeps running. Copies are commands of the simulation thread.
     auto system = root.mount<ParticleDynamics::ParticleSystemAPI>().ref();
-    auto particles = root.emplace<Wgpu::GpuSoA>("particles", device.ref(),
-        Wgpu::GpuSoA::CpuSource{.table = system->particles(), .owner = system->commands()},
+    auto particles = root.emplace<Wgpu::GpuSoA>(
+        "particles", device.ref(), Wgpu::GpuSoA::CpuSource{.table = system->particles(), .owner = system->commands()},
         std::string("particles"));
     particles.onRetire([](Wgpu::GpuSoA& self) { self.detach(); });
     particles.readyToDestroy([](const Wgpu::GpuSoA& self) { return self.idle(); });
@@ -136,8 +135,8 @@ extern "C" void compose(NodeBuild root) {
     walls.onMaintain([](SdfMesh& mesh) { mesh.update(); });
 
     // Demo mesh: shared data, drawn by the viewports' mesh objects.
-    auto torus = root.emplace<GpuMesh>("torus", device.ref(), MeshShapes::torus(0.8f, 0.25f, 96, 32),
-        std::string("torus"));
+    auto torus =
+        root.emplace<GpuMesh>("torus", device.ref(), MeshShapes::torus(0.8f, 0.25f, 96, 32), std::string("torus"));
 
     const auto addViewport = [&](std::string_view name, glm::vec3 eye) {
         auto viewport = root.branch(name);
@@ -148,12 +147,12 @@ extern "C" void compose(NodeBuild root) {
         view.param("ambient", &Viewport::ambient);
         viewport.addSlot<TransformController>("controller");
         viewport.emplace<Spheres, SceneObject>("particles", render->layout(), particles,
-            SphereColumns{
-                .x = std::string(StdData::columnName<Pos::X>()),
-                .y = std::string(StdData::columnName<Pos::Y>()),
-                .z = std::string(StdData::columnName<Pos::Z>()),
-            },
-            std::filesystem::path("packages/graphics/shaders/spheres3d.wgsl"));
+                                               SphereColumns{
+                                                   .x = std::string(StdData::columnName<Pos::X>()),
+                                                   .y = std::string(StdData::columnName<Pos::Y>()),
+                                                   .z = std::string(StdData::columnName<Pos::Z>()),
+                                               },
+                                               std::filesystem::path("packages/graphics/shaders/spheres3d.wgsl"));
         auto wallsView = viewport.emplace<MeshObject, SceneObject>("walls", render->layout(), walls);
         wallsView->color = {0.55f, 0.65f, 0.75f};
         exportMesh(wallsView);
@@ -168,8 +167,7 @@ extern "C" void compose(NodeBuild root) {
     // Input target of this window: the controller of the viewport under the cursor.
     // It stays on the last one when the cursor leaves every viewport.
     render->onHover([active = root.focus<InputTargetAPI>()](Viewport* viewport) mutable {
-        if (viewport && viewport->controller)
-            active.set(viewport->controller);
+        if (viewport && viewport->controller) active.set(viewport->controller);
     });
 }
 

@@ -42,15 +42,13 @@ public:
     const Geometry& geometry() const noexcept { return geometry_; }
 
 private:
-    struct Columns {
-        std::span<float> x, y, z, vx, vy, vz, fx, fy, fz;
-    };
+    struct Columns { std::span<float> x, y, z, vx, vy, vz, fx, fy, fz; };
     Columns columns(StdData::SoA& particles, size_t begin, size_t end, bool velocities, bool forces) const;
 
     const Geometry& geometry_;
     ParticleLayout layout_;
     std::vector<Material> materials_;
-    float forceRange_ = 0.0f;   // widest Soft layer: farther particles feel no force
+    float forceRange_ = 0.0f; // widest Soft layer: farther particles feel no force
 };
 
 }

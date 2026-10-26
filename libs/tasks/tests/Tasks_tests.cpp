@@ -29,13 +29,13 @@ TEST(Tasks_ownerRunsCommandsBetweenSteps, Lattice::Fixture) {
     std::thread owner([&] {
         queue.beginServing();
         while (!stop) {
-            queue.runUntil(std::chrono::steady_clock::now() + std::chrono::milliseconds(5), [&] { return stop.load(); });
-            ++steps;   // owner's own work; commands never overlap it
+            queue.runUntil(std::chrono::steady_clock::now() + std::chrono::milliseconds(5),
+                           [&] { return stop.load(); });
+            ++steps; // owner's own work; commands never overlap it
         }
         queue.endServing();
     });
-    while (!queue.serving())
-        std::this_thread::yield();
+    while (!queue.serving()) std::this_thread::yield();
     queue.post([&] { ranOn = std::this_thread::get_id(); });
     seen = queue.call([&] { return steps; });
     REQUIRE((ranOn == owner.get_id()), "commands run on the owner thread");
@@ -61,28 +61,23 @@ TEST(Tasks_poolCoversEveryRowOnce, Lattice::Fixture) {
             pool.forPartitions(rows, workers, [&](size_t begin, size_t end) {
                 REQUIRE((begin < end && end <= rows), "a partition is a range of rows");
                 REQUIRE((begin % 64 == 0), "partitions start on a grain");
-                for (size_t i = begin; i < end; ++i)
-                    ++seen[i];
+                for (size_t i = begin; i < end; ++i) ++seen[i];
                 std::lock_guard lock(mutex);
                 threads.insert(std::this_thread::get_id());
             });
             REQUIRE((std::ranges::all_of(seen, [](int v) { return v == 1; })), "every row once");
             REQUIRE((threads.size() <= std::min<size_t>(workers, 4)), "no more threads than workers");
-            if (rows >= 1000 && workers >= 2)
-                REQUIRE((threads.size() >= 2), "large jobs run in parallel");
+            if (rows >= 1000 && workers >= 2) REQUIRE((threads.size() >= 2), "large jobs run in parallel");
         }
     // Many small jobs in a row (the pool is reused), and errors reach the caller.
     std::atomic<size_t> total = 0;
-    for (int i = 0; i < 1000; ++i)
-        pool.forPartitions(4096, 4, [&](size_t begin, size_t end) { total += end - begin; });
+    for (int i = 0; i < 1000; ++i) pool.forPartitions(4096, 4, [&](size_t begin, size_t end) { total += end - begin; });
     REQUIRE((total == 4096 * 1000), "reused for many jobs");
     bool thrown = false;
     try {
         pool.forPartitions(4096, 4, [](size_t begin, size_t) {
             if (begin > 0) throw std::runtime_error("kernel failed");
         });
-    } catch (const std::runtime_error&) {
-        thrown = true;
-    }
+    } catch (const std::runtime_error&) { thrown = true; }
     REQUIRE((thrown), "a kernel's exception is rethrown");
 }

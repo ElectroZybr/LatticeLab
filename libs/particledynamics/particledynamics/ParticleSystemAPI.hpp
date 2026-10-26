@@ -23,8 +23,10 @@ struct BoundaryView {
 struct ParticleSystemAPI {
     virtual ~ParticleSystemAPI() = default;
     virtual const ParticleStorage& particles() const = 0;
+
     /// No space when the simulation has no boundaries.
     virtual BoundaryView boundaries() const { return {}; }
+
     virtual Tasks::Queue& commands() = 0;
 };
 

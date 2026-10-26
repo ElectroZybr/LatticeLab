@@ -48,6 +48,7 @@ private:
         std::unordered_map<std::string, std::string> origins;
         bool project = false;
     };
+
     /// What counts as new: nodes and params built after the last application.
     struct Since {
         uint64_t generation = 0;
@@ -90,7 +91,11 @@ private:
     void checkRoot() const;
     void warn(std::string text);
 
-    struct Scope { const Layer& layer; Since since; };
+    struct Scope {
+        const Layer& layer;
+        Since since;
+    };
+
     void visit(Lattice::NodeId owner, const Lattice::Object& config, const std::string& keys, const Scope& scope);
     void param(Lattice::NodeId owner, Lattice::ExportId id, const std::string& name, const Lattice::Value& value,
                const std::string& keys, const Scope& scope);

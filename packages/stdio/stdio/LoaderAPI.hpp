@@ -2,9 +2,7 @@
 
 #include <string_view>
 
-
 #include <Lattice/kernel/Value.hpp>
-
 
 /// Domain loader contract; the owning domain explicitly creates and invokes it.
 class LoaderAPI {

@@ -44,14 +44,16 @@ extern "C" void compose(NodeBuild root) {
     // Startup calls load on the composition root; forward through Exports so a
     // retired loader rejects the call instead of using a stale pointer.
     root.action<std::optional<std::string>>("load",
-        [exports = &keybinds.runtime()->exports, load](Lattice::ActionContext& context, std::optional<std::string> path) {
-            if (path) {
-                const Lattice::Value argument{*path};
-                exports->invoke(load, context, {&argument, 1});
-            } else exports->invoke(load, context);
-        });
+                                            [exports = &keybinds.runtime()->exports,
+                                             load](Lattice::ActionContext& context, std::optional<std::string> path) {
+                                                if (path) {
+                                                    const Lattice::Value argument{*path};
+                                                    exports->invoke(load, context, {&argument, 1});
+                                                } else
+                                                    exports->invoke(load, context);
+                                            });
 
-    root.addSlot<WindowAPI>("window");          // filled from the implementations of WindowAPI
+    root.addSlot<WindowAPI>("window"); // filled from the implementations of WindowAPI
     root.compose("Graphics", "render");
 
     auto loop = root.construct<WindowSystem>(router);
@@ -65,13 +67,12 @@ extern "C" void configure(NodeConfigure root) {
     // frame node itself (its local exports, e.g. the cursor) while none is chosen.
     const auto frames = root.collectNodes<FrameAPI>();
     if (frames.size() > 1)
-        throw Lattice::Exception<WindowSystem>("{} frames share one router; input focus between windows is not supported yet",
-            frames.size());
+        throw Lattice::Exception<WindowSystem>(
+            "{} frames share one router; input focus between windows is not supported yet", frames.size());
     Lattice::NodeId target = Lattice::InvalidNodeId;
     if (!frames.empty()) {
         target = frames.front().node.focusId<InputTargetAPI>();
-        if (target == Lattice::InvalidNodeId)
-            target = frames.front().node.id();
+        if (target == Lattice::InvalidNodeId) target = frames.front().node.id();
     }
     root.require<ActionRouter>("router").setTarget(target);
 

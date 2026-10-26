@@ -24,6 +24,7 @@ struct Uniform {
     glm::vec4 hidden;
     glm::vec4 material;
 };
+
 static_assert(sizeof(Uniform) == 224);
 
 constexpr std::array<Wgpu::LayoutEntry, 4> groupEntries{{
@@ -42,12 +43,10 @@ struct MeshObject::Group {
 };
 
 MeshObject::MeshObject(RenderLayout& layout, GpuMesh& mesh)
-    : layout_(layout),
-      mesh_(mesh),
-      device_(layout.device()),
-      groupLayout_(device_, groupEntries, "mesh"),
+    : layout_(layout), mesh_(mesh), device_(layout.device()), groupLayout_(device_, groupEntries, "mesh"),
       uniform_(device_, {.size = sizeof(Uniform),
-          .usage = Wgpu::BufferUsage::Uniform | Wgpu::BufferUsage::CopyDestination, .label = "mesh/object"}),
+                         .usage = Wgpu::BufferUsage::Uniform | Wgpu::BufferUsage::CopyDestination,
+                         .label = "mesh/object"}),
       noEdges_(device_, {.size = sizeof(MeshEdge), .usage = Wgpu::BufferUsage::Storage, .label = "mesh/no-edges"}),
       shader_(device_, {.source = std::string(Wgpu::shaderText(Shader)), .label = "mesh"}) {
     faces(false);
@@ -71,10 +70,15 @@ bool MeshObject::transparent() const {
 RenderPipeline& MeshObject::faces(bool blend) {
     auto& pipeline = faces_[(blend ? 2 : 0) + (cullBack ? 1 : 0)];
     if (!pipeline)
-        pipeline = std::make_unique<RenderPipeline>(device_, shader_, RenderPipelineDesc{
-            .colorFormat = layout_.colorFormat(), .depthFormat = layout_.depthFormat(),
-            .depthWrite = !blend, .blend = blend, .cull = cullBack ? CullMode::Back : CullMode::None,
-            .layouts = {&layout_.camera(), &groupLayout_}, .label = blend ? "mesh/transparent" : "mesh"});
+        pipeline =
+            std::make_unique<RenderPipeline>(device_, shader_,
+                                             RenderPipelineDesc{.colorFormat = layout_.colorFormat(),
+                                                                .depthFormat = layout_.depthFormat(),
+                                                                .depthWrite = !blend,
+                                                                .blend = blend,
+                                                                .cull = cullBack ? CullMode::Back : CullMode::None,
+                                                                .layouts = {&layout_.camera(), &groupLayout_},
+                                                                .label = blend ? "mesh/transparent" : "mesh"});
     return *pipeline;
 }
 
@@ -82,20 +86,25 @@ RenderPipeline& MeshObject::lines(Lines kind) {
     auto& pipeline = lines_[size_t(kind)];
     if (!pipeline) {
         const bool hidden = kind == Lines::Hidden;
-        pipeline = std::make_unique<RenderPipeline>(device_, shader_, RenderPipelineDesc{
-            .colorFormat = layout_.colorFormat(), .depthFormat = layout_.depthFormat(), .depthWrite = false,
-            .depthCompare = hidden ? DepthCompare::Greater
-                : kind == Lines::Always ? DepthCompare::Always : DepthCompare::LessEqual,
-            .blend = true, .layouts = {&layout_.camera(), &groupLayout_},
-            .vertexEntry = hidden ? "vsHidden" : "vsEdge", .fragmentEntry = hidden ? "fsHidden" : "fsEdge",
-            .label = hidden ? "mesh/hidden-lines" : "mesh/lines"});
+        pipeline = std::make_unique<RenderPipeline>(
+            device_, shader_,
+            RenderPipelineDesc{.colorFormat = layout_.colorFormat(),
+                               .depthFormat = layout_.depthFormat(),
+                               .depthWrite = false,
+                               .depthCompare = hidden                  ? DepthCompare::Greater
+                                               : kind == Lines::Always ? DepthCompare::Always
+                                                                       : DepthCompare::LessEqual,
+                               .blend = true,
+                               .layouts = {&layout_.camera(), &groupLayout_},
+                               .vertexEntry = hidden ? "vsHidden" : "vsEdge",
+                               .fragmentEntry = hidden ? "fsHidden" : "fsEdge",
+                               .label = hidden ? "mesh/hidden-lines" : "mesh/lines"});
     }
     return *pipeline;
 }
 
 void MeshObject::render(RenderPass& pass, const ViewState& view) {
-    if (!mesh_.indexCount())
-        return;
+    if (!mesh_.indexCount()) return;
     if (!group_ || mesh_.generation() != generation_) {
         const std::array bindings{
             Wgpu::Binding{.binding = 0, .buffer = mesh_.vertices()},
@@ -130,8 +139,7 @@ void MeshObject::render(RenderPass& pass, const ViewState& view) {
         pass.draw(mesh_.indexCount());
     }
     const uint32_t lineVertices = mesh_.edgeCount() * 6;
-    if (m == Mode::Shaded || !lineVertices)
-        return;
+    if (m == Mode::Shaded || !lineVertices) return;
     if (m == Mode::HiddenVisible) {
         pass.setPipeline(lines(Lines::Hidden));
         pass.draw(lineVertices);

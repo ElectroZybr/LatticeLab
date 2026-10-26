@@ -4,7 +4,6 @@
 
 #include <Lattice/kernel/Restrict.hpp>
 
-
 namespace Integrators {
 
 void KDK::kick() {
@@ -20,18 +19,12 @@ void KDK::kick() {
 
     const float* RESTRICT invMass = particles->getCol<InvMass>();
 
-    #pragma GCC ivdep
-    for (size_t i = 0; i < n; ++i) {
-        vx[i] += fx[i] * invMass[i] * 0.5f * dt;
-    }
-    #pragma GCC ivdep
-    for (size_t i = 0; i < n; ++i) {
-        vy[i] += fy[i] * invMass[i] * 0.5f * dt;
-    }
-    #pragma GCC ivdep
-    for (size_t i = 0; i < n; ++i) {
-        vz[i] += fz[i] * invMass[i] * 0.5f * dt;
-    }
+#pragma GCC ivdep
+    for (size_t i = 0; i < n; ++i) { vx[i] += fx[i] * invMass[i] * 0.5f * dt; }
+#pragma GCC ivdep
+    for (size_t i = 0; i < n; ++i) { vy[i] += fy[i] * invMass[i] * 0.5f * dt; }
+#pragma GCC ivdep
+    for (size_t i = 0; i < n; ++i) { vz[i] += fz[i] * invMass[i] * 0.5f * dt; }
 }
 
 void KDK::drift() {
@@ -45,18 +38,12 @@ void KDK::drift() {
     const float* RESTRICT vy = particles->getCol<Vel::Y>();
     const float* RESTRICT vz = particles->getCol<Vel::Z>();
 
-    #pragma GCC ivdep
-    for (size_t i = 0; i < n; ++i) {
-        x[i] += vx[i] * dt;
-    }
-    #pragma GCC ivdep
-    for (size_t i = 0; i < n; ++i) {
-        y[i] += vy[i] * dt;
-    }
-    #pragma GCC ivdep
-    for (size_t i = 0; i < n; ++i) {
-        z[i] += vz[i] * dt;
-    }
+#pragma GCC ivdep
+    for (size_t i = 0; i < n; ++i) { x[i] += vx[i] * dt; }
+#pragma GCC ivdep
+    for (size_t i = 0; i < n; ++i) { y[i] += vy[i] * dt; }
+#pragma GCC ivdep
+    for (size_t i = 0; i < n; ++i) { z[i] += vz[i] * dt; }
 
     const size_t rows = particles->size();
     std::fill_n(particles->getCol<Force::X>(), rows, 0.0f);

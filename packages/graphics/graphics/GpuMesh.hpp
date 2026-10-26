@@ -24,19 +24,27 @@ public:
 
     /// Null while the mesh is empty.
     Wgpu::Buffer* vertices() const noexcept { return vertices_.get(); }
+
     Wgpu::Buffer* indices() const noexcept { return indices_.get(); }
+
     uint32_t indexCount() const noexcept { return indexCount_; }
+
     /// MeshEdge records; null while the mesh has none.
     Wgpu::Buffer* edges() const noexcept { return edges_.get(); }
+
     uint32_t edgeCount() const noexcept { return edgeCount_; }
+
     uint64_t generation() const noexcept { return generation_; }
+
     Wgpu::Device& device() const noexcept { return device_; }
 
 protected:
     /// For meshes written on the device: buffers of at least these sizes.
     void reserve(uint64_t vertexBytes, uint64_t indexBytes);
     void reserveEdges(uint64_t bytes);
+
     void setIndexCount(uint32_t count) noexcept { indexCount_ = count; }
+
     void setEdgeCount(uint32_t count) noexcept { edgeCount_ = count; }
 
 private:

@@ -10,6 +10,7 @@ public:
     // true = accepted (may run inline), false = closed, callback was not invoked.
     virtual bool post(std::function<void()> work) = 0;
 };
+
 class ProgressAPI {
 public:
     virtual ~ProgressAPI() = default;

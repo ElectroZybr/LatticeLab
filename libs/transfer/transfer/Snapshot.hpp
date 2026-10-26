@@ -4,7 +4,9 @@
 #include "Completion.hpp"
 
 namespace Transfer {
-namespace Detail { struct SnapshotState; }
+namespace Detail {
+struct SnapshotState;
+}
 class ReadLease {
 public:
     ReadLease(ReadLease&&) noexcept = default;
@@ -12,11 +14,13 @@ public:
     const StorageAPI& storage() const;
     Stamp stamp() const;
     void releaseAfter(const Completion& consumed);
+
 private:
     explicit ReadLease(std::shared_ptr<const Detail::SnapshotState> state);
     std::shared_ptr<const Detail::SnapshotState> state_;
     friend class Snapshot;
 };
+
 class Snapshot {
 public:
     Stamp stamp() const;
@@ -42,6 +46,7 @@ public:
     Stamp stamp() const { return stamp_; }
     StorageAPI& storage() const;
     Snapshot seal(Completion produced = {}) &&;
+
 private:
     Stamp stamp_;
     WriteLease destination_;

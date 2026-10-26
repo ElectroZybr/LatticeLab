@@ -16,31 +16,31 @@
 #include <vector>
 
 #ifdef _WIN32
-    #include <windows.h>
-    #ifdef NEAR
-        #undef NEAR
-    #endif
-    #ifdef FAR
-        #undef FAR
-    #endif
-    #define GLFW_EXPOSE_NATIVE_WIN32
-#elif defined(__APPLE__)
-    #define GLFW_EXPOSE_NATIVE_COCOA
-    #include "MetalLayer.hpp"
-#else
-    #define GLFW_EXPOSE_NATIVE_X11
-    #define GLFW_EXPOSE_NATIVE_WAYLAND
-    #define STB_IMAGE_IMPLEMENTATION
-    #if defined(__GNUC__) && !defined(__clang__)
-        #pragma GCC diagnostic push
-        #pragma GCC diagnostic ignored "-Wstringop-overflow"
-    #endif
-    #include "stb/stb_image.h"
-    #if defined(__GNUC__) && !defined(__clang__)
-        #pragma GCC diagnostic pop
-    #endif
+#include <windows.h>
+#ifdef NEAR
+#undef NEAR
 #endif
-    #include <GLFW/glfw3native.h>
+#ifdef FAR
+#undef FAR
+#endif
+#define GLFW_EXPOSE_NATIVE_WIN32
+#elif defined(__APPLE__)
+#define GLFW_EXPOSE_NATIVE_COCOA
+#include "MetalLayer.hpp"
+#else
+#define GLFW_EXPOSE_NATIVE_X11
+#define GLFW_EXPOSE_NATIVE_WAYLAND
+#define STB_IMAGE_IMPLEMENTATION
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wstringop-overflow"
+#endif
+#include "stb/stb_image.h"
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+#endif
+#include <GLFW/glfw3native.h>
 
 #include "GlfwKeyboard.hpp"
 #include "GlfwMouse.hpp"
@@ -72,8 +72,7 @@ std::filesystem::path findIconPath() {
         std::error_code ec;
         auto n = std::filesystem::weakly_canonical(p, ec);
         if (!ec) p = std::move(n);
-        if (std::find(roots.begin(), roots.end(), p) == roots.end())
-            roots.push_back(std::move(p));
+        if (std::find(roots.begin(), roots.end(), p) == roots.end()) roots.push_back(std::move(p));
     };
     addRoot(std::filesystem::current_path());
     addRoot(executableDirectory());
@@ -83,10 +82,8 @@ std::filesystem::path findIconPath() {
         for (int i = 0; i < 6 && !root.empty(); ++i) {
             const auto path = root / "assets" / "icon.png";
             std::error_code ec;
-            if (std::filesystem::is_regular_file(path, ec))
-                return path;
-            if (!root.has_parent_path() || root == root.parent_path())
-                break;
+            if (std::filesystem::is_regular_file(path, ec)) return path;
+            if (!root.has_parent_path() || root == root.parent_path()) break;
             root = root.parent_path();
         }
     }
@@ -94,10 +91,8 @@ std::filesystem::path findIconPath() {
 }
 
 std::filesystem::path xdgDataHome() {
-    if (const char* d = std::getenv("XDG_DATA_HOME"); d && *d)
-        return d;
-    if (const char* h = std::getenv("HOME"); h && *h)
-        return std::filesystem::path(h) / ".local" / "share";
+    if (const char* d = std::getenv("XDG_DATA_HOME"); d && *d) return d;
+    if (const char* h = std::getenv("HOME"); h && *h) return std::filesystem::path(h) / ".local" / "share";
     return {};
 }
 
@@ -145,8 +140,8 @@ bool applyX11Icon(GLFWwindow* window, const std::filesystem::path& iconPng) {
     int w = 0, h = 0, c = 0;
     unsigned char* pixels = stbi_load(iconPng.string().c_str(), &w, &h, &c, 4);
     if (!pixels) {
-        Logger::warning("Window", "icon decode failed: {} ({})",
-            iconPng.string(), stbi_failure_reason() ? stbi_failure_reason() : "unknown");
+        Logger::warning("Window", "icon decode failed: {} ({})", iconPng.string(),
+                        stbi_failure_reason() ? stbi_failure_reason() : "unknown");
         return false;
     }
     GLFWimage icon{w, h, pixels};
@@ -169,17 +164,14 @@ bool monitorWorkArea(GLFWmonitor* monitor, int& x, int& y, int& w, int& h) {
 // ctor / dtor / move
 // ============================================================
 
-GlfwWindow::GlfwWindow(GlfwKeyboard& keyboard, GlfwMouse& mouse)
-    : keyboard_(&keyboard), mouse_(&mouse) {
+GlfwWindow::GlfwWindow(GlfwKeyboard& keyboard, GlfwMouse& mouse) : keyboard_(&keyboard), mouse_(&mouse) {
     createWindow();
 }
 
 void GlfwWindow::createWindow() {
     if (window_) return;
 
-    if (!glfwInit()) {
-        throw Lattice::Exception<GlfwWindow>("Failed to initialize GLFW");
-    }
+    if (!glfwInit()) { throw Lattice::Exception<GlfwWindow>("Failed to initialize GLFW"); }
 
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_DECORATED, GLFW_TRUE);
@@ -187,21 +179,21 @@ void GlfwWindow::createWindow() {
     glfwWindowHint(GLFW_AUTO_ICONIFY, GLFW_FALSE);
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 
-    #if defined(GLFW_X11_CLASS_NAME)
-        glfwWindowHintString(GLFW_X11_CLASS_NAME, "LatticeLab");
-        glfwWindowHintString(GLFW_X11_INSTANCE_NAME, "LatticeLab");
-    #endif
-    #if defined(GLFW_WAYLAND_APP_ID)
-        glfwWindowHintString(GLFW_WAYLAND_APP_ID, "LatticeLab");
-    #endif
-    #ifdef __linux__
-        const auto iconPath = findIconPath();
-        if (iconPath.empty()) {
-            Logger::warning("Window", "icon not found (assets/icon.png from cwd/exe/plugin)");
-        } else if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND) {
-            installDesktopIcon(iconPath);
-        }
-    #endif
+#if defined(GLFW_X11_CLASS_NAME)
+    glfwWindowHintString(GLFW_X11_CLASS_NAME, "LatticeLab");
+    glfwWindowHintString(GLFW_X11_INSTANCE_NAME, "LatticeLab");
+#endif
+#if defined(GLFW_WAYLAND_APP_ID)
+    glfwWindowHintString(GLFW_WAYLAND_APP_ID, "LatticeLab");
+#endif
+#ifdef __linux__
+    const auto iconPath = findIconPath();
+    if (iconPath.empty()) {
+        Logger::warning("Window", "icon not found (assets/icon.png from cwd/exe/plugin)");
+    } else if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND) {
+        installDesktopIcon(iconPath);
+    }
+#endif
 
     int monitorCount = 0;
     GLFWmonitor** monitors = glfwGetMonitors(&monitorCount);
@@ -211,7 +203,7 @@ void GlfwWindow::createWindow() {
     }
 
     const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-    const int w = state_.fullscreen && mode ? mode->width  : state_.width;
+    const int w = state_.fullscreen && mode ? mode->width : state_.width;
     const int h = state_.fullscreen && mode ? mode->height : state_.height;
 
     const std::string title = std::format("{} {}", state_.name, BUILD_VERSION);
@@ -227,36 +219,33 @@ void GlfwWindow::createWindow() {
 
     if (!state_.fullscreen) {
         glfwSetWindowPos(window_, state_.x, state_.y);
-        if (state_.maximized) {
-            glfwMaximizeWindow(window_);
-        }
+        if (state_.maximized) { glfwMaximizeWindow(window_); }
     }
 
-    #ifdef _WIN32
-        if (HWND hwnd = glfwGetWin32Window(window_)) {
-            HINSTANCE inst = GetModuleHandleW(nullptr);
-            if (HICON big = static_cast<HICON>(LoadImageW(
-                    inst, MAKEINTRESOURCEW(101), IMAGE_ICON, 256, 256, LR_DEFAULTCOLOR))) {
-                SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(big));
-            }
-            if (HICON small = static_cast<HICON>(LoadImageW(
-                    inst, MAKEINTRESOURCEW(101), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR))) {
-                SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small));
-            }
+#ifdef _WIN32
+    if (HWND hwnd = glfwGetWin32Window(window_)) {
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        if (HICON big =
+                static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(101), IMAGE_ICON, 256, 256, LR_DEFAULTCOLOR))) {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(big));
         }
-        Logger::info("Window", "created {}x{} at {},{} (Win32)", w, h, state_.x, state_.y);
-    #else
-        const int platform = glfwGetPlatform();
-        const char* platformName =
-            platform == GLFW_PLATFORM_WAYLAND ? "Wayland" :
-            platform == GLFW_PLATFORM_X11 ? "X11" :
-            platform == GLFW_PLATFORM_COCOA ? "Cocoa" : "unknown";
-        Logger::info("Window", "created {}x{} at {},{} ({})", w, h, state_.x, state_.y, platformName);
-    #ifdef __linux__
-        if (!iconPath.empty() && platform == GLFW_PLATFORM_X11)
-            applyX11Icon(window_, iconPath);
-    #endif
-    #endif
+        if (HICON small =
+                static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(101), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR))) {
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small));
+        }
+    }
+    Logger::info("Window", "created {}x{} at {},{} (Win32)", w, h, state_.x, state_.y);
+#else
+    const int platform = glfwGetPlatform();
+    const char* platformName = platform == GLFW_PLATFORM_WAYLAND ? "Wayland"
+                               : platform == GLFW_PLATFORM_X11   ? "X11"
+                               : platform == GLFW_PLATFORM_COCOA ? "Cocoa"
+                                                                 : "unknown";
+    Logger::info("Window", "created {}x{} at {},{} ({})", w, h, state_.x, state_.y, platformName);
+#ifdef __linux__
+    if (!iconPath.empty() && platform == GLFW_PLATFORM_X11) applyX11Icon(window_, iconPath);
+#endif
+#endif
 
     setupCallbacks();
 
@@ -264,9 +253,7 @@ void GlfwWindow::createWindow() {
     glfwGetCursorPos(window_, &x, &y);
     mouse_->onMove(x, y);
 
-    if (!state_.fullscreen) {
-        syncFromWindow();
-    }
+    if (!state_.fullscreen) { syncFromWindow(); }
 
     show();
 }
@@ -309,23 +296,19 @@ void GlfwWindow::setupCallbacks() {
     });
 
     glfwSetKeyCallback(window_, [](GLFWwindow* w, int key, int, int action, int) {
-        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w)))
-            self->keyboard_->onKey(key, action);
+        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w))) self->keyboard_->onKey(key, action);
     });
 
     glfwSetMouseButtonCallback(window_, [](GLFWwindow* w, int button, int action, int) {
-        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w)))
-            self->mouse_->onButton(button, action);
+        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w))) self->mouse_->onButton(button, action);
     });
 
     glfwSetCursorPosCallback(window_, [](GLFWwindow* w, double x, double y) {
-        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w)))
-            self->mouse_->onMove(x, y);
+        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w))) self->mouse_->onMove(x, y);
     });
 
     glfwSetScrollCallback(window_, [](GLFWwindow* w, double x, double y) {
-        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w)))
-            self->mouse_->onScroll(x, y);
+        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w))) self->mouse_->onScroll(x, y);
     });
 }
 
@@ -340,14 +323,10 @@ GlfwWindow::~GlfwWindow() {
 // WindowAPI
 // ============================================================
 
-bool GlfwWindow::shouldClose() const {
-    return window_ && glfwWindowShouldClose(window_);
-}
+bool GlfwWindow::shouldClose() const { return window_ && glfwWindowShouldClose(window_); }
 
 void GlfwWindow::requestClose() {
-    if (window_) {
-        glfwSetWindowShouldClose(window_, GLFW_TRUE);
-    }
+    if (window_) { glfwSetWindowShouldClose(window_, GLFW_TRUE); }
 }
 
 void GlfwWindow::pollEvents() {
@@ -377,9 +356,7 @@ float GlfwWindow::contentScale() const {
     return x;
 }
 
-bool GlfwWindow::fullscreen() const {
-    return state_.fullscreen;
-}
+bool GlfwWindow::fullscreen() const { return state_.fullscreen; }
 
 void GlfwWindow::setFullscreen(bool enabled) {
     if (!window_ || enabled == state_.fullscreen) return;
@@ -398,21 +375,16 @@ void GlfwWindow::setFullscreen(bool enabled) {
         applyWindowed();
         state_.fullscreen = false;
         syncFromWindow();
-        Logger::info("Window", "fullscreen off {}x{} at {},{}",
-            state_.width, state_.height, state_.x, state_.y);
+        Logger::info("Window", "fullscreen off {}x{} at {},{}", state_.width, state_.height, state_.x, state_.y);
     }
 }
 
 void GlfwWindow::show() {
-    if (window_) {
-        glfwShowWindow(window_);
-    }
+    if (window_) { glfwShowWindow(window_); }
 }
 
 void GlfwWindow::setTitle(std::string_view title) {
-    if (window_) {
-        glfwSetWindowTitle(window_, std::string(title).c_str());
-    }
+    if (window_) { glfwSetWindowTitle(window_, std::string(title).c_str()); }
 }
 
 NativeWindow GlfwWindow::native() const {
@@ -420,31 +392,30 @@ NativeWindow GlfwWindow::native() const {
     n.owner = windowOwner_;
     if (!window_) return n;
 
-    #if defined(_WIN32)
-        n.kind = NativeWindow::Kind::Win32;
-        n.window = glfwGetWin32Window(window_);
+#if defined(_WIN32)
+    n.kind = NativeWindow::Kind::Win32;
+    n.window = glfwGetWin32Window(window_);
 
-    #elif defined(__APPLE__)
-        n.kind = NativeWindow::Kind::Metal;
-        n.window = glfwGetCocoaWindow(window_);
-        n.extra = glfwMetalLayer(window_);
+#elif defined(__APPLE__)
+    n.kind = NativeWindow::Kind::Metal;
+    n.window = glfwGetCocoaWindow(window_);
+    n.extra = glfwMetalLayer(window_);
 
-    #else
-        const int platform = glfwGetPlatform(); // GLFW ≥ 3.4
+#else
+    const int platform = glfwGetPlatform(); // GLFW ≥ 3.4
 
-        if (platform == GLFW_PLATFORM_WAYLAND) {
-            n.kind = NativeWindow::Kind::Wayland;
-            n.display = glfwGetWaylandDisplay();
-            n.window  = glfwGetWaylandWindow(window_); // wl_surface*
-        } else if (platform == GLFW_PLATFORM_X11) {
-            n.kind = NativeWindow::Kind::X11;
-            n.display = glfwGetX11Display();
-            n.window  = reinterpret_cast<void*>(
-                static_cast<uintptr_t>(glfwGetX11Window(window_)));
-        } else {
-            Logger::error("Window", "unsupported glfw platform {}", platform);
-        }
-    #endif
+    if (platform == GLFW_PLATFORM_WAYLAND) {
+        n.kind = NativeWindow::Kind::Wayland;
+        n.display = glfwGetWaylandDisplay();
+        n.window = glfwGetWaylandWindow(window_); // wl_surface*
+    } else if (platform == GLFW_PLATFORM_X11) {
+        n.kind = NativeWindow::Kind::X11;
+        n.display = glfwGetX11Display();
+        n.window = reinterpret_cast<void*>(static_cast<uintptr_t>(glfwGetX11Window(window_)));
+    } else {
+        Logger::error("Window", "unsupported glfw platform {}", platform);
+    }
+#endif
 
     return n;
 }
@@ -468,8 +439,7 @@ int GlfwWindow::monitorIndex(GLFWmonitor* monitor) const {
 GLFWmonitor* GlfwWindow::currentMonitor() const {
     if (!window_) return glfwGetPrimaryMonitor();
 
-    if (auto* fs = glfwGetWindowMonitor(window_))
-        return fs;
+    if (auto* fs = glfwGetWindowMonitor(window_)) return fs;
 
     int wx = 0, wy = 0, ww = 0, wh = 0;
     glfwGetWindowPos(window_, &wx, &wy);
@@ -490,11 +460,9 @@ GLFWmonitor* GlfwWindow::currentMonitor() const {
         const GLFWvidmode* mode = glfwGetVideoMode(monitors[i]);
         if (!mode) continue;
 
-        if (cx >= mx && cx < mx + mode->width &&
-            cy >= my && cy < my + mode->height)
-            return monitors[i];
+        if (cx >= mx && cx < mx + mode->width && cy >= my && cy < my + mode->height) return monitors[i];
 
-        const int ow = std::max(0, std::min(wx + ww, mx + mode->width)  - std::max(wx, mx));
+        const int ow = std::max(0, std::min(wx + ww, mx + mode->width) - std::max(wx, mx));
         const int oh = std::max(0, std::min(wy + wh, my + mode->height) - std::max(wy, my));
         const int overlap = ow * oh;
         if (overlap > bestOverlap) {
@@ -518,8 +486,7 @@ void GlfwWindow::syncFromWindow() {
         return;
     }
 
-    if (monitor && monitorWorkArea(monitor, state_.x, state_.y, state_.width, state_.height))
-        return;
+    if (monitor && monitorWorkArea(monitor, state_.x, state_.y, state_.width, state_.height)) return;
 
     glfwGetWindowPos(window_, &state_.x, &state_.y);
     glfwGetWindowSize(window_, &state_.width, &state_.height);
@@ -530,8 +497,7 @@ void GlfwWindow::applyWindowed() {
 
     int x = state_.x, y = state_.y, w = state_.width, h = state_.height;
     if (state_.maximized) {
-        if (auto* mon = monitorByIndex(state_.monitorIndex))
-            monitorWorkArea(mon, x, y, w, h);
+        if (auto* mon = monitorByIndex(state_.monitorIndex)) monitorWorkArea(mon, x, y, w, h);
     }
 
     glfwSetWindowMonitor(window_, nullptr, x, y, w, h, GLFW_DONT_CARE);

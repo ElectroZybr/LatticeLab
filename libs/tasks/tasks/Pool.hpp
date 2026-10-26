@@ -21,8 +21,7 @@ class Pool final {
 public:
     /// `threads` in all, the caller included (the pool starts threads − 1).
     explicit Pool(size_t threads = std::max(1u, std::thread::hardware_concurrency())) {
-        for (size_t i = 1; i < threads; ++i)
-            threads_.emplace_back([this, i] { serve(i); });
+        for (size_t i = 1; i < threads; ++i) threads_.emplace_back([this, i] { serve(i); });
     }
 
     ~Pool() {
@@ -32,8 +31,7 @@ public:
             ++generation_;
         }
         wake_.notify_all();
-        for (auto& thread : threads_)
-            thread.join();
+        for (auto& thread : threads_) thread.join();
     }
 
     Pool(const Pool&) = delete;
@@ -46,8 +44,7 @@ public:
     /// returns when all are done. The first exception of a kernel is rethrown here.
     template<class Kernel>
     void forPartitions(size_t rows, size_t workers, Kernel&& kernel, size_t grain = 64) {
-        if (rows == 0)
-            return;
+        if (rows == 0) return;
         workers = std::clamp<size_t>(workers, 1, threads());
         const size_t grains = (rows + grain - 1) / grain;
         const size_t chunk = ((grains + workers - 1) / workers) * grain;
@@ -65,8 +62,7 @@ public:
                 kernel(begin, end);
             } catch (...) {
                 std::lock_guard lock(mutex_);
-                if (!error_)
-                    error_ = std::current_exception();
+                if (!error_) error_ = std::current_exception();
             }
         };
         {
@@ -84,8 +80,7 @@ public:
             done_.wait(lock, [&] { return remaining_ == 0; });
             task_ = nullptr;
         }
-        if (error_)
-            std::rethrow_exception(std::exchange(error_, nullptr));
+        if (error_) std::rethrow_exception(std::exchange(error_, nullptr));
     }
 
 private:
@@ -97,23 +92,20 @@ private:
                 std::unique_lock lock(mutex_);
                 wake_.wait(lock, [&] { return generation_ != seen; });
                 seen = generation_;
-                if (stop_)
-                    return;
-                if (index >= parts_)
-                    continue;   // fewer partitions than threads: this one sits out
+                if (stop_) return;
+                if (index >= parts_) continue; // fewer partitions than threads: this one sits out
                 task = task_;
             }
             task(index);
             {
                 std::lock_guard lock(mutex_);
-                if (--remaining_ == 0)
-                    done_.notify_one();
+                if (--remaining_ == 0) done_.notify_one();
             }
         }
     }
 
     std::vector<std::thread> threads_;
-    std::mutex job_;     // one job at a time
+    std::mutex job_; // one job at a time
     std::mutex mutex_;
     std::condition_variable wake_, done_;
     std::function<void(size_t)> task_;

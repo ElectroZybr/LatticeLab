@@ -72,8 +72,7 @@ public:
         while (!stop()) {
             runPending();
             std::unique_lock lock(mutex_);
-            if (!wake_.wait_until(lock, deadline, [&] { return !tasks_.empty() || stop(); }))
-                return;
+            if (!wake_.wait_until(lock, deadline, [&] { return !tasks_.empty() || stop(); })) return;
         }
     }
 
@@ -96,8 +95,7 @@ private:
             tasks.swap(tasks_);
         }
         std::lock_guard run(running_);
-        for (auto& task : tasks)
-            task();
+        for (auto& task : tasks) task();
     }
 
     mutable std::mutex mutex_;

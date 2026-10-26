@@ -45,11 +45,9 @@ using Array = std::vector<float>;
 
 /// x = 1.0001·x + 1 on the host and on the GPU agree to rounding.
 bool near(const Array& expected, const Array& actual) {
-    if (expected.size() != actual.size())
-        return false;
+    if (expected.size() != actual.size()) return false;
     for (size_t i = 0; i < expected.size(); ++i)
-        if (std::abs(expected[i] - actual[i]) > 1e-5f * std::abs(expected[i]))
-            return false;
+        if (std::abs(expected[i] - actual[i]) > 1e-5f * std::abs(expected[i])) return false;
     return true;
 }
 
@@ -71,12 +69,15 @@ struct GpuValues : Lattice::Fixture {
     static constexpr bool Reuse = true;
     explicit GpuValues(size_t n) : GpuValues(Array(n, 1.0f)) {}
     explicit GpuValues(const Array& input)
-        : count(input.size()),
-          host(input),
-          data(device(), {.size = input.size() * sizeof(float), .usage = Wgpu::BufferUsage::Storage |
-              Wgpu::BufferUsage::CopyDestination | Wgpu::BufferUsage::CopySource, .label = "bench/data"}),
-          layout(device(), std::array<Wgpu::LayoutEntry, 1>{{{.binding = 0, .type = Wgpu::BindingType::Storage,
-              .visibility = Wgpu::ShaderStage::Compute}}}, "bench/data"),
+        : count(input.size()), host(input),
+          data(device(), {.size = input.size() * sizeof(float),
+                          .usage = Wgpu::BufferUsage::Storage | Wgpu::BufferUsage::CopyDestination |
+                                   Wgpu::BufferUsage::CopySource,
+                          .label = "bench/data"}),
+          layout(device(),
+                 std::array<Wgpu::LayoutEntry, 1>{
+                     {{.binding = 0, .type = Wgpu::BindingType::Storage, .visibility = Wgpu::ShaderStage::Compute}}},
+                 "bench/data"),
           set(device(), layout, std::array{Wgpu::Binding{.binding = 0, .buffer = &data}}),
           shader(device(), {.source = reinterpret_cast<const char*>(DoubleShader), .label = "bench/double"}),
           pipeline(device(), shader, {.layouts = {&layout}, .label = "bench/double"}) {
@@ -104,8 +105,7 @@ struct GpuValues : Lattice::Fixture {
 /// The CPU kernel over partitions of the array on `workers` threads.
 void scaleAddOnCpu(std::vector<float>& values, size_t workers) {
     Tasks::benchPool().forPartitions(values.size(), workers, [&](size_t begin, size_t end) {
-        for (size_t i = begin; i < end; ++i)
-            values[i] = values[i] * 1.0001f + 1.0f;
+        for (size_t i = begin; i < end; ++i) values[i] = values[i] * 1.0001f + 1.0f;
     });
 }
 
@@ -202,13 +202,10 @@ BENCH_GROUPED(Transfer, Upload, GpuValues, "writeBuffer of the whole array, subm
 }
 
 BENCH_GROUPED(Transfer, Readback, GpuValues, "readBuffer of the whole array into the host array") {
-    bench.measure<GpuValues>([](GpuValues& values) {
-        device().readBuffer(values.data, 0, std::as_writable_bytes(std::span(values.host)));
-    });
+    bench.measure<GpuValues>(
+        [](GpuValues& values) { device().readBuffer(values.data, 0, std::as_writable_bytes(std::span(values.host))); });
 }
 
 // [filter] [--filter <group|bench|mask>] [--tsv <file>] [--sweep <axis>] [--axis <axis>=<v1,v2>]
 // [--list]; a group run also compares the implementations of each work.
-int main(int argc, char** argv) {
-    return Lattice::Benchmarks::main(argc, argv);
-}
+int main(int argc, char** argv) { return Lattice::Benchmarks::main(argc, argv); }

@@ -13,6 +13,7 @@ struct Changes {
     static Changes full() { return {}; }
     static Changes since(Stamp base, std::vector<ByteRange> ranges);
 };
+
 struct ChangePlan {
     bool full;
     RangeSet ranges;
@@ -32,6 +33,7 @@ public:
         Write& operator=(Write&&) noexcept = default;
         WriteLease& lease() { return lease_; }
         Snapshot publish(Changes changes = Changes::full(), Completion produced = {});
+
     private:
         Write(Source& source, WriteLease lease)
             : source_(&source), lease_(std::move(lease)), lifetime_(source.lifetime_) {}
@@ -40,6 +42,7 @@ public:
         std::weak_ptr<int> lifetime_;
         friend class Source;
     };
+
     std::optional<Write> tryWrite();
     Completion whenWritable() const;
     PoolStats poolStats() const;
@@ -48,17 +51,27 @@ public:
     void close();
     bool isClosed() const;
     std::exception_ptr observerError() const;
-    Snapshot publish(WriteLease write, Changes changes = Changes::full(),
-                     Completion produced = {});
+    Snapshot publish(WriteLease write, Changes changes = Changes::full(), Completion produced = {});
     std::optional<Snapshot> latest() const;
     ChangePlan changesSince(Stamp base, const Snapshot& target) const;
+
 private:
-    struct Entry { Stamp target; std::optional<Stamp> base; RangeSet ranges; };
+    struct Entry {
+        Stamp target;
+        std::optional<Stamp> base;
+        RangeSet ranges;
+    };
+
     DatasetId dataset_;
     std::size_t journalLimit_;
     mutable std::mutex mutex_;
     std::optional<Snapshot> latest_;
-    struct Head { Stamp stamp; Layout layout; Completion produced; };
+    struct Head {
+        Stamp stamp;
+        Layout layout;
+        Completion produced;
+    };
+
     std::optional<Head> head_;
     std::deque<Entry> journal_;
     std::unique_ptr<BufferPool> pool_;

@@ -1,40 +1,30 @@
-BasedOnStyle:    LLVM
-
-IndentWidth:     4
-TabWidth:        4
-UseTab:          Never
-
-NamespaceIndentation: All
-FixNamespaceComments: false
-PointerAlignment: Left
-ColumnLimit: 140
-InsertBraces:    true
+# Стиль LatticeLab. Короткий блок из одного оператора — в одну строку, если влезает в ColumnLimit.
+BasedOnStyle: LLVM
+IndentWidth: 4
+UseTab: Never
+ColumnLimit: 120
 AccessModifierOffset: -4
+PointerAlignment: Left
 
+NamespaceIndentation: None
+FixNamespaceComments: false
+BreakBeforeBraces: Attach
+InsertBraces: false
+
+AllowShortFunctionsOnASingleLine: All
+AllowShortLambdasOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Always
+AllowShortCaseLabelsOnASingleLine: true
 AllowShortEnumsOnASingleLine: true
+AllowShortRecordOnASingleLine: Always
+
+SpaceAfterTemplateKeyword: false
+BreakTemplateDeclarations: Yes
+
+IncludeBlocks: Preserve
+SortIncludes: Never
 KeepEmptyLinesAtTheStartOfBlocks: true
 MaxEmptyLinesToKeep: 1
-
-BreakBeforeBraces: Custom
-BraceWrapping:
-  AfterControlStatement: false
-  AfterFunction:         false
-  AfterClass:            false
-  AfterNamespace:        false
-  BeforeCatch:           true
-  BeforeElse:            true
-
-IncludeBlocks: Regroup
-IncludeCategories:
-  - Regex:           '^"[^/]+"'
-    Priority:        1
-    SortPriority:    1
-  - Regex:           '^<[a-z_]+>'
-    Priority:        2
-    SortPriority:    2
-  - Regex:           '^<.+>'
-    Priority:        3
-    SortPriority:    3
-  - Regex:           '^".+"'
-    Priority:        4
-    SortPriority:    4
+Cpp11BracedListStyle: FunctionCall

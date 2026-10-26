@@ -11,17 +11,17 @@ class Buffer;
 class BindingLayout;
 
 enum class BufferUsage : uint64_t {
-    None            = 0,
-    MapRead         = 1ull << 0,
-    MapWrite        = 1ull << 1,
-    CopySource      = 1ull << 2,
+    None = 0,
+    MapRead = 1ull << 0,
+    MapWrite = 1ull << 1,
+    CopySource = 1ull << 2,
     CopyDestination = 1ull << 3,
-    Index           = 1ull << 4,
-    Vertex          = 1ull << 5,
-    Uniform         = 1ull << 6,
-    Storage         = 1ull << 7,
-    Indirect        = 1ull << 8,
-    QueryResolve    = 1ull << 9
+    Index = 1ull << 4,
+    Vertex = 1ull << 5,
+    Uniform = 1ull << 6,
+    Storage = 1ull << 7,
+    Indirect = 1ull << 8,
+    QueryResolve = 1ull << 9
 };
 
 constexpr BufferUsage operator|(BufferUsage a, BufferUsage b) {
@@ -57,11 +57,11 @@ enum class TextureFormat {
 };
 
 enum class TextureUsage : uint32_t {
-    None             = 0x00,
-    CopySource       = 0x01,
-    CopyDestination  = 0x02,
-    TextureBinding   = 0x04,
-    StorageBinding   = 0x08,
+    None = 0x00,
+    CopySource = 0x01,
+    CopyDestination = 0x02,
+    TextureBinding = 0x04,
+    StorageBinding = 0x08,
     RenderAttachment = 0x10
 };
 
@@ -80,26 +80,17 @@ struct TextureDesc {
 };
 
 struct ShaderDesc {
-    std::string source;   // WGSL
+    std::string source; // WGSL
     std::string label;
 };
 
-enum class ShaderStage : uint32_t {
-    None     = 0,
-    Vertex   = 1u << 0,
-    Fragment = 1u << 1,
-    Compute  = 1u << 2
-};
+enum class ShaderStage : uint32_t { None = 0, Vertex = 1u << 0, Fragment = 1u << 1, Compute = 1u << 2 };
 
 constexpr ShaderStage operator|(ShaderStage a, ShaderStage b) {
     return static_cast<ShaderStage>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
 }
 
-enum class BindingType {
-    Uniform,
-    Storage,
-    ReadOnlyStorage
-};
+enum class BindingType { Uniform, Storage, ReadOnlyStorage };
 
 /// One buffer binding of a bind group layout.
 struct LayoutEntry {

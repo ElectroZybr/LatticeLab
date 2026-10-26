@@ -14,7 +14,7 @@ std::vector<MeshEdge> meshEdges(const MeshData& mesh) {
     for (size_t i = 0; i < mesh.vertices.size(); ++i) {
         const glm::vec3 p = mesh.vertices[i].position * 1e5f;
         weld[i] = welded.try_emplace({std::lround(p.x), std::lround(p.y), std::lround(p.z)}, uint32_t(welded.size()))
-            .first->second;
+                      .first->second;
     }
 
     std::map<std::pair<uint32_t, uint32_t>, size_t> index;

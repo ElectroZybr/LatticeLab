@@ -27,10 +27,13 @@ bool near(glm::vec3 a, glm::vec3 b, float tolerance = 1e-4f) { return glm::lengt
 
 template<class F>
 bool throws(F&& f) {
-    try { f(); } catch (const Lattice::ExceptionBase&) { return true; }
+    try {
+        f();
+    } catch (const Lattice::ExceptionBase&) { return true; }
     return false;
 }
 
+// clang-format off
 struct PX { using type = float; };
 struct PY { using type = float; };
 struct PZ { using type = float; };
@@ -40,6 +43,7 @@ struct VZ { using type = float; };
 struct FX { using type = float; };
 struct FY { using type = float; };
 struct FZ { using type = float; };
+// clang-format on
 
 const ParticleLayout layout{
     std::string(Lattice::typeName<PX>()), std::string(Lattice::typeName<PY>()), std::string(Lattice::typeName<PZ>()),
@@ -69,7 +73,8 @@ struct Particles {
 
 TEST(Boundaries_spaceWrapsAndTakesMinimumImage, Lattice::Fixture) {
     const Space space{{0, 0, 0}, {10, 10, 10}, {true, false, true}};
-    REQUIRE((near(space.wrap({23.5f, 0, 0}).x, 3.5f) && near(space.wrap({-0.5f, 0, 0}).x, 9.5f)), "wrap from several periods away");
+    REQUIRE((near(space.wrap({23.5f, 0, 0}).x, 3.5f) && near(space.wrap({-0.5f, 0, 0}).x, 9.5f)),
+            "wrap from several periods away");
     REQUIRE((space.wrap({10.0f, 0, 0}).x == 0.0f), "the upper bound wraps to the lower one");
     REQUIRE((space.wrap({0, 23.5f, 0}).y == 23.5f), "a non-periodic axis is untouched");
     REQUIRE((near(space.minimumImage({9, 9, -6}), {-1, 9, 4})), "minimum image on periodic axes only");
@@ -80,15 +85,18 @@ TEST(Boundaries_spaceWrapsAndTakesMinimumImage, Lattice::Fixture) {
     Particles::fill(p.y, {1, 2, 3});
     Particles::fill(p.z, {-7, 15, 0});
     wrapPositions(space, p.table, layout, 2);
-    REQUIRE((near(p.x[0], 3.5f) && near(p.x[1], 9.5f) && near(p.z[0], 3) && near(p.z[1], 5) && p.y[1] == 2), "columns wrap like points");
+    REQUIRE((near(p.x[0], 3.5f) && near(p.x[1], 9.5f) && near(p.z[0], 3) && near(p.z[1], 5) && p.y[1] == 2),
+            "columns wrap like points");
     REQUIRE((p.x[2] == 3 && p.z[2] == 0), "rows past the count are untouched");
-    REQUIRE((throws([&] { wrapPositions(space, p.table, {.x = "missing", .y = layout.y, .z = layout.z}, 3); })), "a missing column is reported");
+    REQUIRE((throws([&] { wrapPositions(space, p.table, {.x = "missing", .y = layout.y, .z = layout.z}, 3); })),
+            "a missing column is reported");
     REQUIRE((throws([] { Space{{0, 0, 0}, {1, 0, 1}}; })), "zero size is rejected");
 }
 
 TEST(Boundaries_primitivesGiveExactDistances, Lattice::Fixture) {
     const Geometry sphere{Shape::sphere(1)};
-    REQUIRE((near(sphere.distance({0, 0, 0}), 1) && near(sphere.distance({2, 0, 0}), -1)), "sphere: positive inside the region, negative in the wall");
+    REQUIRE((near(sphere.distance({0, 0, 0}), 1) && near(sphere.distance({2, 0, 0}), -1)),
+            "sphere: positive inside the region, negative in the wall");
 
     const Geometry box{Shape::box({1, 2, 3})};
     REQUIRE((near(box.distance({0, 0, 0}), 1) && near(box.distance({2, 0, 0}), -1)), "box faces");
@@ -121,9 +129,11 @@ TEST(Boundaries_booleansAndBlends, Lattice::Fixture) {
     REQUIRE((near(lens.distance({0.5f, 0, 0}), 0.5f) && lens.distance({-0.5f, 0, 0}) < 0), "intersection");
 
     // A blend only adds material between the shapes.
-    const Geometry blended{Shape::smoothUnion(Shape::sphere(1), std::move(Shape::sphere(1)).translated({2.5f, 0, 0}), 1)};
-    REQUIRE((blended.distance({1.25f, 0, 0}) > Geometry{Shape::sphere(1) |
-          std::move(Shape::sphere(1)).translated({2.5f, 0, 0})}.distance({1.25f, 0, 0})), "smooth union fills the gap");
+    const Geometry blended{
+        Shape::smoothUnion(Shape::sphere(1), std::move(Shape::sphere(1)).translated({2.5f, 0, 0}), 1)};
+    REQUIRE((blended.distance({1.25f, 0, 0}) >
+             Geometry{Shape::sphere(1) | std::move(Shape::sphere(1)).translated({2.5f, 0, 0})}.distance({1.25f, 0, 0})),
+            "smooth union fills the gap");
 
     REQUIRE((near(Geometry{std::move(Shape::box({1, 1, 1})).rounded(0.1f)}.distance({0, 0, 0}), 1.1f)), "rounding");
     const Geometry layer{std::move(Shape::sphere(1)).shell(0.1f)};
@@ -145,7 +155,8 @@ TEST(Boundaries_transformsKeepDistancesExact, Lattice::Fixture) {
 
 TEST(Boundaries_materialOfTheNearestSurface, Lattice::Fixture) {
     const Geometry holed{std::move(Shape::box({1, 1, 1})).material(1) - std::move(Shape::sphere(0.5f)).material(2)};
-    REQUIRE((holed.sample({0.6f, 0, 0}).material == 2 && holed.sample({0.95f, 0, 0}).material == 1), "material follows the surface that decides the distance");
+    REQUIRE((holed.sample({0.6f, 0, 0}).material == 2 && holed.sample({0.95f, 0, 0}).material == 1),
+            "material follows the surface that decides the distance");
     const Geometry turning{std::move(Shape::sphere(1)).motion(3)};
     REQUIRE((turning.sample({0, 0, 0}).motion == 3), "motion index is carried like material");
 }
@@ -160,8 +171,12 @@ TEST(Boundaries_normalsPointIntoTheRegion, Lattice::Fixture) {
 TEST(Boundaries_analyticNormalsMatchTheDistance, Lattice::Fixture) {
     const auto turn = glm::angleAxis(glm::radians(40.0f), glm::normalize(glm::vec3(1, 2, 0)));
     const Shape shapes[] = {
-        Shape::sphere(1.2f), Shape::box({1, 0.7f, 1.4f}), Shape::capsule({-1, 0, 0}, {1, 0.5f, 0}, 0.4f),
-        Shape::cylinder(0.8f, 1.1f), Shape::halfSpace({0.3f, 1, 0.2f}, 0.5f), Shape::infiniteCylinder(0.9f),
+        Shape::sphere(1.2f),
+        Shape::box({1, 0.7f, 1.4f}),
+        Shape::capsule({-1, 0, 0}, {1, 0.5f, 0}, 0.4f),
+        Shape::cylinder(0.8f, 1.1f),
+        Shape::halfSpace({0.3f, 1, 0.2f}, 0.5f),
+        Shape::infiniteCylinder(0.9f),
         Shape::box({1.5f, 1.5f, 1.5f}) - Shape::sphere(1),
         Shape::smoothUnion(Shape::sphere(0.8f), std::move(Shape::sphere(0.8f)).translated({1.2f, 0, 0}), 0.5f),
         std::move(Shape::sphere(1.2f)).shell(0.15f),
@@ -180,8 +195,7 @@ TEST(Boundaries_analyticNormalsMatchTheDistance, Lattice::Fixture) {
                 geometry.distance(p + glm::vec3(h, 0, 0)) - geometry.distance(p - glm::vec3(h, 0, 0)),
                 geometry.distance(p + glm::vec3(0, h, 0)) - geometry.distance(p - glm::vec3(0, h, 0)),
                 geometry.distance(p + glm::vec3(0, 0, h)) - geometry.distance(p - glm::vec3(0, 0, h)));
-            if (glm::length(numeric) < 1e-6f)
-                continue;
+            if (glm::length(numeric) < 1e-6f) continue;
             ++total;
             agree += glm::dot(glm::normalize(numeric), geometry.normal(p)) > 0.999f;
         }
@@ -192,13 +206,13 @@ TEST(Boundaries_analyticNormalsMatchTheDistance, Lattice::Fixture) {
 
 TEST(Boundaries_batchesMatchPointsAndStayLipschitz, Lattice::Fixture) {
     const Geometry geometry{(Shape::box({2, 2, 2}) - Shape::sphere(1)) |
-        std::move(Shape::capsule({0, 0, 0}, {3, 0, 0}, 0.3f)).translated({0, 1, 0})};
+                            std::move(Shape::capsule({0, 0, 0}, {3, 0, 0}, 0.3f)).translated({0, 1, 0})};
     std::mt19937 random(7);
     std::uniform_real_distribution<float> coordinate(-3, 3);
     std::vector<float> x(200), y(200), z(200), d(200);
     for (size_t i = 0; i < x.size(); ++i)
         x[i] = coordinate(random), y[i] = coordinate(random), z[i] = coordinate(random);
-    geometry.evaluate(x, y, z, d);   // 200 points: spans several blocks
+    geometry.evaluate(x, y, z, d); // 200 points: spans several blocks
     bool same = true, lipschitz = true;
     for (size_t i = 0; i < x.size(); ++i) {
         same &= near(d[i], geometry.distance({x[i], y[i], z[i]}));
@@ -219,7 +233,8 @@ TEST(Boundaries_hardWallsReflect, Lattice::Fixture) {
     Particles::fill(p.x, {1.2f, 0.5f});
     Particles::fill(p.vx, {1, 1});
     walls.constrain(p.table, p.table.size());
-    REQUIRE((near(glm::length(p.position(0)), 1.0f, 1e-4f) && sphere.distance(p.position(0)) >= -1e-5f), "a particle in the wall is moved onto the surface");
+    REQUIRE((near(glm::length(p.position(0)), 1.0f, 1e-4f) && sphere.distance(p.position(0)) >= -1e-5f),
+            "a particle in the wall is moved onto the surface");
     REQUIRE((near(p.velocity(0), {-1, 0, 0})), "normal velocity reflected, speed kept (elastic)");
     REQUIRE((p.x[1] == 0.5f && p.vx[1] == 1), "particles inside the region are untouched");
 
@@ -244,8 +259,8 @@ TEST(Boundaries_softWallsPushBack, Lattice::Fixture) {
 
     // Force is minus the potential gradient (numerical check at y = 9.9).
     const float h = 1e-3f;
-    const float dU = Laws::Soft::potential(ceiling.distance({0, 9.9f + h, 0}), soft)
-                   - Laws::Soft::potential(ceiling.distance({0, 9.9f - h, 0}), soft);
+    const float dU = Laws::Soft::potential(ceiling.distance({0, 9.9f + h, 0}), soft) -
+                     Laws::Soft::potential(ceiling.distance({0, 9.9f - h, 0}), soft);
     REQUIRE((near(p.fy[2], -dU / (2 * h), 1e-2f)), "F = −dU/dy");
 
     REQUIRE((throws([&] { Walls{ceiling, layout, {Laws::Soft::make(0, 1)}}; })), "invalid soft parameters");
@@ -268,13 +283,11 @@ TEST(Boundaries_materialsChooseTheLaw, Lattice::Fixture) {
 TEST(Boundaries_wallsCoverEveryChunk, Lattice::Fixture) {
     const Geometry sphere{Shape::sphere(1)};
     const Walls walls{sphere, layout};
-    Particles p(1000);   // several chunks of 256
-    for (size_t i = 0; i < p.x.size(); ++i)
-        p.x[i] = 1.5f, p.vx[i] = 1;
+    Particles p(1000); // several chunks of 256
+    for (size_t i = 0; i < p.x.size(); ++i) p.x[i] = 1.5f, p.vx[i] = 1;
     walls.constrain(p.table, p.table.size());
     bool all = true;
-    for (size_t i = 0; i < p.x.size(); ++i)
-        all &= near(p.x[i], 1.0f, 1e-4f) && p.vx[i] < 0;
+    for (size_t i = 0; i < p.x.size(); ++i) all &= near(p.x[i], 1.0f, 1e-4f) && p.vx[i] < 0;
     REQUIRE((all), "every chunk is processed");
 }
 
@@ -294,8 +307,10 @@ TEST(Boundaries_partitionsMatchOnePass, Lattice::Fixture) {
     walls.constrain(serial.table, serial.table.size());
     soft.addForces(serial.table, serial.table.size());
     Tasks::Pool pool{4};
-    pool.forPartitions(parallel.table.size(), 4, [&](size_t begin, size_t end) { walls.constrain(parallel.table, begin, end); });
-    pool.forPartitions(parallel.table.size(), 4, [&](size_t begin, size_t end) { soft.addForces(parallel.table, begin, end); });
+    pool.forPartitions(parallel.table.size(), 4,
+                       [&](size_t begin, size_t end) { walls.constrain(parallel.table, begin, end); });
+    pool.forPartitions(parallel.table.size(), 4,
+                       [&](size_t begin, size_t end) { soft.addForces(parallel.table, begin, end); });
     bool same = true;
     for (size_t i = 0; i < serial.x.size(); ++i)
         same &= serial.position(i) == parallel.position(i) && serial.velocity(i) == parallel.velocity(i) &&
@@ -307,7 +322,8 @@ TEST(Boundaries_periodicSeamsAreChecked, Lattice::Fixture) {
     const Space space{{-5, -5, -5}, {10, 10, 10}, {true, false, false}};
     const auto alongX = glm::angleAxis(glm::radians(90.0f), glm::vec3(0, 0, 1));
     checkPeriodicSeams(space, Geometry{std::move(Shape::infiniteCylinder(2)).rotated(alongX)});
-    REQUIRE((throws([&] { checkPeriodicSeams(space, Geometry{std::move(Shape::sphere(2)).translated({3, 0, 0})}); })), "an off-centre sphere tears at the periodic seam");
+    REQUIRE((throws([&] { checkPeriodicSeams(space, Geometry{std::move(Shape::sphere(2)).translated({3, 0, 0})}); })),
+            "an off-centre sphere tears at the periodic seam");
 }
 
 }

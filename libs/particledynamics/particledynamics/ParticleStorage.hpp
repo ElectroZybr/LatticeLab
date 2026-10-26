@@ -6,30 +6,34 @@
 
 #include <stddata/SoA.hpp>
 
-
 struct Pos {
+    // clang-format off
     struct X { using type = float; static constexpr std::string_view name = "x"; };
     struct Y { using type = float; static constexpr std::string_view name = "y"; };
     struct Z { using type = float; static constexpr std::string_view name = "z"; };
+    // clang-format on
 };
 
 struct Vel {
+    // clang-format off
     struct X { using type = float; static constexpr std::string_view name = "vx"; };
     struct Y { using type = float; static constexpr std::string_view name = "vy"; };
     struct Z { using type = float; static constexpr std::string_view name = "vz"; };
+    // clang-format on
 };
 
 struct Force {
+    // clang-format off
     struct X { using type = float; static constexpr std::string_view name = "fx"; };
     struct Y { using type = float; static constexpr std::string_view name = "fy"; };
     struct Z { using type = float; static constexpr std::string_view name = "fz"; };
+    // clang-format on
 };
 
 struct InvMass { using type = float; };
 
-
 namespace ParticleDynamics {
-    
+
 class ParticleStorage : public StdData::SoA {
 public:
     ParticleStorage() {
@@ -67,9 +71,7 @@ public:
     }
 
     void remove(size_t index) {
-        if (index >= size()) {
-            return;
-        }
+        if (index >= size()) { return; }
 
         const size_t last = size() - 1;
         if (index < mobileCount_) {
@@ -85,15 +87,11 @@ public:
 
     void setFixed(size_t i, bool fixed) {
         if (fixed) {
-            if (i >= mobileCount_) {
-                return;
-            }
+            if (i >= mobileCount_) { return; }
             --mobileCount_;
             swap(i, mobileCount_);
         } else {
-            if (i < mobileCount_) {
-                return;
-            }
+            if (i < mobileCount_) { return; }
             swap(i, mobileCount_);
             ++mobileCount_;
         }
@@ -108,11 +106,7 @@ public:
 
     template<class V>
     [[nodiscard]] glm::vec3 get(size_t i) const noexcept {
-        return {
-            at<typename V::X>(i),
-            at<typename V::Y>(i),
-            at<typename V::Z>(i)
-        };
+        return {at<typename V::X>(i), at<typename V::Y>(i), at<typename V::Z>(i)};
     }
 
     size_t mobileCount() const { return mobileCount_; }
@@ -123,12 +117,9 @@ private:
     size_t mobileCount_ = 0;
 
     void swap(size_t a, size_t b) {
-        if (a >= size() || b >= size() || a == b) {
-            return;
-        }
+        if (a >= size() || b >= size() || a == b) { return; }
         swapRows(a, b);
     }
-
 };
 
 }

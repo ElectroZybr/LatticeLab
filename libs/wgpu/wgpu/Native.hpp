@@ -12,8 +12,6 @@ namespace Wgpu {
 /// (render passes and pipelines live with the renderer).
 WGPUTextureFormat nativeFormat(TextureFormat format);
 
-inline WGPUStringView nativeString(std::string_view value) {
-    return {value.data(), value.size()};
-}
+inline WGPUStringView nativeString(std::string_view value) { return {value.data(), value.size()}; }
 
 }

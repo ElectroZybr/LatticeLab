@@ -23,8 +23,7 @@ class TestInput final : public InputAPI {
 public:
     std::set<std::string> held;
     void registerTriggers(TriggerRegistry& triggers) override {
-        for (const char* name : {"A", "B"})
-            ids_[name] = triggers.create({.name = name}, name);
+        for (const char* name : {"A", "B"}) ids_[name] = triggers.create({.name = name}, name);
     }
     bool down(TriggerId trigger) const override {
         for (const auto& name : held)
@@ -33,13 +32,15 @@ public:
     }
     bool pressed(TriggerId) const override { return false; }
     bool released(TriggerId) const override { return false; }
+
 private:
     std::unordered_map<std::string, TriggerId> ids_;
 };
 }
 
 TEST(Shell_contracts, Lattice::Fixture) {
-    const auto file = std::filesystem::temp_directory_path() /
+    const auto file =
+        std::filesystem::temp_directory_path() /
         ("shell-keybinds-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
     std::ofstream(file) << "[keybinds]\nfire = \"A\"\nspeed.add = [\"B\", 0.5, \"hold\"]\n";
 
@@ -77,19 +78,18 @@ TEST(Shell_contracts, Lattice::Fixture) {
         root.globalParam("look", look);
         root.globalParam("zoom", zoom);
         root.globalParam("cursor", cursor);
-        keybinds.load(Value{Object{
-            {"forward", Array{"W", "hold"}},
-            {"look", Array{"MouseDelta+MouseRight", "axis2"}},
-            {"zoom", Array{"MouseWheel", "axis"}},
-            {"cursor", Array{"MousePos", "axis2"}}
-        }});
+        keybinds.load(Value{Object{{"forward", Array{"W", "hold"}},
+                                   {"look", Array{"MouseDelta+MouseRight", "axis2"}},
+                                   {"zoom", Array{"MouseWheel", "axis"}},
+                                   {"cursor", Array{"MousePos", "axis2"}}}});
         keyboard.onKey(GLFW_KEY_W, GLFW_PRESS);
         mouse.onMove(100, 100);
         mouse.onMove(104, 106);
         mouse.onButton(GLFW_MOUSE_BUTTON_RIGHT, GLFW_PRESS);
         mouse.onScroll(0, 2);
         router.tick();
-        REQUIRE((forward == 1 && look == glm::vec2(4, 6) && zoom == 2), "keyboard/mouse bindings reach runtime exports");
+        REQUIRE((forward == 1 && look == glm::vec2(4, 6) && zoom == 2),
+                "keyboard/mouse bindings reach runtime exports");
         mouse.beginFrame();
         mouse.onButton(GLFW_MOUSE_BUTTON_RIGHT, GLFW_RELEASE);
         router.tick();

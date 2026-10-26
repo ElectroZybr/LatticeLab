@@ -40,7 +40,7 @@ public:
     /// `command option`, as if typed.
     struct Menu {
         std::string command;
-        std::string name;               // what is chosen, for the heading
+        std::string name; // what is chosen, for the heading
         std::string current;
         std::vector<std::string> options;
         size_t selected = 0;
@@ -49,13 +49,11 @@ public:
     virtual ~Terminal() = default;
 
     void attach() {
-        if (!attached_.exchange(true))
-            onAttach();
+        if (!attached_.exchange(true)) onAttach();
     }
 
     void detach() {
-        if (attached_.exchange(false))
-            onDetach();
+        if (attached_.exchange(false)) onDetach();
     }
 
     bool attached() const noexcept { return attached_.load(); }
@@ -71,8 +69,7 @@ public:
     Input poll() { return attached() ? onPoll() : Input{}; }
 
     void write(std::string_view text) {
-        if (attached())
-            onWrite(text);
+        if (attached()) onWrite(text);
     }
 
     /// Show `menu` to pick from; false when this terminal cannot (not interactive).

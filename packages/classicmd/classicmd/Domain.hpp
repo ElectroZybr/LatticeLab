@@ -57,8 +57,7 @@ inline void fillRegion(ParticleDynamics::ParticleStorage& atoms, const Domain& d
     const auto& space = domain.space();
     for (size_t placed = 0, tries = 0; placed < count && tries < count * 100; ++tries) {
         const glm::vec3 p = space.origin() + glm::vec3(unit(random), unit(random), unit(random)) * space.size();
-        if (domain.geometry().distance(p) < margin)
-            continue;
+        if (domain.geometry().distance(p) < margin) continue;
         const size_t i = atoms.add(p, {velocity(random), velocity(random), velocity(random)});
         atoms.at<InvMass>(i) = 1.0f;
         ++placed;

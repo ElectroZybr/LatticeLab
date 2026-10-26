@@ -9,8 +9,7 @@ namespace {
 std::string text(const Lattice::ActionContext& context) {
     std::string result;
     for (const auto& item : context.output())
-        if (const auto* value = std::get_if<Lattice::Value>(&item))
-            result += value->toString();
+        if (const auto* value = std::get_if<Lattice::Value>(&item)) result += value->toString();
     return result;
 }
 }
@@ -23,7 +22,9 @@ TEST(Bench_contracts, Lattice::Fixture) {
 
     Lattice::ActionContext missing;
     bool failed = false;
-    try { bench.view(missing, "nothing-1"); } catch (const Lattice::ExceptionBase&) { failed = true; }
+    try {
+        bench.view(missing, "nothing-1");
+    } catch (const Lattice::ExceptionBase&) { failed = true; }
     REQUIRE((failed), "unknown result is rejected");
     REQUIRE((bench.resultCount() == 0), "no results yet");
     std::cout << "Bench: list and result lookup passed\n";

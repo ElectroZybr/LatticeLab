@@ -33,9 +33,9 @@ public:
     /// Unbounded cylinder along local y (for periodic channels).
     static Shape infiniteCylinder(float radius);
 
-    friend Shape operator|(Shape a, Shape b);   // union
-    friend Shape operator&(Shape a, Shape b);   // intersection
-    friend Shape operator-(Shape a, Shape b);   // a minus b
+    friend Shape operator|(Shape a, Shape b); // union
+    friend Shape operator&(Shape a, Shape b); // intersection
+    friend Shape operator-(Shape a, Shape b); // a minus b
     static Shape smoothUnion(Shape a, Shape b, float k);
 
     Shape rounded(float radius) &&;

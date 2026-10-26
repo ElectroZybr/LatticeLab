@@ -17,8 +17,8 @@ namespace ClassicMD {
 /// Columns of the particle storage the boundaries read and write.
 inline Boundaries::ParticleLayout particleLayout() {
     const auto name = [](auto tag) { return std::string(StdData::columnName<decltype(tag)>()); };
-    return {name(Pos::X{}), name(Pos::Y{}), name(Pos::Z{}), name(Vel::X{}), name(Vel::Y{}), name(Vel::Z{}),
-            name(Force::X{}), name(Force::Y{}), name(Force::Z{})};
+    return {name(Pos::X{}), name(Pos::Y{}),   name(Pos::Z{}),   name(Vel::X{}),  name(Vel::Y{}),
+            name(Vel::Z{}), name(Force::X{}), name(Force::Y{}), name(Force::Z{})};
 }
 
 /// What the walls of a domain do: the materials of its surfaces. Data, not a stage — the

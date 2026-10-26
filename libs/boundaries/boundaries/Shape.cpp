@@ -19,21 +19,18 @@ Instruction primitive(Op op, glm::vec4 first, glm::vec4 second = {}) {
 }
 
 void requirePositive(float value, const char* what) {
-    if (!std::isfinite(value) || value <= 0.0f)
-        throw Error("{} must be positive and finite, got {}", what, value);
+    if (!std::isfinite(value) || value <= 0.0f) throw Error("{} must be positive and finite, got {}", what, value);
 }
 
 glm::mat4 rows(const Instruction& instruction) {
     glm::mat4 map(1.0f);
     for (int row = 0; row < 3; ++row)
-        for (int column = 0; column < 4; ++column)
-            map[column][row] = instruction.local[row][column];
+        for (int column = 0; column < 4; ++column) map[column][row] = instruction.local[row][column];
     return map;
 }
 
 void setRows(Instruction& instruction, const glm::mat4& map) {
-    for (int row = 0; row < 3; ++row)
-        instruction.local[row] = {map[0][row], map[1][row], map[2][row], map[3][row]};
+    for (int row = 0; row < 3; ++row) instruction.local[row] = {map[0][row], map[1][row], map[2][row], map[3][row]};
 }
 
 }
@@ -46,8 +43,7 @@ Shape Shape::sphere(float radius) {
 }
 
 Shape Shape::box(glm::vec3 halfExtents) {
-    for (int axis = 0; axis < 3; ++axis)
-        requirePositive(halfExtents[axis], "box half extent");
+    for (int axis = 0; axis < 3; ++axis) requirePositive(halfExtents[axis], "box half extent");
     return Shape{primitive(Op::Box, glm::vec4(halfExtents, 0))};
 }
 
@@ -131,15 +127,13 @@ Shape Shape::scaled(float factor) && {
 
 Shape Shape::material(uint32_t index) && {
     for (auto& instruction : code_)
-        if (isPrimitive(instruction.op))
-            instruction.material = index;
+        if (isPrimitive(instruction.op)) instruction.material = index;
     return std::move(*this);
 }
 
 Shape Shape::motion(uint32_t index) && {
     for (auto& instruction : code_)
-        if (isPrimitive(instruction.op))
-            instruction.motion = index;
+        if (isPrimitive(instruction.op)) instruction.motion = index;
     return std::move(*this);
 }
 
@@ -150,15 +144,13 @@ Program Shape::compile() const {
         if (isPrimitive(instruction.op)) {
             program.depth = std::max(program.depth, ++depth);
         } else if (isBinary(instruction.op)) {
-            if (depth < 2)
-                throw Error("operation needs two shapes on the stack");
+            if (depth < 2) throw Error("operation needs two shapes on the stack");
             --depth;
         } else if (depth < 1) {
             throw Error("operation needs a shape on the stack");
         }
     }
-    if (depth != 1)
-        throw Error("program leaves {} shapes on the stack, expected one", depth);
+    if (depth != 1) throw Error("program leaves {} shapes on the stack, expected one", depth);
     return program;
 }
 

@@ -15,7 +15,8 @@ namespace {
     return {.size = static_cast<std::size_t>(bytes), .usage = usage, .label = "Transfer/storage"};
 }
 bool contains(::Wgpu::BufferUsage actual, ::Wgpu::BufferUsage requested) {
-    return (static_cast<std::uint64_t>(actual) & static_cast<std::uint64_t>(requested)) == static_cast<std::uint64_t>(requested);
+    return (static_cast<std::uint64_t>(actual) & static_cast<std::uint64_t>(requested)) ==
+           static_cast<std::uint64_t>(requested);
 }
 }
 std::uint64_t paddedBytes(std::uint64_t bytes) {

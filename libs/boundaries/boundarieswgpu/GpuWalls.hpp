@@ -28,7 +28,8 @@ namespace Boundaries::Wgpu {
  */
 class GpuWalls final {
 public:
-    GpuWalls(const GpuGeometry& geometry, ParticleLayout layout, std::vector<Material> materials = {Laws::Hard::make()});
+    GpuWalls(const GpuGeometry& geometry, ParticleLayout layout,
+             std::vector<Material> materials = {Laws::Hard::make()});
     ~GpuWalls();
 
     /// Force stage: add wall forces (Soft) to the force columns of rows [0, rows).
@@ -47,7 +48,7 @@ private:
     void record(::Wgpu::CommandList& commands, ::Wgpu::GpuSoA& particles, size_t rows, Stage& stage,
                 ::Wgpu::Timer* timer);
 
-    uint64_t errorsBefore_;   // first: counted before any GPU object is created
+    uint64_t errorsBefore_; // first: counted before any GPU object is created
     const GpuGeometry& geometry_;
     ParticleLayout layout_;
     std::vector<Material> materials_;

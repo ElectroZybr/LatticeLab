@@ -40,10 +40,11 @@ public:
 
     struct Interval {
         std::string name;
-        double nanoseconds = 0;   // sum over the measured intervals
-        uint64_t count = 0;       // measured intervals
-        uint64_t skipped = 0;     // not measured: the timer was full
+        double nanoseconds = 0; // sum over the measured intervals
+        uint64_t count = 0;     // measured intervals
+        uint64_t skipped = 0;   // not measured: the timer was full
     };
+
     /// Every interval since the last read, by name; waits for the GPU.
     std::vector<Interval> read();
 
@@ -54,8 +55,8 @@ private:
     uint32_t capacity_;
     WGPUQuerySet querySet_ = nullptr;
     std::unique_ptr<Buffer> resolved_;
-    std::vector<uint32_t> owners_;          // name of each used interval
-    std::vector<Interval> intervals_;       // by name, in order of first use
+    std::vector<uint32_t> owners_;    // name of each used interval
+    std::vector<Interval> intervals_; // by name, in order of first use
     std::vector<WGPUComputePassTimestampWrites> writes_;
     std::vector<WGPURenderPassTimestampWrites> renderWrites_;
 };

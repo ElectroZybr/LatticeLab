@@ -42,24 +42,20 @@ void RenderPass::begin(WGPUTextureView target, Color clear, Wgpu::Texture* depth
     }
 
     pass_ = wgpuCommandEncoderBeginRenderPass(commands_.encoder(), &desc);
-    if (!pass_)
-        throw Error("failed to begin render pass");
+    if (!pass_) throw Error("failed to begin render pass");
     commands_.passBegan();
 }
 
-RenderPass::~RenderPass() {
-    end();
-}
+RenderPass::~RenderPass() { end(); }
 
 void RenderPass::requireActive() const {
-    if (!pass_)
-        throw Error("no active render pass");
+    if (!pass_) throw Error("no active render pass");
 }
 
 void RenderPass::setViewport(Rect rect) {
     requireActive();
-    wgpuRenderPassEncoderSetViewport(pass_, float(rect.x), float(rect.y), float(rect.width), float(rect.height),
-        0.0f, 1.0f);
+    wgpuRenderPassEncoderSetViewport(pass_, float(rect.x), float(rect.y), float(rect.width), float(rect.height), 0.0f,
+                                     1.0f);
 }
 
 void RenderPass::setScissor(Rect rect) {
@@ -69,8 +65,7 @@ void RenderPass::setScissor(Rect rect) {
 
 void RenderPass::setPipeline(RenderPipeline& pipeline) {
     requireActive();
-    if (&pipeline.device() != &commands_.device())
-        throw Error("expected a pipeline of the same device");
+    if (&pipeline.device() != &commands_.device()) throw Error("expected a pipeline of the same device");
     wgpuRenderPassEncoderSetPipeline(pass_, pipeline.native());
     pipeline_ = true;
 }
@@ -82,14 +77,12 @@ void RenderPass::setBindings(uint32_t group, Wgpu::BindingSet& bindings) {
 
 void RenderPass::draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex) {
     requireActive();
-    if (!pipeline_)
-        throw Error("draw requires a pipeline");
+    if (!pipeline_) throw Error("draw requires a pipeline");
     wgpuRenderPassEncoderDraw(pass_, vertexCount, instanceCount, firstVertex, 0);
 }
 
 void RenderPass::end() {
-    if (!pass_)
-        return;
+    if (!pass_) return;
     wgpuRenderPassEncoderEnd(pass_);
     wgpuRenderPassEncoderRelease(pass_);
     pass_ = nullptr;

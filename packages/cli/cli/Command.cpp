@@ -13,97 +13,78 @@ namespace Console {
 namespace {
 
 std::optional<Lattice::ExportId> parseExportId(std::string_view command) {
-    if (command.size() < 2 || command.front() != '#')
-        return std::nullopt;
+    if (command.size() < 2 || command.front() != '#') return std::nullopt;
 
     Lattice::ExportId id = Lattice::InvalidExportId;
     const char* begin = command.data() + 1;
     const char* end = command.data() + command.size();
     const auto [position, error] = std::from_chars(begin, end, id);
-    if (error != std::errc{} || position != end)
-        return std::nullopt;
+    if (error != std::errc{} || position != end) return std::nullopt;
     return id;
 }
 
-std::string number(double value) {
-    return Lattice::Value{value}.toString();
-}
+std::string number(double value) { return Lattice::Value{value}.toString(); }
 
 }
 
 std::string formatRules(const Lattice::ParamRules& rules) {
     std::string result;
-    if (rules.min && rules.max)
-        result += std::format(" [{}..{}]", number(*rules.min), number(*rules.max));
+    if (rules.min && rules.max) result += std::format(" [{}..{}]", number(*rules.min), number(*rules.max));
     if (!rules.choices.empty()) {
         result += " ∈ {";
-        for (size_t i = 0; i < rules.choices.size(); ++i)
-            result += (i ? ", " : "") + rules.choices[i].toString();
+        for (size_t i = 0; i < rules.choices.size(); ++i) result += (i ? ", " : "") + rules.choices[i].toString();
         result += "}";
     }
-    if (rules.maxLength)
-        result += std::format(" ≤ {} chars", *rules.maxLength);
+    if (rules.maxLength) result += std::format(" ≤ {} chars", *rules.maxLength);
     return result;
 }
 
-void CommandDispatcher::refused(
-    Terminal& terminal,
-    std::string_view name,
-    std::string_view input,
-    const Lattice::ParamRejection& rejection,
-    const Lattice::ParamRules& rules
-) const {
+void CommandDispatcher::refused(Terminal& terminal, std::string_view name, std::string_view input,
+                                const Lattice::ParamRejection& rejection, const Lattice::ParamRules& rules) const {
     reply(terminal, Level::Warning, std::format("Cannot set '{}': {}", name, rejection.message));
     using Lattice::TextMarkup::escape;
     std::string details;
     // The part of the input at fault, under the input as it was typed.
     if (rejection.begin < rejection.end && rejection.end <= input.size()) {
         const std::string indent(4 + name.size() + 1, ' ');
-        details += std::format("    <mut>{}</> {}<err><b>{}</></>{}\n", escape(name),
-            escape(input.substr(0, rejection.begin)),
-            escape(input.substr(rejection.begin, rejection.end - rejection.begin)),
-            escape(input.substr(rejection.end)));
+        details +=
+            std::format("    <mut>{}</> {}<err><b>{}</></>{}\n", escape(name), escape(input.substr(0, rejection.begin)),
+                        escape(input.substr(rejection.begin, rejection.end - rejection.begin)),
+                        escape(input.substr(rejection.end)));
         details += std::format("{}{}<err>^{}</>\n", indent, std::string(rejection.begin, ' '),
-            std::string(rejection.end - rejection.begin - 1, '~'));
+                               std::string(rejection.end - rejection.begin - 1, '~'));
     }
     if (!rejection.expected.empty()) {
         std::string expected;
-        for (const auto& item : rejection.expected)
-            expected += (expected.empty() ? "" : ", ") + escape(item);
+        for (const auto& item : rejection.expected) expected += (expected.empty() ? "" : ", ") + escape(item);
         details += std::format("    <mut>expected:</> {}\n", expected);
     }
     // Range and choice refusals name what is allowed already.
     const bool named = rejection.code == Lattice::ParamError::Range || rejection.code == Lattice::ParamError::Choice;
     if (const auto allowed = formatRules(rules); !allowed.empty() && !named)
         details += std::format("    <mut>allowed:</>{}\n", escape(allowed));
-    if (!details.empty())
-        terminal.write(TextFormatter::format(*theme_, "{}", details).render());
+    if (!details.empty()) terminal.write(TextFormatter::format(*theme_, "{}", details).render());
 }
 
 void CommandDispatcher::reply(Terminal& terminal, Level level, std::string_view text) const {
     TextFormatter message;
     message.append(text);
-    terminal.write(TextFormatter::format(*theme_, "{} <mut><b>[<light>CLI</>]<//> {}</>",
-        LogStyle::get(level).style, message.markup()).render() + '\n');
+    terminal.write(TextFormatter::format(*theme_, "{} <mut><b>[<light>CLI</>]<//> {}</>", LogStyle::get(level).style,
+                                         message.markup())
+                       .render() +
+                   '\n');
 }
 
-void CommandDispatcher::reply(Terminal& terminal, std::string_view text) const {
-    reply(terminal, Level::Info, text);
-}
+void CommandDispatcher::reply(Terminal& terminal, std::string_view text) const { reply(terminal, Level::Info, text); }
 
-void CommandDispatcher::execute(
-    Terminal& terminal,
-    std::string_view command
-) const {
+void CommandDispatcher::execute(Terminal& terminal, std::string_view command) const {
     command = trim(command);
-    if (command.empty())
-        return;
+    if (command.empty()) return;
 
     const size_t separator = command.find_first_of(" \t");
     std::string_view selector = command.substr(0, separator);
-    std::string_view argument = separator == std::string_view::npos
-        ? std::string_view{}
-        : trim(command.substr(separator + 1));
+    std::string_view argument =
+        separator == std::string_view::npos ? std::string_view{} : trim(command.substr(separator + 1));
 
     const bool reset = selector == "reset";
     if (reset) {
@@ -121,8 +102,7 @@ void CommandDispatcher::execute(
                 return;
             }
             resolved = exports_.resolveExport(*id);
-            if (resolved)
-                name = exports_.name(*id);
+            if (resolved) name = exports_.name(*id);
         } else {
             resolved = exports_.resolve(exports_.role(selector), terminal.current());
         }
@@ -149,27 +129,15 @@ void CommandDispatcher::execute(
                 return;
             }
 
-            if (
-                sourceArguments->size() < resolved.requiredArguments ||
-                sourceArguments->size() > resolved.argumentTypes.size()
-            ) {
+            if (sourceArguments->size() < resolved.requiredArguments ||
+                sourceArguments->size() > resolved.argumentTypes.size()) {
                 const std::string expected =
                     resolved.requiredArguments == resolved.argumentTypes.size()
                         ? std::to_string(resolved.requiredArguments)
-                        : std::format(
-                            "{}-{}",
-                            resolved.requiredArguments,
-                            resolved.argumentTypes.size()
-                        );
-                reply(
-                    terminal, Level::Warning,
-                    std::format(
-                        "Action '{}' expects {} argument(s), received {}",
-                        name,
-                        expected,
-                        sourceArguments->size()
-                    )
-                );
+                        : std::format("{}-{}", resolved.requiredArguments, resolved.argumentTypes.size());
+                reply(terminal, Level::Warning,
+                      std::format("Action '{}' expects {} argument(s), received {}", name, expected,
+                                  sourceArguments->size()));
                 return;
             }
 
@@ -179,10 +147,8 @@ void CommandDispatcher::execute(
             for (size_t index = 0; index < sourceArguments->size(); ++index) {
                 auto value = parseValue((*sourceArguments)[index], resolved.argumentTypes[index]);
                 if (!value) {
-                    reply(
-                        terminal, Level::Warning,
-                        std::format("Invalid argument {} for action '{}'", index + 1, name)
-                    );
+                    reply(terminal, Level::Warning,
+                          std::format("Invalid argument {} for action '{}'", index + 1, name));
                     return;
                 }
                 arguments.push_back(std::move(*value));
@@ -193,14 +159,10 @@ void CommandDispatcher::execute(
             resolved.invoke(resolved.object, context, arguments);
 
             if (!tree_.contains(context.node()))
-                throw Lattice::Exception<CommandDispatcher>(
-                    "Action '{}' selected missing node #{}",
-                    name,
-                    context.node()
-                );
+                throw Lattice::Exception<CommandDispatcher>("Action '{}' selected missing node #{}", name,
+                                                            context.node());
 
-            if (context.node() != previous)
-                terminal.setCurrent(context.node(), tree_.path(context.node()));
+            if (context.node() != previous) terminal.setCurrent(context.node(), tree_.path(context.node()));
 
             std::string output;
             for (const Lattice::ActionOutput& item : context.output()) {
@@ -213,8 +175,7 @@ void CommandDispatcher::execute(
                 const auto& view = std::get<Lattice::ActionView>(item);
                 output += std::format("Unsupported action view '{}'\n", view.type());
             }
-            if (!output.empty())
-                terminal.write(output);
+            if (!output.empty()) terminal.write(output);
             return;
         }
 
@@ -228,7 +189,8 @@ void CommandDispatcher::execute(
             // A choice without a value: pick it from a list.
             const auto rules = exports_.rules(resolved.id);
             if (!rules.choices.empty()) {
-                Terminal::Menu menu{.command = std::string(selector), .name = std::string(name), .current = current.toString()};
+                Terminal::Menu menu{
+                    .command = std::string(selector), .name = std::string(name), .current = current.toString()};
                 for (const auto& option : rules.choices) {
                     if (option.toString() == menu.current) menu.selected = menu.options.size();
                     menu.options.push_back(option.toString());

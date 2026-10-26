@@ -14,8 +14,7 @@ float wrapCoordinate(float value, float origin, float size, float inverse) noexc
     const float local = value - origin;
     float wrapped = local - size * std::floor(local * inverse);
     // Rounding can land exactly on the upper bound; keep the half-open interval.
-    if (wrapped >= size)
-        wrapped -= size;
+    if (wrapped >= size) wrapped -= size;
     return origin + wrapped;
 }
 
@@ -25,8 +24,8 @@ Space::Space(glm::vec3 origin, glm::vec3 size, glm::bvec3 periodic)
     : origin_(origin), size_(size), inverse_(1.0f / size), periodic_(periodic) {
     for (int axis = 0; axis < 3; ++axis)
         if (!std::isfinite(size[axis]) || size[axis] <= 0.0f || !std::isfinite(origin[axis]))
-            throw Error("space size must be positive and finite on every axis (axis {}: origin {}, size {})",
-                axis, origin[axis], size[axis]);
+            throw Error("space size must be positive and finite on every axis (axis {}: origin {}, size {})", axis,
+                        origin[axis], size[axis]);
 }
 
 glm::vec3 Space::minimumImage(glm::vec3 delta) const noexcept {

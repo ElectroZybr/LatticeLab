@@ -32,6 +32,7 @@ using Lattice::Benchmarks::Trace;
 
 namespace {
 
+// clang-format off
 struct PX { using type = float; };
 struct PY { using type = float; };
 struct PZ { using type = float; };
@@ -41,6 +42,7 @@ struct VZ { using type = float; };
 struct FX { using type = float; };
 struct FY { using type = float; };
 struct FZ { using type = float; };
+// clang-format on
 
 const ParticleLayout Layout{
     std::string(Lattice::typeName<PX>()), std::string(Lattice::typeName<PY>()), std::string(Lattice::typeName<PZ>()),
@@ -110,8 +112,7 @@ struct WrapTable : Lattice::Fixture, Table {
         std::mt19937 random(1);
         std::uniform_real_distribution<float> coordinate(-15, 25);
         auto x = initial.span<PX>(), y = initial.span<PY>(), z = initial.span<PZ>();
-        for (size_t i = 0; i < n; ++i)
-            x[i] = coordinate(random), y[i] = coordinate(random), z[i] = coordinate(random);
+        for (size_t i = 0; i < n; ++i) x[i] = coordinate(random), y[i] = coordinate(random), z[i] = coordinate(random);
     }
     void prepare() override { reset(); }
 };
@@ -127,8 +128,10 @@ BENCH_GROUPED(Space, MinimumImage, Points, "minimum image of consecutive separat
     bench.measure<Points>([&](Points& points) {
         float sum = 0;
         for (size_t i = 1; i < points.x.size(); ++i)
-            sum += space.minimumImage({points.x[i] - points.x[i - 1], points.y[i] - points.y[i - 1],
-                points.z[i] - points.z[i - 1]}).x;
+            sum += space
+                       .minimumImage({points.x[i] - points.x[i - 1], points.y[i] - points.y[i - 1],
+                                      points.z[i] - points.z[i - 1]})
+                       .x;
         return sum;
     });
 }
@@ -144,8 +147,7 @@ BENCH_GROUPED(Geometry, SamplePoints, Points, "same program, one point at a time
     const Geometry geometry{tube()};
     bench.measure<Points>([&](Points& points) {
         float sum = 0;
-        for (size_t i = 0; i < points.x.size(); ++i)
-            sum += geometry.distance({points.x[i], points.y[i], points.z[i]});
+        for (size_t i = 0; i < points.x.size(); ++i) sum += geometry.distance({points.x[i], points.y[i], points.z[i]});
         return sum;
     });
 }
@@ -154,8 +156,7 @@ BENCH_GROUPED(Geometry, Normals, Points, "normal per point (four evaluations)") 
     const Geometry geometry{tube()};
     bench.measure<Points>([&](Points& points) {
         float sum = 0;
-        for (size_t i = 0; i < points.x.size(); ++i)
-            sum += geometry.normal({points.x[i], points.y[i], points.z[i]}).x;
+        for (size_t i = 0; i < points.x.size(); ++i) sum += geometry.normal({points.x[i], points.y[i], points.z[i]}).x;
         return sum;
     });
 }
@@ -164,9 +165,7 @@ namespace {
 
 /// The particles of the Walls works before a step: inside and around the tube, most in
 /// the region, some in the walls. Also the result of a step, to check an implementation.
-struct TubeInput {
-    StdData::SoA table;
-};
+struct TubeInput { StdData::SoA table; };
 
 TubeInput tubeInput(size_t n) {
     TubeInput input{particleTable(n)};
@@ -186,15 +185,14 @@ TubeInput tubeInput(size_t n) {
 bool near(const TubeInput& expected, const TubeInput& actual) {
     const auto& a = expected.table;
     const auto& b = actual.table;
-    if (a.size() != b.size())
-        return false;
-    for (const auto& column : {Layout.x, Layout.y, Layout.z, Layout.vx, Layout.vy, Layout.vz, Layout.fx, Layout.fy, Layout.fz}) {
+    if (a.size() != b.size()) return false;
+    for (const auto& column :
+         {Layout.x, Layout.y, Layout.z, Layout.vx, Layout.vy, Layout.vz, Layout.fx, Layout.fy, Layout.fz}) {
         const auto x = a.span<float>(column), y = b.span<float>(column);
         float largest = 1e-6f, worst = 0;
         for (size_t i = 0; i < x.size(); ++i)
             largest = std::max(largest, std::abs(x[i])), worst = std::max(worst, std::abs(x[i] - y[i]));
-        if (worst / largest > 1e-3f)
-            return false;
+        if (worst / largest > 1e-3f) return false;
     }
     return true;
 }
@@ -251,7 +249,8 @@ struct GpuTubeParticles : TubeParticles {
     TubeInput gpuState() {
         TubeInput result{copyOf(table)};
         gpu.read([&](const ::Wgpu::GpuSoA::View& view) {
-            device().readBuffer(view.buffer, 0,
+            device().readBuffer(
+                view.buffer, 0,
                 std::span(const_cast<std::byte*>(result.table.bytes().data()), result.table.bytes().size()));
         });
         return result;
@@ -283,7 +282,7 @@ template<class Stage>
 void onCpu(Run& run, StdData::SoA& table, Stage&& stage) {
     auto execute = run.trace().span(Phase::Execute);
     Tasks::benchPool().forPartitions(table.size(), run.value<Tasks::Workers>(),
-        [&](size_t begin, size_t end) { stage(table, begin, end); });
+                                     [&](size_t begin, size_t end) { stage(table, begin, end); });
 }
 
 /// Back into the particle table after a step on the GPU, as an offloading simulation would.
@@ -322,9 +321,8 @@ BENCH_IMPLEMENTATION(Walls, Constrain, "gpu", GpuTubeParticles) {
     ::Wgpu::Timer timer{device(), 1024, "bench/walls"};
     impl.output([](GpuTubeParticles& p) { return p.gpuState(); });
     impl.measure([&](GpuTubeParticles& p, Run& run) {
-        stepOnGpu(run.trace(), timer, [&](::Wgpu::CommandList& commands) {
-            gpuWalls.constrain(commands, p.gpu, p.table.size(), &timer);
-        });
+        stepOnGpu(run.trace(), timer,
+                  [&](::Wgpu::CommandList& commands) { gpuWalls.constrain(commands, p.gpu, p.table.size(), &timer); });
     });
 }
 
@@ -360,9 +358,8 @@ BENCH_IMPLEMENTATION(Walls, ConstrainOffload, "gpu", GpuTubeParticles) {
             device().flush();
             upload.bytes(p.table.bytes().size());
         }
-        stepOnGpu(trace, timer, [&](::Wgpu::CommandList& commands) {
-            gpuWalls.constrain(commands, p.gpu, p.table.size(), &timer);
-        });
+        stepOnGpu(trace, timer,
+                  [&](::Wgpu::CommandList& commands) { gpuWalls.constrain(commands, p.gpu, p.table.size(), &timer); });
         readBack(trace, p);
     });
 }
@@ -389,14 +386,11 @@ BENCH_IMPLEMENTATION(Walls, SoftForces, "gpu", GpuTubeParticles) {
     ::Wgpu::Timer timer{device(), 1024, "bench/walls"};
     impl.output([](GpuTubeParticles& p) { return p.gpuState(); });
     impl.measure([&](GpuTubeParticles& p, Run& run) {
-        stepOnGpu(run.trace(), timer, [&](::Wgpu::CommandList& commands) {
-            gpuWalls.addForces(commands, p.gpu, p.table.size(), &timer);
-        });
+        stepOnGpu(run.trace(), timer,
+                  [&](::Wgpu::CommandList& commands) { gpuWalls.addForces(commands, p.gpu, p.table.size(), &timer); });
     });
 }
 
 // [filter] [--filter <group|bench|mask>] [--tsv <file>] [--sweep <axis>] [--axis <axis>=<v1,v2>]
 // [--list]; a group run also compares the implementations of each work.
-int main(int argc, char** argv) {
-    return Lattice::Benchmarks::main(argc, argv);
-}
+int main(int argc, char** argv) { return Lattice::Benchmarks::main(argc, argv); }

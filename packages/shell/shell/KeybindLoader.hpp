@@ -26,16 +26,13 @@ public:
     std::string_view section() const override { return "keybinds"; }
 
     void load(const Lattice::Value& section) override {
-        if (!section.is<Lattice::Object>())
-            return;
+        if (!section.is<Lattice::Object>()) return;
 
         loadTable(section.require<Lattice::Object>(), "");
     }
 
 private:
-    static bool isOp(std::string_view name) {
-        return name == "add" || name == "sub" || name == "toggle";
-    }
+    static bool isOp(std::string_view name) { return name == "add" || name == "sub" || name == "toggle"; }
 
     static bool asNumber(const Lattice::Value& value, double& out) {
         if (value.is<double>()) {
@@ -53,12 +50,10 @@ private:
 
     static std::pair<std::string, std::string> splitVerb(std::string path) {
         const auto pos = path.rfind('.');
-        if (pos == std::string::npos || pos + 1 >= path.size())
-            return {std::move(path), "action"};
+        if (pos == std::string::npos || pos + 1 >= path.size()) return {std::move(path), "action"};
 
         std::string last = path.substr(pos + 1);
-        if (!isOp(last))
-            return {std::move(path), "action"};
+        if (!isOp(last)) return {std::move(path), "action"};
 
         path.resize(pos);
         return {std::move(path), std::move(last)};
@@ -79,8 +74,7 @@ private:
 
     void bindEntry(std::string path, const Lattice::Value& value) {
         auto [verb, op] = splitVerb(std::move(path));
-        if (verb.empty())
-            return;
+        if (verb.empty()) return;
 
         Lattice::Array args;
         if (value.is<Lattice::Array>())

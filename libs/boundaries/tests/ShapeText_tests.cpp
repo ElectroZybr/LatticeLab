@@ -15,12 +15,14 @@ namespace {
 /// The text gives the same region as `expected`: equal distances over a grid around it.
 void same(std::string_view text, const Shape& expected) {
     const auto parsed = parseShape(text);
-    REQUIRE((parsed.has_value()), std::format("'{}' does not parse: {}", text, parsed ? std::string{} : parsed.error().message));
+    REQUIRE((parsed.has_value()),
+            std::format("'{}' does not parse: {}", text, parsed ? std::string{} : parsed.error().message));
     const Geometry a{*parsed}, b{expected};
     for (float x = -3.0f; x <= 3.0f; x += 0.5f)
         for (float y = -3.0f; y <= 3.0f; y += 0.5f)
             for (float z = -3.0f; z <= 3.0f; z += 0.75f)
-                REQUIRE((std::abs(a.distance({x, y, z}) - b.distance({x, y, z})) < 1e-5f), std::format("'{}' differs from its shape at ({}, {}, {})", text, x, y, z));
+                REQUIRE((std::abs(a.distance({x, y, z}) - b.distance({x, y, z})) < 1e-5f),
+                        std::format("'{}' differs from its shape at ({}, {}, {})", text, x, y, z));
 }
 
 /// The text is refused, the part at fault is [begin, end), and `expected` comes first.
@@ -28,8 +30,11 @@ void refused(std::string_view text, size_t begin, size_t end, std::string_view e
     const auto parsed = parseShape(text);
     REQUIRE((!parsed.has_value()), std::format("'{}' must be refused", text));
     const auto& error = parsed.error();
-    REQUIRE((error.begin == begin && error.end == end), std::format("'{}': fault at [{}, {}), expected [{}, {}) — {}", text, error.begin, error.end, begin, end, error.message));
-    REQUIRE((expected.empty() || (!error.expected.empty() && error.expected.front() == expected)), std::format("'{}': '{}' expected first — {}", text, expected, error.message));
+    REQUIRE((error.begin == begin && error.end == end),
+            std::format("'{}': fault at [{}, {}), expected [{}, {}) — {}", text, error.begin, error.end, begin, end,
+                        error.message));
+    REQUIRE((expected.empty() || (!error.expected.empty() && error.expected.front() == expected)),
+            std::format("'{}': '{}' expected first — {}", text, expected, error.message));
 }
 
 Shape moved(Shape shape, glm::vec3 offset) { return std::move(shape).translated(offset); }
@@ -61,7 +66,7 @@ TEST(Boundaries_shapeTextMatchesShapes, Lattice::Fixture) {
     same("  sphere( 1e0 )  ", Shape::sphere(1));
     same("rounded(cylinder(1.4, 2.8), 0.3) - smooth(sphere(0.5), rotate(capsule(0.15, 2.4), 0, 0, 90), 0.25)",
          Shape::cylinder(1.4f, 1.4f).rounded(0.3f) -
-         Shape::smoothUnion(Shape::sphere(0.5f), Shape::capsule({-1.2f, 0, 0}, {1.2f, 0, 0}, 0.15f), 0.25f));
+             Shape::smoothUnion(Shape::sphere(0.5f), Shape::capsule({-1.2f, 0, 0}, {1.2f, 0, 0}, 0.15f), 0.25f));
 }
 
 TEST(Boundaries_shapeTextReportsErrors, Lattice::Fixture) {
@@ -76,6 +81,7 @@ TEST(Boundaries_shapeTextReportsErrors, Lattice::Fixture) {
     refused("sphere(1) $", 10, 11);
     refused("sphere(1) +", 11, 11, "sphere");
     refused("rounded(sphere(25) + cylindr(5, 100), 1)", 21, 28, "cylinder");
-    REQUIRE((parseShape("cylindr(1, 2)").error().message.find("did you mean 'cylinder'") != std::string::npos), "a near name is suggested");
+    REQUIRE((parseShape("cylindr(1, 2)").error().message.find("did you mean 'cylinder'") != std::string::npos),
+            "a near name is suggested");
     REQUIRE((shapeSignatures().size() >= 13), "signatures of the language");
 }

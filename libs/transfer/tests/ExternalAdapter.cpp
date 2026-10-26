@@ -13,17 +13,22 @@ using namespace Transfer;
 using Error = Lattice::Exception<TransportAPI>;
 constexpr DatasetId Dataset{7, 11};
 constexpr DomainId Host{1}, Remote{2};
-template<class F> void rejects(F f) {
-    try { f(); } catch (const Lattice::ExceptionBase&) { return; }
+template<class F>
+void rejects(F f) {
+    try {
+        f();
+    } catch (const Lattice::ExceptionBase&) { return; }
     throw std::runtime_error("Expected adapter contract rejection");
 }
 struct Memory final : StorageAPI {
-    Memory(DomainId domain, Layout layout, int& alive)
-        : StorageAPI(domain, layout), bytes(layout.bytes), alive(alive) { ++alive; }
+    Memory(DomainId domain, Layout layout, int& alive) : StorageAPI(domain, layout), bytes(layout.bytes), alive(alive) {
+        ++alive;
+    }
     ~Memory() override { --alive; }
     std::vector<std::byte> bytes;
     int& alive;
 };
+
 class Provider final : public StorageProviderAPI {
 public:
     Provider(DomainId domain, int& alive) : domain_(domain), alive_(alive) {}
@@ -35,23 +40,28 @@ public:
     bool acceptsAlias(const StorageAPI& storage, const StorageRequirementsAPI* requirements = nullptr) const override {
         return !requirements && storage.domain() == domain_ && dynamic_cast<const Memory*>(&storage);
     }
+
 private:
     DomainId domain_;
     int& alive_;
 };
+
 class ControlledTransport final : public TransportAPI, public ProgressAPI {
 public:
     TransportSupport inspect(const TransferIntent& intent) const override {
         if (closed_ || !dynamic_cast<const Memory*>(&intent.source.storage()) ||
             !dynamic_cast<const Provider*>(&intent.destination) || intent.requirements)
             return {.rejection = "Unsupported resources or closed transport"};
-        return {.full = true, .delta = true,
-                .alias = intent.destination.acceptsAlias(intent.source.storage()), .rejection = {}};
+        return {.full = true,
+                .delta = true,
+                .alias = intent.destination.acceptsAlias(intent.source.storage()),
+                .rejection = {}};
     }
     Operation start(TransferJob job) override {
         if (closed_) throw Error("Transport closed");
         if (!dynamic_cast<const Memory*>(&job.source().storage()) ||
-            !dynamic_cast<Memory*>(&job.destination().storage())) throw Error("Native storage mismatch");
+            !dynamic_cast<Memory*>(&job.destination().storage()))
+            throw Error("Native storage mismatch");
         auto source = std::make_shared<OperationSource>(std::move(job));
         auto result = source->operation();
         pending_.push_back(std::move(source));
@@ -90,11 +100,13 @@ public:
         } catch (...) { operation->fail(std::current_exception()); }
         if (closed_ && pending_.empty()) drained_.succeed();
     }
+
 private:
     bool closed_{};
     CompletionSource drained_;
     std::vector<std::shared_ptr<OperationSource>> pending_;
 };
+
 WriteLease filled(Provider& provider, std::byte value) {
     auto write = provider.allocate({16, 1, 9});
     std::ranges::fill(dynamic_cast<Memory&>(write.storage()).bytes, value);
@@ -102,8 +114,8 @@ WriteLease filled(Provider& provider, std::byte value) {
 }
 TransferJob full(const Snapshot& snapshot, Provider& destination) {
     const ByteRange range{0, snapshot.layout().bytes};
-    return {snapshot, Candidate{snapshot, destination.allocate(snapshot.layout())},
-            TransferMode::Full, RangeSet{snapshot.layout().bytes, std::span{&range, 1}}};
+    return {snapshot, Candidate{snapshot, destination.allocate(snapshot.layout())}, TransferMode::Full,
+            RangeSet{snapshot.layout().bytes, std::span{&range, 1}}};
 }
 }
 TEST(Transfer_runAdapterContractTests, Lattice::Fixture) {
@@ -125,7 +137,8 @@ TEST(Transfer_runAdapterContractTests, Lattice::Fixture) {
         replica.publish(placed);
         rejects([&] { Candidate invalid{a, remote.allocate({17, 1, 9})}; });
         ControlledTransport transport;
-        REQUIRE((transport.inspect({a, host}).alias && !transport.inspect({a, remote}).alias), "Resource-specific alias support");
+        REQUIRE((transport.inspect({a, host}).alias && !transport.inspect({a, remote}).alias),
+                "Resource-specific alias support");
         auto op = transport.start(full(a, remote));
         rejects([&] { op.result(); });
         transport.complete(0);
@@ -145,19 +158,21 @@ TEST(Transfer_runAdapterContractTests, Lattice::Fixture) {
                                 RangeSet{16, std::span{&dirty, 1}}, a}; // base is in the wrong domain
         });
         auto delta = transport.start({b, Candidate{b, remote.allocate(b.layout())}, TransferMode::Delta,
-                                     RangeSet{16, std::span{&dirty, 1}}, base});
+                                      RangeSet{16, std::span{&dirty, 1}}, base});
         transport.complete(0);
         auto result = delta.result();
         auto read = result.read();
         const auto& content = dynamic_cast<const Memory&>(read.storage()).bytes;
         REQUIRE((content[5] == std::byte{7} && content[4] == std::byte{1}), "Delta preserves untouched bytes");
-        REQUIRE((delta.stats().copiedBytes == 1 && delta.stats().preparedBytes == 16), "Base preparation accounted separately");
+        REQUIRE((delta.stats().copiedBytes == 1 && delta.stats().preparedBytes == 16),
+                "Base preparation accounted separately");
         auto first = transport.start(full(a, remote));
         auto second = transport.start(full(b, remote));
         transport.complete(1);
         replica.publish(second.result());
         transport.complete(0);
-        REQUIRE((replica.publish(first.result()) == Replica::Result::Outdated), "Reordered external results don't roll back replica");
+        REQUIRE((replica.publish(first.result()) == Replica::Result::Outdated),
+                "Reordered external results don't roll back replica");
         REQUIRE((first.result().stamp() == a.stamp()), "Exact operation retains its older result");
         auto failed = transport.start(full(b, remote));
         transport.complete(0, true);
@@ -171,7 +186,8 @@ TEST(Transfer_runAdapterContractTests, Lattice::Fixture) {
         producer.succeed();
         pending.requestCancel();
         transport.close();
-        REQUIRE((transport.drain().status() == Completion::Status::Pending), "Drain waits for native work after cancellation");
+        REQUIRE((transport.drain().status() == Completion::Status::Pending),
+                "Drain waits for native work after cancellation");
         rejects([&] { transport.start(full(c, remote)); });
         transport.complete(0);
         rejects([&] { pending.result(); });

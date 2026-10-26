@@ -11,9 +11,12 @@
 #include <memory>
 
 namespace {
-template<class F> void rejects(F&& fn) {
+template<class F>
+void rejects(F&& fn) {
     bool failed = false;
-    try { fn(); } catch (const Lattice::ExceptionBase&) { failed = true; }
+    try {
+        fn();
+    } catch (const Lattice::ExceptionBase&) { failed = true; }
     REQUIRE((failed), "Expected an ordinary IO error");
 }
 struct Loader final : LoaderAPI {
@@ -24,12 +27,16 @@ struct Loader final : LoaderAPI {
 }
 
 TEST(StdIo_contracts, Lattice::Fixture) {
-    const auto directory = std::filesystem::temp_directory_path() /
+    const auto directory =
+        std::filesystem::temp_directory_path() /
         ("stdio-plain-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     std::filesystem::create_directory(directory);
     struct Cleanup {
         std::filesystem::path directory;
-        ~Cleanup() { std::error_code ignored; std::filesystem::remove_all(directory, ignored); }
+        ~Cleanup() {
+            std::error_code ignored;
+            std::filesystem::remove_all(directory, ignored);
+        }
     } cleanup{directory};
     {
         YamlParser yaml;
@@ -44,10 +51,14 @@ TEST(StdIo_contracts, Lattice::Fixture) {
             Loader loader;
             loader.load(*document.section(loader.section()));
             REQUIRE((loader.count == 7), "Standalone parser/loader round-trip failed");
-            REQUIRE((document.section("Example")->require<Lattice::Object>().at("text").is<std::string>()), "String type changed");
+            REQUIRE((document.section("Example")->require<Lattice::Object>().at("text").is<std::string>()),
+                    "String type changed");
         }
         const auto table = directory / "data.tsv";
-        { std::ofstream file(table); file << "[Dataset]\nname\tvalue\nrow\t2.5\n"; }
+        {
+            std::ofstream file(table);
+            file << "[Dataset]\nname\tvalue\nrow\t2.5\n";
+        }
         REQUIRE((io.read(table).get("Dataset") != nullptr), "Standalone TSV parser failed");
         rejects([&] { io.write(table, input); });
         rejects([&] { IOSubsystem invalid{{nullptr}}; });

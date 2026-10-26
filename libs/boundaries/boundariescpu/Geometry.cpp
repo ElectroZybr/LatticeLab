@@ -41,8 +41,7 @@ Field box(glm::vec3 p, const glm::vec4* q) {
     const glm::vec3 outside = glm::max(d, glm::vec3(0.0f));
     const float inside = std::min(std::max(d.x, std::max(d.y, d.z)), 0.0f);
     const float length = glm::length(outside);
-    if (length > 0.0f)
-        return {length + inside, s * outside / length};
+    if (length > 0.0f) return {length + inside, s * outside / length};
     // Inside: the nearest face is the largest component.
     const int axis = d.x >= d.y && d.x >= d.z ? 0 : (d.y >= d.z ? 1 : 2);
     glm::vec3 g(0.0f);
@@ -113,8 +112,8 @@ struct Level {
 };
 
 template<class Distance>
-void evaluateDistance(const Instruction& instruction, Distance distance, size_t count,
-                      const float* x, const float* y, const float* z, float* out) {
+void evaluateDistance(const Instruction& instruction, Distance distance, size_t count, const float* x, const float* y,
+                      const float* z, float* out) {
     const glm::vec4 r0 = instruction.local[0], r1 = instruction.local[1], r2 = instruction.local[2];
     for (size_t i = 0; i < count; ++i) {
         const glm::vec4 p(x[i], y[i], z[i], 1.0f);
@@ -123,8 +122,8 @@ void evaluateDistance(const Instruction& instruction, Distance distance, size_t 
 }
 
 template<bool Gradient, class Primitive>
-void evaluatePrimitive(const Instruction& instruction, Primitive primitive, size_t count,
-                       const float* x, const float* y, const float* z, const Level& out) {
+void evaluatePrimitive(const Instruction& instruction, Primitive primitive, size_t count, const float* x,
+                       const float* y, const float* z, const Level& out) {
     const glm::vec4 r0 = instruction.local[0], r1 = instruction.local[1], r2 = instruction.local[2];
     // World gradient = scale · Lᵀ · local gradient (L — the 3×3 part of world → local).
     const glm::vec3 c0(r0.x, r1.x, r2.x), c1(r0.y, r1.y, r2.y), c2(r0.z, r1.z, r2.z);
@@ -145,14 +144,13 @@ void evaluatePrimitive(const Instruction& instruction, Primitive primitive, size
 }
 
 Geometry::Geometry(Program program) : program_(std::move(program)) {
-    if (program_.code.empty() || program_.depth == 0)
-        throw Error("geometry program is empty");
+    if (program_.code.empty() || program_.depth == 0) throw Error("geometry program is empty");
 }
 
 template<bool Gradient>
 void Geometry::run(std::span<const float> x, std::span<const float> y, std::span<const float> z,
-                   std::span<float> distance, std::span<uint32_t> primitive,
-                   std::span<float> nx, std::span<float> ny, std::span<float> nz) const {
+                   std::span<float> distance, std::span<uint32_t> primitive, std::span<float> nx, std::span<float> ny,
+                   std::span<float> nz) const {
     const size_t count = x.size();
     if (y.size() != count || z.size() != count || distance.size() != count)
         throw Error("evaluate: columns differ in length");
@@ -176,7 +174,7 @@ void Geometry::run(std::span<const float> x, std::span<const float> y, std::span
     const auto level = [&](size_t index) {
         float* base = values.data() + index * Block * Fields;
         return Level{base, base + (Gradient ? Block : 0), base + (Gradient ? 2 * Block : 0),
-            base + (Gradient ? 3 * Block : 0), owners.data() + index * Block};
+                     base + (Gradient ? 3 * Block : 0), owners.data() + index * Block};
     };
 
     for (size_t begin = 0; begin < count; begin += Block) {
@@ -189,22 +187,22 @@ void Geometry::run(std::span<const float> x, std::span<const float> y, std::span
                 const Level out = level(top);
                 if constexpr (Gradient) {
                     switch (instruction.op) {
-                        case Op::Sphere:    evaluatePrimitive<true>(instruction, sphere, n, px, py, pz, out); break;
-                        case Op::Box:       evaluatePrimitive<true>(instruction, box, n, px, py, pz, out); break;
-                        case Op::Capsule:   evaluatePrimitive<true>(instruction, capsule, n, px, py, pz, out); break;
-                        case Op::Cylinder:  evaluatePrimitive<true>(instruction, cylinder, n, px, py, pz, out); break;
-                        case Op::HalfSpace: evaluatePrimitive<true>(instruction, halfSpace, n, px, py, pz, out); break;
-                        default:   evaluatePrimitive<true>(instruction, infiniteCylinder, n, px, py, pz, out); break;
+                    case Op::Sphere: evaluatePrimitive<true>(instruction, sphere, n, px, py, pz, out); break;
+                    case Op::Box: evaluatePrimitive<true>(instruction, box, n, px, py, pz, out); break;
+                    case Op::Capsule: evaluatePrimitive<true>(instruction, capsule, n, px, py, pz, out); break;
+                    case Op::Cylinder: evaluatePrimitive<true>(instruction, cylinder, n, px, py, pz, out); break;
+                    case Op::HalfSpace: evaluatePrimitive<true>(instruction, halfSpace, n, px, py, pz, out); break;
+                    default: evaluatePrimitive<true>(instruction, infiniteCylinder, n, px, py, pz, out); break;
                     }
                 } else {
                     // One call site per formula: the formula inlines into its loop.
                     switch (instruction.op) {
-                        case Op::Sphere:    evaluateDistance(instruction, sphereDistance, n, px, py, pz, out.d); break;
-                        case Op::Box:       evaluateDistance(instruction, boxDistance, n, px, py, pz, out.d); break;
-                        case Op::Capsule:   evaluateDistance(instruction, capsuleDistance, n, px, py, pz, out.d); break;
-                        case Op::Cylinder:  evaluateDistance(instruction, cylinderDistance, n, px, py, pz, out.d); break;
-                        case Op::HalfSpace: evaluateDistance(instruction, halfSpaceDistance, n, px, py, pz, out.d); break;
-                        default:   evaluateDistance(instruction, infiniteCylinderDistance, n, px, py, pz, out.d); break;
+                    case Op::Sphere: evaluateDistance(instruction, sphereDistance, n, px, py, pz, out.d); break;
+                    case Op::Box: evaluateDistance(instruction, boxDistance, n, px, py, pz, out.d); break;
+                    case Op::Capsule: evaluateDistance(instruction, capsuleDistance, n, px, py, pz, out.d); break;
+                    case Op::Cylinder: evaluateDistance(instruction, cylinderDistance, n, px, py, pz, out.d); break;
+                    case Op::HalfSpace: evaluateDistance(instruction, halfSpaceDistance, n, px, py, pz, out.d); break;
+                    default: evaluateDistance(instruction, infiniteCylinderDistance, n, px, py, pz, out.d); break;
                     }
                 }
                 std::fill_n(out.owner, n, index);
@@ -215,25 +213,25 @@ void Geometry::run(std::span<const float> x, std::span<const float> y, std::span
                 const Level a = level(top - 2), b = level(top - 1);
                 const float k = instruction.params[0].x;
                 switch (instruction.op) {
-                    case Op::Union:
-                        for (size_t i = 0; i < n; ++i)
-                            if (b.d[i] < a.d[i]) a.d[i] = b.d[i], a.owner[i] = b.owner[i];
-                        break;
-                    case Op::Intersect:
-                        for (size_t i = 0; i < n; ++i)
-                            if (b.d[i] > a.d[i]) a.d[i] = b.d[i], a.owner[i] = b.owner[i];
-                        break;
-                    case Op::Subtract:
-                        for (size_t i = 0; i < n; ++i)
-                            if (-b.d[i] > a.d[i]) a.d[i] = -b.d[i], a.owner[i] = b.owner[i];
-                        break;
-                    default:
-                        for (size_t i = 0; i < n; ++i) {
-                            const float h = std::max(k - std::abs(a.d[i] - b.d[i]), 0.0f) / k;
-                            if (b.d[i] < a.d[i]) a.owner[i] = b.owner[i];
-                            a.d[i] = std::min(a.d[i], b.d[i]) - h * h * k * 0.25f;
-                        }
-                        break;
+                case Op::Union:
+                    for (size_t i = 0; i < n; ++i)
+                        if (b.d[i] < a.d[i]) a.d[i] = b.d[i], a.owner[i] = b.owner[i];
+                    break;
+                case Op::Intersect:
+                    for (size_t i = 0; i < n; ++i)
+                        if (b.d[i] > a.d[i]) a.d[i] = b.d[i], a.owner[i] = b.owner[i];
+                    break;
+                case Op::Subtract:
+                    for (size_t i = 0; i < n; ++i)
+                        if (-b.d[i] > a.d[i]) a.d[i] = -b.d[i], a.owner[i] = b.owner[i];
+                    break;
+                default:
+                    for (size_t i = 0; i < n; ++i) {
+                        const float h = std::max(k - std::abs(a.d[i] - b.d[i]), 0.0f) / k;
+                        if (b.d[i] < a.d[i]) a.owner[i] = b.owner[i];
+                        a.d[i] = std::min(a.d[i], b.d[i]) - h * h * k * 0.25f;
+                    }
+                    break;
                 }
                 --top;
                 continue;
@@ -246,10 +244,10 @@ void Geometry::run(std::span<const float> x, std::span<const float> y, std::span
                     float value = a.d[i], wa = 1.0f, wb = 0.0f;
                     bool second = false;
                     switch (instruction.op) {
-                        case Op::Union:     second = b.d[i] < a.d[i]; break;
-                        case Op::Intersect: second = b.d[i] > a.d[i]; break;
-                        case Op::Subtract:  second = -b.d[i] > a.d[i]; break;
-                        default: break;
+                    case Op::Union: second = b.d[i] < a.d[i]; break;
+                    case Op::Intersect: second = b.d[i] > a.d[i]; break;
+                    case Op::Subtract: second = -b.d[i] > a.d[i]; break;
+                    default: break;
                     }
                     if (instruction.op == Op::SmoothUnion) {
                         const float h = std::max(k - std::abs(a.d[i] - b.d[i]), 0.0f) / k;
@@ -269,8 +267,7 @@ void Geometry::run(std::span<const float> x, std::span<const float> y, std::span
                         a.gy[i] = wa * a.gy[i] + wb * b.gy[i];
                         a.gz[i] = wa * a.gz[i] + wb * b.gz[i];
                     }
-                    if (second)
-                        a.owner[i] = b.owner[i];
+                    if (second) a.owner[i] = b.owner[i];
                 }
                 --top;
                 continue;
@@ -283,17 +280,14 @@ void Geometry::run(std::span<const float> x, std::span<const float> y, std::span
                 for (size_t i = 0; i < n; ++i) {
                     const float sign = a.d[i] < 0.0f ? -1.0f : 1.0f;
                     a.d[i] = std::abs(a.d[i]) - parameter;
-                    if constexpr (Gradient)
-                        a.gx[i] *= sign, a.gy[i] *= sign, a.gz[i] *= sign;
+                    if constexpr (Gradient) a.gx[i] *= sign, a.gy[i] *= sign, a.gz[i] *= sign;
                 }
             }
         }
         const Level result = level(0);
-        for (size_t i = 0; i < n; ++i)
-            distance[begin + i] = -result.d[i];
+        for (size_t i = 0; i < n; ++i) distance[begin + i] = -result.d[i];
         if (!primitive.empty())
-            for (size_t i = 0; i < n; ++i)
-                primitive[begin + i] = result.owner[i];
+            for (size_t i = 0; i < n; ++i) primitive[begin + i] = result.owner[i];
         if constexpr (Gradient)
             for (size_t i = 0; i < n; ++i) {
                 // The distance into the region is the negation: so is its gradient.
@@ -308,8 +302,7 @@ void Geometry::evaluate(std::span<const float> x, std::span<const float> y, std:
     if (!material.empty() && material.size() != distance.size())
         throw Error("evaluate: material column differs in length");
     run<false>(x, y, z, distance, material, {}, {}, {});
-    for (uint32_t& value : material)
-        value = program_.code[value].material;
+    for (uint32_t& value : material) value = program_.code[value].material;
 }
 
 Sample Geometry::sample(glm::vec3 point) const {

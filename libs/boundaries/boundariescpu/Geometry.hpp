@@ -12,9 +12,9 @@ namespace Boundaries::Cpu {
 
 /// Distance from a point to the nearest wall and what that wall is.
 struct Sample {
-    float distance;     // > 0 inside the region, < 0 in a wall, |distance| to the surface
-    uint32_t material;  // property index of the nearest surface
-    uint32_t motion;    // rigid motion index of the nearest surface
+    float distance;    // > 0 inside the region, < 0 in a wall, |distance| to the surface
+    uint32_t material; // property index of the nearest surface
+    uint32_t motion;   // rigid motion index of the nearest surface
 };
 
 /**
@@ -36,8 +36,8 @@ public:
     glm::vec3 normal(glm::vec3 point) const;
 
     /// Normals of SoA points (analytic, one pass).
-    void normals(std::span<const float> x, std::span<const float> y, std::span<const float> z,
-                 std::span<float> nx, std::span<float> ny, std::span<float> nz) const;
+    void normals(std::span<const float> x, std::span<const float> y, std::span<const float> z, std::span<float> nx,
+                 std::span<float> ny, std::span<float> nz) const;
 
     /// Distances (and optionally materials) of SoA points.
     void evaluate(std::span<const float> x, std::span<const float> y, std::span<const float> z,
@@ -49,9 +49,8 @@ private:
     /// Distances, the index of the primitive owning the nearest surface and, with
     /// Gradient, unit normals.
     template<bool Gradient>
-    void run(std::span<const float> x, std::span<const float> y, std::span<const float> z,
-             std::span<float> distance, std::span<uint32_t> primitive,
-             std::span<float> nx, std::span<float> ny, std::span<float> nz) const;
+    void run(std::span<const float> x, std::span<const float> y, std::span<const float> z, std::span<float> distance,
+             std::span<uint32_t> primitive, std::span<float> nx, std::span<float> ny, std::span<float> nz) const;
 
     Program program_;
 };

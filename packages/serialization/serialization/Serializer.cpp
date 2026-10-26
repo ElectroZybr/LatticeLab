@@ -87,7 +87,8 @@ bool cell(std::string& bytes, TableType type, const Value& value) {
     } else if constexpr (std::is_integral_v<T>) {
         if (!value.is<int64_t>()) throw Error("expected an integer");
         const auto number = value.get<int64_t>();
-        if (number < int64_t(std::numeric_limits<T>::min()) || (number > 0 && uint64_t(number) > uint64_t(std::numeric_limits<T>::max())))
+        if (number < int64_t(std::numeric_limits<T>::min()) ||
+            (number > 0 && uint64_t(number) > uint64_t(std::numeric_limits<T>::max())))
             throw Error("{} does not fit the column", number);
         result = static_cast<T>(number);
     } else if constexpr (std::is_floating_point_v<T>) {
@@ -108,12 +109,11 @@ bool cell(std::string& bytes, TableType type, const Value& value) {
 std::string cell(TableType type, const Value& value) {
     std::string bytes;
     if (!(cell<float>(bytes, type, value) || cell<double>(bytes, type, value) || cell<bool>(bytes, type, value) ||
-          cell<int8_t>(bytes, type, value) || cell<int16_t>(bytes, type, value) ||
-          cell<int32_t>(bytes, type, value) || cell<int64_t>(bytes, type, value) ||
-          cell<uint8_t>(bytes, type, value) || cell<uint16_t>(bytes, type, value) ||
-          cell<uint32_t>(bytes, type, value) || cell<uint64_t>(bytes, type, value) ||
-          cell<std::array<char, 8>>(bytes, type, value) || cell<std::array<char, 16>>(bytes, type, value) ||
-          cell<std::array<char, 32>>(bytes, type, value)))
+          cell<int8_t>(bytes, type, value) || cell<int16_t>(bytes, type, value) || cell<int32_t>(bytes, type, value) ||
+          cell<int64_t>(bytes, type, value) || cell<uint8_t>(bytes, type, value) ||
+          cell<uint16_t>(bytes, type, value) || cell<uint32_t>(bytes, type, value) ||
+          cell<uint64_t>(bytes, type, value) || cell<std::array<char, 8>>(bytes, type, value) ||
+          cell<std::array<char, 16>>(bytes, type, value) || cell<std::array<char, 32>>(bytes, type, value)))
         throw Error("a column of '{}' cannot be read from configuration", type.name);
     return bytes;
 }
@@ -132,8 +132,8 @@ bool sameName(std::string_view column, std::string_view data) {
  */
 void fill(Table& table, const Value& data) {
     const auto* object = asObject(data);
-    if (!object || !object->contains("columns") || !object->contains("rows") ||
-        !object->at("columns").is<Array>() || !object->at("rows").is<Array>())
+    if (!object || !object->contains("columns") || !object->contains("rows") || !object->at("columns").is<Array>() ||
+        !object->at("rows").is<Array>())
         throw Error("rows need 'columns' and 'rows' arrays");
     std::vector<size_t> targets;
     std::vector<std::string> names;
@@ -169,9 +169,7 @@ void fill(Table& table, const Value& data) {
                 const auto type = table.column(targets[index]).type();
                 table.write(targets[index], found->second, cell(type, values[index]).data(), type);
             }
-        } catch (const std::exception& error) {
-            throw Error("row {}: {}", line, error.what());
-        }
+        } catch (const std::exception& error) { throw Error("row {}: {}", line, error.what()); }
     }
 }
 
@@ -202,8 +200,8 @@ void merge(Object& target, const Object& source, const std::string& keys, const 
             merge(*std::get<ObjectPtr>(found->second), *right, path, file, document, origins, conflicts);
             continue;
         }
-        conflicts.push_back(std::format("'{}' is set in {} and in {}; the first is kept",
-                                        path, origins.contains(path) ? origins.at(path) : "another file", origin));
+        conflicts.push_back(std::format("'{}' is set in {} and in {}; the first is kept", path,
+                                        origins.contains(path) ? origins.at(path) : "another file", origin));
     }
 }
 }
@@ -211,9 +209,7 @@ void merge(Object& target, const Object& source, const std::string& keys, const 
 Serializer::Serializer(NodeSystem& nodes, NodeId root, IOSubsystem& io, std::filesystem::path project)
     : nodes_(nodes), root_(root), generation_(nodes.registry.generation(root)), io_(io),
       projectDirectory_(std::move(project)),
-      observer_(nodes.exports.observeParameters([this](ExportId id, ParamChange change) {
-          changed(id, change);
-      })),
+      observer_(nodes.exports.observeParameters([this](ExportId id, ParamChange change) { changed(id, change); })),
       builds_(nodes.ops.observeBuilds([this] { built(); })) {
     project_.project = true;
 }
@@ -231,13 +227,11 @@ void Serializer::changed(ExportId id, ParamChange change) {
     // A value of the project layer is not the user's: it is not saved.
     if (applyingProject_) return;
     const auto* root = nodes_.registry.get(root_);
-    if (!root || root->state != NodeState::Active || nodes_.registry.generation(root_) != generation_)
-        return;
+    if (!root || root->state != NodeState::Active || nodes_.registry.generation(root_) != generation_) return;
     const auto* entry = nodes_.exports.get(id);
     if (!entry || entry->owner == InvalidNodeId) return;
     auto owner = entry->owner;
-    while (owner != InvalidNodeId && owner != root_)
-        owner = nodes_.registry.require(owner).parent;
+    while (owner != InvalidNodeId && owner != root_) owner = nodes_.registry.require(owner).parent;
     if (owner == root_) overrides_.insert_or_assign(id, copy(nodes_.exports.value(id)));
 }
 
@@ -249,9 +243,7 @@ void Serializer::built() {
     try {
         apply(project_, since);
         apply(user_, since);
-    } catch (const std::exception& error) {
-        warn(std::format("configuration of new nodes: {}", error.what()));
-    }
+    } catch (const std::exception& error) { warn(std::format("configuration of new nodes: {}", error.what())); }
     seen_ = {nodes_.registry.lastGeneration(), nodes_.exports.size()};
 }
 
@@ -261,7 +253,10 @@ void Serializer::apply(const Layer& layer, Since since) {
         bool& project;
         bool& applying;
         bool previous;
-        ~Restore() { project = previous; applying = false; }
+        ~Restore() {
+            project = previous;
+            applying = false;
+        }
     } restore{applyingProject_, applying_, applyingProject_};
     applyingProject_ = layer.project;
     applying_ = true;
@@ -342,8 +337,10 @@ Object Serializer::layer(NodeId owner) {
                 if (found != result.end() && found->second.is<std::string>()) {
                     const auto implementation = found->second.require<std::string>();
                     found->second = Object{{implementation, std::move(entry)}};
-                } else if (found == result.end()) result.emplace(node.name, std::move(entry));
-                else throw Error("Slot '{}' collides with its choice", node.name);
+                } else if (found == result.end())
+                    result.emplace(node.name, std::move(entry));
+                else
+                    throw Error("Slot '{}' collides with its choice", node.name);
                 continue;
             }
         }
@@ -385,8 +382,8 @@ void Serializer::load(std::optional<std::string> path) {
         apply(project_, {});
     }
     loaded_ = true;
-    const std::filesystem::path input = path ? std::filesystem::path(*path) :
-        (document_ ? path_ : std::filesystem::path("user/runtime.yaml"));
+    const std::filesystem::path input =
+        path ? std::filesystem::path(*path) : (document_ ? path_ : std::filesystem::path("user/runtime.yaml"));
     // A first launch has no saved user layer yet. Explicitly requested or
     // previously selected missing files still report normal IO errors.
     if (!path && !document_ && !std::filesystem::exists(input)) {
@@ -418,8 +415,8 @@ std::string Serializer::status() const {
 
 void Serializer::save(std::optional<std::string> path) {
     checkRoot();
-    const std::filesystem::path output = path ? std::filesystem::path(*path) :
-        (document_ ? path_ : std::filesystem::path("user/runtime.yaml"));
+    const std::filesystem::path output =
+        path ? std::filesystem::path(*path) : (document_ ? path_ : std::filesystem::path("user/runtime.yaml"));
     auto value = document_ ? copy(Value{document_->root()}) : Value{Object{}};
     Document document{value.get<Object>()};
     document.root().insert_or_assign("Lattice", layer(root_));
@@ -451,8 +448,8 @@ bool Serializer::isType(NodeId node, BlueprintId type) const {
     const auto& entry = nodes_.registry.require(node);
     // By the node or by its object: a child built from an implementation is the type it built.
     return entry.bp == type || nodes_.blueprints.isA(entry.bp, type) || entry.choice == type ||
-        (entry.object.bp != InvalidBlueprintId &&
-         (entry.object.bp == type || nodes_.blueprints.isA(entry.object.bp, type)));
+           (entry.object.bp != InvalidBlueprintId &&
+            (entry.object.bp == type || nodes_.blueprints.isA(entry.object.bp, type)));
 }
 
 BlueprintId Serializer::buildable(BlueprintId type, std::string_view key) const {
@@ -464,7 +461,8 @@ BlueprintId Serializer::buildable(BlueprintId type, std::string_view key) const 
     BlueprintId found = InvalidBlueprintId;
     for (BlueprintId id = 0; id < nodes_.blueprints.size(); ++id) {
         const auto* blueprint = nodes_.blueprints.get(id);
-        if (!blueprint || !blueprint->meta.composeSlot || (blueprint->name != key && blueprint->shortName() != key)) continue;
+        if (!blueprint || !blueprint->meta.composeSlot || (blueprint->name != key && blueprint->shortName() != key))
+            continue;
         if (found != InvalidBlueprintId) return InvalidBlueprintId;
         found = id;
     }
@@ -496,8 +494,10 @@ bool Serializer::value(NodeId node, const Value& supplied, const std::string& ke
             if (member({node}, key)) return false;
     if (!fresh(node, scope)) return true;
     std::vector<Value> sources;
-    if (supplied.is<Array>()) for (const auto& item : supplied.require<Array>()) sources.push_back(item);
-    else sources.push_back(supplied);
+    if (supplied.is<Array>())
+        for (const auto& item : supplied.require<Array>()) sources.push_back(item);
+    else
+        sources.push_back(supplied);
     for (const auto& source : sources) {
         Value data = source;
         try {
@@ -505,7 +505,8 @@ bool Serializer::value(NodeId node, const Value& supplied, const std::string& ke
                 auto document = io_.read(source.get<std::string>());
                 // A file of one section (a TSV gives `[Section]`) holds the data in it.
                 const auto& root = document.root();
-                data = root.size() == 1 && asObject(root.begin()->second) ? copy(root.begin()->second) : Value{copy(Value{root})};
+                data = root.size() == 1 && asObject(root.begin()->second) ? copy(root.begin()->second)
+                                                                          : Value{copy(Value{root})};
             }
             fill(*target, data);
         } catch (const std::exception& error) {
@@ -513,7 +514,8 @@ bool Serializer::value(NodeId node, const Value& supplied, const std::string& ke
         }
     }
     // The user layer keeps what was written — the path, not the rows read from it.
-    if (!scope.layer.project) tables_.insert_or_assign(node, std::pair{nodes_.registry.generation(node), copy(supplied)});
+    if (!scope.layer.project)
+        tables_.insert_or_assign(node, std::pair{nodes_.registry.generation(node), copy(supplied)});
     return true;
 }
 
@@ -534,7 +536,8 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
     for (const auto& [name, value] : config) {
         if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId)
             param(owner, id, name, value, keys, scope);
-        else others.push_back(name);
+        else
+            others.push_back(name);
     }
     std::ranges::sort(others);
     for (const auto& name : others) {
@@ -585,18 +588,19 @@ void Serializer::param(NodeId owner, ExportId id, const std::string& name, const
     std::string chosen;
     Object common;
     const auto isChoice = [&](const std::string& key) {
-        return std::ranges::any_of(choices, [&](const Value& choice) {
-            return choice.is<std::string>() && choice.get<std::string>() == key;
-        });
+        return std::ranges::any_of(
+            choices, [&](const Value& choice) { return choice.is<std::string>() && choice.get<std::string>() == key; });
     };
     for (const auto& [key, item] : *branch) {
         if (isChoice(key)) {
             if (!chosen.empty()) {
-                warn(std::format("'{}' chooses both {} and {}{}: {} is kept", path, chosen, key, where(scope, path), chosen));
+                warn(std::format("'{}' chooses both {} and {}{}: {} is kept", path, chosen, key, where(scope, path),
+                                 chosen));
                 continue;
             }
             chosen = key;
-        } else common.emplace(key, item);
+        } else
+            common.emplace(key, item);
     }
     if (!chosen.empty() && id >= scope.since.exports) assign(id, Value{chosen}, path, scope);
     const auto slot = named(owner, name);
@@ -648,8 +652,10 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
     Object common;
     std::vector<std::string> names;
     for (const auto& [key, value] : config) {
-        if (asObject(value) && !member(all, key)) names.push_back(key);
-        else common.emplace(key, value);
+        if (asObject(value) && !member(all, key))
+            names.push_back(key);
+        else
+            common.emplace(key, value);
     }
     std::ranges::sort(names);
     if (all.empty() && names.empty() && !common.empty() && unnamed()) return;
@@ -686,8 +692,8 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
             if (all.empty() && created.empty() && member({instance}, name)) {
                 nodes_.ops.destroyBranch(instance);
                 if (unnamed()) return;
-                warn(std::format("'{}' is a key of every {} and no instance exists to take it{}: skipped",
-                                 path, key, where(scope, path)));
+                warn(std::format("'{}' is a key of every {} and no instance exists to take it{}: skipped", path, key,
+                                 where(scope, path)));
                 return;
             }
             created.push_back(instance);

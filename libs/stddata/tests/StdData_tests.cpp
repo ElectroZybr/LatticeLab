@@ -10,15 +10,31 @@
 #include <stddata/SoA.hpp>
 
 namespace {
+// clang-format off
 struct Mass { using type = float; };
 struct Charge { using type = int; };
-struct Velocity { struct X { using type = float; }; };
-struct Force { struct X { using type = float; }; };
-struct NamedVelocity { struct X { using type = float; static constexpr std::string_view name = "vx"; }; };
+// clang-format on
+struct Velocity {
+    struct X { using type = float; };
+};
 
-template<class F> void rejects(F&& fn) {
+struct Force {
+    struct X { using type = float; };
+};
+
+struct NamedVelocity {
+    struct X {
+        using type = float;
+        static constexpr std::string_view name = "vx";
+    };
+};
+
+template<class F>
+void rejects(F&& fn) {
     bool failed = false;
-    try { fn(); } catch (const Lattice::ExceptionBase&) { failed = true; }
+    try {
+        fn();
+    } catch (const Lattice::ExceptionBase&) { failed = true; }
     REQUIRE((failed), "Expected a Lattice exception");
 }
 
@@ -31,8 +47,12 @@ TEST(StdData_soaColumnsByName, Lattice::Fixture) {
     mass[2] = 9.0f;
     REQUIRE((soa.at<Mass>(2) == 9.0f && mass.size() == 3), "named span writes the column");
     bool wrongType = false, missing = false;
-    try { (void)soa.span<int>(Lattice::typeName<Mass>()); } catch (const Lattice::ExceptionBase&) { wrongType = true; }
-    try { (void)soa.span<float>("nope"); } catch (const Lattice::ExceptionBase& e) {
+    try {
+        (void)soa.span<int>(Lattice::typeName<Mass>());
+    } catch (const Lattice::ExceptionBase&) { wrongType = true; }
+    try {
+        (void)soa.span<float>("nope");
+    } catch (const Lattice::ExceptionBase& e) {
         missing = std::string(e.what()).find(Lattice::typeName<Charge>()) != std::string::npos;
     }
     REQUIRE((wrongType && missing), "wrong type and missing name are reported, with the column list");
@@ -78,8 +98,7 @@ TEST(StdData_soaAddsTypedRowsAndKeepsDataOnGrowth, Lattice::Fixture) {
 
     Lattice::Table& table = soa;
     REQUIRE((table.addRow(1.008f, int{1}) == 0), "first row");
-    for (int i = 1; i < 100; ++i)
-        table.addRow(float(i), i);
+    for (int i = 1; i < 100; ++i) table.addRow(float(i), i);
     REQUIRE((soa.at<Mass>(0) == 1.008f && soa.at<Charge>(0) == 1), "data survives relayout");
     REQUIRE((soa.at<Charge>(99) == 99), "last row");
     soa.swapRows(0, 99);
@@ -87,7 +106,10 @@ TEST(StdData_soaAddsTypedRowsAndKeepsDataOnGrowth, Lattice::Fixture) {
     rejects([&] { table.addRow(1.0f); });
 }
 
-struct Symbol { using type = std::array<char, 8>; static constexpr std::string_view name = "Element"; };
+struct Symbol {
+    using type = std::array<char, 8>;
+    static constexpr std::string_view name = "Element";
+};
 
 TEST(StdData_namedSoAFindsRowsByName, Lattice::Fixture) {
     StdData::NamedSoA soa;

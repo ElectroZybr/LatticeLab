@@ -15,7 +15,6 @@
 #include <Lattice/tools/Exception.hpp>
 #include <Lattice/kernel/TableAPI.hpp>
 
-
 namespace StdData {
 
 /// Name of a column: the tag's own `name` (`static constexpr std::string_view name`) or its
@@ -27,7 +26,6 @@ constexpr std::string_view columnName() {
     else
         return Lattice::typeName<Tag>();
 }
-
 
 /**
  @brief Контейнер табличных данных в формате Structure of Arrays.
@@ -42,27 +40,22 @@ public:
     SoA(const SoA&) = delete;
     SoA& operator=(const SoA&) = delete;
     SoA(SoA&& other) noexcept
-        : size_(std::exchange(other.size_, 0))
-        , capacity_(std::exchange(other.capacity_, 0))
-        , storageBytes_(std::exchange(other.storageBytes_, 0))
-        , storage_(std::exchange(other.storage_, nullptr))
-        , columns_(std::move(other.columns_))
-    {}
+        : size_(std::exchange(other.size_, 0)), capacity_(std::exchange(other.capacity_, 0)),
+          storageBytes_(std::exchange(other.storageBytes_, 0)), storage_(std::exchange(other.storage_, nullptr)),
+          columns_(std::move(other.columns_)) {}
 
     SoA& operator=(SoA&& other) noexcept {
         if (this == &other) return *this;
         releaseStorage();
-        size_         = std::exchange(other.size_, 0);
-        capacity_     = std::exchange(other.capacity_, 0);
+        size_ = std::exchange(other.size_, 0);
+        capacity_ = std::exchange(other.capacity_, 0);
         storageBytes_ = std::exchange(other.storageBytes_, 0);
-        storage_      = std::exchange(other.storage_, nullptr);
-        columns_      = std::move(other.columns_);
+        storage_ = std::exchange(other.storage_, nullptr);
+        columns_ = std::move(other.columns_);
         return *this;
     }
 
-    ~SoA() {
-        releaseStorage();
-    }
+    ~SoA() { releaseStorage(); }
 
     // -----------------------------------------------------------------
     // Public API
@@ -74,8 +67,7 @@ public:
         if (required <= capacity_) return;
 
         size_t newCapacity = capacity_ == 0 ? required : capacity_;
-        while (newCapacity < required)
-            newCapacity = newCapacity * 3 / 2 + 1;
+        while (newCapacity < required) newCapacity = newCapacity * 3 / 2 + 1;
 
         relayout(newCapacity);
     }
@@ -85,8 +77,8 @@ public:
         size_ = n;
     }
 
-    [[nodiscard]] size_t size()         const noexcept { return size_; }
-    [[nodiscard]] size_t capacity()     const noexcept { return capacity_; }
+    [[nodiscard]] size_t size() const noexcept { return size_; }
+    [[nodiscard]] size_t capacity() const noexcept { return capacity_; }
     [[nodiscard]] size_t storageBytes() const noexcept { return storageBytes_; }
 
     [[nodiscard]] size_t rows() const noexcept override { return size_; }
@@ -99,15 +91,12 @@ public:
     [[nodiscard]] size_t columnOffset(size_t index) const {
         size_t visibleIndex = 0;
         for (const auto& column : columns_)
-            if (column.active && visibleIndex++ == index)
-                return column.offset;
+            if (column.active && visibleIndex++ == index) return column.offset;
         throw Lattice::Exception<SoA>("Column {} is out of range [0, {})", index, visibleIndex);
     }
 
     [[nodiscard]] size_t columns() const noexcept override {
-        return std::count_if(columns_.begin(), columns_.end(), [](const Column& column) {
-            return column.active;
-        });
+        return std::count_if(columns_.begin(), columns_.end(), [](const Column& column) { return column.active; });
     }
 
     using Lattice::Table::column;
@@ -115,45 +104,29 @@ public:
     [[nodiscard]] Lattice::ColumnView column(size_t index) const override {
         size_t visibleIndex = 0;
         for (const auto& column : columns_) {
-            if (!column.active)
-                continue;
-            if (visibleIndex++ != index)
-                continue;
+            if (!column.active) continue;
+            if (visibleIndex++ != index) continue;
 
-            return {
-                column.name,
-                column.type,
-                storage_ ? storage_ + column.offset : nullptr,
-                size_,
-                column.elementSize
-            };
+            return {column.name, column.type, storage_ ? storage_ + column.offset : nullptr, size_, column.elementSize};
         }
 
-        throw Lattice::Exception<SoA>(
-            "Column {} is out of range [0, {})",
-            index,
-            visibleIndex
-        );
+        throw Lattice::Exception<SoA>("Column {} is out of range [0, {})", index, visibleIndex);
     }
 
 protected:
     void* mutableElement(size_t index, size_t row) override {
-        if (row >= size_)
-            throw Lattice::Exception<SoA>("Row {} is out of range", row);
+        if (row >= size_) throw Lattice::Exception<SoA>("Row {} is out of range", row);
 
         size_t visibleIndex = 0;
         for (auto& column : columns_) {
-            if (!column.active)
-                continue;
-            if (visibleIndex++ == index)
-                return storage_ + column.offset + row * column.elementSize;
+            if (!column.active) continue;
+            if (visibleIndex++ == index) return storage_ + column.offset + row * column.elementSize;
         }
 
         throw Lattice::Exception<SoA>("Column {} is out of range", index);
     }
 
 public:
-
     // -------
     // Add/remove column
     template<class Tag>
@@ -164,8 +137,7 @@ public:
 
         const size_t id = typeId<Tag>();
 
-        if (id >= columns_.size())
-            columns_.resize(id + 1);
+        if (id >= columns_.size()) columns_.resize(id + 1);
 
         Column& col = columns_[id];
         if (col.active) {
@@ -179,9 +151,9 @@ public:
                 throw Lattice::Exception<SoA>("Column '{}' already exists: give the tag a `name`", name);
         col.name = name;
         col.elementSize = sizeof(T);
-        col.alignment   = alignof(T);
-        col.type        = Lattice::tableType<T>();
-        col.active      = true;
+        col.alignment = alignof(T);
+        col.type = Lattice::tableType<T>();
+        col.active = true;
 
         relayout(capacity_);
 
@@ -205,8 +177,7 @@ public:
     [[nodiscard]] typename Tag::type* getCol() noexcept {
         using T = typename Tag::type;
         auto* column = findColumn<Tag>();
-        if (!column)
-            return nullptr;
+        if (!column) return nullptr;
         return reinterpret_cast<T*>(storage_ + column->offset);
     }
 
@@ -214,15 +185,13 @@ public:
     [[nodiscard]] const typename Tag::type* getCol() const noexcept {
         using T = typename Tag::type;
         const auto* column = findColumn<Tag>();
-        if (!column)
-            return nullptr;
+        if (!column) return nullptr;
         return reinterpret_cast<T*>(storage_ + column->offset);
     }
 
     [[nodiscard]] void* get(std::string_view name) noexcept {
         for (auto& column : columns_) {
-            if (column.active && column.name == name)
-                return storage_ + column.offset;
+            if (column.active && column.name == name) return storage_ + column.offset;
         }
 
         return nullptr;
@@ -230,16 +199,13 @@ public:
 
     [[nodiscard]] const void* get(std::string_view name) const noexcept {
         for (const auto& column : columns_) {
-            if (column.active && column.name == name)
-                return storage_ + column.offset;
+            if (column.active && column.name == name) return storage_ + column.offset;
         }
 
         return nullptr;
     }
 
-    [[nodiscard]] bool has(std::string_view name) const noexcept {
-        return findColumn(name) != nullptr;
-    }
+    [[nodiscard]] bool has(std::string_view name) const noexcept { return findColumn(name) != nullptr; }
 
     // -------
     // require
@@ -247,9 +213,7 @@ public:
     [[nodiscard]] typename Tag::type* require() {
         using T = typename Tag::type;
         auto* column = findColumn<Tag>();
-        if (!column) {
-            throw Lattice::Exception<SoA>("Column '{}' not found", columnName<Tag>());
-        }
+        if (!column) { throw Lattice::Exception<SoA>("Column '{}' not found", columnName<Tag>()); }
         return reinterpret_cast<T*>(storage_ + column->offset);
     }
 
@@ -257,9 +221,7 @@ public:
     [[nodiscard]] const typename Tag::type* require() const {
         using T = typename Tag::type;
         const auto* column = findColumn<Tag>();
-        if (!column) {
-            throw Lattice::Exception<SoA>("Column '{}' not found", columnName<Tag>());
-        }
+        if (!column) { throw Lattice::Exception<SoA>("Column '{}' not found", columnName<Tag>()); }
         return reinterpret_cast<const T*>(storage_ + column->offset);
     }
     // -------
@@ -287,13 +249,12 @@ public:
         if (!column) {
             std::string names;
             for (const auto& col : columns_)
-                if (col.active)
-                    names += (names.empty() ? "" : ", ") + col.name;
+                if (col.active) names += (names.empty() ? "" : ", ") + col.name;
             throw Lattice::Exception<SoA>("Column '{}' not found; columns: [{}]", name, names);
         }
         if (!column->type.template is<std::remove_cv_t<T>>())
-            throw Lattice::Exception<SoA>("Column '{}' contains '{}', requested '{}'",
-                name, column->type.name, Lattice::typeKey<std::remove_cv_t<T>>());
+            throw Lattice::Exception<SoA>("Column '{}' contains '{}', requested '{}'", name, column->type.name,
+                                          Lattice::typeKey<std::remove_cv_t<T>>());
         return {reinterpret_cast<const T*>(storage_ + column->offset), size_};
     }
     // -------
@@ -335,17 +296,17 @@ public:
 private:
     struct Column {
         std::string name;
-        size_t offset       = 0;
-        size_t elementSize  = 0;
-        size_t alignment    = 0;
+        size_t offset = 0;
+        size_t elementSize = 0;
+        size_t alignment = 0;
         Lattice::TableType type;
-        bool active         = false;
+        bool active = false;
     };
 
-    size_t size_         = 0;
-    size_t capacity_     = 0;
+    size_t size_ = 0;
+    size_t capacity_ = 0;
     size_t storageBytes_ = 0;
-    std::byte* storage_  = nullptr;
+    std::byte* storage_ = nullptr;
     std::vector<Column> columns_;
 
     // ----- type → dense id -----
@@ -368,16 +329,13 @@ private:
     Column* findColumn() noexcept {
         const auto id = typeId<Tag>();
 
-        if (id >= columns_.size())
-            return nullptr;
+        if (id >= columns_.size()) return nullptr;
 
         Column& col = columns_[id];
 
-        if (!col.active)
-            return nullptr;
+        if (!col.active) return nullptr;
 
-        if (!col.type.template is<typename Tag::type>())
-            return nullptr;
+        if (!col.type.template is<typename Tag::type>()) return nullptr;
         return &col;
     }
 
@@ -385,16 +343,13 @@ private:
     const Column* findColumn() const noexcept {
         const auto id = typeId<Tag>();
 
-        if (id >= columns_.size())
-            return nullptr;
+        if (id >= columns_.size()) return nullptr;
 
         const Column& col = columns_[id];
 
-        if (!col.active)
-            return nullptr;
+        if (!col.active) return nullptr;
 
-        if (!col.type.template is<typename Tag::type>())
-            return nullptr;
+        if (!col.type.template is<typename Tag::type>()) return nullptr;
 
         return &col;
     }
@@ -405,20 +360,15 @@ private:
 
     const Column* findColumn(std::string_view name) const noexcept {
         for (const auto& col : columns_) {
-            if (col.active && col.name == name)
-                return &col;
+            if (col.active && col.name == name) return &col;
         }
 
         return nullptr;
     }
 
-    static std::byte* allocate(size_t bytes) {
-        return bytes ? new std::byte[bytes]{} : nullptr;
-    }
+    static std::byte* allocate(size_t bytes) { return bytes ? new std::byte[bytes]{} : nullptr; }
 
-    static void deallocate(std::byte* ptr) noexcept {
-        delete[] ptr;
-    }
+    static void deallocate(std::byte* ptr) noexcept { delete[] ptr; }
 
     void releaseStorage() noexcept {
         deallocate(storage_);
@@ -447,11 +397,8 @@ private:
         if (oldStorage && newStorage && size_ > 0) {
             for (size_t i = 0; i < oldColumnCount; ++i) {
                 if (!oldColumns[i].active) continue;
-                std::memcpy(
-                    newStorage + columns_[i].offset,
-                    oldStorage + oldColumns[i].offset,
-                    oldColumns[i].elementSize * size_
-                );
+                std::memcpy(newStorage + columns_[i].offset, oldStorage + oldColumns[i].offset,
+                            oldColumns[i].elementSize * size_);
             }
         }
 

@@ -4,7 +4,6 @@
 #include <particledynamics/IntegratorAPI.hpp>
 #include <particledynamics/ParticleStorage.hpp>
 
-
 namespace Integrators {
 
 /// Kick-drift-kick (leapfrog): half a kick with the old forces, a drift with the half-step
@@ -12,8 +11,7 @@ namespace Integrators {
 /// the new ones. Same trajectory as velocity Verlet, without columns of previous forces.
 class KDK final : public ParticleDynamics::IntegratorAPI {
 public:
-    KDK(ParticleDynamics::ParticleStorage& storage, Lattice::PipelineAPI& rest)
-        : particles(&storage), rest_(&rest) {}
+    KDK(ParticleDynamics::ParticleStorage& storage, Lattice::PipelineAPI& rest) : particles(&storage), rest_(&rest) {}
 
     KDK(const KDK&) = delete;
     KDK& operator=(const KDK&) = delete;

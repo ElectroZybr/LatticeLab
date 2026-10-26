@@ -27,6 +27,7 @@ namespace Gpu = Boundaries::Wgpu;
 
 namespace {
 
+// clang-format off
 struct PX { using type = float; };
 struct PY { using type = float; };
 struct PZ { using type = float; };
@@ -36,6 +37,7 @@ struct VZ { using type = float; };
 struct FX { using type = float; };
 struct FY { using type = float; };
 struct FZ { using type = float; };
+// clang-format on
 
 const ParticleLayout layout{
     std::string(Lattice::typeName<PX>()), std::string(Lattice::typeName<PY>()), std::string(Lattice::typeName<PZ>()),
@@ -76,8 +78,7 @@ StdData::SoA readBack(::Wgpu::Device& device, ::Wgpu::GpuSoA& gpu, const StdData
 float maxDifference(const StdData::SoA& a, const StdData::SoA& b, const std::string& column) {
     const auto x = a.span<float>(column), y = b.span<float>(column);
     float worst = 0;
-    for (size_t i = 0; i < x.size(); ++i)
-        worst = std::max(worst, std::abs(x[i] - y[i]));
+    for (size_t i = 0; i < x.size(); ++i) worst = std::max(worst, std::abs(x[i] - y[i]));
     return worst;
 }
 
@@ -95,15 +96,19 @@ std::vector<std::pair<const char*, Shape>> shapes() {
     list.emplace_back("union", Shape::sphere(1) | std::move(Shape::box({0.5f, 0.5f, 0.5f})).translated({1, 0, 0}));
     list.emplace_back("intersection", Shape::sphere(1.3f) & Shape::box({1, 1, 1}));
     list.emplace_back("subtraction", Shape::box({1.5f, 1.5f, 1.5f}) - Shape::sphere(1));
-    list.emplace_back("smooth union", Shape::smoothUnion(Shape::sphere(0.8f),
-        std::move(Shape::sphere(0.8f)).translated({1.2f, 0, 0}), 0.5f));
+    list.emplace_back(
+        "smooth union",
+        Shape::smoothUnion(Shape::sphere(0.8f), std::move(Shape::sphere(0.8f)).translated({1.2f, 0, 0}), 0.5f));
     list.emplace_back("round", std::move(Shape::box({0.8f, 0.8f, 0.8f})).rounded(0.2f));
     list.emplace_back("shell", std::move(Shape::sphere(1.2f)).shell(0.15f));
     list.emplace_back("transforms", std::move(std::move(Shape::box({1, 0.3f, 0.5f})).rotated(quarter).scaled(1.5f))
-        .translated({0.2f, -0.3f, 0.1f}));
-    list.emplace_back("tube with mixer", Shape::capsule({0, -2, 0}, {0, 2, 0}, 1.8f) -
-        std::move(Shape::smoothUnion(Shape::capsule({0, -1, 0}, {0, 2.5f, 0}, 0.2f),
-            std::move(Shape::box({1, 0.2f, 0.15f})).translated({0, -1, 0}), 0.2f)).rounded(0.05f));
+                                        .translated({0.2f, -0.3f, 0.1f}));
+    list.emplace_back(
+        "tube with mixer",
+        Shape::capsule({0, -2, 0}, {0, 2, 0}, 1.8f) -
+            std::move(Shape::smoothUnion(Shape::capsule({0, -1, 0}, {0, 2.5f, 0}, 0.2f),
+                                         std::move(Shape::box({1, 0.2f, 0.15f})).translated({0, -1, 0}), 0.2f))
+                .rounded(0.05f));
     return list;
 }
 
@@ -112,26 +117,30 @@ void distancesMatchTheCpu(::Wgpu::Device& device) {
     const auto points = randomParticles(n, 2.5f, 3);
     ::Wgpu::GpuSoA gpu{device, "points"};
     gpu.upload(points);
-    ::Wgpu::Buffer out{device, {.size = n * sizeof(float), .usage = ::Wgpu::BufferUsage::Storage |
-        ::Wgpu::BufferUsage::CopySource, .label = "distances"}};
+    ::Wgpu::Buffer out{device,
+                       {.size = n * sizeof(float),
+                        .usage = ::Wgpu::BufferUsage::Storage | ::Wgpu::BufferUsage::CopySource,
+                        .label = "distances"}};
     // The interpreting machine and the code generated for each program's structure.
-    for (auto [source, how] : {std::pair{&Gpu::interpretedDistance, "interpreted"}, std::pair{&Gpu::generateDistance, "generated"}})
-    for (auto& [name, shape] : shapes()) {
-        const Cpu::Geometry cpu{shape};
-        const Gpu::GpuGeometry geometry{device, shape.compile()};
-        Gpu::GpuDistances distances{geometry, source};
-        ::Wgpu::CommandList commands{device};
-        distances.evaluate(commands, gpu, layout, n, out);
-        commands.submit();
-        const auto bytes = device.readBuffer(out, 0, n * sizeof(float));
-        const auto* got = reinterpret_cast<const float*>(bytes.data());
-        std::vector<float> expected(n);
-        cpu.evaluate(points.span<float>(layout.x), points.span<float>(layout.y), points.span<float>(layout.z), expected);
-        float worst = 0;
-        for (size_t i = 0; i < n; ++i)
-            worst = std::max(worst, std::abs(got[i] - expected[i]));
-        REQUIRE((worst < 1e-5f), std::string(how) + " distances of " + name + ": max difference " + std::to_string(worst));
-    }
+    for (auto [source, how] :
+         {std::pair{&Gpu::interpretedDistance, "interpreted"}, std::pair{&Gpu::generateDistance, "generated"}})
+        for (auto& [name, shape] : shapes()) {
+            const Cpu::Geometry cpu{shape};
+            const Gpu::GpuGeometry geometry{device, shape.compile()};
+            Gpu::GpuDistances distances{geometry, source};
+            ::Wgpu::CommandList commands{device};
+            distances.evaluate(commands, gpu, layout, n, out);
+            commands.submit();
+            const auto bytes = device.readBuffer(out, 0, n * sizeof(float));
+            const auto* got = reinterpret_cast<const float*>(bytes.data());
+            std::vector<float> expected(n);
+            cpu.evaluate(points.span<float>(layout.x), points.span<float>(layout.y), points.span<float>(layout.z),
+                         expected);
+            float worst = 0;
+            for (size_t i = 0; i < n; ++i) worst = std::max(worst, std::abs(got[i] - expected[i]));
+            REQUIRE((worst < 1e-5f),
+                    std::string(how) + " distances of " + name + ": max difference " + std::to_string(worst));
+        }
 }
 
 /// More rows than one dimension of workgroups holds (65535 × 64 = 4.19M): the 2D grid
@@ -141,8 +150,10 @@ void manyRowsAreCovered(::Wgpu::Device& device) {
     const auto points = randomParticles(n, 2.5f, 5);
     ::Wgpu::GpuSoA gpu{device, "points"};
     gpu.upload(points);
-    ::Wgpu::Buffer out{device, {.size = n * sizeof(float), .usage = ::Wgpu::BufferUsage::Storage |
-        ::Wgpu::BufferUsage::CopySource, .label = "distances"}};
+    ::Wgpu::Buffer out{device,
+                       {.size = n * sizeof(float),
+                        .usage = ::Wgpu::BufferUsage::Storage | ::Wgpu::BufferUsage::CopySource,
+                        .label = "distances"}};
     const Shape shape = Shape::sphere(1.2f);
     const Cpu::Geometry cpu{shape};
     const Gpu::GpuGeometry geometry{device, shape.compile()};
@@ -154,18 +165,17 @@ void manyRowsAreCovered(::Wgpu::Device& device) {
     device.readBuffer(out, 0, std::as_writable_bytes(std::span(got)));
     cpu.evaluate(points.span<float>(layout.x), points.span<float>(layout.y), points.span<float>(layout.z), expected);
     float worst = 0;
-    for (size_t i = 0; i < n; ++i)
-        worst = std::max(worst, std::abs(got[i] - expected[i]));
+    for (size_t i = 0; i < n; ++i) worst = std::max(worst, std::abs(got[i] - expected[i]));
     REQUIRE((worst < 1e-5f), "5M distances: max difference " + std::to_string(worst));
     REQUIRE((::Wgpu::workgroupGrid(n, 64).y == 2), "5M rows fold into two rows of workgroups");
 }
 
 void wallsMatchTheCpu(::Wgpu::Device& device) {
     const Shape vessel = (std::move(Shape::capsule({0, -2, 0}, {0, 2, 0}, 1.8f)).material(0) -
-        std::move(Shape::sphere(0.6f)).translated({0.8f, 0, 0}).material(1)) -
-        std::move(Shape::box({0.3f, 2.5f, 0.3f})).material(2);
+                          std::move(Shape::sphere(0.6f)).translated({0.8f, 0, 0}).material(1)) -
+                         std::move(Shape::box({0.3f, 2.5f, 0.3f})).material(2);
     const std::vector<Material> materials{Laws::Hard::make(0.8f), Laws::Soft::make(5, 0.4f, 6), Laws::Hard::make()};
-    constexpr size_t n = 20'000;   // many particles in walls: everything outside the tube is in a wall
+    constexpr size_t n = 20'000; // many particles in walls: everything outside the tube is in a wall
 
     const Cpu::Geometry cpuGeometry{vessel};
     const Cpu::Walls cpu{cpuGeometry, layout, materials};
@@ -185,8 +195,8 @@ void wallsMatchTheCpu(::Wgpu::Device& device) {
     const auto onGpu = readBack(device, table, onCpu);
 
     for (auto* column : {&layout.x, &layout.y, &layout.z, &layout.vx, &layout.vy, &layout.vz})
-        REQUIRE((maxDifference(onCpu, onGpu, *column) < 1e-4f), "walls: " + *column + " differs by " +
-            std::to_string(maxDifference(onCpu, onGpu, *column)));
+        REQUIRE((maxDifference(onCpu, onGpu, *column) < 1e-4f),
+                "walls: " + *column + " differs by " + std::to_string(maxDifference(onCpu, onGpu, *column)));
     // Forces grow fast with depth (exponent 6): compare relative to the largest force.
     for (auto* column : {&layout.fx, &layout.fy, &layout.fz}) {
         float largest = 1e-6f;
@@ -198,8 +208,7 @@ void wallsMatchTheCpu(::Wgpu::Device& device) {
 void deepProgramsAreRejected(::Wgpu::Device& device) {
     // a | (b | (c | ...)): the code is a b c ... U U U, every sphere stays on the stack.
     std::vector<Shape> leaves;
-    for (int i = 0; i < 17; ++i)
-        leaves.push_back(Shape::sphere(1));
+    for (int i = 0; i < 17; ++i) leaves.push_back(Shape::sphere(1));
     Shape tree = std::move(leaves.back());
     leaves.pop_back();
     while (!leaves.empty()) {
@@ -209,9 +218,7 @@ void deepProgramsAreRejected(::Wgpu::Device& device) {
     bool thrown = false;
     try {
         Gpu::GpuGeometry geometry{device, tree.compile()};
-    } catch (const Lattice::ExceptionBase&) {
-        thrown = true;
-    }
+    } catch (const Lattice::ExceptionBase&) { thrown = true; }
     REQUIRE((tree.compile().depth > Gpu::MaxDepth && thrown), "a program deeper than the GPU stack is rejected");
 }
 
@@ -223,9 +230,7 @@ TEST(Boundaries_wgpuMatchesTheCpu, Lattice::Fixture) {
     std::unique_ptr<::Wgpu::Device> device;
     try {
         device = std::make_unique<::Wgpu::Device>(instance);
-    } catch (const std::exception& error) {
-        SKIP(error.what());
-    }
+    } catch (const std::exception& error) { SKIP(error.what()); }
     const auto errors = ::Wgpu::errorCount();
     distancesMatchTheCpu(*device);
     manyRowsAreCovered(*device);
@@ -233,5 +238,6 @@ TEST(Boundaries_wgpuMatchesTheCpu, Lattice::Fixture) {
     deepProgramsAreRejected(*device);
     REQUIRE((::Wgpu::errorCount() == errors), "no GPU validation errors");
     REQUIRE((device->resources().size() == 0), "every GPU resource is released");
-    std::cout << "Boundaries.wgpu: distances of every primitive and operation (interpreted and generated), walls, 5M rows and depth limit match the CPU\n";
+    std::cout << "Boundaries.wgpu: distances of every primitive and operation (interpreted and generated), walls, 5M "
+                 "rows and depth limit match the CPU\n";
 }

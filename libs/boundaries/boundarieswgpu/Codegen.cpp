@@ -26,8 +26,7 @@ std::string primitive(Op op, const std::string& l, const std::string& q) {
 }
 
 std::string generateDistance(const Program& program, std::string_view name) {
-    if (program.code.empty())
-        throw Error("geometry program is empty");
+    if (program.code.empty()) throw Error("geometry program is empty");
     std::string out = std::format("fn {}(p: vec3<f32>) -> f32 {{\n    let h = vec4<f32>(p, 1.0);\n", name);
     std::vector<std::string> stack;
     for (size_t i = 0; i < program.code.size(); ++i) {
@@ -36,10 +35,9 @@ std::string generateDistance(const Program& program, std::string_view name) {
         const std::string instruction = std::format("geometryCode[{}u]", i);
         if (isPrimitive(op)) {
             out += std::format("    let i{0} = {1};\n    let {2} = i{0}.scale * ({3});\n", i, instruction, value,
-                primitive(op, std::format("geometryLocal(i{}, h)", i), std::format("i{}.params", i)));
+                               primitive(op, std::format("geometryLocal(i{}, h)", i), std::format("i{}.params", i)));
         } else if (isBinary(op)) {
-            if (stack.size() < 2)
-                throw Error("instruction {} needs two operands", i);
+            if (stack.size() < 2) throw Error("instruction {} needs two operands", i);
             const std::string b = stack.back();
             stack.pop_back();
             const std::string a = stack.back();
@@ -53,19 +51,16 @@ std::string generateDistance(const Program& program, std::string_view name) {
             }
             out += std::format("    let {} = {};\n", value, expression);
         } else {
-            if (stack.empty())
-                throw Error("instruction {} needs an operand", i);
+            if (stack.empty()) throw Error("instruction {} needs an operand", i);
             const std::string a = stack.back();
             stack.pop_back();
-            const std::string expression = op == Op::Round
-                ? std::format("{} - {}.params[0].x", a, instruction)
-                : std::format("abs({}) - {}.params[0].x", a, instruction);
+            const std::string expression = op == Op::Round ? std::format("{} - {}.params[0].x", a, instruction)
+                                                           : std::format("abs({}) - {}.params[0].x", a, instruction);
             out += std::format("    let {} = {};\n", value, expression);
         }
         stack.push_back(value);
     }
-    if (stack.size() != 1)
-        throw Error("geometry program leaves {} values instead of one", stack.size());
+    if (stack.size() != 1) throw Error("geometry program leaves {} values instead of one", stack.size());
     out += std::format("    return -{};\n}}\n", stack.back());
     return out;
 }
@@ -77,8 +72,7 @@ std::string interpretedDistance(const Program&, std::string_view name) {
 std::vector<Op> structure(const Program& program) {
     std::vector<Op> ops;
     ops.reserve(program.code.size());
-    for (const Instruction& instruction : program.code)
-        ops.push_back(instruction.op);
+    for (const Instruction& instruction : program.code) ops.push_back(instruction.op);
     return ops;
 }
 

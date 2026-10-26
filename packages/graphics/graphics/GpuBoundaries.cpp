@@ -26,8 +26,7 @@ void GpuBoundaries::update() {
         copied_ = copy->version;
         set(copy->space, std::move(copy->program));
     }
-    if (!attached_ || pending_.exchange(true))
-        return;
+    if (!attached_ || pending_.exchange(true)) return;
     system_->commands().post([this, seen = copied_] {
         const ParticleDynamics::BoundaryView view = system_->boundaries();
         if (view.space && view.program && view.version != seen) {

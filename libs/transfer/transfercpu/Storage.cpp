@@ -12,13 +12,11 @@ Storage::Storage(DomainId domain, Layout layout) : StorageAPI(domain, layout) {
         layout.alignment > std::numeric_limits<std::size_t>::max())
         throw Error("CPU allocation exceeds address space");
     alignment_ = std::max(static_cast<std::size_t>(layout.alignment), alignof(std::max_align_t));
-    data_ = static_cast<std::byte*>(::operator new(static_cast<std::size_t>(layout.bytes),
-                                                 std::align_val_t{alignment_}));
+    data_ =
+        static_cast<std::byte*>(::operator new(static_cast<std::size_t>(layout.bytes), std::align_val_t{alignment_}));
 }
 Storage::~Storage() { ::operator delete(data_, std::align_val_t{alignment_}); }
-WriteLease allocate(DomainId domain, Layout layout) {
-    return WriteLease{std::make_unique<Storage>(domain, layout)};
-}
+WriteLease allocate(DomainId domain, Layout layout) { return WriteLease{std::make_unique<Storage>(domain, layout)}; }
 std::span<std::byte> map(WriteLease& write) {
     auto* storage = dynamic_cast<Storage*>(&write.storage());
     if (!storage) throw Error("Write storage is not CPU storage");

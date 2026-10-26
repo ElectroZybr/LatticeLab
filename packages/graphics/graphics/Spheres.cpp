@@ -27,15 +27,13 @@ constexpr std::array<Wgpu::LayoutEntry, 3> groupEntries{{
 
 std::string readShader(const std::filesystem::path& path) {
     std::ifstream file(path);
-    if (!file)
-        throw Error("cannot read shader '{}'", path.string());
+    if (!file) throw Error("cannot read shader '{}'", path.string());
     return {std::istreambuf_iterator<char>(file), {}};
 }
 
 /// Word offset of a 32-bit column; NoColumn for an empty name.
 uint32_t wordOffset(const Wgpu::GpuSoA::View& view, const std::string& name, bool integer) {
-    if (name.empty())
-        return NoColumn;
+    if (name.empty()) return NoColumn;
     std::string names;
     for (const auto& column : view.columns) {
         if (column.name == name) {
@@ -58,29 +56,29 @@ struct Spheres::Group {
     Wgpu::BindingSet set;
 };
 
-Spheres::Spheres(RenderLayout& layout, Wgpu::GpuSoA& table, SphereColumns columns,
-                 const std::filesystem::path& shader)
-    : device_(layout.device()),
-      table_(table),
-      columns_(std::move(columns)),
-      layout_(device_, groupEntries, "spheres"),
+Spheres::Spheres(RenderLayout& layout, Wgpu::GpuSoA& table, SphereColumns columns, const std::filesystem::path& shader)
+    : device_(layout.device()), table_(table), columns_(std::move(columns)), layout_(device_, groupEntries, "spheres"),
       params_(device_, {.size = sizeof(Params),
-          .usage = Wgpu::BufferUsage::Uniform | Wgpu::BufferUsage::CopyDestination, .label = "spheres/params"}),
+                        .usage = Wgpu::BufferUsage::Uniform | Wgpu::BufferUsage::CopyDestination,
+                        .label = "spheres/params"}),
       shader_(device_, {.source = readShader(shader), .label = shader.filename().string()}),
-      pipeline_(device_, shader_, {.colorFormat = layout.colorFormat(), .depthFormat = layout.depthFormat(),
-          .layouts = {&layout.camera(), &layout_}, .label = "spheres"}) {
+      pipeline_(device_, shader_,
+                {.colorFormat = layout.colorFormat(),
+                 .depthFormat = layout.depthFormat(),
+                 .layouts = {&layout.camera(), &layout_},
+                 .label = "spheres"}) {
     setPalette({{0.85f, 0.85f, 0.9f, 0.5f}});
 }
 
 Spheres::~Spheres() = default;
 
 void Spheres::setPalette(std::vector<glm::vec4> palette) {
-    if (palette.empty())
-        throw Error("palette needs at least one kind");
+    if (palette.empty()) throw Error("palette needs at least one kind");
     if (!palette_ || palette_->size() < palette.size() * sizeof(glm::vec4)) {
-        palette_ = std::make_unique<Wgpu::Buffer>(device_, Wgpu::BufferDesc{
-            .size = palette.size() * sizeof(glm::vec4),
-            .usage = Wgpu::BufferUsage::Storage | Wgpu::BufferUsage::CopyDestination, .label = "spheres/palette"});
+        palette_ = std::make_unique<Wgpu::Buffer>(
+            device_, Wgpu::BufferDesc{.size = palette.size() * sizeof(glm::vec4),
+                                      .usage = Wgpu::BufferUsage::Storage | Wgpu::BufferUsage::CopyDestination,
+                                      .label = "spheres/palette"});
         group_.reset();
     }
     device_.writeBuffer(*palette_, 0, std::as_bytes(std::span(palette)));
@@ -112,12 +110,10 @@ void Spheres::rebuild(const Wgpu::GpuSoA::View& view) {
 void Spheres::render(RenderPass& pass, const ViewState& view) {
     // The buffer and layout of the table are taken under its lock, as one snapshot.
     table_.read([&](const Wgpu::GpuSoA::View& table) {
-        if (!group_ || table.generation != generation_ || paletteChanged_)
-            rebuild(table);
+        if (!group_ || table.generation != generation_ || paletteChanged_) rebuild(table);
         count_ = table.rows;
     });
-    if (!count_)
-        return;
+    if (!count_) return;
     pass.setPipeline(pipeline_);
     pass.setBindings(0, view.cameraGroup);
     pass.setBindings(1, group_->set);

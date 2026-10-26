@@ -78,15 +78,15 @@ constexpr std::array<::Wgpu::LayoutEntry, 4> DistanceEntries{{
 
 /// One stage: its pipeline, parameters and the bind group over the current buffers.
 struct GpuWalls::Stage {
-    Stage(::Wgpu::Device& device, ::Wgpu::Shader& shader, ::Wgpu::BindingLayout& layout, const char* entry, bool velocities)
+    Stage(::Wgpu::Device& device, ::Wgpu::Shader& shader, ::Wgpu::BindingLayout& layout, const char* entry,
+          bool velocities)
         : pipeline(device, shader, {.layouts = {&layout}, .entry = entry, .label = std::string("walls/") + entry}),
-          params(device, uniform(sizeof(Params), "walls/params")),
-          velocities(velocities), name(entry) {}
+          params(device, uniform(sizeof(Params), "walls/params")), velocities(velocities), name(entry) {}
 
     ::Wgpu::ComputePipeline pipeline;
     ::Wgpu::Buffer params;
     bool velocities;
-    std::string_view name;   // pass label and timer interval
+    std::string_view name; // pass label and timer interval
     std::unique_ptr<::Wgpu::BindingSet> set;
     const ::Wgpu::Buffer* table = nullptr;
     uint64_t tableGeneration = ~0ull, geometryGeneration = ~0ull;
@@ -102,13 +102,11 @@ void requireNoNewErrors(uint64_t before, const char* what) {
 }
 
 GpuWalls::GpuWalls(const GpuGeometry& geometry, ParticleLayout layout, std::vector<Material> materials)
-    : errorsBefore_(::Wgpu::errorCount()),
-      geometry_(geometry),
-      layout_(std::move(layout)),
-      materials_(std::move(materials)),
-      forceRange_(checkMaterials(geometry_.program(), materials_)),
+    : errorsBefore_(::Wgpu::errorCount()), geometry_(geometry), layout_(std::move(layout)),
+      materials_(std::move(materials)), forceRange_(checkMaterials(geometry_.program(), materials_)),
       materialBuffer_(geometry.device(), {.size = materials_.size() * sizeof(Material),
-          .usage = ::Wgpu::BufferUsage::Storage | ::Wgpu::BufferUsage::CopyDestination, .label = "walls/materials"}),
+                                          .usage = ::Wgpu::BufferUsage::Storage | ::Wgpu::BufferUsage::CopyDestination,
+                                          .label = "walls/materials"}),
       bindings_(geometry.device(), WallEntries, "walls"),
       shader_(geometry.device(), {.source = withGeometry(Walls), .label = "walls"}),
       constrain_(std::make_unique<Stage>(geometry.device(), shader_, bindings_, "constrain", true)),
@@ -121,20 +119,24 @@ GpuWalls::~GpuWalls() = default;
 
 void GpuWalls::record(::Wgpu::CommandList& commands, ::Wgpu::GpuSoA& particles, size_t rows, Stage& stage,
                       ::Wgpu::Timer* timer) {
-    if (!rows)
-        return;
+    if (!rows) return;
     auto& device = geometry_.device();
     particles.read([&](const ::Wgpu::GpuSoA::View& view) {
-        if (rows > view.rows)
-            throw Error("{} rows of a table with {}", rows, view.rows);
+        if (rows > view.rows) throw Error("{} rows of a table with {}", rows, view.rows);
         const bool v = stage.velocities;
         const Params params{
             .rows = uint32_t(rows),
-            .x = column(view, layout_.x), .y = column(view, layout_.y), .z = column(view, layout_.z),
-            .a = column(view, v ? layout_.vx : layout_.fx), .b = column(view, v ? layout_.vy : layout_.fy),
+            .x = column(view, layout_.x),
+            .y = column(view, layout_.y),
+            .z = column(view, layout_.z),
+            .a = column(view, v ? layout_.vx : layout_.fx),
+            .b = column(view, v ? layout_.vy : layout_.fy),
             .c = column(view, v ? layout_.vz : layout_.fz),
             .passes = uint32_t(Laws::Hard::ProjectionPasses),
-            .forceRange = forceRange_, .pad0 = 0, .pad1 = 0, .pad2 = 0,
+            .forceRange = forceRange_,
+            .pad0 = 0,
+            .pad1 = 0,
+            .pad2 = 0,
         };
         device.writeBuffer(stage.params, 0, std::as_bytes(std::span(&params, 1)));
         if (!stage.set || stage.table != &view.buffer || stage.tableGeneration != view.generation ||
@@ -159,8 +161,7 @@ void GpuWalls::record(::Wgpu::CommandList& commands, ::Wgpu::GpuSoA& particles, 
 }
 
 void GpuWalls::addForces(::Wgpu::CommandList& commands, ::Wgpu::GpuSoA& particles, size_t rows, ::Wgpu::Timer* timer) {
-    if (forceRange_ > 0.0f)
-        record(commands, particles, rows, *forces_, timer);
+    if (forceRange_ > 0.0f) record(commands, particles, rows, *forces_, timer);
 }
 
 void GpuWalls::constrain(::Wgpu::CommandList& commands, ::Wgpu::GpuSoA& particles, size_t rows, ::Wgpu::Timer* timer) {
@@ -170,8 +171,8 @@ void GpuWalls::constrain(::Wgpu::CommandList& commands, ::Wgpu::GpuSoA& particle
 struct GpuDistances::State {
     State(::Wgpu::Device& device, const std::string& distance)
         : layout(device, DistanceEntries, "distances"),
-          shader(device, {.source = std::string(geometrySource()) + distance +
-              reinterpret_cast<const char*>(Distances), .label = "distances"}),
+          shader(device, {.source = std::string(geometrySource()) + distance + reinterpret_cast<const char*>(Distances),
+                          .label = "distances"}),
           pipeline(device, shader, {.layouts = {&layout}, .label = "distances"}),
           params(device, uniform(16, "distances/params")) {}
 
@@ -179,11 +180,10 @@ struct GpuDistances::State {
     ::Wgpu::Shader shader;
     ::Wgpu::ComputePipeline pipeline;
     ::Wgpu::Buffer params;
-    std::unique_ptr<::Wgpu::BindingSet> set;   // kept until the next call
+    std::unique_ptr<::Wgpu::BindingSet> set; // kept until the next call
 };
 
-GpuDistances::GpuDistances(const GpuGeometry& geometry, DistanceSource source)
-    : geometry_(geometry), source_(source) {
+GpuDistances::GpuDistances(const GpuGeometry& geometry, DistanceSource source) : geometry_(geometry), source_(source) {
     build();
 }
 
@@ -201,12 +201,11 @@ void GpuDistances::evaluate(::Wgpu::CommandList& commands, ::Wgpu::GpuSoA& point
                             size_t rows, ::Wgpu::Buffer& distances) {
     if (distances.size() < rows * sizeof(float))
         throw Lattice::Exception<GpuDistances>("output of {} bytes for {} distances", distances.size(), rows);
-    if (structure(geometry_.program()) != structure_)
-        build();
+    if (structure(geometry_.program()) != structure_) build();
     auto& set = state_->set;
     points.read([&](const ::Wgpu::GpuSoA::View& view) {
         const std::array<uint32_t, 4> params{uint32_t(rows), column(view, layout.x), column(view, layout.y),
-            column(view, layout.z)};
+                                             column(view, layout.z)};
         geometry_.device().writeBuffer(state_->params, 0, std::as_bytes(std::span(params)));
         const std::array bindings{
             ::Wgpu::Binding{.binding = 0, .buffer = &geometry_.code()},

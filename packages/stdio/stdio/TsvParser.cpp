@@ -11,19 +11,15 @@
 #include "Document.hpp"
 #include "ParserAPI.hpp"
 
-
 namespace {
 using Error = Lattice::Exception<TsvParser>;
 
-bool isSection(std::string_view line) noexcept {
-    return line.size() >= 3 && line.front() == '[' && line.back() == ']';
-}
+bool isSection(std::string_view line) noexcept { return line.size() >= 3 && line.front() == '[' && line.back() == ']'; }
 
 std::string parseSection(std::string_view line, size_t lineNumber) {
     const auto name = line.substr(1, line.size() - 2);
 
-    if (name.empty())
-        throw Error("Empty section name at line {}", lineNumber);
+    if (name.empty()) throw Error("Empty section name at line {}", lineNumber);
 
     return std::string(name);
 }
@@ -33,38 +29,31 @@ std::pair<std::string, std::string> parseMetadata(std::string_view line, size_t 
 
     const size_t separator = line.find_first_of(" \t");
 
-    if (separator == std::string_view::npos)
-        throw Error("Invalid metadata at line {}: '{}'", lineNumber, line);
+    if (separator == std::string_view::npos) throw Error("Invalid metadata at line {}: '{}'", lineNumber, line);
 
     const auto key = line.substr(0, separator);
 
     size_t begin = separator;
-    while (begin < line.size() && (line[begin] == ' ' || line[begin] == '\t'))
-        ++begin;
+    while (begin < line.size() && (line[begin] == ' ' || line[begin] == '\t')) ++begin;
 
-    if (key.empty() || begin == line.size())
-        throw Error("Invalid metadata at line {}: '{}'", lineNumber, line);
+    if (key.empty() || begin == line.size()) throw Error("Invalid metadata at line {}: '{}'", lineNumber, line);
 
     return {std::string(key), std::string(line.substr(begin))};
 }
 
 void validateHeaders(const std::vector<std::string>& headers, size_t lineNumber) {
-    if (headers.empty())
-        throw Error("TSV contains no columns at line {}", lineNumber);
+    if (headers.empty()) throw Error("TSV contains no columns at line {}", lineNumber);
 
     for (size_t i = 0; i < headers.size(); ++i) {
-        if (headers[i].empty())
-            throw Error("Empty column name at line {}, column {}", lineNumber, i + 1);
+        if (headers[i].empty()) throw Error("Empty column name at line {}, column {}", lineNumber, i + 1);
 
         for (size_t j = 0; j < i; ++j)
-            if (headers[i] == headers[j])
-                throw Error("Duplicate column '{}' at line {}", headers[i], lineNumber);
+            if (headers[i] == headers[j]) throw Error("Duplicate column '{}' at line {}", headers[i], lineNumber);
     }
 }
 
 void trimCR(std::string& line) {
-    if (!line.empty() && line.back() == '\r')
-        line.pop_back();
+    if (!line.empty() && line.back() == '\r') line.pop_back();
 }
 
 std::vector<std::string> split(std::string_view line) {
@@ -85,20 +74,17 @@ std::vector<std::string> split(std::string_view line) {
 static Lattice::Array toArray(const std::vector<std::string>& values) {
     Lattice::Array result;
     result.reserve(values.size());
-    for (const auto& value : values)
-        result.emplace_back(value);
+    for (const auto& value : values) result.emplace_back(value);
     return result;
 }
 
 Lattice::Value parseValue(std::string_view value, size_t lineNumber) {
-    if (value.empty())
-        return std::string{};
+    if (value.empty()) return std::string{};
 
     try {
         size_t pos = 0;
         const auto integer = std::stoll(std::string(value), &pos);
-        if (pos == value.size())
-            return int64_t(integer);
+        if (pos == value.size()) return int64_t(integer);
     } catch (const std::invalid_argument&) {
     } catch (const std::out_of_range&) {
         throw Error("Integer value out of range at line {}: '{}'", lineNumber, value);
@@ -123,8 +109,7 @@ Lattice::Value parseValue(std::string_view value, size_t lineNumber) {
 
 Document TsvParser::parseFile(const std::filesystem::path& path) const {
     std::ifstream file(path);
-    if (!file.is_open())
-        throw Error("Failed to open '{}'", path.string());
+    if (!file.is_open()) throw Error("Failed to open '{}'", path.string());
 
     Document document;
     Lattice::Object dataset;
@@ -132,8 +117,7 @@ Document TsvParser::parseFile(const std::filesystem::path& path) const {
     size_t lineNumber = 0;
     std::string section = "Dataset";
 
-    if (!std::getline(file, line))
-        throw Error("TSV is empty");
+    if (!std::getline(file, line)) throw Error("TSV is empty");
 
     ++lineNumber;
     trimCR(line);
@@ -141,8 +125,7 @@ Document TsvParser::parseFile(const std::filesystem::path& path) const {
     if (isSection(line)) {
         section = parseSection(line, lineNumber);
 
-        if (!std::getline(file, line))
-            throw Error("TSV section '{}' contains no data", section);
+        if (!std::getline(file, line)) throw Error("TSV section '{}' contains no data", section);
 
         ++lineNumber;
         trimCR(line);
@@ -151,21 +134,18 @@ Document TsvParser::parseFile(const std::filesystem::path& path) const {
     while (!line.empty() && line.front() == '#') {
         const auto [key, value] = parseMetadata(line, lineNumber);
 
-        if (dataset.contains(key))
-            throw Error("Duplicate metadata '{}' at line {}", key, lineNumber);
+        if (dataset.contains(key)) throw Error("Duplicate metadata '{}' at line {}", key, lineNumber);
 
         dataset.emplace(key, parseValue(value, lineNumber));
 
-        if (!std::getline(file, line))
-            throw Error("TSV contains no table");
+        if (!std::getline(file, line)) throw Error("TSV contains no table");
 
         ++lineNumber;
         trimCR(line);
     }
 
     if (line.empty()) {
-        if (!std::getline(file, line))
-            throw Error("TSV contains no columns");
+        if (!std::getline(file, line)) throw Error("TSV contains no columns");
 
         ++lineNumber;
         trimCR(line);
@@ -180,25 +160,23 @@ Document TsvParser::parseFile(const std::filesystem::path& path) const {
         ++lineNumber;
         trimCR(line);
 
-        if (line.empty())
-            continue;
+        if (line.empty()) continue;
 
         const auto values = split(line);
 
         if (values.size() != headers.size())
-            throw Error("Invalid row at line {}: expected {} columns, got {}", lineNumber, headers.size(), values.size());
+            throw Error("Invalid row at line {}: expected {} columns, got {}", lineNumber, headers.size(),
+                        values.size());
 
         Lattice::Array row;
         row.reserve(values.size());
 
-        for (const auto& value : values)
-            row.emplace_back(parseValue(value, lineNumber));
+        for (const auto& value : values) row.emplace_back(parseValue(value, lineNumber));
 
         rows.emplace_back(std::move(row));
     }
 
-    if (file.bad())
-        throw Error("Failed while reading '{}'", path.string());
+    if (file.bad()) throw Error("Failed while reading '{}'", path.string());
 
     dataset.emplace("columns", toArray(headers));
     dataset.emplace("rows", std::move(rows));
@@ -206,4 +184,3 @@ Document TsvParser::parseFile(const std::filesystem::path& path) const {
 
     return document;
 }
-

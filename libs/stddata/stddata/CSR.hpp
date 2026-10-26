@@ -20,21 +20,13 @@ public:
         return {values_.data() + begin, offsets_[i + 1] - begin};
     }
 
-    std::span<Type> operator[](size_t i) noexcept {
-        return get(i);
-    }
+    std::span<Type> operator[](size_t i) noexcept { return get(i); }
 
-    std::span<const Type> operator[](size_t i) const noexcept {
-        return get(i);
-    }
+    std::span<const Type> operator[](size_t i) const noexcept { return get(i); }
 
-    size_t size() const noexcept {
-        return offsets_.size() > 0 ? offsets_.size() - 1 : 0;
-    }
+    size_t size() const noexcept { return offsets_.size() > 0 ? offsets_.size() - 1 : 0; }
 
-    size_t valueCount() const noexcept {
-        return values_.size();
-    }
+    size_t valueCount() const noexcept { return values_.size(); }
 
     std::span<uint32_t> offsets() noexcept { return offsets_; }
     std::span<uint32_t> values() noexcept { return values_; }

@@ -10,11 +10,15 @@ struct PoolLimits {
     std::size_t buffers{2};
     std::uint64_t bytes{std::numeric_limits<std::uint64_t>::max()};
 };
+
 struct PoolStats {
     std::size_t allocated{}, free{};
     std::uint64_t bytes{}, allocations{}, reuses{};
 };
-namespace Detail { struct PoolState; }
+
+namespace Detail {
+struct PoolState;
+}
 
 // Fixed layout in this first implementation; limits include idle AND leased storage.
 // Leases may outlive the pool: returning to a closed pool just frees the allocation.
@@ -31,6 +35,7 @@ public:
     Layout layout() const;
     bool owns(const WriteLease& write) const;
     std::size_t capacity() const;
+
 private:
     std::shared_ptr<Detail::PoolState> state_;
 };

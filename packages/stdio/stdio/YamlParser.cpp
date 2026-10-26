@@ -30,8 +30,13 @@ Value scalar(const YAML::Node& node) {
             const bool negative = digits.front() == '-';
             if (digits.front() == '+' || negative) digits.erase(0, 1);
             int base = 10;
-            if (digits.starts_with("0x")) { base = 16; digits.erase(0, 2); }
-            else if (digits.starts_with("0o")) { base = 8; digits.erase(0, 2); }
+            if (digits.starts_with("0x")) {
+                base = 16;
+                digits.erase(0, 2);
+            } else if (digits.starts_with("0o")) {
+                base = 8;
+                digits.erase(0, 2);
+            }
             if (negative) digits.insert(digits.begin(), '-');
             int64_t result;
             const auto conversion = std::from_chars(digits.data(), digits.data() + digits.size(), result, base);
@@ -77,11 +82,11 @@ Value parse(const YAML::Node& node, std::vector<YAML::Node>& ancestors) {
         for (const auto& item : node) {
             if (!item.first.IsScalar()) throw Error("YAML mapping keys must be strings");
             const auto key = item.first.Scalar();
-            if (!object.emplace(key, parse(item.second, ancestors)).second)
-                throw Error("Duplicate YAML key '{}'", key);
+            if (!object.emplace(key, parse(item.second, ancestors)).second) throw Error("Duplicate YAML key '{}'", key);
         }
         result = std::move(object);
-    } else throw Error("Unsupported YAML node");
+    } else
+        throw Error("Unsupported YAML node");
     ancestors.pop_back();
     return result;
 }
@@ -89,52 +94,66 @@ Value parse(const YAML::Node& node, std::vector<YAML::Node>& ancestors) {
 // Formatting doubles with a decimal/exponent keeps nested Value arrays/objects
 // from silently turning 1.0 into an integer on the next load.
 void emitNumber(YAML::Emitter& out, double value) {
-    if (std::isnan(value)) { out << YAML::Auto << ".nan"; return; }
-    if (std::isinf(value)) { out << YAML::Auto << (value < 0 ? "-.inf" : ".inf"); return; }
+    if (std::isnan(value)) {
+        out << YAML::Auto << ".nan";
+        return;
+    }
+    if (std::isinf(value)) {
+        out << YAML::Auto << (value < 0 ? "-.inf" : ".inf");
+        return;
+    }
     auto text = Lattice::formatNumber(value);
     if (text.find_first_of(".eE") == std::string::npos) text += ".0";
     out << YAML::Auto << text;
 }
 
 void emit(YAML::Emitter& out, const Value& value) {
-    std::visit([&](const auto& item) {
-        using T = std::decay_t<decltype(item)>;
-        if constexpr (std::is_same_v<T, StringPtr> || std::is_same_v<T, ArrayPtr> || std::is_same_v<T, ObjectPtr>)
-            if (!item) throw Error("Null values cannot be written as Lattice YAML");
-        if constexpr (std::is_same_v<T, StringPtr>) out << YAML::DoubleQuoted << *item;
-        else if constexpr (std::is_same_v<T, ObjectPtr>) {
-            out << YAML::BeginMap;
-            // Stable output makes configuration diffs readable.
-            std::vector<std::string> keys;
-            for (const auto& [key, unused] : *item) keys.push_back(key);
-            std::ranges::sort(keys);
-            for (const auto& key : keys) {
-                // Keep ordinary tree/parameter keys readable; quote YAML
-                // reserved scalars and keys whose syntax needs escaping.
-                static const std::regex plainKey{R"([A-Za-z_][A-Za-z0-9_.:-]*)"};
-                std::string lower = key;
-                std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-                const bool plain = std::regex_match(key, plainKey) && key.back() != ':' &&
-                    lower != "null" && lower != "true" && lower != "false" &&
-                    lower != "yes" && lower != "no" && lower != "on" && lower != "off";
-                out << YAML::Key;
-                if (plain) out << YAML::Auto;
-                else out << YAML::DoubleQuoted;
-                out << key << YAML::Value;
-                emit(out, item->at(key));
-            }
-            out << YAML::EndMap;
-        } else if constexpr (std::is_same_v<T, ArrayPtr>) {
-            out << YAML::BeginSeq;
-            for (const auto& element : *item) emit(out, element);
-            out << YAML::EndSeq;
-        } else if constexpr (std::is_same_v<T, double>) emitNumber(out, item);
-        else if constexpr (std::is_same_v<T, glm::vec2> || std::is_same_v<T, glm::vec3> || std::is_same_v<T, glm::vec4>) {
-            out << YAML::Flow << YAML::BeginSeq;
-            for (int i = 0; i < item.length(); ++i) emitNumber(out, item[i]);
-            out << YAML::EndSeq;
-        } else out << YAML::Auto << item;
-    }, static_cast<const Value::variant&>(value));
+    std::visit(
+        [&](const auto& item) {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, StringPtr> || std::is_same_v<T, ArrayPtr> || std::is_same_v<T, ObjectPtr>)
+                if (!item) throw Error("Null values cannot be written as Lattice YAML");
+            if constexpr (std::is_same_v<T, StringPtr>)
+                out << YAML::DoubleQuoted << *item;
+            else if constexpr (std::is_same_v<T, ObjectPtr>) {
+                out << YAML::BeginMap;
+                // Stable output makes configuration diffs readable.
+                std::vector<std::string> keys;
+                for (const auto& [key, unused] : *item) keys.push_back(key);
+                std::ranges::sort(keys);
+                for (const auto& key : keys) {
+                    // Keep ordinary tree/parameter keys readable; quote YAML
+                    // reserved scalars and keys whose syntax needs escaping.
+                    static const std::regex plainKey{R"([A-Za-z_][A-Za-z0-9_.:-]*)"};
+                    std::string lower = key;
+                    std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+                    const bool plain = std::regex_match(key, plainKey) && key.back() != ':' && lower != "null" &&
+                                       lower != "true" && lower != "false" && lower != "yes" && lower != "no" &&
+                                       lower != "on" && lower != "off";
+                    out << YAML::Key;
+                    if (plain)
+                        out << YAML::Auto;
+                    else
+                        out << YAML::DoubleQuoted;
+                    out << key << YAML::Value;
+                    emit(out, item->at(key));
+                }
+                out << YAML::EndMap;
+            } else if constexpr (std::is_same_v<T, ArrayPtr>) {
+                out << YAML::BeginSeq;
+                for (const auto& element : *item) emit(out, element);
+                out << YAML::EndSeq;
+            } else if constexpr (std::is_same_v<T, double>)
+                emitNumber(out, item);
+            else if constexpr (std::is_same_v<T, glm::vec2> || std::is_same_v<T, glm::vec3> ||
+                               std::is_same_v<T, glm::vec4>) {
+                out << YAML::Flow << YAML::BeginSeq;
+                for (int i = 0; i < item.length(); ++i) emitNumber(out, item[i]);
+                out << YAML::EndSeq;
+            } else
+                out << YAML::Auto << item;
+        },
+        static_cast<const Value::variant&>(value));
 }
 }
 
@@ -145,9 +164,7 @@ Document YamlParser::parseFile(const std::filesystem::path& path) const {
             throw Error("Expected one YAML document with a mapping root");
         std::vector<YAML::Node> ancestors;
         return Document{parse(documents.front(), ancestors).get<Lattice::Object>()};
-    } catch (const std::exception& error) {
-        throw Error("Failed to read YAML '{}': {}", path.string(), error.what());
-    }
+    } catch (const std::exception& error) { throw Error("Failed to read YAML '{}': {}", path.string(), error.what()); }
 }
 
 void YamlParser::writeFile(const std::filesystem::path& path, const Document& document) const {

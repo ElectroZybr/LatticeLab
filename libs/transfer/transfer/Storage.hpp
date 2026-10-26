@@ -13,16 +13,19 @@ public:
     DomainId domain() const { return domain_; }
     Layout layout() const { return layout_; }
     virtual std::uint64_t allocationBytes() const { return layout_.bytes; }
+
 private:
     const DomainId domain_;
     const Layout layout_;
 };
+
 class WriteLease {
 public:
     explicit WriteLease(std::unique_ptr<StorageAPI> storage);
     WriteLease(WriteLease&&) noexcept = default;
     WriteLease& operator=(WriteLease&&) noexcept = default;
     StorageAPI& storage() const;
+
 private:
     struct Pooled {};
     WriteLease(std::shared_ptr<StorageAPI> storage, Pooled, const void* pool);
@@ -35,9 +38,7 @@ private:
 
 // Native requirements are backend-defined, type-safe extensions. An unrecognized
 // requirement must be rejected rather than silently ignored.
-struct StorageRequirementsAPI {
-    virtual ~StorageRequirementsAPI() = default;
-};
+struct StorageRequirementsAPI { virtual ~StorageRequirementsAPI() = default; };
 class StorageProviderAPI {
 public:
     virtual ~StorageProviderAPI() = default;

@@ -10,6 +10,7 @@ struct TransferIntent {
     const StorageProviderAPI& destination;
     const StorageRequirementsAPI* requirements{}; // borrowed for inspect only
 };
+
 struct TransportSupport {
     bool full{}, delta{}, alias{};
     std::uint64_t offsetAlignment{1}, sizeGranularity{1};
@@ -19,6 +20,7 @@ struct TransportSupport {
     Dependency dependency{Dependency::HostReady};
     std::string rejection;
 };
+
 class TransportAPI {
 public:
     virtual ~TransportAPI() = default;
@@ -28,7 +30,7 @@ public:
     // Revalidate actual allocations; inspect is preflight, not proof of native usage.
     // Before acceptance errors may throw; after acceptance report them via Operation.
     virtual Operation start(TransferJob job) = 0;
-    virtual void close() = 0; // reject new operations; never an implicit device.wait
+    virtual void close() = 0;             // reject new operations; never an implicit device.wait
     virtual Completion drain() const = 0; // after close: quiescence of accepted work
 };
 }

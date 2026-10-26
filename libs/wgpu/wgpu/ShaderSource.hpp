@@ -23,21 +23,17 @@ template<size_t N>
 constexpr int64_t shaderConstant(const unsigned char (&source)[N], std::string_view name) {
     constexpr std::string_view keyword = "const ";
     auto at = [&](size_t i, std::string_view text) {
-        if (i + text.size() > N)
-            return false;
+        if (i + text.size() > N) return false;
         for (size_t k = 0; k < text.size(); ++k)
-            if (source[i + k] != static_cast<unsigned char>(text[k]))
-                return false;
+            if (source[i + k] != static_cast<unsigned char>(text[k])) return false;
         return true;
     };
     for (size_t i = 0; i + keyword.size() < N; ++i) {
         if (!at(i, keyword) || !at(i + keyword.size(), name) || source[i + keyword.size() + name.size()] != ':')
             continue;
         size_t j = i + keyword.size() + name.size();
-        while (j < N && source[j] != '=')
-            ++j;
-        while (j < N && (source[j] == '=' || source[j] == ' '))
-            ++j;
+        while (j < N && source[j] != '=') ++j;
+        while (j < N && (source[j] == '=' || source[j] == ' ')) ++j;
         int64_t value = -1;
         for (; j < N && source[j] >= '0' && source[j] <= '9'; ++j)
             value = (value < 0 ? 0 : value * 10) + (source[j] - '0');

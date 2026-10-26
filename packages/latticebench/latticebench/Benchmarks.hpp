@@ -24,11 +24,8 @@ public:
 
 private:
     void onProgress(const Lattice::Benchmarks::SampleResult& progress);
-    void writeResults(
-        Lattice::ActionContext& context,
-        std::string_view title,
-        std::span<const Lattice::Benchmarks::BenchResult> results
-    );
+    void writeResults(Lattice::ActionContext& context, std::string_view title,
+                      std::span<const Lattice::Benchmarks::BenchResult> results);
 
     std::deque<std::pair<std::string, Lattice::BasicTable>> results_;
     size_t nextResult_ = 1;

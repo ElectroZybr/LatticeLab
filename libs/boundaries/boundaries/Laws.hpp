@@ -13,21 +13,22 @@ struct Material {
     uint32_t law = 0;
     float params[7] = {};
 };
+
 static_assert(sizeof(Material) == 32, "Material is a GPU record: keep it 32 bytes");
 
 /// The stage of a step a law acts in.
 enum class Stage : uint32_t {
     None = 0,
-    Force = 1,      // adds a force while forces are computed
-    Constrain = 2,  // corrects positions and velocities after positions moved
+    Force = 1,     // adds a force while forces are computed
+    Constrain = 2, // corrects positions and velocities after positions moved
 };
 
 /// State of one particle next to a surface, as a law sees it.
 struct Contact {
     glm::vec3 position;
     glm::vec3 velocity;
-    float distance;     // > 0 in the region, < 0 in the wall
-    glm::vec3 normal;   // into the region
+    float distance;   // > 0 in the region, < 0 in the wall
+    glm::vec3 normal; // into the region
 };
 
 /**

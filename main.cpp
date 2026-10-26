@@ -22,7 +22,8 @@ int runTests(int argc, char** argv) {
 #else
     execv(LTEST, args.data());
 #endif
-    std::cerr << Lattice::TextFormatter::format("<err>Cannot launch ltest: {}</>", std::strerror(errno)).render() << '\n';
+    std::cerr << Lattice::TextFormatter::format("<err>Cannot launch ltest: {}</>", std::strerror(errno)).render()
+              << '\n';
     return 2;
 }
 }

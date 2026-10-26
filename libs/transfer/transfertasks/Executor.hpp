@@ -16,6 +16,7 @@ public:
         return true;
     }
     void close() { closed_.store(true); }
+
 private:
     ::Tasks::Queue& queue_;
     std::atomic<bool> closed_{};

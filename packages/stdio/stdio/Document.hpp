@@ -6,19 +6,16 @@
 
 #include <Lattice/kernel/Value.hpp>
 
-
 class Document {
 public:
     Document() = default;
 
-    explicit Document(Lattice::Object root)
-        : root_(std::move(root)) {}
+    explicit Document(Lattice::Object root) : root_(std::move(root)) {}
 
     const Lattice::Value* get(std::string_view key) const {
         auto it = root_.find(std::string(key));
 
-        if (it == root_.end())
-            return nullptr;
+        if (it == root_.end()) return nullptr;
 
         return &it->second;
     }
@@ -26,23 +23,16 @@ public:
     Lattice::Value* get(std::string_view key) {
         auto it = root_.find(std::string(key));
 
-        if (it == root_.end())
-            return nullptr;
+        if (it == root_.end()) return nullptr;
 
         return &it->second;
     }
 
-    const Lattice::Value* section(std::string_view name) const {
-        return get(name);
-    }
+    const Lattice::Value* section(std::string_view name) const { return get(name); }
 
-    const Lattice::Object& root() const {
-        return root_;
-    }
+    const Lattice::Object& root() const { return root_; }
 
-    Lattice::Object& root() {
-        return root_;
-    }
+    Lattice::Object& root() { return root_; }
 
     /// Where a key was written, by its dotted path ("ClassicMD.space.shape"): "line:column".
     /// Filled by parsers that know positions; empty for documents built in code.

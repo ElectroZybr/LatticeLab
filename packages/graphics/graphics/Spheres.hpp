@@ -18,15 +18,14 @@
 /// indexing the palette. Names are the table's column names.
 struct SphereColumns {
     std::string x, y, z;
-    std::string kind;   // empty: every sphere uses palette[0]
+    std::string kind; // empty: every sphere uses palette[0]
 };
 
 /// Spheres read straight from a GPU table (one row — one sphere), drawn as lit
 /// camera-facing impostors with true depth. The renderer knows columns, not models.
 class Spheres final : public SceneObject {
 public:
-    Spheres(RenderLayout& layout, Wgpu::GpuSoA& table, SphereColumns columns,
-            const std::filesystem::path& shader);
+    Spheres(RenderLayout& layout, Wgpu::GpuSoA& table, SphereColumns columns, const std::filesystem::path& shader);
     ~Spheres() override;
 
     void render(RenderPass& pass, const ViewState& view) override;

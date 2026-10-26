@@ -10,6 +10,7 @@ public:
     Operation start(TransferJob job) override;
     void close() override;
     Completion drain() const override;
+
 private:
     bool closed_{};
 };

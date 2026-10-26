@@ -14,7 +14,9 @@
 namespace Wgpu {
 
 class Buffer;
-namespace Detail { struct AsyncState; }
+namespace Detail {
+struct AsyncState;
+}
 
 /// Owns the native instance and selects adapters.
 class Instance final {
@@ -63,8 +65,8 @@ private:
 
 /// Optional device capabilities, requested at creation when the adapter has them.
 enum class Feature {
-    Timestamps,         // GPU time at the beginning and end of passes (Timer)
-    EncoderTimestamps   // GPU time between commands of an encoder (copies)
+    Timestamps,       // GPU time at the beginning and end of passes (Timer)
+    EncoderTimestamps // GPU time between commands of an encoder (copies)
 };
 
 /// What the device allows (requested at creation as the adapter's maxima).
@@ -89,8 +91,8 @@ public:
     void submitWrites(); // submit pending queue writes, no command list or host wait
     // Map a submitted readback buffer, consume its bytes, then unmap BEFORE done.
     // Consume's span is valid only during that call; buffer/device must outlive done.
-    void mapReadAsync(Buffer& buffer, uint64_t size,
-                      std::function<void(std::span<const std::byte>)> consume, Done done);
+    void mapReadAsync(Buffer& buffer, uint64_t size, std::function<void(std::span<const std::byte>)> consume,
+                      Done done);
     void progress(); // nonblocking, called on the device owner context
     std::size_t pendingCallbacks() const;
     std::exception_ptr callbackError() const;

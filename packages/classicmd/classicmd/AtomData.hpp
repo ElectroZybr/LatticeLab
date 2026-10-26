@@ -8,8 +8,12 @@
 
 namespace ClassicMD {
 
-struct Element {using type = std::array<char, 8>; static constexpr std::string_view name = "Element";};
-struct Mass    {using type = float;};
+struct Element {
+    using type = std::array<char, 8>;
+    static constexpr std::string_view name = "Element";
+};
+
+struct Mass { using type = float; };
 
 class AtomData final : public StdData::NamedSoA {
 public:

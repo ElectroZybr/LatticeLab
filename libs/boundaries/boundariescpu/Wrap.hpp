@@ -18,13 +18,11 @@ inline void wrapPositions(const Space& space, StdData::SoA& particles, const Par
     const std::string* names[3] = {&layout.x, &layout.y, &layout.z};
     const glm::vec3 origin = space.origin(), size = space.size(), inverse = space.inverseSize();
     for (int axis = 0; axis < 3; ++axis) {
-        if (!space.periodic()[axis])
-            continue;
+        if (!space.periodic()[axis]) continue;
         const float o = origin[axis], l = size[axis], k = inverse[axis];
         for (float& value : particles.span<float>(*names[axis]).first(rows)) {
             float wrapped = (value - o) - l * std::floor((value - o) * k);
-            if (wrapped >= l)
-                wrapped -= l;
+            if (wrapped >= l) wrapped -= l;
             value = o + wrapped;
         }
     }

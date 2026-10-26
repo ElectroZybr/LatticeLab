@@ -13,6 +13,7 @@ public:
     ~RenderPipeline();
 
     WGPURenderPipeline native() const noexcept { return pipeline_; }
+
     Wgpu::Device& device() const noexcept { return Tracked::device(); }
 
 private:

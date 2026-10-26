@@ -24,8 +24,7 @@ struct Workers {
     static std::vector<size_t> values() { return all() == 1 ? std::vector<size_t>{1} : std::vector<size_t>{1, all()}; }
     static std::vector<size_t> sweep() {
         std::vector<size_t> values;
-        for (size_t n = 1; n < all(); n *= 2)
-            values.push_back(n);
+        for (size_t n = 1; n < all(); n *= 2) values.push_back(n);
         values.push_back(all());
         return values;
     }

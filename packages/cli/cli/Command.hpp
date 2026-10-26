@@ -18,9 +18,9 @@ class CommandDispatcher {
     const Lattice::TextTheme* theme_ = &Lattice::TextTheme::system();
     void reply(Terminal&, Level, std::string_view) const;
     void reply(Terminal&, std::string_view) const;
-    void refused(Terminal&, std::string_view name, std::string_view input,
-        const Lattice::ParamRejection&, const Lattice::ParamRules&) const;
-    
+    void refused(Terminal&, std::string_view name, std::string_view input, const Lattice::ParamRejection&,
+                 const Lattice::ParamRules&) const;
+
 public:
     void setTheme(const Lattice::TextTheme& theme) { theme_ = &theme; }
     void setExports(ExportsView exports) { exports_ = exports; }

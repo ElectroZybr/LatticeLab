@@ -20,13 +20,19 @@ struct Device {
     ::Wgpu::Instance instance;
     std::unique_ptr<::Wgpu::Device> device;
     Device() {
-        try { device = std::make_unique<::Wgpu::Device>(instance); }
-        catch (const std::exception& e) { SKIP(e.what()); }
+        try {
+            device = std::make_unique<::Wgpu::Device>(instance);
+        } catch (const std::exception& e) { SKIP(e.what()); }
     }
 };
-template<class Pump, class Ready> void until(Pump pump, Ready ready) {
+
+template<class Pump, class Ready>
+void until(Pump pump, Ready ready) {
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!ready() && std::chrono::steady_clock::now() < deadline) { pump(); std::this_thread::yield(); }
+    while (!ready() && std::chrono::steady_clock::now() < deadline) {
+        pump();
+        std::this_thread::yield();
+    }
     REQUIRE(ready(), "GPU event completed before timeout");
 }
 void done(Gpu::Transport& transport, Completion completion) {
@@ -43,14 +49,21 @@ Snapshot send(Gpu::Transport& transport, const Snapshot& snapshot, StorageProvid
     done(transport, operation.completion());
     return operation.result();
 }
-template<class F> void rejects(F f) {
-    try { f(); } catch (const Lattice::ExceptionBase&) { return; }
+template<class F>
+void rejects(F f) {
+    try {
+        f();
+    } catch (const Lattice::ExceptionBase&) { return; }
     throw std::runtime_error("Expected WGPU adapter rejection");
 }
 class Inline : public ExecutorAPI {
 public:
-    bool post(std::function<void()> task) override { task(); return true; }
+    bool post(std::function<void()> task) override {
+        task();
+        return true;
+    }
 };
+
 TEST(Transfer_gpu_roundtrip_padding_and_copy, Lattice::Fixture) {
     Device environment;
     auto& device = *environment.device;
@@ -65,7 +78,8 @@ TEST(Transfer_gpu_roundtrip_padding_and_copy, Lattice::Fixture) {
             for (std::size_t i = 0; i != bytes; ++i) Cpu::map(write)[i] = std::byte(i % 251);
             auto input = source.publish(std::move(write));
             auto upload = transport.start(full(input, gpu.allocate(input.layout())));
-            if (bytes) REQUIRE(upload.completion().status() == Completion::Status::Pending, "upload did not wait on host");
+            if (bytes)
+                REQUIRE(upload.completion().status() == Completion::Status::Pending, "upload did not wait on host");
             done(transport, upload.completion());
             auto resident = upload.result();
             REQUIRE(resident.stamp() == input.stamp() && resident.domain() == GpuDomain);
@@ -110,13 +124,14 @@ TEST(Transfer_gpu_unaligned_delta_and_staging_reuse, Lattice::Fixture) {
         Cpu::map(write)[30] = std::byte{7};
         auto b = source.publish(std::move(write), Changes::since(a.stamp(), {{1, 1}, {30, 1}}));
         const ByteRange dirty[]{{1, 1}, {30, 1}};
-        auto upload = transport.start({b, Candidate{b, gpu.allocate(b.layout())}, TransferMode::Delta,
-                                       RangeSet{31, dirty}, gpuA});
+        auto upload = transport.start(
+            {b, Candidate{b, gpu.allocate(b.layout())}, TransferMode::Delta, RangeSet{31, dirty}, gpuA});
         done(transport, upload.completion());
-        REQUIRE(upload.stats().logicalBytes == 2 && upload.stats().copiedBytes == 8 && upload.stats().preparedBytes == 32);
+        REQUIRE(upload.stats().logicalBytes == 2 && upload.stats().copiedBytes == 8 &&
+                upload.stats().preparedBytes == 32);
         auto gpuB = upload.result();
-        auto download = transport.start({gpuB, Candidate{gpuB, receiver.allocate(b.layout())}, TransferMode::Delta,
-                                         RangeSet{31, dirty}, cpuA});
+        auto download = transport.start(
+            {gpuB, Candidate{gpuB, receiver.allocate(b.layout())}, TransferMode::Delta, RangeSet{31, dirty}, cpuA});
         done(transport, download.completion());
         REQUIRE(download.stats().copiedBytes == 8 && download.stats().preparedBytes == 31);
         auto expected = b.read();
@@ -182,7 +197,10 @@ TEST(Transfer_gpu_link_and_native_producer, Lattice::Fixture) {
         ::Wgpu::CommandList{device}.submit();
         auto produced = std::make_shared<CompletionSource>();
         device.onSubmittedWorkDone([produced](std::exception_ptr error) {
-            if (error) produced->fail(error); else produced->succeed();
+            if (error)
+                produced->fail(error);
+            else
+                produced->succeed();
         });
         write->publish(Changes::full(), produced->completion());
         REQUIRE(!output);
@@ -200,16 +218,22 @@ TEST(Transfer_gpu_link_and_native_producer, Lattice::Fixture) {
         auto consumerDone = std::make_shared<CompletionSource>();
         ::Wgpu::CommandList{device}.submit();
         device.onSubmittedWorkDone([consumerDone](std::exception_ptr error) {
-            if (error) consumerDone->fail(error); else consumerDone->succeed();
+            if (error)
+                consumerDone->fail(error);
+            else
+                consumerDone->succeed();
         });
         read->releaseAfter(consumerDone->completion());
         read.reset();
         REQUIRE(!resident.tryWrite(), "native consumer pins the single buffer");
         done(transport, consumerDone->completion());
         REQUIRE(resident.tryWrite().has_value());
-        alias.close(); alias.drain().requireReady();
-        download.close(); download.drain().requireReady();
-        transport.close(); done(transport, transport.drain());
+        alias.close();
+        alias.drain().requireReady();
+        download.close();
+        download.drain().requireReady();
+        transport.close();
+        done(transport, transport.drain());
     }
     REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0);
     REQUIRE(::Wgpu::errorCount() == errors);
@@ -241,8 +265,10 @@ TEST(Transfer_gpu_rejects_foreign_device_and_invalid_usage, Lattice::Fixture) {
         Gpu::Transport small{device, {.inFlight = 1, .stagingBytes = 15}};
         rejects([&] { small.start(full(gpu, host.allocate(gpu.layout()))); });
         REQUIRE(small.stats().stagingBuffers == 0 && small.stats().inFlight == 0);
-        small.close(); small.drain().requireReady();
-        transport.close(); transport.drain().requireReady();
+        small.close();
+        small.drain().requireReady();
+        transport.close();
+        transport.drain().requireReady();
     }
     REQUIRE(device.resources().size() == 0 && foreignDevice.resources().size() == 0);
     REQUIRE(device.pendingCallbacks() == 0 && ::Wgpu::errorCount() == errors);

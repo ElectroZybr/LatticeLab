@@ -22,6 +22,7 @@ public:
     void releaseFrame();
 
     WGPUTextureView view() const noexcept;
+
     Wgpu::Device& device() const noexcept { return Tracked::device(); }
 
 private:

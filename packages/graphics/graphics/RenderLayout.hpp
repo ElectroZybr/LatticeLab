@@ -16,8 +16,11 @@ public:
           camera_(device, CameraEntries, "camera") {}
 
     Wgpu::Device& device() const noexcept { return device_; }
+
     Wgpu::TextureFormat colorFormat() const noexcept { return colorFormat_; }
+
     Wgpu::TextureFormat depthFormat() const noexcept { return depthFormat_; }
+
     /// Group 0 of every scene pipeline, owned by each viewport: binding 0 — the camera
     /// uniform (CameraUniform), binding 1 — the lights of the scene (LightsHeader and
     /// LightRecord, Viewport.hpp). Pipelines that do not light ignore binding 1.

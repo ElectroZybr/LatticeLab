@@ -5,10 +5,9 @@
 
 #include "NativeWindow.hpp"
 
-
-namespace Input { 
-    struct Keyboard; 
-    struct Mouse;
+namespace Input {
+struct Keyboard;
+struct Mouse;
 }
 
 /// Plain window contract: lifecycle, event pump, geometry and native handles.
