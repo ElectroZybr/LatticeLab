@@ -7,6 +7,7 @@
 #include <optional>
 
 namespace Transfer {
+    
 struct Changes {
     std::optional<Stamp> base;
     std::vector<ByteRange> ranges;

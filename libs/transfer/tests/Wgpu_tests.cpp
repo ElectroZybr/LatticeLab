@@ -273,5 +273,59 @@ TEST(Transfer_gpu_rejects_foreign_device_and_invalid_usage, Lattice::Fixture) {
     REQUIRE(device.resources().size() == 0 && foreignDevice.resources().size() == 0);
     REQUIRE(device.pendingCallbacks() == 0 && ::Wgpu::errorCount() == errors);
 }
+TEST(Transfer_gpu_shared_transport_admission_and_owner_context, Lattice::Fixture) {
+    Device environment;
+    auto& device = *environment.device;
+    const auto errors = ::Wgpu::errorCount();
+    {
+        Cpu::Provider host{Host};
+        Gpu::Provider gpu{GpuDomain, device};
+        Inline executor;
+        // In-flight limit and staging budget are both transient: no version is lost.
+        for (auto limits :
+             {Gpu::Limits{.inFlight = 1, .stagingBytes = 64}, Gpu::Limits{.inFlight = 2, .stagingBytes = 16}}) {
+            Gpu::Transport transport{device, limits};
+            Source first{Dataset, host, {16}, {.buffers = 1}};
+            Source second{{12, 36}, host, {16}, {.buffers = 1}};
+            Link a{first, gpu, transport, executor};
+            Link b{second, gpu, transport, executor};
+            auto write = first.tryWrite();
+            std::ranges::fill(Cpu::map(*write), std::byte{1});
+            const auto firstStamp = write->publish().stamp();
+            write = second.tryWrite();
+            std::ranges::fill(Cpu::map(*write), std::byte{2});
+            const auto secondStamp = write->publish().stamp();
+            REQUIRE(transport.stats().inFlight == 1 && transport.admission().status() == Completion::Status::Pending);
+            until([&] { transport.progress(); }, [&] { return a.tryRead() && b.tryRead(); });
+            REQUIRE(a.tryRead()->stamp() == firstStamp && b.tryRead()->stamp() == secondStamp);
+            REQUIRE(!a.error() && !b.error());
+            a.close();
+            b.close();
+            a.drain().requireReady();
+            b.drain().requireReady();
+            transport.close();
+            done(transport, transport.drain());
+        }
+        // A call from another thread while the owner context is inside the transport is rejected.
+        Gpu::Transport transport{device};
+        bool called = false, rejected = false;
+        ::Wgpu::CommandList{device}.submit();
+        device.onSubmittedWorkDone([&](std::exception_ptr) {
+            called = true;
+            std::thread other([&] {
+                try {
+                    transport.stats();
+                } catch (const Lattice::ExceptionBase&) { rejected = true; }
+            });
+            other.join();
+        });
+        until([&] { transport.progress(); }, [&] { return called; });
+        REQUIRE(rejected, "concurrent use is reported instead of racing");
+        transport.close();
+        transport.drain().requireReady();
+    }
+    REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0);
+    REQUIRE(::Wgpu::errorCount() == errors);
+}
 }
 #endif

@@ -20,7 +20,8 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
     std::optional<Stamp> attempted;
     std::optional<Snapshot> placed, awaitingProducer;
     std::optional<Operation> operation;
-    Subscription sourceSubscription, producerSubscription, poolSubscription, operationSubscription;
+    Subscription sourceSubscription, producerSubscription, poolSubscription, admissionSubscription,
+        operationSubscription;
     std::shared_ptr<BufferPool> pool;
     CompletionSource drained;
     mutable std::mutex viewMutex;
@@ -74,6 +75,16 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
         // Drain stays pending; restore delivery and call close again to finish it.
         // In-flight native resources remain retained by the completion callback.
     }
+    // A busy transport frees capacity later; the version stays unattempted until then.
+    bool awaitAdmission() {
+        auto admission = transport.admission();
+        if (admission.status() != Completion::Status::Pending) return false;
+        admissionSubscription = admission.subscribe([weak = weak_from_this()] {
+            if (auto self = weak.lock(); self && !self->closing) self->wake();
+        });
+        emit();
+        return true;
+    }
     void emit() {
         std::vector<std::weak_ptr<Observer>> watchers;
         {
@@ -105,6 +116,7 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
             sourceSubscription.reset();
             producerSubscription.reset();
             poolSubscription.reset();
+            admissionSubscription.reset();
             awaitingProducer.reset();
             if (operation && operation->completion().status() == Completion::Status::Pending) {
                 operation->requestCancel();
@@ -179,6 +191,13 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
             return;
         }
         alias = false;
+        if (!support.full && !support.delta) {
+            attempted = target->stamp();
+            throw Error("Transport rejected this transfer: {}",
+                        support.rejection.empty() ? "no reason given" : support.rejection);
+        }
+        if (awaitAdmission()) return;
+        admissionSubscription.reset();
         if (!pool) {
             auto created = std::make_shared<BufferPool>(destination, target->layout(), options.destination);
             std::lock_guard lock(viewMutex);
@@ -215,12 +234,19 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
         if (!valid(plan.ranges)) plan = {true, RangeSet{target->layout().bytes, std::span{&full, 1}}};
         if ((plan.full && !support.full) || !valid(plan.ranges)) {
             attempted = target->stamp();
-            throw Error("Transport cannot execute this full/delta plan");
+            throw Error("Transport cannot execute this full/delta plan: {}",
+                        support.rejection.empty() ? "no reason given" : support.rejection);
+        }
+        try {
+            operation = transport.start({*target, Candidate{*target, std::move(*write)},
+                                         plan.full ? TransferMode::Full : TransferMode::Delta, std::move(plan.ranges),
+                                         plan.full ? std::nullopt : placed});
+        } catch (...) {
+            if (awaitAdmission()) return;
+            attempted = target->stamp();
+            throw;
         }
         attempted = target->stamp();
-        operation = transport.start({*target, Candidate{*target, std::move(*write)},
-                                     plan.full ? TransferMode::Full : TransferMode::Delta, std::move(plan.ranges),
-                                     plan.full ? std::nullopt : placed});
         // Strong ownership only while physical work is in flight. The one-shot
         // callback breaks the cycle at completion, including after Link destruction.
         operationSubscription = operation->completion().subscribe([self = shared_from_this()] { self->wake(); });
@@ -228,6 +254,7 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
     }
 };
 }
+
 Link::Link(Source& source, StorageProviderAPI& destination, TransportAPI& transport, ExecutorAPI& executor,
            LinkOptions options)
     : state_(std::make_shared<Detail::LinkState>(source, destination, transport, executor, options)) {

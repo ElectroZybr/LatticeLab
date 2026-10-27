@@ -5,6 +5,8 @@
 #include <Lattice/tools/Exception.hpp>
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <thread>
 
 namespace Transfer::Wgpu {
 using Error = Lattice::Exception<Transport>;
@@ -35,6 +37,32 @@ struct Flight {
     std::exception_ptr error;
 };
 
+// Detects calls from two threads at once: the device owner context must serialize them.
+// Reentry from the same thread (a completion callback starting new work) is allowed.
+struct Serial {
+    std::atomic<std::thread::id> owner{};
+    int depth{};
+};
+
+class Entry {
+public:
+    explicit Entry(Serial& serial) : serial_(serial) {
+        auto expected = std::thread::id{};
+        const auto self = std::this_thread::get_id();
+        if (!serial_.owner.compare_exchange_strong(expected, self) && expected != self)
+            throw Error("GPU transport called from two threads at once; use the device owner context");
+        ++serial_.depth;
+    }
+    ~Entry() {
+        if (--serial_.depth == 0) serial_.owner.store({});
+    }
+    Entry(const Entry&) = delete;
+    Entry& operator=(const Entry&) = delete;
+
+private:
+    Serial& serial_;
+};
+
 struct TransportState : std::enable_shared_from_this<TransportState> {
     TransportState(::Wgpu::Device& device, Limits limits) : device(device), limits(limits) {
         if (!limits.inFlight) throw Error("GPU transport requires a nonzero in-flight limit");
@@ -47,8 +75,10 @@ struct TransportState : std::enable_shared_from_this<TransportState> {
     std::vector<std::unique_ptr<::Wgpu::Buffer>> free;
     std::uint64_t allocated{}, uploads{}, allocations{}, reuses{};
     std::size_t buffers{};
-    bool closed{};
+    bool closed{}, starved{};
     CompletionSource drained;
+    std::shared_ptr<CompletionSource> freed; // admission waiters, resolved by the next finish
+    Serial serial;
     // Retain native work even if the public transport is destroyed before drain.
     std::shared_ptr<TransportState> keepAlive;
 
@@ -59,8 +89,10 @@ struct TransportState : std::enable_shared_from_this<TransportState> {
             --buffers;
             free.pop_back();
         }
-        if (required > limits.stagingBytes - allocated - uploads)
+        if (required > limits.stagingBytes - allocated - uploads) {
+            starved = true;
             throw Error("GPU staging budget is occupied by in-flight work");
+        }
     }
     std::unique_ptr<::Wgpu::Buffer> acquireStage(std::uint64_t bytes) {
         auto found = std::find_if(free.begin(), free.end(), [=](const auto& b) { return b->size() >= bytes; });
@@ -99,14 +131,22 @@ struct TransportState : std::enable_shared_from_this<TransportState> {
         uploads -= flight->upload;
         flight->upload = 0;
         std::erase(active, flight);
+        starved = false;
+        const auto waiters = std::exchange(freed, nullptr);
         if (flight->work.cancelRequested() && !error)
             error = std::make_exception_ptr(Error("GPU operation cancelled after physical completion"));
         if (error)
             flight->work.fail(error, flight->stats);
         else
             flight->work.succeed(flight->stats);
+        if (waiters) waiters->succeed();
         if (closed && active.empty()) drained.succeed();
         if (active.empty()) keepAlive.reset();
+    }
+    Completion admission() {
+        if (closed || active.empty() || (active.size() < limits.inFlight && !starved)) return {};
+        if (!freed) freed = std::make_shared<CompletionSource>();
+        return freed->completion();
     }
     void arm(const std::shared_ptr<Flight>& flight) {
         flight->armed = true;
@@ -146,9 +186,10 @@ struct TransportState : std::enable_shared_from_this<TransportState> {
 }
 Transport::Transport(::Wgpu::Device& device, Limits limits)
     : state_(std::make_shared<Detail::TransportState>(device, limits)) {}
-Transport::~Transport() { close(); }
+Transport::~Transport() { state_->close(); }
 TransportSupport Transport::inspect(const TransferIntent& intent) const {
     auto& state = *state_;
+    Detail::Entry entry{state.serial};
     auto* sourceGpu = dynamic_cast<const Storage*>(&intent.source.storage());
     auto* sourceCpu = dynamic_cast<const Cpu::Storage*>(&intent.source.storage());
     auto* targetGpu = dynamic_cast<const Provider*>(&intent.destination);
@@ -165,6 +206,7 @@ TransportSupport Transport::inspect(const TransferIntent& intent) const {
 }
 Operation Transport::start(TransferJob job) {
     auto state = state_;
+    Detail::Entry entry{state->serial};
     if (state->closed || state->active.size() == state->limits.inFlight)
         throw Error("GPU transport is closed or its in-flight limit is occupied");
     job.source().produced().requireReady();
@@ -271,6 +313,7 @@ Operation Transport::start(TransferJob job) {
 }
 void Transport::progress() {
     auto state = state_;
+    Detail::Entry entry{state->serial};
     state->device.progress();
     const auto pending = state->active;
     for (const auto& flight : pending)
@@ -280,12 +323,21 @@ void Transport::progress() {
             } catch (...) { flight->error = std::current_exception(); }
         }
 }
-void Transport::close() { state_->close(); }
+void Transport::close() {
+    Detail::Entry entry{state_->serial};
+    state_->close();
+}
+Completion Transport::admission() const {
+    Detail::Entry entry{state_->serial};
+    return state_->admission();
+}
 Completion Transport::drain() const {
+    Detail::Entry entry{state_->serial};
     if (!state_->closed) throw Error("Close GPU transport before drain");
     return state_->drained.completion();
 }
 Stats Transport::stats() const {
+    Detail::Entry entry{state_->serial};
     return {state_->active.size(), state_->buffers, state_->allocated + state_->uploads, state_->allocations,
             state_->reuses};
 }

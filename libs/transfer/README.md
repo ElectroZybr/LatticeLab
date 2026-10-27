@@ -74,7 +74,17 @@ Link держит максимум одну физическую передач�
 доступная версия. Регистрация followLatest доставляет и уже готовую текущую версию;
 повторные пробуждения не повторяют уведомление для того же Stamp. reset отменяет будущие
 уведомления, но не останавливает callback, который уже исполняется. Ошибки producer,
-transport и пользовательских callbacks доступны через link.error().
+transport и пользовательских callbacks доступны через link.error(); ошибка отказа транспорта
+содержит его причину (`TransportSupport::rejection`).
+
+Общий транспорт с лимитом может быть временно занят. `TransportAPI::admission()` — Completion-
+подсказка: Pending, пока ёмкость держит принятая работа, и разрешается, когда часть её
+завершилась. Link ждёт её и не считает версию попытанной; отказ `start` при Pending admission —
+временный. Отказ при Ready admission — окончательный для этой версии. WGPU-транспорт занят,
+пока заняты лимит in-flight или бюджет staging. Его методы, включая progress(), вызываются из
+одного контекста владельца устройства; вызов с другого потока, пока транспорт занят на первом,
+отклоняется ошибкой, а не приводит к гонке. Обработку событий устройства вне `progress()`
+транспорта эта проверка не видит.
 
 CPU transport синхронно копирует готовые данные на контексте Link. Full копирует payload,
 delta сначала копирует базу в приватное назначение, затем изменённые ranges. Цена подготовки
@@ -118,7 +128,7 @@ FIFO-запись, импорт внешней памяти, изменение 
 | `<transfer/Snapshot.hpp>` | Snapshot/ReadLease и Candidate с сохранением исходного Stamp |
 | `<transfer/TransferJob.hpp>` | Проверенная move-only задача full/delta с pin источника и базы |
 | `<transfer/Operation.hpp>` | Operation и backend-owned OperationSource, результат/completion/статистика/advisory cancel |
-| `<transfer/Transport.hpp>` | TransferIntent/TransportSupport, TransportAPI::inspect/start/close/drain |
+| `<transfer/Transport.hpp>` | TransferIntent/TransportSupport, TransportAPI::inspect/start/admission/close/drain |
 | `<transfer/Executor.hpp>` | ExecutorAPI::post и необязательный ProgressAPI::progress |
 
 Types, Completion, Source и Replica также имеют отдельные публичные заголовки;
@@ -305,3 +315,29 @@ drain разрешается после окончания принятых. У�
 Бенч TransferGpu/CpuGpuCpu измеряет host end-to-end цикл с Prepare/TransferIn/TransferOut,
 включая submit, progress и mapping, на 1 000–1 000 000 байт. Это wall time переноса,
 не GPU timestamps и не сравнение с прямым доступом на дискретном/интегрированном GPU.
+
+## Публикация массива
+
+Владелец данных записывает массив через обычный Source с управляемым пулом. Публикация
+явная: библиотека не наблюдает за контейнером и не сравнивает его содержимое на кадре.
+
+```cpp
+#include <transfercpu/Storage.hpp>
+#include <array>
+#include <cstring>
+
+std::array<std::array<float, 4>, 2> colors{{{1, 0, 0, 0.5f}, {0, 1, 0, 0.4f}}};
+Transfer::Cpu::Provider host{{1}};
+Transfer::Source palette{{1, 7}, host, {sizeof(colors), alignof(decltype(colors)), 1}};
+if (auto write = palette.tryWrite()) {
+    std::memcpy(Transfer::Cpu::map(*write).data(), colors.data(), sizeof(colors));
+    write->publish();
+} else {
+    // Сохранить изменение и повторить после palette.whenWritable().
+}
+```
+
+`tryWrite()` учитывает pins старых читателей и лимит пула; публикации сериализует владелец.
+При изменении Layout нужно пересоздать управляемый источник и Link. Пример реального
+потребителя — `GpuPalette` в Graphics: Source CPU передаётся на GPU, совместимый Source GPU
+используется через alias без CPU-зеркала.

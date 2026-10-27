@@ -6,6 +6,8 @@
 #include <Lattice/tools/Exception.hpp>
 #include <algorithm>
 #include <deque>
+#include <limits>
+#include <string>
 #include <thread>
 
 namespace {
@@ -59,6 +61,7 @@ public:
         return {.full = true, .delta = true, .rejection = {}};
     }
     Operation start(TransferJob job) override {
+        if (pending.size() == capacity) throw Lattice::Exception<Link>("Controlled transport is busy");
         auto work = std::make_shared<OperationSource>(std::move(job));
         auto operation = work->operation();
         pending.push_back(std::move(work));
@@ -84,7 +87,13 @@ public:
             auto count = job.ranges().bytes();
             work->succeed({count, count, job.base() ? to.size() : 0});
         }
+        if (auto waiters = std::exchange(freed, nullptr)) waiters->succeed();
         if (closed && pending.empty()) drained.succeed();
+    }
+    Completion admission() const override {
+        if (pending.size() < capacity) return {};
+        if (!freed) freed = std::make_shared<CompletionSource>();
+        return freed->completion();
     }
     void close() override {
         closed = true;
@@ -92,9 +101,18 @@ public:
     }
     Completion drain() const override { return drained.completion(); }
     std::deque<std::shared_ptr<OperationSource>> pending;
-    std::size_t starts{};
+    std::size_t starts{}, capacity{std::numeric_limits<std::size_t>::max()};
     bool closed{};
     CompletionSource drained;
+    mutable std::shared_ptr<CompletionSource> freed;
+};
+
+class Refusing final : public TransportAPI {
+public:
+    TransportSupport inspect(const TransferIntent&) const override { return {.rejection = "no route to Other"}; }
+    Operation start(TransferJob) override { throw Lattice::Exception<Link>("Refusing transport never starts"); }
+    void close() override {}
+    Completion drain() const override { return {}; }
 };
 
 TEST(Transfer_pool_reuse_and_pins, Lattice::Fixture) {
@@ -433,5 +451,50 @@ TEST(Transfer_callback_reentrancy_and_executor_rejection, Lattice::Fixture) {
     refused.accept = true;
     rejected.close();
     rejected.drain().requireReady();
+}
+
+TEST(Transfer_busy_shared_transport_keeps_versions, Lattice::Fixture) {
+    Cpu::Provider host{Host}, receiver{Other};
+    Delayed transport;
+    transport.capacity = 1;
+    Inline executor;
+    Source first{{8, 21}, host, Layout16, {.buffers = 2}};
+    Source second{{8, 22}, host, Layout16, {.buffers = 2}};
+    Source third{{8, 23}, host, Layout16, {.buffers = 2}};
+    Link a{first, receiver, transport, executor};
+    Link b{second, receiver, transport, executor};
+    Link c{third, receiver, transport, executor};
+    publish(first, 1);
+    const auto secondStamp = publish(second, 2);
+    const auto thirdStamp = publish(third, 3);
+    REQUIRE(transport.starts == 1 && transport.admission().status() == Completion::Status::Pending);
+    const auto latest = publish(first, 4); // a newer version while the transport is busy
+    while (!transport.pending.empty()) transport.finish();
+    REQUIRE(a.tryRead()->stamp() == latest && b.tryRead()->stamp() == secondStamp &&
+            c.tryRead()->stamp() == thirdStamp);
+    REQUIRE(!a.error() && !b.error() && !c.error(), "busy refusals are transient");
+    REQUIRE(std::ranges::all_of(Cpu::map(*c.tryRead()), [](std::byte v) { return v == std::byte{3}; }));
+    for (auto* link : {&a, &b, &c}) {
+        link->close();
+        link->drain().requireReady();
+    }
+}
+
+TEST(Transfer_link_reports_transport_rejection, Lattice::Fixture) {
+    Cpu::Provider host{Host}, receiver{Other};
+    Refusing transport;
+    Inline executor;
+    Source source{Dataset, host, Layout16, {.buffers = 1}};
+    Link link{source, receiver, transport, executor};
+    publish(source, 5);
+    REQUIRE(link.error() != nullptr && !link.tryRead());
+    try {
+        std::rethrow_exception(link.error());
+    } catch (const std::exception& e) {
+        REQUIRE(std::string_view{e.what()}.find("no route to Other") != std::string_view::npos,
+                "the transport's reason reaches the Link error");
+    }
+    link.close();
+    link.drain().requireReady();
 }
 }
