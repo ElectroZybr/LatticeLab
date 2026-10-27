@@ -103,6 +103,7 @@ struct TransportAPI {
     virtual ~TransportAPI() = default;
     virtual TransportSupport inspect(const TransferIntent&) const = 0;
     virtual Operation start(TransferJob job) = 0;
+    virtual Completion admission() const { return {}; } // Pending, пока ёмкость занята
 };
 ```
 

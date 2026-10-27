@@ -216,6 +216,7 @@ struct TransportAPI {
     virtual ~TransportAPI() = default;
     virtual TransportSupport inspect(const TransferIntent& intent) const = 0;
     virtual Operation start(TransferJob job) = 0;
+    virtual Completion admission() const { return {}; }
     virtual void close() = 0;
     virtual Completion drain() const = 0;
 };

@@ -76,13 +76,10 @@ integrator.param("dt", &Verlet::dt).range(1e-6, 0.1);
 
 ```text
 libs        stddata, tasks, wgpu
-            platform          контракты окна и кадра (из Shell)
             boundaries        форма, язык форм, стенки, граничные условия и Domain; .cpu/.wgpu
-            meshing           SDF → сетка (из Graphics)
-            render            растеризация и сцена на wgpu (из Graphics)
             particledynamics  хранилище и контракты шага, ParticleSourceAPI
             integrators, forcefields
-packages    classicmd (атомы, симуляция), graphics (вьюпорты, камеры), shell (GLFW, ввод),
+packages    classicmd (атомы, симуляция), graphics (рендер, вьюпорты, сцена), shell (GLFW, ввод),
             cli, actions, stdio (форматы), serialization, wgpu, bench
 ```
 
@@ -92,10 +89,6 @@ packages    classicmd (атомы, симуляция), graphics (вьюпорт
   - [x] `libs/integrators`: `StepOps.hpp` удалён; `KDK` — реализация `IntegratorAPI`, второй вариант слота `integrator`, тест против Верле на пружине
   - [x] `packages/forcefields` удалён; LJ переписывается в `libs/forcefields`
   - [x] `packages/graphics`: `TestObject` — из кода продукта в `tests/`
-- [ ] **libs/platform** — `Graphics.core` собирается без `Shell.core` и GLFW.
-  - [ ] `libs/platform` (только заголовки): `WindowAPI`, `NativeWindow`, `FrameAPI` и нужные им контракты клавиатуры и мыши
-  - [ ] Graphics и Shell зависят от `platform`, не друг от друга; Shell — реализация (`GlfwWindow`, ввод, keybinds)
-  - [ ] Проверка: `Graphics.core` собирается без `Shell.core` и GLFW
 - [ ] **Serialization — свой пакет** — форматы не знают о сохранении состояния runtime. Делать вместе с конфигурацией проекта или сразу после.
   - [ ] Пакет `Serialization` с `compose`: `Serializer` над `IOSubsystem`, найденным через Context; действия `load`, `save`, `status`
   - [ ] `StdIo` — парсеры и `IOSubsystem`, без `Serialization.core`
@@ -103,7 +96,7 @@ packages    classicmd (атомы, симуляция), graphics (вьюпорт
 - [ ] **Контракты источников симуляции** — рендер берёт частицы и границы по отдельности.
   - [ ] `ParticleDynamics::ParticleSourceAPI` — частицы и очередь владельца
   - [ ] `Boundaries::BoundarySourceAPI` — коробка, программа, версия
-  - [ ] ClassicMD реализует оба; Graphics берёт частицы для сфер, границы для `SdfMesh`
+  - [ ] ClassicMD реализует оба; композиция связывает частицы с представлением, границы — с построением сетки; Graphics получает готовые данные отображения
   - [ ] `ParticleDynamics` не зависит от `Boundaries`; `ParticleSystemAPI` удалён
 - [ ] **Граничные условия и Domain — в `libs/boundaries`** — обвязка стенок нужна любой симуляции частиц, а не только MD.
   - [ ] `Domain` (коробка, форма с текстом, версия) — в модель `Boundaries`
@@ -115,7 +108,25 @@ packages    classicmd (атомы, симуляция), graphics (вьюпорт
   - [ ] `SoftWalls` — из ClassicMD
   - [ ] Леннард-Джонс заново под `ForceField`: без соседей — полный перебор с бенчем; соседи — отдельным пунктом сетки
   - [ ] Тесты: сила и энергия против аналитики; бенч cpu
-- [ ] **Разбор Graphics** — растеризация и сцена — `libs/render`, SDF → сетка — `libs/meshing` или `Boundaries.wgpu`; в пакете остаются вьюпорты, камеры, контроллеры и `compose`
+- [ ] **Graphics: минимальная ветка** — `compose` собирает только кадр окна и пустую сцену; содержимое сцены — реализации каталога из конфигурации. Пакет остаётся одним, нарушения ответственности исправляются внутри.
+  ```toml
+  # ориентировочно
+  [Shell.render.main.Spheres.particles]
+  [Shell.render.main.MeshObject.walls]
+  color = [0.55, 0.65, 0.75]
+  ```
+  - [x] Слоты `spherePipeline` и `meshPipeline` (`SpherePipeline`/`ImpostorSpheres`, `MeshPipeline`/`ShadedMesh`); объекты получают pipeline зависимостью
+  - [x] Уровни в `packages/graphics`: инструменты в корне, `pipelines/` (примитивы: сферы, меш, SDF), `objects/` (камера, свет, объекты на pipeline); без лишних узлов дерева
+  - [ ] `compose`: Device, `Render`, слоты pipeline, вьюпорт `main` с камерой и слотом контроллера, цель ввода — и больше ничего; частиц, палитры, стенок и торуса в нём нет
+  - [ ] `Spheres`, `MeshObject` и их данные — реализации каталога; сцена по умолчанию — `config/Scene.toml`; данные находят через Context ([дети из конфигурации](#конфигурация-проекта))
+  - [ ] Graphics не знает о симуляции: `GpuBoundaries` и чтение `ParticleSystemAPI` убраны; копия границ — в `Boundaries.wgpu` по `BoundarySourceAPI`, на входе `SdfMesh` — геометрия на GPU ([контракты источников](#границы-модулей))
+  - [ ] Разделить layers/pipelines/shaders по ответственности; GPU-команды остаются внутри реализаций, shader/pipeline приходят зависимостями
+- [ ] **Части рендера размещаются независимо** — подготовка, отрисовка и вывод выбираются композицией и не требуют окна ([контракт](../articles/Placement.md#размещение-частей-рендера)).
+  - [ ] Сферы: крупные реализации конвейера и шейдер выбираются через Lattice slots/choice; данные и view выше в дереве, переключение сохраняет их владельца
+  - [ ] Подготовка и отрисовка без окна; Surface/present только в конечной части; входы/выходы и Device позволяют независимо разместить части
+  - [ ] Между устройствами — Transfer, без отдельных копий в слоях; локальная проверка двух доменов и завершения работ при переключении choice
+  - [ ] Подключить заменяемые WGSL и контракт изображения из [плана интерфейса](Interface.md#рендер-распределённой-симуляции)
+
 - [ ] **Имена папок пакетов по id** — `packages/latticebench` (`Bench`), `packages/wgpu` (`WGPU`)
 
 ## Тесты
@@ -130,7 +141,6 @@ ltest                  # все наборы
 ```
 
 - [x] **lattice-test отдельной библиотекой** — без runtime, для ядра и LatticeLab.
-  Проверено: 213 тестов ядра, 19 Logger, 25 BmRunner, 4 BmHistory; 82 сценария в 15 целях LatticeLab; самостоятельные тесты не линкуют `libLattice`.
   - [x] Реализация, публичные заголовки и пакет xmake — в `libs/lattice-test`
   - [x] Ядро и его библиотеки — через цель `lattice-test`
   - [x] Сценарии LatticeLab на `TEST`, `REQUIRE`, `CHECK` с сохранением проверок
@@ -146,7 +156,6 @@ ltest                  # все наборы
   - [x] Итоговая сводка с полными именами проваленных тестов и диагностикой
   - [x] Поток до завершения процесса, краткий вывод, JSON и оба входа
 - [x] **Три части без дыр** — `lattice-test`, `lattice-test-main`, `ltest`.
-  Проверено: Lattice — 271 passed в 6 наборах, LatticeLab — 83 passed в 15 наборах через `ltest` и `./LatticeLab -t`; после прогона ничего не остаётся.
   - [x] `lattice-test`: `Tests` (реестр, проверки, запуск, результаты) и `Report` (TSV, JSON) — без консоли
   - [x] `lattice-test-main`: статический стандартный `main`; в тестовых файлах `main` нет
   - [x] `ltest`: `Suites` и `main.cpp`; правило `lattice.test` и пакет `lattice-test-runner` удалены
