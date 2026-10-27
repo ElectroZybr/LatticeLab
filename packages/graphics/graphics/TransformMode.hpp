@@ -5,7 +5,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
-#include "Camera.hpp"
+#include <graphics/objects/Camera.hpp>
 #include "TransformController.hpp"
 #include "ViewportArea.hpp"
 

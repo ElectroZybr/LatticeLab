@@ -5,29 +5,91 @@
 #include <cstring>
 #include <map>
 #include <tuple>
+#include <thread>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <span>
 #include <stdexcept>
 #include <boundaries/Shape.hpp>
-#include <graphics/Camera.hpp>
+#include <graphics/objects/Camera.hpp>
 #include <graphics/GpuMesh.hpp>
-#include <graphics/MeshObject.hpp>
+#include <graphics/objects/MeshObject.hpp>
 #include <graphics/MeshShapes.hpp>
 #include <graphics/RenderPass.hpp>
-#include <graphics/GpuBoundaries.hpp>
 #include <graphics/SdfMesh.hpp>
 #include <graphics/SurfaceNets.hpp>
 #include <boundariescpu/Geometry.hpp>
 #include <graphics/RenderLayout.hpp>
 #include <graphics/RenderPipeline.hpp>
-#include <graphics/Spheres.hpp>
+#include <graphics/objects/Spheres.hpp>
+#include <graphics/renderers/ImpostorSpheres.hpp>
+#include <graphics/renderers/ShadedMesh.hpp>
+#include <tasks/Queue.hpp>
+#include <transfer/Input.hpp>
+#include <transfercpu/Domain.hpp>
+#include <transfercpu/Storage.hpp>
+#include <transfertasks/Executor.hpp>
+#include <transferwgpu/Domain.hpp>
+#include <transferwgpu/Storage.hpp>
+#include <wgpu/ShaderFile.hpp>
 #include "TestObject.hpp"
 #include <graphics/Viewport.hpp>
 #include <graphics/TransformMode.hpp>
 #include <Lattice/tools/Exception.hpp>
 
 namespace {
+
+/// Publishes `values` as one host block into `source`.
+template<class T>
+Transfer::Stamp publish(Transfer::Source& source, Transfer::StorageProviderAPI& host, std::span<const T> values) {
+    auto write = host.allocate({.bytes = values.size_bytes(), .alignment = 16, .schema = 1});
+    if (!values.empty()) std::memcpy(Transfer::Cpu::map(write).data(), values.data(), values.size_bytes());
+    return source.publish(std::move(write)).stamp();
+}
+
+/// Centers as ParticleSourceAPI publishes them: the columns x, y, z one after another.
+Transfer::Stamp publishCenters(Transfer::Source& source, Transfer::StorageProviderAPI& host,
+                               std::span<const glm::vec3> centers) {
+    std::vector<float> columns(3 * centers.size());
+    for (size_t i = 0; i < centers.size(); ++i)
+        for (int axis = 0; axis < 3; ++axis) columns[axis * centers.size() + i] = centers[i][axis];
+    return publish<float>(source, host, columns);
+}
+
+/// Domains of a test served as the Nodes package serves them in maintain: deliveries on
+/// this thread, GPU completions by progress().
+struct Domains {
+    explicit Domains(Wgpu::Device& device) : gpu({2}, device, executor, &executor), host({3}, executor, &executor) {
+        queue.beginServing();
+    }
+    ~Domains() {
+        gpu.close();
+        host.close();
+        serveUntil([&] {
+            return gpu.drain().status() != Transfer::Completion::Status::Pending &&
+                   host.drain().status() != Transfer::Completion::Status::Pending;
+        });
+        queue.endServing();
+    }
+
+    void serve() { gpu.progress(); }
+
+    template<class Done>
+    void serveUntil(Done done) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!done() && std::chrono::steady_clock::now() < deadline) {
+            serve();
+            std::this_thread::yield();
+        }
+        REQUIRE(done(), "domains deliver without a blocking wait");
+    }
+
+    Tasks::Queue queue;
+    Transfer::Tasks::Executor executor{queue};
+    Transfer::Wgpu::Domain gpu;
+    Transfer::Cpu::Domain host;
+};
 
 TEST(Graphics_cameraProjectsCenterRayForward, Lattice::Fixture) {
     Camera camera;
@@ -184,7 +246,9 @@ void meshIsDrawnAndLit(Wgpu::Device& device) {
         camera.setPosition({0, 0, 3});
         Viewport viewport{layout, camera};
         GpuMesh mesh{device, MeshShapes::sphere(1.0f, 32, 16), "sphere"};
-        MeshObject object{layout, mesh};
+        ShadedMesh renderer{layout};
+        MeshObject object{mesh};
+        object.setRenderer(&renderer);
         Light light{.direction = {0, 0, -1}};
         viewport.setObjects({&object});
         viewport.setLights({&light});
@@ -197,18 +261,18 @@ void meshIsDrawnAndLit(Wgpu::Device& device) {
         pixels = drawFrame(device, layout, viewport);
         REQUIRE((at(32, 32) < 50), "without lights only the ambient light is left");
 
-        object.triangles = true;
-        object.opacity = 0.5f;
-        object.cullBack = false;
+        object.style.triangles = true;
+        object.style.opacity = 0.5f;
+        object.style.cullBack = false;
         drawFrame(device, layout, viewport);
-        object.triangles = false;
-        object.opacity = 1.0f;
+        object.style.triangles = false;
+        object.style.opacity = 1.0f;
         for (const char* display : {"shaded-edges", "hidden-removed", "hidden-visible", "wireframe"}) {
-            object.display = display;
+            object.style.display = display;
             pixels = drawFrame(device, layout, viewport);
         }
         REQUIRE((at(32, 32) == 0 && at(32 + 31, 32) == 0), "a sphere in wireframe: no faces, no creases inside");
-        object.display = "hidden-removed";
+        object.style.display = "hidden-removed";
         pixels = drawFrame(device, layout, viewport);
         REQUIRE((at(32, 32) > 200), "hidden lines removed: faces are filled");
     }
@@ -233,10 +297,9 @@ void sdfMeshMatchesTheCpu(Wgpu::Device& device) {
     {
         const Shape shape = Shape::cylinder(0.53f, 0.57f).rounded(0.17f) - Shape::sphere(0.31f);
         const Boundaries::Space space{glm::vec3(-1.0f), glm::vec3(2.0f)};
-        GpuBoundaries boundaries{device};
-        SdfMesh mesh{device, boundaries, 48};
+        SdfMesh mesh{device, nullptr, 48};
         REQUIRE((mesh.indexCount() == 0), "no boundaries, no surface");
-        boundaries.set(space, shape.compile());
+        mesh.set(space, shape.compile());
         REQUIRE((mesh.update()), "arrived boundaries build the net");
         const Boundaries::Cpu::Geometry cpu{shape};
         const SurfaceGrid grid = mesh.grid();
@@ -275,7 +338,7 @@ void sdfMeshMatchesTheCpu(Wgpu::Device& device) {
                 "one edge between neighbouring cells");
 
         REQUIRE((!mesh.update()), "nothing changed, nothing rebuilt");
-        boundaries.set(space, (Shape::cylinder(0.37f, 0.57f).rounded(0.17f) - Shape::sphere(0.21f)).compile());
+        mesh.set(space, (Shape::cylinder(0.37f, 0.57f).rounded(0.17f) - Shape::sphere(0.21f)).compile());
         const uint32_t before = mesh.indexCount();
         REQUIRE((mesh.update() && mesh.indexCount() < before), "new parameters rebuild the net");
         mesh.resolution = 96;
@@ -285,9 +348,7 @@ void sdfMeshMatchesTheCpu(Wgpu::Device& device) {
     REQUIRE((Wgpu::errorCount() == errors), "surface nets passes are valid");
 }
 
-constexpr unsigned char LayoutShader[] = {
-#include "layouts.wgsl.h"
-};
+std::string layoutShader() { return Wgpu::readShader(TEST_SHADERS "/layouts.wgsl"); }
 
 void pipelinesShareTheCameraLayout(Wgpu::Device& device) {
     const auto errors = Wgpu::errorCount();
@@ -297,7 +358,7 @@ void pipelinesShareTheCameraLayout(Wgpu::Device& device) {
             {{.binding = 0, .type = Wgpu::BindingType::ReadOnlyStorage, .visibility = Wgpu::ShaderStage::Vertex}}};
         Wgpu::BindingLayout cameraLayout{device, cameraEntries, "camera"};
         Wgpu::BindingLayout dataLayout{device, dataEntries, "data"};
-        Wgpu::Shader shader{device, {.source = reinterpret_cast<const char*>(LayoutShader), .label = "layouts"}};
+        Wgpu::Shader shader{device, {.source = layoutShader(), .label = "layouts"}};
         // Two pipelines on the same camera layout: one bind group serves both.
         RenderPipeline flat{device, shader, {.layouts = {&cameraLayout, &dataLayout}, .label = "flat"}};
         RenderPipeline deep{device,
@@ -310,7 +371,7 @@ void pipelinesShareTheCameraLayout(Wgpu::Device& device) {
     {
         const std::array<Wgpu::LayoutEntry, 1> cameraEntries{{{.binding = 0, .type = Wgpu::BindingType::Uniform}}};
         Wgpu::BindingLayout cameraLayout{device, cameraEntries, "camera"};
-        Wgpu::Shader shader{device, {.source = reinterpret_cast<const char*>(LayoutShader), .label = "layouts"}};
+        Wgpu::Shader shader{device, {.source = layoutShader(), .label = "layouts"}};
         try {
             RenderPipeline missing{device, shader, {.layouts = {&cameraLayout}, .label = "missing group 1"}};
         } catch (const Lattice::ExceptionBase&) {}
@@ -327,7 +388,7 @@ bool sceneResourcesOnDevice() {
             RenderLayout layout{device, Wgpu::TextureFormat::BGRA8Unorm};
             Camera camera;
             Viewport viewport{layout, camera};
-            TestObject marker{layout, GRAPHICS_SHADERS "/circle.wgsl"};
+            TestObject marker{layout, TEST_SHADERS "/circle.wgsl"};
             viewport.setObjects({&marker});
             REQUIRE((viewport.objects().size() == 1), "viewport draws its objects");
             // layout (camera group) + viewport (camera, lights, group) + object (layout,
@@ -337,10 +398,10 @@ bool sceneResourcesOnDevice() {
         REQUIRE((device.resources().size() == 0), "scene releases its resources");
         {
             RenderLayout layout{device, Wgpu::TextureFormat::BGRA8Unorm};
-            Wgpu::GpuSoA table{device, "particles"};
-            Spheres spheres{layout, table, {.x = "x", .y = "y", .z = "z"}, GRAPHICS_SHADERS "/spheres3d.wgsl"};
-            spheres.setPalette({{1, 0, 0, 0.5f}, {0, 1, 0, 0.25f}});
-            REQUIRE((spheres.count() == 0), "nothing drawn before a frame");
+            const auto before = device.resources().size();
+            ImpostorSpheres renderer{layout};
+            ShadedMesh meshes{layout};
+            REQUIRE((device.resources().size() == before), "a renderer builds no program until it draws");
         }
         REQUIRE((device.resources().size() == 0), "spheres release their resources");
         REQUIRE((Wgpu::errorCount() == errors), "object pipeline matches the shared camera layout");
@@ -353,3 +414,163 @@ bool sceneResourcesOnDevice() {
 }
 
 TEST(Graphics_sceneResourcesOnDevice, Lattice::Fixture) { (void)sceneResourcesOnDevice(); }
+
+namespace {
+constexpr auto Center = (32 * 64 + 32) * 4;
+
+bool red(const std::vector<uint8_t>& pixels) { return pixels[Center] > pixels[Center + 1] + 20; }
+bool green(const std::vector<uint8_t>& pixels) { return pixels[Center + 1] > pixels[Center] + 20; }
+}
+
+TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
+    Wgpu::Instance instance;
+    std::unique_ptr<Wgpu::Device> native;
+    try {
+        native = std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& e) { SKIP(e.what()); }
+    auto& device = *native;
+    const auto errors = Wgpu::errorCount();
+    {
+        Domains domains{device};
+        Transfer::Cpu::Provider host{{1}};
+        Transfer::Source centers{{9, 1}}, kinds{{9, 2}}, palette{{9, 3}};
+        const std::array<glm::vec3, 1> one{{{0, 0, 0}}};
+        const std::array<uint32_t, 1> first{{1}};
+        const std::array<glm::vec4, 2> redGreen{{{1, 0, 0, 0.8f}, {0, 1, 0, 0.8f}}};
+        publishCenters(centers, host, one);
+        publish<uint32_t>(kinds, host, first);
+        publish<glm::vec4>(palette, host, redGreen);
+        {
+            Transfer::Input positionsIn{centers, domains.gpu}, kindsIn{kinds, domains.gpu},
+                paletteIn{palette, domains.gpu};
+            domains.serveUntil([&] { return positionsIn.latest() && kindsIn.latest() && paletteIn.latest(); });
+            REQUIRE((positionsIn.latest()->storage().domain() == Transfer::DomainId{2}), "the centers are on the GPU");
+
+            RenderLayout layout{device, Wgpu::TextureFormat::RGBA8Unorm};
+            Camera camera;
+            camera.setPosition({0, 0, 3});
+            Viewport viewport{layout, camera};
+            Spheres spheres{positionsIn, &kindsIn, paletteIn};
+            viewport.setObjects({&spheres});
+            drawFrame(device, layout, viewport);
+            REQUIRE((spheres.count() == 0), "no renderer, nothing drawn");
+
+            ImpostorSpheres renderer{layout};
+            spheres.setRenderer(&renderer);
+            auto pixels = drawFrame(device, layout, viewport);
+            REQUIRE((spheres.count() == 1 && green(pixels)), "kind 1 picks the second palette record");
+
+            // Two centers: a new layout of the source; kinds of the old step are left out.
+            const std::array<glm::vec3, 2> two{{{0, 0, 0}, {5, 5, 0}}};
+            publishCenters(centers, host, two);
+            domains.serveUntil([&] { return positionsIn.latest()->storage().layout().bytes == 24; });
+            REQUIRE((!positionsIn.error()), "the input follows a new layout");
+            pixels = drawFrame(device, layout, viewport);
+            REQUIRE((spheres.count() == 2 && red(pixels)), "kinds of another row count fall back to kind 0");
+            const std::array<uint32_t, 2> second{{1, 0}};
+            publish<uint32_t>(kinds, host, second);
+            domains.serveUntil([&] { return kindsIn.latest()->storage().layout().bytes == 8; });
+            REQUIRE(green(drawFrame(device, layout, viewport)), "matching kinds are bound again");
+
+            // An encoded but unsubmitted draw holds the versions it uses.
+            Wgpu::Texture target{device,
+                                 {.width = 64,
+                                  .height = 64,
+                                  .format = Wgpu::TextureFormat::RGBA8Unorm,
+                                  .usage = Wgpu::TextureUsage::RenderAttachment}};
+            Wgpu::Texture depth{device,
+                                {.width = 64,
+                                 .height = 64,
+                                 .format = layout.depthFormat(),
+                                 .usage = Wgpu::TextureUsage::RenderAttachment}};
+            Wgpu::CommandList frame{device};
+            {
+                RenderPass pass{frame, target, {0, 0, 0, 1}, &depth};
+                viewport.render(pass, {64, 64});
+            }
+            for (auto* input : {&positionsIn, &kindsIn, &paletteIn}) input->close();
+            domains.serve();
+            REQUIRE((!positionsIn.idle()), "retirement waits for an encoded draw");
+            frame.submit();
+            domains.serveUntil([&] { return positionsIn.idle() && kindsIn.idle() && paletteIn.idle(); });
+        }
+    }
+    REQUIRE((device.pendingCallbacks() == 0 && device.resources().size() == 0), "spheres release their resources");
+    REQUIRE((Wgpu::errorCount() == errors), "sphere draws have no validation errors");
+}
+
+TEST(Graphics_gpuSourceIsAliasedWithoutACopy, Lattice::Fixture) {
+    Wgpu::Instance instance;
+    std::unique_ptr<Wgpu::Device> native;
+    try {
+        native = std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& e) { SKIP(e.what()); }
+    auto& device = *native;
+    const auto errors = Wgpu::errorCount();
+    {
+        Domains domains{device};
+        Transfer::Source source{{9, 4}};
+        const std::array<glm::vec4, 1> red{{{1, 0, 0, 0.8f}}};
+        auto write = domains.gpu.provider().allocate({sizeof(red), alignof(glm::vec4), 1});
+        device.writeBuffer(Transfer::Wgpu::buffer(write), 0, std::as_bytes(std::span(red)));
+        auto done = std::make_shared<Transfer::CompletionSource>();
+        device.submitWrites();
+        device.onSubmittedWorkDone([done](std::exception_ptr error) {
+            if (error)
+                done->fail(error);
+            else
+                done->succeed();
+        });
+        source.publish(std::move(write), Transfer::Changes::full(), done->completion());
+        Transfer::Input input{source, domains.gpu};
+        domains.serveUntil([&] { return bool(input.latest()); });
+        REQUIRE((input.stats().copiedBytes == 0 && &input.latest()->storage() == &source.latest()->storage()),
+                "a source in the same domain is read in place");
+        input.close();
+        domains.serveUntil([&] { return input.idle(); });
+    }
+    REQUIRE((device.pendingCallbacks() == 0 && device.resources().size() == 0));
+    REQUIRE((Wgpu::errorCount() == errors));
+}
+
+TEST(Graphics_wallsOfPublishedBoundaries, Lattice::Fixture) {
+    Wgpu::Instance instance;
+    std::unique_ptr<Wgpu::Device> native;
+    try {
+        native = std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& e) { SKIP(e.what()); }
+    auto& device = *native;
+    const auto errors = Wgpu::errorCount();
+    {
+        Domains domains{device};
+        Transfer::Cpu::Provider owner{{1}};
+        Transfer::Source source{{9, 5}};
+        const Boundaries::Space space{glm::vec3(-1.0f), glm::vec3(2.0f)};
+        const auto publishShape = [&](const Boundaries::Shape& shape) {
+            const auto program = shape.compile();
+            auto write = owner.allocate({.bytes = Boundaries::Published::bytes(program),
+                                         .alignment = 16,
+                                         .schema = Boundaries::Published::Schema});
+            Boundaries::Published::encode(Transfer::Cpu::map(write), space, program);
+            source.publish(std::move(write));
+        };
+        Transfer::Input boundaries{source, domains.host};
+        {
+            SdfMesh mesh{device, &boundaries, 32};
+            REQUIRE((!mesh.update() && mesh.indexCount() == 0), "nothing published, no surface");
+            publishShape(Boundaries::Shape::sphere(0.61f));
+            domains.serveUntil([&] { return bool(boundaries.latest()); });
+            REQUIRE((mesh.update() && mesh.indexCount() > 0), "published boundaries build the net");
+            const auto sphere = mesh.indexCount();
+            REQUIRE((!mesh.update()), "the same version is not rebuilt");
+            publishShape(Boundaries::Shape::sphere(0.83f));
+            bool rebuilt = false;
+            domains.serveUntil([&] { return rebuilt = rebuilt || mesh.update(); });
+            REQUIRE((mesh.indexCount() > sphere), "a new shape rebuilds the net");
+        }
+        boundaries.close();
+        domains.serveUntil([&] { return boundaries.idle(); });
+    }
+    REQUIRE((device.pendingCallbacks() == 0 && device.resources().size() == 0));
+    REQUIRE((Wgpu::errorCount() == errors), "the walls of published boundaries are valid");
+}

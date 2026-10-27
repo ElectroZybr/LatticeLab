@@ -13,6 +13,7 @@
 #include <particledynamics/ForceField.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
 #include <tasks/Queue.hpp>
+#include <machine/CpuDevice.hpp>
 
 namespace {
 
@@ -49,6 +50,7 @@ constinit const Lattice::Implementation implementations[] = {
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "ClassicMD",
     .version = {1, 0, 0},
+    .dependencies = {{.id = "Nodes", .min = {1, 0, 0}}},
     .implementations = implementations,
 };
 
@@ -118,9 +120,11 @@ extern "C" void compose(NodeBuild root) {
     root.addSlot<ParticleDynamics::IntegratorAPI>("integrator");
 
     // The branch object is the simulation itself, run as the branch service and shared
-    // with readers (rendering) as a particle system with its boundaries.
+    // with readers (rendering) as published particles and boundaries in the memory of its CPU device.
+    auto host = root.mount<Machine::CpuDevice>().ref();
     auto simulation =
-        root.constructShared<ClassicMD::ClassicMD, ParticleDynamics::ParticleSystemAPI>(atoms, commands, space);
+        root.constructShared<ClassicMD::ClassicMD, ParticleDynamics::ParticleSourceAPI, Boundaries::BoundarySourceAPI>(
+            atoms, commands, host->memory().provider(), space);
     simulation.executeOn(commands);
     simulation.param("cell_size", &ClassicMD::ClassicMD::cellSize);
     simulation.action("step", &ClassicMD::ClassicMD::step);

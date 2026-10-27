@@ -231,39 +231,6 @@ void timerMeasuresPasses(Wgpu::Device& device) {
     REQUIRE((Wgpu::errorCount() == errors), "timestamp queries are valid");
 }
 
-void mirrorCopiesOnTheOwnerThread(Wgpu::Device& device) {
-    StdData::SoA atoms;
-    atoms.addCol<PosX>();
-    atoms.resize(2);
-    Tasks::Queue owner;
-    {
-        Wgpu::GpuSoA table{device, {.table = atoms, .owner = owner}, "mirrored"};
-        REQUIRE((table.rows() == 2 && table.idle()), "the first copy is made at once without a running owner");
-
-        std::atomic<bool> stop{false};
-        std::thread thread([&] {
-            owner.beginServing();
-            while (!stop)
-                owner.runUntil(std::chrono::steady_clock::now() + std::chrono::milliseconds(2),
-                               [&] { return stop.load(); });
-            owner.endServing();
-        });
-        while (!owner.serving()) std::this_thread::yield();
-        // The owner changes its data; the reader takes a copy and asks for the next one.
-        owner.call([&] { atoms.resize(5); });
-        table.read([](const Wgpu::GpuSoA::View&) {});
-        while (!table.idle()) std::this_thread::yield();
-        REQUIRE((table.rows() == 5), "the next copy is made by a command of the owner");
-
-        table.detach();
-        table.read([](const Wgpu::GpuSoA::View&) {});
-        REQUIRE((table.idle()), "a detached mirror requests no copies");
-        stop = true;
-        owner.wake();
-        thread.join();
-    }
-}
-
 bool resourcesRegisterOnDevice() {
     Wgpu::Instance instance;
     Wgpu::Device* device = nullptr;
@@ -295,7 +262,6 @@ bool resourcesRegisterOnDevice() {
     computeDoublesAnArray(*device);
     timerMeasuresPasses(*device);
     gpuSoAMirrorsCpuTable(*device);
-    mirrorCopiesOnTheOwnerThread(*device);
     REQUIRE((device->resources().size() == 0), "GpuSoA releases its buffers");
     delete device;
     return true;

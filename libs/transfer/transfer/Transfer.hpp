@@ -10,3 +10,5 @@
 #include "Executor.hpp"
 #include "BufferPool.hpp"
 #include "Link.hpp"
+#include "Domain.hpp"
+#include "Input.hpp"

@@ -1,6 +1,6 @@
 [Startup]
 StdIo = "on"
-WGPU = "on"
+Nodes = "on"
 ClassicMD.Universe1 = "on"
 Shell = ["on", "host"]
 CLI = ["on"]

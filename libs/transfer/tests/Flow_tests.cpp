@@ -1,5 +1,6 @@
 #include <lattice-test/Tests.hpp>
 #include <transfer/Transfer.hpp>
+#include <transfercpu/Domain.hpp>
 #include <transfercpu/Storage.hpp>
 #include <transfercpu/Transport.hpp>
 #include <transfertasks/Executor.hpp>
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <deque>
 #include <limits>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -496,5 +498,51 @@ TEST(Transfer_link_reports_transport_rejection, Lattice::Fixture) {
     }
     link.close();
     link.drain().requireReady();
+}
+
+TEST(Transfer_link_follows_a_new_layout, Lattice::Fixture) {
+    Cpu::Provider host{Host}, receiver{Other};
+    Cpu::Transport transport;
+    Inline executor;
+    Source source{Dataset};
+    Link link{source, receiver, transport, executor};
+    std::vector<std::uint64_t> sizes;
+    auto token = link.followLatest([&](ReadLease read) { sizes.push_back(read.storage().layout().bytes); });
+    const auto publishBytes = [&](std::uint64_t bytes, unsigned char value) {
+        auto write = Cpu::allocate(Host, {bytes, 64, 1});
+        std::ranges::fill(Cpu::map(write), std::byte{value});
+        return source.publish(std::move(write));
+    };
+    publishBytes(16, 1);
+    std::optional<ReadLease> held = link.tryRead();
+    publishBytes(48, 2);
+    REQUIRE(!link.error(), "a new layout is not an error");
+    REQUIRE((sizes == std::vector<std::uint64_t>{16, 48}), "both layouts are delivered");
+    REQUIRE(link.tryRead()->stamp().version.epoch != held->stamp().version.epoch, "a new epoch");
+    REQUIRE(Cpu::map(*held)[0] == std::byte{1} && Cpu::map(*link.tryRead())[47] == std::byte{2},
+            "a reader of the old layout keeps its bytes");
+    held.reset();
+    link.close();
+    link.drain().requireReady();
+}
+
+TEST(Transfer_input_holds_latest_until_readers_release, Lattice::Fixture) {
+    Inline executor;
+    Cpu::Domain consumer{Other, executor};
+    Cpu::Provider host{Host};
+    Source source{Dataset, host, Layout16};
+    Input input{source, consumer};
+    REQUIRE(!input.latest(), "nothing before the first version");
+    publish(source, 3);
+    auto first = input.latest();
+    REQUIRE(first && first->storage().domain() == Other && Cpu::map(*first)[0] == std::byte{3});
+    publish(source, 4);
+    REQUIRE(Cpu::map(*input.latest())[0] == std::byte{4} && Cpu::map(*first)[0] == std::byte{3});
+    input.close();
+    REQUIRE(!input.latest() && !input.idle(), "a reader still holds a version");
+    first.reset();
+    REQUIRE(input.idle());
+    consumer.transport().close();
+    consumer.transport().drain().requireReady();
 }
 }

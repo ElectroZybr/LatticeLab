@@ -5,24 +5,30 @@
 #include <memory>
 #include <vector>
 
-#include <boundaries/Program.hpp>
+#include <optional>
+
+#include <boundaries/BoundarySource.hpp>
+#include <boundarieswgpu/GpuGeometry.hpp>
+#include <transfer/Input.hpp>
 #include <wgpu/Resources.hpp>
 
-#include "GpuBoundaries.hpp"
 #include "GpuMesh.hpp"
 #include "SurfaceNets.hpp"
 
 /// The surface of a geometry program as a mesh, built on the GPU by surface nets over the
 /// box of its space: bricks of 8³ cells, only those the surface may cross are sampled.
-/// update() rebuilds it when the boundaries or the resolution changed; without boundaries
-/// the mesh is empty.
+/// The boundaries come from set() or from an input of published blocks
+/// (Boundaries::Published) in host memory. update() takes a new version of the input and
+/// rebuilds when the boundaries or the resolution changed; without boundaries the mesh
+/// is empty.
 class SdfMesh final : public GpuMesh {
 public:
     static constexpr uint32_t Brick = 8;
 
-    SdfMesh(Wgpu::Device& device, const GpuBoundaries& boundaries, uint32_t resolution = 128);
+    SdfMesh(Wgpu::Device& device, Transfer::Input* boundaries, uint32_t resolution = 128);
     ~SdfMesh() override;
 
+    void set(const Boundaries::Space& space, Boundaries::Program program);
     bool update();
     void build();
 
@@ -40,8 +46,12 @@ private:
     void prepare(const Boundaries::Wgpu::GpuGeometry& geometry, const Boundaries::Space& space);
     bool run(const Boundaries::Wgpu::GpuGeometry& geometry);
 
-    const GpuBoundaries& boundaries_;
+    Transfer::Input* input_;
+    std::optional<Transfer::Stamp> arrived_;
     Wgpu::Device& device_;
+    std::optional<Boundaries::Space> space_;
+    std::unique_ptr<Boundaries::Wgpu::GpuGeometry> geometry_;
+    uint64_t version_ = 0;
     Wgpu::BindingLayout layout_;
     Wgpu::Buffer params_, counters_;
     std::vector<Boundaries::Op> structure_;

@@ -5,7 +5,7 @@
 туда, где нужны. Отдельные части уже описаны: [Transfer](DataTransfer.md),
 [размещение](Placement.md), [кластер](Cluster.md), [границы](Boundaries.md),
 [композиция Lattice](../../../../Lattice/docs/ru/articles/Composition.md). Эта статья
-связывает их и фиксирует решения. API с пометкой «ориентировочно» показывает намерение и
+связывает их. API с пометкой «ориентировочно» показывает намерение и
 контрактом не является.
 
 ## Слова
@@ -21,7 +21,7 @@
 | **Программа** | Объекты устройства внутри реализации: шейдер, `RenderPipeline`/`ComputePipeline`, layouts | шейдер импосторов и его pipeline |
 | **Dataset** | Логический набор данных с версиями, у которого один писатель (`Transfer::Source`) | позиции частиц, программа формы, палитра |
 | **Вход** | Нужная потребителю версия Dataset в его домене: Link + Replica + lease | GPU-копия позиций для рендера |
-| **Device / Domain** | Узел устройства / устройство и вид памяти, по которым Transfer выбирает транспорт | `Nodes/self/gpu0` |
+| **Устройство / домен** | Исполнитель со своей памятью (`Machine::DeviceAPI`) / его память для Transfer: провайдер, транспорт, обслуживание | `Nodes/self/gpu0`, `gpu0->memory()` |
 | **Part** | Логическое подмножество записей для одной работы, а не обязательный отдельный буфер | диапазон строк раздела |
 
 Интерфейсы `SpherePipeline` и `MeshPipeline` по этой таблице — операции. Предлагается
@@ -118,14 +118,13 @@ struct BoundarySourceAPI {
 Вход — нужная потребителю версия Dataset **в его домене**, откуда бы она ни шла: из той же
 памяти, с GPU, с другой ноды. Он один и абстрактный: `Transfer::Input` над `Link`, без
 `GpuInput`, `NodeInput` и подобных. Место назначения задают провайдер памяти и транспорт
-домена потребителя, а путь от источника — маршрут. Сегодняшний `GpuPalette` — частный
-случай входа: Link followLatest, последняя готовая lease, `update`/`close`/`idle`.
+домена потребителя, а путь от источника — маршрут. Сейчас вход — Link followLatest и
+последняя готовая lease; маршрут — прямой транспорт домена.
 
 ```cpp
-// ориентировочно
-Transfer::Input positions{source.positions(), device.provider(), route, executor, Policy::Latest};
-if (auto lease = positions.latest())                     // версия в моём домене
-    draw(Transfer::Wgpu::buffer(*lease));                // доступ — функция бэкенда
+Transfer::Input positions{particles.positions(), gpu.memory()};  // gpu — Machine::GpuDevice
+if (auto lease = positions.latest())                              // версия в моём домене
+    draw(Transfer::Wgpu::buffer(*lease));                         // доступ — функция бэкенда
 ```
 
 | Что различается | Где это решается | Вход это знает? |
@@ -163,9 +162,9 @@ if (auto lease = positions.latest())                     // версия в мо
 ```cpp
 // ориентировочно — ClassicMD
 auto composeGpuWalls(NodeBuild& slot) {
-    auto device = slot.mount<Wgpu::Device>();
+    auto gpu = slot.mount<Machine::GpuDevice>().ref();
     return slot.construct<Boundaries::Wgpu::GpuWalls, BoundaryCondition, PipelineAPI>(
-        device.ref(), slot.owner<ClassicMD::ClassicMD>()->laws());
+        gpu->device(), slot.owner<ClassicMD::ClassicMD>()->laws());
 }
 constinit const Lattice::Implementation implementations[] = {
     Lattice::implementation<BoundaryCondition, composeCpuWalls>("Cpu"),
@@ -189,15 +188,15 @@ constinit const Lattice::Implementation implementations[] = {
 
 ```text
 # ориентировочно
-step         device = host                    по умолчанию для всех стадий
-├── predict  device = host     Cpu
+step         device = cpu0                    по умолчанию для всех стадий
+├── predict  device = cpu0     Cpu
 ├── forces   device = gpu0     Wgpu           переопределено у стадии
-└── correct  device = host-x16 Cpu            тот же домен памяти, другой исполнитель
+└── correct  device = cpu0-x16 Cpu            тот же домен памяти, другой исполнитель
 ```
 
 **Устройство и домен — не одно и то же.** Устройство — это исполнитель плюс домен его
-памяти. `host` (один поток) и `host-x16` (пул на 16 потоков) работают в одном домене
-host-памяти. Переход между ними ничего не копирует: следующая стадия получает alias.
+памяти. `cpu0` (один поток) и `cpu0-x16` (пул на 16 потоков) работают в одном домене —
+памяти узла NUMA 0. Устройство CPU — узел NUMA: два сокета — два устройства с разной памятью. Переход между ними ничего не копирует: следующая стадия получает alias.
 Transfer работает, только когда меняется домен.
 
 **Писатель Dataset — задача, а не устройство.** Позиции принадлежат симуляции. Стадии
@@ -207,9 +206,9 @@ Transfer работает, только когда меняется домен.
 
 ```text
 # ориентировочно — один шаг, позиции
-predict (host)    пишет x  → версия 41 в host
-forces  (gpu0)    читает x → exact 41: host → gpu0;  пишет f → версия 17 в gpu0
-correct (host)    читает f → exact 17: gpu0 → host;  пишет x, v → версия 42 в host
+predict (cpu0)    пишет x  → версия 41 в cpu0
+forces  (gpu0)    читает x → exact 41: cpu0 → gpu0;  пишет f → версия 17 в gpu0
+correct (cpu0)    читает f → exact 17: gpu0 → cpu0;  пишет x, v → версия 42 в cpu0
 ```
 
 Что для этого нужно:
@@ -355,13 +354,14 @@ for (const Parallel::Part& part : split.parts(positions)) {
 данные берёт через Context у владельца, реализацию отрисовки — своим слотом.
 
 ```cpp
-// ориентировочно — Graphics compose.cpp
+// Graphics compose.cpp, сокращённо
 auto composeSpheres(NodeBuild& node) {
-    auto device = node.mount<Wgpu::Device>();
-    auto source = node.mount<ParticleDynamics::ParticleSourceAPI>();
-    auto positions = node.emplace<Transfer::Input>("positions", source->positions(), device->provider());
+    auto particles = node.mount<ParticleDynamics::ParticleSourceAPI>().ref();
+    auto gpu = node.mount<Machine::GpuDevice>().ref();
+    auto positions = input(node, "positions", particles->positions(), gpu->memory());
+    // … kinds, палитра style и её вход palette
     node.addSlot<SphereRenderer>("renderer");          // Impostor; программа — при первом draw
-    return node.construct<Spheres, SceneObject>(positions);
+    return node.construct<Spheres, SceneObject>(positions, kinds, palette);
 }
 // configure: spheres->setRenderer(node.find<SphereRenderer>("renderer"))
 ```
@@ -373,13 +373,34 @@ auto composeSpheres(NodeBuild& node) {
 - **Graphics не знает о симуляции.** `ParticleSourceAPI` и `BoundarySourceAPI` — контракты
   библиотек. Graphics знает «позиции и виды» и «геометрию», а не MD.
 
+### Материалы
+
+Материал — как поверхность отвечает на свет, отдельно от геометрии и от того, какие данные
+выбирают материал.
+
+| Что | Где |
+| --- | --- |
+| `Material` — базовый цвет и непрозрачность, свечение, параметры модели освещения | POD с общей раскладкой CPU/WGSL; одна запись для всех реализаций отрисовки |
+| Модель освещения — как параметры материала и свет сцены дают цвет | слот `lighting` у `Render`: `BlinnPhong`, позже `Pbr`; реализация даёт WGSL-функцию `shade`, реализации отрисовки собирают с ней свой шейдер |
+| Раскраска — какой материал у элемента | у объекта: один материал на объект, по виду (колонка u32 → строка таблицы), позже по значению (колонка f32 → цветовая шкала) |
+| Геометрия — радиус сферы | у объекта, рядом с раскраской: константа, по виду или колонка; не часть материала |
+
+Сферы атомов красятся по виду: таблица видов — ребёнок самих сфер (`Spheres:atoms/kinds`):
+цвет, непрозрачность, параметры модели и радиус по строке на вид. Это обычная
+`Lattice::Table`: задаётся в конфигурации и правится из CLI. Таблица публикуется Dataset'ом и
+читается входом на GPU, как остальные данные сфер. Значения по умолчанию для атомов даёт
+адаптер колонок `AtomData`, без знания Graphics о ClassicMD.
+
+Смена модели освещения не пересоздаёт объекты: реализации отрисовки получают её в
+`configure` и пересобирают только программу.
+
 ### Минимальная ветка
 
 ```cpp
-// ориентировочно — всё, что собирает compose Graphics
+// всё, что собирает compose Graphics
 extern "C" void compose(NodeBuild root) {
-    auto device = root.mount<Wgpu::Device>();
-    auto render = root.construct<Render, FrameAPI>(device.ref(), root.require<WindowAPI>("window"));
+    auto gpu = root.mount<Machine::GpuDevice>().ref();
+    auto render = root.construct<Render, FrameAPI>(gpu->device(), root.require<WindowAPI>("window"));
     render.param("cursor", render->cursor());
     auto main = root.branch("main");
     auto camera = main.emplace<Camera>("camera");
@@ -392,10 +413,9 @@ extern "C" void compose(NodeBuild root) {
 Содержимое сцены задаёт конфигурация:
 
 ```toml
-# ориентировочно — config/Scene.toml
+# config/Scene.toml
 [Shell.render.main.Spheres.atoms]            # позиции и виды симуляции
 [Shell.render.main.Walls.vessel]             # SdfMesh по геометрии симуляции + MeshObject
-display = "shaded"
 color = [0.55, 0.65, 0.75]
 [Shell.render.main.Light.sun]
 direction = [-0.4, -1.0, -0.6]
@@ -409,10 +429,10 @@ direction = [-0.4, -1.0, -0.6]
 ```text
 Root
 ├── Nodes
-│   └── self
-│       ├── host [Device]                    CPU
-│       └── gpu0 [Device]                    Wgpu::Device, провайдер и транспорт Transfer
-├── ClassicMD::Universe1 [service]           focus<Device> = host
+│   └── self [Node]                          описание машины, события доставок
+│       ├── cpu0 [CpuDevice]                 узел NUMA 0, host; его память
+│       └── gpu0 [GpuDevice]                 Wgpu::Device и его память
+├── ClassicMD::Universe1 [service]           focus<Device> = cpu0
 │   ├── commands, data, atoms                владельцы данных
 │   ├── published [ParticleSourceAPI, BoundarySourceAPI]   Source позиций, видов, границ, палитры
 │   ├── space, laws
@@ -438,53 +458,3 @@ Root
 
 С разбиением появляются `Universe1/part<N>` с `placement`, а с кластером — удалённые ноды в
 `Nodes`. Форма веток при этом не меняется.
-
-## Что меняется в текущем коде
-
-| Сейчас | Цель |
-| --- | --- |
-| `compose` Graphics собирает частицы, палитру, границы, стенки, торус, слоты pipeline | только `Render`, вьюпорт `main`, камера, слот контроллера |
-| `ParticleSystemAPI`: частицы, границы и очередь для копий | `ParticleSourceAPI`, `BoundarySourceAPI`: Source версий, без команд читателей |
-| `GpuSoA::CpuSource` — копия командой очереди | Source позиций у симуляции → `Transfer::Input` у объекта |
-| `GpuBoundaries` | `Input` границ → `GpuGeometry` по lease |
-| `GpuPalette` | частный случай `Transfer::Input` |
-| слоты `spherePipeline`/`meshPipeline` у `Render` | слот `renderer` у объекта; программа лениво, через кэш `RenderLayout` |
-| `SpherePipeline`/`MeshPipeline` | `SphereRenderer`/`MeshRenderer` |
-| реализация в конструкторе объекта | реализация из `configure`: смена не пересобирает объект |
-| `SdfMesh::update` в `onMaintain` | prepare-часть кадра |
-| `Render`: draw + present | draw в Target, present отдельно |
-| торус-демо в `compose` | меш из файла ([конфигурация](../plans/Infrastructure.md#конфигурация-проекта)) или удалить |
-
-## Решения, которые нужно подтвердить
-
-1. **Названия:** конвейер / стадия / операция / реализация / программа / вход, а
-   `SphereRenderer` вместо `SpherePipeline`.
-2. **Слот у потребителя реализации и ленивая программа** вместо ленивых слотов в ядре.
-   Цена: у каждого объекта свой узел реализации, а общая только программа через кэш.
-3. **Контракты источников с Transfer::Source** вместо `ParticleSystemAPI` с очередью.
-   Читатели больше не ставят команды в очередь симуляции.
-4. **Устройство у каждой стадии.** Писатель Dataset — задача. Стадии публикуют версии по
-   очереди в своих доменах, исполнитель конвейера доставляет их следующей стадии (exact
-   или alias). Dataset разбиты по группам колонок.
-5. **Явный выбор реализации по виду устройства**, пока нет планировщика.
-6. **Объявление доступа стадий** сначала в LatticeLab (обёртка стадии и исполнитель),
-   затем в ядре Lattice.
-
-## Порядок перехода
-
-Каждый шаг можно проверить отдельно.
-
-1. **Минимальная ветка Graphics.** Новые названия, слот `renderer` у объекта, реализация
-   через `configure`, ленивая программа, `Spheres`/`Walls` из каталога через Context. Пока
-   на старом `ParticleSystemAPI`.
-2. **Контракты источников.** Симуляция публикует Source, `Transfer::Input` обобщает `GpuPalette`;
-   `CpuSource` и `GpuBoundaries` удаляются.
-3. **Части кадра.** Prepare/draw/present, Target без окна, проверка offscreen.
-4. **Стадии на разных устройствах.** Dataset по группам колонок, объявление доступа,
-   исполнитель конвейера, Source с записью из любого домена, exact. Проверка: шаг
-   `predict (host) → forces (gpu0) → correct (host)` совпадает с шагом целиком на CPU, а
-   шаг на одном устройстве не медленнее нынешнего по бенчу.
-5. **Бэкенды в шаге.** Слоты `Cpu | Wgpu` у стадий, `device` у стадии, эквивалентность и
-   бенч.
-6. **Дальше по существующим планам:** ветка `Nodes`, хранилище реплик домена, доступ
-   стадий и программа перемещений, разделы.

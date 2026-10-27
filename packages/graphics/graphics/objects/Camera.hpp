@@ -1,7 +1,7 @@
 #pragma once
 
-#include "Ray.hpp"
-#include "SceneObject.hpp"
+#include <graphics/Ray.hpp>
+#include <graphics/SceneObject.hpp>
 #include <glm/glm.hpp>
 #include <glm/ext/matrix_clip_space.hpp>
 

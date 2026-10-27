@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <span>
 #include <string>
 
@@ -10,16 +11,12 @@
 #include <Lattice/tools/Exception.hpp>
 #include <wgpu/CommandList.hpp>
 #include <wgpu/ComputePass.hpp>
-#include <wgpu/ShaderSource.hpp>
+#include <wgpu/ShaderFile.hpp>
+#include <transfercpu/Storage.hpp>
 
 namespace {
 
 using Error = Lattice::Exception<SdfMesh>;
-
-constexpr unsigned char Shader[] = {
-#include "SdfMesh.wgsl.h"
-};
-static_assert(Wgpu::shaderConstant(Shader, "BRICK") == SdfMesh::Brick);
 
 struct Params {
     glm::vec4 origin;
@@ -32,7 +29,14 @@ struct Counters { uint32_t slots, vertices, indices, edges; };
 constexpr uint32_t BrickCells = SdfMesh::Brick * SdfMesh::Brick * SdfMesh::Brick;
 constexpr uint32_t BrickCorners = (SdfMesh::Brick + 1) * (SdfMesh::Brick + 1) * (SdfMesh::Brick + 1);
 constexpr uint32_t SlotWords = BrickCorners + BrickCells;
-static_assert(Wgpu::shaderConstant(Shader, "SLOT_WORDS") == SlotWords);
+
+/// The kernel text; its constants mirror the C++ code and are checked when it is read.
+std::string kernelSource() {
+    auto text = Wgpu::readShader(std::filesystem::path(GRAPHICS_SHADERS) / "SdfMesh.wgsl");
+    Wgpu::requireShaderConstant(text, "BRICK", SdfMesh::Brick, "sdf-mesh");
+    Wgpu::requireShaderConstant(text, "SLOT_WORDS", SlotWords, "sdf-mesh");
+    return text;
+}
 
 constexpr std::array<Wgpu::LayoutEntry, 9> Entries{{
     {.binding = 0, .type = Wgpu::BindingType::ReadOnlyStorage, .visibility = Wgpu::ShaderStage::Compute},
@@ -56,9 +60,8 @@ std::unique_ptr<Wgpu::Buffer> storage(Wgpu::Device& device, uint64_t bytes, cons
 
 struct SdfMesh::Pipelines {
     Pipelines(Wgpu::Device& device, Wgpu::BindingLayout& layout, const Boundaries::Program& program)
-        : shader(device, {.source = std::string(Boundaries::Wgpu::geometrySource()) +
-                                    Boundaries::Wgpu::generateDistance(program, "sdfDistance") +
-                                    std::string(Wgpu::shaderText(Shader)),
+        : shader(device, {.source = Boundaries::Wgpu::geometrySource() +
+                                    Boundaries::Wgpu::generateDistance(program, "sdfDistance") + kernelSource(),
                           .label = "sdf-mesh"}),
           clear(device, shader, {.layouts = {&layout}, .entry = "clear", .label = "sdf-mesh/clear"}),
           classify(device, shader, {.layouts = {&layout}, .entry = "classify", .label = "sdf-mesh/classify"}),
@@ -71,8 +74,8 @@ struct SdfMesh::Pipelines {
     Wgpu::ComputePipeline clear, classify, sample, place, connect, outline;
 };
 
-SdfMesh::SdfMesh(Wgpu::Device& device, const GpuBoundaries& boundaries, uint32_t resolution)
-    : GpuMesh(device, "sdf-mesh"), resolution(resolution), boundaries_(boundaries), device_(device),
+SdfMesh::SdfMesh(Wgpu::Device& device, Transfer::Input* boundaries, uint32_t resolution)
+    : GpuMesh(device, "sdf-mesh"), resolution(resolution), input_(boundaries), device_(device),
       layout_(device, Entries, "sdf-mesh"),
       params_(device, {.size = sizeof(Params),
                        .usage = Wgpu::BufferUsage::Uniform | Wgpu::BufferUsage::CopyDestination,
@@ -86,8 +89,23 @@ SdfMesh::SdfMesh(Wgpu::Device& device, const GpuBoundaries& boundaries, uint32_t
 
 SdfMesh::~SdfMesh() = default;
 
+void SdfMesh::set(const Boundaries::Space& space, Boundaries::Program program) {
+    space_.emplace(space);
+    if (geometry_)
+        geometry_->upload(std::move(program));
+    else
+        geometry_ = std::make_unique<Boundaries::Wgpu::GpuGeometry>(device_, std::move(program));
+    ++version_;
+}
+
 bool SdfMesh::update() {
-    if (boundaries_.version() == builtVersion_ && resolution == builtResolution_) return false;
+    if (input_)
+        if (const auto latest = input_->latest(); latest && latest->stamp() != arrived_) {
+            auto published = Boundaries::Published::decode(Transfer::Cpu::map(*latest));
+            set(published.space, std::move(published.program));
+            arrived_ = latest->stamp();
+        }
+    if (version_ == builtVersion_ && resolution == builtResolution_) return false;
     build();
     return true;
 }
@@ -179,10 +197,10 @@ bool SdfMesh::run(const Boundaries::Wgpu::GpuGeometry& geometry) {
 }
 
 void SdfMesh::build() {
-    builtVersion_ = boundaries_.version();
+    builtVersion_ = version_;
     builtResolution_ = resolution;
-    const auto* geometry = boundaries_.geometry();
-    const auto* space = boundaries_.space();
+    const auto* geometry = geometry_.get();
+    const auto* space = space_ ? &*space_ : nullptr;
     if (!geometry || !space) {
         setIndexCount(0);
         setEdgeCount(0);

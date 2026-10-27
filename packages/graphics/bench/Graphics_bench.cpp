@@ -13,11 +13,11 @@
 #include <lbm-runner/Main.hpp>
 #include <boundaries/Shape.hpp>
 #include <boundaries/Space.hpp>
-#include <graphics/Camera.hpp>
-#include <graphics/GpuBoundaries.hpp>
+#include <graphics/objects/Camera.hpp>
 #include <graphics/GpuMesh.hpp>
-#include <graphics/Light.hpp>
-#include <graphics/MeshObject.hpp>
+#include <graphics/objects/Light.hpp>
+#include <graphics/objects/MeshObject.hpp>
+#include <graphics/renderers/ShadedMesh.hpp>
 #include <graphics/MeshShapes.hpp>
 #include <graphics/SdfMesh.hpp>
 #include <graphics/RenderLayout.hpp>
@@ -104,7 +104,8 @@ namespace {
 struct MeshFrame : Lattice::Fixture {
     static constexpr bool Reuse = true;
     explicit MeshFrame(size_t triangles)
-        : target({1920, 1080}), mesh(device(), torus(triangles), "bench/torus"), object(target.layout, mesh) {
+        : target({1920, 1080}), mesh(device(), torus(triangles), "bench/torus"), renderer(target.layout), object(mesh) {
+        object.setRenderer(&renderer);
         target.camera.setPosition({0.0f, 0.6f, 2.4f});
         target.viewport.setObjects({&object});
     }
@@ -116,6 +117,7 @@ struct MeshFrame : Lattice::Fixture {
 
     Target target;
     GpuMesh mesh;
+    ShadedMesh renderer;
     MeshObject object;
 };
 
@@ -129,22 +131,22 @@ BENCH_GROUPED(Mesh, Solid, MeshFrame, "lit torus of N triangles, 1920×1080") {
 
 BENCH_GROUPED(Mesh, Triangles, MeshFrame, "the same torus with its triangles over it") {
     bench.measure<MeshFrame>([](MeshFrame& frame, Trace& trace) {
-        frame.object.triangles = true;
+        frame.object.style.triangles = true;
         frame.target.draw(trace);
     });
 }
 
 BENCH_GROUPED(Mesh, HiddenVisible, MeshFrame, "the same torus, visible and dashed hidden lines") {
     bench.measure<MeshFrame>([](MeshFrame& frame, Trace& trace) {
-        frame.object.display = "hidden-visible";
+        frame.object.style.display = "hidden-visible";
         frame.target.draw(trace);
     });
 }
 
 BENCH_GROUPED(Mesh, Transparent, MeshFrame, "the same torus at half opacity, both sides") {
     bench.measure<MeshFrame>([](MeshFrame& frame, Trace& trace) {
-        frame.object.opacity = 0.5f;
-        frame.object.cullBack = false;
+        frame.object.style.opacity = 0.5f;
+        frame.object.style.cullBack = false;
         frame.target.draw(trace);
     });
 }
@@ -154,16 +156,16 @@ namespace {
 struct ContainerMesh : Lattice::Fixture {
     static constexpr bool Reuse = true;
     explicit ContainerMesh(size_t resolution)
-        : target({1920, 1080}), boundaries(device()), mesh(device(), boundaries, uint32_t(resolution)),
-          object(target.layout, mesh) {
-        boundaries.set(Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), container());
+        : target({1920, 1080}), mesh(device(), nullptr, uint32_t(resolution)), renderer(target.layout), object(mesh) {
+        object.setRenderer(&renderer);
+        mesh.set(Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), container());
         mesh.build();
         target.viewport.setObjects({&object});
     }
 
     Target target;
-    GpuBoundaries boundaries;
     SdfMesh mesh;
+    ShadedMesh renderer;
     MeshObject object;
 };
 

@@ -33,6 +33,7 @@ public:
     void setBindings(uint32_t group, Wgpu::BindingSet& bindings);
     void draw(uint32_t vertexCount, uint32_t instanceCount = 1, uint32_t firstVertex = 0);
     void end();
+    void keepAlive(std::shared_ptr<const void> pin) { commands_.keepAlive(std::move(pin)); }
 
 private:
     void begin(WGPUTextureView target, Color clear, Wgpu::Texture* depth,

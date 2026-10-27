@@ -6,8 +6,8 @@
 #include "RenderPass.hpp"
 #include <wgpu/Resources.hpp>
 
-#include "Camera.hpp"
-#include "Light.hpp"
+#include <graphics/objects/Camera.hpp>
+#include <graphics/objects/Light.hpp>
 #include "RenderLayout.hpp"
 #include "SceneObject.hpp"
 #include "ViewportArea.hpp"

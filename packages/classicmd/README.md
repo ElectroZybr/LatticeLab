@@ -3,7 +3,7 @@
 Пакет Lattice: `compose.cpp` собирает ветку классической MD. Остальное — обычные классы.
 
 ```text
-ClassicMD:<name> [service]     ClassicMD (shared ParticleSystemAPI) → atoms, commands, space
+ClassicMD:<name> [service]     ClassicMD (shared ParticleSourceAPI, BoundarySourceAPI) → atoms, commands, space
 │                              param cell_size, action step
 ├── Queue:commands             очередь потока симуляции
 ├── AtomData:data              NamedSoA, Table (view/addRow)
@@ -22,7 +22,7 @@ ClassicMD:<name> [service]     ClassicMD (shared ParticleSystemAPI) → atoms, c
 Шаг ведёт интегратор: его схема решает, когда двигать частицы, а когда выполнить `step`.
 `step` — конвейер узлов (`Lattice::Pipeline`, ядро). Его стадии реализуют контракты
 `ParticleDynamics`: граничные условия (`BoundaryCondition`) — в `boundary`, силы
-(`ForceField`: стенки, позже LJ, кулон) — в `forces`; новая сила — узел в `forces`,
+(`ForceField`, например стенки) — в `forces`; новая сила — узел в `forces`,
 порядок — порядок детей. Интегратор — слот: реализации объявляют пакеты (`Verlet` — этот), одна
 заполняет его сама, несколько — выбор `integrator`. `configure` пакета назначает стадии
 (`Lattice::configurePipelines`) и отдаёт симуляции интегратор слота (`setIntegrator`):
@@ -30,12 +30,15 @@ ClassicMD:<name> [service]     ClassicMD (shared ParticleSystemAPI) → atoms, c
 
 `ClassicMD::run()` шагает симуляцию с периодом (по умолчанию 16 мс) до `requestStop` и
 между шагами выполняет команды очереди `commands` (`Tasks::Queue`). Поток `run` —
-единственный владелец состояния. Экспорты привязаны к очереди (`executeOn(commands)`).
-Копия частиц и границ для рендера — тоже команды. Без `run` команды выполняются сразу
-у вызывающего.
+единственный владелец состояния. Экспорты привязаны к очереди (`executeOn(commands)`). Без `run` команды выполняются сразу у
+вызывающего.
 
-Симуляция не знает о рендере и WGPU. Для читателей она публикует себя как
-`ParticleSystemAPI`: частицы и `boundaries()` (коробка, программа, версия).
+Симуляция не знает о рендере и WGPU. Читателям она отдаёт опубликованные данные
+(`Transfer::Source` в host-памяти домена `Nodes/self/cpu0`): после каждого шага — позиции
+(колонки x, y, z) и виды (`DataId`, только при изменении), при смене коробки или формы —
+границы (`Boundaries::Published`). Контракты — `ParticleDynamics::ParticleSourceAPI` и
+`Boundaries::BoundarySourceAPI`; кто читает и где, симуляция не знает, в её поток читатели
+не заходят.
 
 ```toml
 [Startup]

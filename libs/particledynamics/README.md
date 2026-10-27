@@ -8,7 +8,7 @@ Header-only библиотека (`libs/`, цель `ParticleDynamics`): обы�
 | `ParticleStorage.hpp` | `ParticleStorage : StdData::SoA` — позиции, скорости, силы; подвижные частицы первыми |
 | `IntegratorAPI.hpp` | схема шага: когда двигать частицы, запускать остальной шаг и обновлять скорости |
 | `ForceField.hpp`, `BoundaryCondition.hpp` | контракты стадий шага |
-| `ParticleSystemAPI.hpp` | частицы, границы и очередь симуляции для потребителей |
+| `ParticleSource.hpp` | `ParticleSourceAPI` — позиции и виды частиц как Dataset для читателей; `publishColumns<Tags...>` — публикация колонок `SoA` одним блоком |
 
 Сетка соседей вернётся вместе с `Space` ([границы](../../docs/ru/plans/Simulation.md#границы-симуляции)).
 

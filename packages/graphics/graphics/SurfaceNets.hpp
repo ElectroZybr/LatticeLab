@@ -5,7 +5,7 @@
 
 #include <glm/vec3.hpp>
 
-#include "MeshData.hpp"
+#include <graphics/MeshData.hpp>
 
 /// A box split into cells; samples are taken at the (cells + 1)³ corners, x fastest.
 struct SurfaceGrid {

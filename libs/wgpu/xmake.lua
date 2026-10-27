@@ -13,7 +13,7 @@ target("Wgpu")
     add_headerfiles("(wgpu/*.hpp)")
     add_includedirs(".", {public = true})
     add_packages("wgpu-native", {public = true})
-    -- GpuSoA mirrors StdData::SoA tables; the copy is a command of the owner queue.
+    -- GpuSoA uploads StdData::SoA tables; Tasks for the CPU side of tests and benches.
     add_deps("StdData", "Tasks", {public = true})
     -- Standalone Logger and header-only utilities; no runtime linkage.
     add_packages("lattice-logger", {public = true})

@@ -12,7 +12,7 @@
 | `ComputePipeline`, `ComputePass` | Compute-шейдер на явных layout'ах; проход (RAII): `setPipeline`, `setBindings`, `dispatch`; `workgroups(n, size)` |
 | `Device::submitWrites`, `onSubmittedWorkDone`, `mapReadAsync`, `progress` | Неблокирующая отправка queue writes, completion префикса очереди, mapping и обслуживание событий |
 | `Device::readBuffer`, `Device::wait` | Чтение буфера на CPU с ожиданием (тесты, проверки — не путь кадра), ожидание завершения работы GPU |
-| `GpuSoA` | Таблица колонок на GPU (`Lattice::Table`); зеркало CPU-таблицы (`CpuSource`: копия — команда очереди владельца) или GPU-владеемая |
+| `GpuSoA` | Таблица колонок на GPU (`Lattice::Table`); копия CPU-таблицы (`upload`) или GPU-владеемая; данные другого потока или устройства приходят через Transfer |
 
 Рендерные примитивы (`Surface`, `RenderPass`, `RenderPipeline`) — в `Graphics.core`: они
 строятся на этой библиотеке, но вычислительные бэкенды их не видят. Пакет `WGPU` публикует

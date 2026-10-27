@@ -11,7 +11,7 @@ target("ClassicMD")
     set_kind("shared")
     set_targetdir(".")
     add_files("compose.cpp")
-    add_deps("Lattice", "ClassicMD.core")
+    add_deps("Lattice", "ClassicMD.core", "Machine")
 
 target("ClassicMD.tests")
     add_packages("lattice-test")

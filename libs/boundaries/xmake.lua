@@ -15,6 +15,8 @@ target("Boundaries")
     add_packages("glm", {public = true})
     -- Header-only Lattice::Exception; no runtime linkage.
     add_packages("lattice", {links = {}, syslinks = {}, public = true})
+    -- Transfer::Source under BoundarySourceAPI: boundaries as published data.
+    add_deps("Transfer", {public = true})
 
 target("Boundaries.cpu")
     set_kind("static")

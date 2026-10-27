@@ -13,6 +13,10 @@ struct DatasetId {
     auto operator<=>(const DatasetId&) const = default;
 };
 
+// A new identity, unique to this run of the process: the high part is random per process,
+// the low part counts. For owners that have no identity of their own to derive one from.
+DatasetId uniqueDataset();
+
 struct DomainId {
     std::uint64_t value{};
     auto operator<=>(const DomainId&) const = default;

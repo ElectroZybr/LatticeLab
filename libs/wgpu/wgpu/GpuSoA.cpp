@@ -28,22 +28,7 @@ bool sameLayout(const std::vector<GpuSoA::Column>& a, const std::vector<GpuSoA::
 
 GpuSoA::GpuSoA(Device& device, std::string label) : device_(device), label_(std::move(label)) { allocate(4); }
 
-GpuSoA::GpuSoA(Device& device, CpuSource source, std::string label) : GpuSoA(device, std::move(label)) {
-    source_ = &source.table;
-    owner_ = &source.owner;
-    attached_ = true;
-    requestCopy();
-}
-
 GpuSoA::~GpuSoA() = default;
-
-void GpuSoA::requestCopy() {
-    if (!attached_ || !wanted() || pending_.exchange(true)) return;
-    owner_->post([this] {
-        upload(*source_);
-        pending_ = false;
-    });
-}
 
 size_t GpuSoA::rows() const noexcept {
     std::lock_guard lock(mutex_);

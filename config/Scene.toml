@@ -1,6 +1,13 @@
-# The scene of the main viewport.
+# The scene of the main viewport: what it shows comes from the catalog of Graphics.
 [Shell.render.main]
-controller = "FreeCamera"          # FreeCamera, OrbitCamera, TrackballCamera, Camera2D
+controller = "TrackballCamera"          # FreeCamera, OrbitCamera, TrackballCamera, Camera2D
+
+# Spheres of the published particles; their palette is `style`.
+[Shell.render.main.Spheres.atoms]
+
+# The walls of the published boundaries, a surface built on the GPU.
+[Shell.render.main.Walls.vessel]
+color = [0.55, 0.65, 0.75]
 
 [Shell.render.main.Light.sun]
 color = [1.0, 0.96, 0.9]

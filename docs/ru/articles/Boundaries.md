@@ -11,7 +11,7 @@
 | `libs/boundaries/boundaries` — цель `Boundaries` | модель: `Space`, `Shape`/`Program`, материалы, законы (параметры и смысл), `ParticleLayout`, проверки конфигурации | `glm`; без runtime Lattice, без бэкендов, без предметной области |
 | `libs/boundaries/boundariescpu` — `Boundaries.cpu` | стековая машина `Geometry`, `Walls`, `wrapPositions`, проверки, аниматор на CPU по `StdData::SoA` | `Boundaries`, `StdData` |
 | `libs/boundaries/boundarieswgpu` — `Boundaries.wgpu` | WGSL-стековая машина и законы, compute-проход по `GpuSoA` | `Boundaries`, `libs/wgpu` |
-| `libs/boundaries/boundariescuda` — `Boundaries.cuda` | позже | `Boundaries`, `libs/cuda` |
+| `libs/boundaries/boundariescuda` — `Boundaries.cuda` | не реализован | `Boundaries`, `libs/cuda` |
 | `packages/classicmd` (`compose.cpp`) | узлы `Space`/`Geometry`/`Walls`/аниматора в ветке симуляции, параметры под `executeOn(commands)`, выбор бэкенда | бэкенд-цель |
 | `packages/graphics` | объект сцены отрисовки геометрии (трассировка лучей по SDF) | `Boundaries.wgpu` (общая WGSL-машина) |
 
@@ -78,8 +78,8 @@
 ## Материалы
 
 Программа возвращает номер материала ближайшей поверхности; таблица материалов хранит
-закон отклика и его параметры. Сейчас — один материал по умолчанию на всё тело, номер уже
-есть в результате и в буфере, полная таблица — позже.
+закон отклика и его параметры. Один материал по умолчанию на всё тело; номер есть в результате и в буфере, таблицы
+материалов нет.
 
 ## Walls: законы отклика
 

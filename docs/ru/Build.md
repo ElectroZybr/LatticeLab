@@ -42,7 +42,7 @@ xmake build -y -r <цели, которые его используют>
 ```toml
 [Startup]
 StdIo = "on"
-WGPU = "on"
+Nodes = "on"                # ресурсы машины: домены памяти, GPU
 ClassicMD.Universe1 = "on"
 Shell = ["on", "host"]      # сервис в host-потоке (окно)
 CLI = ["on"]

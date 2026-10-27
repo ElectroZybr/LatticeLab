@@ -1,25 +1,27 @@
-#include <filesystem>
 #include <string>
 #include <string_view>
 
 #include <glm/vec3.hpp>
 #include <Lattice/Composition.hpp>
-#include <actions/InputTargetAPI.hpp>
-#include <graphics/Camera.hpp>
-#include <graphics/GpuBoundaries.hpp>
-#include <graphics/GpuMesh.hpp>
 #include <Lattice/tools/TypeName.hpp>
-#include <graphics/Light.hpp>
-#include <graphics/MeshObject.hpp>
-#include <graphics/MeshShapes.hpp>
-#include <graphics/SdfMesh.hpp>
+#include <actions/InputTargetAPI.hpp>
+#include <boundaries/BoundarySource.hpp>
+#include <graphics/objects/Camera.hpp>
+#include <graphics/objects/Light.hpp>
+#include <graphics/objects/MeshObject.hpp>
+#include <graphics/objects/Spheres.hpp>
+#include <graphics/Palette.hpp>
 #include <graphics/Render.hpp>
-#include <graphics/Spheres.hpp>
+#include <graphics/renderers/ImpostorSpheres.hpp>
+#include <graphics/renderers/ShadedMesh.hpp>
+#include <graphics/SdfMesh.hpp>
 #include <graphics/TransformMode.hpp>
 #include <graphics/Viewport.hpp>
-#include <particledynamics/ParticleSystemAPI.hpp>
+#include <machine/CpuDevice.hpp>
+#include <machinewgpu/GpuDevice.hpp>
+#include <particledynamics/ParticleSource.hpp>
 #include <shell/WindowAPI.hpp>
-#include <wgpu/GpuSoA.hpp>
+#include <transfer/Input.hpp>
 
 namespace {
 
@@ -59,23 +61,90 @@ constexpr Lattice::Implementation controller() {
 }
 
 void exportMesh(Lattice::ObjectBuild<MeshObject>& mesh) {
-    mesh.param("display", &MeshObject::display)
+    auto& style = mesh->style;
+    mesh.param("display", style.display)
         .choices({"shaded", "shaded-edges", "hidden-removed", "hidden-visible", "wireframe"});
-    mesh.param("color", &MeshObject::color);
-    mesh.param("opacity", &MeshObject::opacity).range(0.0f, 1.0f);
-    mesh.param("specular", &MeshObject::specular);
-    mesh.param("shininess", &MeshObject::shininess);
-    mesh.param("cullBack", &MeshObject::cullBack);
-    mesh.param("fillColor", &MeshObject::fillColor);
-    mesh.param("edgeColor", &MeshObject::edgeColor);
-    mesh.param("edgeWidth", &MeshObject::edgeWidth).range(0.1f, 16.0f);
-    mesh.param("hiddenColor", &MeshObject::hiddenColor);
-    mesh.param("hiddenWidth", &MeshObject::hiddenWidth).range(0.1f, 16.0f);
-    mesh.param("dashLength", &MeshObject::dashLength);
-    mesh.param("creaseAngle", &MeshObject::creaseAngle).range(0.0f, 180.0f);
-    mesh.param("triangles", &MeshObject::triangles);
-    mesh.param("triangleColor", &MeshObject::triangleColor);
-    mesh.param("triangleWidth", &MeshObject::triangleWidth).range(0.1f, 16.0f);
+    mesh.param("color", style.color);
+    mesh.param("opacity", style.opacity).range(0.0f, 1.0f);
+    mesh.param("specular", style.specular);
+    mesh.param("shininess", style.shininess);
+    mesh.param("cullBack", style.cullBack);
+    mesh.param("fillColor", style.fillColor);
+    mesh.param("edgeColor", style.edgeColor);
+    mesh.param("edgeWidth", style.edgeWidth).range(0.1f, 16.0f);
+    mesh.param("hiddenColor", style.hiddenColor);
+    mesh.param("hiddenWidth", style.hiddenWidth).range(0.1f, 16.0f);
+    mesh.param("dashLength", style.dashLength);
+    mesh.param("creaseAngle", style.creaseAngle).range(0.0f, 180.0f);
+    mesh.param("triangles", style.triangles);
+    mesh.param("triangleColor", style.triangleColor);
+    mesh.param("triangleWidth", style.triangleWidth).range(0.1f, 16.0f);
+}
+
+// Renderers on the slot of a scene object: built on the layout of the render that owns
+// it; their programs are built on the first draw.
+auto composeImpostorSpheres(NodeBuild& slot) {
+    return slot.construct<ImpostorSpheres, SphereRenderer>(slot.owner<Render>()->layout());
+}
+
+auto composeShadedMesh(NodeBuild& slot) {
+    return slot.construct<ShadedMesh, MeshRenderer>(slot.owner<Render>()->layout());
+}
+
+// A version of `source` in `domain`, followed while the input lives; closed when it
+// retires, destroyed once drained and released by the draws that used it.
+Lattice::ObjectBuild<Transfer::Input> input(NodeBuild& node, std::string_view name, Transfer::Source& source,
+                                            Transfer::DomainAPI& domain) {
+    auto in = node.emplace<Transfer::Input>(name, source, domain);
+    in.onRetire([](Transfer::Input& self) { self.close(); });
+    in.readyToDestroy([](const Transfer::Input& self) { return self.idle(); });
+    return in;
+}
+
+// Spheres of the particles the tree publishes (ParticleSourceAPI): their centers and
+// kinds on the GPU, a palette of their own and a renderer slot. Without a source of
+// particles there is nothing to build.
+auto composeSpheres(NodeBuild& node) {
+    auto particles = node.mount<ParticleDynamics::ParticleSourceAPI>().ref();
+    auto gpu = node.mount<Machine::GpuDevice>().ref();
+    auto host = node.mount<Machine::CpuDevice>().ref();
+    auto positions = input(node, "positions", particles->positions(), gpu->memory());
+    Transfer::Input* kinds = nullptr;
+    if (auto* source = particles->kinds()) kinds = input(node, "kinds", *source, gpu->memory()).get();
+    auto style = node.emplace<Palette>("style", host->memory().provider());
+    style.param("color", &Palette::color, [](Palette& self, const glm::vec3& color) -> Lattice::ParamResult {
+        self.color = color;
+        self.publish();
+        return {};
+    });
+    style
+        .param("radius", &Palette::radius,
+               [](Palette& self, const float& radius) -> Lattice::ParamResult {
+                   self.radius = radius;
+                   self.publish();
+                   return {};
+               })
+        .range(0.001f, 100.0f);
+    auto palette = input(node, "palette", style->source(), gpu->memory());
+    node.addSlot<SphereRenderer>("renderer");
+    return node.construct<Spheres, SceneObject>(positions, kinds, palette);
+}
+
+// The walls of the boundaries the tree publishes (BoundarySourceAPI): their blocks in
+// host memory, the surface as a mesh built on the GPU, a mesh object and its renderer.
+auto composeWalls(NodeBuild& node) {
+    auto boundaries = node.mount<Boundaries::BoundarySourceAPI>().ref();
+    auto host = node.mount<Machine::CpuDevice>().ref();
+    auto gpu = node.mount<Machine::GpuDevice>().ref();
+    auto published = input(node, "boundaries", boundaries->boundaries(), host->memory());
+    auto mesh = node.emplace<SdfMesh>("mesh", gpu->device(), published.get(), 128u);
+    mesh.param("resolution", &SdfMesh::resolution).range(8u, 1024u);
+    mesh.onMaintain([](SdfMesh& self) { self.update(); });
+    node.addSlot<MeshRenderer>("renderer");
+    auto walls = node.construct<MeshObject, SceneObject>(mesh);
+    walls->style.color = {0.55f, 0.65f, 0.75f};
+    exportMesh(walls);
+    return walls;
 }
 
 // A light of a scene: built here or by the configuration (`[Shell.render.main.Light.sun]`).
@@ -92,77 +161,40 @@ auto composeLight(NodeBuild& node) {
 
 }
 
-// Render branch of one window. The window and its input belong to the shell; here:
-//   Render (surface, depth, pipeline layout inside) →
-//   GPU data shared by the viewports (a copy of the simulation's particles) →
-//   viewports: each is a scene — area, camera, controller and what it draws.
+// Render branch of one window: the frame (surface, depth, layout inside) and one empty
+// viewport. The window and its input belong to the shell; what a scene shows — spheres,
+// walls, lights — are children from the catalog, put there by the configuration.
 constinit const Lattice::Implementation implementations[] = {
     controller<FreeCameraController>(),
     controller<OrbitCameraController>(),
     controller<TrackballCameraController>(),
     controller<Camera2DController>(),
     Lattice::implementation<Light, composeLight>("Light"),
+    Lattice::implementation<Spheres, composeSpheres>("Spheres"),
+    Lattice::implementation<MeshObject, composeWalls>("Walls"),
+    Lattice::implementation<SphereRenderer, composeImpostorSpheres>("Impostor"),
+    Lattice::implementation<MeshRenderer, composeShadedMesh>("Shaded"),
 };
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "Graphics",
     .version = {1, 0, 0},
-    .dependencies = {{.id = "WGPU", .min = {1, 0, 0}}},
+    .dependencies = {{.id = "Nodes", .min = {1, 0, 0}}},
     .implementations = implementations,
 };
 
 extern "C" void compose(NodeBuild root) {
-    auto device = root.mount<Wgpu::Device>();
-    auto render = root.construct<Render, FrameAPI>(device.ref(), root.require<WindowAPI>("window"));
+    auto gpu = root.mount<Machine::GpuDevice>().ref();
+    auto render = root.construct<Render, FrameAPI>(gpu->device(), root.require<WindowAPI>("window"));
     render.param("cursor", render->cursor());
 
-    // The GPU copy belongs to the render branch: removing it frees the copy and the
-    // simulation keeps running. Copies are commands of the simulation thread.
-    auto system = root.mount<ParticleDynamics::ParticleSystemAPI>().ref();
-    auto particles = root.emplace<Wgpu::GpuSoA>(
-        "particles", device.ref(), Wgpu::GpuSoA::CpuSource{.table = system->particles(), .owner = system->commands()},
-        std::string("particles"));
-    particles.onRetire([](Wgpu::GpuSoA& self) { self.detach(); });
-    particles.readyToDestroy([](const Wgpu::GpuSoA& self) { return self.idle(); });
-
-    // The simulation's boundaries, copied like the particles; their surface as a mesh.
-    auto boundaries = root.emplace<GpuBoundaries>("boundaries", device.ref(), system);
-    boundaries.onMaintain([](GpuBoundaries& self) { self.update(); });
-    boundaries.onRetire([](GpuBoundaries& self) { self.detach(); });
-    boundaries.readyToDestroy([](const GpuBoundaries& self) { return self.idle(); });
-    auto walls = root.emplace<SdfMesh>("walls", device.ref(), boundaries, 128u);
-    walls.param("resolution", &SdfMesh::resolution).range(8u, 1024u);
-    walls.onMaintain([](SdfMesh& mesh) { mesh.update(); });
-
-    // Demo mesh: shared data, drawn by the viewports' mesh objects.
-    auto torus =
-        root.emplace<GpuMesh>("torus", device.ref(), MeshShapes::torus(0.8f, 0.25f, 96, 32), std::string("torus"));
-
-    const auto addViewport = [&](std::string_view name, glm::vec3 eye) {
-        auto viewport = root.branch(name);
-        auto camera = viewport.emplace<Camera>("camera");
-        camera->setPosition(eye);
-        camera.param("position", camera->transform().position);
-        auto view = viewport.construct<Viewport>(render->layout(), camera);
-        view.param("ambient", &Viewport::ambient);
-        viewport.addSlot<TransformController>("controller");
-        viewport.emplace<Spheres, SceneObject>("particles", render->layout(), particles,
-                                               SphereColumns{
-                                                   .x = std::string(StdData::columnName<Pos::X>()),
-                                                   .y = std::string(StdData::columnName<Pos::Y>()),
-                                                   .z = std::string(StdData::columnName<Pos::Z>()),
-                                               },
-                                               std::filesystem::path("packages/graphics/shaders/spheres3d.wgsl"));
-        auto wallsView = viewport.emplace<MeshObject, SceneObject>("walls", render->layout(), walls);
-        wallsView->color = {0.55f, 0.65f, 0.75f};
-        exportMesh(wallsView);
-        auto mesh = viewport.emplace<MeshObject, SceneObject>("torus", render->layout(), torus);
-        mesh->setPosition({3.2f, 0.0f, 0.0f});
-        mesh->display = "shaded-edges";
-        exportMesh(mesh);
-        // Lights come from the configuration of the scene (config/Scene.toml).
-    };
-    addViewport("main", {0.0f, 0.0f, 5.0f});
+    auto main = root.branch("main");
+    auto camera = main.emplace<Camera>("camera");
+    camera->setPosition({0.0f, 0.0f, 5.0f});
+    camera.param("position", camera->transform().position);
+    auto view = main.construct<Viewport>(render->layout(), camera);
+    view.param("ambient", &Viewport::ambient);
+    main.addSlot<TransformController>("controller");
 
     // Input target of this window: the controller of the viewport under the cursor.
     // It stays on the last one when the cursor leaves every viewport.
@@ -172,7 +204,8 @@ extern "C" void compose(NodeBuild root) {
 }
 
 // Live wiring with the tree: Render draws the current viewports; each viewport draws
-// its scene objects under its lights and is driven by the controller below it.
+// its scene objects under its lights and is driven by the controller below it; each
+// object draws with the renderer on its slot.
 extern "C" void configure(NodeConfigure root) {
     root.self<Render>()->setViewports(root.collect<Viewport>());
     for (auto [viewport, node] : root.collectNodes<Viewport>()) {
@@ -183,4 +216,7 @@ extern "C" void configure(NodeConfigure root) {
             throw Lattice::Exception<Viewport>("Viewport #{} has {} controllers", node.id(), controllers.size());
         viewport->controller = controllers.empty() ? nullptr : controllers.front();
     }
+    for (auto [spheres, node] : root.collectNodes<Spheres>())
+        spheres->setRenderer(node.find<SphereRenderer>("renderer"));
+    for (auto [mesh, node] : root.collectNodes<MeshObject>()) mesh->setRenderer(node.find<MeshRenderer>("renderer"));
 }

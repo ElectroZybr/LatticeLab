@@ -93,11 +93,11 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
   - [ ] Пакет `Serialization` с `compose`: `Serializer` над `IOSubsystem`, найденным через Context; действия `load`, `save`, `status`
   - [ ] `StdIo` — парсеры и `IOSubsystem`, без `Serialization.core`
   - [ ] Конфигурация загружается и сохраняется как раньше; `[Startup]` включает оба пакета
-- [ ] **Контракты источников симуляции** — рендер берёт частицы и границы по отдельности.
-  - [ ] `ParticleDynamics::ParticleSourceAPI` — частицы и очередь владельца
-  - [ ] `Boundaries::BoundarySourceAPI` — коробка, программа, версия
-  - [ ] ClassicMD реализует оба; композиция связывает частицы с представлением, границы — с построением сетки; Graphics получает готовые данные отображения
-  - [ ] `ParticleDynamics` не зависит от `Boundaries`; `ParticleSystemAPI` удалён
+- [x] **Контракты источников симуляции** — рендер берёт частицы и границы по отдельности, опубликованными данными.
+  - [x] `ParticleDynamics::ParticleSourceAPI` — позиции (колонки x, y, z) и виды как `Transfer::Source`; очередь владельца читателям не нужна (2026-10-28)
+  - [x] `Boundaries::BoundarySourceAPI` — блок `Published`: коробка и программа, новая версия при смене (2026-10-28)
+  - [x] ClassicMD реализует оба и публикует после шага в host-память `Nodes/self/cpu0`; Graphics читает своими входами (2026-10-28)
+  - [x] `ParticleDynamics` не зависит от `Boundaries`; `ParticleSystemAPI` удалён (2026-10-28)
 - [ ] **Граничные условия и Domain — в `libs/boundaries`** — обвязка стенок нужна любой симуляции частиц, а не только MD.
   - [ ] `Domain` (коробка, форма с текстом, версия) — в модель `Boundaries`
   - [ ] `WallLaws`, `PeriodicWrap`, `HardWalls` — в `Boundaries.cpu` как реализации `BoundaryCondition`; `particleLayout()` — из столбцов `ParticleStorage`
@@ -110,16 +110,16 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
   - [ ] Тесты: сила и энергия против аналитики; бенч cpu
 - [ ] **Graphics: минимальная ветка** — `compose` собирает только кадр окна и пустую сцену; содержимое сцены — реализации каталога из конфигурации. Пакет остаётся одним, нарушения ответственности исправляются внутри.
   ```toml
-  # ориентировочно
-  [Shell.render.main.Spheres.particles]
-  [Shell.render.main.MeshObject.walls]
+  [Shell.render.main.Spheres.atoms]
+  [Shell.render.main.Walls.vessel]
   color = [0.55, 0.65, 0.75]
   ```
   - [x] Слоты `spherePipeline` и `meshPipeline` (`SpherePipeline`/`ImpostorSpheres`, `MeshPipeline`/`ShadedMesh`); объекты получают pipeline зависимостью
   - [x] Уровни в `packages/graphics`: инструменты в корне, `pipelines/` (примитивы: сферы, меш, SDF), `objects/` (камера, свет, объекты на pipeline); без лишних узлов дерева
-  - [ ] `compose`: Device, `Render`, слоты pipeline, вьюпорт `main` с камерой и слотом контроллера, цель ввода — и больше ничего; частиц, палитры, стенок и торуса в нём нет
-  - [ ] `Spheres`, `MeshObject` и их данные — реализации каталога; сцена по умолчанию — `config/Scene.toml`; данные находят через Context ([дети из конфигурации](#конфигурация-проекта))
-  - [ ] Graphics не знает о симуляции: `GpuBoundaries` и чтение `ParticleSystemAPI` убраны; копия границ — в `Boundaries.wgpu` по `BoundarySourceAPI`, на входе `SdfMesh` — геометрия на GPU ([контракты источников](#границы-модулей))
+  - [x] `compose`: `Render`, вьюпорт `main` с камерой и слотом контроллера, цель ввода — и больше ничего; торус-демо удалён (2026-10-28)
+  - [x] `Spheres` и `Walls` — реализации каталога со своими входами; сцена по умолчанию — `config/Scene.toml`; данные находят через Context у владельца, порядок сборки детей не важен; без источника — предупреждение и пустое окно (2026-10-28)
+  - [x] Graphics не знает о симуляции: `GpuBoundaries`, `GpuPalette` и чтение `ParticleSystemAPI` удалены; частицы и палитра — `Transfer::Input` на GPU, границы — вход в host-памяти, `SdfMesh` строит сетку по опубликованному блоку (2026-10-28)
+  - [x] Операции `SphereRenderer`/`MeshRenderer` в `renderers/`; слот `renderer` у объекта, реализация — из `configure` (`setRenderer`); шейдер и pipeline — при первом draw (2026-10-28)
   - [ ] Разделить layers/pipelines/shaders по ответственности; GPU-команды остаются внутри реализаций, shader/pipeline приходят зависимостями
 - [ ] **Части рендера размещаются независимо** — подготовка, отрисовка и вывод выбираются композицией и не требуют окна ([контракт](../articles/Placement.md#размещение-частей-рендера)).
   - [ ] Сферы: крупные реализации конвейера и шейдер выбираются через Lattice slots/choice; данные и view выше в дереве, переключение сохраняет их владельца

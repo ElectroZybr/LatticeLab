@@ -17,6 +17,7 @@
 #include <classicmd/ClassicMD.hpp>
 #include <integrators/Verlet.hpp>
 #include <tasks/Queue.hpp>
+#include <transfercpu/Storage.hpp>
 
 namespace {
 
@@ -25,7 +26,7 @@ using Verlet = Integrators::Verlet;
 /// A sphere of radius 1.5 in a box of 4: Verlet runs boundary → forces between its halves.
 struct World {
     explicit World(std::chrono::milliseconds period = std::chrono::milliseconds(16))
-        : simulation(atoms, commands, domain, period) {
+        : simulation(atoms, commands, host, domain, period) {
         boundaries.setStages({&wrap, &hardWalls});
         forces.setStages({&softWalls});
         step.setStages({&boundaries, &forces});
@@ -50,14 +51,21 @@ struct World {
     Lattice::Pipeline boundaries, forces, step;
     Verlet verlet{atoms, step};
     Tasks::Queue commands;
+    Transfer::Cpu::Provider host{{1}};
     ClassicMD::ClassicMD simulation;
 };
+
+/// The latest published boundaries of a simulation.
+Boundaries::Published publishedBoundaries(ClassicMD::ClassicMD& simulation) {
+    return Boundaries::Published::decode(Transfer::Cpu::map(simulation.boundaries().latest()->read()));
+}
 
 TEST(ClassicMD_simulationWithoutAnIntegratorWaits, Lattice::Fixture) {
     ClassicMD::AtomStorage atoms;
     atoms.add({0, 0, 0}, {1, 0, 0});
     Tasks::Queue commands;
-    ClassicMD::ClassicMD simulation{atoms, commands};
+    Transfer::Cpu::Provider host{{1}};
+    ClassicMD::ClassicMD simulation{atoms, commands, host};
     simulation.step();
     REQUIRE((simulation.steps() == 0 && atoms.get<Pos>(0).x == 0.0f), "no integrator, no step");
 }
@@ -69,9 +77,14 @@ TEST(ClassicMD_simulationStepsThroughThePipeline, Lattice::Fixture) {
     REQUIRE((world.atoms.has("Energy") && world.atoms.has("PrevForceX")), "atoms and columns");
     world.simulation.step();
     REQUIRE((world.atoms.get<Pos>(0).y > 0.0f), "the step moved the atom");
-    REQUIRE((world.simulation.boundaries().space == &world.domain.space() &&
-             world.simulation.boundaries().program == &world.domain.geometry().program()),
-            "the simulation shows its boundaries");
+    const auto lease = world.simulation.positions().latest()->read();
+    const auto positions = Transfer::Cpu::map(lease);
+    REQUIRE((positions.size() == 12 && reinterpret_cast<const float*>(positions.data())[1] > 0.0f),
+            "the step is published: x, y, z of the atom");
+    const auto published = publishedBoundaries(world.simulation);
+    REQUIRE((published.space.size() == world.domain.space().size() &&
+             published.program.code.size() == world.domain.geometry().program().code.size()),
+            "the simulation publishes its boundaries");
 }
 
 TEST(ClassicMD_atomsStayInsideAndKeepTheirEnergy, Lattice::Fixture) {
@@ -93,9 +106,11 @@ TEST(ClassicMD_wallsFollowTheDomainAndTheirLaws, Lattice::Fixture) {
     World world;
     ClassicMD::fillRegion(world.atoms, world.domain, 300, 0.05f, 2.0f);
     world.verlet.dt = 0.005f;
-    const auto version = world.simulation.boundaries().version;
+    const auto version = world.simulation.boundaries().latest()->stamp().version;
     world.domain.setShape(Boundaries::Shape::sphere(1.0f));
-    REQUIRE((world.simulation.boundaries().version > version), "a new shape is a new version for readers");
+    world.simulation.step();
+    REQUIRE((world.simulation.boundaries().latest()->stamp().version > version),
+            "a new shape is a new version for readers");
     world.laws.setRestitution(0.5f);
     const float before = world.kineticEnergy();
     for (int i = 0; i < 2000; ++i) world.simulation.step();
@@ -124,20 +139,20 @@ TEST(ClassicMD_hardWallReflectsWithRestitution, Lattice::Fixture) {
 TEST(ClassicMD_commandsRunOnTheSimulationThread, Lattice::Fixture) {
     World world{std::chrono::hours(1)};
     auto& simulation = world.simulation;
-    simulation.commands().post([&] { world.verlet.dt = 0.5f; });
+    world.commands.post([&] { world.verlet.dt = 0.5f; });
     REQUIRE((world.verlet.dt == 0.5f), "without a running loop a command runs at once");
 
     std::thread worker([&] { simulation.run(); });
     // The loop's first step comes right away, the next one in an hour.
     while (simulation.steps() == 0) std::this_thread::yield();
-    const auto thread = simulation.commands().call([] { return std::this_thread::get_id(); });
+    const auto thread = world.commands.call([] { return std::this_thread::get_id(); });
     REQUIRE((thread == worker.get_id()), "commands run on the simulation thread");
-    const auto before = simulation.commands().call([&] { return simulation.steps(); });
-    simulation.commands().call([&] {
+    const auto before = world.commands.call([&] { return simulation.steps(); });
+    world.commands.call([&] {
         simulation.step();
         return 0;
     });
-    REQUIRE((simulation.commands().call([&] { return simulation.steps(); }) == before + 1),
+    REQUIRE((world.commands.call([&] { return simulation.steps(); }) == before + 1),
             "an extra step runs between the loop's steps");
     simulation.requestStop();
     worker.join();

@@ -3,7 +3,9 @@
 
 #include <Lattice/tools/Exception.hpp>
 #include <algorithm>
+#include <atomic>
 #include <limits>
+#include <random>
 #include <utility>
 
 namespace Transfer {
@@ -38,6 +40,15 @@ static void notify(std::shared_ptr<CompletionState> state, const std::shared_ptr
         if (!state->observerError) state->observerError = std::current_exception();
     }
 }
+}
+
+DatasetId uniqueDataset() {
+    static const std::uint64_t process = [] {
+        std::random_device random;
+        return (std::uint64_t(random()) << 32 | random()) | 1;
+    }();
+    static std::atomic<std::uint64_t> next{1};
+    return {process, next.fetch_add(1)};
 }
 
 void Layout::validate() const {

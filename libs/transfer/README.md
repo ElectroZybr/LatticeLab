@@ -89,7 +89,7 @@ transport и пользовательских callbacks доступны чер�
 CPU transport синхронно копирует готовые данные на контексте Link. Full копирует payload,
 delta сначала копирует базу в приватное назначение, затем изменённые ranges. Цена подготовки
 базы отражается в preparedBytes отдельно от copiedBytes. При совместимом домене Link
-предпочитает alias с нулём скопированных байтов. Большие CPU-копии пока не выносятся в worker.
+предпочитает alias с нулём скопированных байтов. Большие CPU-копии не выносятся в worker.
 
 close прекращает доставку, снимает подписки и запрашивает отмену текущей операции. drain
 становится Ready после её физического завершения и освобождения ресурсов Link; внешние
@@ -100,12 +100,12 @@ Source/provider/transport/serial executor должны жить до drain. Nati
 явная, drain остаётся Pending: нужно восстановить обслуживание и повторить close.
 Executor нельзя закрывать до drain всех использующих его связей.
 
-Первый срез поддерживает фиксированный Layout, followLatest и full/delta. Exact-запросы,
-FIFO-запись, импорт внешней памяти, изменение Layout с единым бюджетом старых allocation,
-разделение одного большого storage на независимые чанки ещё не реализованы. Для
-упакованного гало сейчас используется отдельный Source с ограниченными буферами.
+Поддерживаются фиксированный Layout, followLatest и full/delta. Не поддерживаются
+exact-запросы, FIFO-запись, импорт внешней памяти, изменение Layout с единым бюджетом
+старых allocation и разделение одного большого storage на независимые чанки. Для
+упакованного гало используется отдельный Source с ограниченными буферами.
 
-## Что работает
+## Состав
 
 - `DatasetId`, `DomainId`, `Stamp` и `Layout`: версии `(epoch, revision)`, новая эпоха при
   изменении размера, alignment или schema. Идентичности назначает владелец; они ненулевые
@@ -142,7 +142,7 @@ Candidate создаётся из целевого Snapshot и WriteLease наз
 Transport inspect — предварительная проверка; start обязан проверить фактические ресурсы.
 Native capabilities расширяются типизированными контрактами адаптера, без перечисления
 всех будущих устройств в базовом enum. Первая OperationSource проверяет host-готовность
-producer/base перед успешным завершением; native queue dependency пока не реализована.
+producer/base перед успешным завершением; native queue dependency не поддерживается.
 
 Backend держит OperationSource до фактического окончания native-работы. Его job удерживает
 source, base и destination независимо от пользовательских Operation. requestCancel только
@@ -190,7 +190,7 @@ auto bytes = Transfer::Cpu::map(*read);           // const span; живёт не
 `Source::latest()` может вернуть снимок с Pending/Failed producer. `Snapshot::read()`
 не ждёт: для Pending бросает исключение, для Failed перебрасывает причину отказа.
 Метаданные снимка доступны до готовности. Full-публикация может обогнать Pending-версию;
-delta от неё в этом срезе запрещена.
+delta от неё запрещена.
 
 ## Асинхронное владение и callbacks
 
@@ -285,8 +285,8 @@ transport.progress();
 
 Поддержаны full/delta CPU→GPU, GPU→CPU, GPU→GPU на одном Device и alias совместимого
 GPU storage. Native requirements расширяют usage при allocation; import внешнего GPU
-allocation и native queue dependency между независимыми producer ещё не реализованы.
-`inspect` пока принимает направления без дополнительных requirements; фактический
+allocation и native queue dependency между независимыми producer не поддерживаются.
+`inspect` принимает направления без дополнительных requirements; фактический
 Device/usage ресурсов повторно проверяются в start. Между разными Device явный отказ.
 
 GPU storage содержит logical Layout и физический размер с округлением до 4 байт (минимум 4).
@@ -303,7 +303,7 @@ Readback переиспользуется; старые idle allocation удал
 бюджета. Нет дополнительного полного upload GPU-buffer, однако native writeBuffer может
 иметь внутренние расходы staging сверх размера payload. stats показывает inFlight,
 stagingBytes/stagingBuffers, allocations/reuses. Превышение лимита — отказ до принятия;
-автоматическая очередь повторного admission при общем транспорте пока не реализована.
+автоматическая очередь повторного admission при общем транспорте не предоставляется.
 
 Producer GPU публикует WriteLease с Completion отправки. Consumer GPU вызывает
 releaseAfter с completion своих команд. `Device::onSubmittedWorkDone` можно связать с
@@ -338,6 +338,27 @@ if (auto write = palette.tryWrite()) {
 ```
 
 `tryWrite()` учитывает pins старых читателей и лимит пула; публикации сериализует владелец.
-При изменении Layout нужно пересоздать управляемый источник и Link. Пример реального
-потребителя — `GpuPalette` в Graphics: Source CPU передаётся на GPU, совместимый Source GPU
-используется через alias без CPU-зеркала.
+Управляемый источник имеет фиксированный Layout. Link принимает новую раскладку источника:
+закрывает пул назначения прежней раскладки (её allocation освобождаются, когда читатели их
+отпустят) и создаёт новый; лимиты действуют на каждую раскладку отдельно.
+
+## Домен и вход
+
+`DomainAPI` — домен глазами потребителя: провайдер памяти, транспорт внутрь домена,
+контекст доставки и `progress()`. `Transfer::Cpu::Domain` и `Transfer::Wgpu::Domain` —
+готовые домены host-памяти и памяти GPU; в приложении их держит пакет Nodes.
+
+`Input` — последняя версия Dataset в домене потребителя, откуда бы ни шёл Source: Link
+followLatest и последняя готовая lease. Он не знает, где источник и как читать байты:
+это решают домен (куда), маршрут (откуда) и функция доступа бэкенда (`Cpu::map`,
+`Wgpu::buffer`).
+
+```cpp
+Transfer::Input positions{source, gpuDomain};
+if (auto lease = positions.latest()) draw(Transfer::Wgpu::buffer(*lease));
+positions.close();
+// Обслуживать до positions.idle(): Link опустошён и выданные lease отпущены.
+```
+
+`idle()` сам вызывает `progress()` домена: при закрытии приложения уходящие узлы больше не
+обслуживаются в maintain. Потребители — `Spheres` и `Walls` в Graphics.

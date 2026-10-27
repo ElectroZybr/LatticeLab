@@ -1,0 +1,34 @@
+#pragma once
+
+#include <memory>
+#include <string>
+
+#include <machine/DeviceAPI.hpp>
+#include <machine/Events.hpp>
+#include <transferwgpu/Domain.hpp>
+#include <wgpu/Device.hpp>
+
+namespace Machine {
+
+/// One GPU: its adapter from the instance shared by every GPU of the process, the device
+/// and its memory as a domain. Everything runs on the host; progress() serves both the
+/// deliveries and the device's completions.
+class GpuDevice final : public DeviceAPI {
+public:
+    GpuDevice(std::shared_ptr<Wgpu::Instance> gpuInstance, Transfer::DomainId id, std::shared_ptr<Events> events)
+        : gpuInstance_(std::move(gpuInstance)), adapter_(gpuInstance_->adapterName()), events_(std::move(events)),
+          device_(*gpuInstance_), memory_(id, device_, *events_, events_.get()) {}
+
+    Transfer::Wgpu::Domain& memory() override { return memory_; }
+    Wgpu::Device& device() noexcept { return device_; }
+    const std::string& adapter() const noexcept { return adapter_; }
+
+private:
+    std::shared_ptr<Wgpu::Instance> gpuInstance_;
+    std::string adapter_;
+    std::shared_ptr<Events> events_;
+    Wgpu::Device device_;
+    Transfer::Wgpu::Domain memory_;
+};
+
+}

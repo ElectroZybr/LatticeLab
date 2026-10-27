@@ -198,14 +198,14 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
         }
         if (awaitAdmission()) return;
         admissionSubscription.reset();
-        if (!pool) {
+        // A new layout gets a new pool. The old one closes: its allocations still held by
+        // readers are freed when they let go, not reused. Limits apply per layout.
+        if (!pool || pool->layout() != target->layout()) {
+            poolSubscription.reset();
+            if (pool) pool->close();
             auto created = std::make_shared<BufferPool>(destination, target->layout(), options.destination);
             std::lock_guard lock(viewMutex);
             pool = std::move(created);
-        }
-        if (pool->layout() != target->layout()) {
-            attempted = target->stamp();
-            throw Error("Link destination layout is fixed; close and rebuild for a new layout");
         }
         auto write = pool->tryAcquire();
         if (!write && pool->capacity() == 1) {
