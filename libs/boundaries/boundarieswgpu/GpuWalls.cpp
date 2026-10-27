@@ -7,7 +7,7 @@
 #include <boundaries/Materials.hpp>
 #include <Lattice/tools/Exception.hpp>
 #include <wgpu/ComputePass.hpp>
-#include <wgpu/ShaderSource.hpp>
+#include <wgpu/ShaderFile.hpp>
 
 #include "GeometrySource.hpp"
 #include "GpuGeometry.hpp"
@@ -17,20 +17,6 @@ namespace Boundaries::Wgpu {
 using Error = Lattice::Exception<GpuWalls>;
 
 namespace {
-
-// Kernels embedded at build time (utils.bin2c), run after the geometry machine.
-constexpr unsigned char Walls[] = {
-#include "Walls.wgsl.h"
-};
-
-constexpr unsigned char Distances[] = {
-#include "Distances.wgsl.h"
-};
-
-// The kernels mirror the C++ code: a mismatch fails the build, not a simulation.
-static_assert(::Wgpu::shaderConstant(Walls, "WORKGROUP") == GpuWalls::WorkgroupSize);
-static_assert(::Wgpu::shaderConstant(Walls, "LAW_HARD") == Laws::Hard::id);
-static_assert(::Wgpu::shaderConstant(Walls, "LAW_SOFT") == Laws::Soft::id);
 
 struct Params {
     uint32_t rows, x, y, z;
@@ -52,8 +38,14 @@ uint32_t column(const ::Wgpu::GpuSoA::View& view, const std::string& name) {
     throw Error("particle table has no column '{}'; columns: [{}]", name, names);
 }
 
-std::string withGeometry(const unsigned char* kernel) {
-    return std::string(geometrySource()) + reinterpret_cast<const char*>(kernel);
+/// The walls kernel after the geometry machine; its constants mirror the C++ code and are
+/// checked when the shader is read.
+std::string wallsSource() {
+    auto kernel = moduleShader("Walls.wgsl");
+    ::Wgpu::requireShaderConstant(kernel, "WORKGROUP", GpuWalls::WorkgroupSize, "walls");
+    ::Wgpu::requireShaderConstant(kernel, "LAW_HARD", Laws::Hard::id, "walls");
+    ::Wgpu::requireShaderConstant(kernel, "LAW_SOFT", Laws::Soft::id, "walls");
+    return geometrySource() + kernel;
 }
 
 constexpr std::array<::Wgpu::LayoutEntry, 4> WallEntries{{
@@ -108,7 +100,7 @@ GpuWalls::GpuWalls(const GpuGeometry& geometry, ParticleLayout layout, std::vect
                                           .usage = ::Wgpu::BufferUsage::Storage | ::Wgpu::BufferUsage::CopyDestination,
                                           .label = "walls/materials"}),
       bindings_(geometry.device(), WallEntries, "walls"),
-      shader_(geometry.device(), {.source = withGeometry(Walls), .label = "walls"}),
+      shader_(geometry.device(), {.source = wallsSource(), .label = "walls"}),
       constrain_(std::make_unique<Stage>(geometry.device(), shader_, bindings_, "constrain", true)),
       forces_(std::make_unique<Stage>(geometry.device(), shader_, bindings_, "forces", false)) {
     geometry.device().writeBuffer(materialBuffer_, 0, std::as_bytes(std::span(materials_)));
@@ -171,8 +163,8 @@ void GpuWalls::constrain(::Wgpu::CommandList& commands, ::Wgpu::GpuSoA& particle
 struct GpuDistances::State {
     State(::Wgpu::Device& device, const std::string& distance)
         : layout(device, DistanceEntries, "distances"),
-          shader(device, {.source = std::string(geometrySource()) + distance + reinterpret_cast<const char*>(Distances),
-                          .label = "distances"}),
+          shader(device,
+                 {.source = geometrySource() + distance + moduleShader("Distances.wgsl"), .label = "distances"}),
           pipeline(device, shader, {.layouts = {&layout}, .label = "distances"}),
           params(device, uniform(16, "distances/params")) {}
 

@@ -322,7 +322,8 @@ std::vector<std::byte> Device::readBuffer(Buffer& buffer, uint64_t offset, uint6
 }
 
 namespace Wgpu {
-void Device::onSubmittedWorkDone(Done done) {
+void Device::onSubmittedWorkDone(Done done) { submitTracked(nullptr, std::move(done)); }
+void Device::submitTracked(WGPUCommandBuffer commands, Done done) {
     using Error = Lattice::Exception<Device>;
     if (!done) throw Error("Empty submission callback");
     auto data = std::make_unique<Detail::AsyncCallback>();
@@ -344,6 +345,7 @@ void Device::onSubmittedWorkDone(Done done) {
     ++async_->pending;
     auto* raw = data.release();
     callback.userdata1 = raw;
+    if (commands) wgpuQueueSubmit(queue_, 1, &commands);
     wgpuQueueOnSubmittedWorkDone(queue_, callback);
 }
 void Device::mapReadAsync(Buffer& buffer, uint64_t size, std::function<void(std::span<const std::byte>)> consume,

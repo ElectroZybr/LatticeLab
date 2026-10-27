@@ -126,6 +126,10 @@ public:
     const ResourceRegistry& resources() const noexcept { return resources_; }
 
 private:
+    // Allocate callback state before submitting, so failure cannot release pins
+    // while accepted commands are still using their storage.
+    void submitTracked(WGPUCommandBuffer commands, Done done);
+    friend class CommandList;
     WGPUAdapter adapter_ = nullptr;
     WGPUInstance instance_ = nullptr;
     WGPUDevice device_ = nullptr;

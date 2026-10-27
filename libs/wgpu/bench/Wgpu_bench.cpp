@@ -14,6 +14,7 @@
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
 #include <lbm-runner/Evict.hpp>
+#include <wgpu/ShaderFile.hpp>
 #include <wgpu/CommandList.hpp>
 #include <wgpu/ComputePass.hpp>
 #include <wgpu/Device.hpp>
@@ -25,9 +26,7 @@ namespace {
 
 const std::vector<size_t> Sizes = {1'000, 10'000, 100'000, 1'000'000, 10'000'000};
 
-constexpr unsigned char DoubleShader[] = {
-#include "double.wgsl.h"
-};
+std::string doubleShader() { return Wgpu::readShader(WGPU_BENCH_SHADERS "/double.wgsl"); }
 
 /// One device for the whole run (creating it costs far more than any measured step).
 Wgpu::Device& device() {
@@ -79,7 +78,7 @@ struct GpuValues : Lattice::Fixture {
                      {{.binding = 0, .type = Wgpu::BindingType::Storage, .visibility = Wgpu::ShaderStage::Compute}}},
                  "bench/data"),
           set(device(), layout, std::array{Wgpu::Binding{.binding = 0, .buffer = &data}}),
-          shader(device(), {.source = reinterpret_cast<const char*>(DoubleShader), .label = "bench/double"}),
+          shader(device(), {.source = doubleShader(), .label = "bench/double"}),
           pipeline(device(), shader, {.layouts = {&layout}, .label = "bench/double"}) {
         device().writeBuffer(data, 0, std::as_bytes(std::span(host)));
         device().wait();

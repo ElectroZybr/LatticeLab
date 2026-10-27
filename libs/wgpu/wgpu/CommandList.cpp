@@ -55,8 +55,20 @@ void CommandList::submit() {
     if (submitted_) throw Error("command list already submitted");
     if (!commandBuffer_) commandBuffer_ = wgpuCommandEncoderFinish(encoder_, nullptr);
     if (!commandBuffer_) throw Error("failed to finish encoder");
-    wgpuQueueSubmit(device_.queue(), 1, &commandBuffer_);
+    if (pins_) {
+        device_.submitTracked(commandBuffer_, [pins = pins_](std::exception_ptr) {});
+        pins_.reset();
+    } else {
+        wgpuQueueSubmit(device_.queue(), 1, &commandBuffer_);
+    }
     submitted_ = true;
+}
+
+void CommandList::keepAlive(std::shared_ptr<const void> pin) {
+    requireRecording();
+    if (!pin) return;
+    if (!pins_) pins_ = std::make_shared<std::vector<std::shared_ptr<const void>>>();
+    pins_->push_back(std::move(pin));
 }
 
 }

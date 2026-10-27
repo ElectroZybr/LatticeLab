@@ -33,9 +33,9 @@ target("Boundaries.wgpu")
     if not is_plat("windows", "mingw") then
         add_cxflags("-fPIC")
     end
-    -- WGSL sources are embedded into the library (utils.bin2c → <file>.wgsl.h).
-    add_rules("utils.bin2c", {extensions = {".wgsl"}})
-    add_files("boundarieswgpu/*.cpp", "boundarieswgpu/*.wgsl")
+    -- WGSL sources are files in shaders/, read when an executor is created.
+    add_files("boundarieswgpu/*.cpp")
+    add_defines("BOUNDARIES_SHADERS=\"" .. path.join(os.scriptdir(), "shaders"):gsub("\\", "/") .. "\"")
     add_headerfiles("(boundarieswgpu/*.hpp)")
     add_deps("Boundaries", "Wgpu", {public = true})
 

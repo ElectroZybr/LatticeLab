@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <wgpu/ShaderFile.hpp>
 #include <wgpu/CommandList.hpp>
 #include <wgpu/ComputePass.hpp>
 #include <wgpu/Device.hpp>
@@ -29,9 +30,7 @@ TEST(Wgpu_registryTracksLiveResources, Lattice::Fixture) {
     REQUIRE((registry.report().find("1 live, 0 bytes") != std::string::npos), "report summary");
 }
 
-constexpr unsigned char TriangleShader[] = {
-#include "triangle.wgsl.h"
-};
+std::string triangleShader() { return Wgpu::readShader(WGPU_TESTS_SHADERS "/triangle.wgsl"); }
 
 // clang-format off
 struct PosX { using type = float; };
@@ -143,9 +142,7 @@ void layoutsAndTexturesOnDevice(Wgpu::Device& device) {
     REQUIRE((device.resources().size() == 0), "layouts and textures are released");
 }
 
-constexpr unsigned char DoubleShader[] = {
-#include "double.wgsl.h"
-};
+std::string doubleShader() { return Wgpu::readShader(WGPU_TESTS_SHADERS "/double.wgsl"); }
 
 void computeDoublesAnArray(Wgpu::Device& device) {
     const auto errors = Wgpu::errorCount();
@@ -165,7 +162,7 @@ void computeDoublesAnArray(Wgpu::Device& device) {
         Wgpu::BindingLayout layout{device, entries, "data"};
         const Wgpu::Binding binding{.binding = 0, .buffer = &data};
         Wgpu::BindingSet set{device, layout, std::span(&binding, 1)};
-        Wgpu::Shader shader{device, {.source = reinterpret_cast<const char*>(DoubleShader), .label = "double"}};
+        Wgpu::Shader shader{device, {.source = doubleShader(), .label = "double"}};
         Wgpu::ComputePipeline pipeline{device, shader, {.layouts = {&layout}, .label = "double"}};
 
         Wgpu::CommandList commands{device};
@@ -205,7 +202,7 @@ void timerMeasuresPasses(Wgpu::Device& device) {
         Wgpu::BindingLayout layout{device, entries, "data"};
         const Wgpu::Binding binding{.binding = 0, .buffer = &data};
         Wgpu::BindingSet set{device, layout, std::span(&binding, 1)};
-        Wgpu::Shader shader{device, {.source = reinterpret_cast<const char*>(DoubleShader), .label = "double"}};
+        Wgpu::Shader shader{device, {.source = doubleShader(), .label = "double"}};
         Wgpu::ComputePipeline pipeline{device, shader, {.layouts = {&layout}, .label = "double"}};
 
         // Three passes into a timer of two intervals: the third runs untimed.
@@ -277,7 +274,7 @@ bool resourcesRegisterOnDevice() {
         Wgpu::Buffer uniform{
             *device,
             {.size = 16, .usage = Wgpu::BufferUsage::Uniform | Wgpu::BufferUsage::CopyDestination, .label = "scale"}};
-        Wgpu::Shader shader{*device, {.source = reinterpret_cast<const char*>(TriangleShader), .label = "triangle"}};
+        Wgpu::Shader shader{*device, {.source = triangleShader(), .label = "triangle"}};
         const std::array<Wgpu::LayoutEntry, 1> entries{{{.binding = 0, .type = Wgpu::BindingType::Uniform}}};
         Wgpu::BindingLayout layout{*device, entries, "scale"};
         const Wgpu::Binding binding{.binding = 0, .buffer = &uniform};

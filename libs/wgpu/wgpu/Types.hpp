@@ -108,7 +108,7 @@ struct ComputePipelineDesc {
 
 struct Binding {
     uint32_t binding = 0;
-    Buffer* buffer = nullptr;
+    const Buffer* buffer = nullptr;
     uint64_t offset = 0;
     uint64_t size = 0;
 };

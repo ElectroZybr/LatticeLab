@@ -6,8 +6,9 @@
 |---|---|
 | `Instance`, `Device` | Устройство, очередь, `writeBuffer`; `ResourceRegistry` — учёт живых ресурсов; `errorCount()` — ошибки валидации |
 | `Buffer`, `Texture`, `Shader` | RAII-ресурсы (учитываются в реестре устройства) |
+| `readShader`, `requireShaderConstant` | Текст WGSL из файла модуля; сверка констант шейдера с C++ при создании объекта |
 | `BindingLayout`, `BindingSet` | Явные layout'ы bind group и наборы привязок (общие для разных pipeline) |
-| `CommandList` | Пакет команд: `copyBuffer`, `submit`; кодировщик для проходов (render — в Graphics) |
+| `CommandList` | Пакет команд: `copyBuffer`, `submit`, `keepAlive`; кодировщик для проходов (render — в Graphics) |
 | `ComputePipeline`, `ComputePass` | Compute-шейдер на явных layout'ах; проход (RAII): `setPipeline`, `setBindings`, `dispatch`; `workgroups(n, size)` |
 | `Device::submitWrites`, `onSubmittedWorkDone`, `mapReadAsync`, `progress` | Неблокирующая отправка queue writes, completion префикса очереди, mapping и обслуживание событий |
 | `Device::readBuffer`, `Device::wait` | Чтение буфера на CPU с ожиданием (тесты, проверки — не путь кадра), ожидание завершения работы GPU |
@@ -33,3 +34,9 @@ Callbacks обслуживаются `progress()` без блокирующег�
 ещё не доставленные native callbacks. Device должен жить до их завершения; в деструкторе
 нет скрытого wait. Source/выходная память и native-ресурсы удерживаются вызывающим кодом.
 Ограниченный readback pool и связку с версиями предоставляет Transfer.wgpu.
+
+`CommandList::keepAlive(shared_ptr<const void>)` закрепляет данные приложения до физического
+завершения отправленных команд. Native callback обслуживается через `Device::progress()`.
+При уничтожении списка без submit pins освобождаются сразу. Память для callback выделяется
+до отправки команд: отказ подготовки не освобождает используемые уже отправленной работой
+данные. Механизм не зависит от Transfer; Graphics использует его для immutable leases палитры.

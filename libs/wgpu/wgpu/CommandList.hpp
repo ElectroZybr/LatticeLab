@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 #include <webgpu/webgpu.h>
 
 #include "Resources.hpp"
@@ -24,6 +25,9 @@ public:
     void copyTexture(Texture& source, Buffer& target, uint32_t bytesPerRow);
     static constexpr uint32_t RowAlignment = 256;
     void submit();
+    /// Hold immutable application data until physical completion of this batch.
+    /// An abandoned, unsubmitted batch releases its pins immediately.
+    void keepAlive(std::shared_ptr<const void> pin);
 
     Device& device() const noexcept { return device_; }
 
@@ -42,6 +46,7 @@ private:
     WGPUCommandBuffer commandBuffer_ = nullptr;
     int openPasses_ = 0;
     bool submitted_ = false;
+    std::shared_ptr<std::vector<std::shared_ptr<const void>>> pins_;
 };
 
 }
