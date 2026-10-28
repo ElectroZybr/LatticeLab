@@ -1,20 +1,12 @@
-// Faces lit by the viewport's lights (or a flat fill), and the lines of the shape: creases,
-// silhouettes and boundaries of the edge list, drawn as screen-space quads.
+// Faces lit by the viewport's lights through the lighting model (or a flat fill), and the
+// lines of the shape: creases, silhouettes and boundaries of the edge list, drawn as
+// screen-space quads. The lighting model (Material, lights, shade) comes before this text.
 struct Camera {
     viewProjection: mat4x4<f32>,
     view: mat4x4<f32>,
     projection: mat4x4<f32>,
     position: vec4<f32>,
     viewport: vec4<f32>,
-};
-struct LightRecord {
-    position: vec4<f32>,
-    color: vec4<f32>,
-};
-struct Lights {
-    ambient: vec4<f32>,
-    count: vec4<u32>,
-    items: array<LightRecord>,
 };
 struct Vertex {
     position: vec4<f32>,
@@ -28,19 +20,18 @@ struct Edge {
     first: vec4<f32>,
     second: vec4<f32>,
 };
-// Mirrors `Uniform` in MeshObject.cpp.
+// Mirrors `Uniform` in ShadedMesh.cpp.
 struct Object {
     model: mat4x4<f32>,
     normalMatrix: mat4x4<f32>,
-    color: vec4<f32>,       // rgb, opacity
+    material: Material,
     fill: vec4<f32>,        // rgb, w > 0: lit faces instead
     wire: vec4<f32>,        // triangles: rgb, width (0: off)
     edge: vec4<f32>,        // visible lines: rgb, width
     hidden: vec4<f32>,      // hidden lines: rgb, width
-    material: vec4<f32>,    // specular, shininess, cos of the crease angle, dash length
+    lines: vec4<f32>,       // cos of the crease angle, dash length
 };
 @group(0) @binding(0) var<uniform> camera: Camera;
-@group(0) @binding(1) var<storage, read> lights: Lights;
 @group(1) @binding(0) var<storage, read> vertices: array<Vertex>;
 @group(1) @binding(1) var<storage, read> indices: array<u32>;
 @group(1) @binding(2) var<uniform> object: Object;
@@ -68,28 +59,6 @@ fn vs(@builtin(vertex_index) corner: u32) -> FaceOut {
     return out;
 }
 
-fn shade(base: vec3<f32>, world: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
-    let toCamera = normalize(camera.position.xyz - world);
-    var color = lights.ambient.rgb * base;
-    for (var i = 0u; i < lights.count.x; i++) {
-        let light = lights.items[i];
-        var toLight = -light.position.xyz;
-        var radiance = light.color.rgb;
-        if (light.position.w > 0.0) {
-            let offset = light.position.xyz - world;
-            let distance = length(offset);
-            toLight = offset / max(distance, 1e-6);
-            let fade = distance / light.color.w;
-            radiance = radiance / (1.0 + fade * fade);
-        }
-        let diffuse = max(dot(normal, toLight), 0.0);
-        let halfway = normalize(toLight + toCamera);
-        let specular = select(0.0, pow(max(dot(normal, halfway), 0.0), object.material.y), diffuse > 0.0);
-        color += radiance * (base * diffuse + object.material.x * specular);
-    }
-    return color;
-}
-
 @fragment
 fn fs(in: FaceOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let pixels = in.barycentric / max(fwidth(in.barycentric), vec3<f32>(1e-6));
@@ -99,9 +68,9 @@ fn fs(in: FaceOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32>
     if (object.fill.w > 0.0) {
         var normal = normalize(in.normal);
         if (!front) { normal = -normal; }
-        color = shade(object.color.rgb, in.world, normal);
+        color = shade(object.material, in.world, normal, normalize(camera.position.xyz - in.world));
     }
-    return vec4<f32>(mix(color, object.wire.rgb, wire), object.color.a);
+    return vec4<f32>(mix(color, object.wire.rgb, wire), object.material.opacity);
 }
 
 struct LineOut {
@@ -127,7 +96,7 @@ fn line(index: u32, width: f32) -> LineOut {
     var feature = edge.second.w == 0.0;
     if (!feature) {
         let n1 = worldNormal(edge.second);
-        feature = dot(n0, n1) < object.material.z || (dot(n0, toCamera) > 0.0) != (dot(n1, toCamera) > 0.0);
+        feature = dot(n0, n1) < object.lines.x || (dot(n0, toCamera) > 0.0) != (dot(n1, toCamera) > 0.0);
     }
     if (!feature) { return out; }
 
@@ -173,6 +142,6 @@ fn fsEdge(in: LineOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fsHidden(in: LineOut) -> @location(0) vec4<f32> {
-    if (object.material.w > 0.0 && fract(in.along / object.material.w) > 0.5) { discard; }
+    if (object.lines.y > 0.0 && fract(in.along / object.lines.y) > 0.5) { discard; }
     return vec4<f32>(object.hidden.rgb, coverage(in.across, object.hidden.w));
 }

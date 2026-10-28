@@ -20,7 +20,11 @@
 #include <graphics/SdfMesh.hpp>
 #include <graphics/SurfaceNets.hpp>
 #include <boundariescpu/Geometry.hpp>
+#include <graphics/LightingModel.hpp>
 #include <graphics/RenderLayout.hpp>
+#include <graphics/Attribute.hpp>
+#include <stddata/Columns.hpp>
+#include <stddata/SoA.hpp>
 #include <graphics/RenderPipeline.hpp>
 #include <graphics/objects/Spheres.hpp>
 #include <graphics/renderers/ImpostorSpheres.hpp>
@@ -48,14 +52,52 @@ Transfer::Stamp publish(Transfer::Source& source, Transfer::StorageProviderAPI& 
     return source.publish(std::move(write)).stamp();
 }
 
-/// Centers as ParticleSourceAPI publishes them: the columns x, y, z one after another.
-Transfer::Stamp publishCenters(Transfer::Source& source, Transfer::StorageProviderAPI& host,
-                               std::span<const glm::vec3> centers) {
-    std::vector<float> columns(3 * centers.size());
-    for (size_t i = 0; i < centers.size(); ++i)
-        for (int axis = 0; axis < 3; ++axis) columns[axis * centers.size() + i] = centers[i][axis];
-    return publish<float>(source, host, columns);
+/// All 32-bit columns of `table` published as a block, as ParticleSourceAPI publishes them.
+Transfer::Stamp publishBlock(Transfer::Source& source, Transfer::StorageProviderAPI& host, const StdData::SoA& table) {
+    const StdData::ColumnsBlock block{table};
+    auto write = host.allocate({.bytes = block.bytes(), .alignment = 16, .schema = block.schemaKey()});
+    block.write(Transfer::Cpu::map(write));
+    return source.publish(std::move(write)).stamp();
 }
+
+// clang-format off
+struct PX { using type = float; static constexpr std::string_view name = "x"; };
+struct PY { using type = float; static constexpr std::string_view name = "y"; };
+struct PZ { using type = float; static constexpr std::string_view name = "z"; };
+struct PKind { using type = uint32_t; static constexpr std::string_view name = "kind"; };
+struct KColor { using type = StdData::Color; static constexpr std::string_view name = "Color"; };
+struct KRadius { using type = float; static constexpr std::string_view name = "Radius"; };
+// clang-format on
+
+/// Particles: centers and kinds.
+struct Particles : StdData::SoA {
+    Particles() {
+        addCol<PX>();
+        addCol<PY>();
+        addCol<PZ>();
+        addCol<PKind>();
+    }
+    void add(glm::vec3 center, uint32_t kind) {
+        resize(size() + 1);
+        span<PX>()[size() - 1] = center.x;
+        span<PY>()[size() - 1] = center.y;
+        span<PZ>()[size() - 1] = center.z;
+        span<PKind>()[size() - 1] = kind;
+    }
+};
+
+/// Kinds: color and radius, as AtomData has them.
+struct Kinds : StdData::SoA {
+    Kinds() {
+        addCol<KColor>();
+        addCol<KRadius>();
+    }
+    void add(StdData::Color color, float radius) {
+        resize(size() + 1);
+        span<KColor>()[size() - 1] = color;
+        span<KRadius>()[size() - 1] = radius;
+    }
+};
 
 /// Domains of a test served as the Nodes package serves them in maintain: deliveries on
 /// this thread, GPU completions by progress().
@@ -175,6 +217,29 @@ TEST(Graphics_meshEdgesOfShapes, Lattice::Fixture) {
     REQUIRE((count(sphere, crease) == 0 && count(sphere, boundary) == 0), "a fine sphere has no creases");
 }
 
+TEST(Graphics_attributesResolveColumnsByName, Lattice::Fixture) {
+    const std::vector<StdData::ColumnInfo> particles{{"x", StdData::ColumnType::F32},
+                                                     {"kind", StdData::ColumnType::U32}};
+    const std::vector<StdData::ColumnInfo> kinds{{"Color", StdData::ColumnType::Color},
+                                                 {"Radius", StdData::ColumnType::F32}};
+    const AttributeColumns columns{particles, kinds};
+    REQUIRE((resolveAttribute("", columns, StdData::ColumnType::F32).source == Attribute::None), "none");
+    const auto x = resolveAttribute("x", columns, StdData::ColumnType::F32);
+    REQUIRE((x.source == Attribute::Element && x.column == 0), "a column of the elements");
+    const auto radius = resolveAttribute("table.Radius", columns, StdData::ColumnType::F32);
+    REQUIRE((radius.source == Attribute::Table && radius.column == 1), "a column of the table");
+    std::string message;
+    try {
+        resolveAttribute("Radius", columns, StdData::ColumnType::F32);
+    } catch (const Lattice::ExceptionBase& error) { message = error.what(); }
+    REQUIRE((message.find("x, table.Radius") != std::string::npos), "a miss names the columns of its type");
+    bool refused = false;
+    try {
+        resolveAttribute("kind", columns, StdData::ColumnType::F32);
+    } catch (const Lattice::ExceptionBase&) { refused = true; }
+    REQUIRE(refused, "a column of another type is refused");
+}
+
 TEST(Graphics_meshShapesAreClosed, Lattice::Fixture) {
     checkClosed(MeshShapes::box({1.0f, 0.5f, 0.25f}), "box is closed and outward");
     checkClosed(MeshShapes::sphere(1.0f, 24, 12), "sphere is closed and outward");
@@ -242,12 +307,16 @@ void meshIsDrawnAndLit(Wgpu::Device& device) {
     const auto errors = Wgpu::errorCount();
     {
         RenderLayout layout{device, Wgpu::TextureFormat::RGBA8Unorm};
+        BlinnPhong lighting;
+        layout.setLighting(&lighting);
         Camera camera;
         camera.setPosition({0, 0, 3});
         Viewport viewport{layout, camera};
         GpuMesh mesh{device, MeshShapes::sphere(1.0f, 32, 16), "sphere"};
         ShadedMesh renderer{layout};
+        Material material;
         MeshObject object{mesh};
+        object.setMaterial(&material);
         object.setRenderer(&renderer);
         Light light{.direction = {0, 0, -1}};
         viewport.setObjects({&object});
@@ -262,11 +331,11 @@ void meshIsDrawnAndLit(Wgpu::Device& device) {
         REQUIRE((at(32, 32) < 50), "without lights only the ambient light is left");
 
         object.style.triangles = true;
-        object.style.opacity = 0.5f;
+        material.opacity = 0.5f;
         object.style.cullBack = false;
         drawFrame(device, layout, viewport);
         object.style.triangles = false;
-        object.style.opacity = 1.0f;
+        material.opacity = 1.0f;
         for (const char* display : {"shaded-edges", "hidden-removed", "hidden-visible", "wireframe"}) {
             object.style.display = display;
             pixels = drawFrame(device, layout, viewport);
@@ -433,24 +502,37 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
     {
         Domains domains{device};
         Transfer::Cpu::Provider host{{1}};
-        Transfer::Source centers{{9, 1}}, kinds{{9, 2}}, palette{{9, 3}};
-        const std::array<glm::vec3, 1> one{{{0, 0, 0}}};
-        const std::array<uint32_t, 1> first{{1}};
-        const std::array<glm::vec4, 2> redGreen{{{1, 0, 0, 0.8f}, {0, 1, 0, 0.8f}}};
-        publishCenters(centers, host, one);
-        publish<uint32_t>(kinds, host, first);
-        publish<glm::vec4>(palette, host, redGreen);
+        Transfer::Source particleSource{{9, 1}}, kindSource{{9, 2}};
+        Particles particles;
+        particles.add({0, 0, 0}, 1);
+        Kinds kinds;
+        kinds.add({255, 0, 0, 255}, 0.8f);
+        kinds.add({0, 255, 0, 255}, 0.8f);
+        publishBlock(particleSource, host, particles);
+        publishBlock(kindSource, host, kinds);
         {
-            Transfer::Input positionsIn{centers, domains.gpu}, kindsIn{kinds, domains.gpu},
-                paletteIn{palette, domains.gpu};
-            domains.serveUntil([&] { return positionsIn.latest() && kindsIn.latest() && paletteIn.latest(); });
-            REQUIRE((positionsIn.latest()->storage().domain() == Transfer::DomainId{2}), "the centers are on the GPU");
+            Transfer::Input particlesIn{particleSource, domains.gpu}, kindsIn{kindSource, domains.gpu};
+            domains.serveUntil([&] { return particlesIn.latest() && kindsIn.latest(); });
+            REQUIRE((particlesIn.latest()->storage().domain() == Transfer::DomainId{2}),
+                    "the particles are on the GPU");
 
             RenderLayout layout{device, Wgpu::TextureFormat::RGBA8Unorm};
+            BlinnPhong lighting;
+            layout.setLighting(&lighting);
             Camera camera;
             camera.setPosition({0, 0, 3});
             Viewport viewport{layout, camera};
-            Spheres spheres{positionsIn, &kindsIn, paletteIn};
+            Light light{.direction = {0, 0, -1}};
+            viewport.setLights({&light});
+            Spheres spheres{particlesIn, StdData::ColumnsBlock{particles}.schema(), &kindsIn,
+                            StdData::ColumnsBlock{kinds}.schema()};
+            REQUIRE((!spheres.bind(Spheres::Value::Kind, "kind") &&
+                     !spheres.bind(Spheres::Value::Color, "table.Color") &&
+                     !spheres.bind(Spheres::Value::Radius, "table.Radius")),
+                    "kind, color and radius bound by name");
+            REQUIRE((spheres.bind(Spheres::Value::Color, "table.Radius").has_value() && spheres.color == "table.Color"),
+                    "a column of another type is refused, the binding stays");
+            spheres.radiusScale() = 1.0f;
             viewport.setObjects({&spheres});
             drawFrame(device, layout, viewport);
             REQUIRE((spheres.count() == 0), "no renderer, nothing drawn");
@@ -458,19 +540,40 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             ImpostorSpheres renderer{layout};
             spheres.setRenderer(&renderer);
             auto pixels = drawFrame(device, layout, viewport);
-            REQUIRE((spheres.count() == 1 && green(pixels)), "kind 1 picks the second palette record");
+            REQUIRE((spheres.count() > 0 && green(pixels)), "kind 1 picks the second row of the table");
 
-            // Two centers: a new layout of the source; kinds of the old step are left out.
-            const std::array<glm::vec3, 2> two{{{0, 0, 0}, {5, 5, 0}}};
-            publishCenters(centers, host, two);
-            domains.serveUntil([&] { return positionsIn.latest()->storage().layout().bytes == 24; });
-            REQUIRE((!positionsIn.error()), "the input follows a new layout");
+            // The material tints every sphere: green × red is dark, a red material on white is red.
+            Material redMaterial{.color = {1, 0, 0}, .params = {0.0f, 32.0f, 0.0f, 0.0f}}; // no highlight
+            spheres.setMaterial(&redMaterial);
             pixels = drawFrame(device, layout, viewport);
-            REQUIRE((spheres.count() == 2 && red(pixels)), "kinds of another row count fall back to kind 0");
-            const std::array<uint32_t, 2> second{{1, 0}};
-            publish<uint32_t>(kinds, host, second);
-            domains.serveUntil([&] { return kindsIn.latest()->storage().layout().bytes == 8; });
-            REQUIRE(green(drawFrame(device, layout, viewport)), "matching kinds are bound again");
+            REQUIRE((pixels[Center] < 20 && pixels[Center + 1] < 20), "the color of the kind × the material");
+            REQUIRE((!spheres.bind(Spheres::Value::Color, "")), "no color attribute");
+            REQUIRE(red(drawFrame(device, layout, viewport)), "the material alone");
+            spheres.setMaterial(nullptr);
+            REQUIRE((!spheres.bind(Spheres::Value::Color, "table.Color")), "color by kind again");
+
+            // Another lighting model: the program is rebuilt, the object and its inputs stay.
+            BlinnPhong other;
+            layout.setLighting(&other);
+            REQUIRE(green(drawFrame(device, layout, viewport)), "a new lighting model draws the same spheres");
+            layout.setLighting(nullptr);
+            drawFrame(device, layout, viewport);
+            REQUIRE((spheres.count() == 0), "without a lighting model nothing is lit or drawn");
+            layout.setLighting(&lighting);
+
+            // Five particles: a new layout of the block, kinds in the same block.
+            particles.add({5, 5, 0}, 0);
+            particles.add({-5, 5, 0}, 0);
+            particles.add({5, -5, 0}, 0);
+            particles.add({-5, -5, 0}, 0);
+            particles.span<PKind>()[0] = 0;
+            publishBlock(particleSource, host, particles);
+            domains.serveUntil([&] {
+                return particlesIn.latest()->storage().layout().bytes == StdData::ColumnsBlock{particles}.bytes();
+            });
+            REQUIRE((!particlesIn.error()), "the input follows a new layout");
+            pixels = drawFrame(device, layout, viewport);
+            REQUIRE((spheres.count() == 8 && red(pixels)), "rows in whole blocks of four; kind 0 is red");
 
             // An encoded but unsubmitted draw holds the versions it uses.
             Wgpu::Texture target{device,
@@ -488,11 +591,11 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
                 RenderPass pass{frame, target, {0, 0, 0, 1}, &depth};
                 viewport.render(pass, {64, 64});
             }
-            for (auto* input : {&positionsIn, &kindsIn, &paletteIn}) input->close();
+            for (auto* input : {&particlesIn, &kindsIn}) input->close();
             domains.serve();
-            REQUIRE((!positionsIn.idle()), "retirement waits for an encoded draw");
+            REQUIRE((!particlesIn.idle()), "retirement waits for an encoded draw");
             frame.submit();
-            domains.serveUntil([&] { return positionsIn.idle() && kindsIn.idle() && paletteIn.idle(); });
+            domains.serveUntil([&] { return particlesIn.idle() && kindsIn.idle(); });
         }
     }
     REQUIRE((device.pendingCallbacks() == 0 && device.resources().size() == 0), "spheres release their resources");

@@ -3,18 +3,32 @@
 #include <cstddef>
 #include <memory>
 
+#include <glm/vec4.hpp>
 #include <transfer/Input.hpp>
 
+#include <graphics/Attribute.hpp>
+#include <graphics/Material.hpp>
 #include <graphics/RenderPass.hpp>
 #include <graphics/SceneObject.hpp>
 
-/// What a sphere renderer draws, each a Dataset on the GPU: centers (columns x, y, z of
-/// f32, ParticleSourceAPI::positions), optional kinds (u32) and the palette (vec4: rgb,
-/// radius) the kinds index. Owned above the renderer.
+/// How spheres look: where center, kind, radius and color of an element come from, and
+/// the object's material. Radius = attribute (1 without one) × radius scale; color =
+/// material color × attribute color (white without one). WGSL mirrors it as `Look`.
+struct SphereLook {
+    Attribute x, y, z, kind, radius, color;
+    Material material;
+    glm::vec4 scale{0.5f, 0.0f, 0.0f, 0.0f}; // x — radius scale
+};
+
+static_assert(sizeof(SphereLook) == 160);
+
+/// What a sphere renderer draws: blocks of columns on the GPU — the elements (a row per
+/// sphere) and the table they may index — and how they look. Owned above the renderer.
 struct SphereData {
-    Transfer::Input& positions;
-    Transfer::Input* kinds;
-    Transfer::Input& palette;
+    Transfer::Input& elements;
+    size_t columns; // of the elements' block
+    Transfer::Input* table;
+    const SphereLook& look;
 };
 
 /// How spheres are drawn (the `renderer` slot of Spheres): shader, layouts, bindings and
@@ -28,7 +42,7 @@ public:
 
     virtual ~SphereRenderer() = default;
 
-    /// Records the draw; returns the number of spheres drawn.
+    /// Records the draw; returns the number of instances drawn (rows rounded up to four).
     virtual size_t draw(RenderPass& pass, const ViewState& view, const SphereData& data,
                         std::unique_ptr<Binding>& binding) = 0;
 };

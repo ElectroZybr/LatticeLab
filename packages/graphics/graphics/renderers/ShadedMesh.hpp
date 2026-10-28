@@ -19,8 +19,8 @@ public:
     explicit ShadedMesh(RenderLayout& layout, const std::filesystem::path& shader = {});
     ~ShadedMesh() override;
 
-    void draw(RenderPass& pass, const ViewState& view, GpuMesh& mesh, const MeshStyle& style, const glm::mat4& model,
-              std::unique_ptr<Binding>& binding) override;
+    void draw(RenderPass& pass, const ViewState& view, GpuMesh& mesh, const Material& material, const MeshStyle& style,
+              const glm::mat4& model, std::unique_ptr<Binding>& binding) override;
 
 private:
     enum class Lines { Visible, Hidden, Always };

@@ -9,13 +9,14 @@
 
 ```text
 Graphics:render                         объект Render: FrameAPI; surface, depth, RenderLayout внутри; param cursor
+├── Slot<LightingModel>:lighting        модель освещения окна: BlinnPhong
 └── main                                вьюпорт — сцена: объект Viewport на узле ветки
     ├── Camera:camera                   param position
     ├── Slot<TransformController>:controller   choice TrackballCamera, …
     ├── Spheres:atoms                   из конфигурации: частицы, которые публикует дерево
-    │   ├── Input:positions, kinds      Transfer::Input в памяти GPU ← ParticleSourceAPI
-    │   ├── Palette:style               param color, radius — палитра в host-памяти
-    │   ├── Input:palette               палитра на GPU
+    │   ├── Input:positions, particleKinds   Transfer::Input в памяти GPU ← ParticleSourceAPI
+    │   ├── SphereKinds:kinds           таблица видов: цвет, непрозрачность, specular, shininess, радиус
+    │   ├── Input:table                 таблица видов на GPU (SphereKind)
     │   └── Slot<SphereRenderer>:renderer   Impostor; программа — при первом draw
     ├── Walls:vessel                    из конфигурации: стенки опубликованных границ
     │   ├── Input:boundaries            Transfer::Input в host-памяти ← BoundarySourceAPI
@@ -35,6 +36,10 @@ Graphics:render                         объект Render: FrameAPI; surface, 
   нужна. Реализация дешёвая: шейдер и pipeline создаются при первом draw. Объект получает
   реализацию в `configure` (`setRenderer`), поэтому её замена не пересобирает ни объект, ни его
   входы.
+* **Материал и освещение.** `Material` — общая запись всех реализаций отрисовки (цвет и
+  непрозрачность, свечение, параметры модели). Модель освещения — слот `lighting` у
+  `Render`; её WGSL (`Material`, свет сцены, `shade`) реализации ставят перед своим
+  шейдером. Новая модель пересобирает только программы; без модели освещённое не рисуется.
 * **Внутреннее — не узлы.** `Surface`, depth и `RenderLayout` — члены `Render`; программы —
   члены реализаций.
 * **`configure`** назначает вьюпорты `Render`, объекты, свет и контроллер каждого вьюпорта и
@@ -46,10 +51,10 @@ Graphics:render                         объект Render: FrameAPI; surface, 
 
 | Где | Что внутри |
 |---|---|
-| корень `graphics/` | Базовые инструменты: обёртки над wgpu (`RenderPipeline`, `RenderPass`, `RenderLayout`, `Surface`), кадр и сцена (`Render`, `Viewport`, `SceneObject`), данные отображения (`GpuMesh`, `SdfMesh`, `SurfaceNets`, `Palette`), контроллеры |
+| корень `graphics/` | Базовые инструменты: обёртки над wgpu (`RenderPipeline`, `RenderPass`, `RenderLayout`, `Surface`), кадр и сцена (`Render`, `Viewport`, `SceneObject`), материал и освещение (`Material`, `LightingModel`), данные отображения (`GpuMesh`, `SdfMesh`, `SurfaceNets`, `SphereKinds`), контроллеры |
 | `renderers/` | Операции отрисовки (`SphereRenderer`, `MeshRenderer`) и их реализации (`ImpostorSpheres`, `ShadedMesh`): шейдер, layout, bindings, draw |
 | `objects/` | Объекты сцены: `Camera`, `Light`, `Spheres`, `MeshObject`; данные — от владельца выше, реализация отрисовки — назначенная |
-| `shaders/` (корень пакета) | WGSL реализаций и `SdfMesh` |
+| `shaders/` (корень пакета) | WGSL реализаций и `SdfMesh`; `lighting/` — модели освещения |
 
 Включения: `<graphics/objects/Spheres.hpp>`, внутри папки — `"Spheres.hpp"`.
 
@@ -58,10 +63,11 @@ Graphics:render                         объект Render: FrameAPI; surface, 
 | `Render` | Кадр окна: `update()` контроллеров, `render()` вьюпортов по слоям, present; surface, depth, `RenderLayout`, курсор |
 | `Viewport` | Сцена: область (`ViewportArea`), камера, объекты; uniform камеры — bind group 0 всех программ объектов |
 | `SceneObject` | Всё, что рисуется: transform и `render(pass, ViewState)` |
-| `Spheres` | Сферы опубликованных частиц: центры (колонки x, y, z), виды и палитра — три `Transfer::Input` |
-| `MeshObject` | Сетка (`GpuMesh`) со стилем `MeshStyle` (режимы CAD) |
+| `Spheres` | Сферы опубликованных частиц: центры (колонки x, y, z), виды частиц и таблица видов — три `Transfer::Input` |
+| `MeshObject` | Сетка (`GpuMesh`) со стилем `MeshStyle`: материал и режим отображения (CAD) |
 | `SdfMesh` | Поверхность программы формы — surface nets на GPU; границы — `set()` или вход опубликованных блоков (`Boundaries::Published`) |
-| `Palette` | Цвет и радиус по виду (`vec4`) как Dataset в host-памяти; пока одна запись для всех видов |
+| `SphereKinds` | Таблица видов сфер (`Lattice::Table`): строка на вид — материал и радиус; публикуется записями `SphereKind` при изменении |
+| `Material`, `LightingModel`, `BlinnPhong` | Запись материала; модель освещения — WGSL с `shade`; Ламберт и блик Блинна–Фонга (`params`: specular, shininess) |
 | `ImpostorSpheres`, `ShadedMesh` | Реализации отрисовки: импосторы с `frag_depth`; освещённые треугольники и линии кромок |
 | `RenderLayout` | Общее для программ окна: форматы цвета и глубины, layout группы камеры |
 | `Camera`, `Ray`, `FreeCameraController`, … | Камера, лучи, контроллеры (`TransformController`, цель ввода `InputTargetAPI`) |
@@ -78,15 +84,28 @@ xmake build -y Graphics.tests && xmake run Graphics.tests
 ## Сферы из опубликованных данных
 
 ```cpp
-Transfer::Input positions{particles.positions(), gpuDomain};   // колонки x, y, z f32
-Transfer::Input kinds{*particles.kinds(), gpuDomain};          // u32
-Palette style{hostDomain.provider()};
-Transfer::Input palette{style.source(), gpuDomain};            // vec4: rgb, радиус
-Spheres spheres{positions, &kinds, palette};
+BlinnPhong lighting;
+layout.setLighting(&lighting);                                 // в ветке — слот lighting
+Transfer::Input positions{particles.positions(), gpu.memory()}; // колонки x, y, z f32
+Transfer::Input kinds{*particles.kinds(), gpu.memory()};        // u32
+SphereKinds table{cpu.memory().provider()};                     // строка на вид
+Transfer::Input kindsOnGpu{table.source(), gpu.memory()};       // SphereKind: материал, радиус
+Spheres spheres{positions, &kinds, kindsOnGpu};
 ImpostorSpheres impostors{layout};
-spheres.setRenderer(&impostors);                               // программа — при первом draw
+spheres.setRenderer(&impostors);                                // программа — при первом draw
 ```
 
+Таблица видов задаётся в конфигурации:
+
+```toml
+[Shell.render.main.Spheres.atoms]
+kinds = { columns = ["r", "g", "b", "opacity", "specular", "shininess", "radius"], rows = [
+    [0.85, 0.85, 0.9, 1.0, 0.3, 32.0, 0.5],
+] }
+```
+
+* Вид частицы — номер строки таблицы (по модулю числа строк). Изменённая таблица (из CLI,
+  конфигурации) публикуется в `maintain`.
 * Входы следуют за последней версией Source и сами переходят на новую раскладку (другое число
   частиц). Виды, число строк которых не совпадает с центрами (они пришли с другого шага),
   не используются до совпадения: сферы рисуются видом 0.

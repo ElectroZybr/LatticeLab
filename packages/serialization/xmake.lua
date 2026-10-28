@@ -8,6 +8,8 @@ target("Serialization.core")
     add_files("serialization/*.cpp")
     add_includedirs(".", {public = true})
     add_deps("Lattice", "StdIo.core", {public = true})
+    -- StdData::Color: a cell type the configuration writes as "#RRGGBB".
+    add_deps("StdData")
 
 target("Serialization.tests")
     add_packages("lattice-test")

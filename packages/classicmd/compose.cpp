@@ -20,7 +20,7 @@ namespace {
 using Lattice::Pipeline;
 using Lattice::PipelineAPI;
 
-// A rounded cylindrical vessel with an obstacle in the middle, until scenes are loaded.
+
 constexpr std::string_view Vessel = "cube(10)";
 
 Boundaries::Shape shapeOf(std::string_view text) {
@@ -124,7 +124,7 @@ extern "C" void compose(NodeBuild root) {
     auto host = root.mount<Machine::CpuDevice>().ref();
     auto simulation =
         root.constructShared<ClassicMD::ClassicMD, ParticleDynamics::ParticleSourceAPI, Boundaries::BoundarySourceAPI>(
-            atoms, commands, host->memory().provider(), space);
+            atoms, commands, host->memory().provider(), space.get(), data.get());
     simulation.executeOn(commands);
     simulation.param("cell_size", &ClassicMD::ClassicMD::cellSize);
     simulation.action("step", &ClassicMD::ClassicMD::step);

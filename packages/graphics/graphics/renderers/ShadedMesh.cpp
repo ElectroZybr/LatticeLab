@@ -11,18 +11,19 @@
 
 namespace {
 
+// Mirrors `Object` in Mesh.wgsl.
 struct Uniform {
     glm::mat4 model;
     glm::mat4 normalMatrix;
-    glm::vec4 color;
+    Material material;
     glm::vec4 fill;
     glm::vec4 wire;
     glm::vec4 edge;
     glm::vec4 hidden;
-    glm::vec4 material;
+    glm::vec4 lines; // cos of the crease angle, dash length
 };
 
-static_assert(sizeof(Uniform) == 224);
+static_assert(sizeof(Uniform) == 256);
 
 constexpr std::array<Wgpu::LayoutEntry, 4> groupEntries{{
     {.binding = 0, .type = Wgpu::BindingType::ReadOnlyStorage, .visibility = Wgpu::ShaderStage::Vertex},
@@ -50,18 +51,20 @@ struct ShadedMesh::Group final : MeshRenderer::Binding {
     Wgpu::Buffer uniform;
     Wgpu::BindingSet set;
     uint64_t generation;
+    uint64_t lighting = 0;
 };
 
 /// What every variant shares: the object group, a stand-in for meshes without edges and
-/// the shader.
+/// the shader on the window's lighting model.
 struct ShadedMesh::Program {
-    Program(Wgpu::Device& device, const std::filesystem::path& path)
+    Program(Wgpu::Device& device, const std::filesystem::path& path, const LightingModel& lighting, uint64_t version)
         : group(device, groupEntries, "mesh"),
           noEdges(device, {.size = sizeof(MeshEdge), .usage = Wgpu::BufferUsage::Storage, .label = "mesh/no-edges"}),
-          shader(device, {.source = Wgpu::readShader(path), .label = "mesh"}) {}
+          shader(device, {.source = lighting.source() + Wgpu::readShader(path), .label = "mesh"}), lighting(version) {}
     Wgpu::BindingLayout group;
     Wgpu::Buffer noEdges;
     Wgpu::Shader shader;
+    uint64_t lighting;
 };
 
 ShadedMesh::ShadedMesh(RenderLayout& layout, const std::filesystem::path& shader)
@@ -71,7 +74,12 @@ ShadedMesh::ShadedMesh(RenderLayout& layout, const std::filesystem::path& shader
 ShadedMesh::~ShadedMesh() = default;
 
 ShadedMesh::Program& ShadedMesh::program() {
-    if (!program_) program_ = std::make_unique<Program>(device_, shader_);
+    if (!program_ || program_->lighting != layout_.lightingVersion()) {
+        faces_ = {};
+        lines_ = {};
+        program_.reset();
+        program_ = std::make_unique<Program>(device_, shader_, *layout_.lighting(), layout_.lightingVersion());
+    }
     return *program_;
 }
 
@@ -111,36 +119,39 @@ RenderPipeline& ShadedMesh::lines(Lines kind) {
     return *pipeline;
 }
 
-void ShadedMesh::draw(RenderPass& pass, const ViewState& view, GpuMesh& mesh, const MeshStyle& style,
-                      const glm::mat4& model, std::unique_ptr<Binding>& binding) {
-    if (!mesh.indexCount()) return;
+void ShadedMesh::draw(RenderPass& pass, const ViewState& view, GpuMesh& mesh, const Material& material,
+                      const MeshStyle& style, const glm::mat4& model, std::unique_ptr<Binding>& binding) {
+    if (!mesh.indexCount() || !layout_.lighting()) return;
+    auto& program = this->program();
     auto* group = static_cast<Group*>(binding.get());
-    if (!group || mesh.generation() != group->generation) {
+    if (!group || mesh.generation() != group->generation || group->lighting != program.lighting) {
         binding.reset();
-        binding = std::make_unique<Group>(device_, program().group, program().noEdges, mesh);
+        binding = std::make_unique<Group>(device_, program.group, program.noEdges, mesh);
         group = static_cast<Group*>(binding.get());
+        group->lighting = program.lighting;
     }
 
     using Mode = MeshStyle::Mode;
     const Mode m = style.mode();
     const bool lit = m == Mode::Shaded || m == Mode::ShadedEdges;
+    Material surface = material;
+    if (!lit) surface.opacity = 1.0f;
     const Uniform uniform{
         .model = model,
         .normalMatrix = glm::transpose(glm::inverse(model)),
-        .color = glm::vec4(style.color, lit ? style.opacity : 1.0f),
+        .material = surface,
         .fill = glm::vec4(style.fillColor, lit ? 1.0f : 0.0f),
         .wire = glm::vec4(style.triangleColor, style.triangles ? style.triangleWidth : 0.0f),
         .edge = glm::vec4(style.edgeColor, style.edgeWidth),
         .hidden = glm::vec4(style.hiddenColor, style.hiddenWidth),
-        .material =
-            glm::vec4(style.specular, style.shininess, std::cos(glm::radians(style.creaseAngle)), style.dashLength),
+        .lines = glm::vec4(std::cos(glm::radians(style.creaseAngle)), style.dashLength, 0.0f, 0.0f),
     };
     device_.writeBuffer(group->uniform, 0, std::as_bytes(std::span(&uniform, 1)));
     pass.setBindings(0, view.cameraGroup);
     pass.setBindings(1, group->set);
 
     if (m != Mode::Wireframe) {
-        pass.setPipeline(faces(lit && style.opacity < 1.0f, style.cullBack));
+        pass.setPipeline(faces(lit && material.opacity < 1.0f, style.cullBack));
         pass.draw(mesh.indexCount());
     }
     const uint32_t lineVertices = mesh.edgeCount() * 6;

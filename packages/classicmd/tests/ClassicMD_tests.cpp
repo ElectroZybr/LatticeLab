@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -26,7 +27,7 @@ using Verlet = Integrators::Verlet;
 /// A sphere of radius 1.5 in a box of 4: Verlet runs boundary → forces between its halves.
 struct World {
     explicit World(std::chrono::milliseconds period = std::chrono::milliseconds(16))
-        : simulation(atoms, commands, host, domain, period) {
+        : simulation(atoms, commands, host, &domain, nullptr, period) {
         boundaries.setStages({&wrap, &hardWalls});
         forces.setStages({&softWalls});
         step.setStages({&boundaries, &forces});
@@ -77,10 +78,15 @@ TEST(ClassicMD_simulationStepsThroughThePipeline, Lattice::Fixture) {
     REQUIRE((world.atoms.has("Energy") && world.atoms.has("PrevForceX")), "atoms and columns");
     world.simulation.step();
     REQUIRE((world.atoms.get<Pos>(0).y > 0.0f), "the step moved the atom");
-    const auto lease = world.simulation.positions().latest()->read();
-    const auto positions = Transfer::Cpu::map(lease);
-    REQUIRE((positions.size() == 12 && reinterpret_cast<const float*>(positions.data())[1] > 0.0f),
-            "the step is published: x, y, z of the atom");
+    const auto lease = world.simulation.particles().latest()->read();
+    const auto block = Transfer::Cpu::map(lease);
+    StdData::ColumnsBlock::Header header;
+    std::memcpy(&header, block.data(), sizeof(header));
+    StdData::ColumnsBlock::Entry y;
+    std::memcpy(&y, block.data() + sizeof(header) + sizeof(y), sizeof(y));
+    float publishedY = 0.0f;
+    std::memcpy(&publishedY, block.data() + 4 * y.offset, sizeof(publishedY));
+    REQUIRE((header.rows == 1 && header.count == 4 && publishedY > 0.0f), "the step is published: x, y, z, DataId");
     const auto published = publishedBoundaries(world.simulation);
     REQUIRE((published.space.size() == world.domain.space().size() &&
              published.program.code.size() == world.domain.geometry().program().code.size()),
@@ -174,6 +180,6 @@ TEST(ClassicMD_atomDataHasNamedRows, Lattice::Fixture) {
     ClassicMD::AtomData data;
     const size_t h = data.addRow("H");
     data.at<ClassicMD::Mass>(h) = 1.008f;
-    REQUIRE((data.requireRow("H") == h && data.columns() == 3), "atom data");
+    REQUIRE((data.requireRow("H") == h && data.columns() == 5), "atom data");
 }
 }

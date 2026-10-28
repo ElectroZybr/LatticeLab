@@ -1,5 +1,6 @@
 #include "Serializer.hpp"
 #include <lattice-logger/Logger.hpp>
+#include <stddata/Color.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -105,12 +106,48 @@ bool cell(std::string& bytes, TableType type, const Value& value) {
     return true;
 }
 
+/// A color cell from "#RRGGBB", "#RRGGBBAA" or [r, g, b(, a)] in 0..1.
+bool colorCell(std::string& bytes, TableType type, const Value& value) {
+    if (!type.is<StdData::Color>()) return false;
+    std::array<uint8_t, 4> channels{255, 255, 255, 255};
+    if (value.is<std::string>()) {
+        const auto text = value.get<std::string>();
+        const auto digit = [](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
+        };
+        if (!text.starts_with('#') || (text.size() != 7 && text.size() != 9))
+            throw Error("'{}' is not a color: expected #RRGGBB or #RRGGBBAA", text);
+        for (size_t i = 0; i + 1 < text.size(); i += 2) {
+            const int high = digit(text[i + 1]), low = i + 2 < text.size() ? digit(text[i + 2]) : -1;
+            if (high < 0 || low < 0) throw Error("'{}' is not a color: expected hex digits", text);
+            channels[i / 2] = uint8_t(high * 16 + low);
+        }
+    } else if (value.is<Array>()) {
+        const auto& array = value.require<Array>();
+        if (array.size() != 3 && array.size() != 4) throw Error("a color has 3 or 4 channels");
+        for (size_t i = 0; i < array.size(); ++i) {
+            const auto& item = array[i];
+            if (!item.is<double>() && !item.is<int64_t>()) throw Error("expected a channel in 0..1");
+            const double channel = item.is<double>() ? item.get<double>() : double(item.get<int64_t>());
+            if (!(channel >= 0.0 && channel <= 1.0)) throw Error("{} is not a channel in 0..1", channel);
+            channels[i] = uint8_t(std::lround(channel * 255.0));
+        }
+    } else
+        throw Error("expected a color: \"#RRGGBB\" or [r, g, b]");
+    const StdData::Color color{channels[0], channels[1], channels[2], channels[3]};
+    bytes.assign(reinterpret_cast<const char*>(&color), sizeof(color));
+    return true;
+}
+
 /// The bytes of a cell of `type` from a configuration value.
 std::string cell(TableType type, const Value& value) {
     std::string bytes;
-    if (!(cell<float>(bytes, type, value) || cell<double>(bytes, type, value) || cell<bool>(bytes, type, value) ||
-          cell<int8_t>(bytes, type, value) || cell<int16_t>(bytes, type, value) || cell<int32_t>(bytes, type, value) ||
-          cell<int64_t>(bytes, type, value) || cell<uint8_t>(bytes, type, value) ||
+    if (!(colorCell(bytes, type, value) || cell<float>(bytes, type, value) || cell<double>(bytes, type, value) ||
+          cell<bool>(bytes, type, value) || cell<int8_t>(bytes, type, value) || cell<int16_t>(bytes, type, value) ||
+          cell<int32_t>(bytes, type, value) || cell<int64_t>(bytes, type, value) || cell<uint8_t>(bytes, type, value) ||
           cell<uint16_t>(bytes, type, value) || cell<uint32_t>(bytes, type, value) ||
           cell<uint64_t>(bytes, type, value) || cell<std::array<char, 8>>(bytes, type, value) ||
           cell<std::array<char, 16>>(bytes, type, value) || cell<std::array<char, 32>>(bytes, type, value)))
@@ -532,11 +569,16 @@ std::string Serializer::where(const Scope& scope, const std::string& keys) const
 
 void Serializer::visit(NodeId owner, const Object& config, const std::string& keys, const Scope& scope) {
     std::vector<std::string> others;
-    // Exported names first: an Object-valued parameter is still one parameter.
+    std::vector<std::pair<std::string, ExportId>> choices;
+    // Exported names first: an Object-valued parameter is still one parameter. A choice
+    // (a slot, a Context role) waits for the children: what it names may be one of them.
     for (const auto& [name, value] : config) {
-        if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId)
-            param(owner, id, name, value, keys, scope);
-        else
+        if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId) {
+            if (nodes_.exports.rules(id).choices.empty())
+                param(owner, id, name, value, keys, scope);
+            else
+                choices.emplace_back(name, id);
+        } else
             others.push_back(name);
     }
     std::ranges::sort(others);
@@ -568,6 +610,7 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
         }
         instances(owner, childType, name, *branch, path, scope);
     }
+    for (const auto& [name, id] : choices) param(owner, id, name, config.at(name), keys, scope);
 }
 
 void Serializer::param(NodeId owner, ExportId id, const std::string& name, const Value& supplied,

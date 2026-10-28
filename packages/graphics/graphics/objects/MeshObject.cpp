@@ -7,5 +7,5 @@ void MeshObject::setRenderer(MeshRenderer* renderer) {
 }
 
 void MeshObject::render(RenderPass& pass, const ViewState& view) {
-    if (renderer_) renderer_->draw(pass, view, mesh_, style, model(), binding_);
+    if (renderer_) renderer_->draw(pass, view, mesh_, material_ ? *material_ : Material{}, style, model(), binding_);
 }

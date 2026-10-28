@@ -2,10 +2,14 @@
 // Plain data structures: no NodeSystem, builders or plugin loading in this executable.
 #include <iostream>
 #include <array>
+#include <cstring>
+#include <vector>
 #include <stdexcept>
 #include <string_view>
 #include <Lattice/kernel/TableAPI.hpp>
 #include <stddata/CSR.hpp>
+#include <stddata/Color.hpp>
+#include <stddata/Columns.hpp>
 #include <stddata/NamedSoA.hpp>
 #include <stddata/SoA.hpp>
 
@@ -146,5 +150,55 @@ TEST(StdData_csrGroupsValues, Lattice::Fixture) {
     csr.values()[1] = 8;
     csr.values()[2] = 9;
     REQUIRE((csr.size() == 2 && csr[0].size() == 1 && csr[1].size() == 2 && csr[1][1] == 9), "csr rows");
+}
+
+// clang-format off
+struct X { using type = float; static constexpr std::string_view name = "x"; };
+struct Kind { using type = uint32_t; static constexpr std::string_view name = "kind"; };
+struct Tone { using type = StdData::Color; static constexpr std::string_view name = "tone"; };
+struct Label { using type = std::array<char, 8>; static constexpr std::string_view name = "label"; };
+// clang-format on
+
+TEST(StdData_columnsBlock, Lattice::Fixture) {
+    StdData::SoA table;
+    table.addCol<X>();
+    table.addCol<Kind>();
+    table.addCol<Tone>();
+    table.addCol<Label>();
+    table.resize(5);
+    for (size_t i = 0; i < 5; ++i) {
+        table.span<X>()[i] = float(i) + 0.5f;
+        table.span<Kind>()[i] = uint32_t(10 + i);
+    }
+    table.span<Tone>()[4] = {1, 2, 3, 4};
+
+    const StdData::ColumnsBlock all{table};
+    REQUIRE((all.schema().size() == 3 && all.schema()[2] == StdData::ColumnInfo{"tone", StdData::ColumnType::Color}),
+            "every 32-bit column, text left out");
+    std::vector<std::byte> bytes(all.bytes());
+    all.write(bytes);
+    StdData::ColumnsBlock::Header header;
+    std::memcpy(&header, bytes.data(), sizeof(header));
+    REQUIRE((header.rows == 5 && header.count == 3), "header: rows and columns");
+    StdData::ColumnsBlock::Entry kind, tone;
+    std::memcpy(&kind, bytes.data() + sizeof(header) + sizeof(kind), sizeof(kind));
+    std::memcpy(&tone, bytes.data() + sizeof(header) + 2 * sizeof(tone), sizeof(tone));
+    uint32_t third = 0;
+    StdData::Color last;
+    std::memcpy(&third, bytes.data() + 4 * kind.offset + 4 * 3, 4);
+    std::memcpy(&last, bytes.data() + 4 * tone.offset + 4 * 4, 4);
+    REQUIRE((third == 13 && last == StdData::Color{1, 2, 3, 4} && kind.offset % 4 == 0),
+            "columns at word offsets from 16-byte boundaries");
+
+    const std::array<std::string_view, 1> names{"kind"};
+    REQUIRE((StdData::ColumnsBlock{table, names}.schema().size() == 1 &&
+             StdData::ColumnsBlock{table, names}.schemaKey() != all.schemaKey()),
+            "chosen columns, another schema");
+    const std::array<std::string_view, 1> text{"label"};
+    bool refused = false;
+    try {
+        StdData::ColumnsBlock{table, text};
+    } catch (const Lattice::ExceptionBase&) { refused = true; }
+    REQUIRE(refused, "a text column is not a block column");
 }
 }

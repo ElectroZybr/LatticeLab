@@ -10,7 +10,8 @@
 #include <graphics/objects/Light.hpp>
 #include <graphics/objects/MeshObject.hpp>
 #include <graphics/objects/Spheres.hpp>
-#include <graphics/Palette.hpp>
+#include <graphics/LightingModel.hpp>
+#include <graphics/Material.hpp>
 #include <graphics/Render.hpp>
 #include <graphics/renderers/ImpostorSpheres.hpp>
 #include <graphics/renderers/ShadedMesh.hpp>
@@ -64,10 +65,6 @@ void exportMesh(Lattice::ObjectBuild<MeshObject>& mesh) {
     auto& style = mesh->style;
     mesh.param("display", style.display)
         .choices({"shaded", "shaded-edges", "hidden-removed", "hidden-visible", "wireframe"});
-    mesh.param("color", style.color);
-    mesh.param("opacity", style.opacity).range(0.0f, 1.0f);
-    mesh.param("specular", style.specular);
-    mesh.param("shininess", style.shininess);
     mesh.param("cullBack", style.cullBack);
     mesh.param("fillColor", style.fillColor);
     mesh.param("edgeColor", style.edgeColor);
@@ -91,6 +88,9 @@ auto composeShadedMesh(NodeBuild& slot) {
     return slot.construct<ShadedMesh, MeshRenderer>(slot.owner<Render>()->layout());
 }
 
+// The lighting model of a window (the `lighting` slot of Render).
+auto composeBlinnPhong(NodeBuild& slot) { return slot.construct<BlinnPhong, LightingModel>(); }
+
 // A version of `source` in `domain`, followed while the input lives; closed when it
 // retires, destroyed once drained and released by the draws that used it.
 Lattice::ObjectBuild<Transfer::Input> input(NodeBuild& node, std::string_view name, Transfer::Source& source,
@@ -101,33 +101,53 @@ Lattice::ObjectBuild<Transfer::Input> input(NodeBuild& node, std::string_view na
     return in;
 }
 
-// Spheres of the particles the tree publishes (ParticleSourceAPI): their centers and
-// kinds on the GPU, a palette of their own and a renderer slot. Without a source of
-// particles there is nothing to build.
-auto composeSpheres(NodeBuild& node) {
-    auto particles = node.mount<ParticleDynamics::ParticleSourceAPI>().ref();
-    auto gpu = node.mount<Machine::GpuDevice>().ref();
-    auto host = node.mount<Machine::CpuDevice>().ref();
-    auto positions = input(node, "positions", particles->positions(), gpu->memory());
-    Transfer::Input* kinds = nullptr;
-    if (auto* source = particles->kinds()) kinds = input(node, "kinds", *source, gpu->memory()).get();
-    auto style = node.emplace<Palette>("style", host->memory().provider());
-    style.param("color", &Palette::color, [](Palette& self, const glm::vec3& color) -> Lattice::ParamResult {
-        self.color = color;
-        self.publish();
+// A material of the scenes of a window: a candidate every object chooses from by its
+// `material` parameter (the render's choice is the default). Edits show at once.
+auto composeMaterial(NodeBuild& node) {
+    auto material = node.constructShared<Material>();
+    material.param("color", &Material::color);
+    material.param("opacity", &Material::opacity).range(0.0f, 1.0f);
+    material.param("emission", &Material::emission);
+    material.param("specular", material->params.x);
+    material.param("shininess", material->params.y).range(1.0f, 4096.0f);
+    return material;
+}
+
+// A value of the spheres bound to a column by name: refused, with the columns there are,
+// when it does not resolve.
+void bindParam(Lattice::ObjectBuild<Spheres>& spheres, std::string_view name, std::string Spheres::* member,
+               Spheres::Value value) {
+    spheres.param(name, member, [value](Spheres& self, const std::string& spec) -> Lattice::ParamResult {
+        if (const auto error = self.bind(value, spec)) return Lattice::reject(Lattice::ParamError::Invalid, *error);
         return {};
     });
-    style
-        .param("radius", &Palette::radius,
-               [](Palette& self, const float& radius) -> Lattice::ParamResult {
-                   self.radius = radius;
-                   self.publish();
-                   return {};
-               })
-        .range(0.001f, 100.0f);
-    auto palette = input(node, "palette", style->source(), gpu->memory());
+}
+
+// Spheres of the particles the tree publishes (ParticleSourceAPI): the particles and the
+// kinds they index, as blocks of columns on the GPU. Center, kind, radius and color are
+// columns chosen by name; the surface is the chosen material; how they are drawn — the
+// renderer slot. Without a source of particles there is nothing to build.
+auto composeSpheres(NodeBuild& node) {
+    auto source = node.mount<ParticleDynamics::ParticleSourceAPI>().ref();
+    auto gpu = node.mount<Machine::GpuDevice>().ref();
+    auto particles = input(node, "particles", source->particles(), gpu->memory());
+    Transfer::Input* kinds = nullptr;
+    if (auto* table = source->kinds()) kinds = input(node, "kinds", *table, gpu->memory()).get();
+    const auto columns = source->particleColumns();
+    const auto kindColumns = source->kindColumns();
+    node.focus<Material>();
     node.addSlot<SphereRenderer>("renderer");
-    return node.construct<Spheres, SceneObject>(positions, kinds, palette);
+    auto spheres = node.construct<Spheres, SceneObject>(
+        particles, std::vector<StdData::ColumnInfo>(columns.begin(), columns.end()), kinds,
+        std::vector<StdData::ColumnInfo>(kindColumns.begin(), kindColumns.end()));
+    bindParam(spheres, "x", &Spheres::x, Spheres::Value::X);
+    bindParam(spheres, "y", &Spheres::y, Spheres::Value::Y);
+    bindParam(spheres, "z", &Spheres::z, Spheres::Value::Z);
+    bindParam(spheres, "kind", &Spheres::kind, Spheres::Value::Kind);
+    bindParam(spheres, "radius", &Spheres::radius, Spheres::Value::Radius);
+    bindParam(spheres, "color", &Spheres::color, Spheres::Value::Color);
+    spheres.param("radiusScale", spheres->radiusScale()).range(1e-4f, 1e4f);
+    return spheres;
 }
 
 // The walls of the boundaries the tree publishes (BoundarySourceAPI): their blocks in
@@ -140,9 +160,9 @@ auto composeWalls(NodeBuild& node) {
     auto mesh = node.emplace<SdfMesh>("mesh", gpu->device(), published.get(), 128u);
     mesh.param("resolution", &SdfMesh::resolution).range(8u, 1024u);
     mesh.onMaintain([](SdfMesh& self) { self.update(); });
+    node.focus<Material>();
     node.addSlot<MeshRenderer>("renderer");
     auto walls = node.construct<MeshObject, SceneObject>(mesh);
-    walls->style.color = {0.55f, 0.65f, 0.75f};
     exportMesh(walls);
     return walls;
 }
@@ -170,10 +190,12 @@ constinit const Lattice::Implementation implementations[] = {
     controller<TrackballCameraController>(),
     controller<Camera2DController>(),
     Lattice::implementation<Light, composeLight>("Light"),
+    Lattice::implementation<Material, composeMaterial>("Material"),
     Lattice::implementation<Spheres, composeSpheres>("Spheres"),
     Lattice::implementation<MeshObject, composeWalls>("Walls"),
     Lattice::implementation<SphereRenderer, composeImpostorSpheres>("Impostor"),
     Lattice::implementation<MeshRenderer, composeShadedMesh>("Shaded"),
+    Lattice::implementation<LightingModel, composeBlinnPhong>("BlinnPhong"),
 };
 
 extern "C" constinit const Lattice::Package lattice_package{
@@ -187,6 +209,9 @@ extern "C" void compose(NodeBuild root) {
     auto gpu = root.mount<Machine::GpuDevice>().ref();
     auto render = root.construct<Render, FrameAPI>(gpu->device(), root.require<WindowAPI>("window"));
     render.param("cursor", render->cursor());
+    root.addSlot<LightingModel>("lighting");
+    // The material objects use unless they choose their own.
+    root.focus<Material>();
 
     auto main = root.branch("main");
     auto camera = main.emplace<Camera>("camera");
@@ -203,11 +228,14 @@ extern "C" void compose(NodeBuild root) {
     });
 }
 
-// Live wiring with the tree: Render draws the current viewports; each viewport draws
-// its scene objects under its lights and is driven by the controller below it; each
-// object draws with the renderer on its slot.
+// Live wiring with the tree: Render draws the current viewports with the lighting model
+// on its slot; each viewport draws its scene objects under its lights and is driven by
+// the controller below it; each object draws its chosen material with the renderer on
+// its slot.
 extern "C" void configure(NodeConfigure root) {
-    root.self<Render>()->setViewports(root.collect<Viewport>());
+    auto* render = root.self<Render>();
+    render->layout().setLighting(root.find<LightingModel>("lighting"));
+    render->setViewports(root.collect<Viewport>());
     for (auto [viewport, node] : root.collectNodes<Viewport>()) {
         viewport->setObjects(node.children<SceneObject>());
         viewport->setLights(node.children<Light>());
@@ -216,7 +244,12 @@ extern "C" void configure(NodeConfigure root) {
             throw Lattice::Exception<Viewport>("Viewport #{} has {} controllers", node.id(), controllers.size());
         viewport->controller = controllers.empty() ? nullptr : controllers.front();
     }
-    for (auto [spheres, node] : root.collectNodes<Spheres>())
+    for (auto [spheres, node] : root.collectNodes<Spheres>()) {
+        spheres->setMaterial(node.focus<Material>());
         spheres->setRenderer(node.find<SphereRenderer>("renderer"));
-    for (auto [mesh, node] : root.collectNodes<MeshObject>()) mesh->setRenderer(node.find<MeshRenderer>("renderer"));
+    }
+    for (auto [mesh, node] : root.collectNodes<MeshObject>()) {
+        mesh->setMaterial(node.focus<Material>());
+        mesh->setRenderer(node.find<MeshRenderer>("renderer"));
+    }
 }

@@ -20,6 +20,7 @@
 #include <graphics/renderers/ShadedMesh.hpp>
 #include <graphics/MeshShapes.hpp>
 #include <graphics/SdfMesh.hpp>
+#include <graphics/LightingModel.hpp>
 #include <graphics/RenderLayout.hpp>
 #include <graphics/RenderPass.hpp>
 #include <graphics/Viewport.hpp>
@@ -65,6 +66,7 @@ struct Target {
                            .usage = Wgpu::TextureUsage::RenderAttachment,
                            .label = "bench/depth"}),
           viewport(layout, camera), timer(device(), 1024, "bench/frame") {
+        layout.setLighting(&lighting);
         viewport.setLights({&sun, &fill});
     }
 
@@ -87,6 +89,7 @@ struct Target {
     }
 
     glm::uvec2 size;
+    BlinnPhong lighting;
     RenderLayout layout;
     Wgpu::Texture color, depth;
     Camera camera;
@@ -105,6 +108,7 @@ struct MeshFrame : Lattice::Fixture {
     static constexpr bool Reuse = true;
     explicit MeshFrame(size_t triangles)
         : target({1920, 1080}), mesh(device(), torus(triangles), "bench/torus"), renderer(target.layout), object(mesh) {
+        object.setMaterial(&material);
         object.setRenderer(&renderer);
         target.camera.setPosition({0.0f, 0.6f, 2.4f});
         target.viewport.setObjects({&object});
@@ -118,6 +122,7 @@ struct MeshFrame : Lattice::Fixture {
     Target target;
     GpuMesh mesh;
     ShadedMesh renderer;
+    Material material;
     MeshObject object;
 };
 
@@ -145,7 +150,7 @@ BENCH_GROUPED(Mesh, HiddenVisible, MeshFrame, "the same torus, visible and dashe
 
 BENCH_GROUPED(Mesh, Transparent, MeshFrame, "the same torus at half opacity, both sides") {
     bench.measure<MeshFrame>([](MeshFrame& frame, Trace& trace) {
-        frame.object.style.opacity = 0.5f;
+        frame.material.opacity = 0.5f;
         frame.object.style.cullBack = false;
         frame.target.draw(trace);
     });

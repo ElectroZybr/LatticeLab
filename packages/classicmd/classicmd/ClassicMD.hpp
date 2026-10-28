@@ -4,6 +4,10 @@
 #include <chrono>
 
 #include <algorithm>
+#include <array>
+#include <optional>
+#include <span>
+#include <string_view>
 #include <vector>
 
 #include <boundaries/BoundarySource.hpp>
@@ -13,6 +17,7 @@
 #include <transfercpu/Storage.hpp>
 #include <glm/vec3.hpp>
 
+#include "AtomData.hpp"
 #include "AtomStorage.hpp"
 #include "Domain.hpp"
 
@@ -28,18 +33,23 @@ namespace ClassicMD {
 /// command queue it serves: extra steps and parameters run between steps. Without run()
 /// commands execute at once on their callers, one at a time.
 ///
-/// Readers get the state as published data: after every step the simulation publishes its
-/// positions and kinds, and its boundaries when the box or the shape changed, into
-/// host memory of `host`. It does not know who reads them.
+/// Readers get the state as published data in host memory of `host`: after every step the
+/// particles (x, y, z, DataId), the elements they index (AtomData's 32-bit columns: mass,
+/// color, radius, …) when they changed, and the boundaries when the box or the shape
+/// changed. It does not know who reads them.
 class ClassicMD final : public ParticleDynamics::ParticleSourceAPI, public Boundaries::BoundarySourceAPI {
 public:
     ClassicMD(AtomStorage& atoms, Tasks::Queue& commands, Transfer::StorageProviderAPI& host,
+              const Domain* domain = nullptr, const AtomData* elements = nullptr,
               std::chrono::milliseconds period = std::chrono::milliseconds(16))
-        : ClassicMD(atoms, commands, host, nullptr, period) {}
-
-    ClassicMD(AtomStorage& atoms, Tasks::Queue& commands, Transfer::StorageProviderAPI& host, const Domain& domain,
-              std::chrono::milliseconds period = std::chrono::milliseconds(16))
-        : ClassicMD(atoms, commands, host, &domain, period) {}
+        : atoms_(atoms), commands_(commands), host_(host), domain_(domain), elements_(elements), period_(period),
+          particleBlock_(atoms, ParticleColumns), particleSchema_(particleBlock_.schema()) {
+        if (elements_) {
+            elementBlock_.emplace(*elements_);
+            elementSchema_ = elementBlock_->schema();
+        }
+        publish();
+    }
 
     /// Use `integrator` from the next step; returns once the current step is over, so the
     /// old one may go right after.
@@ -59,12 +69,14 @@ public:
 
     /// Publishes what changed since the last publication; step() calls it.
     void publish() {
-        ParticleDynamics::publishColumns<Pos::X, Pos::Y, Pos::Z>(positions_, host_, atoms_);
-        const auto kinds = atoms_.span<DataId>();
-        if (!kindsPublished_ || !std::ranges::equal(kinds, publishedKinds_)) {
-            ParticleDynamics::publishColumns<DataId>(kinds_, host_, atoms_);
-            publishedKinds_.assign(kinds.begin(), kinds.end());
-            kindsPublished_ = true;
+        ParticleDynamics::publish(particles_, host_, particleBlock_);
+        if (elementBlock_) {
+            std::vector<std::byte> bytes(elementBlock_->bytes());
+            elementBlock_->write(bytes);
+            if (bytes != publishedElements_) {
+                ParticleDynamics::publish(elementSource_, host_, *elementBlock_);
+                publishedElements_ = std::move(bytes);
+            }
         }
         if (domain_ && domain_->version() != publishedBoundaries_) {
             const auto& program = domain_->geometry().program();
@@ -94,8 +106,10 @@ public:
         commands_.wake();
     }
 
-    Transfer::Source& positions() override { return positions_; }
-    Transfer::Source* kinds() override { return &kinds_; }
+    Transfer::Source& particles() override { return particles_; }
+    std::span<const StdData::ColumnInfo> particleColumns() const override { return particleSchema_; }
+    Transfer::Source* kinds() override { return elements_ ? &elementSource_ : nullptr; }
+    std::span<const StdData::ColumnInfo> kindColumns() const override { return elementSchema_; }
     /// Without a domain nothing is published here.
     Transfer::Source& boundaries() override { return boundaries_; }
 
@@ -104,25 +118,26 @@ public:
     glm::vec3 cellSize{};
 
 private:
-    ClassicMD(AtomStorage& atoms, Tasks::Queue& commands, Transfer::StorageProviderAPI& host, const Domain* domain,
-              std::chrono::milliseconds period)
-        : atoms_(atoms), commands_(commands), host_(host), domain_(domain), period_(period) {
-        publish();
-    }
+    static constexpr std::array<std::string_view, 4> ParticleColumns{Pos::X::name, Pos::Y::name, Pos::Z::name,
+                                                                     DataId::name};
 
     AtomStorage& atoms_;
     Tasks::Queue& commands_;
     Transfer::StorageProviderAPI& host_;
     ParticleDynamics::IntegratorAPI* integrator_ = nullptr;
     const Domain* domain_ = nullptr;
+    const AtomData* elements_ = nullptr;
     std::chrono::milliseconds period_;
     std::atomic<bool> stop_{false};
     std::atomic<size_t> steps_{0};
-    Transfer::Source positions_{Transfer::uniqueDataset()};
-    Transfer::Source kinds_{Transfer::uniqueDataset()};
+    StdData::ColumnsBlock particleBlock_;
+    std::vector<StdData::ColumnInfo> particleSchema_;
+    std::optional<StdData::ColumnsBlock> elementBlock_;
+    std::vector<StdData::ColumnInfo> elementSchema_;
+    std::vector<std::byte> publishedElements_;
+    Transfer::Source particles_{Transfer::uniqueDataset()};
+    Transfer::Source elementSource_{Transfer::uniqueDataset()};
     Transfer::Source boundaries_{Transfer::uniqueDataset()};
-    std::vector<uint32_t> publishedKinds_;
-    bool kindsPublished_ = false;
     uint64_t publishedBoundaries_ = 0;
 };
 

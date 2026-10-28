@@ -10,6 +10,7 @@
 #include <stdio/IOSubsystem.hpp>
 #include <stdio/YamlParser.hpp>
 #include <stdio/LoaderAPI.hpp>
+#include <stddata/Color.hpp>
 #include <stddata/NamedSoA.hpp>
 #include <type_traits>
 
@@ -666,11 +667,17 @@ struct Mass { using type = float; };
 struct Valence { using type = int32_t; };
 // clang-format on
 /// A table of named rows, as ClassicMD keeps its elements.
+struct Tint {
+    using type = StdData::Color;
+    static constexpr std::string_view name = "Tint";
+};
+
 struct Elements final : StdData::NamedSoA {
     Elements() {
         addCol<Element>();
         addCol<Mass>();
         addCol<Valence>();
+        addCol<Tint>();
         setKey<Element>();
     }
 };
@@ -698,8 +705,8 @@ Elements = "config/Data/a.tsv"
 Elements = ["config/Data/a.tsv", "config/Data/b.tsv", "config/Data/bad.tsv"]
 
 [TableRun.third.Elements]
-columns = ["Element", "Mass"]
-rows = [["Li", 6.94]]
+columns = ["Element", "Mass", "Tint"]
+rows = [["Li", 6.94, "#FF8000"], ["Na", 23.0, [0.0, 0.5, 1.0]]]
 )toml");
     loadProject(f, project);
     REQUIRE((data(first)->rows() == 2 && data(first)->at<Mass>(data(first)->requireRow("He")) == 4.0f),
@@ -710,9 +717,12 @@ rows = [["Li", 6.94]]
     REQUIRE((both->at<Mass>(both->requireRow("H")) == 1.008f), "A column the file lacks keeps its value");
     REQUIRE((warned(f, "TableRun.second") && warned(f, "Charge")), "A column the table lacks is reported");
     const auto third = nodes.registry.find("third", f.root, nodes.blueprints.resolve("TableRun"));
-    REQUIRE((third != InvalidNodeId && data(third)->rows() == 3 &&
+    REQUIRE((third != InvalidNodeId && data(third)->rows() == 4 &&
              data(third)->at<Mass>(data(third)->requireRow("Li")) == 6.94f),
             "Rows in place, after the type's file");
+    REQUIRE((data(third)->at<Tint>(data(third)->requireRow("Li")) == StdData::Color{255, 128, 0, 255} &&
+             data(third)->at<Tint>(data(third)->requireRow("Na")) == StdData::Color{0, 128, 255, 255}),
+            "A color cell from #RRGGBB or channels in 0..1");
 
     // The user layer saves what it was given: the path.
     const auto user =
