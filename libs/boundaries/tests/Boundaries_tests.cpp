@@ -67,7 +67,7 @@ struct Particles {
     glm::vec3 position(size_t i) const { return {x[i], y[i], z[i]}; }
     glm::vec3 velocity(size_t i) const { return {vx[i], vy[i], vz[i]}; }
 
-    StdData::SoA table;
+    Data::SoA table;
     std::span<float> x, y, z, vx, vy, vz, fx, fy, fz;
 };
 

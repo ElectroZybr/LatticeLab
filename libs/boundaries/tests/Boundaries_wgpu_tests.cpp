@@ -44,8 +44,8 @@ const ParticleLayout layout{
     std::string(Lattice::typeName<VX>()), std::string(Lattice::typeName<VY>()), std::string(Lattice::typeName<VZ>()),
     std::string(Lattice::typeName<FX>()), std::string(Lattice::typeName<FY>()), std::string(Lattice::typeName<FZ>())};
 
-StdData::SoA makeTable(size_t n) {
-    StdData::SoA table;
+Data::SoA makeTable(size_t n) {
+    Data::SoA table;
     table.addCol<PX>(), table.addCol<PY>(), table.addCol<PZ>();
     table.addCol<VX>(), table.addCol<VY>(), table.addCol<VZ>();
     table.addCol<FX>(), table.addCol<FY>(), table.addCol<FZ>();
@@ -54,7 +54,7 @@ StdData::SoA makeTable(size_t n) {
 }
 
 /// Random particles in [-span, span]^3 with random velocities.
-StdData::SoA randomParticles(size_t n, float span, unsigned seed) {
+Data::SoA randomParticles(size_t n, float span, unsigned seed) {
     auto table = makeTable(n);
     std::mt19937 random(seed);
     std::uniform_real_distribution<float> coordinate(-span, span), speed(-1, 1);
@@ -66,7 +66,7 @@ StdData::SoA randomParticles(size_t n, float span, unsigned seed) {
 }
 
 /// GPU block read back into a table of the same layout.
-StdData::SoA readBack(::Wgpu::Device& device, ::Wgpu::GpuSoA& gpu, const StdData::SoA& like) {
+Data::SoA readBack(::Wgpu::Device& device, ::Wgpu::GpuSoA& gpu, const Data::SoA& like) {
     auto result = makeTable(like.size());
     gpu.read([&](const ::Wgpu::GpuSoA::View& view) {
         const auto bytes = device.readBuffer(view.buffer, 0, like.bytes().size());
@@ -75,7 +75,7 @@ StdData::SoA readBack(::Wgpu::Device& device, ::Wgpu::GpuSoA& gpu, const StdData
     return result;
 }
 
-float maxDifference(const StdData::SoA& a, const StdData::SoA& b, const std::string& column) {
+float maxDifference(const Data::SoA& a, const Data::SoA& b, const std::string& column) {
     const auto x = a.span<float>(column), y = b.span<float>(column);
     float worst = 0;
     for (size_t i = 0; i < x.size(); ++i) worst = std::max(worst, std::abs(x[i] - y[i]));
@@ -168,6 +168,79 @@ void manyRowsAreCovered(::Wgpu::Device& device) {
     for (size_t i = 0; i < n; ++i) worst = std::max(worst, std::abs(got[i] - expected[i]));
     REQUIRE((worst < 1e-5f), "5M distances: max difference " + std::to_string(worst));
     REQUIRE((::Wgpu::workgroupGrid(n, 64).y == 2), "5M rows fold into two rows of workgroups");
+
+    // A kernel needing a wider column interval must reject it before creating an
+    // invalid bind group. Reuse the large allocation rather than allocating another.
+    const auto wallBytes = gpu.offset(layout.vz) + n * sizeof(float);
+    if (wallBytes > device.limits().maxStorageBinding) {
+        Gpu::GpuWalls walls{geometry, layout};
+        ::Wgpu::CommandList rejected{device};
+        bool thrown = false;
+        try {
+            walls.constrain(rejected, gpu, n);
+        } catch (const Lattice::ExceptionBase& error) {
+            thrown = std::string(error.what()).find("maxStorageBufferBindingSize") != std::string::npos;
+        }
+        REQUIRE(thrown, "oversized column interval is rejected before GPU validation");
+        rejected.submit(); // the rejected call left the encoder usable
+    }
+}
+
+// Nonzero, unaligned column starts and a changing row count exercise offset rebasing
+// and cached bind-group ranges; neither depends on the CPU table's physical layout.
+void columnRangesMatchTheCpu(::Wgpu::Device& device) {
+    const size_t alignment = device.limits().storageBindingOffsetAlignment;
+    const size_t n = alignment / sizeof(float) + 9;
+    auto expected = randomParticles(n, 2.4f, 7);
+    ::Wgpu::GpuSoA table{device, "column-ranges"};
+    table.addColumn("unrelated", Lattice::tableType<float>());
+    for (auto* name :
+         {&layout.x, &layout.y, &layout.z, &layout.vx, &layout.vy, &layout.vz, &layout.fx, &layout.fy, &layout.fz})
+        table.addColumn(*name, Lattice::tableType<float>());
+    table.resize(n);
+    table.read([&](const ::Wgpu::GpuSoA::View& view) {
+        for (const auto& column : view.columns) {
+            if (column.name == "unrelated") continue;
+            device.writeBuffer(view.buffer, column.offset, std::as_bytes(expected.span<float>(column.name)));
+        }
+    });
+    REQUIRE(table.offset(layout.x) > alignment);
+    if (alignment > 16) REQUIRE(table.offset(layout.x) % alignment != 0);
+
+    const Shape shape = Shape::sphere(1.2f);
+    const std::vector<Material> materials{Laws::Hard::make(0.8f)};
+    const Cpu::Geometry cpuGeometry{shape};
+    const Cpu::Walls cpu{cpuGeometry, layout, materials};
+    const Gpu::GpuGeometry geometry{device, shape.compile()};
+    Gpu::GpuWalls walls{geometry, layout, materials};
+    for (size_t rows : {n, n / 3}) {
+        cpu.constrain(expected, rows);
+        ::Wgpu::CommandList commands{device};
+        walls.constrain(commands, table, rows);
+        commands.submit();
+        table.read([&](const ::Wgpu::GpuSoA::View& view) {
+            for (const auto& column : view.columns) {
+                if (column.name == "unrelated") continue;
+                std::vector<float> got(n);
+                device.readBuffer(view.buffer, column.offset, std::as_writable_bytes(std::span(got)));
+                const auto values = expected.span<float>(column.name);
+                for (size_t i = 0; i < n; ++i) REQUIRE(std::abs(got[i] - values[i]) < 1e-4f);
+            }
+        });
+    }
+    Gpu::GpuDistances distances{geometry};
+    ::Wgpu::Buffer out{device,
+                       {.size = n * sizeof(float),
+                        .usage = ::Wgpu::BufferUsage::Storage | ::Wgpu::BufferUsage::CopySource,
+                        .label = "column-ranges/distances"}};
+    ::Wgpu::CommandList commands{device};
+    distances.evaluate(commands, table, layout, n, out);
+    commands.submit();
+    std::vector<float> got(n), values(n);
+    device.readBuffer(out, 0, std::as_writable_bytes(std::span(got)));
+    cpuGeometry.evaluate(expected.span<float>(layout.x), expected.span<float>(layout.y), expected.span<float>(layout.z),
+                         values);
+    for (size_t i = 0; i < n; ++i) REQUIRE(std::abs(got[i] - values[i]) < 1e-5f);
 }
 
 void wallsMatchTheCpu(::Wgpu::Device& device) {
@@ -235,6 +308,7 @@ TEST(Boundaries_wgpuMatchesTheCpu, Lattice::Fixture) {
     distancesMatchTheCpu(*device);
     manyRowsAreCovered(*device);
     wallsMatchTheCpu(*device);
+    columnRangesMatchTheCpu(*device);
     deepProgramsAreRejected(*device);
     REQUIRE((::Wgpu::errorCount() == errors), "no GPU validation errors");
     REQUIRE((device->resources().size() == 0), "every GPU resource is released");

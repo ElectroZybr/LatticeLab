@@ -59,7 +59,7 @@ extern "C" void compose(NodeBuild root) {
     // reads, writes and calls never overlap a step.
     auto commands = root.emplace<Tasks::Queue>("commands");
 
-    auto data = root.emplace<ClassicMD::AtomData, StdData::NamedSoA, Lattice::Table>("data");
+    auto data = root.emplace<ClassicMD::AtomData, Data::NamedSoA, Lattice::Table>("data");
     data.executeOn(commands);
     Lattice::exportTable(data);
     auto atoms = root.emplace<ClassicMD::AtomStorage, ParticleDynamics::ParticleStorage, Lattice::Table>("atoms");

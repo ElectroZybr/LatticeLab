@@ -80,9 +80,9 @@ TEST(ClassicMD_simulationStepsThroughThePipeline, Lattice::Fixture) {
     REQUIRE((world.atoms.get<Pos>(0).y > 0.0f), "the step moved the atom");
     const auto lease = world.simulation.particles().latest()->read();
     const auto block = Transfer::Cpu::map(lease);
-    StdData::ColumnsBlock::Header header;
+    Data::ColumnsBlock::Header header;
     std::memcpy(&header, block.data(), sizeof(header));
-    StdData::ColumnsBlock::Entry y;
+    Data::ColumnsBlock::Entry y;
     std::memcpy(&y, block.data() + sizeof(header) + sizeof(y), sizeof(y));
     float publishedY = 0.0f;
     std::memcpy(&publishedY, block.data() + 4 * y.offset, sizeof(publishedY));

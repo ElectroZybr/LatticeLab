@@ -13,7 +13,7 @@
 
 #include "Color.hpp"
 
-namespace StdData {
+namespace Data {
 
 /// Type of a column in a block; every type is one 32-bit word per row.
 enum class ColumnType : uint32_t { F32 = 1, U32 = 2, I32 = 3, Color = 4 };

@@ -30,8 +30,11 @@ xmake build Wgpu.bench && xmake run Wgpu.bench [имя]   # GPU против CPU
 `mapReadAsync(staging, size, consume, done)` требует MapRead, offset=0 и размер кратный 4;
 consume видит mapped span только во время вызова, затем буфер unmap, и только потом done.
 Исключение consume передаётся в done; исключение done сохраняется в callbackError.
-Callbacks обслуживаются `progress()` без блокирующего poll. pendingCallbacks показывает
-ещё не доставленные native callbacks. Device должен жить до их завершения; в деструкторе
+Callbacks обслуживаются `progress()` без блокирующего poll. Native completion только ставит
+операцию в очередь доставки: даже submit/wait не вызывает пользовательские consume/done.
+Очередь использует память, выделенную до запуска операции, и не выделяет её в native callback.
+pendingCallbacks показывает ещё не доставленные операции, включая уже завершённые на GPU.
+Device должен жить до их завершения; в деструкторе
 нет скрытого wait. Source/выходная память и native-ресурсы удерживаются вызывающим кодом.
 Ограниченный readback pool и связку с версиями предоставляет Transfer.wgpu.
 

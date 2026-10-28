@@ -50,8 +50,8 @@ const ParticleLayout Layout{
     std::string(Lattice::typeName<FX>()), std::string(Lattice::typeName<FY>()), std::string(Lattice::typeName<FZ>())};
 
 /// Particle table as a simulation keeps it.
-StdData::SoA particleTable(size_t n) {
-    StdData::SoA t;
+Data::SoA particleTable(size_t n) {
+    Data::SoA t;
     t.addCol<PX>(), t.addCol<PY>(), t.addCol<PZ>();
     t.addCol<VX>(), t.addCol<VY>(), t.addCol<VZ>();
     t.addCol<FX>(), t.addCol<FY>(), t.addCol<FZ>();
@@ -59,8 +59,8 @@ StdData::SoA particleTable(size_t n) {
     return t;
 }
 
-StdData::SoA copyOf(const StdData::SoA& from) {
-    StdData::SoA to = particleTable(from.size());
+Data::SoA copyOf(const Data::SoA& from) {
+    Data::SoA to = particleTable(from.size());
     std::ranges::copy(from.bytes(), const_cast<std::byte*>(to.bytes().data()));
     return to;
 }
@@ -68,13 +68,13 @@ StdData::SoA copyOf(const StdData::SoA& from) {
 /// Particle table, plus its initial state for prepare().
 struct Table {
     explicit Table(size_t n) : table(particleTable(n)), initial(particleTable(n)) {}
-    explicit Table(const StdData::SoA& from) : table(copyOf(from)), initial(copyOf(from)) {}
+    explicit Table(const Data::SoA& from) : table(copyOf(from)), initial(copyOf(from)) {}
     /// Restore the initial state (one block copy).
     void reset() {
         auto from = initial.bytes();
         std::copy(from.begin(), from.end(), const_cast<std::byte*>(table.bytes().data()));
     }
-    StdData::SoA table, initial;
+    Data::SoA table, initial;
 };
 
 const std::vector<size_t> Sizes = {1'000, 10'000, 100'000, 1'000'000};
@@ -165,7 +165,7 @@ namespace {
 
 /// The particles of the Walls works before a step: inside and around the tube, most in
 /// the region, some in the walls. Also the result of a step, to check an implementation.
-struct TubeInput { StdData::SoA table; };
+struct TubeInput { Data::SoA table; };
 
 TubeInput tubeInput(size_t n) {
     TubeInput input{particleTable(n)};
@@ -279,7 +279,7 @@ void stepOnGpu(Trace& trace, ::Wgpu::Timer& timer, Record&& record) {
 
 /// A CPU stage over the rows on `workers` threads (Tasks::Workers) of the pool.
 template<class Stage>
-void onCpu(Run& run, StdData::SoA& table, Stage&& stage) {
+void onCpu(Run& run, Data::SoA& table, Stage&& stage) {
     auto execute = run.trace().span(Phase::Execute);
     Tasks::benchPool().forPartitions(table.size(), run.value<Tasks::Workers>(),
                                      [&](size_t begin, size_t end) { stage(table, begin, end); });
@@ -311,7 +311,7 @@ BENCH_IMPLEMENTATION(Walls, Constrain, "cpu", TubeParticles) {
     impl.axis<Tasks::Workers>();
     impl.output([](TubeParticles& p) { return p.state(); });
     impl.measure([&](TubeParticles& p, Run& run) {
-        onCpu(run, p.table, [&](StdData::SoA& t, size_t begin, size_t end) { walls.constrain(t, begin, end); });
+        onCpu(run, p.table, [&](Data::SoA& t, size_t begin, size_t end) { walls.constrain(t, begin, end); });
     });
 }
 
@@ -339,7 +339,7 @@ BENCH_IMPLEMENTATION(Walls, ConstrainOffload, "cpu", ColdTubeParticles) {
     impl.axis<Tasks::Workers>();
     impl.output([](ColdTubeParticles& p) { return p.state(); });
     impl.measure([&](ColdTubeParticles& p, Run& run) {
-        onCpu(run, p.table, [&](StdData::SoA& t, size_t begin, size_t end) { walls.constrain(t, begin, end); });
+        onCpu(run, p.table, [&](Data::SoA& t, size_t begin, size_t end) { walls.constrain(t, begin, end); });
     });
 }
 
@@ -376,7 +376,7 @@ BENCH_IMPLEMENTATION(Walls, SoftForces, "cpu", TubeParticles) {
     impl.axis<Tasks::Workers>();
     impl.output([](TubeParticles& p) { return p.state(); });
     impl.measure([&](TubeParticles& p, Run& run) {
-        onCpu(run, p.table, [&](StdData::SoA& t, size_t begin, size_t end) { walls.addForces(t, begin, end); });
+        onCpu(run, p.table, [&](Data::SoA& t, size_t begin, size_t end) { walls.addForces(t, begin, end); });
     });
 }
 

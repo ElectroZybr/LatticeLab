@@ -107,9 +107,9 @@ public:
     }
 
     Transfer::Source& particles() override { return particles_; }
-    std::span<const StdData::ColumnInfo> particleColumns() const override { return particleSchema_; }
+    std::span<const Data::ColumnInfo> particleColumns() const override { return particleSchema_; }
     Transfer::Source* kinds() override { return elements_ ? &elementSource_ : nullptr; }
-    std::span<const StdData::ColumnInfo> kindColumns() const override { return elementSchema_; }
+    std::span<const Data::ColumnInfo> kindColumns() const override { return elementSchema_; }
     /// Without a domain nothing is published here.
     Transfer::Source& boundaries() override { return boundaries_; }
 
@@ -130,10 +130,10 @@ private:
     std::chrono::milliseconds period_;
     std::atomic<bool> stop_{false};
     std::atomic<size_t> steps_{0};
-    StdData::ColumnsBlock particleBlock_;
-    std::vector<StdData::ColumnInfo> particleSchema_;
-    std::optional<StdData::ColumnsBlock> elementBlock_;
-    std::vector<StdData::ColumnInfo> elementSchema_;
+    Data::ColumnsBlock particleBlock_;
+    std::vector<Data::ColumnInfo> particleSchema_;
+    std::optional<Data::ColumnsBlock> elementBlock_;
+    std::vector<Data::ColumnInfo> elementSchema_;
     std::vector<std::byte> publishedElements_;
     Transfer::Source particles_{Transfer::uniqueDataset()};
     Transfer::Source elementSource_{Transfer::uniqueDataset()};

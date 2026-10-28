@@ -57,8 +57,10 @@ ClassicMD::Universe1 [service]           шаг: integrator.step()
   - [ ] Параметры стенок (восстановление, `Soft`) через `executeOn(commands)`; сцена из файла вместо хардкода сосуда
 - [x] **Встраивание в ClassicMD** — шаг — конвейер узлов (`Lattice::Pipeline`: predict → constraints → forces → correct), `Space`/`Geometry`/`Walls` — узлы ветки; 1000 атомов в сосуде, упругие стенки сохраняют энергию
 - [ ] **Бэкенды** — модель отдельно, CPU и WGPU рядом.
-  - [x] Раскладка: `Boundaries` (модель) и `Boundaries.cpu` (`Boundaries::Cpu`: Geometry, Walls, `wrapPositions`, проверки); `Walls` на `StdData::SoA` + `ParticleLayout`; `SoA::span<T>(name)`
+  - [x] Раскладка: `Boundaries` (модель) и `Boundaries.cpu` (`Boundaries::Cpu`: Geometry, Walls, `wrapPositions`, проверки); `Walls` на `Data::SoA` + `ParticleLayout`; `SoA::span<T>(name)`
   - [x] `Boundaries.wgpu`: WGSL-стековая машина из C++, `GpuGeometry`, `GpuWalls` (проходы в чужой `CommandList`, без submit), `GpuDistances`; тест эквивалентности CPU и WGPU; бенчи CPU против WGPU
+  - [x] Большие batch в `Boundaries_wgpuMatchesTheCpu`: привязывать только нужный диапазон колонок с учётом выравнивания и `maxStorageBufferBindingSize`; проверены 5М строк, относительные смещения, смена размера binding и отказ до GPU validation при слишком большом диапазоне
+  - [ ] Диапазоны колонок больше `maxStorageBufferBindingSize`: раскладка и исполнение по блокам вместо отказа; простого уменьшения rows недостаточно, если колонки далеко друг от друга
   - [ ] Codegen для стенок: генератор есть (`generateDistance`, в 2 раза быстрее интерпретатора), подключить к `GpuWalls` и сравнить реализации в `Boundaries.bench`
 - [ ] **Движущиеся поверхности** — поршень и мешалка работают над газом.
   - [ ] Аниматор «время → параметры», предыдущий буфер параметров, нормальная скорость поверхности разностью, касательная — из жёсткого движения

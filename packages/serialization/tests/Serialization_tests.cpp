@@ -10,8 +10,8 @@
 #include <stdio/IOSubsystem.hpp>
 #include <stdio/YamlParser.hpp>
 #include <stdio/LoaderAPI.hpp>
-#include <stddata/Color.hpp>
-#include <stddata/NamedSoA.hpp>
+#include <data/Color.hpp>
+#include <data/NamedSoA.hpp>
 #include <type_traits>
 
 using namespace Lattice;
@@ -668,11 +668,11 @@ struct Valence { using type = int32_t; };
 // clang-format on
 /// A table of named rows, as ClassicMD keeps its elements.
 struct Tint {
-    using type = StdData::Color;
+    using type = Data::Color;
     static constexpr std::string_view name = "Tint";
 };
 
-struct Elements final : StdData::NamedSoA {
+struct Elements final : Data::NamedSoA {
     Elements() {
         addCol<Element>();
         addCol<Mass>();
@@ -682,7 +682,7 @@ struct Elements final : StdData::NamedSoA {
     }
 };
 
-void composeTableRun(NodeBuild root) { root.emplace<Elements, StdData::NamedSoA, Table>("data"); }
+void composeTableRun(NodeBuild root) { root.emplace<Elements, Data::NamedSoA, Table>("data"); }
 }
 
 // `Elements = "file.tsv"`, a list of files, or the rows in place; the user layer keeps the path.
@@ -720,8 +720,8 @@ rows = [["Li", 6.94, "#FF8000"], ["Na", 23.0, [0.0, 0.5, 1.0]]]
     REQUIRE((third != InvalidNodeId && data(third)->rows() == 4 &&
              data(third)->at<Mass>(data(third)->requireRow("Li")) == 6.94f),
             "Rows in place, after the type's file");
-    REQUIRE((data(third)->at<Tint>(data(third)->requireRow("Li")) == StdData::Color{255, 128, 0, 255} &&
-             data(third)->at<Tint>(data(third)->requireRow("Na")) == StdData::Color{0, 128, 255, 255}),
+    REQUIRE((data(third)->at<Tint>(data(third)->requireRow("Li")) == Data::Color{255, 128, 0, 255} &&
+             data(third)->at<Tint>(data(third)->requireRow("Na")) == Data::Color{0, 128, 255, 255}),
             "A color cell from #RRGGBB or channels in 0..1");
 
     // The user layer saves what it was given: the path.

@@ -15,7 +15,7 @@
 #include <Lattice/tools/Exception.hpp>
 #include <Lattice/kernel/TableAPI.hpp>
 
-namespace StdData {
+namespace Data {
 
 /// Name of a column: the tag's own `name` (`static constexpr std::string_view name`) or its
 /// type name. Columns are looked up by name too, so names are unique within a table.

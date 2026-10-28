@@ -5,7 +5,7 @@
 #include <string>
 #include <string_view>
 
-#include <stddata/Columns.hpp>
+#include <data/Columns.hpp>
 
 /// Where a value of an element comes from: nothing (the renderer's default), a column of
 /// the elements, or a column of the table the elements index. WGSL mirrors it as
@@ -21,10 +21,10 @@ static_assert(sizeof(Attribute) == 16);
 
 /// The columns an attribute may name: of the elements and of the table they index.
 struct AttributeColumns {
-    std::span<const StdData::ColumnInfo> elements;
-    std::span<const StdData::ColumnInfo> table;
+    std::span<const Data::ColumnInfo> elements;
+    std::span<const Data::ColumnInfo> table;
 };
 
 /// `spec`: "" — none, "name" — a column of the elements, "table.name" — a column of the
 /// table. Throws a message naming what is there when the column is absent or of another type.
-Attribute resolveAttribute(std::string_view spec, const AttributeColumns& columns, StdData::ColumnType type);
+Attribute resolveAttribute(std::string_view spec, const AttributeColumns& columns, Data::ColumnType type);

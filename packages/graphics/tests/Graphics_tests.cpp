@@ -23,8 +23,8 @@
 #include <graphics/LightingModel.hpp>
 #include <graphics/RenderLayout.hpp>
 #include <graphics/Attribute.hpp>
-#include <stddata/Columns.hpp>
-#include <stddata/SoA.hpp>
+#include <data/Columns.hpp>
+#include <data/SoA.hpp>
 #include <graphics/RenderPipeline.hpp>
 #include <graphics/objects/Spheres.hpp>
 #include <graphics/renderers/ImpostorSpheres.hpp>
@@ -53,8 +53,8 @@ Transfer::Stamp publish(Transfer::Source& source, Transfer::StorageProviderAPI& 
 }
 
 /// All 32-bit columns of `table` published as a block, as ParticleSourceAPI publishes them.
-Transfer::Stamp publishBlock(Transfer::Source& source, Transfer::StorageProviderAPI& host, const StdData::SoA& table) {
-    const StdData::ColumnsBlock block{table};
+Transfer::Stamp publishBlock(Transfer::Source& source, Transfer::StorageProviderAPI& host, const Data::SoA& table) {
+    const Data::ColumnsBlock block{table};
     auto write = host.allocate({.bytes = block.bytes(), .alignment = 16, .schema = block.schemaKey()});
     block.write(Transfer::Cpu::map(write));
     return source.publish(std::move(write)).stamp();
@@ -65,12 +65,12 @@ struct PX { using type = float; static constexpr std::string_view name = "x"; };
 struct PY { using type = float; static constexpr std::string_view name = "y"; };
 struct PZ { using type = float; static constexpr std::string_view name = "z"; };
 struct PKind { using type = uint32_t; static constexpr std::string_view name = "kind"; };
-struct KColor { using type = StdData::Color; static constexpr std::string_view name = "Color"; };
+struct KColor { using type = Data::Color; static constexpr std::string_view name = "Color"; };
 struct KRadius { using type = float; static constexpr std::string_view name = "Radius"; };
 // clang-format on
 
 /// Particles: centers and kinds.
-struct Particles : StdData::SoA {
+struct Particles : Data::SoA {
     Particles() {
         addCol<PX>();
         addCol<PY>();
@@ -87,12 +87,12 @@ struct Particles : StdData::SoA {
 };
 
 /// Kinds: color and radius, as AtomData has them.
-struct Kinds : StdData::SoA {
+struct Kinds : Data::SoA {
     Kinds() {
         addCol<KColor>();
         addCol<KRadius>();
     }
-    void add(StdData::Color color, float radius) {
+    void add(Data::Color color, float radius) {
         resize(size() + 1);
         span<KColor>()[size() - 1] = color;
         span<KRadius>()[size() - 1] = radius;
@@ -218,24 +218,24 @@ TEST(Graphics_meshEdgesOfShapes, Lattice::Fixture) {
 }
 
 TEST(Graphics_attributesResolveColumnsByName, Lattice::Fixture) {
-    const std::vector<StdData::ColumnInfo> particles{{"x", StdData::ColumnType::F32},
-                                                     {"kind", StdData::ColumnType::U32}};
-    const std::vector<StdData::ColumnInfo> kinds{{"Color", StdData::ColumnType::Color},
-                                                 {"Radius", StdData::ColumnType::F32}};
+    const std::vector<Data::ColumnInfo> particles{{"x", Data::ColumnType::F32},
+                                                     {"kind", Data::ColumnType::U32}};
+    const std::vector<Data::ColumnInfo> kinds{{"Color", Data::ColumnType::Color},
+                                                 {"Radius", Data::ColumnType::F32}};
     const AttributeColumns columns{particles, kinds};
-    REQUIRE((resolveAttribute("", columns, StdData::ColumnType::F32).source == Attribute::None), "none");
-    const auto x = resolveAttribute("x", columns, StdData::ColumnType::F32);
+    REQUIRE((resolveAttribute("", columns, Data::ColumnType::F32).source == Attribute::None), "none");
+    const auto x = resolveAttribute("x", columns, Data::ColumnType::F32);
     REQUIRE((x.source == Attribute::Element && x.column == 0), "a column of the elements");
-    const auto radius = resolveAttribute("table.Radius", columns, StdData::ColumnType::F32);
+    const auto radius = resolveAttribute("table.Radius", columns, Data::ColumnType::F32);
     REQUIRE((radius.source == Attribute::Table && radius.column == 1), "a column of the table");
     std::string message;
     try {
-        resolveAttribute("Radius", columns, StdData::ColumnType::F32);
+        resolveAttribute("Radius", columns, Data::ColumnType::F32);
     } catch (const Lattice::ExceptionBase& error) { message = error.what(); }
     REQUIRE((message.find("x, table.Radius") != std::string::npos), "a miss names the columns of its type");
     bool refused = false;
     try {
-        resolveAttribute("kind", columns, StdData::ColumnType::F32);
+        resolveAttribute("kind", columns, Data::ColumnType::F32);
     } catch (const Lattice::ExceptionBase&) { refused = true; }
     REQUIRE(refused, "a column of another type is refused");
 }
@@ -524,8 +524,8 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             Viewport viewport{layout, camera};
             Light light{.direction = {0, 0, -1}};
             viewport.setLights({&light});
-            Spheres spheres{particlesIn, StdData::ColumnsBlock{particles}.schema(), &kindsIn,
-                            StdData::ColumnsBlock{kinds}.schema()};
+            Spheres spheres{particlesIn, Data::ColumnsBlock{particles}.schema(), &kindsIn,
+                            Data::ColumnsBlock{kinds}.schema()};
             REQUIRE((!spheres.bind(Spheres::Value::Kind, "kind") &&
                      !spheres.bind(Spheres::Value::Color, "table.Color") &&
                      !spheres.bind(Spheres::Value::Radius, "table.Radius")),
@@ -569,7 +569,7 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             particles.span<PKind>()[0] = 0;
             publishBlock(particleSource, host, particles);
             domains.serveUntil([&] {
-                return particlesIn.latest()->storage().layout().bytes == StdData::ColumnsBlock{particles}.bytes();
+                return particlesIn.latest()->storage().layout().bytes == Data::ColumnsBlock{particles}.bytes();
             });
             REQUIRE((!particlesIn.error()), "the input follows a new layout");
             pixels = drawFrame(device, layout, viewport);

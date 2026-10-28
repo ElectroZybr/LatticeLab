@@ -13,7 +13,7 @@
 
 #include "SoA.hpp"
 
-namespace StdData {
+namespace Data {
 
 /**
  @brief Таблица с поиском строки по значению столбца-ключа.
@@ -118,4 +118,4 @@ private:
     std::unordered_map<std::string, size_t> rows_;
 };
 
-} // namespace StdData
+} // namespace Data

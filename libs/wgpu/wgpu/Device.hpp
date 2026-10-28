@@ -73,6 +73,7 @@ enum class Feature {
 struct DeviceLimits {
     uint64_t maxBufferSize = 0;
     uint64_t maxStorageBinding = 0;
+    uint32_t storageBindingOffsetAlignment = 0;
     uint32_t maxWorkgroupsPerDimension = 0;
 };
 
@@ -93,8 +94,8 @@ public:
     // Consume's span is valid only during that call; buffer/device must outlive done.
     void mapReadAsync(Buffer& buffer, uint64_t size, std::function<void(std::span<const std::byte>)> consume,
                       Done done);
-    void progress(); // nonblocking, called on the device owner context
-    std::size_t pendingCallbacks() const;
+    void progress();                      // nonblocking, called on the device owner context
+    std::size_t pendingCallbacks() const; // includes completions awaiting delivery through progress()
     std::exception_ptr callbackError() const;
 
     /// Copy `size` bytes of a GPU buffer (CopySource) back to the host; waits for the

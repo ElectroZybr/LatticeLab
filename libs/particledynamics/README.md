@@ -5,7 +5,7 @@ Header-only библиотека (`libs/`, цель `ParticleDynamics`): обы�
 
 | Файл | Содержимое |
 |---|---|
-| `ParticleStorage.hpp` | `ParticleStorage : StdData::SoA` — позиции, скорости, силы; подвижные частицы первыми |
+| `ParticleStorage.hpp` | `ParticleStorage : Data::SoA` — позиции, скорости, силы; подвижные частицы первыми |
 | `IntegratorAPI.hpp` | схема шага: когда двигать частицы, запускать остальной шаг и обновлять скорости |
 | `ForceField.hpp`, `BoundaryCondition.hpp` | контракты стадий шага |
 | `ParticleSource.hpp` | `ParticleSourceAPI` — позиции и виды частиц как Dataset для читателей; `publishColumns<Tags...>` — публикация колонок `SoA` одним блоком |

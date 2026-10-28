@@ -8,14 +8,14 @@ target("Serialization.core")
     add_files("serialization/*.cpp")
     add_includedirs(".", {public = true})
     add_deps("Lattice", "StdIo.core", {public = true})
-    -- StdData::Color: a cell type the configuration writes as "#RRGGBB".
-    add_deps("StdData")
+    -- Data::Color: a cell type the configuration writes as "#RRGGBB".
+    add_deps("Data")
 
 target("Serialization.tests")
     add_packages("lattice-test")
     set_kind("binary")
     set_targetdir("$(builddir)/tests")
     add_files("tests/*.cpp")
-    add_deps("Lattice", "Serialization.core", "StdData")
+    add_deps("Lattice", "Serialization.core", "Data")
     add_deps("StdIo", {inherit = false})
     set_rundir(path.absolute("../..", os.scriptdir()))

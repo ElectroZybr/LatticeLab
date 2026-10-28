@@ -7,11 +7,11 @@
 #include <stdexcept>
 #include <string_view>
 #include <Lattice/kernel/TableAPI.hpp>
-#include <stddata/CSR.hpp>
-#include <stddata/Color.hpp>
-#include <stddata/Columns.hpp>
-#include <stddata/NamedSoA.hpp>
-#include <stddata/SoA.hpp>
+#include <data/CSR.hpp>
+#include <data/Color.hpp>
+#include <data/Columns.hpp>
+#include <data/NamedSoA.hpp>
+#include <data/SoA.hpp>
 
 namespace {
 // clang-format off
@@ -42,8 +42,8 @@ void rejects(F&& fn) {
     REQUIRE((failed), "Expected a Lattice exception");
 }
 
-TEST(StdData_soaColumnsByName, Lattice::Fixture) {
-    StdData::SoA soa;
+TEST(Data_soaColumnsByName, Lattice::Fixture) {
+    Data::SoA soa;
     soa.addCol<Mass>();
     soa.addCol<Charge>();
     soa.resize(3);
@@ -64,16 +64,16 @@ TEST(StdData_soaColumnsByName, Lattice::Fixture) {
 
 /// Columns are found by name, so two tags with one name ("X" of Velocity and Force) are
 /// refused; a tag's own `name` keeps them apart.
-TEST(StdData_soaColumnNamesAreUnique, Lattice::Fixture) {
-    StdData::SoA soa;
+TEST(Data_soaColumnNamesAreUnique, Lattice::Fixture) {
+    Data::SoA soa;
     soa.addCol<Velocity::X>();
     rejects([&] { soa.addCol<Force::X>(); });
     soa.addCol<NamedVelocity::X>();
     REQUIRE((soa.span<float>("vx").data() == soa.getCol<NamedVelocity::X>()), "the tag's own name");
 }
 
-TEST(StdData_soaImplementsTableContract, Lattice::Fixture) {
-    StdData::SoA soa;
+TEST(Data_soaImplementsTableContract, Lattice::Fixture) {
+    Data::SoA soa;
     soa.addCol<Mass>();
     soa.addCol<Charge>();
     soa.resize(2);
@@ -95,8 +95,8 @@ TEST(StdData_soaImplementsTableContract, Lattice::Fixture) {
     rejects([&] { soa.removeCol<Mass>(); });
 }
 
-TEST(StdData_soaAddsTypedRowsAndKeepsDataOnGrowth, Lattice::Fixture) {
-    StdData::SoA soa;
+TEST(Data_soaAddsTypedRowsAndKeepsDataOnGrowth, Lattice::Fixture) {
+    Data::SoA soa;
     soa.addCol<Mass>();
     soa.addCol<Charge>();
 
@@ -115,8 +115,8 @@ struct Symbol {
     static constexpr std::string_view name = "Element";
 };
 
-TEST(StdData_namedSoAFindsRowsByName, Lattice::Fixture) {
-    StdData::NamedSoA soa;
+TEST(Data_namedSoAFindsRowsByName, Lattice::Fixture) {
+    Data::NamedSoA soa;
     soa.addCol<Symbol>();
     soa.addCol<Mass>();
     soa.setKey<Symbol>();
@@ -140,8 +140,8 @@ TEST(StdData_namedSoAFindsRowsByName, Lattice::Fixture) {
     REQUIRE((!soa.hasRow("He") && soa.hasRow("Li")), "removed rows leave the index");
 }
 
-TEST(StdData_csrGroupsValues, Lattice::Fixture) {
-    StdData::CSR<uint32_t> csr;
+TEST(Data_csrGroupsValues, Lattice::Fixture) {
+    Data::CSR<uint32_t> csr;
     csr.resize(3, 3);
     csr.offsets()[0] = 0;
     csr.offsets()[1] = 1;
@@ -155,12 +155,12 @@ TEST(StdData_csrGroupsValues, Lattice::Fixture) {
 // clang-format off
 struct X { using type = float; static constexpr std::string_view name = "x"; };
 struct Kind { using type = uint32_t; static constexpr std::string_view name = "kind"; };
-struct Tone { using type = StdData::Color; static constexpr std::string_view name = "tone"; };
+struct Tone { using type = Data::Color; static constexpr std::string_view name = "tone"; };
 struct Label { using type = std::array<char, 8>; static constexpr std::string_view name = "label"; };
 // clang-format on
 
-TEST(StdData_columnsBlock, Lattice::Fixture) {
-    StdData::SoA table;
+TEST(Data_columnsBlock, Lattice::Fixture) {
+    Data::SoA table;
     table.addCol<X>();
     table.addCol<Kind>();
     table.addCol<Tone>();
@@ -172,32 +172,32 @@ TEST(StdData_columnsBlock, Lattice::Fixture) {
     }
     table.span<Tone>()[4] = {1, 2, 3, 4};
 
-    const StdData::ColumnsBlock all{table};
-    REQUIRE((all.schema().size() == 3 && all.schema()[2] == StdData::ColumnInfo{"tone", StdData::ColumnType::Color}),
+    const Data::ColumnsBlock all{table};
+    REQUIRE((all.schema().size() == 3 && all.schema()[2] == Data::ColumnInfo{"tone", Data::ColumnType::Color}),
             "every 32-bit column, text left out");
     std::vector<std::byte> bytes(all.bytes());
     all.write(bytes);
-    StdData::ColumnsBlock::Header header;
+    Data::ColumnsBlock::Header header;
     std::memcpy(&header, bytes.data(), sizeof(header));
     REQUIRE((header.rows == 5 && header.count == 3), "header: rows and columns");
-    StdData::ColumnsBlock::Entry kind, tone;
+    Data::ColumnsBlock::Entry kind, tone;
     std::memcpy(&kind, bytes.data() + sizeof(header) + sizeof(kind), sizeof(kind));
     std::memcpy(&tone, bytes.data() + sizeof(header) + 2 * sizeof(tone), sizeof(tone));
     uint32_t third = 0;
-    StdData::Color last;
+    Data::Color last;
     std::memcpy(&third, bytes.data() + 4 * kind.offset + 4 * 3, 4);
     std::memcpy(&last, bytes.data() + 4 * tone.offset + 4 * 4, 4);
-    REQUIRE((third == 13 && last == StdData::Color{1, 2, 3, 4} && kind.offset % 4 == 0),
+    REQUIRE((third == 13 && last == Data::Color{1, 2, 3, 4} && kind.offset % 4 == 0),
             "columns at word offsets from 16-byte boundaries");
 
     const std::array<std::string_view, 1> names{"kind"};
-    REQUIRE((StdData::ColumnsBlock{table, names}.schema().size() == 1 &&
-             StdData::ColumnsBlock{table, names}.schemaKey() != all.schemaKey()),
+    REQUIRE((Data::ColumnsBlock{table, names}.schema().size() == 1 &&
+             Data::ColumnsBlock{table, names}.schemaKey() != all.schemaKey()),
             "chosen columns, another schema");
     const std::array<std::string_view, 1> text{"label"};
     bool refused = false;
     try {
-        StdData::ColumnsBlock{table, text};
+        Data::ColumnsBlock{table, text};
     } catch (const Lattice::ExceptionBase&) { refused = true; }
     REQUIRE(refused, "a text column is not a block column");
 }

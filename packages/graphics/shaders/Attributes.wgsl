@@ -1,4 +1,4 @@
-// Values of elements from blocks of columns (StdData::ColumnsBlock): group 1, binding 0 —
+// Values of elements from blocks of columns (Data::ColumnsBlock): group 1, binding 0 —
 // the elements, binding 2 — the table they index. A block is a header (rows, count), an
 // entry per column (type, word offset), then the columns. Attribute mirrors Attribute.hpp.
 struct Attribute {

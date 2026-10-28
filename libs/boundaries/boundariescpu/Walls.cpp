@@ -62,7 +62,7 @@ Walls::Walls(const Geometry& geometry, ParticleLayout layout, std::vector<Materi
     : geometry_(geometry), layout_(std::move(layout)), materials_(std::move(materials)),
       forceRange_(checkMaterials(geometry_.program(), materials_)) {}
 
-Walls::Columns Walls::columns(StdData::SoA& particles, size_t begin, size_t end, bool velocities, bool forces) const {
+Walls::Columns Walls::columns(Data::SoA& particles, size_t begin, size_t end, bool velocities, bool forces) const {
     if (begin > end || end > particles.size())
         throw Error("rows [{}, {}) of a table with {}", begin, end, particles.size());
     const auto column = [&](const std::string& name) {
@@ -74,7 +74,7 @@ Walls::Columns Walls::columns(StdData::SoA& particles, size_t begin, size_t end,
     return c;
 }
 
-void Walls::addForces(StdData::SoA& particles, size_t begin, size_t end) const {
+void Walls::addForces(Data::SoA& particles, size_t begin, size_t end) const {
     if (forceRange_ <= 0.0f) return;
     const Columns p = columns(particles, begin, end, false, true);
     forNear(geometry_, materials_, p.x, p.y, p.z, forceRange_,
@@ -85,7 +85,7 @@ void Walls::addForces(StdData::SoA& particles, size_t begin, size_t end) const {
             });
 }
 
-void Walls::constrain(StdData::SoA& particles, size_t first, size_t last) const {
+void Walls::constrain(Data::SoA& particles, size_t first, size_t last) const {
     const Columns p = columns(particles, first, last, true, false);
     std::array<float, Chunk> distance;
     std::array<uint32_t, Chunk> material;

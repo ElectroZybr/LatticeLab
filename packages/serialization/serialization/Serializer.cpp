@@ -1,6 +1,6 @@
 #include "Serializer.hpp"
 #include <lattice-logger/Logger.hpp>
-#include <stddata/Color.hpp>
+#include <data/Color.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -108,7 +108,7 @@ bool cell(std::string& bytes, TableType type, const Value& value) {
 
 /// A color cell from "#RRGGBB", "#RRGGBBAA" or [r, g, b(, a)] in 0..1.
 bool colorCell(std::string& bytes, TableType type, const Value& value) {
-    if (!type.is<StdData::Color>()) return false;
+    if (!type.is<Data::Color>()) return false;
     std::array<uint8_t, 4> channels{255, 255, 255, 255};
     if (value.is<std::string>()) {
         const auto text = value.get<std::string>();
@@ -137,7 +137,7 @@ bool colorCell(std::string& bytes, TableType type, const Value& value) {
         }
     } else
         throw Error("expected a color: \"#RRGGBB\" or [r, g, b]");
-    const StdData::Color color{channels[0], channels[1], channels[2], channels[3]};
+    const Data::Color color{channels[0], channels[1], channels[2], channels[3]};
     bytes.assign(reinterpret_cast<const char*>(&color), sizeof(color));
     return true;
 }

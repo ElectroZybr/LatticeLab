@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include <stddata/Columns.hpp>
+#include <data/Columns.hpp>
 #include <transfer/Input.hpp>
 
 #include <graphics/Material.hpp>
@@ -20,8 +20,8 @@ class Spheres final : public SceneObject {
 public:
     enum class Value { X, Y, Z, Kind, Radius, Color };
 
-    Spheres(Transfer::Input& elements, std::vector<StdData::ColumnInfo> elementColumns,
-            Transfer::Input* table = nullptr, std::vector<StdData::ColumnInfo> tableColumns = {});
+    Spheres(Transfer::Input& elements, std::vector<Data::ColumnInfo> elementColumns,
+            Transfer::Input* table = nullptr, std::vector<Data::ColumnInfo> tableColumns = {});
 
     /// Where each value comes from, as bound: "" — none, "name" — a column of the elements,
     /// "table.name" — a column of the table, by the row the kind gives.
@@ -45,7 +45,7 @@ public:
 private:
     Transfer::Input& elements_;
     Transfer::Input* table_;
-    std::vector<StdData::ColumnInfo> elementColumns_, tableColumns_;
+    std::vector<Data::ColumnInfo> elementColumns_, tableColumns_;
     SphereLook look_;
     const Material* material_ = nullptr;
     SphereRenderer* renderer_ = nullptr;

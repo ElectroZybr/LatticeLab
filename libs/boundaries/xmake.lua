@@ -1,6 +1,6 @@
 -- Simulation boundaries: the model and its executors side by side.
 --   Boundaries      model: space, geometry program and builder, materials and laws, layout
---   Boundaries.cpu  executors on the CPU over StdData::SoA
+--   Boundaries.cpu  executors on the CPU over Data::SoA
 --   Boundaries.wgpu executors on the GPU over Wgpu::GpuSoA
 -- Plain C++: no Lattice runtime, no domain (atoms) and no rendering.
 target("Boundaries")
@@ -26,7 +26,7 @@ target("Boundaries.cpu")
     end
     add_files("boundariescpu/*.cpp")
     add_headerfiles("(boundariescpu/*.hpp)")
-    add_deps("Boundaries", "StdData", {public = true})
+    add_deps("Boundaries", "Data", {public = true})
 
 -- Executors on the GPU over Wgpu::GpuSoA: the same program, materials and laws in WGSL.
 target("Boundaries.wgpu")

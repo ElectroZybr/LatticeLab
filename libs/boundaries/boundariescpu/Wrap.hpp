@@ -6,13 +6,13 @@
 #include <boundaries/ParticleLayout.hpp>
 #include <boundaries/Space.hpp>
 #include <Lattice/tools/Exception.hpp>
-#include <stddata/SoA.hpp>
+#include <data/SoA.hpp>
 
 namespace Boundaries::Cpu {
 
 /// Wrap the positions of rows [0, rows) into the box along periodic axes: one pass per
 /// periodic axis over its column.
-inline void wrapPositions(const Space& space, StdData::SoA& particles, const ParticleLayout& layout, size_t rows) {
+inline void wrapPositions(const Space& space, Data::SoA& particles, const ParticleLayout& layout, size_t rows) {
     if (rows > particles.size())
         throw Lattice::Exception<Space>("wrap: {} rows of a table with {}", rows, particles.size());
     const std::string* names[3] = {&layout.x, &layout.y, &layout.z};

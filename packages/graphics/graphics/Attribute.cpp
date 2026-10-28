@@ -4,17 +4,17 @@
 
 namespace {
 
-std::string_view typeName(StdData::ColumnType type) {
+std::string_view typeName(Data::ColumnType type) {
     switch (type) {
-    case StdData::ColumnType::F32: return "f32";
-    case StdData::ColumnType::U32: return "u32";
-    case StdData::ColumnType::I32: return "i32";
-    case StdData::ColumnType::Color: return "color";
+    case Data::ColumnType::F32: return "f32";
+    case Data::ColumnType::U32: return "u32";
+    case Data::ColumnType::I32: return "i32";
+    case Data::ColumnType::Color: return "color";
     }
     return "?";
 }
 
-std::string names(std::span<const StdData::ColumnInfo> columns, StdData::ColumnType type, std::string_view prefix) {
+std::string names(std::span<const Data::ColumnInfo> columns, Data::ColumnType type, std::string_view prefix) {
     std::string result;
     for (const auto& column : columns)
         if (column.type == type) result += (result.empty() ? "" : ", ") + std::string(prefix) + column.name;
@@ -23,14 +23,14 @@ std::string names(std::span<const StdData::ColumnInfo> columns, StdData::ColumnT
 
 }
 
-Attribute resolveAttribute(std::string_view spec, const AttributeColumns& columns, StdData::ColumnType type) {
+Attribute resolveAttribute(std::string_view spec, const AttributeColumns& columns, Data::ColumnType type) {
     using Error = Lattice::Exception<Attribute>;
     if (spec.empty()) return {};
     constexpr std::string_view tablePrefix = "table.";
     const bool table = spec.starts_with(tablePrefix);
     const auto name = table ? spec.substr(tablePrefix.size()) : spec;
     const auto schema = table ? columns.table : columns.elements;
-    const auto index = StdData::ColumnsBlock::find(schema, name);
+    const auto index = Data::ColumnsBlock::find(schema, name);
     if (!index || schema[*index].type != type) {
         auto known = names(columns.elements, type, "");
         const auto inTable = names(columns.table, type, tablePrefix);

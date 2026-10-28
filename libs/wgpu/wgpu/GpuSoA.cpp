@@ -121,7 +121,7 @@ void GpuSoA::relayout(size_t capacity, std::vector<Column> columns) {
     capacity_ = capacity;
 }
 
-void GpuSoA::upload(const StdData::SoA& source) {
+void GpuSoA::upload(const Data::SoA& source) {
     std::vector<Column> columns;
     columns.reserve(source.columns());
     for (size_t i = 0; i < source.columns(); ++i) {

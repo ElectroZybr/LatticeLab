@@ -83,7 +83,7 @@ Root
 
 | Библиотека | Роль |
 | --- | --- |
-| [StdData](../../../libs/stddata/README.md) | Таблицы структур массивов (`SoA`) |
+| [Data](../../../libs/data/README.md) | Типизированные ресурсы поверх Transfer: владеющий CPU-массив `Array`, локальный `ArrayView`; таблицы `SoA` |
 | [Tasks](../../../libs/tasks/) | Очередь команд потока-владельца, пул потоков |
 | [Transfer](../../../libs/transfer/README.md) | Версии, пулы, Link и CPU/WGPU-транспорт; базовая цель без GPU, адаптеры без runtime |
 | [ParticleDynamics](../../../libs/particledynamics/README.md) | Хранилище частиц и контракты симуляции |

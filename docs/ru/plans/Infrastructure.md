@@ -75,7 +75,7 @@ integrator.param("dt", &Verlet::dt).range(1e-6, 0.1);
 [своём блоке](Execution.md#передача-данных).
 
 ```text
-libs        stddata, tasks, wgpu
+libs        data, tasks, wgpu
             boundaries        форма, язык форм, стенки, граничные условия и Domain; .cpu/.wgpu
             particledynamics  хранилище и контракты шага, ParticleSourceAPI
             integrators, forcefields

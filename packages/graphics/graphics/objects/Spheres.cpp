@@ -4,18 +4,18 @@
 
 namespace {
 
-StdData::ColumnType typeOf(Spheres::Value value) {
+Data::ColumnType typeOf(Spheres::Value value) {
     switch (value) {
-    case Spheres::Value::Kind: return StdData::ColumnType::U32;
-    case Spheres::Value::Color: return StdData::ColumnType::Color;
-    default: return StdData::ColumnType::F32;
+    case Spheres::Value::Kind: return Data::ColumnType::U32;
+    case Spheres::Value::Color: return Data::ColumnType::Color;
+    default: return Data::ColumnType::F32;
     }
 }
 
 }
 
-Spheres::Spheres(Transfer::Input& elements, std::vector<StdData::ColumnInfo> elementColumns, Transfer::Input* table,
-                 std::vector<StdData::ColumnInfo> tableColumns)
+Spheres::Spheres(Transfer::Input& elements, std::vector<Data::ColumnInfo> elementColumns, Transfer::Input* table,
+                 std::vector<Data::ColumnInfo> tableColumns)
     : elements_(elements), table_(table), elementColumns_(std::move(elementColumns)),
       tableColumns_(std::move(tableColumns)) {
     for (const auto& [value, spec] : {std::pair{Value::X, "x"}, std::pair{Value::Y, "y"}, std::pair{Value::Z, "z"}})
@@ -25,7 +25,7 @@ Spheres::Spheres(Transfer::Input& elements, std::vector<StdData::ColumnInfo> ele
 std::optional<std::string> Spheres::bind(Value value, const std::string& spec) {
     try {
         const auto attribute = resolveAttribute(
-            spec, {elementColumns_, table_ ? std::span(tableColumns_) : std::span<StdData::ColumnInfo>()},
+            spec, {elementColumns_, table_ ? std::span(tableColumns_) : std::span<Data::ColumnInfo>()},
             typeOf(value));
         if (value == Value::Kind && attribute.source == Attribute::Table)
             return "the kind is a column of the elements, not of the table";

@@ -25,6 +25,9 @@ namespace Boundaries::Wgpu {
  * The stages record compute passes into a command list and do not submit: a step is
  * one batch. Each stage keeps its own parameters, so record each stage at most once
  * per submitted list.
+ * Only the required column interval is bound, with offsets relative to its aligned
+ * start. The interval must fit maxStorageBufferBindingSize; otherwise recording throws
+ * before creating a bind group. Large tables require a smaller/repacked storage layout.
  */
 class GpuWalls final {
 public:
@@ -61,6 +64,7 @@ private:
 
 /// Distances (> 0 in the region) of rows [0, rows) of a GpuSoA into a f32 buffer:
 /// the GPU side of Geometry::evaluate, for checks and tools.
+/// The input column interval and output range must each fit maxStorageBufferBindingSize.
 class GpuDistances final {
 public:
     /// `source`: the interpreting machine or code generated for the program's structure

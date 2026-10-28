@@ -47,7 +47,7 @@ bool throws(F&& f) {
 }
 
 void gpuSoAMirrorsCpuTable(Wgpu::Device& device) {
-    StdData::SoA atoms;
+    Data::SoA atoms;
     atoms.addCol<PosX>();
     atoms.addCol<Kind>();
     atoms.addCol<PosY>();

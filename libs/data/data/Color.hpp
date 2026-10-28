@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace StdData {
+namespace Data {
 
 /// A color cell: 8 bits per channel, red first — the layout WGSL `unpack4x8unorm` reads.
 /// The configuration writes it as "#RRGGBB", "#RRGGBBAA" or [r, g, b(, a)] in 0..1.

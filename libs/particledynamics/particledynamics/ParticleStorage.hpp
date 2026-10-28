@@ -4,7 +4,7 @@
 
 #include <glm/vec3.hpp>
 
-#include <stddata/SoA.hpp>
+#include <data/SoA.hpp>
 
 struct Pos {
     // clang-format off
@@ -34,7 +34,7 @@ struct InvMass { using type = float; };
 
 namespace ParticleDynamics {
 
-class ParticleStorage : public StdData::SoA {
+class ParticleStorage : public Data::SoA {
 public:
     ParticleStorage() {
 

@@ -2,8 +2,8 @@
 
 #include <array>
 #include <string_view>
-#include <stddata/Color.hpp>
-#include <stddata/NamedSoA.hpp>
+#include <data/Color.hpp>
+#include <data/NamedSoA.hpp>
 
 #include "AtomStorage.hpp"
 
@@ -18,7 +18,7 @@ struct Mass { using type = float; };
 
 /// How an element is usually drawn: its color and radius (config/Atoms/VisualData.tsv).
 struct Color {
-    using type = StdData::Color;
+    using type = Data::Color;
     static constexpr std::string_view name = "Color";
 };
 
@@ -27,7 +27,7 @@ struct Radius {
     static constexpr std::string_view name = "Radius";
 };
 
-class AtomData final : public StdData::NamedSoA {
+class AtomData final : public Data::NamedSoA {
 public:
     AtomData() {
         addCol<Element>();

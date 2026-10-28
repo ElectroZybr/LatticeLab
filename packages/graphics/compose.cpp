@@ -138,8 +138,8 @@ auto composeSpheres(NodeBuild& node) {
     node.focus<Material>();
     node.addSlot<SphereRenderer>("renderer");
     auto spheres = node.construct<Spheres, SceneObject>(
-        particles, std::vector<StdData::ColumnInfo>(columns.begin(), columns.end()), kinds,
-        std::vector<StdData::ColumnInfo>(kindColumns.begin(), kindColumns.end()));
+        particles, std::vector<Data::ColumnInfo>(columns.begin(), columns.end()), kinds,
+        std::vector<Data::ColumnInfo>(kindColumns.begin(), kindColumns.end()));
     bindParam(spheres, "x", &Spheres::x, Spheres::Value::X);
     bindParam(spheres, "y", &Spheres::y, Spheres::Value::Y);
     bindParam(spheres, "z", &Spheres::z, Spheres::Value::Z);

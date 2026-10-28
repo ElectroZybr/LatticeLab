@@ -8,7 +8,7 @@
 #include <vector>
 
 #include <Lattice/kernel/TableAPI.hpp>
-#include <stddata/SoA.hpp>
+#include <data/SoA.hpp>
 
 #include "Device.hpp"
 #include "Resources.hpp"
@@ -60,7 +60,7 @@ public:
     /// only when the block outgrows it or the layout changes (generation grows).
     /// Like writeBuffer it only stages the block: the GPU copies it at the next submit
     /// (Device::flush() to have it done now).
-    void upload(const StdData::SoA& source);
+    void upload(const Data::SoA& source);
 
     /// Writer: true when the reader has taken the last upload — upload no more often
     /// than frames are drawn.

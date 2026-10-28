@@ -1,0 +1,21 @@
+-- Typed data resources over Transfer. No Lattice runtime or GPU dependency.
+target("Data")
+    set_kind("headeronly")
+    add_headerfiles("(data/*.hpp)")
+    add_includedirs(".", {public = true})
+    add_packages("lattice", {links = {}, syslinks = {}, public = true})
+    add_deps("Transfer.cpu", {public = true})
+
+target("Data.tests")
+    add_packages("lattice-test")
+    set_kind("binary")
+    set_targetdir("$(builddir)/tests")
+    add_files("tests/*.cpp")
+    add_deps("Data")
+
+target("Data.bench")
+    set_kind("binary")
+    set_targetdir("$(builddir)/bench")
+    add_files("bench/*.cpp")
+    add_deps("Data")
+    add_packages("lbm-runner")
