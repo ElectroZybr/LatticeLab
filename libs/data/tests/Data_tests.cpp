@@ -141,15 +141,18 @@ TEST(Data_namedSoAFindsRowsByName, Lattice::Fixture) {
 }
 
 TEST(Data_csrGroupsValues, Lattice::Fixture) {
-    Data::CSR<uint32_t> csr;
-    csr.resize(3, 3);
-    csr.offsets()[0] = 0;
-    csr.offsets()[1] = 1;
-    csr.offsets()[2] = 3;
-    csr.values()[0] = 7;
-    csr.values()[1] = 8;
-    csr.values()[2] = 9;
-    REQUIRE((csr.size() == 2 && csr[0].size() == 1 && csr[1].size() == 2 && csr[1][1] == 9), "csr rows");
+    Data::CSR<float, uint16_t> csr;
+    const std::array<uint16_t, 3> lengths{1, 0, 2};
+    csr.assign(lengths);
+    REQUIRE((csr.size() == 3 && csr.valueCount() == 3 && csr[1].empty() && csr[2].size() == 2), "csr rows");
+    csr[2][1] = 9;
+    REQUIRE(csr.values()[2] == 9 && csr.offsets().back() == 3);
+    const std::array<uint16_t, 2> tooLong{65535, 1};
+    bool rejected = false;
+    try {
+        csr.assign(tooLong);
+    } catch (const Lattice::ExceptionBase&) { rejected = true; }
+    REQUIRE(rejected && csr.size() == 3, "lengths beyond the offset type are rejected, rows kept");
 }
 
 // clang-format off
