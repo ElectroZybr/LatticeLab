@@ -15,8 +15,9 @@ struct Result {
 };
 
 /// Explicit CPU executor for a full private result, not an automatic scheduler.
-/// Bind maps/validates all native views once and returns kernel(begin,end). A kernel
-/// may provide validate() for domain-specific checks before publication. It must fully
+/// Bind maps/validates all native views once and returns kernel(begin,end), split over the
+/// workers by rows, or a kernel with run(pool, workers) that distributes the work itself
+/// (a scan, a reduction). A kernel may provide validate() for domain-specific checks before publication. It must fully
 /// initialize the output, including unused capacity/header/padding where applicable.
 /// Source and this call belong to its owner context. Pool joins before returning or
 /// rethrowing; leases and the private write therefore outlive every worker on failure too.
@@ -44,7 +45,10 @@ Result tryExecute(Tasks::Pool& pool, size_t workers, Transfer::Source& output, c
     if (!write) return {Status::Backpressure, {}};
     if (write->lease().storage().layout().schema != writeAccess.schema()) throw Error("output schema mismatch");
     auto kernel = bind(std::span<const Transfer::ReadLease>{reads}, write->lease());
-    pool.forPartitions(size_t(region.size()), workers, kernel);
+    if constexpr (requires { kernel.run(pool, workers); })
+        kernel.run(pool, workers);
+    else
+        pool.forPartitions(size_t(region.size()), workers, kernel);
     if constexpr (requires { kernel.validate(); }) kernel.validate();
     auto snapshot = write->publish();
     return {Status::Published, std::move(snapshot)};

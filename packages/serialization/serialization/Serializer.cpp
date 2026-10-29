@@ -277,7 +277,9 @@ void Serializer::built() {
     const auto* root = nodes_.registry.get(root_);
     if (!root || root->state != NodeState::Active || nodes_.registry.generation(root_) != generation_) return;
     const auto since = seen_;
+    added_ = false;
     try {
+        retryWaiting();
         apply(project_, since);
         apply(user_, since);
     } catch (const std::exception& error) { warn(std::format("configuration of new nodes: {}", error.what())); }
@@ -413,6 +415,8 @@ void Serializer::load(std::optional<std::string> path) {
     checkRoot();
     warnings_.clear();
     warned_.clear();
+    waiting_.clear();
+    added_ = false;
     if (!path && !loaded_) {
         loadProject();
         loaded_ = true;
@@ -572,11 +576,17 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
     std::vector<std::pair<std::string, ExportId>> choices;
     // Exported names first: an Object-valued parameter is still one parameter. A choice
     // (a slot, a Context role) waits for the children: what it names may be one of them.
+    // A choice with no candidates yet looks like a plain param; refused as "not a
+    // candidate", it waits too.
     for (const auto& [name, value] : config) {
         if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId) {
-            if (nodes_.exports.rules(id).choices.empty())
+            if (nodes_.exports.rules(id).choices.empty()) {
+                deferChoice_ = true;
+                choiceDeferred_ = false;
                 param(owner, id, name, value, keys, scope);
-            else
+                deferChoice_ = false;
+                if (choiceDeferred_) choices.emplace_back(name, id);
+            } else
                 choices.emplace_back(name, id);
         } else
             others.push_back(name);
@@ -663,8 +673,25 @@ void Serializer::assign(ExportId id, const Value& value, const std::string& path
         warn(std::format("{}{}; not applied", error.what(), where(scope, path)));
         return;
     }
-    if (const auto result = nodes_.exports.set(id, converted); !result)
+    if (const auto result = nodes_.exports.set(id, converted); !result) {
+        if (result.rejection().code == ParamError::Choice && deferChoice_) {
+            choiceDeferred_ = true;
+            return;
+        }
+        if (result.rejection().code == ParamError::Choice && added_) {
+            waiting_.push_back({id, std::move(converted), path, where(scope, path)});
+            return;
+        }
         warn(std::format("'{}' not applied{}: {}", path, where(scope, path), result.rejection().message));
+    }
+}
+
+void Serializer::retryWaiting() {
+    for (auto& waiting : std::exchange(waiting_, {})) {
+        if (!nodes_.exports.get(waiting.id)) continue;
+        if (const auto result = nodes_.exports.set(waiting.id, waiting.value); !result)
+            warn(std::format("'{}' not applied{}: {}", waiting.path, waiting.where, result.rejection().message));
+    }
 }
 
 void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key, const Object& config,
@@ -682,6 +709,7 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
         if (scope.layer.project || build == InvalidBlueprintId || !fresh(owner, scope)) return false;
         try {
             const auto instance = nodes_.builder.add(owner, build, "");
+            added_ = true;
             declarations_.insert_or_assign(instance, nodes_.registry.generation(instance));
         } catch (const std::exception& error) {
             warn(std::format("'{}' was not built{}: {}", keys, where(scope, keys), error.what()));
@@ -727,6 +755,7 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
             }
             try {
                 instance = nodes_.builder.add(owner, build, name);
+                added_ = true;
             } catch (const std::exception& error) {
                 warn(std::format("'{}' was not built{}: {}", path, where(scope, path), error.what()));
                 continue;

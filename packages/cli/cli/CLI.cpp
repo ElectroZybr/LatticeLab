@@ -39,6 +39,18 @@ std::string formatTreeNode(const Lattice::TreeNodeInfo& node) {
     return line + std::format(" <mut2>#{}</>", node.id);
 }
 
+// A dot in the color of a style param ("#28d08a bold"); a string that is no style (a column
+// name such as "table.Color") gets none.
+std::string withStylePreview(const Lattice::Value& value, std::string text) {
+    Lattice::TextStyle style;
+    try {
+        style = Lattice::parseTextStyle(value.get<std::string>());
+    } catch (const Lattice::ExceptionBase&) { return text; }
+    TextFormatter preview;
+    preview.append("●", style);
+    return std::format("{} {}", preview.markup(), text);
+}
+
 std::string_view valueType(const Lattice::Value& value) {
     if (value.is<std::string>()) return "string";
     if (value.is<bool>()) return "bool";
@@ -64,11 +76,8 @@ std::string formatExport(const ExportsView& exports, const Lattice::VisibleExpor
     if (exports.kind(entry) == Lattice::ExportKind::Param) {
         const auto value = exports.value(entry);
         std::string formattedValue = value ? value->toString() : "unreadable";
-        if (name.starts_with("theme.") && value && value->is<std::string>()) {
-            TextFormatter preview;
-            preview.append("●", Lattice::parseTextStyle(value->get<std::string>()));
-            formattedValue = std::format("{} {}", preview.markup(), formattedValue);
-        }
+        if (name.starts_with("theme.") && value && value->is<std::string>())
+            formattedValue = withStylePreview(*value, std::move(formattedValue));
         return std::format("<param>@</> {} <mut>= {}{}</> <mut2>#{}</>", name, formattedValue,
                            Lattice::TextMarkup::escape(formatRules(exports.rules(entry.exportId))), entry.exportId);
     }
@@ -212,11 +221,8 @@ void CLI::showExports(Lattice::ActionContext& context) const {
             const auto value = exports_.value(id);
             std::string text = value ? value->toString() : "unreadable";
             // Color params get a preview dot, as in help.
-            if (value && value->is<std::string>() && (name.starts_with("theme.") || name.ends_with("color"))) {
-                TextFormatter preview;
-                preview.append("●", Lattice::parseTextStyle(value->get<std::string>()));
-                text = std::format("{} {}", preview.markup(), text);
-            }
+            if (value && value->is<std::string>() && (name.starts_with("theme.") || name.ends_with("color")))
+                text = withStylePreview(*value, std::move(text));
             return std::format("<param>@</> {} <mut>= {}{}</> <mut2>#{}</>", name, text,
                                Lattice::TextMarkup::escape(formatRules(exports_.rules(id))), id);
         }

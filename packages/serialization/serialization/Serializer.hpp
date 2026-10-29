@@ -76,6 +76,16 @@ private:
     /// What the user layer wrote to a table — a path, not the rows read from it — by node.
     std::unordered_map<Lattice::NodeId, std::pair<uint64_t, Lattice::Value>> tables_;
     std::vector<std::string> warnings_;
+    // A choice that names a node this application has only just added: the node is built
+    // later, and the choice is tried again then (built()).
+    struct Waiting {
+        Lattice::ExportId id;
+        Lattice::Value value;
+        std::string path, where;
+    };
+    std::vector<Waiting> waiting_;
+    bool added_ = false; // this application added nodes, built after it
+    bool deferChoice_ = false, choiceDeferred_ = false;
     std::unordered_set<std::string> warned_;
 
     void changed(Lattice::ExportId id, Lattice::ParamChange change);
@@ -90,6 +100,7 @@ private:
     bool declared(Lattice::NodeId owner) const;
     void checkRoot() const;
     void warn(std::string text);
+    void retryWaiting();
 
     struct Scope {
         const Layer& layer;

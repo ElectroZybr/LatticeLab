@@ -1,13 +1,32 @@
 # Algorithms: параллельные алгоритмы
 
 Библиотека без runtime: модель (`Algorithms`, `<algorithms/...>`) и бэкенды рядом.
-Сейчас — CPU-бэкенд Reduce и Scan над локальными данными (`Algorithms.cpu`). Описания этих
-операций как задач с объявленным доступом к данным (как `Parallel::Cpu::tryExecute`) и
-GPU-бэкенд — следующие шаги; CPU-функции станут реализацией исполнителя.
+Модель — описания операций Reduce и Scan и `Blocks`, фиксированное разбиение работы, от
+которого зависит результат. CPU-бэкенд (`Algorithms.cpu`) исполняет описания и даёт те же
+алгоритмы над локальными данными. GPU-бэкенд — следующий шаг.
 
-Модель — `Blocks`: фиксированное разбиение работы, от которого зависит результат.
+## Операции
 
-## CPU
+Описание — точная входная версия (`Parallel::Dependency`), объявленный выход
+(`Parallel::Access::write`) и оператор. Где и на скольких потоках исполнять, решает
+исполнитель; результат — новая версия выходного ресурса, её снимок — точный вход следующей
+операции. Вход и выход — массивы `Data::Array<T>`; вход другого типа элементов отклоняется
+при описании, выход другого размера — при исполнении. Результат Reduce — массив из одного
+элемента.
+
+```cpp
+auto prefix = Algorithms::scan<uint32_t>(lengthsSnapshot, offsets.source().dataset()); // exclusive, +
+auto done = Algorithms::Cpu::tryExecute(pool, workers, offsets.source(), prefix);
+// done.status: WaitingInputs | Backpressure | Published; done.snapshot — версия offsets
+auto sum = Algorithms::reduce<uint32_t>(*done.snapshot, total.source().dataset());
+Algorithms::Cpu::tryExecute(pool, workers, total.source(), sum);
+```
+
+`tryExecute` вызывается в контексте владельца выходного Source и следует протоколу
+`Parallel::Cpu::tryExecute`: при Pending входе ничего не исполняется и выходной буфер не
+берётся, при нехватке буферов — Backpressure, ошибка оставляет прежнюю версию.
+
+## Алгоритмы над локальными данными
 
 `<algorithmscpu/Algorithms.hpp>`, цель `Algorithms.cpu` — Reduce и Scan над локальными данными на `Tasks::Pool`:
 
@@ -28,6 +47,9 @@ auto total = Algorithms::Cpu::exclusiveScan(pool, workers, std::span<const uint3
   элементов, равную `reduce` тех же данных; два прохода: суммы блоков, затем каждый блок
   по порядку с суммой предыдущих. Для float префикс в конце блока может отличаться от начала
   следующего на округление: внутри блока порядок последовательный, а суммы блоков — по `Blocks`.
+
+Вариант `operation` бенча — то же через описание и ресурсы: постоянная часть ≈0,45 мкс против
+≈0,13 мкс у прямого вызова (точный снимок, приватная запись, публикация), на элемент — та же.
 
 Замер `Algorithms` (Ryzen 7 5700X, float, 16 потоков — `cpu×16`), медианы для 10 млн:
 reduce — accumulate 9,05 мс, cpu 2,14 мс, cpu×16 0,47 мс; scan — std 8,96 мс, cpu 11,25 мс,
