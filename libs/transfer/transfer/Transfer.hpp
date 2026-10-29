@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Types.hpp"
+#include "Projection.hpp"
 #include "Completion.hpp"
 #include "Storage.hpp"
 #include "Snapshot.hpp"

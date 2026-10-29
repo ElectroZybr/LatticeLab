@@ -80,6 +80,7 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
     std::vector<std::weak_ptr<Observer>> followers;
     std::deque<std::shared_ptr<RequestState>> requests;
     std::shared_ptr<RequestState> serving;
+    std::optional<Snapshot> moving;                     // the source version of the operation in flight
     std::vector<std::weak_ptr<RequestState>> delivered; // results held by their consumers
 
     void record(std::exception_ptr error) {
@@ -88,17 +89,25 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
     }
     std::optional<ReadLease> read() const { return replica.tryRead(); }
     void withdraw() { replica.clear(); }
+    const Projection* projection() const { return options.projection ? &*options.projection : nullptr; }
+    /// The layout a version of `target` has here: its own, or its projection's.
+    Layout placedLayout(const Snapshot& target) const {
+        return projection() ? projection()->layout(target.layout()) : target.layout();
+    }
     // Older versions (from exact requests) never replace a newer visible one. The Replica
-    // journal gets the changes since its visible version, for the next Link in a chain.
-    bool publish(const Snapshot& snapshot) {
+    // journal gets the changes since its visible version, for the next Link in a chain: the
+    // source's changes of `version`, at their places here.
+    bool publish(const Snapshot& placed, const Snapshot& version) {
         auto changes = Changes::full();
         if (auto previous = replica.latest()) {
             const auto from = previous->stamp();
-            if (from.version >= snapshot.stamp().version) return false;
-            if (auto plan = source.changesSince(from, snapshot); !plan.full)
-                changes = Changes::since(from, {plan.ranges.ranges().begin(), plan.ranges.ranges().end()});
+            if (from.version >= placed.stamp().version) return false;
+            if (auto plan = source.changesSince(from, version); !plan.full)
+                changes = Changes::since(from, projection() ? projection()->placed(plan.ranges.ranges())
+                                                            : std::vector<ByteRange>{plan.ranges.ranges().begin(),
+                                                                                     plan.ranges.ranges().end()});
         }
-        return replica.publish(snapshot, std::move(changes)) == Replica::Result::Published;
+        return replica.publish(placed, std::move(changes)) == Replica::Result::Published;
     }
     void wake() {
         if (posted.exchange(true)) return;
@@ -175,6 +184,7 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
             operationSubscription.reset();
             operation.reset();
             serving.reset();
+            moving.reset();
             if (owned) owned->close();
             drained.succeed();
             return;
@@ -197,7 +207,7 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
                     counters.preparedBytes += stats.preparedBytes;
                 }
                 if (request) share(result);
-                if (publish(std::move(result))) alias = false;
+                if (publish(result, *moving)) alias = false;
             } catch (...) {
                 if (request)
                     request->fail(std::current_exception());
@@ -205,6 +215,7 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
                     record(std::current_exception());
             }
             operation.reset();
+            moving.reset(); // a failed operation leaves it: the source buffer must not stay pinned
             if (request) forget(request);
         }
         auto target = source.latest();
@@ -309,7 +320,7 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
         for (auto& candidate : present()) {
             const auto version = candidate.stamp().version;
             if (candidate.stamp().dataset != target.stamp().dataset || version.epoch != target.stamp().version.epoch ||
-                version > target.stamp().version || candidate.layout() != target.layout())
+                version > target.stamp().version || candidate.layout() != placedLayout(target))
                 continue;
             if (!base || base->stamp().version < version) base = std::move(candidate);
         }
@@ -324,7 +335,7 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
             switch (begin(target)) {
             case Outcome::Waiting: return;
             case Outcome::Placed:
-                if (publish(target)) alias = true;
+                if (publish(target, target)) alias = true;
                 break;
             case Outcome::Started: break;
             }
@@ -343,7 +354,7 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
             case Outcome::Waiting: return;
             case Outcome::Placed:
                 share(target);
-                if (publish(target)) alias = true;
+                if (publish(target, target)) alias = true;
                 forget(request);
                 again = true;
                 break;
@@ -361,8 +372,8 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
     // wakes the Link later. Placed: the target itself is usable here (alias). Throws when
     // this target cannot be moved.
     Outcome begin(const Snapshot& target) {
-        const auto support = transport.inspect({target, destination});
-        if (options.preferAlias && support.alias && target.domain() == destination.domain() &&
+        const auto support = transport.inspect({target, destination, nullptr, projection()});
+        if (options.preferAlias && support.alias && !projection() && target.domain() == destination.domain() &&
             destination.acceptsAlias(target.storage()))
             return Outcome::Placed;
         if (!support.full && !support.delta)
@@ -370,10 +381,11 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
                         support.rejection.empty() ? "no reason given" : support.rejection);
         if (awaitAdmission()) return Outcome::Waiting;
         admissionSubscription.reset();
-        auto write = replica.tryAcquire(target.layout());
+        const auto layout = placedLayout(target);
+        auto write = replica.tryAcquire(layout);
         if (!write && replica.bufferCapacity() == 1) {
             withdraw(); // single-buffer mode explicitly withdraws idle cached visibility
-            write = replica.tryAcquire(target.layout());
+            write = replica.tryAcquire(layout);
         }
         if (!write) {
             poolSubscription = replica.available().subscribe([weak = weak_from_this()] {
@@ -382,10 +394,18 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
             return Outcome::Waiting;
         }
         poolSubscription.reset();
-        const ByteRange full{0, target.layout().bytes};
-        ChangePlan plan{true, RangeSet{target.layout().bytes, std::span{&full, 1}}};
+        // Ranges stay in source coordinates; with a projection, only those inside its parts.
+        const auto extent = target.layout().bytes;
+        const ByteRange whole{0, extent};
+        const auto everything =
+            projection() ? RangeSet{extent, projection()->parts()} : RangeSet{extent, std::span{&whole, 1}};
+        ChangePlan plan{true, everything};
         const auto base = support.delta ? baseFor(target) : std::nullopt;
         if (base) plan = source.changesSince(base->stamp(), target);
+        if (plan.full)
+            plan.ranges = everything;
+        else if (projection())
+            plan.ranges = RangeSet{extent, projection()->select(plan.ranges.ranges())};
         auto valid = [&](const RangeSet& ranges) {
             if (!support.offsetAlignment || !support.sizeGranularity || ranges.ranges().size() > support.maxRanges ||
                 ranges.bytes() > support.maxBytes)
@@ -394,18 +414,21 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
                 if (range.offset % support.offsetAlignment || range.size % support.sizeGranularity) return false;
             return true;
         };
-        if (!valid(plan.ranges)) plan = {true, RangeSet{target.layout().bytes, std::span{&full, 1}}};
+        if (!valid(plan.ranges)) plan = {true, everything};
         if ((plan.full && !support.full) || !valid(plan.ranges))
             throw Error("Transport cannot execute this full/delta plan: {}",
                         support.rejection.empty() ? "no reason given" : support.rejection);
         try {
-            operation = transport.start({target, Candidate{target, std::move(*write)},
+            operation = transport.start({target,
+                                         projection() ? Candidate{target, *projection(), std::move(*write)}
+                                                      : Candidate{target, std::move(*write)},
                                          plan.full ? TransferMode::Full : TransferMode::Delta, std::move(plan.ranges),
-                                         plan.full ? std::nullopt : base});
+                                         plan.full ? std::nullopt : base, options.projection});
         } catch (...) {
             if (awaitAdmission()) return Outcome::Waiting;
             throw;
         }
+        moving = target;
         // Strong ownership only while physical work is in flight. The one-shot
         // callback breaks the cycle at completion, including after Link destruction.
         operationSubscription = operation->completion().subscribe([self = shared_from_this()] { self->wake(); });

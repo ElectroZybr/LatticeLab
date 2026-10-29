@@ -682,6 +682,51 @@ TEST(Transfer_link_chain_delta_on_second_hop, Lattice::Fixture) {
     REQUIRE(second.drain().status() == Completion::Status::Ready, "closing a created replica closes its followers");
     first.drain().requireReady();
 }
+TEST(Transfer_projection_moves_only_its_parts, Lattice::Fixture) {
+    // Three "columns" of 16 bytes; the reader takes the first and the last.
+    constexpr Layout Columns{48, 16, 3};
+    Cpu::Provider host{Host}, near{Other}, far{DomainId{3}};
+    Source source{Dataset};
+    std::array<std::byte, 48> bytes{};
+    std::optional<Stamp> previous;
+    auto change = [&](std::size_t at, std::size_t size, unsigned char value) {
+        std::fill_n(bytes.begin() + at, size, std::byte{value});
+        auto write = host.allocate(Columns);
+        std::ranges::copy(bytes, Cpu::map(write).begin());
+        auto changes = previous ? Changes::since(*previous, {{at, size}}) : Changes::full();
+        auto snapshot = source.publish(std::move(write), std::move(changes));
+        previous = snapshot.stamp();
+        return snapshot;
+    };
+    Cpu::Transport transport;
+    Inline executor;
+    Link link{source, near, transport, executor, {.projection = Projection{{{0, 16}, {32, 16}}}}};
+    auto v1 = change(0, 48, 1);
+    change(32, 16, 3);
+    {
+        auto read = link.tryRead();
+        REQUIRE(read && read->storage().layout().bytes == 32 && read->stamp() == previous);
+        REQUIRE(Cpu::map(*read)[0] == std::byte{1} && Cpu::map(*read)[16] == std::byte{3});
+    }
+    const auto copied = link.stats().copiedBytes;
+    REQUIRE(copied == 32 + 16, "the full projection, then the changed part only");
+    change(16, 16, 2); // outside the projection: a new version, nothing to copy
+    REQUIRE(link.tryRead()->stamp() == previous && link.stats().copiedBytes == copied);
+    change(40, 1, 9);
+    REQUIRE(Cpu::map(*link.tryRead())[24] == std::byte{9} && link.stats().copiedBytes == copied + 1);
+    // The projected Replica is a source in its own coordinates: the next hop moves 1 byte too.
+    Link next{link.replica(), far, transport, executor};
+    change(41, 1, 8);
+    REQUIRE(Cpu::map(*next.tryRead())[25] == std::byte{8} && next.stats().copiedBytes == 32 + 1);
+    // An exact older version arrives projected too.
+    auto old = link.request(v1);
+    REQUIRE(old.read().storage().layout().bytes == 32 && Cpu::map(old.read())[16] == std::byte{1});
+    rejects([] { Projection{{{16, 16}, {0, 16}}}; });
+    rejects([] { Projection{{{0, 0}}}; });
+    next.close();
+    link.close();
+    link.drain().requireReady();
+}
 TEST(Transfer_exact_request_backpressure_cancel_and_close, Lattice::Fixture) {
     Cpu::Provider host{Host}, destination{Other};
     Source source{Dataset};

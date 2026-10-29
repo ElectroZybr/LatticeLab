@@ -7,18 +7,20 @@
 namespace Transfer {
 using Error = Lattice::Exception<Operation>;
 TransferJob::TransferJob(Snapshot source, Candidate destination, TransferMode mode, RangeSet ranges,
-                         std::optional<Snapshot> base)
+                         std::optional<Snapshot> base, std::optional<Projection> projection)
     : source_(std::move(source)), destination_(std::move(destination)), mode_(mode),
-      ranges_(source_.layout().bytes, ranges.ranges()), base_(std::move(base)) {
-    if (destination_.stamp() != source_.stamp() || destination_.storage().layout() != source_.layout())
-        throw Error("Transfer destination must preserve source stamp and layout");
+      ranges_(source_.layout().bytes, ranges.ranges()), base_(std::move(base)), projection_(std::move(projection)) {
+    const auto layout = projection_ ? projection_->layout(source_.layout()) : source_.layout();
+    if (destination_.stamp() != source_.stamp() || destination_.storage().layout() != layout)
+        throw Error("Transfer destination must preserve the source stamp and its (projected) layout");
+    for (const auto range : ranges_.ranges()) place(range); // each range inside one part
     if (mode_ == TransferMode::Full) {
-        if (base_ || ranges_.bytes() != source_.layout().bytes)
+        if (base_ || ranges_.bytes() != layout.bytes)
             throw Error("Full transfer requires complete coverage and no delta base");
     } else if (mode_ == TransferMode::Delta) {
         if (!base_ || base_->stamp().dataset != source_.stamp().dataset ||
             base_->stamp().version.epoch != source_.stamp().version.epoch ||
-            base_->stamp().version >= source_.stamp().version || base_->layout() != source_.layout())
+            base_->stamp().version >= source_.stamp().version || base_->layout() != layout)
             throw Error("Delta requires an older compatible base from the same dataset epoch");
         if (base_->domain() != destination_.storage().domain())
             throw Error("Delta base must already be available in the destination domain");

@@ -4,6 +4,7 @@
 #include <boundaries/Shape.hpp>
 #include <classicmd/AtomStorage.hpp>
 #include <classicmd/BoundaryConditions.hpp>
+#include <classicmd/ClassicMD.hpp>
 #include <classicmd/Domain.hpp>
 #include <classicmd/WallForces.hpp>
 #include <classicmd/WallLaws.hpp>
@@ -87,6 +88,34 @@ BENCH_IMPLEMENTATION(Step, Verlet, "spin", Spinning) {
 BENCH_IMPLEMENTATION(Step, Verlet, "kdk-spin", SpinningKdk) {
     impl.axis<Tasks::Workers>();
     impl.measure([](SpinningKdk& world, Run& run) { world.run(run); });
+}
+
+namespace {
+/// What a step publishes for readers: x, y, z and the kind of every atom as one block in a
+/// new host allocation (ClassicMD::publish).
+struct Published : Lattice::Fixture {
+    using Input = Atoms;
+    static constexpr bool Reuse = true;
+    static constexpr std::array<std::string_view, 4> Columns{Pos::X::name, Pos::Y::name, Pos::Z::name,
+                                                             ClassicMD::DataId::name};
+    explicit Published(const Input& input) : block(atoms, Columns) {
+        ClassicMD::fillRegion(atoms, domain, input.n, 0.02f, 1.0f);
+    }
+    ClassicMD::AtomStorage atoms;
+    ClassicMD::Domain domain{Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), Boundaries::Shape::sphere(1.5f)};
+    Data::ColumnsBlock block;
+    Transfer::Cpu::Provider host{{1}};
+    Transfer::Source source{{7, 1}};
+};
+}
+BENCH_WORK(Step, Publish, Atoms, "publish x, y, z and kind of N atoms after a step") {
+    work.input([](size_t n) { return Atoms{n}; });
+}
+BENCH_IMPLEMENTATION(Step, Publish, "cpu", Published) {
+    impl.measure([](Published& data, Run& run) {
+        auto execute = run.trace().span(Phase::Execute);
+        return ParticleDynamics::publish(data.source, data.host, data.block).stamp().version.revision;
+    });
 }
 
 int main(int argc, char** argv) { return Lattice::Benchmarks::main(argc, argv); }

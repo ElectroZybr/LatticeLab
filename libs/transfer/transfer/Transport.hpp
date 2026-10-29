@@ -9,6 +9,7 @@ struct TransferIntent {
     const Snapshot& source;
     const StorageProviderAPI& destination;
     const StorageRequirementsAPI* requirements{}; // borrowed for inspect only
+    const Projection* projection{};               // the parts the destination holds, if not all
 };
 
 struct TransportSupport {

@@ -9,6 +9,8 @@ struct LinkOptions {
     PoolLimits destination{}; // buffers of the Replica a Link creates for itself
     bool preferAlias{true};
     std::size_t requests{8}; // exact requests queued or in flight; more fail as backpressure
+    // Only these parts of every version, packed: the Replica holds versions of the projection.
+    std::optional<Projection> projection{};
 };
 
 namespace Detail {

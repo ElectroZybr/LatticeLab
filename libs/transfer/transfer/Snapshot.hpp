@@ -2,6 +2,7 @@
 
 #include "Storage.hpp"
 #include "Completion.hpp"
+#include "Projection.hpp"
 
 namespace Transfer {
 namespace Detail {
@@ -45,6 +46,8 @@ private:
 class Candidate {
 public:
     Candidate(const Snapshot& target, WriteLease destination);
+    /// A version of `projection` of the target: the layout of the projection.
+    Candidate(const Snapshot& target, const Projection& projection, WriteLease destination);
     Candidate(Candidate&&) noexcept = default;
     Candidate& operator=(Candidate&&) noexcept = default;
     Stamp stamp() const { return stamp_; }

@@ -36,7 +36,7 @@ Operation Transport::start(TransferJob job) {
             prepared = to.size();
         }
         for (auto range : transfer.ranges().ranges())
-            std::copy_n(from.begin() + range.offset, range.size, to.begin() + range.offset);
+            std::copy_n(from.begin() + range.offset, range.size, to.begin() + transfer.place(range));
         const auto copied = transfer.ranges().bytes();
         work.succeed({copied, copied, prepared});
     } catch (...) { work.fail(std::current_exception()); }

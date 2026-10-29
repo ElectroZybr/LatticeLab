@@ -161,7 +161,8 @@ struct TransportState : std::enable_shared_from_this<TransportState> {
                         std::uint64_t packed = 0;
                         for (auto range : flight->ranges.ranges()) {
                             const auto count = std::min(range.size, logical - range.offset);
-                            std::copy_n(mapped.begin() + packed, count, destination.begin() + range.offset);
+                            std::copy_n(mapped.begin() + packed, count,
+                                        destination.begin() + flight->work.job().place(range));
                             packed += range.size;
                         }
                     },
@@ -202,7 +203,11 @@ TransportSupport Transport::inspect(const TransferIntent& intent) const {
     const bool canCopy = (sourceCpu && gpuTarget) || (gpuSource && (gpuTarget || targetCpu));
     if (state.closed || intent.requirements || (!canCopy && !alias))
         return {.rejection = "Unsupported GPU direction/device/usage/requirements or closed transport"};
-    return {.full = canCopy, .delta = canCopy, .alias = alias, .rejection = {}};
+    // Buffer copies move whole 4-byte words: projection parts must start and end on them.
+    if (intent.projection)
+        for (const auto part : intent.projection->parts())
+            if (part.offset % 4 || part.size % 4) return {.rejection = "GPU projection parts must be 4-byte aligned"};
+    return {.full = canCopy, .delta = canCopy, .alias = alias && !intent.projection, .rejection = {}};
 }
 Operation Transport::start(TransferJob job) {
     auto state = state_;
@@ -232,7 +237,9 @@ Operation Transport::start(TransferJob job) {
     auto operation = flight->work.operation();
     auto& transfer = flight->work.job();
     const auto logical = transfer.source().layout().bytes;
-    const auto physical = paddedBytes(logical);
+    // The destination holds the source, or its projection packed: its base is copied whole.
+    const auto prepared = transfer.destination().storage().layout().bytes;
+    const auto physical = paddedBytes(prepared);
     flight->stats.logicalBytes = transfer.ranges().bytes();
     flight->stats.copiedBytes = flight->ranges.bytes();
     flight->readback = fromGpu && toCpu && flight->ranges.bytes();
@@ -249,7 +256,7 @@ Operation Transport::start(TransferJob job) {
         if (toCpu && transfer.base()) {
             auto base = transfer.base()->read();
             std::ranges::copy(Cpu::map(base), Cpu::map(transfer.destination()).begin());
-            flight->stats.preparedBytes = logical;
+            flight->stats.preparedBytes = prepared;
         }
         if (!logical || (toCpu && flight->ranges.ranges().empty())) {
             state->finish(flight, {});
@@ -270,14 +277,14 @@ Operation Transport::start(TransferJob job) {
             for (auto range : flight->ranges.ranges()) {
                 const auto end = range.offset + range.size;
                 const auto whole = std::min(end, logical & ~std::uint64_t{3});
+                const auto at = transfer.place(range);
                 if (whole > range.offset)
-                    state->device.writeBuffer(toGpu->buffer(), range.offset,
-                                              bytes.subspan(range.offset, whole - range.offset));
+                    state->device.writeBuffer(toGpu->buffer(), at, bytes.subspan(range.offset, whole - range.offset));
                 if (end > logical) {
                     std::array<std::byte, 4> tail{};
                     const auto begin = end - 4;
                     std::copy(bytes.begin() + begin, bytes.end(), tail.begin());
-                    state->device.writeBuffer(toGpu->buffer(), begin, tail);
+                    state->device.writeBuffer(toGpu->buffer(), at + (begin - range.offset), tail);
                 }
             }
             state->device.submitWrites();
@@ -291,7 +298,7 @@ Operation Transport::start(TransferJob job) {
             std::uint64_t packed = 0;
             for (auto range : flight->ranges.ranges()) {
                 commands.copyBuffer(fromGpu->buffer(), range.offset, toGpu ? toGpu->buffer() : *flight->stage,
-                                    toGpu ? range.offset : packed, range.size);
+                                    toGpu ? transfer.place(range) : packed, range.size);
                 packed += range.size;
             }
             commands.submit();

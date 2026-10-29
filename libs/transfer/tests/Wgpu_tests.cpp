@@ -103,6 +103,48 @@ TEST(Transfer_gpu_roundtrip_padding_and_copy, Lattice::Fixture) {
     REQUIRE(device.resources().size() == 0);
     REQUIRE(::Wgpu::errorCount() == errors && !device.callbackError());
 }
+TEST(Transfer_gpu_projection_upload_copy_and_readback, Lattice::Fixture) {
+    Device environment;
+    auto& device = *environment.device;
+    const auto errors = ::Wgpu::errorCount();
+    {
+        Cpu::Provider host{Host}, receiver{OtherHost};
+        Gpu::Provider gpu{GpuDomain, device}, other{OtherGpu, device};
+        Gpu::Transport transport{device};
+        const Projection ends{{{0, 16}, {32, 16}}};
+        auto projected = [&](const Snapshot& snapshot, StorageProviderAPI& destination) {
+            auto layout = ends.layout(snapshot.layout());
+            auto operation =
+                transport.start({snapshot, Candidate{snapshot, ends, destination.allocate(layout)}, TransferMode::Full,
+                                 RangeSet{snapshot.layout().bytes, ends.parts()}, std::nullopt, ends});
+            done(transport, operation.completion());
+            return operation.result();
+        };
+        auto expect = [&](const Snapshot& snapshot) {
+            auto read = send(transport, snapshot, receiver).read();
+            const auto bytes = Cpu::map(read);
+            for (std::size_t i = 0; i != 32; ++i)
+                REQUIRE(bytes[i] == std::byte(i < 16 ? i : i + 16), "projected bytes at their places");
+        };
+        Source source{Dataset};
+        auto write = host.allocate({48, 1, 1});
+        for (std::size_t i = 0; i != 48; ++i) Cpu::map(write)[i] = std::byte(i);
+        auto input = source.publish(std::move(write));
+        expect(projected(input, gpu)); // CPU → GPU
+        auto resident = send(transport, input, gpu);
+        expect(projected(resident, other)); // GPU → GPU
+        {
+            auto read = projected(resident, receiver).read(); // GPU → CPU
+            REQUIRE(Cpu::map(read)[16] == std::byte(32) && Cpu::map(read)[31] == std::byte(47));
+        }
+        const Projection odd{{{1, 4}}};
+        REQUIRE(!transport.inspect({input, gpu, nullptr, &odd}).full, "unaligned parts are refused");
+        transport.close();
+        done(transport, transport.drain());
+    }
+    REQUIRE(device.resources().size() == 0);
+    REQUIRE(::Wgpu::errorCount() == errors && !device.callbackError());
+}
 TEST(Transfer_gpu_unaligned_delta_and_staging_reuse, Lattice::Fixture) {
     Device environment;
     auto& device = *environment.device;

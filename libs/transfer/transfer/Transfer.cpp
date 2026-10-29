@@ -212,6 +212,11 @@ Candidate::Candidate(const Snapshot& target, WriteLease destination)
     if (destination_.storage().layout() != target.layout())
         throw Error("Candidate layout differs from source snapshot");
 }
+Candidate::Candidate(const Snapshot& target, const Projection& projection, WriteLease destination)
+    : stamp_(target.stamp()), destination_(std::move(destination)) {
+    if (destination_.storage().layout() != projection.layout(target.layout()))
+        throw Error("Candidate layout differs from the projection of the source snapshot");
+}
 StorageAPI& Candidate::storage() const { return destination_.storage(); }
 Snapshot Candidate::seal(Completion produced) && {
     destination_.storage(); // reject a consumed candidate before creating a snapshot
@@ -220,6 +225,60 @@ Snapshot Candidate::seal(Completion produced) && {
     return Snapshot{std::make_shared<Detail::SnapshotState>(stamp_, std::move(storage), std::move(produced))};
 }
 Changes Changes::since(Stamp base, std::vector<ByteRange> ranges) { return {base, std::move(ranges)}; }
+Projection::Projection(std::vector<ByteRange> parts) {
+    if (parts.empty()) throw Error("A projection needs at least one part");
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const auto part = parts[i];
+        if (!part.size) throw Error("Empty projection part");
+        if (part.offset > std::numeric_limits<std::uint64_t>::max() - part.size)
+            throw Error("Projection part overflows");
+        if (i && part.offset < parts[i - 1].offset + parts[i - 1].size)
+            throw Error("Projection parts must be disjoint and in source order");
+        // Parts that touch in the source touch at the reader too: one part.
+        if (!parts_.empty() && parts_.back().offset + parts_.back().size == part.offset)
+            parts_.back().size += part.size;
+        else {
+            starts_.push_back(bytes_);
+            parts_.push_back(part);
+        }
+        bytes_ += part.size;
+    }
+}
+Layout Projection::layout(const Layout& source) const {
+    const auto last = parts_.back();
+    if (last.offset + last.size > source.bytes) throw Error("Projection exceeds the source layout");
+    std::uint64_t schema = source.schema ^ 0x9e3779b97f4a7c15;
+    for (const auto part : parts_)
+        for (const auto value : {part.offset, part.size}) schema = (schema ^ value) * 0x100000001b3;
+    return {bytes_, source.alignment, schema};
+}
+std::vector<ByteRange> Projection::select(std::span<const ByteRange> source) const {
+    std::vector<ByteRange> selected;
+    std::size_t k = 0;
+    for (const auto range : source) {
+        const auto rangeEnd = range.offset + range.size;
+        while (k < parts_.size() && parts_[k].offset + parts_[k].size <= range.offset) ++k;
+        for (auto j = k; j < parts_.size() && parts_[j].offset < rangeEnd; ++j) {
+            const auto begin = std::max(range.offset, parts_[j].offset);
+            const auto end = std::min(rangeEnd, parts_[j].offset + parts_[j].size);
+            if (begin < end) selected.push_back({begin, end - begin});
+        }
+    }
+    return selected;
+}
+std::uint64_t Projection::place(ByteRange source) const {
+    const auto after = std::ranges::upper_bound(parts_, source.offset, {}, &ByteRange::offset);
+    if (after == parts_.begin()) throw Error("Range is outside the projection");
+    const auto k = std::size_t(after - parts_.begin()) - 1;
+    if (source.offset + source.size > parts_[k].offset + parts_[k].size)
+        throw Error("Range crosses the end of a projection part");
+    return starts_[k] + (source.offset - parts_[k].offset);
+}
+std::vector<ByteRange> Projection::placed(std::span<const ByteRange> source) const {
+    auto ranges = select(source);
+    for (auto& range : ranges) range.offset = place(range);
+    return ranges;
+}
 Source::Source(DatasetId dataset, std::size_t journalLimit) : dataset_(dataset), journal_(journalLimit) {
     if (dataset == DatasetId{}) throw Error("Zero dataset identity");
 }
