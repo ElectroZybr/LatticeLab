@@ -25,6 +25,7 @@ private:
     std::shared_ptr<Detail::Observer> observer_;
     friend class Completion;
     friend class Source;
+    friend class Replica;
     friend class Link;
 };
 

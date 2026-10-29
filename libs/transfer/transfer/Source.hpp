@@ -1,28 +1,14 @@
 #pragma once
 
-#include "Snapshot.hpp"
+#include "SourceAPI.hpp"
 #include "BufferPool.hpp"
-#include <deque>
 #include <mutex>
-#include <optional>
 
 namespace Transfer {
 
-struct Changes {
-    std::optional<Stamp> base;
-    std::vector<ByteRange> ranges;
-    static Changes full() { return {}; }
-    static Changes since(Stamp base, std::vector<ByteRange> ranges);
-};
-
-struct ChangePlan {
-    bool full;
-    RangeSet ranges;
-};
-
 // Publication is serialized by the owning service; readers use immutable snapshots.
 // The bounded journal contains metadata only, never old allocations.
-class Source {
+class Source final : public SourceAPI {
 public:
     explicit Source(DatasetId dataset, std::size_t journalLimit = 64);
     Source(DatasetId dataset, StorageProviderAPI& provider, Layout layout, PoolLimits limits = {},
@@ -44,28 +30,21 @@ public:
         friend class Source;
     };
 
-    DatasetId dataset() const noexcept { return dataset_; }
+    DatasetId dataset() const override { return dataset_; }
     std::optional<Write> tryWrite();
     Completion whenWritable() const;
     PoolStats poolStats() const;
-    std::size_t bufferCapacity() const;
-    Subscription subscribe(std::function<void()> changed);
+    std::size_t bufferCapacity() const override;
+    Subscription subscribe(std::function<void()> changed) override;
     void close();
-    bool isClosed() const;
+    bool isClosed() const override;
     std::exception_ptr observerError() const;
     Snapshot publish(WriteLease write, Changes changes = Changes::full(), Completion produced = {});
-    std::optional<Snapshot> latest() const;
-    ChangePlan changesSince(Stamp base, const Snapshot& target) const;
+    std::optional<Snapshot> latest() const override;
+    ChangePlan changesSince(Stamp base, const Snapshot& target) const override;
 
 private:
-    struct Entry {
-        Stamp target;
-        std::optional<Stamp> base;
-        RangeSet ranges;
-    };
-
     DatasetId dataset_;
-    std::size_t journalLimit_;
     mutable std::mutex mutex_;
     std::optional<Snapshot> latest_;
     struct Head {
@@ -75,7 +54,7 @@ private:
     };
 
     std::optional<Head> head_;
-    std::deque<Entry> journal_;
+    Detail::Journal journal_;
     std::unique_ptr<BufferPool> pool_;
     std::vector<std::weak_ptr<Detail::Observer>> observers_;
     bool closed_{};

@@ -6,7 +6,7 @@
 namespace Transfer {
 
 struct Input::State {
-    State(Source& source, DomainAPI& domain, LinkOptions options)
+    State(SourceAPI& source, DomainAPI& domain, LinkOptions options)
         : domain(domain), link(source, domain.provider(), domain.transport(), domain.executor(), options) {
         updates = link.followLatest([this](ReadLease read) {
             current = std::make_shared<const ReadLease>(std::move(read));
@@ -31,7 +31,7 @@ struct Input::State {
     bool closed{};
 };
 
-Input::Input(Source& source, DomainAPI& domain, LinkOptions options)
+Input::Input(SourceAPI& source, DomainAPI& domain, LinkOptions options)
     : state_(std::make_unique<State>(source, domain, options)) {}
 
 Input::~Input() {

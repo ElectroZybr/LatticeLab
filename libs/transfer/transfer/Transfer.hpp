@@ -4,6 +4,7 @@
 #include "Completion.hpp"
 #include "Storage.hpp"
 #include "Snapshot.hpp"
+#include "SourceAPI.hpp"
 #include "Source.hpp"
 #include "Replica.hpp"
 #include "Transport.hpp"

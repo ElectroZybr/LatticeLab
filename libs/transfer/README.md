@@ -100,8 +100,38 @@ Source/provider/transport/serial executor должны жить до drain. Nati
 явная, drain остаётся Pending: нужно восстановить обслуживание и повторить close.
 Executor нельзя закрывать до drain всех использующих его связей.
 
-Поддерживаются фиксированный Layout, followLatest и full/delta. Не поддерживаются
-exact-запросы, FIFO-запись, импорт внешней памяти, изменение Layout с единым бюджетом
+`Link::request(snapshot)` — точный запрос: Request с собственным результатом именно этой
+версии в домене Link. Более новый latest его не подменяет, а результат старее видимого не
+становится latest; результат новее видимого становится и latest. Запрос версии, которая уже
+есть в назначении (видимый latest или результат другого живого Request), завершается без
+передачи, даже пока идёт другая передача. Несколько запросов одной версии получают один
+результат одной передачи, в том числе если запрос, начавший её, отменён. База delta — самая
+новая присутствующая в назначении версия той же эпохи не новее цели: последовательные точные
+запросы идут дельтами друг от друга, даже когда latest ушёл вперёд. Request ждёт producer своей версии; отказ producer или transport
+завершает только этот запрос и не попадает в `link.error()`. Очередь ограничена
+`LinkOptions::requests` (вместе с передачей в полёте); сверх лимита Request сразу Failed —
+backpressure, а не потеря. `cancel` прекращает доставку и снимает pin исходной версии;
+начатая передача может завершиться и обновить latest. close завершает ожидающие запросы
+отказом. Пока работа есть и у latest, и у точных запросов, они чередуются. Готовый Request
+удерживает allocation пула назначения, пока жив: удерживаемые результаты дают backpressure
+latest.
+
+```cpp
+auto step = link.request(snapshot);     // версия шага N
+step.completion().subscribe([&] { write(step.read()); });
+```
+
+Link складывает версии в Replica: свою (из провайдера назначения и `LinkOptions::destination`)
+или переданную. `link.replica()` — источник следующего Link. Своя Replica закрывается вместе
+с Link, и следующие за ней Link закрываются тоже; переданную закрывает её владелец.
+
+```cpp
+Transfer::Link upload{positions, staging, transport, executor};   // host → staging
+Transfer::Link next{upload.replica(), gpu, gpuTransport, executor};  // staging → gpu
+```
+
+Поддерживаются фиксированный Layout, followLatest, точные запросы и full/delta. Не поддерживаются
+FIFO-запись, импорт внешней памяти, изменение Layout с единым бюджетом
 старых allocation и разделение одного большого storage на независимые чанки. Для
 упакованного гало используется отдельный Source с ограниченными буферами.
 
@@ -117,8 +147,13 @@ exact-запросы, FIFO-запись, импорт внешней памят�
   dirty ranges, а при недоступной цепочке, чужой базе или смене эпохи возвращает full.
 - `CompletionSource` / `Completion`: Pending/Ready/Failed, уведомления без polling,
   отменяемые подписки и закрепление storage до завершения производителя/потребителя.
-- `Replica`: alias снимка в том же домене и атомарная публикация только готовой версии;
-  поздний старый результат не откатывает реплику. Отказ сохраняет предыдущий результат.
+- `Replica`: размещение Dataset в домене — видимая версия, журнал доставленных изменений,
+  подписки и пул буферов назначения (свой на каждый Layout). Атомарная публикация только
+  готовой версии; поздний старый результат не откатывает реплику, отказ сохраняет предыдущий.
+  Stamp источника сохраняется.
+- `SourceAPI` — сторона чтения, за которой следует Link: `latest`, `changesSince`, `subscribe`,
+  `isClosed`. Её реализуют Source и Replica, поэтому Link принимает Replica другого Link как
+  источник: маршрут — цепочка Link, delta на каждом участке берётся из журнала предыдущей Replica.
 
 Публичные контракты адаптеров находятся в самой цели `Transfer`:
 
@@ -131,7 +166,7 @@ exact-запросы, FIFO-запись, импорт внешней памят�
 | `<transfer/Transport.hpp>` | TransferIntent/TransportSupport, TransportAPI::inspect/start/admission/close/drain |
 | `<transfer/Executor.hpp>` | ExecutorAPI::post и необязательный ProgressAPI::progress |
 
-Types, Completion, Source и Replica также имеют отдельные публичные заголовки;
+Types, Completion, SourceAPI, Source и Replica также имеют отдельные публичные заголовки;
 `<transfer/Transfer.hpp>` подключает весь API. `Transfer.cpu` реализует StorageProviderAPI
 классом `Cpu::Provider`; неизвестные native requirements отклоняются.
 

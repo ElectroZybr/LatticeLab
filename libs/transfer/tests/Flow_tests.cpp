@@ -6,6 +6,7 @@
 #include <transfertasks/Executor.hpp>
 #include <Lattice/tools/Exception.hpp>
 #include <algorithm>
+#include <array>
 #include <deque>
 #include <limits>
 #include <optional>
@@ -555,5 +556,203 @@ TEST(Transfer_input_holds_latest_until_readers_release, Lattice::Fixture) {
     REQUIRE(input.idle());
     consumer.transport().close();
     consumer.transport().drain().requireReady();
+}
+Snapshot send(Source& source, Cpu::Provider& host, unsigned char value, Completion produced = {}) {
+    auto write = host.allocate(Layout16);
+    std::ranges::fill(Cpu::map(write), std::byte{value});
+    return source.publish(std::move(write), Changes::full(), std::move(produced));
+}
+std::byte first(const Request& request) { return Cpu::map(request.read()).front(); }
+
+TEST(Transfer_exact_request_keeps_its_version_behind_latest, Lattice::Fixture) {
+    Cpu::Provider host{Host}, destination{Other};
+    Source source{Dataset};
+    Delayed transport;
+    Inline executor;
+    Link link{source, destination, transport, executor};
+    auto a = send(source, host, 1);
+    transport.finish();
+    send(source, host, 2);
+    transport.finish();
+    auto request = link.request(a);
+    REQUIRE(request.status() == Request::Status::Pending && transport.pending.size() == 1);
+    REQUIRE(transport.pending.front()->job().mode() == TransferMode::Full, "a newer base cannot be a delta base");
+    transport.finish();
+    REQUIRE(request.status() == Request::Status::Ready && request.target() == a.stamp());
+    REQUIRE(request.completion().status() == Completion::Status::Ready);
+    REQUIRE(first(request) == std::byte{1} && request.read().storage().domain() == Other);
+    REQUIRE(Cpu::map(*link.tryRead()).front() == std::byte{2}, "an older exact result does not replace latest");
+    REQUIRE(!link.error());
+    link.close();
+    link.drain().requireReady();
+    REQUIRE(first(request) == std::byte{1}, "the request holds its result after close");
+}
+TEST(Transfer_exact_and_latest_alternate_and_share_work, Lattice::Fixture) {
+    Cpu::Provider host{Host}, destination{Other};
+    Source source{Dataset};
+    Delayed transport;
+    Inline executor;
+    Link link{source, destination, transport, executor};
+    auto v1 = send(source, host, 1);
+    auto r1 = std::optional{link.request(v1)}; // the same version latest is already moving
+    auto v2 = send(source, host, 2);
+    auto r2 = link.request(v2);
+    auto v3 = send(source, host, 3);
+    auto r3 = link.request(v3);
+    REQUIRE(transport.starts == 1);
+    transport.finish();
+    REQUIRE(r1->status() == Request::Status::Ready && first(*r1) == std::byte{1}, "served by the latest result");
+    REQUIRE(transport.pending.front()->job().source().stamp() == v2.stamp(), "exact goes first");
+    transport.finish();
+    REQUIRE(first(r2) == std::byte{2});
+    REQUIRE(transport.pending.empty(), "r1 and the visible r2 hold both destination buffers");
+    r1.reset();
+    REQUIRE(transport.pending.size() == 1, "a released result frees the destination buffer");
+    REQUIRE(transport.pending.front()->job().source().stamp() == v3.stamp(), "then latest gets its turn");
+    transport.finish();
+    REQUIRE(r3.status() == Request::Status::Ready && first(r3) == std::byte{3});
+    REQUIRE(transport.starts == 3 && transport.pending.empty(), "r3 is the new latest: no second copy");
+    REQUIRE(link.tryRead()->stamp() == v3.stamp());
+    link.close();
+    link.drain().requireReady();
+}
+TEST(Transfer_exact_requests_share_results_and_delta_bases, Lattice::Fixture) {
+    Cpu::Provider host{Host}, destination{Other};
+    Source source{Dataset};
+    std::array<std::byte, 16> bytes{};
+    std::optional<Stamp> previous;
+    auto change = [&](std::size_t at, unsigned char value) {
+        bytes[at] = std::byte{value};
+        auto write = host.allocate(Layout16);
+        std::ranges::copy(bytes, Cpu::map(write).begin());
+        auto changes = previous ? Changes::since(*previous, {{at, 1}}) : Changes::full();
+        auto snapshot = source.publish(std::move(write), std::move(changes));
+        previous = snapshot.stamp();
+        return snapshot;
+    };
+    Delayed transport;
+    Inline executor;
+    Link link{source, destination, transport, executor, {.destination = {.buffers = 4}}};
+    change(0, 1);
+    transport.finish();
+    auto v2 = change(0, 2);
+    auto v3 = change(1, 3);
+    change(2, 4);
+    transport.finish(); // latest v2 was already moving
+    auto early = std::optional{link.request(v2)};
+    REQUIRE(early->status() == Request::Status::Ready, "the visible version does not wait for latest v4");
+    early.reset();
+    transport.finish(); // latest v4
+    auto a = link.request(v2);
+    auto b = link.request(v2);
+    REQUIRE(transport.starts == 4 && transport.pending.size() == 1, "one transfer for both requests");
+    transport.finish();
+    REQUIRE(&a.read().storage() == &b.read().storage() && first(a) == std::byte{2});
+    auto c = link.request(v2);
+    REQUIRE(c.status() == Request::Status::Ready && &c.read().storage() == &a.read().storage(),
+            "a held result is reused without a transfer");
+    auto d = link.request(v3);
+    auto& job = transport.pending.front()->job();
+    REQUIRE(job.mode() == TransferMode::Delta && job.base()->stamp() == v2.stamp(),
+            "the previous exact result, not the newer latest, is the delta base");
+    REQUIRE(job.ranges().bytes() == 1);
+    transport.finish();
+    REQUIRE(Cpu::map(d.read())[0] == std::byte{2} && Cpu::map(d.read())[1] == std::byte{3} &&
+            Cpu::map(d.read())[2] == std::byte{0});
+    link.close();
+    link.drain().requireReady();
+}
+TEST(Transfer_link_chain_delta_on_second_hop, Lattice::Fixture) {
+    Cpu::Provider host{Host}, middle{Other}, far{DomainId{3}};
+    Source source{Dataset, host, Layout16};
+    Cpu::Transport transport;
+    Inline executor;
+    Link first{source, middle, transport, executor};
+    Link second{first.replica(), far, transport, executor};
+    auto a = publish(source, 1);
+    auto write = source.tryWrite();
+    std::ranges::fill(Cpu::map(*write), std::byte{1});
+    Cpu::map(*write)[5] = std::byte{7};
+    auto b = write->publish(Changes::since(a, {{5, 1}})).stamp();
+    auto read = second.tryRead();
+    REQUIRE(read && read->stamp() == b && read->storage().domain() == DomainId{3});
+    REQUIRE(Cpu::map(*read)[5] == std::byte{7} && Cpu::map(*read)[4] == std::byte{1});
+    REQUIRE(second.stats().copiedBytes == 17, "the middle replica journal gives the second hop its delta");
+    first.close();
+    REQUIRE(second.drain().status() == Completion::Status::Ready, "closing a created replica closes its followers");
+    first.drain().requireReady();
+}
+TEST(Transfer_exact_request_backpressure_cancel_and_close, Lattice::Fixture) {
+    Cpu::Provider host{Host}, destination{Other};
+    Source source{Dataset};
+    Delayed transport;
+    Inline executor;
+    Link link{source, destination, transport, executor, {.requests = 1}};
+    send(source, host, 1); // latest in flight
+    auto v2 = send(source, host, 2);
+    auto queued = link.request(v2);
+    auto refused = link.request(v2);
+    REQUIRE(refused.status() == Request::Status::Failed);
+    rejects([&] { refused.read(); });
+    int completions = 0;
+    auto token = queued.completion().subscribe([&] { ++completions; });
+    queued.cancel();
+    REQUIRE(queued.status() == Request::Status::Cancelled && completions == 1);
+    REQUIRE(queued.completion().status() == Completion::Status::Failed);
+    rejects([&] { queued.read(); });
+    queued.cancel();
+    REQUIRE(completions == 1, "a second cancel changes nothing");
+    auto retry = link.request(v2);
+    REQUIRE(retry.status() == Request::Status::Pending, "cancel frees the queue slot");
+    rejects([&] { retry.read(); });
+    auto other = Source{DatasetId{9, 9}};
+    rejects([&] { link.request(send(other, host, 7)); });
+    link.close();
+    REQUIRE(retry.status() == Request::Status::Failed, "close fails queued requests");
+    rejects([&] { link.request(v2); });
+    transport.finish();
+    link.drain().requireReady();
+    REQUIRE(transport.starts == 1);
+}
+TEST(Transfer_exact_request_waits_for_its_producer, Lattice::Fixture) {
+    Cpu::Provider host{Host}, destination{Other};
+    Source source{Dataset};
+    Delayed transport;
+    Inline executor;
+    Link link{source, destination, transport, executor};
+    CompletionSource slow, broken, latest;
+    auto pending = send(source, host, 1, slow.completion());
+    auto request = link.request(pending);
+    auto failed = link.request(send(source, host, 2, broken.completion()));
+    auto v3 = send(source, host, 3, latest.completion());
+    REQUIRE(transport.starts == 0);
+    broken.fail(std::make_exception_ptr(Lattice::Exception<Link>("producer failed")));
+    REQUIRE(failed.status() == Request::Status::Failed && transport.starts == 0);
+    latest.succeed();
+    slow.succeed();
+    REQUIRE(transport.starts == 1 && transport.pending.front()->job().source().stamp() == v3.stamp());
+    transport.finish();
+    REQUIRE(transport.pending.front()->job().source().stamp() == pending.stamp());
+    transport.finish(true);
+    REQUIRE(request.status() == Request::Status::Failed, "a failed transfer fails the request");
+    REQUIRE(!link.error(), "exact failures belong to the request, not to latest");
+    REQUIRE(link.tryRead()->stamp() == v3.stamp());
+    link.close();
+    link.drain().requireReady();
+}
+TEST(Transfer_exact_request_alias_in_the_same_domain, Lattice::Fixture) {
+    Cpu::Provider memory{Host};
+    Source source{Dataset, memory, Layout16};
+    Cpu::Transport transport;
+    Inline executor;
+    Link link{source, memory, transport, executor};
+    auto a = source.tryWrite();
+    std::ranges::fill(Cpu::map(*a), std::byte{5});
+    auto snapshot = a->publish();
+    auto request = link.request(snapshot);
+    REQUIRE(request.status() == Request::Status::Ready && first(request) == std::byte{5});
+    REQUIRE(&request.read().storage() == &snapshot.storage() && link.stats().copiedBytes == 0);
+    link.close();
+    link.drain().requireReady();
 }
 }

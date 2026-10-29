@@ -13,7 +13,7 @@ namespace Transfer {
 // the domain until idle(), precede destruction. Source and domain outlive idle().
 class Input final {
 public:
-    Input(Source& source, DomainAPI& domain, LinkOptions options = {});
+    Input(SourceAPI& source, DomainAPI& domain, LinkOptions options = {});
     ~Input();
     Input(const Input&) = delete;
     Input& operator=(const Input&) = delete;

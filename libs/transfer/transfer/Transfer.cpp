@@ -220,7 +220,7 @@ Snapshot Candidate::seal(Completion produced) && {
     return Snapshot{std::make_shared<Detail::SnapshotState>(stamp_, std::move(storage), std::move(produced))};
 }
 Changes Changes::since(Stamp base, std::vector<ByteRange> ranges) { return {base, std::move(ranges)}; }
-Source::Source(DatasetId dataset, std::size_t journalLimit) : dataset_(dataset), journalLimit_(journalLimit) {
+Source::Source(DatasetId dataset, std::size_t journalLimit) : dataset_(dataset), journal_(journalLimit) {
     if (dataset == DatasetId{}) throw Error("Zero dataset identity");
 }
 Source::Source(DatasetId dataset, StorageProviderAPI& provider, Layout layout, PoolLimits limits,
@@ -329,8 +329,7 @@ Snapshot Source::publish(WriteLease write, Changes changes, Completion produced)
     std::shared_ptr<const StorageAPI> storage{std::move(write.storage_)};
     produced.retain(storage);
     Snapshot snapshot{std::make_shared<Detail::SnapshotState>(stamp, std::move(storage), std::move(produced))};
-    journal_.push_back({stamp, changes.base, std::move(ranges)});
-    while (journal_.size() > journalLimit_) journal_.pop_front();
+    journal_.record(stamp, changes.base, std::move(ranges));
     std::optional<Snapshot> retired;
     retired.swap(latest_);
     head_ = Head{stamp, layout, snapshot.produced()};
@@ -345,20 +344,28 @@ std::optional<Snapshot> Source::latest() const {
     return latest_;
 }
 ChangePlan Source::changesSince(Stamp base, const Snapshot& target) const {
-    if (target.stamp().dataset != dataset_) throw Error("Target belongs to another dataset");
+    std::lock_guard lock(mutex_);
+    return journal_.since(dataset_, base, target);
+}
+namespace Detail {
+void Journal::record(Stamp target, std::optional<Stamp> base, RangeSet ranges) {
+    entries_.push_back({target, base, std::move(ranges)});
+    while (entries_.size() > limit_) entries_.pop_front();
+}
+ChangePlan Journal::since(DatasetId dataset, Stamp base, const Snapshot& target) const {
+    if (target.stamp().dataset != dataset) throw Error("Target belongs to another dataset");
     const auto extent = target.layout().bytes;
     const auto full = [&] {
         const ByteRange range{0, extent};
         return ChangePlan{true, RangeSet{extent, std::span{&range, 1}}};
     };
     if (base == target.stamp()) return {false, RangeSet{extent, {}}};
-    if (base.dataset != dataset_ || base.version.epoch != target.stamp().version.epoch ||
+    if (base.dataset != dataset || base.version.epoch != target.stamp().version.epoch ||
         base.version > target.stamp().version)
         return full();
-    std::lock_guard lock(mutex_);
     std::vector<ByteRange> ranges;
     auto current = base;
-    for (const auto& entry : journal_) {
+    for (const auto& entry : entries_) {
         if (entry.target.version <= current.version) continue;
         if (entry.target.version > target.stamp().version) break;
         if (entry.base != current) return full();
@@ -369,23 +376,47 @@ ChangePlan Source::changesSince(Stamp base, const Snapshot& target) const {
     if (current != target.stamp()) return full();
     return {false, RangeSet{extent, ranges}};
 }
-Replica::Replica(DatasetId dataset, DomainId domain) : dataset_(dataset), domain_(domain) {
+}
+Replica::Replica(DatasetId dataset, DomainId domain, std::size_t journalLimit)
+    : dataset_(dataset), domain_(domain), journal_(journalLimit) {
     if (dataset == DatasetId{} || !domain.value) throw Error("Zero replica identity");
 }
-Replica::Result Replica::publish(const Snapshot& candidate) {
+Replica::Replica(DatasetId dataset, StorageProviderAPI& provider, PoolLimits limits, std::size_t journalLimit)
+    : Replica(dataset, provider.domain(), journalLimit) {
+    if (!limits.buffers) throw Error("Replica requires a nonzero buffer limit");
+    provider_ = &provider;
+    limits_ = limits;
+}
+Replica::~Replica() { close(); }
+StorageProviderAPI& Replica::provider() const {
+    if (!provider_) throw Error("Replica has no storage provider");
+    return *provider_;
+}
+Replica::Result Replica::publish(const Snapshot& candidate, Changes changes) {
     if (candidate.stamp().dataset != dataset_ || candidate.domain() != domain_)
         throw Error("Replica dataset or domain mismatch");
     if (candidate.produced().status() == Completion::Status::Pending) return Result::NotReady;
     candidate.produced().requireReady();
+    const auto layout = candidate.layout();
+    RangeSet ranges(layout.bytes, changes.ranges);
     std::unique_lock lock(mutex_);
+    if (closed_) throw Error("Replica closed");
     if (visible_) {
         if (candidate.stamp() == visible_->stamp()) return Result::Unchanged;
         if (candidate.stamp().version < visible_->stamp().version) return Result::Outdated;
     }
+    if (changes.base) {
+        if (!visible_ || *changes.base != visible_->stamp() || layout != visible_->layout())
+            throw Error("Replica changes require the visible stamp and the same layout");
+    } else if (!changes.ranges.empty())
+        throw Error("Dirty ranges require a base stamp");
+    journal_.record(candidate.stamp(), changes.base, std::move(ranges));
     std::optional<Snapshot> retired;
     retired.swap(visible_);
     visible_ = candidate;
     lock.unlock();
+    retired.reset();
+    notify();
     return Result::Published;
 }
 void Replica::clear() {
@@ -394,10 +425,94 @@ void Replica::clear() {
         std::lock_guard lock(mutex_);
         retired.swap(visible_);
     }
+    if (!retired) return;
+    retired.reset();
+    notify();
+}
+void Replica::close() {
+    std::optional<Snapshot> retired;
+    std::shared_ptr<BufferPool> pool;
+    {
+        std::lock_guard lock(mutex_);
+        if (closed_) return;
+        closed_ = true;
+        retired.swap(visible_);
+        pool = pool_;
+    }
+    if (pool) pool->close();
+    retired.reset();
+    notify();
+}
+bool Replica::isClosed() const {
+    std::lock_guard lock(mutex_);
+    return closed_;
 }
 std::optional<ReadLease> Replica::tryRead() const {
     std::lock_guard lock(mutex_);
     if (!visible_) return std::nullopt;
     return visible_->read();
+}
+std::optional<Snapshot> Replica::latest() const {
+    std::lock_guard lock(mutex_);
+    return visible_;
+}
+ChangePlan Replica::changesSince(Stamp base, const Snapshot& target) const {
+    std::lock_guard lock(mutex_);
+    return journal_.since(dataset_, base, target);
+}
+Subscription Replica::subscribe(std::function<void()> changed) {
+    if (!changed) throw Error("Empty replica callback");
+    auto observer = std::make_shared<Detail::Observer>();
+    observer->callback = std::move(changed);
+    std::lock_guard lock(mutex_);
+    if (closed_) throw Error("Replica closed");
+    std::erase_if(observers_, [](const auto& p) { return p.expired(); });
+    observers_.push_back(observer);
+    return Subscription{std::move(observer)};
+}
+void Replica::notify() {
+    std::vector<std::weak_ptr<Detail::Observer>> observers;
+    {
+        std::lock_guard lock(mutex_);
+        observers = observers_;
+    }
+    for (const auto& weak : observers)
+        if (auto observer = weak.lock())
+            if (auto error = Detail::invoke(observer)) {
+                std::lock_guard lock(mutex_);
+                observerError_ = error;
+            }
+}
+std::exception_ptr Replica::observerError() const {
+    std::lock_guard lock(mutex_);
+    return observerError_;
+}
+std::optional<WriteLease> Replica::tryAcquire(Layout layout) {
+    auto& provider = this->provider();
+    std::shared_ptr<BufferPool> pool, retired;
+    {
+        std::lock_guard lock(mutex_);
+        if (closed_) return {};
+        // A new layout gets a new pool. The old one closes: its allocations still held by
+        // readers are freed when they let go, not reused. Limits apply per layout.
+        if (!pool_ || pool_->layout() != layout) {
+            retired = std::exchange(pool_, std::make_shared<BufferPool>(provider, layout, limits_));
+        }
+        pool = pool_;
+    }
+    if (retired) retired->close();
+    return pool->tryAcquire();
+}
+Completion Replica::available() const {
+    std::lock_guard lock(mutex_);
+    return pool_ ? pool_->available() : Completion{};
+}
+std::size_t Replica::bufferCapacity() const {
+    std::lock_guard lock(mutex_);
+    return pool_ ? pool_->capacity() : 0;
+}
+PoolStats Replica::poolStats() const {
+    std::lock_guard lock(mutex_);
+    return pool_ ? pool_->stats() : PoolStats{};
 }
 }
