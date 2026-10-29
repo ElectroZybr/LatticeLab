@@ -58,7 +58,7 @@ public:
         ::Transfer::Stamp stamp() const { return lease_.stamp(); }
         ::Transfer::Snapshot snapshot() const { return lease_.snapshot(); }
         ::Transfer::DomainId domain() const { return lease_.storage().domain(); }
-        void releaseAfter(const ::Transfer::Completion& consumed) { lease_.releaseAfter(consumed); }
+        void releaseAfter(const ::Async::Completion& consumed) { lease_.releaseAfter(consumed); }
 
     private:
         ::Transfer::ReadLease lease_;
@@ -86,7 +86,7 @@ public:
         }
         WriteView view() && = delete;
         ::Transfer::Snapshot publish(::Transfer::Changes changes = ::Transfer::Changes::full(),
-                                     ::Transfer::Completion produced = {}) {
+                                     ::Async::Completion produced = {}) {
             return write_.publish(std::move(changes), std::move(produced));
         }
 
@@ -117,11 +117,11 @@ public:
     /// producer is reported; no implicit wait or fallback to an older cached version.
     std::optional<Read> tryRead() const {
         auto snapshot = source_.latest();
-        if (!snapshot || snapshot->produced().status() == ::Transfer::Completion::Status::Pending) return {};
+        if (!snapshot || snapshot->produced().status() == ::Async::Completion::Status::Pending) return {};
         return Read{snapshot->read()};
     }
 
-    ::Transfer::Completion whenWritable() const { return source_.whenWritable(); }
+    ::Async::Completion whenWritable() const { return source_.whenWritable(); }
     void close() { source_.close(); }
     ::Transfer::Source& source() noexcept { return source_; }
     const ::Transfer::Source& source() const noexcept { return source_; }

@@ -34,7 +34,7 @@ void closeOnRetire(Lattice::ObjectBuild<Device>& device) {
     device.onRetire([](Device& self) { self.memory().close(); });
     device.readyToDestroy([self = device.ref()](const Device&) {
         self->memory().progress();
-        return self->memory().drain().status() != Transfer::Completion::Status::Pending;
+        return self->memory().drain().status() != Async::Completion::Status::Pending;
     });
 }
 

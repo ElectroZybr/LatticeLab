@@ -12,6 +12,7 @@ target("Transfer")
     add_headerfiles("(transfer/*.hpp)")
     add_includedirs(".", {public = true})
     add_packages("lattice", {links = {}, syslinks = {}, public = true})
+    add_deps("Async", {public = true})
     if not is_plat("windows", "mingw") then add_cxflags("-fPIC") end
 
 target("Transfer.cpu")

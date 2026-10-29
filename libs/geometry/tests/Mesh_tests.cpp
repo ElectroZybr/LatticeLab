@@ -154,7 +154,7 @@ TEST(Geometry_meshInputRetainsBothArraysThroughCompletion, Lattice::Fixture) {
     REQUIRE(current->stamp() == second && current->view().vertices()[0][0] == 2);
     REQUIRE(borrowed.vertices()[0][0] == 1 && borrowed.indices()[2] == 2);
     REQUIRE(input.stats().copiedBytes == 2 * Format::layout(4, 6).bytes);
-    Transfer::CompletionSource consumed;
+    Async::CompletionSource consumed;
     old->releaseAfter(consumed.completion());
     rejects([&] { (void)old->view(); });
     old.reset();

@@ -9,7 +9,7 @@ TEST(Algorithms_operations_chain_through_versions, Lattice::Fixture) {
     Tasks::Pool pool{4};
     Transfer::Cpu::Provider host{{1}};
     Data::Array<uint32_t> lengths{{81, 1}, host, 5}, offsets{{81, 2}, host, 5}, total{{81, 3}, host, 1};
-    Transfer::CompletionSource produced;
+    Async::CompletionSource produced;
     auto write = lengths.tryWrite();
     std::ranges::copy(std::array<uint32_t, 5>{3, 0, 2, 4, 1}, write->values().begin());
     const auto input = write->publish(Transfer::Changes::full(), produced.completion());

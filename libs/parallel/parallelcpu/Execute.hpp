@@ -34,8 +34,8 @@ Result tryExecute(Tasks::Pool& pool, size_t workers, Transfer::Source& output, c
     bool waiting = false;
     for (const auto& input : inputs) {
         const auto completion = input.produced();
-        if (completion.status() == Transfer::Completion::Status::Failed) completion.requireReady();
-        waiting |= completion.status() == Transfer::Completion::Status::Pending;
+        if (completion.status() == Async::Completion::Status::Failed) completion.requireReady();
+        waiting |= completion.status() == Async::Completion::Status::Pending;
     }
     if (waiting) return {Status::WaitingInputs, {}};
     std::vector<Transfer::ReadLease> reads;

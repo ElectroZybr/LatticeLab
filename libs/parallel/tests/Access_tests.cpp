@@ -25,7 +25,7 @@ void rejects(F&& action) {
     } catch (const std::exception&) { failed = true; }
     REQUIRE(failed);
 }
-Transfer::Snapshot fill(Array& data, float value, Transfer::Completion done = {}) {
+Transfer::Snapshot fill(Array& data, float value, Async::Completion done = {}) {
     auto write = data.tryWrite();
     REQUIRE(write.has_value());
     std::ranges::fill(write->values(), value);
@@ -103,7 +103,7 @@ TEST(Parallel_sumWaitsForInputsAndPublishesAfterAllParts, Lattice::Fixture) {
     Array a{Transfer::uniqueDataset(), host, 1025}, b{Transfer::uniqueDataset(), host, 1025},
         c{Transfer::uniqueDataset(), host, 1025, {.buffers = 3}};
     auto old = fill(c, -1);
-    Transfer::CompletionSource producer;
+    Async::CompletionSource producer;
     std::array inputs{Dependency{fill(a, 2, producer.completion()), Region::whole(a.size())},
                       Dependency{fill(b, 3), Region::whole(b.size())}};
     Tasks::Pool pool{4};
@@ -144,7 +144,7 @@ TEST(Parallel_failedProducerOrWorkerNeverReplacesOutput, Lattice::Fixture) {
     Array a{Transfer::uniqueDataset(), host, 1025}, b{Transfer::uniqueDataset(), host, 1025},
         c{Transfer::uniqueDataset(), host, 1025};
     auto old = fill(c, 9);
-    Transfer::CompletionSource bad, waiting;
+    Async::CompletionSource bad, waiting;
     std::array pending{Dependency{fill(a, 1, waiting.completion()), Region::whole(a.size())},
                        Dependency{fill(b, 2, bad.completion()), Region::whole(b.size())}};
     bad.fail(std::make_exception_ptr(std::runtime_error("producer failed")));
@@ -213,7 +213,7 @@ TEST(Parallel_exactDependencyAcceptsDelayedCpuDelivery, Lattice::Fixture) {
     Deferred queue;
     Transfer::Cpu::Domain domain{{2}, queue, &queue};
     Transfer::Input delivered{a.source(), domain};
-    Transfer::CompletionSource producer;
+    Async::CompletionSource producer;
     auto first = fill(a, 4, producer.completion());
     Dependency exact{first, Region::whole(a.size())};
     REQUIRE(!delivered.tryRead());
@@ -307,7 +307,7 @@ TEST(Parallel_opaqueInputDoesNotGainImplicitCpuAccess, Lattice::Fixture) {
     Transfer::Cpu::Provider host{{1}};
     Array b{Transfer::uniqueDataset(), host, 8}, c{Transfer::uniqueDataset(), host, 8};
     Transfer::Source device{Transfer::uniqueDataset()};
-    Transfer::CompletionSource produced;
+    Async::CompletionSource produced;
     auto remote = device.publish(Transfer::WriteLease{std::make_unique<Opaque>(Array::layout(8))},
                                  Transfer::Changes::full(), produced.completion());
     std::array inputs{Dependency{remote, Region::whole(8)}, Dependency{fill(b, 2), Region::whole(8)}};

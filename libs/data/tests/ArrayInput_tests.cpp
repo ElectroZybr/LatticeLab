@@ -70,14 +70,14 @@ public:
         cpu.close();
         if (!pending) drained.succeed();
     }
-    Transfer::Completion drain() const override { return drained.completion(); }
+    Async::Completion drain() const override { return drained.completion(); }
 
     std::unique_ptr<Transfer::OperationSource> pending;
     size_t starts = 0;
 
 private:
     Transfer::Cpu::Transport cpu;
-    Transfer::CompletionSource drained;
+    Async::CompletionSource drained;
     bool closed = false;
 };
 
@@ -93,7 +93,7 @@ public:
     Queued queue;
 };
 
-Transfer::Stamp publish(Array& array, Coordinate value, Transfer::Completion produced = {}) {
+Transfer::Stamp publish(Array& array, Coordinate value, Async::Completion produced = {}) {
     auto write = array.tryWrite();
     REQUIRE(write.has_value());
     std::ranges::fill(write->values(), value);
@@ -115,7 +115,7 @@ TEST(Data_arrayInputCopiesBetweenCpuDomains, Lattice::Fixture) {
     REQUIRE(old->values().data() != array.tryRead()->values().data(), "different CPU domains use separate storage");
     REQUIRE(old->values()[1] == First);
 
-    Transfer::CompletionSource produced;
+    Async::CompletionSource produced;
     const auto second = publish(array, Second, produced.completion());
     consumer.progress();
     REQUIRE(input.tryRead()->stamp() == first, "the last delivered version survives a pending producer");
@@ -199,7 +199,7 @@ TEST(Data_arrayInputCloseRetainsCopyAndConsumerUntilCompletion, Lattice::Fixture
     consumer.progress();
     auto read = input.tryRead();
     const auto span = read->values();
-    Transfer::CompletionSource consumed;
+    Async::CompletionSource consumed;
     read->releaseAfter(consumed.completion());
     read.reset();
     publish(array, Second);

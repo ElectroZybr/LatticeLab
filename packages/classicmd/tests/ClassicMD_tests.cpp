@@ -177,6 +177,24 @@ TEST(ClassicMD_loopStopsPromptly, Lattice::Fixture) {
     REQUIRE((simulation.steps() == 1), "one step per period");
 }
 
+TEST(ClassicMD_runStepsBackToBackWithProgress, Lattice::Fixture) {
+    World world{std::chrono::hours(1)};
+    auto& simulation = world.simulation;
+    simulation.runSteps(3);
+    REQUIRE((simulation.steps() == 3 && simulation.progress().done == 3), "without a loop the steps run at once");
+
+    std::thread worker([&] { simulation.run(); });
+    while (simulation.steps() == 3) std::this_thread::yield();
+    world.commands.call([&] { simulation.runSteps(50); });
+    const auto started = std::chrono::steady_clock::now();
+    while (simulation.progress().phase == "run") std::this_thread::yield();
+    const auto progress = simulation.progress();
+    REQUIRE((std::chrono::steady_clock::now() - started < std::chrono::seconds(5)), "steps do not wait for the period");
+    REQUIRE((progress.done == 50 && progress.total == 50), "progress counts the asked steps");
+    simulation.requestStop();
+    worker.join();
+}
+
 TEST(ClassicMD_atomDataHasNamedRows, Lattice::Fixture) {
     ClassicMD::AtomData data;
     const size_t h = data.addRow("H");

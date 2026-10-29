@@ -56,7 +56,7 @@ private:
     std::optional<Head> head_;
     Detail::Journal journal_;
     std::unique_ptr<BufferPool> pool_;
-    std::vector<std::weak_ptr<Detail::Observer>> observers_;
+    std::vector<std::weak_ptr<Async::Observer>> observers_;
     bool closed_{};
     std::exception_ptr observerError_;
     std::shared_ptr<int> lifetime_{std::make_shared<int>(0)};

@@ -14,6 +14,8 @@
 #include <boundaries/BoundarySource.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
 #include <particledynamics/ParticleSource.hpp>
+#include <async/Progress.hpp>
+#include <Lattice/tools/Exception.hpp>
 #include <tasks/Queue.hpp>
 #include <tasks/Team.hpp>
 #include <transfercpu/Storage.hpp>
@@ -28,8 +30,8 @@ namespace ClassicMD {
 /// Classical MD simulation. A step is its integrator's step: the scheme runs the step
 /// pipeline (boundaries, forces) between its halves. The integrator is assigned, not owned
 /// (setIntegrator): replacing it leaves the simulation running; without one a step does
-/// nothing. run() steps with a fixed period until requestStop(); composition decides
-/// whether it runs as a service.
+/// nothing. run() steps with a fixed period until requestStop(), or back to back while
+/// steps asked by runSteps() remain; composition decides whether it runs as a service.
 ///
 /// The thread running run() owns the state. Everything else changes it through the
 /// command queue it serves: extra steps and parameters run between steps. Without run()
@@ -38,7 +40,9 @@ namespace ClassicMD {
 /// Readers get, in memory of `host`: the particles (x, y, z, DataId) after every step, copied
 /// into a free buffer of a table (none free — the step publishes nothing), the elements and
 /// the boundaries when they change.
-class ClassicMD final : public ParticleDynamics::ParticleSourceAPI, public Boundaries::BoundarySourceAPI {
+class ClassicMD final : public ParticleDynamics::ParticleSourceAPI,
+                        public Boundaries::BoundarySourceAPI,
+                        public Async::ProgressAPI {
 public:
     ClassicMD(AtomStorage& atoms, Tasks::Queue& commands, Transfer::StorageProviderAPI& host,
               const Domain* domain = nullptr, const AtomData* elements = nullptr, const Tasks::Team* team = nullptr,
@@ -93,11 +97,29 @@ public:
         }
     }
 
+    /// `count` steps back to back, from the owner thread; without run() — at once, here.
+    void runSteps(uint64_t count) {
+        if (!integrator_) throw Lattice::Exception<ClassicMD>("no integrator to run");
+        runFrom_ = steps_.load();
+        runTo_ = runFrom_ + count;
+        if (!commands_.serving())
+            while (running()) step();
+    }
+
+    Async::Progress progress() const override {
+        const uint64_t from = runFrom_, to = runTo_, done = std::min<uint64_t>(steps_, to) - from;
+        return {.phase = done < to - from ? "run" : "done", .done = done, .total = to - from, .unit = "steps"};
+    }
+
     void run() {
         commands_.beginServing();
         auto next = std::chrono::steady_clock::now();
         while (!stop_) {
-            commands_.runUntil(next, [this] { return stop_.load(); });
+            if (running()) {
+                commands_.runUntil(std::chrono::steady_clock::now(), [this] { return stop_.load(); });
+            } else {
+                commands_.runUntil(next, [this] { return stop_ || running(); });
+            }
             if (stop_) break;
             step();
             next = std::chrono::steady_clock::now() + period_;
@@ -122,6 +144,8 @@ public:
     glm::vec3 cellSize{};
 
 private:
+    bool running() const noexcept { return integrator_ && steps_ < runTo_; }
+
     void publishParticles() {
         const size_t rows = atoms_.size();
         if (rows > published_.capacity()) published_.reserve(std::max(rows, published_.capacity() * 3 / 2));
@@ -154,6 +178,7 @@ private:
     std::chrono::milliseconds period_;
     std::atomic<bool> stop_{false};
     std::atomic<size_t> steps_{0};
+    std::atomic<uint64_t> runFrom_{0}, runTo_{0};
     Data::Table published_;
     Data::Column<Pos::X> x_;
     Data::Column<Pos::Y> y_;

@@ -4,7 +4,7 @@
 #include <mutex>
 #include <memory>
 
-namespace Transfer::Detail {
+namespace Async {
 struct Observer {
     std::mutex mutex;
     std::function<void()> callback;

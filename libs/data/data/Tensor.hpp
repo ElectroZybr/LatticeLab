@@ -124,7 +124,7 @@ public:
         ::Transfer::Stamp stamp() const { return read_.stamp(); }
         ::Transfer::Snapshot snapshot() const { return read_.snapshot(); }
         ::Transfer::DomainId domain() const { return read_.domain(); }
-        void releaseAfter(const ::Transfer::Completion& consumed) { read_.releaseAfter(consumed); }
+        void releaseAfter(const ::Async::Completion& consumed) { read_.releaseAfter(consumed); }
 
     private:
         Read(typename Elements::Read read, const Shape& shape) : read_(std::move(read)), shape_(shape) {
@@ -141,7 +141,7 @@ public:
         TensorView<T, Rank> view() & { return {write_.values(), shape_}; }
         TensorView<T, Rank> view() && = delete;
         ::Transfer::Snapshot publish(::Transfer::Changes changes = ::Transfer::Changes::full(),
-                                     ::Transfer::Completion produced = {}) {
+                                     ::Async::Completion produced = {}) {
             return write_.publish(std::move(changes), std::move(produced));
         }
 
@@ -168,7 +168,7 @@ public:
         if (auto read = elements_.tryRead()) return Read{std::move(*read), shape_};
         return {};
     }
-    ::Transfer::Completion whenWritable() const { return elements_.whenWritable(); }
+    ::Async::Completion whenWritable() const { return elements_.whenWritable(); }
     void close() { elements_.close(); }
     ::Transfer::Source& source() noexcept { return elements_.source(); }
     const ::Transfer::Source& source() const noexcept { return elements_.source(); }

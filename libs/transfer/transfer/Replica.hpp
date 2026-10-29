@@ -50,7 +50,7 @@ private:
     std::optional<Snapshot> visible_;
     Detail::Journal journal_;
     std::shared_ptr<BufferPool> pool_;
-    std::vector<std::weak_ptr<Detail::Observer>> observers_;
+    std::vector<std::weak_ptr<Async::Observer>> observers_;
     bool closed_{};
     std::exception_ptr observerError_;
 };

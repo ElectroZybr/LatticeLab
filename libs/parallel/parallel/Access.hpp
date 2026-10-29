@@ -71,12 +71,12 @@ public:
     Dependency(Transfer::Snapshot snapshot, Region region)
         : access_(Access::read(snapshot, region)), snapshot_(snapshot) {}
     const Access& access() const noexcept { return access_; }
-    Transfer::Completion produced() const { return snapshot_.produced(); }
+    Async::Completion produced() const { return snapshot_.produced(); }
     std::optional<Transfer::ReadLease> tryAcquire() const { return tryAcquire(snapshot_); }
     std::optional<Transfer::ReadLease> tryAcquire(const Transfer::Snapshot& resident) const {
         if (resident.stamp() != snapshot_.stamp() || resident.layout() != snapshot_.layout())
             throw Lattice::Exception<Dependency>("delivery does not match the exact input snapshot");
-        if (resident.produced().status() == Transfer::Completion::Status::Pending) return {};
+        if (resident.produced().status() == Async::Completion::Status::Pending) return {};
         auto lease = resident.read();
         access_.validate(lease);
         return lease;

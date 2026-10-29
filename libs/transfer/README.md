@@ -179,7 +179,8 @@ FIFO-запись, импорт внешней памяти, изменение 
 | `<transfer/Transport.hpp>` | TransferIntent/TransportSupport, TransportAPI::inspect/start/admission/close/drain |
 | `<transfer/Executor.hpp>` | ExecutorAPI::post и необязательный ProgressAPI::progress |
 
-Types, Completion, SourceAPI, Source и Replica также имеют отдельные публичные заголовки;
+Completion, CompletionSource и Subscription живут в [Async](../async/README.md) и доступны здесь
+под именами `Transfer::…`. Types, SourceAPI, Source и Replica также имеют отдельные публичные заголовки;
 `<transfer/Transfer.hpp>` подключает весь API. `Transfer.cpu` реализует StorageProviderAPI
 классом `Cpu::Provider`; неизвестные native requirements отклоняются.
 

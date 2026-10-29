@@ -6,7 +6,13 @@
 #include <span>
 #include <vector>
 
+#include <async/Completion.hpp>
+
 namespace Transfer {
+using Async::Completion;
+using Async::CompletionSource;
+using Async::Subscription;
+
 // Identities are assigned by the owner, including across reconnects. Zero is invalid.
 struct DatasetId {
     std::uint64_t high{}, low{};

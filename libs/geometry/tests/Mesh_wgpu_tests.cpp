@@ -11,9 +11,9 @@ namespace {
 using Vertex = std::array<float, 3>;
 using Mesh = Geometry::Mesh<Vertex, uint16_t>;
 namespace Gpu = Transfer::Wgpu;
-void waitMesh(Gpu::Transport& transport, Transfer::Completion done) {
+void waitMesh(Gpu::Transport& transport, Async::Completion done) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (done.status() == Transfer::Completion::Status::Pending && std::chrono::steady_clock::now() < deadline) {
+    while (done.status() == Async::Completion::Status::Pending && std::chrono::steady_clock::now() < deadline) {
         transport.progress();
         std::this_thread::yield();
     }

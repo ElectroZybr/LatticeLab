@@ -61,7 +61,7 @@ template<class T>
 typename Data::Array<T>::Read download(Gpu::Transport& transport, const typename Data::Wgpu::Array<T>::Read& read,
                                        Transfer::Cpu::Provider& destination) {
     auto operation = copy(transport, read.snapshot(), destination);
-    until(transport, [&] { return operation.completion().status() != Transfer::Completion::Status::Pending; });
+    until(transport, [&] { return operation.completion().status() != Async::Completion::Status::Pending; });
     operation.completion().requireReady();
     return typename Data::Array<T>::Read{operation.result().read()};
 }
@@ -103,7 +103,7 @@ TEST(Data_gpuArrayRoundtripPreservesTypedValuesAndVersion, Lattice::Fixture) {
             REQUIRE(input.idle());
         }
         domain.close();
-        until(transport, [&] { return domain.drain().status() != Transfer::Completion::Status::Pending; });
+        until(transport, [&] { return domain.drain().status() != Async::Completion::Status::Pending; });
         domain.drain().requireReady();
     }
     REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0 && ::Wgpu::errorCount() == errors);
@@ -152,7 +152,7 @@ TEST(Data_gpuOwnedArrayComputeAndLocalAliasRetainLeases, Lattice::Fixture) {
             pass.setBindings(0, bindings);
             pass.dispatch(::Wgpu::workgroups(count * 3, Workgroup));
         }
-        Transfer::CompletionSource produced;
+        Async::CompletionSource produced;
         commands.submit();
         const auto stamp = write->publish({}, produced.completion()).stamp();
         old->releaseAfter(produced.completion());
@@ -175,7 +175,7 @@ TEST(Data_gpuOwnedArrayComputeAndLocalAliasRetainLeases, Lattice::Fixture) {
         const auto newStamp = newer->publish().stamp();
         input.close();
         // releaseAfter still pins the input even though its public Read was consumed.
-        REQUIRE(!input.idle() || produced.completion().status() != Transfer::Completion::Status::Pending);
+        REQUIRE(!input.idle() || produced.completion().status() != Async::Completion::Status::Pending);
         until(transport, [&] { return bool(alias.tryRead()); });
         auto resident = alias.tryRead();
         REQUIRE(resident->stamp() == stamp && &resident->view().buffer() == &outputView.buffer());
@@ -183,7 +183,7 @@ TEST(Data_gpuOwnedArrayComputeAndLocalAliasRetainLeases, Lattice::Fixture) {
         auto returned = download<Coordinate>(transport, *resident, receiver);
         for (const auto& value : returned.values()) REQUIRE((value == Coordinate{2, 4, 6}));
         REQUIRE(input.idle());
-        Transfer::CompletionSource consumed;
+        Async::CompletionSource consumed;
         resident->releaseAfter(consumed.completion());
         resident.reset();
         alias.close();
@@ -191,7 +191,7 @@ TEST(Data_gpuOwnedArrayComputeAndLocalAliasRetainLeases, Lattice::Fixture) {
         consumed.succeed();
         REQUIRE(alias.idle() && output.tryWrite().has_value());
         domain.close();
-        until(transport, [&] { return domain.drain().status() != Transfer::Completion::Status::Pending; });
+        until(transport, [&] { return domain.drain().status() != Async::Completion::Status::Pending; });
     }
     REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0 && ::Wgpu::errorCount() == errors);
 }
@@ -231,7 +231,7 @@ TEST(Data_gpuArrayPaddingAndOldNativeViews, Lattice::Fixture) {
         latest.reset();
         REQUIRE(input.idle());
         domain.close();
-        until(transport, [&] { return domain.drain().status() != Transfer::Completion::Status::Pending; });
+        until(transport, [&] { return domain.drain().status() != Async::Completion::Status::Pending; });
     }
     REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0 && ::Wgpu::errorCount() == errors);
 }

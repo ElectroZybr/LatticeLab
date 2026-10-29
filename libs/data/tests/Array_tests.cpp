@@ -100,7 +100,7 @@ TEST(Data_arrayUsesExistingReadinessAndConsumerPin, Lattice::Fixture) {
     Array array{{51, 2}, host, 1, {.buffers = 1}};
     auto write = array.tryWrite();
     write->values()[0] = {2, 3, 4};
-    ::Transfer::CompletionSource produced, consumed;
+    ::Async::CompletionSource produced, consumed;
     auto read = [&] {
         auto snapshot = write->publish({}, produced.completion());
         rejects([&] { (void)snapshot.read(); });
@@ -116,10 +116,10 @@ TEST(Data_arrayUsesExistingReadinessAndConsumerPin, Lattice::Fixture) {
     // tryWrite withdraws the cached latest; the consumer is now the only pin.
     REQUIRE(!array.tryWrite(), "a one-buffer pool cannot reuse the consumer's allocation");
     auto available = array.whenWritable();
-    REQUIRE(available.status() == ::Transfer::Completion::Status::Pending);
+    REQUIRE(available.status() == ::Async::Completion::Status::Pending);
     REQUIRE(value[0].z == 4, "the consumer's pin keeps the borrowed memory alive");
     consumed.succeed();
-    REQUIRE(available.status() == ::Transfer::Completion::Status::Ready);
+    REQUIRE(available.status() == ::Async::Completion::Status::Ready);
     auto next = array.tryWrite();
     REQUIRE(next.has_value() && array.source().poolStats().allocations == 1, "completed consumption permits reuse");
 }
@@ -176,7 +176,7 @@ TEST(Data_arrayChecksReceivedLeaseAndProducerFailure, Lattice::Fixture) {
 
     auto failed = array.tryWrite();
     failed->values()[0] = {4, 5, 6};
-    ::Transfer::CompletionSource produced;
+    ::Async::CompletionSource produced;
     failed->publish({}, produced.completion());
     produced.fail(std::make_exception_ptr(Lattice::Exception<Array>("producer failed")));
     rejects([&] { (void)array.tryRead(); });

@@ -111,8 +111,8 @@ struct Domains {
         gpu.close();
         host.close();
         serveUntil([&] {
-            return gpu.drain().status() != Transfer::Completion::Status::Pending &&
-                   host.drain().status() != Transfer::Completion::Status::Pending;
+            return gpu.drain().status() != Async::Completion::Status::Pending &&
+                   host.drain().status() != Async::Completion::Status::Pending;
         });
         queue.endServing();
     }
@@ -636,7 +636,7 @@ TEST(Graphics_gpuSourceIsAliasedWithoutACopy, Lattice::Fixture) {
         const std::array<glm::vec4, 1> red{{{1, 0, 0, 0.8f}}};
         auto write = domains.gpu.provider().allocate({sizeof(red), alignof(glm::vec4), 1});
         device.writeBuffer(Transfer::Wgpu::buffer(write), 0, std::as_bytes(std::span(red)));
-        auto done = std::make_shared<Transfer::CompletionSource>();
+        auto done = std::make_shared<Async::CompletionSource>();
         device.submitWrites();
         device.onSubmittedWorkDone([done](std::exception_ptr error) {
             if (error)

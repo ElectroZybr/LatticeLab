@@ -138,6 +138,14 @@ extern "C" void compose(NodeBuild root) {
     simulation.executeOn(commands);
     simulation.param("cell_size", &ClassicMD::ClassicMD::cellSize);
     simulation.action("step", &ClassicMD::ClassicMD::step);
+    simulation.action("run", &ClassicMD::ClassicMD::runSteps);
+    simulation.action("progress", [](ClassicMD::ClassicMD& self, Lattice::ActionContext& context) {
+        const auto progress = self.progress();
+        context.emit(Lattice::Value{Lattice::Object{{"phase", std::string(progress.phase)},
+                                                    {"done", int64_t(progress.done)},
+                                                    {"total", int64_t(progress.total)},
+                                                    {"unit", std::string(progress.unit)}}});
+    });
     simulation.service(&ClassicMD::ClassicMD::run, &ClassicMD::ClassicMD::requestStop);
 }
 

@@ -1,5 +1,4 @@
 #include "Link.hpp"
-#include "detail/Observer.hpp"
 #include <Lattice/tools/Exception.hpp>
 #include <algorithm>
 #include <atomic>
@@ -77,7 +76,7 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
     mutable std::mutex viewMutex;
     TransferStats counters;
     std::exception_ptr lastError;
-    std::vector<std::weak_ptr<Observer>> followers;
+    std::vector<std::weak_ptr<Async::Observer>> followers;
     std::deque<std::shared_ptr<RequestState>> requests;
     std::shared_ptr<RequestState> serving;
     std::optional<Snapshot> moving;                     // the source version of the operation in flight
@@ -141,7 +140,7 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
         return true;
     }
     void emit() {
-        std::vector<std::weak_ptr<Observer>> watchers;
+        std::vector<std::weak_ptr<Async::Observer>> watchers;
         {
             std::lock_guard lock(viewMutex);
             watchers = followers;
@@ -149,7 +148,7 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
         for (const auto& weak : watchers) {
             if (closing) break;
             if (auto observer = weak.lock())
-                if (auto error = invoke(observer)) record(error);
+                if (auto error = Async::invoke(observer)) record(error);
         }
     }
     void run() {
@@ -485,7 +484,7 @@ void Link::start() {
 Link::~Link() { close(); }
 Subscription Link::followLatest(std::function<void(ReadLease)> callback) {
     if (!callback || state_->closing) throw Error("Empty callback or closed Link");
-    auto observer = std::make_shared<Detail::Observer>();
+    auto observer = std::make_shared<Async::Observer>();
     observer->callback = [weak = std::weak_ptr{state_}, callback = std::move(callback),
                           seen = std::make_shared<std::optional<Stamp>>()] {
         auto state = weak.lock();

@@ -122,7 +122,7 @@ public:
     public:
         Transfer::Stamp stamp() const { return lease_.stamp(); }
         Transfer::Snapshot snapshot() const { return lease_.snapshot(); }
-        void releaseAfter(const Transfer::Completion& consumed) { lease_.releaseAfter(consumed); }
+        void releaseAfter(const Async::Completion& consumed) { lease_.releaseAfter(consumed); }
 
     private:
         Read(Transfer::ReadLease lease, std::vector<std::pair<uint8_t, uint64_t>> offsets)
@@ -141,7 +141,7 @@ public:
             header().rows = uint32_t(rows);
         }
         Transfer::Snapshot publish(Transfer::Changes changes = Transfer::Changes::full(),
-                                   Transfer::Completion produced = {}) {
+                                   Async::Completion produced = {}) {
             auto snapshot = write_.publish(std::move(changes), std::move(produced));
             table_->rows_ = rows();
             return snapshot;
@@ -161,7 +161,7 @@ public:
         TableSchema::Header& header() { return *reinterpret_cast<TableSchema::Header*>(bytes_.data()); }
         struct Pending {
             Pending(Table& table, Transfer::WriteLease lease) : table(&table), lease(std::move(lease)) {}
-            Transfer::Snapshot publish(Transfer::Changes changes, Transfer::Completion produced) {
+            Transfer::Snapshot publish(Transfer::Changes changes, Async::Completion produced) {
                 return table->source_.publish(std::move(lease), std::move(changes), std::move(produced));
             }
             Table* table;
@@ -329,7 +329,7 @@ public:
     /// The latest version, unless none is published or its producer is pending; in its own layout.
     std::optional<Read> tryRead() const {
         auto snapshot = source_.latest();
-        if (!snapshot || snapshot->produced().status() == Transfer::Completion::Status::Pending) return std::nullopt;
+        if (!snapshot || snapshot->produced().status() == Async::Completion::Status::Pending) return std::nullopt;
         return read(snapshot->read());
     }
     /// Reading of a version of any layout of this table, delivered elsewhere too.

@@ -4,10 +4,13 @@
 #include <functional>
 #include <memory>
 
-namespace Transfer {
+#include "Observer.hpp"
+
+/// Completion of asynchronous work, subscriptions to it and the lazy progress of work: plain
+/// C++ below Tasks and Transfer.
+namespace Async {
 namespace Detail {
 struct CompletionState;
-struct Observer;
 }
 
 // Cancellation prevents callbacks that have not yet been claimed. It does not join
@@ -18,15 +21,11 @@ public:
     Subscription(Subscription&&) noexcept = default;
     Subscription& operator=(Subscription&&) noexcept;
     ~Subscription();
+    explicit Subscription(std::shared_ptr<Observer> observer);
     void reset();
 
 private:
-    explicit Subscription(std::shared_ptr<Detail::Observer> observer);
-    std::shared_ptr<Detail::Observer> observer_;
-    friend class Completion;
-    friend class Source;
-    friend class Replica;
-    friend class Link;
+    std::shared_ptr<Observer> observer_;
 };
 
 class Completion {
@@ -37,15 +36,13 @@ public:
     void requireReady() const;
     Subscription subscribe(std::function<void()> callback) const;
     std::exception_ptr observerError() const;
+    /// Keeps `pin` alive until the work ends.
+    void retain(std::shared_ptr<const void> pin) const;
 
 private:
     explicit Completion(std::shared_ptr<Detail::CompletionState> state);
-    void retain(std::shared_ptr<const void> pin) const;
     std::shared_ptr<Detail::CompletionState> state_;
     friend class CompletionSource;
-    friend class ReadLease;
-    friend class Source;
-    friend class Candidate;
 };
 
 // A producer must outlive its work. Destruction of an unresolved source fails it

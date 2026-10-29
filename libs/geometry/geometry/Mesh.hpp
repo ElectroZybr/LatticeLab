@@ -29,7 +29,7 @@ public:
         Transfer::Stamp stamp() const { return lease_.stamp(); }
         Transfer::DomainId domain() const { return lease_.storage().domain(); }
         Transfer::Snapshot snapshot() const { return lease_.snapshot(); }
-        void releaseAfter(const Transfer::Completion& consumed) { lease_.releaseAfter(consumed); }
+        void releaseAfter(const Async::Completion& consumed) { lease_.releaseAfter(consumed); }
 
     private:
         struct TrustedIndices {};
@@ -81,13 +81,13 @@ public:
     }
     std::optional<Read> tryRead() const {
         auto snapshot = source_.latest();
-        if (!snapshot || snapshot->produced().status() == Transfer::Completion::Status::Pending) return {};
+        if (!snapshot || snapshot->produced().status() == Async::Completion::Status::Pending) return {};
         return Read{snapshot->read(), typename Read::TrustedIndices{}}; // publication validated its indices
     }
     size_t vertexCapacity() const noexcept { return vertexCapacity_; }
     size_t indexCapacity() const noexcept { return indexCapacity_; }
     Transfer::Source& source() noexcept { return source_; } // raw interop writers must uphold mesh invariants
-    Transfer::Completion whenWritable() const { return source_.whenWritable(); }
+    Async::Completion whenWritable() const { return source_.whenWritable(); }
     void close() { source_.close(); }
 
 private:
