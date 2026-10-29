@@ -1,6 +1,8 @@
-// Values of elements from blocks of columns (Data::ColumnsBlock): group 1, binding 0 —
-// the elements, binding 2 — the table they index. A block is a header (rows, count), an
-// entry per column (type, word offset), then the columns. Attribute mirrors Attribute.hpp.
+// Values of elements: group 1, binding 0 — the elements, a version of a table (Data::Table,
+// a projection of it): rows in its first word, a column at the word offset its attribute
+// carries; binding 2 — the table they index, a block of columns (Data::ColumnsBlock): a
+// header (rows, count), an entry per column (type, word offset), then the columns.
+// Attribute mirrors Attribute.hpp.
 struct Attribute {
     source: u32,            // 0 — none, 1 — a column of the elements, 2 — a column of the table
     column: u32,
@@ -11,7 +13,7 @@ struct Attribute {
 @group(1) @binding(2) var<storage, read> table: array<u32>;
 
 fn elementRows() -> u32 { return elements[0]; }
-fn elementWord(column: u32, row: u32) -> u32 { return elements[elements[5u + 4u * column] + row]; }
+fn elementWord(offset: u32, row: u32) -> u32 { return elements[offset + row]; }
 fn tableWord(column: u32, row: u32) -> u32 { return table[table[5u + 4u * column] + row]; }
 
 // The word of `value` for element `row`; `index` picks the row of the table.

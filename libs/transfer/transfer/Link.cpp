@@ -89,10 +89,12 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
     }
     std::optional<ReadLease> read() const { return replica.tryRead(); }
     void withdraw() { replica.clear(); }
-    const Projection* projection() const { return options.projection ? &*options.projection : nullptr; }
+    /// The projection of versions of `source` layout; null — whole versions.
+    const Projection* projection(const Layout& source) const { return options.projection(source); }
     /// The layout a version of `target` has here: its own, or its projection's.
     Layout placedLayout(const Snapshot& target) const {
-        return projection() ? projection()->layout(target.layout()) : target.layout();
+        const auto* parts = projection(target.layout());
+        return parts ? parts->layout(target.layout()) : target.layout();
     }
     // Older versions (from exact requests) never replace a newer visible one. The Replica
     // journal gets the changes since its visible version, for the next Link in a chain: the
@@ -102,10 +104,11 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
         if (auto previous = replica.latest()) {
             const auto from = previous->stamp();
             if (from.version >= placed.stamp().version) return false;
+            const auto* parts = projection(version.layout());
             if (auto plan = source.changesSince(from, version); !plan.full)
-                changes = Changes::since(from, projection() ? projection()->placed(plan.ranges.ranges())
-                                                            : std::vector<ByteRange>{plan.ranges.ranges().begin(),
-                                                                                     plan.ranges.ranges().end()});
+                changes = Changes::since(
+                    from, parts ? parts->placed(plan.ranges.ranges())
+                                : std::vector<ByteRange>{plan.ranges.ranges().begin(), plan.ranges.ranges().end()});
         }
         return replica.publish(placed, std::move(changes)) == Replica::Result::Published;
     }
@@ -372,8 +375,9 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
     // wakes the Link later. Placed: the target itself is usable here (alias). Throws when
     // this target cannot be moved.
     Outcome begin(const Snapshot& target) {
-        const auto support = transport.inspect({target, destination, nullptr, projection()});
-        if (options.preferAlias && support.alias && !projection() && target.domain() == destination.domain() &&
+        const auto* parts = projection(target.layout());
+        const auto support = transport.inspect({target, destination, nullptr, parts});
+        if (options.preferAlias && support.alias && !parts && target.domain() == destination.domain() &&
             destination.acceptsAlias(target.storage()))
             return Outcome::Placed;
         if (!support.full && !support.delta)
@@ -397,15 +401,14 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
         // Ranges stay in source coordinates; with a projection, only those inside its parts.
         const auto extent = target.layout().bytes;
         const ByteRange whole{0, extent};
-        const auto everything =
-            projection() ? RangeSet{extent, projection()->parts()} : RangeSet{extent, std::span{&whole, 1}};
+        const auto everything = parts ? RangeSet{extent, parts->parts()} : RangeSet{extent, std::span{&whole, 1}};
         ChangePlan plan{true, everything};
         const auto base = support.delta ? baseFor(target) : std::nullopt;
         if (base) plan = source.changesSince(base->stamp(), target);
         if (plan.full)
             plan.ranges = everything;
-        else if (projection())
-            plan.ranges = RangeSet{extent, projection()->select(plan.ranges.ranges())};
+        else if (parts)
+            plan.ranges = RangeSet{extent, parts->select(plan.ranges.ranges())};
         auto valid = [&](const RangeSet& ranges) {
             if (!support.offsetAlignment || !support.sizeGranularity || ranges.ranges().size() > support.maxRanges ||
                 ranges.bytes() > support.maxBytes)
@@ -419,11 +422,10 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
             throw Error("Transport cannot execute this full/delta plan: {}",
                         support.rejection.empty() ? "no reason given" : support.rejection);
         try {
-            operation = transport.start({target,
-                                         projection() ? Candidate{target, *projection(), std::move(*write)}
-                                                      : Candidate{target, std::move(*write)},
-                                         plan.full ? TransferMode::Full : TransferMode::Delta, std::move(plan.ranges),
-                                         plan.full ? std::nullopt : base, options.projection});
+            operation = transport.start(
+                {target, parts ? Candidate{target, *parts, std::move(*write)} : Candidate{target, std::move(*write)},
+                 plan.full ? TransferMode::Full : TransferMode::Delta, std::move(plan.ranges),
+                 plan.full ? std::nullopt : base, parts ? std::optional<Projection>{*parts} : std::nullopt});
         } catch (...) {
             if (awaitAdmission()) return Outcome::Waiting;
             throw;

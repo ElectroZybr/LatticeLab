@@ -3,21 +3,25 @@
 #include <span>
 
 #include <data/Columns.hpp>
+#include <data/Table.hpp>
 #include <transfer/Source.hpp>
 #include <transfercpu/Storage.hpp>
 
 namespace ParticleDynamics {
 
-/// A simulation's particles as their readers see them: blocks of columns
-/// (Data::ColumnsBlock) the simulation publishes after its steps. Readers know the
-/// columns by name from the schema, never the simulation's storage or thread.
+/// A simulation's particles as their readers see them: versions of a table (Data::Table)
+/// the simulation publishes after its steps, and kinds as blocks of columns
+/// (Data::ColumnsBlock). Readers know the columns by name, never the simulation's storage or
+/// thread.
 struct ParticleSourceAPI {
     virtual ~ParticleSourceAPI() = default;
 
-    /// A row per particle: positions and whatever else the owner publishes (an index into
-    /// kinds, a charge, …).
+    /// A row per particle: positions and whatever else the owner offers (an index into
+    /// kinds, a charge, …). particleColumns() names the columns of particleView() in its
+    /// order; a reader takes them through the view's projection.
     virtual Transfer::Source& particles() = 0;
     virtual std::span<const Data::ColumnInfo> particleColumns() const = 0;
+    virtual const Data::Table::View& particleView() const = 0;
 
     /// A row per kind of particle, for columns of particles that index it; null when the
     /// particles have no kinds.

@@ -25,6 +25,7 @@
 #include <graphics/Attribute.hpp>
 #include <data/Columns.hpp>
 #include <data/SoA.hpp>
+#include <data/Table.hpp>
 #include <graphics/RenderPipeline.hpp>
 #include <graphics/objects/Spheres.hpp>
 #include <graphics/renderers/ImpostorSpheres.hpp>
@@ -61,6 +62,7 @@ Transfer::Stamp publishBlock(Transfer::Source& source, Transfer::StorageProvider
 }
 
 // clang-format off
+struct PSpeed { using type = float; static constexpr std::string_view name = "speed"; };
 struct PX { using type = float; static constexpr std::string_view name = "x"; };
 struct PY { using type = float; static constexpr std::string_view name = "y"; };
 struct PZ { using type = float; static constexpr std::string_view name = "z"; };
@@ -218,10 +220,8 @@ TEST(Graphics_meshEdgesOfShapes, Lattice::Fixture) {
 }
 
 TEST(Graphics_attributesResolveColumnsByName, Lattice::Fixture) {
-    const std::vector<Data::ColumnInfo> particles{{"x", Data::ColumnType::F32},
-                                                     {"kind", Data::ColumnType::U32}};
-    const std::vector<Data::ColumnInfo> kinds{{"Color", Data::ColumnType::Color},
-                                                 {"Radius", Data::ColumnType::F32}};
+    const std::vector<Data::ColumnInfo> particles{{"x", Data::ColumnType::F32}, {"kind", Data::ColumnType::U32}};
+    const std::vector<Data::ColumnInfo> kinds{{"Color", Data::ColumnType::Color}, {"Radius", Data::ColumnType::F32}};
     const AttributeColumns columns{particles, kinds};
     REQUIRE((resolveAttribute("", columns, Data::ColumnType::F32).source == Attribute::None), "none");
     const auto x = resolveAttribute("x", columns, Data::ColumnType::F32);
@@ -502,16 +502,41 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
     {
         Domains domains{device};
         Transfer::Cpu::Provider host{{1}};
-        Transfer::Source particleSource{{9, 1}}, kindSource{{9, 2}};
+        // The particles as a source publishes them: versions of a table, the drawn columns moved
+        // to the GPU as a projection (speed stays behind).
+        Data::Table table{{9, 1}, host, 4};
+        table.add<PSpeed>();
+        const auto px = table.add<PX>();
+        const auto py = table.add<PY>();
+        const auto pz = table.add<PZ>();
+        const auto pkind = table.add<PKind>();
+        const auto view = table.projection(px, py, pz, pkind);
+        const std::vector<Data::ColumnInfo> columns{{"x", Data::ColumnType::F32},
+                                                    {"y", Data::ColumnType::F32},
+                                                    {"z", Data::ColumnType::F32},
+                                                    {"kind", Data::ColumnType::U32}};
+        Transfer::Source kindSource{{9, 2}};
         Particles particles;
         particles.add({0, 0, 0}, 1);
         Kinds kinds;
         kinds.add({255, 0, 0, 255}, 0.8f);
         kinds.add({0, 255, 0, 255}, 0.8f);
-        publishBlock(particleSource, host, particles);
+        const auto publishTable = [&] {
+            if (particles.size() > table.capacity()) table.reserve(8);
+            auto write = table.tryWrite();
+            REQUIRE(write.has_value());
+            write->resize(particles.size());
+            std::ranges::copy(particles.span<PX>(), write->column(px).begin());
+            std::ranges::copy(particles.span<PY>(), write->column(py).begin());
+            std::ranges::copy(particles.span<PZ>(), write->column(pz).begin());
+            std::ranges::copy(particles.span<PKind>(), write->column(pkind).begin());
+            write->publish();
+        };
+        publishTable();
         publishBlock(kindSource, host, kinds);
         {
-            Transfer::Input particlesIn{particleSource, domains.gpu}, kindsIn{kindSource, domains.gpu};
+            Transfer::Input particlesIn{table.source(), domains.gpu, {.projection = view.transfer()}},
+                kindsIn{kindSource, domains.gpu};
             domains.serveUntil([&] { return particlesIn.latest() && kindsIn.latest(); });
             REQUIRE((particlesIn.latest()->storage().domain() == Transfer::DomainId{2}),
                     "the particles are on the GPU");
@@ -524,8 +549,7 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             Viewport viewport{layout, camera};
             Light light{.direction = {0, 0, -1}};
             viewport.setLights({&light});
-            Spheres spheres{particlesIn, Data::ColumnsBlock{particles}.schema(), &kindsIn,
-                            Data::ColumnsBlock{kinds}.schema()};
+            Spheres spheres{particlesIn, columns, view, &kindsIn, Data::ColumnsBlock{kinds}.schema()};
             REQUIRE((!spheres.bind(Spheres::Value::Kind, "kind") &&
                      !spheres.bind(Spheres::Value::Color, "table.Color") &&
                      !spheres.bind(Spheres::Value::Radius, "table.Radius")),
@@ -561,19 +585,19 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             REQUIRE((spheres.count() == 0), "without a lighting model nothing is lit or drawn");
             layout.setLighting(&lighting);
 
-            // Five particles: a new layout of the block, kinds in the same block.
+            // Five particles: the table grows, its columns move, the projection follows them.
+            const auto before = particlesIn.latest()->storage().layout();
             particles.add({5, 5, 0}, 0);
             particles.add({-5, 5, 0}, 0);
             particles.add({5, -5, 0}, 0);
             particles.add({-5, -5, 0}, 0);
             particles.span<PKind>()[0] = 0;
-            publishBlock(particleSource, host, particles);
-            domains.serveUntil([&] {
-                return particlesIn.latest()->storage().layout().bytes == Data::ColumnsBlock{particles}.bytes();
-            });
+            publishTable();
+            domains.serveUntil([&] { return particlesIn.latest()->storage().layout() != before; });
             REQUIRE((!particlesIn.error()), "the input follows a new layout");
             pixels = drawFrame(device, layout, viewport);
-            REQUIRE((spheres.count() == 8 && red(pixels)), "rows in whole blocks of four; kind 0 is red");
+            REQUIRE((spheres.count() == 8 && red(pixels)),
+                    "the capacity is drawn, rows past five skipped; kind 0 is red");
 
             // An encoded but unsubmitted draw holds the versions it uses.
             Wgpu::Texture target{device,

@@ -10,6 +10,8 @@
 /// Where a value of an element comes from: nothing (the renderer's default), a column of
 /// the elements, or a column of the table the elements index. WGSL mirrors it as
 /// `Attribute` (shaders/Attributes.wgsl); every renderer reads its values the same way.
+/// `column`: resolved — the position in the schema; in a look sent to the GPU — for a column
+/// of the elements its word offset in the delivered version, for the table its index.
 struct Attribute {
     enum Source : uint32_t { None = 0, Element = 1, Table = 2 };
     uint32_t source = None;

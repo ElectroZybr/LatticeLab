@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -34,7 +35,8 @@ namespace ClassicMD {
 /// commands execute at once on their callers, one at a time.
 ///
 /// Readers get the state as published data in host memory of `host`: after every step the
-/// particles (x, y, z, DataId), the elements they index (AtomData's 32-bit columns: mass,
+/// particles (x, y, z, DataId) as a version of a table of two buffers — a step finding both
+/// held by readers publishes nothing and does not wait —, the elements they index (AtomData's 32-bit columns: mass,
 /// color, radius, …) when they changed, and the boundaries when the box or the shape
 /// changed. It does not know who reads them.
 class ClassicMD final : public ParticleDynamics::ParticleSourceAPI, public Boundaries::BoundarySourceAPI {
@@ -43,7 +45,13 @@ public:
               const Domain* domain = nullptr, const AtomData* elements = nullptr,
               std::chrono::milliseconds period = std::chrono::milliseconds(16))
         : atoms_(atoms), commands_(commands), host_(host), domain_(domain), elements_(elements), period_(period),
-          particleBlock_(atoms, ParticleColumns), particleSchema_(particleBlock_.schema()) {
+          published_(Transfer::uniqueDataset(), host, std::max<size_t>(atoms.size(), 1024)),
+          x_(published_.add<Pos::X>()), y_(published_.add<Pos::Y>()), z_(published_.add<Pos::Z>()),
+          kind_(published_.add<DataId>()), view_(published_.projection(x_, y_, z_, kind_)),
+          particleSchema_{{std::string(Pos::X::name), Data::ColumnType::F32},
+                          {std::string(Pos::Y::name), Data::ColumnType::F32},
+                          {std::string(Pos::Z::name), Data::ColumnType::F32},
+                          {std::string(DataId::name), Data::ColumnType::U32}} {
         if (elements_) {
             elementBlock_.emplace(*elements_);
             elementSchema_ = elementBlock_->schema();
@@ -69,7 +77,7 @@ public:
 
     /// Publishes what changed since the last publication; step() calls it.
     void publish() {
-        ParticleDynamics::publish(particles_, host_, particleBlock_);
+        publishParticles();
         if (elementBlock_) {
             std::vector<std::byte> bytes(elementBlock_->bytes());
             elementBlock_->write(bytes);
@@ -106,8 +114,9 @@ public:
         commands_.wake();
     }
 
-    Transfer::Source& particles() override { return particles_; }
+    Transfer::Source& particles() override { return published_.source(); }
     std::span<const Data::ColumnInfo> particleColumns() const override { return particleSchema_; }
+    const Data::Table::View& particleView() const override { return view_; }
     Transfer::Source* kinds() override { return elements_ ? &elementSource_ : nullptr; }
     std::span<const Data::ColumnInfo> kindColumns() const override { return elementSchema_; }
     /// Without a domain nothing is published here.
@@ -118,8 +127,19 @@ public:
     glm::vec3 cellSize{};
 
 private:
-    static constexpr std::array<std::string_view, 4> ParticleColumns{Pos::X::name, Pos::Y::name, Pos::Z::name,
-                                                                     DataId::name};
+    /// Columns of the atoms into a free buffer of the published table; none free — skipped.
+    void publishParticles() {
+        const size_t rows = atoms_.size();
+        if (rows > published_.capacity()) published_.reserve(std::max(rows, published_.capacity() * 3 / 2));
+        auto write = published_.tryWrite();
+        if (!write) return;
+        write->resize(rows);
+        std::memcpy(write->column(x_).data(), atoms_.getCol<Pos::X>(), rows * sizeof(float));
+        std::memcpy(write->column(y_).data(), atoms_.getCol<Pos::Y>(), rows * sizeof(float));
+        std::memcpy(write->column(z_).data(), atoms_.getCol<Pos::Z>(), rows * sizeof(float));
+        std::memcpy(write->column(kind_).data(), atoms_.getCol<DataId>(), rows * sizeof(uint32_t));
+        write->publish();
+    }
 
     AtomStorage& atoms_;
     Tasks::Queue& commands_;
@@ -130,12 +150,16 @@ private:
     std::chrono::milliseconds period_;
     std::atomic<bool> stop_{false};
     std::atomic<size_t> steps_{0};
-    Data::ColumnsBlock particleBlock_;
+    Data::Table published_;
+    Data::Column<Pos::X> x_;
+    Data::Column<Pos::Y> y_;
+    Data::Column<Pos::Z> z_;
+    Data::Column<DataId> kind_;
+    Data::Table::View view_;
     std::vector<Data::ColumnInfo> particleSchema_;
     std::optional<Data::ColumnsBlock> elementBlock_;
     std::vector<Data::ColumnInfo> elementSchema_;
     std::vector<std::byte> publishedElements_;
-    Transfer::Source particles_{Transfer::uniqueDataset()};
     Transfer::Source elementSource_{Transfer::uniqueDataset()};
     Transfer::Source boundaries_{Transfer::uniqueDataset()};
     uint64_t publishedBoundaries_ = 0;

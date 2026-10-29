@@ -14,10 +14,10 @@ Data::ColumnType typeOf(Spheres::Value value) {
 
 }
 
-Spheres::Spheres(Transfer::Input& elements, std::vector<Data::ColumnInfo> elementColumns, Transfer::Input* table,
-                 std::vector<Data::ColumnInfo> tableColumns)
+Spheres::Spheres(Transfer::Input& elements, std::vector<Data::ColumnInfo> elementColumns, Data::Table::View elementView,
+                 Transfer::Input* table, std::vector<Data::ColumnInfo> tableColumns)
     : elements_(elements), table_(table), elementColumns_(std::move(elementColumns)),
-      tableColumns_(std::move(tableColumns)) {
+      tableColumns_(std::move(tableColumns)), view_(std::move(elementView)) {
     for (const auto& [value, spec] : {std::pair{Value::X, "x"}, std::pair{Value::Y, "y"}, std::pair{Value::Z, "z"}})
         if (const auto error = bind(value, spec)) throw Lattice::Exception<Spheres>("{}", *error);
 }
@@ -25,14 +25,13 @@ Spheres::Spheres(Transfer::Input& elements, std::vector<Data::ColumnInfo> elemen
 std::optional<std::string> Spheres::bind(Value value, const std::string& spec) {
     try {
         const auto attribute = resolveAttribute(
-            spec, {elementColumns_, table_ ? std::span(tableColumns_) : std::span<Data::ColumnInfo>()},
-            typeOf(value));
+            spec, {elementColumns_, table_ ? std::span(tableColumns_) : std::span<Data::ColumnInfo>()}, typeOf(value));
         if (value == Value::Kind && attribute.source == Attribute::Table)
             return "the kind is a column of the elements, not of the table";
-        Attribute* targets[] = {&look_.x, &look_.y, &look_.z, &look_.kind, &look_.radius, &look_.color};
         std::string* specs[] = {&x, &y, &z, &kind, &radius, &color};
-        *targets[size_t(value)] = attribute;
+        bound_[size_t(value)] = attribute;
         *specs[size_t(value)] = spec;
+        mapped_.reset();
         return std::nullopt;
     } catch (const Lattice::ExceptionBase& error) { return std::string(error.what()); }
 }
@@ -44,6 +43,20 @@ void Spheres::setRenderer(SphereRenderer* renderer) {
 }
 
 void Spheres::render(RenderPass& pass, const ViewState& view) {
+    // The columns of the elements move with the layout of their version: offsets per layout.
+    if (const auto latest = elements_.latest()) {
+        const auto layout = latest->storage().layout();
+        if (mapped_ != layout) {
+            Attribute* targets[] = {&look_.x, &look_.y, &look_.z, &look_.kind, &look_.radius, &look_.color};
+            for (size_t i = 0; i < bound_.size(); ++i) {
+                *targets[i] = bound_[i];
+                if (bound_[i].source == Attribute::Element)
+                    targets[i]->column = uint32_t(view_.offset(bound_[i].column, layout) / 4);
+            }
+            capacity_ = view_.capacity(layout);
+            mapped_ = layout;
+        }
+    }
     look_.material = material_ ? *material_ : Material{};
-    count_ = renderer_ ? renderer_->draw(pass, view, {elements_, elementColumns_.size(), table_, look_}, binding_) : 0;
+    count_ = renderer_ ? renderer_->draw(pass, view, {elements_, capacity_, table_, look_}, binding_) : 0;
 }

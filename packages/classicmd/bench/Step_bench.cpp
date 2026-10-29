@@ -5,6 +5,8 @@
 #include <classicmd/AtomStorage.hpp>
 #include <classicmd/BoundaryConditions.hpp>
 #include <classicmd/ClassicMD.hpp>
+#include <data/Table.hpp>
+#include <cstring>
 #include <classicmd/Domain.hpp>
 #include <classicmd/WallForces.hpp>
 #include <classicmd/WallLaws.hpp>
@@ -115,6 +117,33 @@ BENCH_IMPLEMENTATION(Step, Publish, "cpu", Published) {
     impl.measure([](Published& data, Run& run) {
         auto execute = run.trace().span(Phase::Execute);
         return ParticleDynamics::publish(data.source, data.host, data.block).stamp().version.revision;
+    });
+}
+
+namespace {
+/// The same columns into a free buffer of a table of two (ClassicMD::publishParticles).
+struct Tabled : Published {
+    explicit Tabled(const Input& input)
+        : Published(input), table(Transfer::uniqueDataset(), host, input.n), x(table.add<Pos::X>()),
+          y(table.add<Pos::Y>()), z(table.add<Pos::Z>()), kind(table.add<ClassicMD::DataId>()) {}
+    Data::Table table;
+    Data::Column<Pos::X> x;
+    Data::Column<Pos::Y> y;
+    Data::Column<Pos::Z> z;
+    Data::Column<ClassicMD::DataId> kind;
+};
+}
+BENCH_IMPLEMENTATION(Step, Publish, "table", Tabled) {
+    impl.measure([](Tabled& data, Run& run) {
+        auto execute = run.trace().span(Phase::Execute);
+        const size_t rows = data.atoms.size();
+        auto write = data.table.tryWrite();
+        write->resize(rows);
+        std::memcpy(write->column(data.x).data(), data.atoms.getCol<Pos::X>(), rows * sizeof(float));
+        std::memcpy(write->column(data.y).data(), data.atoms.getCol<Pos::Y>(), rows * sizeof(float));
+        std::memcpy(write->column(data.z).data(), data.atoms.getCol<Pos::Z>(), rows * sizeof(float));
+        std::memcpy(write->column(data.kind).data(), data.atoms.getCol<ClassicMD::DataId>(), rows * sizeof(uint32_t));
+        return write->publish().stamp().version.revision;
     });
 }
 

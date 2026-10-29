@@ -19,12 +19,6 @@ constexpr std::array<Wgpu::LayoutEntry, 3> groupEntries{{
     {.binding = 2, .type = Wgpu::BindingType::ReadOnlyStorage, .visibility = Wgpu::ShaderStage::Vertex},
 }};
 
-/// Rows of a block of `columns` columns of `bytes` bytes, rounded up to four.
-size_t blockRows(uint64_t bytes, size_t columns) {
-    const uint64_t words = bytes / 4, header = 4 + 4 * columns;
-    return columns && words > header ? size_t((words - header) / columns) : 0;
-}
-
 }
 
 struct ImpostorSpheres::Program {
@@ -83,8 +77,7 @@ size_t ImpostorSpheres::draw(RenderPass& pass, const ViewState& view, const Sphe
     const auto elements = data.elements.latest();
     const auto table = data.table ? data.table->latest() : nullptr;
     if (!elements || (data.table && !table) || !layout_.lighting()) return 0;
-    // The elements' schema is fixed; the size of a version gives its rows.
-    const size_t rows = blockRows(elements->storage().layout().bytes, data.columns);
+    const size_t rows = data.rows;
     if (!rows) return 0;
 
     auto& program = this->program();

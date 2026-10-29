@@ -10,7 +10,7 @@ struct LinkOptions {
     bool preferAlias{true};
     std::size_t requests{8}; // exact requests queued or in flight; more fail as backpressure
     // Only these parts of every version, packed: the Replica holds versions of the projection.
-    std::optional<Projection> projection{};
+    Projector projection{};
 };
 
 namespace Detail {

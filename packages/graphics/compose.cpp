@@ -94,8 +94,8 @@ auto composeBlinnPhong(NodeBuild& slot) { return slot.construct<BlinnPhong, Ligh
 // A version of `source` in `domain`, followed while the input lives; closed when it
 // retires, destroyed once drained and released by the draws that used it.
 Lattice::ObjectBuild<Transfer::Input> input(NodeBuild& node, std::string_view name, Transfer::Source& source,
-                                            Transfer::DomainAPI& domain) {
-    auto in = node.emplace<Transfer::Input>(name, source, domain);
+                                            Transfer::DomainAPI& domain, Transfer::LinkOptions options = {}) {
+    auto in = node.emplace<Transfer::Input>(name, source, domain, std::move(options));
     in.onRetire([](Transfer::Input& self) { self.close(); });
     in.readyToDestroy([](const Transfer::Input& self) { return self.idle(); });
     return in;
@@ -130,7 +130,9 @@ void bindParam(Lattice::ObjectBuild<Spheres>& spheres, std::string_view name, st
 auto composeSpheres(NodeBuild& node) {
     auto source = node.mount<ParticleDynamics::ParticleSourceAPI>().ref();
     auto gpu = node.mount<Machine::GpuDevice>().ref();
-    auto particles = input(node, "particles", source->particles(), gpu->memory());
+    // Only the columns the source offers for drawing move to the GPU: a projection of its table.
+    auto particles =
+        input(node, "particles", source->particles(), gpu->memory(), {.projection = source->particleView().transfer()});
     Transfer::Input* kinds = nullptr;
     if (auto* table = source->kinds()) kinds = input(node, "kinds", *table, gpu->memory()).get();
     const auto columns = source->particleColumns();
@@ -138,7 +140,7 @@ auto composeSpheres(NodeBuild& node) {
     node.focus<Material>();
     node.addSlot<SphereRenderer>("renderer");
     auto spheres = node.construct<Spheres, SceneObject>(
-        particles, std::vector<Data::ColumnInfo>(columns.begin(), columns.end()), kinds,
+        particles, std::vector<Data::ColumnInfo>(columns.begin(), columns.end()), source->particleView(), kinds,
         std::vector<Data::ColumnInfo>(kindColumns.begin(), kindColumns.end()));
     bindParam(spheres, "x", &Spheres::x, Spheres::Value::X);
     bindParam(spheres, "y", &Spheres::y, Spheres::Value::Y);

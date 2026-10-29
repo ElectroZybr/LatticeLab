@@ -26,7 +26,7 @@ static_assert(sizeof(SphereLook) == 160);
 /// sphere) and the table they may index — and how they look. Owned above the renderer.
 struct SphereData {
     Transfer::Input& elements;
-    size_t columns; // of the elements' block
+    size_t rows; // instances to draw: the capacity of the elements' version; rows past its own are skipped
     Transfer::Input* table;
     const SphereLook& look;
 };
