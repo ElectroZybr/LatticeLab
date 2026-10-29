@@ -34,6 +34,7 @@ docs/ru/
 │   ├── DataTransfer.md    проект библиотеки версий данных, реплик и транспортов
 │   ├── DataTransferAdapters.md  публичные контракты внешних адаптеров и подключение без runtime
 │   ├── DataTransferAlternatives.md  сравнение готовых решений и автономные CPU-пробы
+│   ├── PaRSECWgpu.md     применимость PaRSEC к WGPU, проба и необходимые расширения
 │   └── Serialization.md   сохранение и загрузка конфигурации runtime
 └── plans/             планы: список крупных блоков и план каждого
 ```

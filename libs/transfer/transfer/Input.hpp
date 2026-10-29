@@ -20,6 +20,9 @@ public:
 
     // Null until the first version arrives.
     std::shared_ptr<const ReadLease> latest() const;
+    // Movable access to the same immutable version. Retains the shared Input reader,
+    // including through releaseAfter(), so idle() still waits for its consumption.
+    std::optional<ReadLease> tryRead() const;
     TransferStats stats() const;
     std::exception_ptr error() const;
     void close();

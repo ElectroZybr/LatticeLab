@@ -7,18 +7,21 @@ namespace Transfer {
 namespace Detail {
 struct SnapshotState;
 }
+class Snapshot;
 class ReadLease {
 public:
     ReadLease(ReadLease&&) noexcept = default;
     ReadLease& operator=(ReadLease&&) noexcept = default;
     const StorageAPI& storage() const;
     Stamp stamp() const;
+    Snapshot snapshot() const; // same immutable version, including the lease's shared owner
     void releaseAfter(const Completion& consumed);
 
 private:
     explicit ReadLease(std::shared_ptr<const Detail::SnapshotState> state);
     std::shared_ptr<const Detail::SnapshotState> state_;
     friend class Snapshot;
+    friend class Input;
 };
 
 class Snapshot {
@@ -36,6 +39,7 @@ private:
     std::shared_ptr<const Detail::SnapshotState> state_;
     friend class Source;
     friend class Candidate;
+    friend class ReadLease;
 };
 
 class Candidate {

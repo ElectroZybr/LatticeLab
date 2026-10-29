@@ -1,6 +1,8 @@
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
 #include <data/Array.hpp>
+#include <data/ArrayInput.hpp>
+#include <transfercpu/Domain.hpp>
 
 #include <algorithm>
 #include <array>
@@ -16,27 +18,46 @@ using Lattice::Benchmarks::Trace;
 
 struct ArrayInput { size_t count; };
 
+class Inline final : public ::Transfer::ExecutorAPI {
+public:
+    bool post(std::function<void()> work) override {
+        work();
+        return true;
+    }
+};
+
 /// Every variant reads the same layout/values. Acquisition is outside the traversal;
 /// there are no per-element calls through Transfer or ArrayView.
 struct Resident : Lattice::Fixture {
     using Input = ArrayInput;
     static constexpr bool Reuse = true;
 
-    explicit Resident(const Input& input) : array({52, 1}, host, input.count) {
+    explicit Resident(const Input& parameters) : array({52, 1}, host, parameters.count) {
         auto write = array.tryWrite();
         auto values = write->values();
         for (size_t i = 0; i < values.size(); ++i) values[i] = {float(i % 17), 2, 3};
         snapshot.emplace(write->publish());
         read.emplace(snapshot->read());
         typed = array.tryRead();
+        delivered = input.tryRead();
         raw = typed->values();
+    }
+    ~Resident() {
+        delivered.reset();
+        input.close();
+        if (!input.idle()) std::terminate();
+        consumer.close();
     }
 
     ::Transfer::Cpu::Provider host{{1}};
     Array array;
+    Inline executor;
+    ::Transfer::Cpu::Domain consumer{{1}, executor};
+    Data::ArrayInput<Coordinate> input{array, consumer};
     std::optional<::Transfer::Snapshot> snapshot;
     std::optional<::Transfer::ReadLease> read;
     std::optional<Array::Read> typed;
+    std::optional<Array::Read> delivered;
     std::span<const Coordinate> raw;
 };
 
@@ -104,6 +125,10 @@ BENCH_IMPLEMENTATION(ArrayAccess, Traverse, "array", Resident) {
     impl.measure([](Resident& data) { return sum(data.typed->values()); });
 }
 
+BENCH_IMPLEMENTATION(ArrayAccess, Traverse, "input", Resident) {
+    impl.measure([](Resident& data) { return sum(data.delivered->values()); });
+}
+
 BENCH_WORK(ArrayAccess, Acquire, ArrayInput, "acquire local access without traversing the array") {
     work.input([](size_t n) { return ArrayInput{n}; });
 }
@@ -133,6 +158,14 @@ BENCH_IMPLEMENTATION(ArrayAccess, Acquire, "snapshot", Resident) {
         Array::Read read{data.snapshot->read()};
         // Return only identity/extent: the temporary lease is gone when this call returns.
         const auto values = read.values();
+        return std::pair{reinterpret_cast<uintptr_t>(values.data()), values.size()};
+    });
+}
+
+BENCH_IMPLEMENTATION(ArrayAccess, Acquire, "input", Resident) {
+    impl.measure([](Resident& data) {
+        auto read = data.input.tryRead();
+        const auto values = read->values();
         return std::pair{reinterpret_cast<uintptr_t>(values.data()), values.size()};
     });
 }

@@ -7,6 +7,7 @@
 #include <span>
 #include <type_traits>
 
+#include <transfer/Types.hpp>
 #include <Lattice/tools/Exception.hpp>
 #include <Lattice/tools/TypeName.hpp>
 
@@ -26,6 +27,9 @@ public:
     explicit constexpr ArrayView(std::span<T> values) noexcept : values_(values) {}
 
     constexpr std::span<T> values() const noexcept { return values_; }
+    constexpr size_t size() const noexcept { return values_.size(); }
+    constexpr size_t size_bytes() const noexcept { return values_.size_bytes(); }
+    static constexpr size_t stride() noexcept { return sizeof(Value); }
 
     /// Native-build schema, not a wire format: includes the full C++ type, size and
     /// alignment. const does not change the data layout. Cross-ABI transfer needs its own schema.
@@ -44,15 +48,27 @@ public:
         return count * sizeof(Value);
     }
 
+    /// Map logical contiguous records to transfer bytes once, outside the element loop.
+    static Transfer::ByteRange byteRange(size_t extent, size_t offset, size_t count) {
+        if (offset > extent || count > extent - offset) throw Error("array region exceeds its extent");
+        bytes(extent); // validate the complete layout as well as the selected range
+        return {bytes(offset), bytes(count)};
+    }
+
+    static size_t count(uint64_t bytes, uint64_t storedSchema) {
+        if (storedSchema != schema()) throw Error("array schema does not match '{}'", Lattice::typeKey<Value>());
+        if (bytes > std::numeric_limits<size_t>::max() || bytes % sizeof(Value))
+            throw Error("{} bytes do not contain whole addressable '{}' elements", bytes, Lattice::typeKey<Value>());
+        return size_t(bytes / sizeof(Value));
+    }
+
     /// Storage must contain live Value objects (e.g. typed owner memory or an allocation
     /// of implicit-lifetime values). Mapping never starts object lifetimes or copies bytes.
     static ArrayView fromBytes(std::span<Byte> data, uint64_t storedSchema) {
-        if (storedSchema != schema()) throw Error("array schema does not match '{}'", Lattice::typeKey<Value>());
-        if (data.size() % sizeof(Value))
-            throw Error("{} bytes do not contain whole '{}' elements", data.size(), Lattice::typeKey<Value>());
+        const auto elements = count(data.size(), storedSchema);
         if (reinterpret_cast<uintptr_t>(data.data()) % alignof(Value))
             throw Error("array data is not aligned to {} bytes", alignof(Value));
-        return ArrayView{std::span<T>{reinterpret_cast<T*>(data.data()), data.size() / sizeof(Value)}};
+        return ArrayView{std::span<T>{reinterpret_cast<T*>(data.data()), elements}};
     }
 
 private:

@@ -1,12 +1,20 @@
-# Data: массивы и табличные структуры данных
+# Data: базовые структуры данных
+
+Целевая граница библиотеки — базовые примитивы Array, Tensor, SoA, CSR, Graph и другие
+структуры без предметной семантики. Tensor и Graph здесь пока не реализованы. Предметные
+представления (например, Mesh) принадлежат библиотекам своих доменов поверх Data/Transfer.
+Меш реализован в [Geometry](../geometry/README.md).
 
 Библиотека типизированных данных (`libs/`, цель `Data`) поверх Transfer. Реализация
 заголовочная, цель подключает `Transfer.cpu`; runtime Lattice и GPU не требуются.
 Подключение: `#include <data/Array.hpp>`, в xmake — `add_deps("Data")`.
+GPU-доступ подключается отдельно: `<datawgpu/Array.hpp>`, цель `Data.wgpu`.
 
 | Класс | Назначение |
 |---|---|
 | `Array<T>` | Владеющий массив фиксированного размера: пул версий, типизированные Read/Write и публикация через Transfer |
+| `ArrayInput<T>` | Типизированное чтение последней доставленной версии массива в выбранном домене через `Transfer::Input` |
+| `Data::Wgpu::Array<T>`, `Data::Wgpu::ArrayInput<T>` | Те же ресурсы и входы с native GPU-view вместо CPU span; цель `Data.wgpu` |
 | `ArrayView<T>` | Невладеющий типизированный доступ к непрерывному CPU-массиву; прямой span или проверка байтов при получении доступа |
 | `SoA` | Structure of Arrays с колонками-тегами; реализует `Lattice::Table` |
 | `NamedSoA` | `SoA` + поиск строк по имени |
@@ -14,6 +22,11 @@
 
 `Lattice::Table` — header-only контракт. Действия `view`/`addRow` объекту даёт
 композиция: `Lattice::exportTable(obj)`.
+
+Общий минимальный контракт Region/Access реализован в [Parallel](../parallel/README.md)
+и проверен на Array и доменном Mesh, до добавления новых контейнеров.
+Размещения и согласованность обеспечивает существующая Replica Transfer; Parallel описывает вычислительные зависимости.
+[Целевой контракт и ограничения текущей реализации](../../docs/ru/articles/Placement.md#контракт-данных-и-вычислительных-зависимостей).
 
 ## Локальный массив
 
@@ -37,6 +50,10 @@ Resize/переразмещение владельца инвалидирует 
 доступа; пустой массив допустим. Представление не создаёт C++-объекты в переданных байтах:
 они должны существовать в хранилище. Элементы — trivially copyable standard-layout значения;
 в переносимых данных нет указателей и ссылок на локальные ресурсы процесса.
+
+`ArrayView<T>::byteRange(extent, offset, count)` отображает логический непрерывный
+диапазон записей в ByteRange Transfer с проверкой границ и переполнения. Data не зависит
+от Region/Access Parallel; интерпретация вычислительных зависимостей остаётся у вызывающего кода.
 
 `ArrayView<T>::schema()` учитывает полный ключ C++-типа, размер, выравнивание и формат массива;
 `const` схему не меняет. Это идентификатор native-раскладки совместимой сборки, не описание
@@ -96,8 +113,88 @@ Data::Array<Coordinate>::Read received{snapshot.read()};
 auto values = received.values(); // схема и CPU-доступ проверены при создании Read
 ```
 
-Текущий `values()` рассчитан на CPU-хранилище. Native GPU-доступ и изменение размера
-ресурса — последующие этапы. Массив не запрашивает междоменную передачу при локальном доступе.
+`values()` рассчитан на CPU-хранилище. Общий `view()` возвращает native-представление
+бэкенда: CPU `ArrayView` или GPU-view, описанный ниже. Изменение размера ресурса остаётся
+следующим этапом. Массив не запрашивает междоменную передачу при локальном доступе.
+
+## Массив в домене потребителя
+
+`ArrayInput<T>` явно создаёт `Transfer::Input` для чтения массива в выбранном домене.
+Он принимает `Array<T>&` либо `Transfer::Source&` и готовый `DomainAPI`; транспорт,
+контекст доставки, backpressure и выбор последней версии остаются в Transfer.
+
+```cpp
+#include <data/ArrayInput.hpp>
+#include <transfercpu/Domain.hpp>
+
+// source — Array<Coordinate>, executor/events — контекст потребителя.
+Transfer::Cpu::Domain consumer{{2}, executor, &events};
+Data::ArrayInput<Coordinate> input{source, consumer};
+consumer.progress();
+if (auto read = input.tryRead()) {
+    auto values = read->values(); // тот же Array<Coordinate>::Read и span<const Coordinate>
+    auto version = read->stamp(); // версия источника сохраняется при передаче
+    auto domain = read->domain(); // размещение в домене потребителя
+}
+input.close();
+// Обслуживать домен до input.idle(), затем закрыть общий транспорт его владельцем.
+```
+
+Схема, размер элементов, CPU-доступ и выравнивание проверяются при получении Read.
+В цикле по span нет запросов или проверок на элемент. В совместимом локальном домене
+Transfer может использовать alias без копии; в разных CPU-доменах текущий CPU-транспорт
+копирует данные. Прямой `Array::tryRead()` не создаёт Input и не запускает передачу.
+
+До первой доставки и после close `tryRead()` пуст. Пока новая версия ожидает producer,
+копирование или доставку, доступна последняя доставленная версия. Отказ передачи виден
+через `error()` и не повреждает прежнюю версию. Несовместимая схема доставленного массива
+отклоняется исключением при `tryRead()`; готовность байтов сама по себе не доказывает их тип.
+
+Read из Input сохраняет lease, которую отслеживает `Transfer::Input`, без выделения новой
+памяти для владения доступом. Поэтому `releaseAfter()` удерживает и данные, и учёт читателя
+до completion потребителя. После close `idle()` ждёт физическое завершение передачи и
+всех выданных чтений, включая переданные в `releaseAfter()`. Close не закрывает общий домен
+или его транспорт. Вызовы и уничтожение Input идут в контексте домена; источник и домен
+живут до close + idle. Уже полученный Read сохраняет свои данные независимо от последующих
+публикаций; напрямую записывать в реплику нельзя.
+
+## Native GPU-массив
+
+`Data::Wgpu::Array<T>` и `Data::Wgpu::ArrayInput<T>` — aliases общих Array/ArrayInput
+с `Data::Wgpu::ArrayAccess<T>`. Выбор доступа статический: CPU-методы не получили
+виртуальных вызовов или проверки backend на элемент. Схема и размер одинаковы для CPU/GPU.
+
+```cpp
+#include <datawgpu/Array.hpp>
+
+Data::Wgpu::ArrayInput<Coordinate> input{coordinates, gpuDomain};
+if (auto read = input.tryRead()) {
+    auto native = read->view();
+    // native.buffer(): const Wgpu::Buffer&, native.size(): число Coordinate,
+    // native.size_bytes(): логические байты, native.stride(): sizeof(Coordinate).
+    // Передать buffer и раскладку в dispatch/draw, затем:
+    read->releaseAfter(commandsDone);
+}
+```
+
+GPU Read не имеет `values()`: получение view не делает readback, staging или CPU-зеркало.
+View невладеющий; lease удерживается до completion использующих буфер команд. Шейдер
+должен соответствовать native-раскладке POD и stride; адаптер не меняет формат элементов.
+Логический размер не включает padding allocation: для 5 байт элементов буфер может иметь
+8 байт, для пустого массива — 4. Размер и выравнивание native binding/copy выбираются
+потребителем по требованиям GPU; padding не превращается в дополнительные элементы.
+
+Для данных, которыми владеет GPU, создаётся `Data::Wgpu::Array<T>` с GPU-провайдером.
+`tryWrite()->view()` даёт mutable buffer для команд записи; `publish(changes, produced)`
+публикует версию с completion GPU-работы. До его завершения `tryRead()` пуст. Read-only
+реплика не становится писателем: вычисление читает вход и пишет allocation своего ресурса.
+Локальный Input совместимого GPU-домена использует alias, без копирования или чтения на CPU.
+Device живёт до завершения всех GPU-работ и освобождения внешних GPU leases.
+
+`Read::snapshot()` возвращает ту же версию для следующего Transfer, сохраняя shared-владельца
+входа. Так CPU→GPU→CPU сохраняет Stamp; возвращённый готовый lease открывается обычным
+`Data::Array<T>::Read`. `Transfer::Cpu::Domain` сам по себе не является маршрутом readback:
+для GPU→CPU используется `Transfer::Wgpu::Transport` с CPU-провайдером назначения.
 
 ## Проверки и замеры
 
@@ -105,11 +202,25 @@ auto values = received.values(); // схема и CPU-доступ провер�
 xmake build -y Data.tests Data.bench
 xmake run Data.tests
 lbm run Data ArrayAccess --save -m "CPU array view and lease access"
+# Дополнительно включить GPU-сценарии (сама цель Data остаётся CPU-only):
+xmake f -y --data_gpu=y --transfer_gpu=y
+xmake build -y Data.tests Data.bench
+lbm run Data ArrayGpu --save -m "Typed CPU-GPU-CPU and native access"
 ```
 
 `ArrayAccess/Traverse`: одинаковая сумма координат через span, локальный view и Read массива.
 `Acquire`: отдельно прямой span, локальный view, cached-доступ Read массива, отображение
-существующего lease и получение нового типизированного Read из снимка. `Publish`: заполнение/получение allocation — Prepare, публикация — Issue.
+существующего lease и получение нового типизированного Read из снимка или ArrayInput.
+`Traverse/input` обходит уже полученный Read из Input на тех же данных, что span/view/array.
+`Publish`: заполнение/получение allocation — Prepare, публикация — Issue.
 `PublishRaw` выполняет ту же работу через Source ресурса напрямую для сравнения стоимости типизированной записи.
 Размеры включают пустой массив, одну запись и большие массивы. Тесты проверяют схему,
 размер, выравнивание, старого читателя и reuse только после завершения consumer.
+CPU-междоменные проверки включают задержку producer/копирования/доставки, старого читателя,
+заполненный пул назначения, отказ передачи и close с незавершённым копированием и потреблением.
+GPU-проверки включают пустой и нечётный размер, хвост workgroup, GPU-вычисление,
+сохранение Stamp при возврате на CPU, alias без передачи, старый native-view и pins до completion.
+`ArrayGpu/RoundtripTyped` и `RoundtripRaw` используют одинаковые пулы и данные; фазы
+Prepare/TransferIn/TransferOut и время полного вызова измеряются отдельно. Размер — число
+координат по 12 байт. NativeRaw/NativeTyped и AcquireGpu измеряют доступ к готовому GPU-ресурсу
+без передачи. При отсутствии GPU тесты пропускаются; GPU-бенчи требуют доступного устройства.

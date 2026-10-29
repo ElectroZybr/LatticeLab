@@ -188,6 +188,10 @@ Stamp ReadLease::stamp() const {
     if (!state_) throw Error("Released read lease");
     return state_->stamp;
 }
+Snapshot ReadLease::snapshot() const {
+    if (!state_) throw Error("Released read lease");
+    return Snapshot{state_};
+}
 void ReadLease::releaseAfter(const Completion& consumed) {
     if (!state_) throw Error("Released read lease");
     consumed.retain(state_);

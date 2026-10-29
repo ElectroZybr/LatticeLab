@@ -7,7 +7,7 @@
 #include <optional>
 
 namespace Transfer {
-    
+
 struct Changes {
     std::optional<Stamp> base;
     std::vector<ByteRange> ranges;
@@ -44,6 +44,7 @@ public:
         friend class Source;
     };
 
+    DatasetId dataset() const noexcept { return dataset_; }
     std::optional<Write> tryWrite();
     Completion whenWritable() const;
     PoolStats poolStats() const;

@@ -40,6 +40,15 @@ Input::~Input() {
 
 std::shared_ptr<const ReadLease> Input::latest() const { return state_->current; }
 
+std::optional<ReadLease> Input::tryRead() const {
+    auto current = latest();
+    if (!current) return {};
+    // current is an immutable ReadLease. Alias its shared owner instead of only
+    // copying the snapshot state: Input::idle tracks this owner, not the allocation.
+    const auto* snapshot = current->state_.get();
+    return ReadLease{std::shared_ptr<const Detail::SnapshotState>{std::move(current), snapshot}};
+}
+
 TransferStats Input::stats() const { return state_->link.stats(); }
 
 std::exception_ptr Input::error() const { return state_->closed ? nullptr : state_->link.error(); }

@@ -35,6 +35,7 @@ TEST(Data_arrayLocalAccessIsBorrowed, Lattice::Fixture) {
     std::array<Coordinate, 2> owner{{{1, 2, 3}, {4, 5, 6}}};
     View local{std::span<Coordinate>{owner}};
     REQUIRE(local.values().data() == owner.data(), "typed access uses the owner's memory");
+    REQUIRE(local.size() == 2 && local.size_bytes() == sizeof(owner) && local.stride() == sizeof(Coordinate));
     local.values()[1].z = 9;
     REQUIRE(owner[1].z == 9, "writes go directly to the owner");
 

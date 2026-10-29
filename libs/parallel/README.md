@@ -1,0 +1,122 @@
+# Parallel: области и зависимости операций
+
+Первый общий контракт вычислений поверх Transfer, без runtime и автоматического выбора
+устройства. `Parallel` — декларации Region/Access/Dependency; `Parallel.cpu` — явный
+CPU-исполнитель через существующий `Tasks::Pool`. Ни Transfer, ни Data не зависят от Parallel.
+Geometry использует этот контракт как внешний предметный потребитель.
+
+## Области и версии
+
+`Region::whole(extent)` и `Region::range(extent, offset, count)` описывают логические
+записи. Диапазоны полуоткрытые, пустые допустимы, выход за extent и переполнение отклоняются.
+`Region::unknown(extent)` обозначает ещё не разрешённую выборку: пересечение считается
+возможным. Это не готовый индексный view. Смещения здесь не являются байтами.
+
+`Access` содержит DatasetId ресурса, schema, Region, режим Read/Write/ReadWrite и,
+для чтения, точный Stamp. Декларация ReadWrite задаёт входную версию и запись в приватный
+результат, а не разрешение менять опубликованную Replica. Reduce пока не реализован:
+для него нужен контракт оператора, начального значения и порядка/воспроизводимости.
+
+Read/Read совместимы. Для одного Dataset потенциальное пересечение с записью означает
+конфликт; разные schema не доказывают непересечение. `validateConcurrentWrites()` отвергает
+пересекающиеся или неизвестные области писателей. Эта проверка не строит DAG, не назначает
+workers и не сливает результаты разных Source. Доступы относятся к одному контексту
+декларации; сравнение консервативно и не оптимизирует зависимости разных immutable версий.
+
+`Dependency{snapshot, region}` удерживает точный вход, даже если его producer ещё Pending.
+`tryAcquire()` возвращает пустой результат до готовности и сообщает Failed исключением.
+`tryAcquire(deliveredSnapshot)` принимает другое размещение только с теми же Stamp/Layout.
+Это проверка уже доставленного снимка, а не новый транспорт или exact-запрос к Link.
+Готовый lease существующей Replica проверяется через `dependency.access().validate(lease)`.
+Новый latest не подменяет выбранный вход. Сам lease удерживается вызывающим кодом;
+для асинхронного потребителя используется существующий `releaseAfter(completion)`.
+
+Тип данных отображает области в native-представление или байты: например,
+`Data::ArrayView<T>::byteRange(extent, offset, count)` проверяет границы и выдаёт ByteRange.
+Parallel не знает размеров элементов, колонок, геометрии или сетевого формата. Schema
+сейчас — native-идентификатор раскладки Transfer/Data; переносимая схема и изменение формы
+остаются отдельной работой. Частичных Replica/версий отдельных областей пока нет.
+
+## Явное CPU-исполнение
+
+```cpp
+#include <parallelcpu/Execute.hpp>
+#include <data/Array.hpp>
+
+// aSnapshot/bSnapshot уже выбраны владельцем операции; c — Data::Array<float>.
+std::array inputs{
+    Parallel::Dependency{aSnapshot, Parallel::Region::whole(c.size())},
+    Parallel::Dependency{bSnapshot, Parallel::Region::whole(c.size())}
+};
+auto output = Parallel::Access::write(c.source().dataset(), c.layout().schema,
+                                      Parallel::Region::whole(c.size()));
+auto result = Parallel::Cpu::tryExecute(pool, 4, c.source(), output, inputs,
+    [&](std::span<const Transfer::ReadLease> reads, Transfer::WriteLease& write) {
+        auto a = Data::Cpu::ArrayAccess<float>::read(reads[0]).values();
+        auto b = Data::Cpu::ArrayAccess<float>::read(reads[1]).values();
+        auto out = Data::Cpu::ArrayAccess<float>::write(write).values();
+        if (a.size() != c.size() || b.size() != c.size() || out.size() != c.size())
+            throw std::runtime_error("sum shape mismatch");
+        return [=](size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i) out[i] = a[i] + b[i];
+        };
+    });
+```
+
+Результат — WaitingInputs, Backpressure или Published со Snapshot. При ожидании входа
+исполнитель не выделяет выход, не вызывает binder и не блокирует поток. Ошибка готового
+входа сообщается даже при другом Pending входе. При нехватке буферов следует повторить
+операцию после существующего `Source::whenWritable()`; это подсказка, не резервирование. Закрытый Source отклоняется ошибкой.
+
+Когда входы готовы, исполнитель закрепляет их leases, получает приватный Write Source
+и один раз вызывает binder. Binder устанавливает native-доступ, проверяет тип/форму и
+соответствие объявленным областям. Возвращённое ядро принимает `[begin,end)`; уже существующий
+Tasks::Pool делит работу. Ядро обязано соблюдать заявленные области, ограничения backend
+на параллельную запись и полностью заполнить выход. Декларации не являются защитой памяти.
+
+Первый исполнитель принимает только whole-resource Write выхода; диапазоны уже участвуют
+в декларациях и проверках конфликтов. ReadWrite исполняется как явный Read старого снимка
+и Write полного нового результата того же Dataset; сохранение остальных данных делает
+ядро/binder. Частичная запись с автоматическим сохранением базы пока не поддержана.
+Если типу нужна проверка перед публикацией, возвращённое ядро предоставляет `validate()`.
+Geometry-тест проверяет индексы меша таким способом; executor не знает о мешах.
+
+`tryExecute` вызывается в контексте владельца Source. Готовое CPU-вычисление синхронно:
+Pool возвращает управление после всех workers, затем вызывается validate и publish.
+При ошибке всех workers всё равно дожидаются, приватная запись освобождается, прежняя
+версия остаётся опубликованной. Leases живут до завершения всех частей, отдельные потоки,
+Replica, версии, очереди и искусственный Completion здесь не создаются. Долгое вычисление
+нельзя выполнять из `maintain`; запуск в очереди владельца остаётся ответственностью композиции.
+
+Этот executor не переносит данные и не читает чужое устройство неявно. Другой CPU-домен
+должен сначала доставить снимок через Transfer, после чего проверяется точный вход.
+Неподдерживаемое native-хранилище отклоняется binder, без скрытого readback. Планировщик,
+GPU executor, зависимости от ещё не опубликованного выхода DAG и Reduce — следующие этапы.
+
+## Проверки и замеры
+
+```sh
+xmake build -y Parallel.tests Parallel.bench
+xmake run Parallel.tests
+lbm run Parallel Operation --save -m "Explicit CPU access and execution"
+```
+
+Тесты: границы и конфликт областей, отображение в байты, существующая Replica и точная
+версия, задержанный producer и доставка между CPU-доменами, отказ producer/worker/binder,
+backpressure, пустой набор, публикация после всех частей, прежнее чтение при ReadWrite
+и внешнее представление Geometry без изменения исполнителя.
+
+`Operation/SumOperation`: float C=A+B, размеры — число элементов. Direct — прямой цикл
+с готовыми spans, tasks4 — тот же kernel через Pool на 4 потоках, execute1/execute4 — полный
+вызов с получением leases, проверкой/mapping, выделением/повторным использованием выхода
+и публикацией. Подготовка входов и создание Pool вне измерения. `AcquireOperation` отдельно
+измеряет получение двух точных leases, приватной записи и native views без kernel/publish.
+Все варианты обхода используют один SumKernel без проверок на элемент.
+
+Контрольный прогон `r0016` (`1415596d35`, 2026-10-28), медианы для 1 млн float:
+direct 127.36 us, execute1 129.34 us, tasks4 62.35 us, execute4 46.14 us.
+Получение двух leases/записи/native views — 227.96 ns; полный вызов для пустого ресурса —
+474.93 ns (1 worker). Малые задачи существенно чувствительны к цене Pool: для 1000 float
+direct 97.31 ns, execute1 534.17 ns, execute4 8.66 us. Число workers пока выбирается явно,
+автоматического порога нет. Различие tasks4/execute4 не доказывает ускорение обёрткой:
+выходные allocation и cache-поведение различаются, в замер входит шум планирования.
