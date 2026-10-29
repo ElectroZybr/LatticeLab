@@ -3,12 +3,10 @@
 #include <Lattice/kernel/PipelineAPI.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
 #include <particledynamics/ParticleStorage.hpp>
+#include <tasks/Team.hpp>
 
 namespace Integrators {
 
-/// Velocity Verlet: predict() moves the mobile particles and keeps their forces as the
-/// previous ones, then clears them; the rest of the step (boundaries, forces) runs; correct()
-/// updates the velocities with the mean of the old and new forces.
 class Verlet final : public ParticleDynamics::IntegratorAPI {
 public:
     // clang-format off
@@ -17,7 +15,8 @@ public:
     struct PrevForceZ { using type = float; };
     // clang-format on
 
-    Verlet(ParticleDynamics::ParticleStorage& storage, Lattice::PipelineAPI& rest) : particles(&storage), rest_(&rest) {
+    Verlet(ParticleDynamics::ParticleStorage& storage, Lattice::PipelineAPI& rest, const Tasks::Team& team)
+        : particles(&storage), rest_(&rest), team_(&team) {
         particles->addCol<PrevForceX>();
         particles->addCol<PrevForceY>();
         particles->addCol<PrevForceZ>();
@@ -46,5 +45,6 @@ public:
 private:
     ParticleDynamics::ParticleStorage* particles;
     Lattice::PipelineAPI* rest_;
+    const Tasks::Team* team_;
 };
 }

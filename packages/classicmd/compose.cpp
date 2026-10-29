@@ -13,13 +13,13 @@
 #include <particledynamics/ForceField.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
 #include <tasks/Queue.hpp>
+#include <tasks/Team.hpp>
 #include <machine/CpuDevice.hpp>
 
 namespace {
 
 using Lattice::Pipeline;
 using Lattice::PipelineAPI;
-
 
 constexpr std::string_view Vessel = "cube(10)";
 
@@ -34,7 +34,8 @@ Boundaries::Shape shapeOf(std::string_view text) {
 template<class Integrator>
 auto composeIntegrator(NodeBuild& slot) {
     auto integrator = slot.construct<Integrator, ParticleDynamics::IntegratorAPI>(
-        slot.require<ClassicMD::AtomStorage>("atoms"), slot.require<Lattice::PipelineAPI>("step"));
+        slot.require<ClassicMD::AtomStorage>("atoms"), slot.require<Lattice::PipelineAPI>("step"),
+        slot.require<Tasks::Team>("threads"));
     integrator.executeOn(slot.require<Tasks::Queue>("commands"));
     integrator.param("dt", &Integrator::dt).range(1e-6f, 0.1f);
     return integrator;
@@ -58,6 +59,14 @@ extern "C" void compose(NodeBuild root) {
     // Commands of the simulation thread: every export below runs through them, so
     // reads, writes and calls never overlap a step.
     auto commands = root.emplace<Tasks::Queue>("commands");
+
+    // The threads of the CPU device every stage of the step splits its rows over: how many
+    // (0 — all of the device) and the fewest rows worth a thread of their own.
+    auto host = root.mount<Machine::CpuDevice>().ref();
+    auto threads = root.emplace<Tasks::Team>("threads", host->pool());
+    threads.executeOn(commands);
+    threads.param("workers", &Tasks::Team::workers).range(0u, uint32_t(host->pool().threads()));
+    threads.param("grain", &Tasks::Team::grain).range(1u, 1u << 24);
 
     auto data = root.emplace<ClassicMD::AtomData, Data::NamedSoA, Lattice::Table>("data");
     data.executeOn(commands);
@@ -108,11 +117,13 @@ extern "C" void compose(NodeBuild root) {
     // The step: everything between the integrator's halves, in tree order.
     auto step = root.branch("step");
     auto boundaries = step.branch("boundary");
-    boundaries.emplace<ClassicMD::PeriodicWrap, ParticleDynamics::BoundaryCondition, PipelineAPI>("wrap", atoms, space);
-    boundaries.emplace<ClassicMD::HardWalls, ParticleDynamics::BoundaryCondition, PipelineAPI>("walls", atoms, laws);
+    boundaries.emplace<ClassicMD::PeriodicWrap, ParticleDynamics::BoundaryCondition, PipelineAPI>("wrap", atoms, space,
+                                                                                                  threads);
+    boundaries.emplace<ClassicMD::HardWalls, ParticleDynamics::BoundaryCondition, PipelineAPI>("walls", atoms, laws,
+                                                                                               threads);
     boundaries.construct<Pipeline, PipelineAPI>();
     auto forces = step.branch("forces");
-    forces.emplace<ClassicMD::SoftWalls, ParticleDynamics::ForceField, PipelineAPI>("walls", atoms, laws);
+    forces.emplace<ClassicMD::SoftWalls, ParticleDynamics::ForceField, PipelineAPI>("walls", atoms, laws, threads);
     forces.construct<Pipeline, PipelineAPI>();
     step.construct<Pipeline, PipelineAPI>();
 
@@ -121,7 +132,6 @@ extern "C" void compose(NodeBuild root) {
 
     // The branch object is the simulation itself, run as the branch service and shared
     // with readers (rendering) as published particles and boundaries in the memory of its CPU device.
-    auto host = root.mount<Machine::CpuDevice>().ref();
     auto simulation =
         root.constructShared<ClassicMD::ClassicMD, ParticleDynamics::ParticleSourceAPI, Boundaries::BoundarySourceAPI>(
             atoms, commands, host->memory().provider(), space.get(), data.get());

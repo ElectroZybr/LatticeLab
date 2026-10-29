@@ -17,6 +17,7 @@
 #include <classicmd/Domain.hpp>
 #include <classicmd/ClassicMD.hpp>
 #include <integrators/Verlet.hpp>
+#include <tasks/Team.hpp>
 #include <tasks/Queue.hpp>
 #include <transfercpu/Storage.hpp>
 
@@ -46,11 +47,13 @@ struct World {
     ClassicMD::AtomStorage atoms;
     ClassicMD::Domain domain{Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), Boundaries::Shape::sphere(1.5f)};
     ClassicMD::WallLaws laws{domain};
-    ClassicMD::PeriodicWrap wrap{atoms, domain};
-    ClassicMD::HardWalls hardWalls{atoms, laws};
-    ClassicMD::SoftWalls softWalls{atoms, laws};
+    Tasks::Pool pool{4};
+    Tasks::Team team{pool, 0, 64};
+    ClassicMD::PeriodicWrap wrap{atoms, domain, team};
+    ClassicMD::HardWalls hardWalls{atoms, laws, team};
+    ClassicMD::SoftWalls softWalls{atoms, laws, team};
     Lattice::Pipeline boundaries, forces, step;
-    Verlet verlet{atoms, step};
+    Verlet verlet{atoms, step, team};
     Tasks::Queue commands;
     Transfer::Cpu::Provider host{{1}};
     ClassicMD::ClassicMD simulation;
@@ -181,5 +184,23 @@ TEST(ClassicMD_atomDataHasNamedRows, Lattice::Fixture) {
     const size_t h = data.addRow("H");
     data.at<ClassicMD::Mass>(h) = 1.008f;
     REQUIRE((data.requireRow("H") == h && data.columns() == 5), "atom data");
+}
+
+/// Rows do not interact yet: a step split over threads gives the same atoms, bit for bit.
+TEST(ClassicMD_stepOnThreadsMatchesOneThread, Lattice::Fixture) {
+    auto run = [](size_t workers) {
+        World world;
+        world.team.workers = workers;
+        ClassicMD::fillRegion(world.atoms, world.domain, 5000, 0.02f, 2.0f);
+        for (int i = 0; i < 20; ++i) world.simulation.step();
+        std::vector<glm::vec3> state;
+        for (size_t i = 0; i < world.atoms.size(); ++i) {
+            state.push_back(world.atoms.get<Pos>(i));
+            state.push_back(world.atoms.get<Vel>(i));
+        }
+        return state;
+    };
+    const auto one = run(1);
+    REQUIRE((one == run(4)), "the same atoms on one and on four threads");
 }
 }

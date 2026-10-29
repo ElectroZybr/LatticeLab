@@ -6,6 +6,7 @@
 ClassicMD:<name> [service]     ClassicMD (shared ParticleSourceAPI, BoundarySourceAPI) → atoms, commands, space
 │                              param cell_size, action step
 ├── Queue:commands             очередь потока симуляции
+├── Team:threads               потоки cpu0 для стадий шага: workers (0 — все), grain — строк на поток
 ├── AtomData:data              NamedSoA, Table (view/addRow)
 ├── AtomStorage:atoms          ParticleStorage, Table (view/addRow)
 ├── space                      Domain: коробка (origin, size) и SDF-форма сосуда

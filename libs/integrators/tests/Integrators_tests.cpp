@@ -7,11 +7,18 @@
 #include <utility>
 #include <stdexcept>
 #include <integrators/KDK.hpp>
+#include <tasks/Team.hpp>
 #include <integrators/Verlet.hpp>
 
 using namespace ParticleDynamics;
 
 namespace {
+/// Every row may get a thread of its own: the kernels run split even on a few particles.
+const Tasks::Team& team() {
+    static Tasks::Pool pool{4};
+    static const Tasks::Team team{pool, 0, 1};
+    return team;
+}
 
 /// The rest of a step, as a pipeline would run it between the integrator's halves.
 struct Rest final : Lattice::PipelineAPI {
@@ -30,7 +37,7 @@ TEST(Integrators_verletMovesMobileParticles, Lattice::Fixture) {
     storage.at<InvMass>(0) = 1.0f;
     {
         Rest rest;
-        Integrators::Verlet verlet{storage, rest};
+        Integrators::Verlet verlet{storage, rest, team()};
         verlet.dt = 0.5f;
         REQUIRE((storage.has("PrevForceX")), "Verlet adds its columns");
         verlet.step();
@@ -48,7 +55,7 @@ TEST(Integrators_verletFollowsConstantForce, Lattice::Fixture) {
     storage.add({0, 0, 0}, {1, 0, 0});
     storage.at<InvMass>(0) = 0.5f;
     Rest rest;
-    Integrators::Verlet verlet{storage, rest};
+    Integrators::Verlet verlet{storage, rest, team()};
     verlet.dt = 0.1f;
     const auto force = [&] { storage.at<Force::Y>(0) += 4.0f; };
     rest.work = force;
@@ -68,7 +75,7 @@ TEST(Integrators_kdkFollowsConstantForce, Lattice::Fixture) {
     storage.add({5, 5, 5}, {1, 1, 1}, true);
     storage.at<InvMass>(0) = 0.5f;
     Rest rest;
-    Integrators::KDK kdk{storage, rest};
+    Integrators::KDK kdk{storage, rest, team()};
     kdk.dt = 0.1f;
     const auto force = [&] { storage.at<Force::Y>(0) += 4.0f; };
     rest.work = force;
@@ -98,8 +105,8 @@ TEST(Integrators_kdkMatchesVerletOnSpring, Lattice::Fixture) {
         for (int step = 0; step < 400; ++step) integrator->step();
         return std::pair{storage.get<Pos>(0).x, storage.get<Vel>(0).x};
     };
-    const auto kdk = run([](auto& s, auto& r) { return std::make_unique<Integrators::KDK>(s, r); });
-    const auto verlet = run([](auto& s, auto& r) { return std::make_unique<Integrators::Verlet>(s, r); });
+    const auto kdk = run([](auto& s, auto& r) { return std::make_unique<Integrators::KDK>(s, r, team()); });
+    const auto verlet = run([](auto& s, auto& r) { return std::make_unique<Integrators::Verlet>(s, r, team()); });
     REQUIRE((std::abs(kdk.first - verlet.first) < 1e-4f && std::abs(kdk.second - verlet.second) < 1e-4f),
             "same trajectory");
     const float energy = 0.5f * (kdk.first * kdk.first + kdk.second * kdk.second);

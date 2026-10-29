@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <thread>
 #include <tasks/Pool.hpp>
+#include <tasks/Team.hpp>
 #include <tasks/Queue.hpp>
 #include <numeric>
 #include <set>
@@ -50,8 +51,7 @@ TEST(Tasks_ownerRunsCommandsBetweenSteps, Lattice::Fixture) {
 }
 }
 
-TEST(Tasks_poolCoversEveryRowOnce, Lattice::Fixture) {
-    Tasks::Pool pool{4};
+void coversEveryRowOnce(Tasks::Pool& pool) {
     REQUIRE((pool.threads() == 4), "threads include the caller");
     for (size_t rows : {size_t(1), size_t(63), size_t(64), size_t(1000), size_t(100'003)})
         for (size_t workers : {1, 2, 3, 4, 8}) {
@@ -80,4 +80,26 @@ TEST(Tasks_poolCoversEveryRowOnce, Lattice::Fixture) {
         });
     } catch (const std::runtime_error&) { thrown = true; }
     REQUIRE((thrown), "a kernel's exception is rethrown");
+}
+
+TEST(Tasks_poolCoversEveryRowOnce, Lattice::Fixture) {
+    Tasks::Pool sleeping{4};
+    coversEveryRowOnce(sleeping);
+    // Threads that poll for the next job before they sleep: the same jobs, the same rows.
+    Tasks::Pool spinning{4, std::chrono::microseconds{200}};
+    coversEveryRowOnce(spinning);
+}
+
+TEST(Tasks_teamSharesAPool, Lattice::Fixture) {
+    Tasks::Pool pool{4};
+    Tasks::Team team{pool, 0, 1000};
+    REQUIRE((team.threadsFor(999) == 1 && team.threadsFor(2500) == 2 && team.threadsFor(1'000'000) == 4));
+    team.workers = 3;
+    REQUIRE((team.threadsFor(1'000'000) == 3), "a share of the pool chosen by hand");
+    std::set<std::thread::id> threads;
+    team.forRows(999, [&](size_t begin, size_t end) {
+        REQUIRE((begin == 0 && end == 999));
+        threads.insert(std::this_thread::get_id());
+    });
+    REQUIRE((threads.size() == 1 && *threads.begin() == std::this_thread::get_id()), "small work stays on the caller");
 }

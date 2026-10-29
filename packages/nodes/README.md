@@ -8,10 +8,13 @@
 ```text
 Nodes
 └── self                   Machine::Node — описание машины (lattice-sysinfo), события доставок; обслуживание в maintain
-    ├── cpu0               Machine::CpuDevice [shared, DeviceAPI] — узел NUMA 0, host: домен host-памяти
+    ├── cpu0               Machine::CpuDevice [shared, DeviceAPI] — узел NUMA 0, host: домен host-памяти и пул потоков
     └── gpu0               Machine::GpuDevice [shared, DeviceAPI] — устройство WGPU и его память; actions adapter, resources
 ```
 
+* **Потоки устройства CPU.** `pool()` — по потоку на логический CPU узла. Потоки стартуют
+  вместе с устройством и спят между задачами; перед сном 50 мкс ждут следующую, чтобы стадии
+  одного шага не платили за пробуждение. Сколько из них берёт задача, решает её `Tasks::Team`.
 * **Устройство CPU — узел NUMA.** На машине с двумя сокетами — `cpu0` и `cpu1`, у каждого своя
   память. Первый — устройство host-потока.
 * **Один `Wgpu::Instance` на процесс.** Адаптеры всех GPU берутся из него; каждое устройство

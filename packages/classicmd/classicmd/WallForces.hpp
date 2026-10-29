@@ -2,6 +2,7 @@
 
 #include <particledynamics/ForceField.hpp>
 #include <particledynamics/ParticleStorage.hpp>
+#include <tasks/Team.hpp>
 
 #include "WallLaws.hpp"
 
@@ -10,13 +11,18 @@ namespace ClassicMD {
 /// The force of soft walls: a repulsive layer at surfaces whose material is Soft.
 class SoftWalls final : public ParticleDynamics::ForceField {
 public:
-    SoftWalls(ParticleDynamics::ParticleStorage& atoms, WallLaws& laws) : atoms_(atoms), laws_(laws) {}
+    SoftWalls(ParticleDynamics::ParticleStorage& atoms, WallLaws& laws, const Tasks::Team& team)
+        : atoms_(atoms), laws_(laws), team_(team) {}
 
-    void run() override { laws_.walls().addForces(atoms_, atoms_.mobileCount()); }
+    void run() override {
+        const auto& walls = laws_.walls();
+        team_.forRows(atoms_.mobileCount(), [&](size_t begin, size_t end) { walls.addForces(atoms_, begin, end); });
+    }
 
 private:
     ParticleDynamics::ParticleStorage& atoms_;
     WallLaws& laws_;
+    const Tasks::Team& team_;
 };
 
 }

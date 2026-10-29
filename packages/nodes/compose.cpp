@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <format>
 #include <memory>
 
@@ -34,13 +35,15 @@ extern "C" void compose(NodeBuild root) {
     auto node = self.construct<Machine::Node>();
     node.onMaintain([](Machine::Node& self) { self.serve(); });
 
-    // One CPU device per NUMA node; the first is the host's.
+    // One CPU device per NUMA node; the first is the host's. Its threads poll 50 µs for the
+    // next job before they sleep: the jobs of one step follow each other that closely
     auto numa = node->info().memory.nodes;
     if (numa.empty()) numa.emplace_back();
     uint64_t domain = 1;
     for (size_t i = 0; i < numa.size(); ++i) {
         auto cpu = self.emplaceShared<Machine::CpuDevice, Machine::DeviceAPI>(
-            std::format("cpu{}", i), numa[i], Transfer::DomainId{domain++}, node->events(), i == 0);
+            std::format("cpu{}", i), numa[i], Transfer::DomainId{domain++}, node->events(), i == 0,
+            std::chrono::microseconds{50});
         closeOnRetire(cpu);
     }
 

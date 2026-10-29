@@ -3,6 +3,7 @@
 #include <memory>
 
 #include <lattice-sysinfo/SystemInfo.hpp>
+#include <tasks/Pool.hpp>
 #include <transfercpu/Domain.hpp>
 
 #include "DeviceAPI.hpp"
@@ -10,15 +11,20 @@
 
 namespace Machine {
 
-/// The processors and memory of one NUMA node: a domain of host memory. `host` marks the
-/// one the host thread works in.
+/// The processors and memory of one NUMA node: a domain of host memory and a pool of one
+/// thread per logical CPU, started once and asleep between jobs. `host` marks the one the
+/// host thread works in.
 class CpuDevice final : public DeviceAPI {
 public:
     CpuDevice(Lattice::SystemInfo::MemoryNodeInfo numa, Transfer::DomainId id, std::shared_ptr<Events> events,
-              bool host)
-        : numa_(std::move(numa)), events_(std::move(events)), memory_(id, *events_, events_.get()), host_(host) {}
+              bool host, std::chrono::microseconds spin = {})
+        : numa_(std::move(numa)), events_(std::move(events)), memory_(id, *events_, events_.get()), host_(host),
+          pool_(numa_.logicalCpus.empty() ? std::max(1u, std::thread::hardware_concurrency())
+                                          : numa_.logicalCpus.size(),
+                spin) {}
 
     Transfer::Cpu::Domain& memory() override { return memory_; }
+    Tasks::Pool& pool() noexcept { return pool_; }
     const Lattice::SystemInfo::MemoryNodeInfo& numa() const noexcept { return numa_; }
     bool host() const noexcept { return host_; }
 
@@ -27,6 +33,7 @@ private:
     std::shared_ptr<Events> events_;
     Transfer::Cpu::Domain memory_;
     bool host_;
+    Tasks::Pool pool_;
 };
 
 }
