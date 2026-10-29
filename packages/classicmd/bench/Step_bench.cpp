@@ -21,6 +21,10 @@ using Lattice::Benchmarks::Phase;
 using Lattice::Benchmarks::Run;
 struct Atoms { size_t n; };
 
+/// A pool of its own per variant. Several polling pools in one process compete for the
+/// cores while the runner alternates the variants: compare polling variants one at a time
+/// (the application has one polling pool per CPU device).
+template<int>
 Tasks::Pool& spinningPool() {
     static Tasks::Pool pool{Tasks::benchPool().threads(), std::chrono::microseconds{50}};
     return pool;
@@ -56,10 +60,10 @@ struct Sleeping : World<Integrators::Verlet> {
     explicit Sleeping(const Input& input) : World(input, Tasks::benchPool()) {}
 };
 struct Spinning : World<Integrators::Verlet> {
-    explicit Spinning(const Input& input) : World(input, spinningPool()) {}
+    explicit Spinning(const Input& input) : World(input, spinningPool<0>()) {}
 };
 struct SpinningKdk : World<Integrators::KDK> {
-    explicit SpinningKdk(const Input& input) : World(input, spinningPool()) {}
+    explicit SpinningKdk(const Input& input) : World(input, spinningPool<1>()) {}
 };
 }
 // DRAM bytes per step (AMD Data Fabric counters): whether a step is bound by memory.

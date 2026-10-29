@@ -15,6 +15,18 @@ extern "C" constinit const Lattice::Package lattice_package{
 
 namespace {
 
+// The cores of the machine with a logical CPU in `node`: threads of one core share it.
+size_t coresOf(const Lattice::SystemInfo::MachineInfo& machine, const Lattice::SystemInfo::MemoryNodeInfo& node) {
+    size_t cores = 0;
+    for (const auto& processor : machine.processors)
+        for (const auto& core : processor.cores)
+            if (node.logicalCpus.empty() || std::ranges::any_of(core.logicalCpus, [&](uint32_t cpu) {
+                    return std::ranges::find(node.logicalCpus, cpu) != node.logicalCpus.end();
+                }))
+                ++cores;
+    return cores;
+}
+
 // A device goes after its consumers: it closes the transport into its memory and serves
 // it until drained — maintain no longer serves a retiring node.
 template<class Device>
@@ -43,7 +55,11 @@ extern "C" void compose(NodeBuild root) {
     for (size_t i = 0; i < numa.size(); ++i) {
         auto cpu = self.emplaceShared<Machine::CpuDevice, Machine::DeviceAPI>(
             std::format("cpu{}", i), numa[i], Transfer::DomainId{domain++}, node->events(), i == 0,
-            std::chrono::microseconds{50});
+            std::chrono::microseconds{50}, coresOf(node->info(), numa[i]));
+        cpu.action("pool", [](Machine::CpuDevice& self, Lattice::ActionContext& context) {
+            context.emit(Lattice::Value{std::format("{} threads, {} cores, spin {} µs", self.pool().threads(),
+                                                    self.pool().cores(), self.pool().spin().count())});
+        });
         closeOnRetire(cpu);
     }
 

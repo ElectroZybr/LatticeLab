@@ -1,11 +1,17 @@
 #include "Verlet.hpp"
-#include <glm/ext/vector_float3.hpp>
+
+#include <algorithm>
 
 #include <Lattice/kernel/Restrict.hpp>
 
 namespace Integrators {
 
 void Verlet::predict() {
+    // The forces of this step become the previous ones by exchanging the columns, not by
+    // copying them; the other column is cleared for the forces of the next.
+    particles->swapColumns<Force::X, PrevForceX>();
+    particles->swapColumns<Force::Y, PrevForceY>();
+    particles->swapColumns<Force::Z, PrevForceZ>();
     const size_t n = particles->mobileCount();
 
     float* RESTRICT x = particles->getCol<Pos::X>();
@@ -20,26 +26,25 @@ void Verlet::predict() {
     float* RESTRICT fy = particles->getCol<Force::Y>();
     float* RESTRICT fz = particles->getCol<Force::Z>();
 
-    float* RESTRICT pfx = particles->getCol<PrevForceX>();
-    float* RESTRICT pfy = particles->getCol<PrevForceY>();
-    float* RESTRICT pfz = particles->getCol<PrevForceZ>();
+    const float* RESTRICT pfx = particles->getCol<PrevForceX>();
+    const float* RESTRICT pfy = particles->getCol<PrevForceY>();
+    const float* RESTRICT pfz = particles->getCol<PrevForceZ>();
 
     const float* RESTRICT invMass = particles->getCol<InvMass>();
     const float dt = this->dt;
 
-    // Mobile rows move; the forces of every row become the previous ones.
+    // Mobile rows move with the forces of this step; every row's forces start from zero.
     team_->forRows(particles->size(), [=](size_t begin, size_t end) {
         const size_t mobile = std::min(end, n);
-    #pragma GCC ivdep
-        for (size_t i = begin; i < mobile; ++i) { x[i] += (vx[i] + fx[i] * invMass[i] * 0.5f * dt) * dt; }
-    #pragma GCC ivdep
-        for (size_t i = begin; i < mobile; ++i) { y[i] += (vy[i] + fy[i] * invMass[i] * 0.5f * dt) * dt; }
-    #pragma GCC ivdep
-        for (size_t i = begin; i < mobile; ++i) { z[i] += (vz[i] + fz[i] * invMass[i] * 0.5f * dt) * dt; }
-        for (size_t i = begin; i < end; ++i) {
-            pfx[i] = fx[i], pfy[i] = fy[i], pfz[i] = fz[i];
-            fx[i] = 0.0f, fy[i] = 0.0f, fz[i] = 0.0f;
-        }
+#pragma GCC ivdep
+        for (size_t i = begin; i < mobile; ++i) { x[i] += (vx[i] + pfx[i] * invMass[i] * 0.5f * dt) * dt; }
+#pragma GCC ivdep
+        for (size_t i = begin; i < mobile; ++i) { y[i] += (vy[i] + pfy[i] * invMass[i] * 0.5f * dt) * dt; }
+#pragma GCC ivdep
+        for (size_t i = begin; i < mobile; ++i) { z[i] += (vz[i] + pfz[i] * invMass[i] * 0.5f * dt) * dt; }
+        std::fill(fx + begin, fx + end, 0.0f);
+        std::fill(fy + begin, fy + end, 0.0f);
+        std::fill(fz + begin, fz + end, 0.0f);
     });
 }
 
@@ -60,21 +65,12 @@ void Verlet::correct() {
     const float dt = this->dt;
 
     team_->forRows(particles->mobileCount(), [=](size_t begin, size_t end) {
-    #pragma GCC ivdep
-        for (size_t i = begin; i < end; ++i) {
-            const float halfDtInvMass = 0.5f * dt * invMass[i];
-            vx[i] += (pfx[i] + fx[i]) * halfDtInvMass;
-        }
-    #pragma GCC ivdep
-        for (size_t i = begin; i < end; ++i) {
-            const float halfDtInvMass = 0.5f * dt * invMass[i];
-            vy[i] += (pfy[i] + fy[i]) * halfDtInvMass;
-        }
-    #pragma GCC ivdep
-        for (size_t i = begin; i < end; ++i) {
-            const float halfDtInvMass = 0.5f * dt * invMass[i];
-            vz[i] += (pfz[i] + fz[i]) * halfDtInvMass;
-        }
+#pragma GCC ivdep
+        for (size_t i = begin; i < end; ++i) { vx[i] += (pfx[i] + fx[i]) * (0.5f * dt * invMass[i]); }
+#pragma GCC ivdep
+        for (size_t i = begin; i < end; ++i) { vy[i] += (pfy[i] + fy[i]) * (0.5f * dt * invMass[i]); }
+#pragma GCC ivdep
+        for (size_t i = begin; i < end; ++i) { vz[i] += (pfz[i] + fz[i]) * (0.5f * dt * invMass[i]); }
     });
 }
 }

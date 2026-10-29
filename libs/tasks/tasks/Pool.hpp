@@ -22,10 +22,12 @@ namespace Tasks {
 /// (the stages of one step) skip the wake-up.
 class Pool final {
 public:
-    /// `threads` in all, the caller included (the pool starts threads − 1).
+    /// `threads` in all, the caller included (the pool starts threads − 1). `cores` — how many
+    /// of them run on cores of their own (0 — all); the rest share a core with another
+    /// (simultaneous multithreading) and add little to work that streams memory.
     explicit Pool(size_t threads = std::max(1u, std::thread::hardware_concurrency()),
-                  std::chrono::microseconds spin = {})
-        : spin_(spin) {
+                  std::chrono::microseconds spin = {}, size_t cores = 0)
+        : spin_(spin), cores_(cores ? std::min(cores, std::max<size_t>(threads, 1)) : std::max<size_t>(threads, 1)) {
         for (size_t i = 1; i < threads; ++i) threads_.emplace_back([this, i] { serve(i); });
     }
 
@@ -43,6 +45,7 @@ public:
     Pool& operator=(const Pool&) = delete;
 
     size_t threads() const noexcept { return threads_.size() + 1; }
+    size_t cores() const noexcept { return cores_; }
     std::chrono::microseconds spin() const noexcept { return spin_; }
 
     /// Split [0, rows) into at most `workers` contiguous partitions (whole multiples of
@@ -139,6 +142,7 @@ private:
 
     std::vector<std::thread> threads_;
     std::chrono::microseconds spin_;
+    size_t cores_;
     std::mutex job_; // one job at a time
     std::mutex mutex_;
     std::condition_variable wake_, done_;

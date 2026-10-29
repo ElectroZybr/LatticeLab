@@ -18,3 +18,11 @@ target("Integrators.tests")
     set_targetdir("$(builddir)/tests")
     add_files("tests/*.cpp")
     add_deps("Integrators")
+
+target("Integrators.bench")
+    set_kind("binary")
+    set_targetdir("$(builddir)/bench")
+    add_files("bench/*.cpp")
+    add_deps("Integrators")
+    add_packages("lbm-runner")
+    if is_plat("linux") then add_syslinks("pthread") end

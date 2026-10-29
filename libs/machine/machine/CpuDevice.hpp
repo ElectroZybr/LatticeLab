@@ -12,16 +12,16 @@
 namespace Machine {
 
 /// The processors and memory of one NUMA node: a domain of host memory and a pool of one
-/// thread per logical CPU, started once and asleep between jobs. `host` marks the one the
-/// host thread works in.
+/// thread per logical CPU, started once and asleep between jobs; `cores` of them run on
+/// cores of their own. `host` marks the one the host thread works in.
 class CpuDevice final : public DeviceAPI {
 public:
     CpuDevice(Lattice::SystemInfo::MemoryNodeInfo numa, Transfer::DomainId id, std::shared_ptr<Events> events,
-              bool host, std::chrono::microseconds spin = {})
+              bool host, std::chrono::microseconds spin = {}, size_t cores = 0)
         : numa_(std::move(numa)), events_(std::move(events)), memory_(id, *events_, events_.get()), host_(host),
           pool_(numa_.logicalCpus.empty() ? std::max(1u, std::thread::hardware_concurrency())
                                           : numa_.logicalCpus.size(),
-                spin) {}
+                spin, cores) {}
 
     Transfer::Cpu::Domain& memory() override { return memory_; }
     Tasks::Pool& pool() noexcept { return pool_; }

@@ -96,6 +96,9 @@ TEST(Tasks_teamSharesAPool, Lattice::Fixture) {
     REQUIRE((team.threadsFor(999) == 1 && team.threadsFor(2500) == 2 && team.threadsFor(1'000'000) == 4));
     team.workers = 3;
     REQUIRE((team.threadsFor(1'000'000) == 3), "a share of the pool chosen by hand");
+    Tasks::Pool smt{4, {}, 2};
+    REQUIRE((Tasks::Team{smt, 0, 1}.threadsFor(1'000'000) == 2), "by default a thread per core");
+    REQUIRE((Tasks::Team{smt, 4, 1}.threadsFor(1'000'000) == 4), "every thread, chosen by hand");
     std::set<std::thread::id> threads;
     team.forRows(999, [&](size_t begin, size_t end) {
         REQUIRE((begin == 0 && end == 999));

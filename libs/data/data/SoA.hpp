@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstring>
+#include <new>
 #include <span>
 #include <string>
 #include <string_view>
@@ -171,6 +172,18 @@ public:
         columns_[id] = Column{};
         relayout(capacity_);
     }
+    /// Exchange the values of two columns of one type without copying them: their storage
+    /// is swapped. Pointers taken before point to the other column after.
+    template<class A, class B>
+    void swapColumns() {
+        static_assert(std::is_same_v<typename A::type, typename B::type>);
+        auto* a = findColumn<A>();
+        auto* b = findColumn<B>();
+        if (!a || !b)
+            throw Lattice::Exception<SoA>("swap of '{}' and '{}': no such column", columnName<A>(), columnName<B>());
+        std::swap(a->offset, b->offset);
+    }
+
     // -------
     // Сырой указатель на колонку
     template<class Tag>
@@ -366,9 +379,17 @@ private:
         return nullptr;
     }
 
-    static std::byte* allocate(size_t bytes) { return bytes ? new std::byte[bytes]{} : nullptr; }
+    /// Storage on a cache line: the columns' offsets keep their lines.
+    static std::byte* allocate(size_t bytes) {
+        if (!bytes) return nullptr;
+        auto* storage = static_cast<std::byte*>(::operator new(bytes, std::align_val_t{64}));
+        std::memset(storage, 0, bytes);
+        return storage;
+    }
 
-    static void deallocate(std::byte* ptr) noexcept { delete[] ptr; }
+    static void deallocate(std::byte* ptr) noexcept {
+        if (ptr) ::operator delete(ptr, std::align_val_t{64});
+    }
 
     void releaseStorage() noexcept {
         deallocate(storage_);
@@ -382,10 +403,12 @@ private:
         std::vector<Column> oldColumns = columns_;
         std::byte* oldStorage = storage_;
 
+        // A column starts on a cache line: vector loads of a row range do not straddle lines.
+        constexpr size_t Line = 64;
         size_t totalBytes = 0;
         for (Column& col : columns_) {
             if (!col.active) continue;
-            totalBytes = alignUp(totalBytes, col.alignment);
+            totalBytes = alignUp(totalBytes, std::max(col.alignment, Line));
             col.offset = totalBytes;
             totalBytes += col.elementSize * newCapacity;
         }

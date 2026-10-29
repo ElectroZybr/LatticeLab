@@ -22,16 +22,16 @@ public:
     float dt = 0.01f;
 
     void step() override {
-        kick();
-        drift();
+        kickDrift();
         rest_->run();
         kick();
     }
 
     /// Mobile velocities += ½·dt·F/m.
     void kick();
-    /// Mobile positions += dt·v, then all forces are cleared for the rest of the step.
-    void drift();
+    /// A kick, then mobile positions += dt·v, then all forces are cleared for the rest of the
+    /// step: one pass over the rows.
+    void kickDrift();
 
 private:
     ParticleDynamics::ParticleStorage* particles;
