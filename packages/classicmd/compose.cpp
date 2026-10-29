@@ -134,7 +134,7 @@ extern "C" void compose(NodeBuild root) {
     // with readers (rendering) as published particles and boundaries in the memory of its CPU device.
     auto simulation =
         root.constructShared<ClassicMD::ClassicMD, ParticleDynamics::ParticleSourceAPI, Boundaries::BoundarySourceAPI>(
-            atoms, commands, host->memory().provider(), space.get(), data.get());
+            atoms, commands, host->memory().provider(), space.get(), data.get(), threads.get());
     simulation.executeOn(commands);
     simulation.param("cell_size", &ClassicMD::ClassicMD::cellSize);
     simulation.action("step", &ClassicMD::ClassicMD::step);

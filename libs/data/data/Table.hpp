@@ -200,6 +200,7 @@ public:
         }
         /// The table's columns in the view, in table order.
         std::span<const uint8_t> columns() const noexcept { return state_->columns; }
+        std::span<const TableSchema::Entry> entries() const noexcept { return state_->entries; }
         /// Byte offset of the `position`-th column of the view in a delivered version of `layout`
         /// (for readers that address the buffer themselves, a GPU shader).
         uint64_t offset(size_t position, const Transfer::Layout& layout) const {
@@ -212,6 +213,7 @@ public:
         struct State {
             std::shared_ptr<Schemas> schemas;
             std::vector<uint8_t> columns; // in source order
+            std::vector<TableSchema::Entry> entries;
             std::mutex mutex;
             std::vector<std::pair<uint64_t, std::vector<std::pair<uint8_t, uint64_t>>>> placed;
             std::vector<std::pair<uint64_t, size_t>> capacities; // of projected layouts
@@ -324,17 +326,16 @@ public:
         if (!lease) return std::nullopt;
         return Write{*this, std::move(*lease), all()};
     }
-    /// The latest version, unless none is published or its producer is pending.
+    /// The latest version, unless none is published or its producer is pending; in its own layout.
     std::optional<Read> tryRead() const {
         auto snapshot = source_.latest();
         if (!snapshot || snapshot->produced().status() == Transfer::Completion::Status::Pending) return std::nullopt;
-        if (snapshot->layout() != layout()) throw Error("the latest version has an older layout");
-        return Read{snapshot->read(), all()};
+        return read(snapshot->read());
     }
-    /// Reading of a version of this layout delivered elsewhere (another CPU domain).
+    /// Reading of a version of any layout of this table, delivered elsewhere too.
     Read read(Transfer::ReadLease lease) const {
-        if (lease.storage().layout() != layout()) throw Error("a version of another layout");
-        return Read{std::move(lease), all()};
+        const auto key = lease.storage().layout().schema;
+        return Read{std::move(lease), key == schema_.key() ? all() : all(schemas_->find(key))};
     }
 
     /// The columns `columns…` and the header for a reader, in any layout the table gets later.
@@ -344,6 +345,7 @@ public:
         state->schemas = schemas_;
         state->columns = {columns.index...};
         std::ranges::sort(state->columns);
+        for (const auto index : state->columns) state->entries.push_back(schema_.columns.at(index));
         return View{std::move(state)};
     }
 
@@ -354,11 +356,12 @@ private:
             throw Error("no column {}", column.index);
         return schema_.columns[column.index];
     }
-    std::vector<std::pair<uint8_t, uint64_t>> all() const {
+    std::vector<std::pair<uint8_t, uint64_t>> all() const { return all(schema_); }
+    static std::vector<std::pair<uint8_t, uint64_t>> all(const TableSchema& schema) {
         std::vector<std::pair<uint8_t, uint64_t>> result;
-        const auto at = schema_.offsets();
-        for (size_t i = 0; i < schema_.columns.size(); ++i)
-            if (schema_.columns[i].active) result.emplace_back(uint8_t(i), at[i]);
+        const auto at = schema.offsets();
+        for (size_t i = 0; i < schema.columns.size(); ++i)
+            if (schema.columns[i].active) result.emplace_back(uint8_t(i), at[i]);
         return result;
     }
     Transfer::StorageProviderAPI& provider_;

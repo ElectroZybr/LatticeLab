@@ -14,10 +14,14 @@ Data::ColumnType typeOf(Spheres::Value value) {
 
 }
 
-Spheres::Spheres(Transfer::Input& elements, std::vector<Data::ColumnInfo> elementColumns, Data::Table::View elementView,
-                 Transfer::Input* table, std::vector<Data::ColumnInfo> tableColumns)
-    : elements_(elements), table_(table), elementColumns_(std::move(elementColumns)),
-      tableColumns_(std::move(tableColumns)), view_(std::move(elementView)) {
+Spheres::Spheres(Transfer::Input& elements, Data::Table::View elementView, Transfer::Input* table,
+                 std::vector<Data::ColumnInfo> tableColumns)
+    : elements_(elements), table_(table), tableColumns_(std::move(tableColumns)), view_(std::move(elementView)) {
+    for (const auto& column : view_.entries()) {
+        const auto type = Data::columnType(column.type);
+        if (!type) throw Lattice::Exception<Spheres>("column '{}' is not a 32-bit word a shader reads", column.name);
+        elementColumns_.push_back({column.name, *type});
+    }
     for (const auto& [value, spec] : {std::pair{Value::X, "x"}, std::pair{Value::Y, "y"}, std::pair{Value::Z, "z"}})
         if (const auto error = bind(value, spec)) throw Lattice::Exception<Spheres>("{}", *error);
 }

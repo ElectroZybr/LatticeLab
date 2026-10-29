@@ -15,6 +15,7 @@
 #include <particledynamics/IntegratorAPI.hpp>
 #include <particledynamics/ParticleSource.hpp>
 #include <tasks/Queue.hpp>
+#include <tasks/Team.hpp>
 #include <transfercpu/Storage.hpp>
 #include <glm/vec3.hpp>
 
@@ -34,24 +35,19 @@ namespace ClassicMD {
 /// command queue it serves: extra steps and parameters run between steps. Without run()
 /// commands execute at once on their callers, one at a time.
 ///
-/// Readers get the state as published data in host memory of `host`: after every step the
-/// particles (x, y, z, DataId) as a version of a table of two buffers — a step finding both
-/// held by readers publishes nothing and does not wait —, the elements they index (AtomData's 32-bit columns: mass,
-/// color, radius, …) when they changed, and the boundaries when the box or the shape
-/// changed. It does not know who reads them.
+/// Readers get, in memory of `host`: the particles (x, y, z, DataId) after every step, copied
+/// into a free buffer of a table (none free — the step publishes nothing), the elements and
+/// the boundaries when they change.
 class ClassicMD final : public ParticleDynamics::ParticleSourceAPI, public Boundaries::BoundarySourceAPI {
 public:
     ClassicMD(AtomStorage& atoms, Tasks::Queue& commands, Transfer::StorageProviderAPI& host,
-              const Domain* domain = nullptr, const AtomData* elements = nullptr,
+              const Domain* domain = nullptr, const AtomData* elements = nullptr, const Tasks::Team* team = nullptr,
               std::chrono::milliseconds period = std::chrono::milliseconds(16))
-        : atoms_(atoms), commands_(commands), host_(host), domain_(domain), elements_(elements), period_(period),
-          published_(Transfer::uniqueDataset(), host, std::max<size_t>(atoms.size(), 1024)),
+        : atoms_(atoms), commands_(commands), host_(host), domain_(domain), elements_(elements), team_(team),
+          period_(period),
+          published_(Transfer::uniqueDataset(), host, std::max<size_t>(atoms.size(), 1024), {.buffers = 3}),
           x_(published_.add<Pos::X>()), y_(published_.add<Pos::Y>()), z_(published_.add<Pos::Z>()),
-          kind_(published_.add<DataId>()), view_(published_.projection(x_, y_, z_, kind_)),
-          particleSchema_{{std::string(Pos::X::name), Data::ColumnType::F32},
-                          {std::string(Pos::Y::name), Data::ColumnType::F32},
-                          {std::string(Pos::Z::name), Data::ColumnType::F32},
-                          {std::string(DataId::name), Data::ColumnType::U32}} {
+          kind_(published_.add<DataId>()), view_(published_.projection(x_, y_, z_, kind_)) {
         if (elements_) {
             elementBlock_.emplace(*elements_);
             elementSchema_ = elementBlock_->schema();
@@ -115,7 +111,6 @@ public:
     }
 
     Transfer::Source& particles() override { return published_.source(); }
-    std::span<const Data::ColumnInfo> particleColumns() const override { return particleSchema_; }
     const Data::Table::View& particleView() const override { return view_; }
     Transfer::Source* kinds() override { return elements_ ? &elementSource_ : nullptr; }
     std::span<const Data::ColumnInfo> kindColumns() const override { return elementSchema_; }
@@ -127,17 +122,25 @@ public:
     glm::vec3 cellSize{};
 
 private:
-    /// Columns of the atoms into a free buffer of the published table; none free — skipped.
     void publishParticles() {
         const size_t rows = atoms_.size();
         if (rows > published_.capacity()) published_.reserve(std::max(rows, published_.capacity() * 3 / 2));
         auto write = published_.tryWrite();
         if (!write) return;
         write->resize(rows);
-        std::memcpy(write->column(x_).data(), atoms_.getCol<Pos::X>(), rows * sizeof(float));
-        std::memcpy(write->column(y_).data(), atoms_.getCol<Pos::Y>(), rows * sizeof(float));
-        std::memcpy(write->column(z_).data(), atoms_.getCol<Pos::Z>(), rows * sizeof(float));
-        std::memcpy(write->column(kind_).data(), atoms_.getCol<DataId>(), rows * sizeof(uint32_t));
+        const auto copy = [&](size_t begin, size_t end) {
+            const auto part = [&](auto column, const auto* from) {
+                std::copy(from + begin, from + end, write->column(column).data() + begin);
+            };
+            part(x_, atoms_.getCol<Pos::X>());
+            part(y_, atoms_.getCol<Pos::Y>());
+            part(z_, atoms_.getCol<Pos::Z>());
+            part(kind_, atoms_.getCol<DataId>());
+        };
+        if (team_)
+            team_->forRows(rows, copy);
+        else
+            copy(0, rows);
         write->publish();
     }
 
@@ -147,6 +150,7 @@ private:
     ParticleDynamics::IntegratorAPI* integrator_ = nullptr;
     const Domain* domain_ = nullptr;
     const AtomData* elements_ = nullptr;
+    const Tasks::Team* team_ = nullptr;
     std::chrono::milliseconds period_;
     std::atomic<bool> stop_{false};
     std::atomic<size_t> steps_{0};
@@ -156,7 +160,6 @@ private:
     Data::Column<Pos::Z> z_;
     Data::Column<DataId> kind_;
     Data::Table::View view_;
-    std::vector<Data::ColumnInfo> particleSchema_;
     std::optional<Data::ColumnsBlock> elementBlock_;
     std::vector<Data::ColumnInfo> elementSchema_;
     std::vector<std::byte> publishedElements_;

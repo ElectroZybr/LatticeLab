@@ -16,11 +16,8 @@ namespace ParticleDynamics {
 struct ParticleSourceAPI {
     virtual ~ParticleSourceAPI() = default;
 
-    /// A row per particle: positions and whatever else the owner offers (an index into
-    /// kinds, a charge, …). particleColumns() names the columns of particleView() in its
-    /// order; a reader takes them through the view's projection.
+    /// A row per particle; readers take the columns the view offers through its projection.
     virtual Transfer::Source& particles() = 0;
-    virtual std::span<const Data::ColumnInfo> particleColumns() const = 0;
     virtual const Data::Table::View& particleView() const = 0;
 
     /// A row per kind of particle, for columns of particles that index it; null when the

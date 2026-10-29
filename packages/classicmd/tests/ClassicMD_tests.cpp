@@ -28,7 +28,7 @@ using Verlet = Integrators::Verlet;
 /// A sphere of radius 1.5 in a box of 4: Verlet runs boundary → forces between its halves.
 struct World {
     explicit World(std::chrono::milliseconds period = std::chrono::milliseconds(16))
-        : simulation(atoms, commands, host, &domain, nullptr, period) {
+        : simulation(atoms, commands, host, &domain, nullptr, nullptr, period) {
         boundaries.setStages({&wrap, &hardWalls});
         forces.setStages({&softWalls});
         step.setStages({&boundaries, &forces});
@@ -82,7 +82,7 @@ TEST(ClassicMD_simulationStepsThroughThePipeline, Lattice::Fixture) {
     world.simulation.step();
     REQUIRE((world.atoms.get<Pos>(0).y > 0.0f), "the step moved the atom");
     const auto& view = world.simulation.particleView();
-    REQUIRE((view.columns().size() == 4 && world.simulation.particleColumns()[1].name == "y"), "x, y, z, DataId");
+    REQUIRE((view.columns().size() == 4 && view.entries()[1].name == "y"), "x, y, z, DataId");
     const auto lease = world.simulation.particles().latest()->read();
     const auto block = Transfer::Cpu::map(lease);
     float publishedY = 0.0f;

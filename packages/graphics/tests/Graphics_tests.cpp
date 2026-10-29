@@ -511,10 +511,6 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
         const auto pz = table.add<PZ>();
         const auto pkind = table.add<PKind>();
         const auto view = table.projection(px, py, pz, pkind);
-        const std::vector<Data::ColumnInfo> columns{{"x", Data::ColumnType::F32},
-                                                    {"y", Data::ColumnType::F32},
-                                                    {"z", Data::ColumnType::F32},
-                                                    {"kind", Data::ColumnType::U32}};
         Transfer::Source kindSource{{9, 2}};
         Particles particles;
         particles.add({0, 0, 0}, 1);
@@ -549,7 +545,7 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             Viewport viewport{layout, camera};
             Light light{.direction = {0, 0, -1}};
             viewport.setLights({&light});
-            Spheres spheres{particlesIn, columns, view, &kindsIn, Data::ColumnsBlock{kinds}.schema()};
+            Spheres spheres{particlesIn, view, &kindsIn, Data::ColumnsBlock{kinds}.schema()};
             REQUIRE((!spheres.bind(Spheres::Value::Kind, "kind") &&
                      !spheres.bind(Spheres::Value::Color, "table.Color") &&
                      !spheres.bind(Spheres::Value::Radius, "table.Radius")),

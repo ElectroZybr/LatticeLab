@@ -24,8 +24,8 @@ class Spheres final : public SceneObject {
 public:
     enum class Value { X, Y, Z, Kind, Radius, Color };
 
-    Spheres(Transfer::Input& elements, std::vector<Data::ColumnInfo> elementColumns, Data::Table::View elementView,
-            Transfer::Input* table = nullptr, std::vector<Data::ColumnInfo> tableColumns = {});
+    Spheres(Transfer::Input& elements, Data::Table::View elementView, Transfer::Input* table = nullptr,
+            std::vector<Data::ColumnInfo> tableColumns = {});
 
     /// Where each value comes from, as bound: "" — none, "name" — a column of the elements,
     /// "table.name" — a column of the table, by the row the kind gives.

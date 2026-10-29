@@ -130,18 +130,17 @@ void bindParam(Lattice::ObjectBuild<Spheres>& spheres, std::string_view name, st
 auto composeSpheres(NodeBuild& node) {
     auto source = node.mount<ParticleDynamics::ParticleSourceAPI>().ref();
     auto gpu = node.mount<Machine::GpuDevice>().ref();
-    // Only the columns the source offers for drawing move to the GPU: a projection of its table.
+    // Only the columns the source offers move to the GPU.
     auto particles =
         input(node, "particles", source->particles(), gpu->memory(), {.projection = source->particleView().transfer()});
     Transfer::Input* kinds = nullptr;
     if (auto* table = source->kinds()) kinds = input(node, "kinds", *table, gpu->memory()).get();
-    const auto columns = source->particleColumns();
     const auto kindColumns = source->kindColumns();
     node.focus<Material>();
     node.addSlot<SphereRenderer>("renderer");
-    auto spheres = node.construct<Spheres, SceneObject>(
-        particles, std::vector<Data::ColumnInfo>(columns.begin(), columns.end()), source->particleView(), kinds,
-        std::vector<Data::ColumnInfo>(kindColumns.begin(), kindColumns.end()));
+    auto spheres =
+        node.construct<Spheres, SceneObject>(particles, source->particleView(), kinds,
+                                             std::vector<Data::ColumnInfo>(kindColumns.begin(), kindColumns.end()));
     bindParam(spheres, "x", &Spheres::x, Spheres::Value::X);
     bindParam(spheres, "y", &Spheres::y, Spheres::Value::Y);
     bindParam(spheres, "z", &Spheres::z, Spheres::Value::Z);

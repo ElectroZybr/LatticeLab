@@ -5,8 +5,6 @@
 #include <classicmd/AtomStorage.hpp>
 #include <classicmd/BoundaryConditions.hpp>
 #include <classicmd/ClassicMD.hpp>
-#include <data/Table.hpp>
-#include <cstring>
 #include <classicmd/Domain.hpp>
 #include <classicmd/WallForces.hpp>
 #include <classicmd/WallLaws.hpp>
@@ -93,57 +91,30 @@ BENCH_IMPLEMENTATION(Step, Verlet, "kdk-spin", SpinningKdk) {
 }
 
 namespace {
-/// What a step publishes for readers: x, y, z and the kind of every atom as one block in a
-/// new host allocation (ClassicMD::publish).
+/// What a step publishes for readers: x, y, z and the kind of every atom (ClassicMD::publish).
 struct Published : Lattice::Fixture {
     using Input = Atoms;
     static constexpr bool Reuse = true;
-    static constexpr std::array<std::string_view, 4> Columns{Pos::X::name, Pos::Y::name, Pos::Z::name,
-                                                             ClassicMD::DataId::name};
-    explicit Published(const Input& input) : block(atoms, Columns) {
+    explicit Published(const Input& input) : team(Tasks::benchPool()) {
         ClassicMD::fillRegion(atoms, domain, input.n, 0.02f, 1.0f);
     }
     ClassicMD::AtomStorage atoms;
     ClassicMD::Domain domain{Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), Boundaries::Shape::sphere(1.5f)};
-    Data::ColumnsBlock block;
+    Tasks::Queue commands;
     Transfer::Cpu::Provider host{{1}};
-    Transfer::Source source{{7, 1}};
+    Tasks::Team team;
+    ClassicMD::ClassicMD simulation{atoms, commands, host, nullptr, nullptr, &team};
 };
 }
 BENCH_WORK(Step, Publish, Atoms, "publish x, y, z and kind of N atoms after a step") {
     work.input([](size_t n) { return Atoms{n}; });
 }
-BENCH_IMPLEMENTATION(Step, Publish, "cpu", Published) {
+BENCH_IMPLEMENTATION(Step, Publish, "table", Published) {
+    impl.axis<Tasks::Workers>();
     impl.measure([](Published& data, Run& run) {
+        data.team.workers = uint32_t(run.value<Tasks::Workers>());
         auto execute = run.trace().span(Phase::Execute);
-        return ParticleDynamics::publish(data.source, data.host, data.block).stamp().version.revision;
-    });
-}
-
-namespace {
-/// The same columns into a free buffer of a table of two (ClassicMD::publishParticles).
-struct Tabled : Published {
-    explicit Tabled(const Input& input)
-        : Published(input), table(Transfer::uniqueDataset(), host, input.n), x(table.add<Pos::X>()),
-          y(table.add<Pos::Y>()), z(table.add<Pos::Z>()), kind(table.add<ClassicMD::DataId>()) {}
-    Data::Table table;
-    Data::Column<Pos::X> x;
-    Data::Column<Pos::Y> y;
-    Data::Column<Pos::Z> z;
-    Data::Column<ClassicMD::DataId> kind;
-};
-}
-BENCH_IMPLEMENTATION(Step, Publish, "table", Tabled) {
-    impl.measure([](Tabled& data, Run& run) {
-        auto execute = run.trace().span(Phase::Execute);
-        const size_t rows = data.atoms.size();
-        auto write = data.table.tryWrite();
-        write->resize(rows);
-        std::memcpy(write->column(data.x).data(), data.atoms.getCol<Pos::X>(), rows * sizeof(float));
-        std::memcpy(write->column(data.y).data(), data.atoms.getCol<Pos::Y>(), rows * sizeof(float));
-        std::memcpy(write->column(data.z).data(), data.atoms.getCol<Pos::Z>(), rows * sizeof(float));
-        std::memcpy(write->column(data.kind).data(), data.atoms.getCol<ClassicMD::DataId>(), rows * sizeof(uint32_t));
-        return write->publish().stamp().version.revision;
+        data.simulation.publish();
     });
 }
 
