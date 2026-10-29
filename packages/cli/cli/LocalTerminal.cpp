@@ -327,15 +327,15 @@ struct LocalTerminal::Impl {
 
         const auto& style = owner.style();
 
-        std::cout << "\033[" << static_cast<int>(style.cursor) << " q"
-                  << "\r\033[2K" << styled(path, style.pathColor) << '\n'
-                  << styled(style.prompt, style.promptColor) << ' ' << input;
+        std::cout << "\033[" << static_cast<int>(style.cursor) << " q\r\033[2K";
+        if (!status.empty()) std::cout << status << "\n\r\033[2K";
+        std::cout << styled(path, style.pathColor) << '\n' << styled(style.prompt, style.promptColor) << ' ' << input;
 
         const size_t tail = characterCount(std::string_view(input).substr(cursor));
         if (tail != 0) std::cout << "\033[" << tail << 'D';
 
         std::cout << std::flush;
-        shownLines = 2;
+        shownLines = status.empty() ? 2 : 3;
         promptVisible = true;
     }
 
@@ -353,12 +353,20 @@ struct LocalTerminal::Impl {
         redrawUnlocked();
     }
 
+    void setStatus(std::string value) {
+        std::lock_guard lock(mutex);
+        if (status == value) return;
+        status = std::move(value);
+        redrawUnlocked();
+    }
+
     std::mutex mutex;
     std::string input;
     size_t cursor = 0;
     std::vector<std::string> history;
     size_t historyIndex = 0;
     std::string path = "Root";
+    std::string status;
     bool interactive = false;
     bool started = false;
     bool promptVisible = false;
@@ -389,5 +397,6 @@ Terminal::Input LocalTerminal::onPoll() { return impl_->pollInput(); }
 void LocalTerminal::onWrite(std::string_view text) { impl_->write(text); }
 void LocalTerminal::onPathChanged(std::string path) { impl_->setPath(std::move(path)); }
 bool LocalTerminal::onMenu(const Menu& menu) { return impl_->openMenu(menu); }
+void LocalTerminal::onStatus(std::string status) { impl_->setStatus(std::move(status)); }
 
 }

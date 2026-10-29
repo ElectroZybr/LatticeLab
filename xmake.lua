@@ -31,7 +31,7 @@ add_repositories("lattice-local " .. lattice_source)
 add_requires("lattice", {configs = {shared = true}})
 add_requires("lattice-logger", "lattice-sysinfo", "lbm-runner", "lattice-test")
 add_requires("ltest", {system = false})
-add_requires("glm 1.0.1", "toml++ 3.4.0", "yaml-cpp >=0.8.0")
+add_requires("glm 1.0.1", "toml++ 3.4.0", "yaml-cpp >=0.8.0", "indicators 2.3")
 
 -- Existing plugin targets inherit the installed external package through this target.
 target("Lattice")

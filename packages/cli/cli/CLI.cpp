@@ -8,6 +8,7 @@
 #include <Lattice/tools/TreeFormatter.hpp>
 #include <lattice-logger/Logger.hpp>
 
+#include "Progress.hpp"
 #include "ValueParser.hpp"
 
 namespace Console {
@@ -313,6 +314,15 @@ void CLI::processCommands() {
             current = session->current;
         }
         if (!tree_.contains(current)) current = root_;
+        if (request.progress) {
+            pollProgress(request);
+            continue;
+        }
+        // `<command> --watch`: the command, then the progress of its node above the prompt.
+        constexpr std::string_view WatchFlag = "--watch";
+        std::string_view line = trim(request.line);
+        const bool watch = line.ends_with(WatchFlag);
+        if (watch) line = trim(line.substr(0, line.size() - WatchFlag.size()));
         CommandTerminal terminal;
         terminal.setCurrent(current, tree_.path(current));
         terminal.attach();
@@ -320,17 +330,63 @@ void CLI::processCommands() {
             for (std::string_view name : {"logo", "config"})
                 if (exports_.resolve(exports_.role(name), current)) commands_.execute(terminal, name);
         } else
-            commands_.execute(terminal, request.line);
+            commands_.execute(terminal, line);
         {
             std::lock_guard lock(mutex_);
             const auto session = std::ranges::find(sessions_, request.session, &Session::id);
             if (session == sessions_.end() || stop_) continue; // Removed or stopped during the command.
             session->current = terminal.current();
             --session->pending;
+            if (watch) {
+                const auto now = std::chrono::steady_clock::now();
+                session->watch = Session::Watch{.node = current, .next = now, .sampled = now};
+            }
             session->replies.push_back(
                 {std::move(terminal.output), terminal.current(), std::move(terminal.path), std::move(terminal.menu)});
         }
     }
+}
+
+void CLI::pollProgress(const Request& request) {
+    std::optional<Progress> progress;
+    std::string error;
+    try {
+        const auto resolved = exports_.resolve(exports_.role("progress"), request.node);
+        if (resolved.invoke) {
+            Lattice::ActionContext context{request.node};
+            resolved.invoke(resolved.object, context, {});
+            for (const auto& item : context.output())
+                if (const auto* value = std::get_if<Lattice::Value>(&item); value && !progress)
+                    progress = Progress::from(*value);
+        }
+        if (!progress) error = "Nothing to watch: no 'progress' here";
+    } catch (const std::exception& failure) { error = failure.what(); }
+
+    std::lock_guard lock(mutex_);
+    const auto session = std::ranges::find(sessions_, request.session, &Session::id);
+    if (session == sessions_.end() || !session->watch || stop_) return;
+    auto& watch = *session->watch;
+    Reply reply{.status = std::string{}};
+    if (!progress || progress->finished()) {
+        if (!progress)
+            reply.text = TextFormatter::format(theme_, "<err>{}</>\n", Lattice::TextMarkup::escape(error)).render();
+        else if (progress->total)
+            reply.text = progress->line(theme_) + '\n';
+        session->watch.reset();
+    } else {
+        const auto now = std::chrono::steady_clock::now();
+        const double seconds = std::chrono::duration<double>(now - watch.sampled).count();
+        if (seconds > 0.0 && progress->done >= watch.done) {
+            const double rate = double(progress->done - watch.done) / seconds;
+            watch.rate = watch.rate > 0.0 ? 0.7 * watch.rate + 0.3 * rate : rate;
+        }
+        watch.done = progress->done;
+        watch.sampled = now;
+        watch.polling = false;
+        watch.next = now + std::chrono::milliseconds(100);
+        reply.status = progress->line(theme_, watch.rate);
+    }
+    session->replies.push_back(std::move(reply));
 }
 
 void CLI::run(const std::function<void()>& idle) {
@@ -387,7 +443,8 @@ void CLI::run(const std::function<void()>& idle) {
 
 void CLI::deliver(Terminal& terminal, Reply& reply) {
     if (!reply.path.empty()) terminal.setCurrent(reply.current, std::move(reply.path));
-    terminal.write(reply.text);
+    if (reply.status) terminal.setStatus(std::move(*reply.status));
+    if (!reply.text.empty()) terminal.write(reply.text);
     if (!reply.menu || terminal.openMenu(*reply.menu)) return;
     std::string options;
     for (const auto& option : reply.menu->options) options += (options.empty() ? "" : ", ") + option;
@@ -410,6 +467,10 @@ bool CLI::pollTerminals() {
         }
         for (auto& reply : session.replies) deliver(terminal, reply);
         session.replies.clear();
+        if (auto& watch = session.watch; watch && !watch->polling && std::chrono::steady_clock::now() >= watch->next) {
+            watch->polling = true;
+            requests_.push_back({.session = session.id, .progress = true, .node = watch->node});
+        }
         if (!session.closed) {
             auto input = terminal.poll();
             if (input.line) {

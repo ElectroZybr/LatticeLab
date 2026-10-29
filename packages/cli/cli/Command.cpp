@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "Command.hpp"
+#include "Progress.hpp"
 #include "ValueParser.hpp"
 #include <lattice-logger/Logger.hpp>
 
@@ -167,7 +168,8 @@ void CommandDispatcher::execute(Terminal& terminal, std::string_view command) co
             std::string output;
             for (const Lattice::ActionOutput& item : context.output()) {
                 if (const auto* value = std::get_if<Lattice::Value>(&item)) {
-                    output += value->toString();
+                    const auto progress = Progress::from(*value);
+                    output += progress ? progress->line(*theme_) : value->toString();
                     output += '\n';
                     continue;
                 }

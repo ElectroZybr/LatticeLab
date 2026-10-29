@@ -8,6 +8,7 @@ target("CLI.core")
     end
     add_files("cli/*.cpp")
     add_includedirs(".", {public = true})
+    add_packages("indicators")
     add_deps("Lattice", {public = true})
 
 target("CLI")

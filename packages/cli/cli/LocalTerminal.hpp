@@ -18,6 +18,7 @@ protected:
     void onWrite(std::string_view text) override;
     void onPathChanged(std::string path) override;
     bool onMenu(const Menu& menu) override;
+    void onStatus(std::string status) override;
 
 private:
     struct Impl;

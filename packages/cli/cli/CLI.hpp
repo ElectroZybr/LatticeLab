@@ -3,6 +3,7 @@
 #include <optional>
 
 #include <atomic>
+#include <chrono>
 #include <deque>
 #include <functional>
 #include <mutex>
@@ -70,6 +71,7 @@ private:
         Lattice::NodeId current = Lattice::InvalidNodeId;
         std::string path;
         std::optional<Terminal::Menu> menu;
+        std::optional<std::string> status;
     };
 
     /// Give a reply to its terminal: text, navigation, a menu (as text where it cannot be shown).
@@ -82,13 +84,26 @@ private:
         bool closed = false;
         size_t pending = 0;
         std::deque<Reply> replies;
+        /// `--watch`: the `progress` of `node` polled into the status line until it is finished.
+        struct Watch {
+            Lattice::NodeId node;
+            bool polling = false;
+            std::chrono::steady_clock::time_point next, sampled;
+            uint64_t done = 0;
+            double rate = 0.0;
+        };
+        std::optional<Watch> watch;
     };
 
     struct Request {
         uint64_t session;
         std::string line;
         bool startup = false;
+        bool progress = false; // a poll of the session's watch
+        Lattice::NodeId node = Lattice::InvalidNodeId;
     };
+    /// Host: one poll of a session's watch.
+    void pollProgress(const Request& request);
 
     std::mutex mutex_;
     std::vector<Session> sessions_;

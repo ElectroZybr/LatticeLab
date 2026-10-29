@@ -75,6 +75,11 @@ public:
     /// Show `menu` to pick from; false when this terminal cannot (not interactive).
     bool openMenu(const Menu& menu) { return attached() && onMenu(menu); }
 
+    /// A line kept above the prompt (a progress bar); empty removes it.
+    void setStatus(std::string status) {
+        if (attached()) onStatus(std::move(status));
+    }
+
 protected:
     virtual void onAttach() = 0;
     virtual void onDetach() = 0;
@@ -82,6 +87,7 @@ protected:
     virtual void onWrite(std::string_view text) = 0;
     virtual void onPathChanged(std::string path) = 0;
     virtual bool onMenu(const Menu&) { return false; }
+    virtual void onStatus(std::string) {}
 };
 
 }
