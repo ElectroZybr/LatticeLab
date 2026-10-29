@@ -100,3 +100,75 @@ BENCH_GROUPED(TransferFlow, PooledAlias, AliasFlow, "fill, publish and read a re
 BENCH_GROUPED(TransferFlow, PooledCopy, CopyFlow, "fill, publish, copy to another CPU domain and read; bounded pools") {
     bench.measure<CopyFlow>([](CopyFlow& flow, Trace& trace) { return step(flow, trace); });
 }
+
+// Cost of the model on a hot path: one exchange per step between two CPU domains,
+// from a thin halo to a large block. memcpy is the floor; the Link variants add
+// versions, leases, pools and delivery on top of the same copy.
+namespace {
+using Lattice::Benchmarks::Run;
+struct StepInput { std::size_t bytes; };
+
+struct Plain : Lattice::Fixture {
+    using Input = StepInput;
+    static constexpr bool Reuse = true;
+    explicit Plain(const Input& input) : from(input.bytes), to(input.bytes) {}
+    std::vector<std::byte> from, to;
+};
+
+struct Linked : Lattice::Fixture {
+    using Input = StepInput;
+    static constexpr bool Reuse = true;
+    explicit Linked(const Input& input)
+        : source({3, 1}, host, {input.bytes, 64, 1}), link(source, destination, transport, executor) {}
+    ~Linked() { link.close(); }
+    Transfer::Cpu::Provider host{{1}}, destination{{2}};
+    Transfer::Source source;
+    Transfer::Cpu::Transport transport;
+    Immediate executor;
+    Transfer::Link link;
+};
+
+Transfer::Snapshot fill(Linked& data, Trace& trace) {
+    auto write = data.source.tryWrite();
+    if (!write) throw std::runtime_error("Unexpected backpressure in single-consumer benchmark");
+    {
+        auto prepare = trace.span(Phase::Prepare);
+        std::ranges::fill(Transfer::Cpu::map(*write), std::byte{7});
+    }
+    auto issue = trace.span(Phase::Issue);
+    return write->publish();
+}
+}
+BENCH_GROUP(TransferStep) { bench.config.sizes = {64, 1'024, 16'384, 262'144, 4'194'304}; }
+BENCH_WORK(TransferStep, Exchange, StepInput, "fill N bytes and make them readable in another CPU domain") {
+    work.input([](std::size_t n) { return StepInput{n}; });
+}
+BENCH_IMPLEMENTATION(TransferStep, Exchange, "memcpy", Plain) {
+    impl.measure([](Plain& data, Run& run) {
+        auto& trace = run.trace();
+        {
+            auto prepare = trace.span(Phase::Prepare);
+            std::ranges::fill(data.from, std::byte{7});
+        }
+        auto transfer = trace.span(Phase::TransferIn);
+        std::ranges::copy(data.from, data.to.begin());
+        return data.to.size();
+    });
+}
+BENCH_IMPLEMENTATION(TransferStep, Exchange, "latest", Linked) {
+    impl.measure([](Linked& data, Run& run) {
+        auto& trace = run.trace();
+        fill(data, trace);
+        auto complete = trace.span(Phase::Complete);
+        return Transfer::Cpu::map(*data.link.tryRead()).size();
+    });
+}
+BENCH_IMPLEMENTATION(TransferStep, Exchange, "exact", Linked) {
+    impl.measure([](Linked& data, Run& run) {
+        auto& trace = run.trace();
+        auto snapshot = fill(data, trace);
+        auto complete = trace.span(Phase::Complete);
+        auto request = data.link.request(snapshot);
+        return Transfer::Cpu::map(request.read()).size();
+    });
+}
