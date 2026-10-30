@@ -52,9 +52,11 @@ public:
 
     void showList(Lattice::ActionContext& context) const;
     void showHelp(Lattice::ActionContext& context) const;
-    void showTree(Lattice::ActionContext& context) const;
-    /// Subtree of params and actions: only nodes that own exports or lead to them.
-    void showExports(Lattice::ActionContext& context) const;
+    /// With a pattern: matching nodes (label, type, implementation) and the path to them.
+    void showTree(Lattice::ActionContext& context, std::optional<std::string> pattern) const;
+    /// Subtree of params and actions: only nodes that own exports or lead to them. With a
+    /// pattern: exports whose name matches it, or all exports of a node whose label does.
+    void showExports(Lattice::ActionContext& context, std::optional<std::string> pattern) const;
     void showLogo() const;
     /// Choices that pending branches wait for: `renderer ∈ {Software, Hardware} #12`.
     void showChoices(Lattice::ActionContext& context) const;
@@ -72,6 +74,7 @@ private:
         std::string path;
         std::optional<Terminal::Menu> menu;
         std::optional<std::string> status;
+        std::optional<Terminal::Completion> completion;
     };
 
     /// Give a reply to its terminal: text, navigation, a menu (as text where it cannot be shown).
@@ -100,8 +103,11 @@ private:
         std::string line;
         bool startup = false;
         bool progress = false; // a poll of the session's watch
+        bool complete = false; // `line` is typed text to complete
         Lattice::NodeId node = Lattice::InvalidNodeId;
     };
+    /// Node that owns an export: `--watch` polls its `progress`, whether named or `#id`.
+    Lattice::NodeId owner(Lattice::ExportId id) const;
     /// Host: one poll of a session's watch.
     void pollProgress(const Request& request);
 

@@ -34,6 +34,14 @@ public:
     struct Input {
         std::optional<std::string> line;
         bool closed = false;
+        /// Text typed up to the cursor that wants completions; answered by `complete`.
+        std::optional<std::string> complete;
+    };
+
+    /// Whole lines that `text` may become, sorted; stale when the input has changed since.
+    struct Completion {
+        std::string text;
+        std::vector<std::string> lines;
     };
 
     /// A choice offered as a list: the picked option comes back as the input line
@@ -80,6 +88,10 @@ public:
         if (attached()) onStatus(std::move(status));
     }
 
+    void complete(Completion completion) {
+        if (attached()) onCompletion(std::move(completion));
+    }
+
 protected:
     virtual void onAttach() = 0;
     virtual void onDetach() = 0;
@@ -88,6 +100,7 @@ protected:
     virtual void onPathChanged(std::string path) = 0;
     virtual bool onMenu(const Menu&) { return false; }
     virtual void onStatus(std::string) {}
+    virtual void onCompletion(Completion) {}
 };
 
 }

@@ -1,5 +1,6 @@
 #include "ValueParser.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cctype>
 #include <cstdlib>
@@ -83,18 +84,70 @@ std::optional<std::vector<std::string>> parseArguments(std::string_view source) 
     return result;
 }
 
+namespace {
+// Calls `at(position)` for each character outside quotes and escapes; it returns how many
+// following characters it consumed.
+template<class At>
+void scanUnquoted(std::string_view line, At&& at) {
+    char quote = 0;
+    for (size_t position = 0; position < line.size(); ++position) {
+        const char value = line[position];
+        if (value == '\\')
+            ++position;
+        else if (quote != 0) {
+            if (value == quote) quote = 0;
+        } else if (value == '\'' || value == '"')
+            quote = value;
+        else
+            position += at(position);
+    }
+}
+}
+
+std::vector<ChainLink> splitChain(std::string_view line) {
+    std::vector<ChainLink> result;
+    ChainLink link;
+    size_t begin = 0;
+    scanUnquoted(line, [&](size_t position) -> size_t {
+        const bool chained = line.substr(position).starts_with("&&");
+        if (line[position] != ';' && !chained) return 0;
+        link.command = trim(line.substr(begin, position - begin));
+        result.push_back(link);
+        link.afterSuccess = chained;
+        begin = position + (chained ? 2 : 1);
+        return chained ? 1 : 0;
+    });
+    link.command = trim(line.substr(std::min(begin, line.size())));
+    result.push_back(link);
+    return result;
+}
+
+Pipeline splitPipeline(std::string_view command) {
+    Pipeline result;
+    std::vector<std::string_view> parts;
+    size_t begin = 0;
+    scanUnquoted(command, [&](size_t position) -> size_t {
+        if (command[position] != '|') return 0;
+        parts.push_back(trim(command.substr(begin, position - begin)));
+        begin = position + 1;
+        return 0;
+    });
+    parts.push_back(trim(command.substr(begin)));
+    result.command = parts.front();
+    result.filters.assign(parts.begin() + 1, parts.end());
+    return result;
+}
+
+bool containsText(std::string_view text, std::string_view needle) {
+    const auto lower = [](char value) { return std::tolower(static_cast<unsigned char>(value)); };
+    return !std::ranges::search(text, needle, {}, lower, lower).empty() || needle.empty();
+}
+
 Lattice::NodeId resolveTreePath(const Lattice::TreeView& tree, Lattice::NodeId current, std::string_view expression) {
     if (!tree.contains(current)) return Lattice::InvalidNodeId;
 
     const Lattice::NodeId root = tree.root(current);
     if (expression.empty()) return current;
-
-    if (expression.front() == '#') {
-        Lattice::NodeId id = Lattice::InvalidNodeId;
-        const char* end = expression.data() + expression.size();
-        const auto [position, error] = std::from_chars(expression.data() + 1, end, id);
-        return error == std::errc{} && position == end && tree.contains(id) ? id : Lattice::InvalidNodeId;
-    }
 
     if (expression.front() == '/') {
         current = root;
@@ -110,7 +163,13 @@ Lattice::NodeId resolveTreePath(const Lattice::TreeView& tree, Lattice::NodeId c
 
         const std::string_view segment = expression.substr(begin, end - begin);
         if (!segment.empty() && segment != ".") {
-            if (segment == "..") {
+            if (segment.front() == '#') {
+                Lattice::NodeId id = Lattice::InvalidNodeId;
+                const char* end = segment.data() + segment.size();
+                const auto [position, error] = std::from_chars(segment.data() + 1, end, id);
+                if (error != std::errc{} || position != end || !tree.contains(id)) return Lattice::InvalidNodeId;
+                current = id;
+            } else if (segment == "..") {
                 const Lattice::NodeId parent = tree.parent(current);
                 if (parent != Lattice::InvalidNodeId) current = parent;
             } else if (first && segment == tree.label(root)) {

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <charconv>
 #include <exception>
 #include <format>
@@ -6,6 +7,7 @@
 #include <vector>
 
 #include "Command.hpp"
+#include "Filter.hpp"
 #include "Progress.hpp"
 #include "ValueParser.hpp"
 #include <lattice-logger/Logger.hpp>
@@ -78,9 +80,97 @@ void CommandDispatcher::reply(Terminal& terminal, Level level, std::string_view 
 
 void CommandDispatcher::reply(Terminal& terminal, std::string_view text) const { reply(terminal, Level::Info, text); }
 
-void CommandDispatcher::execute(Terminal& terminal, std::string_view command) const {
+CommandDispatcher::Target CommandDispatcher::resolve(Lattice::NodeId current, std::string_view selector) const {
+    Target target{.node = current, .name = selector};
+    if (const size_t slash = selector.rfind('/'); slash != std::string_view::npos) {
+        const std::string_view path = selector.substr(0, slash);
+        target.node = resolveTreePath(tree_, current, path.empty() ? "/" : path);
+        if (target.node == Lattice::InvalidNodeId) {
+            target.error = std::format("Path '{}' not found", path);
+            return target;
+        }
+        target.name = selector.substr(slash + 1);
+    }
+
+    if (target.name.starts_with('#')) {
+        const auto id = parseExportId(target.name);
+        if (!id) {
+            target.error = std::format("Invalid export id '{}'", target.name);
+            return target;
+        }
+        target.resolved = exports_.resolveExport(*id);
+        if (target.resolved) target.name = exports_.name(*id);
+    } else {
+        // Only visible names: `role()` would register every unknown word as a role.
+        for (const auto entry : exports_.available(target.node))
+            if (exports_.name(entry) == target.name) {
+                target.resolved = exports_.resolve(entry.role, target.node);
+                break;
+            }
+    }
+    return target;
+}
+
+void CommandDispatcher::completeSelector(Lattice::NodeId current, std::string_view word, bool exports,
+                                         std::vector<std::string>& result) const {
+    const size_t slash = word.rfind('/');
+    const std::string_view dir = slash == std::string_view::npos ? std::string_view{} : word.substr(0, slash + 1);
+    const std::string_view stem = word.substr(dir.size());
+    if (stem.starts_with('#')) return;
+    const Lattice::NodeId node = dir.empty() ? current : resolveTreePath(tree_, current, dir);
+    if (node == Lattice::InvalidNodeId) return;
+
+    for (Lattice::NodeId child : tree_.children(node))
+        if (const auto label = tree_.label(child); label.starts_with(stem))
+            result.push_back(std::format("{}{}/", dir, label));
+    if (!exports) return;
+    for (const auto entry : exports_.available(node))
+        if (const auto name = exports_.name(entry); name.starts_with(stem))
+            result.push_back(std::format("{}{}", dir, name));
+}
+
+std::vector<std::string> CommandDispatcher::complete(Lattice::NodeId current, std::string_view text) const {
+    // Only the last command of a chain or a pipeline is being typed.
+    const auto link = splitChain(text).back().command;
+    const auto pipeline = splitPipeline(link);
+    const std::string_view part = pipeline.filters.empty() ? pipeline.command : pipeline.filters.back();
+    const std::string_view typed = text.substr(part.data() - text.data());
+    const size_t separator = typed.find_first_of(" \t");
+
+    std::vector<std::string> words;
+    std::string_view word = typed;
+    if (!pipeline.filters.empty()) {
+        if (separator == std::string_view::npos)
+            for (const auto name : filterNames())
+                if (name.starts_with(typed)) words.emplace_back(name);
+    } else if (separator == std::string_view::npos) {
+        completeSelector(current, typed, true, words);
+    } else {
+        const std::string_view selector = typed.substr(0, separator);
+        word = typed.substr(std::min(typed.find_first_not_of(" \t", separator), typed.size()));
+        if (selector == "cd") {
+            completeSelector(current, word, false, words);
+        } else if (selector == "reset") {
+            if (word.find_first_of(" \t") == std::string_view::npos) completeSelector(current, word, true, words);
+        } else if (const auto target = resolve(current, selector); target.resolved.set) {
+            // A value of a param: its choices.
+            for (const auto& option : exports_.rules(target.resolved.id).choices)
+                if (auto value = option.toString(); value.starts_with(word)) words.push_back(std::move(value));
+        }
+    }
+
+    std::ranges::sort(words);
+    words.erase(std::ranges::unique(words).begin(), words.end());
+    std::vector<std::string> lines;
+    for (const auto& candidate : words)
+        if (candidate.size() > word.size())
+            lines.push_back(std::string(text.substr(0, word.data() - text.data())) + candidate);
+    return lines;
+}
+
+CommandDispatcher::Executed CommandDispatcher::execute(Terminal& terminal, std::string_view command) const {
     command = trim(command);
-    if (command.empty()) return;
+    if (command.empty()) return {true};
 
     const size_t separator = command.find_first_of(" \t");
     std::string_view selector = command.substr(0, separator);
@@ -94,40 +184,31 @@ void CommandDispatcher::execute(Terminal& terminal, std::string_view command) co
     }
 
     try {
-        Lattice::ResolvedExport resolved;
-        std::string_view name = selector;
-        if (selector.starts_with('#')) {
-            const auto id = parseExportId(selector);
-            if (!id) {
-                reply(terminal, Level::Warning, std::format("Invalid export id '{}'", selector));
-                return;
-            }
-            resolved = exports_.resolveExport(*id);
-            if (resolved) name = exports_.name(*id);
-        } else {
-            resolved = exports_.resolve(exports_.role(selector), terminal.current());
+        auto [node, resolved, name, error] = resolve(terminal.current(), selector);
+        if (!error.empty()) {
+            reply(terminal, Level::Warning, error);
+            return {};
         }
-
         if (!resolved) {
             reply(terminal, Level::Warning, std::format("Unknown command '{}'", selector));
-            return;
+            return {};
         }
 
         if (reset) {
             if (!resolved.set) {
                 reply(terminal, Level::Warning, "reset expects a parameter");
-                return;
+                return {};
             }
             exports_.reset(resolved);
             reply(terminal, std::format("Override '{}' removed; current value is unchanged", name));
-            return;
+            return {true, resolved.id};
         }
 
         if (resolved.invoke) {
             const auto sourceArguments = parseArguments(argument);
             if (!sourceArguments) {
                 reply(terminal, Level::Warning, "Invalid quoted argument");
-                return;
+                return {};
             }
 
             if (sourceArguments->size() < resolved.requiredArguments ||
@@ -139,7 +220,7 @@ void CommandDispatcher::execute(Terminal& terminal, std::string_view command) co
                 reply(terminal, Level::Warning,
                       std::format("Action '{}' expects {} argument(s), received {}", name, expected,
                                   sourceArguments->size()));
-                return;
+                return {};
             }
 
             std::vector<Lattice::Value> arguments;
@@ -150,20 +231,19 @@ void CommandDispatcher::execute(Terminal& terminal, std::string_view command) co
                 if (!value) {
                     reply(terminal, Level::Warning,
                           std::format("Invalid argument {} for action '{}'", index + 1, name));
-                    return;
+                    return {};
                 }
                 arguments.push_back(std::move(*value));
             }
 
-            const Lattice::NodeId previous = terminal.current();
-            Lattice::ActionContext context{previous};
+            Lattice::ActionContext context{node};
             resolved.invoke(resolved.object, context, arguments);
 
             if (!tree_.contains(context.node()))
                 throw Lattice::Exception<CommandDispatcher>("Action '{}' selected missing node #{}", name,
                                                             context.node());
 
-            if (context.node() != previous) terminal.setCurrent(context.node(), tree_.path(context.node()));
+            if (context.node() != node) terminal.setCurrent(context.node(), tree_.path(context.node()));
 
             std::string output;
             for (const Lattice::ActionOutput& item : context.output()) {
@@ -178,12 +258,12 @@ void CommandDispatcher::execute(Terminal& terminal, std::string_view command) co
                 output += std::format("Unsupported action view '{}'\n", view.type());
             }
             if (!output.empty()) terminal.write(output);
-            return;
+            return {true, resolved.id};
         }
 
         if (!resolved.get) {
             reply(terminal, Level::Warning, std::format("Export '{}' is not readable", name));
-            return;
+            return {};
         }
 
         const Lattice::Value current = resolved.get(resolved.object);
@@ -197,25 +277,27 @@ void CommandDispatcher::execute(Terminal& terminal, std::string_view command) co
                     if (option.toString() == menu.current) menu.selected = menu.options.size();
                     menu.options.push_back(option.toString());
                 }
-                if (terminal.openMenu(menu)) return;
+                if (terminal.openMenu(menu)) return {true, resolved.id};
             }
             reply(terminal, std::format("{} = {}{}", name, current.toString(), formatRules(rules)));
-            return;
+            return {true, resolved.id};
         }
 
         const auto value = parseValue(argument, current);
         if (!value || !resolved.set) {
             reply(terminal, Level::Warning, std::format("Cannot assign '{}' to '{}'", argument, name));
-            return;
+            return {};
         }
 
         if (const auto result = exports_.set(resolved, *value); !result) {
             refused(terminal, name, argument, result.rejection(), exports_.rules(resolved.id));
-            return;
+            return {};
         }
         reply(terminal, std::format("{} = {}", name, resolved.get(resolved.object).toString()));
+        return {true, resolved.id};
     } catch (const std::exception& error) {
         reply(terminal, Level::Error, std::format("Command failed: {}", error.what()));
+        return {};
     }
 }
 

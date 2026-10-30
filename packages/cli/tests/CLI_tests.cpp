@@ -14,6 +14,7 @@
 
 #include <cli/CLI.hpp>
 #include <cli/Command.hpp>
+#include <cli/Filter.hpp>
 #include <cli/ValueParser.hpp>
 
 using namespace Lattice;
@@ -63,6 +64,30 @@ TEST(CLI_parsesArguments, Lattice::Fixture) {
     REQUIRE((!Console::parseArguments("\"unfinished").has_value()), "unfinished quote");
 }
 
+TEST(CLI_splitsChains, Lattice::Fixture) {
+    const auto links = Console::splitChain("a 1; b \"x;y\" && c 'p&&q' \\; d;");
+    REQUIRE((links.size() == 4), "link count");
+    REQUIRE((links[0].command == "a 1" && !links[0].afterSuccess), "first link");
+    REQUIRE((links[1].command == "b \"x;y\"" && !links[1].afterSuccess), "quoted separator");
+    REQUIRE((links[2].command == "c 'p&&q' \\; d" && links[2].afterSuccess), "&& and escaped separator");
+    REQUIRE((links[3].command.empty()), "trailing separator");
+}
+
+TEST(CLI_filtersOutput, Lattice::Fixture) {
+    const auto pipeline = Console::splitPipeline("tree | grep 'a|b' | head 2");
+    REQUIRE((pipeline.command == "tree" && pipeline.filters.size() == 2 && pipeline.filters[0] == "grep 'a|b'"),
+            "quoted bar is no pipe");
+
+    const std::string output = "\033[31mDt\033[0m = 1\nshape = box\nmode = fast";
+    REQUIRE((Console::applyFilter("grep dt", output) == "\033[31mDt\033[0m = 1\n"), "match without colors, keep them");
+    REQUIRE((Console::applyFilter("grep -v dt", output) == "shape = box\nmode = fast"), "inverted");
+    REQUIRE((Console::applyFilter("grep 31m", output) == ""), "escape codes are not text");
+    REQUIRE((Console::applyFilter("tail 1", output) == "mode = fast"), "tail");
+    REQUIRE((Console::applyFilter("head 9", output) == output), "head beyond the end");
+    REQUIRE((Console::applyFilter("count", output) == "3\n"), "count");
+    REQUIRE((!Console::applyFilter("sort", output) && !Console::applyFilter("head x", output)), "wrong filters");
+}
+
 TEST(CLI_resolvesTreePaths, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
@@ -81,6 +106,11 @@ TEST(CLI_resolvesTreePaths, Lattice::Fixture) {
         REQUIRE((Console::resolveTreePath(tree, rootId, std::format("#{}", component.id())) == component.id()),
                 "node id");
         REQUIRE((Console::resolveTreePath(tree, rootId, "#999999") == InvalidNodeId), "missing node id");
+        REQUIRE(
+            (Console::resolveTreePath(tree, rootId, std::format("#{}/PathComponent:one", folderId)) == component.id()),
+            "node id is a segment like a name");
+        REQUIRE((Console::resolveTreePath(tree, component.id(), std::format("../#{}/..", component.id())) == folderId),
+                "node id inside a path");
     }
     runtime.nodes.ops.destroyBranch(rootId);
 }
@@ -110,7 +140,7 @@ TEST(CLI_servesScriptedTerminal, Lattice::Fixture) {
                 "cd moved terminal");
         REQUIRE((terminal->output.find("Unknown command 'nope'") != std::string::npos), "unknown command reported");
         REQUIRE((terminal->output.find("38;2;51;102;136m") != std::string::npos),
-                "CLI errors must use configured theme.err");
+                "CLI errors must use the configured err style");
         REQUIRE((!terminal->attached()), "closed terminal detached");
     }
     runtime.nodes.ops.destroyBranch(rootId);
@@ -191,6 +221,56 @@ TEST(CLI_assignsByExportIdWithoutContext, Lattice::Fixture) {
     runtime.nodes.ops.destroyBranch(rootId);
 }
 
+TEST(CLI_chainsCommandsAndAddressesByIdOrName, Lattice::Fixture) {
+    Context runtime;
+    const auto rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
+    {
+        NodeBuild root{rootId, runtime.nodes};
+        auto first = root.emplace<Gain>("first");
+        auto second = root.emplace<Gain>("second");
+        first.param("gain", &Gain::value);
+        const ExportId id = second.param("gain", &Gain::value);
+        auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
+        terminal->lines = {std::format("Gain:first/gain 2; #{}/gain 3", first.id()),
+                           std::format("missing && #{} 9; Gain:second/#{} 4", id, id), "nope; cd Gain:second && cd .."};
+        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
+        cli->setTerminals({terminal.get()});
+        cli.globalAction("cd", &Console::CLI::changeDirectory);
+        cli->run([&] { cli->processCommands(); });
+        REQUIRE((first->value == 3), "a node path by name and by id address the same param");
+        REQUIRE((second->value == 4), "&& skips after a failure, ; continues");
+        REQUIRE((terminal->current() == rootId), "commands of a chain share navigation");
+    }
+    runtime.nodes.ops.destroyBranch(rootId);
+}
+
+TEST(CLI_findsInTreeAndExports, Lattice::Fixture) {
+    Context runtime;
+    const auto rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
+    {
+        NodeBuild root{rootId, runtime.nodes};
+        auto deep = root.branch("outer").branch("inner").emplace<Gain>("needle");
+        deep.param("gain", &Gain::value);
+        root.emplace<Gain>("hay").param("level", &Gain::value);
+        auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
+        terminal->lines = {"tree NEEDLE", "exports lev", "tree | grep hay | count; nope | grep x && tree"};
+        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
+        cli->setTerminals({terminal.get()});
+        cli.globalAction("tree", &Console::CLI::showTree);
+        cli.globalAction("exports", &Console::CLI::showExports);
+        cli->run([&] { cli->processCommands(); });
+        const auto& out = terminal->output;
+        const size_t exportsAt = out.find("Root", out.find("Root") + 1);
+        REQUIRE((out.find("inner") < exportsAt && out.find("needle") < exportsAt), "tree keeps the path to a match");
+        REQUIRE((out.find("hay") > exportsAt), "tree leaves out other nodes");
+        REQUIRE((out.find("level") > exportsAt && out.find("gain") == std::string::npos),
+                "exports keep matching names");
+        REQUIRE((out.find("\n1\n") != std::string::npos), "grep and count over a command's output");
+        REQUIRE((out.rfind("outer") < exportsAt), "&& after a failed pipe is skipped");
+    }
+    runtime.nodes.ops.destroyBranch(rootId);
+}
+
 struct Vessel {
     float dt = 0.01f;
     std::string shape = "sphere";
@@ -203,6 +283,34 @@ struct Vessel {
         return {};
     }
 };
+
+TEST(CLI_completesFromTreeAndExports, Lattice::Fixture) {
+    Context runtime;
+    const auto rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
+    {
+        NodeBuild root{rootId, runtime.nodes};
+        auto vessel = root.branch("outer").emplace<Vessel>("vessel");
+        vessel.param("mode", &Vessel::mode).choices({"fast", "exact"});
+        vessel.param("shape", &Vessel::shape);
+        root.globalAction("mark", [] {});
+        Console::CommandDispatcher commands;
+        commands.setExports(root.exports());
+        commands.setTree(root.tree());
+        using Lines = std::vector<std::string>;
+        const auto complete = [&](std::string_view text) { return commands.complete(rootId, text); };
+        REQUIRE((complete("ma") == Lines{"mark"}), "a global action by its start");
+        REQUIRE((complete("ou") == Lines{"outer/"}), "a node as a path");
+        REQUIRE((complete("outer/") == Lines{"outer/Vessel:vessel/", "outer/mark"}), "children and exports there");
+        REQUIRE((complete("outer/Vessel:vessel/m") == Lines{"outer/Vessel:vessel/mark", "outer/Vessel:vessel/mode"}),
+                "exports visible from the node");
+        REQUIRE((complete("cd o") == Lines{"cd outer/"}), "cd takes paths only");
+        REQUIRE((complete("outer/Vessel:vessel/mode e") == Lines{"outer/Vessel:vessel/mode exact"}), "choices");
+        REQUIRE((complete("mark; tree | gr") == Lines{"mark; tree | grep"}), "filters after a bar");
+        REQUIRE((complete("mark") == Lines{} && complete("nope x") == Lines{}), "nothing to add");
+        REQUIRE((runtime.nodes.context.findRole("nope") == InvalidRoleId), "unknown words register no roles");
+    }
+    runtime.nodes.ops.destroyBranch(rootId);
+}
 
 TEST(CLI_showsRefusalsAndRules, Lattice::Fixture) {
     Context runtime;

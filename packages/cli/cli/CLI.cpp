@@ -4,10 +4,12 @@
 #include <chrono>
 #include <memory>
 #include <thread>
+#include <unordered_set>
 
 #include <Lattice/tools/TreeFormatter.hpp>
 #include <lattice-logger/Logger.hpp>
 
+#include "Filter.hpp"
 #include "Progress.hpp"
 #include "ValueParser.hpp"
 
@@ -199,21 +201,29 @@ void CLI::showHelp(Lattice::ActionContext& context) const {
     context.emit(Lattice::Value{output.format().render()});
 }
 
-void CLI::showTree(Lattice::ActionContext& context) const {
-    Lattice::TreeFormatter logTree(tree_.label(context.node()), theme_);
-    bool root = true;
+void CLI::showTree(Lattice::ActionContext& context, std::optional<std::string> pattern) const {
+    const std::string needle = pattern.value_or("");
+    // Matching nodes and their ancestors up to the context node.
+    std::unordered_set<Lattice::NodeId> shown;
     for (const Lattice::TreeEntry entry : tree_.subtree(context.node())) {
-        if (root) {
-            root = false;
+        const auto info = tree_.info(entry.id);
+        if (!containsText(tree_.label(entry.id), needle) && !containsText(info.type, needle) &&
+            !containsText(info.implementation, needle))
             continue;
-        }
-        logTree.node(formatTreeNode(tree_.info(entry.id)), entry.depth - 1);
+        for (Lattice::NodeId node = entry.id; node != context.node() && shown.insert(node).second;)
+            node = tree_.parent(node);
     }
+
+    Lattice::TreeFormatter logTree(tree_.label(context.node()), theme_);
+    for (const Lattice::TreeEntry entry : tree_.subtree(context.node()))
+        if (entry.id != context.node() && shown.contains(entry.id))
+            logTree.node(formatTreeNode(tree_.info(entry.id)), entry.depth - 1);
 
     context.emit(Lattice::Value{logTree.format().render()});
 }
 
-void CLI::showExports(Lattice::ActionContext& context) const {
+void CLI::showExports(Lattice::ActionContext& context, std::optional<std::string> pattern) const {
+    const std::string needle = pattern.value_or("");
     Lattice::TreeFormatter output(tree_.label(context.node()), theme_);
 
     const auto formatOwned = [&](Lattice::ExportId id) {
@@ -236,15 +246,17 @@ void CLI::showExports(Lattice::ActionContext& context) const {
     };
     // Global exports are listed once, at the root; owners show only their local ones.
     const auto local = [&](Lattice::NodeId node) {
+        const bool all = containsText(tree_.label(node), needle);
         std::vector<Lattice::ExportId> result;
         for (Lattice::ExportId id : exports_.owned(node))
-            if (!exports_.global(id)) result.push_back(id);
+            if (!exports_.global(id) && (all || containsText(exports_.name(id), needle))) result.push_back(id);
         return result;
     };
     if (tree_.parent(context.node()) == Lattice::InvalidNodeId)
         for (const Lattice::TreeEntry entry : tree_.subtree(context.node()))
             for (Lattice::ExportId id : exports_.owned(entry.id))
-                if (exports_.global(id)) output.node(formatOwned(id), 0);
+                if (exports_.global(id) && containsText(exports_.name(id), needle))
+                    output.node(formatOwned(id), 0);
 
     // A node is shown only when it or a descendant owns exports.
     const auto owns = [&](auto&& self, Lattice::NodeId node) -> bool {
@@ -318,33 +330,70 @@ void CLI::processCommands() {
             pollProgress(request);
             continue;
         }
-        // `<command> --watch`: the command, then the progress of its node above the prompt.
-        constexpr std::string_view WatchFlag = "--watch";
-        std::string_view line = trim(request.line);
-        const bool watch = line.ends_with(WatchFlag);
-        if (watch) line = trim(line.substr(0, line.size() - WatchFlag.size()));
+        if (request.complete) {
+            Reply reply{.completion = Terminal::Completion{request.line, commands_.complete(current, request.line)}};
+            std::lock_guard lock(mutex_);
+            if (const auto session = std::ranges::find(sessions_, request.session, &Session::id);
+                session != sessions_.end() && !stop_)
+                session->replies.push_back(std::move(reply));
+            continue;
+        }
         CommandTerminal terminal;
         terminal.setCurrent(current, tree_.path(current));
         terminal.attach();
+        std::optional<Lattice::NodeId> watched;
         if (request.startup) {
             for (std::string_view name : {"logo", "config"})
                 if (exports_.resolve(exports_.role(name), current)) commands_.execute(terminal, name);
-        } else
-            commands_.execute(terminal, line);
+        } else {
+            // `a; b && c`; `<command> --watch`: the command, then the progress of its owner above the prompt.
+            constexpr std::string_view WatchFlag = "--watch";
+            bool succeeded = true;
+            for (const auto& link : splitChain(request.line)) {
+                if (link.command.empty() || (link.afterSuccess && !succeeded)) continue;
+                auto [command, filters] = splitPipeline(link.command);
+                const bool watch = command.ends_with(WatchFlag);
+                if (watch) command = trim(command.substr(0, command.size() - WatchFlag.size()));
+                const size_t mark = terminal.output.size();
+                auto executed = commands_.execute(terminal, command);
+                // `| grep …`: filters see only this command's output.
+                for (const auto filter : filters) {
+                    auto filtered = applyFilter(filter, std::string_view(terminal.output).substr(mark));
+                    terminal.output.resize(mark);
+                    if (!filtered) {
+                        terminal.output +=
+                            TextFormatter::format(theme_, "<err>{}</>\n", Lattice::TextMarkup::escape(filtered.error()))
+                                .render();
+                        executed.ok = false;
+                        break;
+                    }
+                    if (!filtered->empty() && filtered->back() != '\n') *filtered += '\n';
+                    terminal.output += *filtered;
+                }
+                succeeded = executed.ok;
+                if (watch && executed.ok) watched = owner(executed.id);
+            }
+        }
         {
             std::lock_guard lock(mutex_);
             const auto session = std::ranges::find(sessions_, request.session, &Session::id);
             if (session == sessions_.end() || stop_) continue; // Removed or stopped during the command.
             session->current = terminal.current();
             --session->pending;
-            if (watch) {
+            if (watched) {
                 const auto now = std::chrono::steady_clock::now();
-                session->watch = Session::Watch{.node = current, .next = now, .sampled = now};
+                session->watch = Session::Watch{.node = *watched, .next = now, .sampled = now};
             }
             session->replies.push_back(
                 {std::move(terminal.output), terminal.current(), std::move(terminal.path), std::move(terminal.menu)});
         }
     }
+}
+
+Lattice::NodeId CLI::owner(Lattice::ExportId id) const {
+    for (const Lattice::TreeEntry entry : tree_.subtree(root_))
+        if (std::ranges::contains(exports_.owned(entry.id), id)) return entry.id;
+    return root_;
 }
 
 void CLI::pollProgress(const Request& request) {
@@ -444,6 +493,7 @@ void CLI::run(const std::function<void()>& idle) {
 void CLI::deliver(Terminal& terminal, Reply& reply) {
     if (!reply.path.empty()) terminal.setCurrent(reply.current, std::move(reply.path));
     if (reply.status) terminal.setStatus(std::move(*reply.status));
+    if (reply.completion) terminal.complete(std::move(*reply.completion));
     if (!reply.text.empty()) terminal.write(reply.text);
     if (!reply.menu || terminal.openMenu(*reply.menu)) return;
     std::string options;
@@ -477,6 +527,8 @@ bool CLI::pollTerminals() {
                 requests_.push_back({session.id, std::move(*input.line)});
                 ++session.pending;
             }
+            if (input.complete)
+                requests_.push_back({.session = session.id, .line = std::move(*input.complete), .complete = true});
             session.closed = input.closed;
         }
         if (session.closed && !session.pending)
