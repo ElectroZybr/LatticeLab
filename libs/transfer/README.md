@@ -175,7 +175,7 @@ FIFO-запись, импорт внешней памяти, изменение 
 | `<transfer/Storage.hpp>` | StorageAPI, StorageProviderAPI, backend-defined StorageRequirementsAPI |
 | `<transfer/Snapshot.hpp>` | Snapshot/ReadLease и Candidate с сохранением исходного Stamp |
 | `<transfer/TransferJob.hpp>` | Проверенная move-only задача full/delta с pin источника и базы |
-| `<transfer/Operation.hpp>` | Operation и backend-owned OperationSource, результат/completion/статистика/advisory cancel |
+| `<transfer/Operation.hpp>` | Operation и backend-owned OperationSource, результат/completion/статистика/прогресс/advisory cancel |
 | `<transfer/Transport.hpp>` | TransferIntent/TransportSupport, TransportAPI::inspect/start/admission/close/drain |
 | `<transfer/Executor.hpp>` | ExecutorAPI::post и необязательный ProgressAPI::progress |
 
@@ -199,6 +199,14 @@ source, base и destination независимо от пользовательс
 После успеха Operation::result возвращает точную версию. Потеря публичного Operation не
 отменяет работу. Разрушение OperationSource до quiescence является ошибкой backend,
 аналогично преждевременному разрушению CompletionSource.
+
+Прогресс: `TransferJob` несёт `Async::ProgressInterest` того, кто запросил передачу (интерес
+заводится до `start`, потому что синхронный backend заканчивает копию внутри него). Backend
+читает `interest().watched()` один раз на задание. Без наблюдателя копия идёт целиком, с ним —
+кусками, и после каждого куска backend сообщает `OperationSource::advance`. `Operation::progress`
+отвечает в байтах диапазонов задания с любого потока. CPU-транспорт режет копию на куски по 64 МиБ:
+куски меньше порога non-temporal stores в glibc (~¾ L3) идут через кэш и стоят около 50%
+(бенч `TransferProgress`). Для CPU фича сомнительна — копия обычно короче кадра.
 
 Проверочный сторонний адаптер — `tests/ExternalAdapter.cpp`, отдельная единица трансляции:
 только публичные заголовки, собственные storage/provider/transport, без CPU backend и

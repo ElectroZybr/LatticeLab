@@ -5,6 +5,9 @@
 
 namespace Transfer::Cpu {
 using Error = Lattice::Exception<Transport>;
+// Above glibc's non-temporal threshold (~3/4 of L3): smaller chunks copy through the cache
+// and cost ~50% (TransferProgress bench). Doubtful for CPU: a whole copy is shorter than a frame.
+constexpr std::uint64_t WatchedChunk = std::uint64_t{64} << 20;
 TransportSupport Transport::inspect(const TransferIntent& intent) const {
     if (closed_ || intent.requirements || !dynamic_cast<const Storage*>(&intent.source.storage()) ||
         !dynamic_cast<const Provider*>(&intent.destination))
@@ -35,8 +38,16 @@ Operation Transport::start(TransferJob job) {
             std::ranges::copy(map(base), to.begin());
             prepared = to.size();
         }
-        for (auto range : transfer.ranges().ranges())
-            std::copy_n(from.begin() + range.offset, range.size, to.begin() + transfer.place(range));
+        if (transfer.interest().watched())
+            for (auto range : transfer.ranges().ranges())
+                for (std::uint64_t at = 0; at < range.size; at += WatchedChunk) {
+                    const auto size = std::min(WatchedChunk, range.size - at);
+                    std::copy_n(from.begin() + range.offset + at, size, to.begin() + transfer.place(range) + at);
+                    work.advance(size);
+                }
+        else
+            for (auto range : transfer.ranges().ranges())
+                std::copy_n(from.begin() + range.offset, range.size, to.begin() + transfer.place(range));
         const auto copied = transfer.ranges().bytes();
         work.succeed({copied, copied, prepared});
     } catch (...) { work.fail(std::current_exception()); }

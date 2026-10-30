@@ -15,6 +15,8 @@ public:
     Completion completion() const;
     Snapshot result() const; // exact target, even if Replica has since advanced
     TransferStats stats() const;
+    /// Bytes of the job's ranges copied so far; moves in steps only while the job's interest is watched.
+    Async::Progress progress() const;
     void requestCancel() const;
 
 private:
@@ -34,6 +36,7 @@ public:
     Operation operation() const;
     TransferJob& job(); // backend owner only; invalid after succeed/fail
     bool cancelRequested() const;
+    void advance(std::uint64_t bytes); // any thread
     bool succeed(TransferStats stats = {});
     bool fail(std::exception_ptr error, TransferStats stats = {});
 

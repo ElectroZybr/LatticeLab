@@ -7,9 +7,11 @@
 namespace Transfer {
 using Error = Lattice::Exception<Operation>;
 TransferJob::TransferJob(Snapshot source, Candidate destination, TransferMode mode, RangeSet ranges,
-                         std::optional<Snapshot> base, std::optional<Projection> projection)
+                         std::optional<Snapshot> base, std::optional<Projection> projection,
+                         Async::ProgressInterest interest)
     : source_(std::move(source)), destination_(std::move(destination)), mode_(mode),
-      ranges_(source_.layout().bytes, ranges.ranges()), base_(std::move(base)), projection_(std::move(projection)) {
+      ranges_(source_.layout().bytes, ranges.ranges()), base_(std::move(base)), projection_(std::move(projection)),
+      interest_(std::move(interest)) {
     const auto layout = projection_ ? projection_->layout(source_.layout()) : source_.layout();
     if (destination_.stamp() != source_.stamp() || destination_.storage().layout() != layout)
         throw Error("Transfer destination must preserve the source stamp and its (projected) layout");
@@ -29,7 +31,9 @@ TransferJob::TransferJob(Snapshot source, Candidate destination, TransferMode mo
 }
 namespace Detail {
 struct OperationState {
-    explicit OperationState(TransferJob job) : job(std::move(job)) {}
+    explicit OperationState(TransferJob job) : total(job.ranges().bytes()), job(std::move(job)) {}
+    const std::uint64_t total;
+    std::atomic<std::uint64_t> advanced{};
     std::mutex mutex;
     std::optional<TransferJob> job;
     std::optional<Snapshot> result;
@@ -50,6 +54,17 @@ TransferStats Operation::stats() const {
     std::lock_guard lock(state_->mutex);
     return state_->stats;
 }
+Async::Progress Operation::progress() const {
+    const auto status = completion().status();
+    const auto done =
+        status == Completion::Status::Ready ? state_->total : state_->advanced.load(std::memory_order_relaxed);
+    return {.phase = status == Completion::Status::Pending ? "transfer"
+                     : status == Completion::Status::Ready ? "done"
+                                                           : "failed",
+            .done = done,
+            .total = state_->total,
+            .unit = "bytes"};
+}
 void Operation::requestCancel() const { state_->cancel.store(true); }
 OperationSource::OperationSource(TransferJob job)
     : state_(std::make_shared<Detail::OperationState>(std::move(job))),
@@ -62,6 +77,7 @@ TransferJob& OperationSource::job() {
     return *state_->job;
 }
 bool OperationSource::cancelRequested() const { return state_->cancel.load(); }
+void OperationSource::advance(std::uint64_t bytes) { state_->advanced.fetch_add(bytes, std::memory_order_relaxed); }
 bool OperationSource::succeed(TransferStats stats) { return finish({}, stats); }
 bool OperationSource::fail(std::exception_ptr error, TransferStats stats) {
     if (!error) throw Error("Failure requires an exception");

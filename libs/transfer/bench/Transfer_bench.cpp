@@ -4,6 +4,7 @@
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
 #include <algorithm>
+#include <optional>
 #include <stdexcept>
 
 namespace {
@@ -170,5 +171,56 @@ BENCH_IMPLEMENTATION(TransferStep, Exchange, "exact", Linked) {
         auto complete = trace.span(Phase::Complete);
         auto request = data.link.request(snapshot);
         return Transfer::Cpu::map(request.read()).size();
+    });
+}
+
+// Overhead of splitting a copy so that its progress moves: a watched job copies in chunks and
+// records the position after each, an unwatched one copies whole.
+namespace {
+struct CopyInput { std::size_t bytes; };
+
+struct Copy : Lattice::Fixture {
+    using Input = CopyInput;
+    static constexpr bool Reuse = true;
+    explicit Copy(const Input& input) : source({4, 1}), snapshot(source.publish(Resident::initial(input.bytes))) {}
+    Transfer::Source source;
+    Transfer::Snapshot snapshot;
+    Transfer::Cpu::Provider destination{{2}};
+    Transfer::Cpu::Transport transport;
+};
+
+std::size_t copy(Copy& data, Run& run, const Async::ProgressInterest& interest) {
+    auto& trace = run.trace();
+    std::optional<Transfer::Candidate> candidate;
+    {
+        auto prepare = trace.span(Phase::Prepare);
+        auto write = data.destination.allocate(data.snapshot.layout());
+        std::ranges::fill(Transfer::Cpu::map(write), std::byte{1}); // no page faults in the copy
+        candidate.emplace(data.snapshot, std::move(write));
+    }
+    const Transfer::ByteRange all{0, data.snapshot.layout().bytes};
+    auto transfer = trace.span(Phase::TransferIn);
+    auto operation = data.transport.start({data.snapshot,
+                                           std::move(*candidate),
+                                           Transfer::TransferMode::Full,
+                                           Transfer::RangeSet{all.size, std::span{&all, 1}},
+                                           {},
+                                           {},
+                                           interest});
+    return operation.progress().done;
+}
+}
+BENCH_GROUP(TransferProgress) { bench.config.sizes = {1u << 20, 16u << 20, 64u << 20, 256u << 20, 1u << 30}; }
+BENCH_WORK(TransferProgress, CpuCopy, CopyInput, "copy N bytes with the CPU transport") {
+    work.input([](std::size_t n) { return CopyInput{n}; });
+}
+BENCH_IMPLEMENTATION(TransferProgress, CpuCopy, "whole", Copy) {
+    impl.measure([](Copy& data, Run& run) { return copy(data, run, {}); });
+}
+BENCH_IMPLEMENTATION(TransferProgress, CpuCopy, "chunks", Copy) {
+    impl.measure([](Copy& data, Run& run) {
+        Async::ProgressInterest interest;
+        auto watch = interest.watch();
+        return copy(data, run, interest);
     });
 }

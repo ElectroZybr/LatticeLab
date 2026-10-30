@@ -1,6 +1,7 @@
 #include <lattice-test/Tests.hpp>
 #include <transfer/Transfer.hpp>
 #include <transfercpu/Storage.hpp>
+#include <transfercpu/Transport.hpp>
 #include <Lattice/tools/Exception.hpp>
 #include <algorithm>
 #include <atomic>
@@ -260,5 +261,44 @@ TEST(Transfer_replicas, Lattice::Fixture) {
     for (int i = 0; i != 100; ++i) replica.publish(source.publish(bytes(16, static_cast<unsigned char>(i))));
     for (auto& reader : readers) reader.join();
     REQUIRE((valid), "Concurrent readers see whole immutable versions");
+}
+TEST(Transfer_cpuWatchedCopySplitsAcrossChunks, Lattice::Fixture) {
+    constexpr std::size_t Size = (std::size_t{130} << 20) + 3;
+    auto write = Cpu::allocate(Host, {Size, 64, 1});
+    auto data = Cpu::map(write);
+    for (std::size_t i = 0; i != Size; ++i) data[i] = std::byte(i * 7 + i / 251);
+    Source source{Dataset};
+    const auto snapshot = source.publish(std::move(write));
+    Cpu::Provider destination{Host};
+    Cpu::Transport transport;
+    const ByteRange ranges[]{{0, Size}}; // crosses 64 MiB chunk borders, ends inside a chunk
+    auto copy = [&](const Async::ProgressInterest& interest) {
+        auto candidate = destination.allocate(snapshot.layout());
+        auto operation = transport.start({snapshot,
+                                          Candidate{snapshot, std::move(candidate)},
+                                          TransferMode::Full,
+                                          RangeSet{Size, std::span{ranges}},
+                                          {},
+                                          {},
+                                          interest});
+        return operation;
+    };
+    Async::ProgressInterest interest;
+    REQUIRE(!interest.watched());
+    auto watch = interest.watch();
+    auto moved = std::move(watch);
+    REQUIRE((interest.watched()), "a moved watch still holds interest");
+    auto watched = copy(interest);
+    moved.reset();
+    REQUIRE((!interest.watched()), "interest ends with the last watch");
+    auto plain = copy(interest);
+    const auto progress = watched.progress();
+    REQUIRE((progress.phase == "done" && progress.done == progress.total &&
+             progress.total == RangeSet{Size, std::span{ranges}}.bytes()),
+            "a finished copy reports all its bytes");
+    auto a = watched.result().read(), b = plain.result().read();
+    REQUIRE((std::ranges::equal(Cpu::map(a), data) && std::ranges::equal(Cpu::map(b), data)),
+            "split and whole copies write the source bytes");
+    transport.close();
 }
 }
