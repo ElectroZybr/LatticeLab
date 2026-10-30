@@ -1,0 +1,129 @@
+#pragma once
+
+#include <chrono>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <async/Result.hpp>
+#include <control/Endpoint.hpp>
+#include <control/Handshake.hpp>
+
+namespace Nodes {
+
+/**
+ @brief This node in the network of nodes: listens, connects, answers and asks.
+
+ Every connection starts with a handshake both ways; an incompatible peer is refused with the
+ reasons. Ready peers are pinged for latency; silence beyond the timeout marks a peer lost.
+ `exec` runs a command line on a peer and resolves with its output or fails on timeout. Only
+ the owner thread uses it: `serve` from its maintain.
+*/
+class Network {
+public:
+    /// Runs a command line of a peer here and returns what it printed.
+    using Run = std::function<std::string(std::string_view line)>;
+
+    /// Lost — silent past `silence`; Left — said goodbye. Both come back with its next handshake.
+    enum class State { Connecting, Ready, Refused, Lost, Left };
+    static std::string_view stateName(State state) {
+        constexpr std::string_view names[] = {"connecting", "ready", "refused", "lost", "left"};
+        return names[size_t(state)];
+    }
+
+    struct Peer {
+        State state = State::Connecting;
+        bool incoming = false;
+        std::string key;
+        Control::Handshake handshake;
+        /// Where it can be reached: its address, a wildcard host replaced by where it came from.
+        std::string address;
+        std::string refusal;
+        std::optional<std::chrono::microseconds> latency;
+        std::chrono::steady_clock::time_point seen;
+        /// A known node was made of it: no longer a stranger, even before that node claims its key.
+        bool adopted = false;
+    };
+
+    struct Timeout : std::runtime_error { using std::runtime_error::runtime_error; };
+
+    /// The node's key pair, asked for when the network starts.
+    using KeysSource = std::function<Control::Keys()>;
+
+    Network(std::string name, std::vector<Control::PackageVersion> packages, Run run, KeysSource keys);
+
+    /// This node for its peers; read when the network starts, like `listen`.
+    std::string name;
+    /// Where to listen; read when the network starts — at the first address, allow or connect.
+    std::string listen = "tcp://127.0.0.1:*";
+    std::chrono::milliseconds pingPeriod{1000};
+    std::chrono::milliseconds silence{5000};
+
+    std::string address();
+    std::string publicKey();
+    void allow(const std::string& key);
+    void forbid(const std::string& key);
+    /// A known node holds `key`: allowed, and its peer is no stranger.
+    void claim(const std::string& key);
+    void release(const std::string& key);
+    /// Ready peers that connected here with a key no known node holds.
+    std::vector<Control::PeerId> strangers() const;
+    void adopt(Control::PeerId peer);
+
+    Control::PeerId connect(const std::string& address, const std::string& key);
+    void disconnect(Control::PeerId peer);
+
+    const Peer* peer(Control::PeerId id) const;
+    /// The peer that connected here with `key`, if any.
+    std::optional<Control::PeerId> incoming(const std::string& key) const;
+    const std::unordered_map<Control::PeerId, Peer>& peers() const noexcept { return peers_; }
+
+    /// Output of `line` run on `peer`; fails when the peer refuses or is silent past `timeout`.
+    Async::Result<std::string> exec(Control::PeerId peer, std::string line, std::chrono::milliseconds timeout);
+
+    /// Shows `text` on `peer` (its log); false when the peer is not ready.
+    bool message(Control::PeerId peer, const std::string& text);
+    /// Where a peer's message goes: this node's log by default.
+    std::function<void(const Peer&, const std::string&)> onMessage;
+    /// A node became ready, was refused, went silent or left. One node may have two connections
+    /// (each side connects to the other): it is called with the best of them, when that changes.
+    std::function<void(const Peer&, State)> onState;
+
+    /// Says goodbye to every ready peer: they see this node left at once, not after the silence.
+    void leave();
+
+    /// Handles what arrived, pings, expires requests. Never waits.
+    void serve();
+
+private:
+    struct Request {
+        Control::PeerId peer;
+        std::shared_ptr<Async::ResultSource<std::string>> source;
+        std::chrono::steady_clock::time_point deadline;
+    };
+
+    Control::Endpoint& endpoint();
+    void handle(const Control::Message& message);
+    void greet(Control::PeerId peer, Peer& state, const Control::Handshake& handshake);
+    void failRequests(Control::PeerId peer, const std::string& reason);
+    void setState(Control::PeerId id, Peer& peer, State state);
+
+    KeysSource keysSource_;
+    Control::Keys keys_;
+    Control::Handshake self_;
+    Run run_;
+    std::unique_ptr<Control::Endpoint> endpoint_;
+    std::unordered_map<Control::PeerId, Peer> peers_;
+    std::unordered_map<std::string, size_t> claims_;
+    std::unordered_map<std::string, State> nodeStates_;
+    std::unordered_map<uint64_t, Request> requests_;
+    std::multimap<std::chrono::steady_clock::time_point, uint64_t> deadlines_;
+    uint64_t nextRequest_ = 1;
+    std::chrono::steady_clock::time_point nextPing_{};
+};
+
+}

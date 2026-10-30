@@ -53,12 +53,17 @@ TEST(Control_readerRefusesBadInput, Lattice::Fixture) {
 }
 
 TEST(Control_handshakeCompatibility, Lattice::Fixture) {
-    Control::Handshake here{.instance = 7, .name = "self", .packages = {{"Nodes", 1, 2, 0}, {"CLI", 1, 0, 0}}};
+    Control::Handshake here{.instance = 7,
+                            .name = "self",
+                            .address = "tcp://127.0.0.1:7401",
+                            .packages = {{"Nodes", 1, 2, 0}, {"CLI", 1, 0, 0}}};
     auto bytes = here.encode();
     Control::Reader reader{bytes};
     REQUIRE((reader.u16() == Control::Handshake::Type), "the type goes first");
     const auto there = Control::Handshake::decode(reader);
-    REQUIRE((there.instance == 7 && there.name == "self" && there.packages.size() == 2), "round trip");
+    REQUIRE((there.instance == 7 && there.name == "self" && there.address == "tcp://127.0.0.1:7401" &&
+             there.packages.size() == 2),
+            "round trip");
     REQUIRE((here.conflicts(there).empty()), "the same node is compatible");
 
     auto newer = there;

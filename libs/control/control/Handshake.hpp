@@ -11,7 +11,7 @@
 namespace Control {
 
 /// Bumped on any change of a message layout: peers with another version refuse each other.
-constexpr uint32_t Protocol = 1;
+constexpr uint32_t Protocol = 2;
 
 struct PackageVersion {
     std::string id;
@@ -26,6 +26,8 @@ struct Handshake {
     /// New at every start of the process: a restarted node is another one.
     uint64_t instance = 0;
     std::string name;
+    /// Where the node listens, as it bound it: a wildcard host is the peer's to fill in.
+    std::string address;
     std::vector<PackageVersion> packages;
 
     Bytes encode() const {
@@ -33,6 +35,7 @@ struct Handshake {
             writer.u32(protocol);
             writer.u64(instance);
             writer.string(name);
+            writer.string(address);
             writer.u32(static_cast<uint32_t>(packages.size()));
             for (const auto& package : packages) {
                 writer.string(package.id);
@@ -51,6 +54,7 @@ struct Handshake {
         if (handshake.protocol != Protocol) return handshake;
         handshake.instance = reader.u64();
         handshake.name = reader.string();
+        handshake.address = reader.string();
         handshake.packages.resize(reader.count(16));
         for (auto& package : handshake.packages) {
             package.id = reader.string();

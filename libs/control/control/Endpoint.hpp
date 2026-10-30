@@ -51,6 +51,8 @@ public:
 
     /// Incoming peers with this public key are accepted; all others are refused.
     void allow(const std::string& publicKey);
+    /// No longer accepted from now on; a peer already connected stays.
+    void forbid(const std::string& publicKey);
 
     /// A connection to the node at `address` holding `serverKey`; ZeroMQ reconnects it on loss.
     PeerId connect(const std::string& address, const std::string& serverKey);
@@ -58,6 +60,8 @@ public:
 
     /// The peer's public key, Z85.
     std::optional<std::string> keyOf(PeerId peer) const;
+    /// The IP an incoming peer connected from.
+    std::optional<std::string> hostOf(PeerId peer) const;
 
     /// False when the peer is unknown or gone, or its queue is full.
     bool send(PeerId peer, std::span<const std::byte> bytes);

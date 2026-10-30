@@ -59,6 +59,17 @@ public:
         source_.succeed();
     }
 
+    /// Resolves with `value` once known elsewhere (an answer from the network); false when already resolved.
+    template<class... V>
+    bool set(V&&... value) {
+        if (source_.completion().status() != Completion::Status::Pending) return false;
+        if constexpr (!std::is_void_v<T>) value_->emplace(std::forward<V>(value)...);
+        return source_.succeed();
+    }
+
+    /// Fails with `error`; false when already resolved.
+    bool fail(std::exception_ptr error) { return source_.fail(std::move(error)); }
+
 private:
     CompletionSource source_;
     std::shared_ptr<Detail::ResultValue<T>> value_ = std::make_shared<Detail::ResultValue<T>>();

@@ -35,7 +35,8 @@ Bytes bytesOf(const zmq::message_t& message) {
 }
 
 void configure(zmq::socket_t& socket) {
-    socket.set(zmq::sockopt::linger, 0);
+    // Closing keeps a moment for what is queued (a goodbye), never longer.
+    socket.set(zmq::sockopt::linger, 200);
     // A peer that sends more is disconnected: a corrupt or hostile stream.
     socket.set(zmq::sockopt::maxmsgsize, MaxMessage);
 }
@@ -64,6 +65,7 @@ struct Endpoint::Impl {
     struct Incoming {
         std::string route;
         std::string key;
+        std::string host;
     };
     std::unordered_map<PeerId, Incoming> incoming;
     std::unordered_map<std::string, PeerId> routes;
@@ -95,7 +97,8 @@ struct Endpoint::Impl {
         if (!zmq::recv_multipart(router, std::back_inserter(parts), zmq::recv_flags::dontwait)) return std::nullopt;
         if (parts.size() != 2) return std::nullopt;
         auto [route, added] = routes.try_emplace(parts[0].to_string(), next);
-        if (added) incoming.emplace(next++, Incoming{route->first, parts[1].gets("User-Id")});
+        if (added)
+            incoming.emplace(next++, Incoming{route->first, parts[1].gets("User-Id"), parts[1].gets("Peer-Address")});
         return Message{route->second, bytesOf(parts[1])};
     }
 };
@@ -124,6 +127,8 @@ const std::string& Endpoint::publicKey() const { return impl_->keys.publicKey; }
 
 void Endpoint::allow(const std::string& publicKey) { impl_->allowed.insert(binaryKey(publicKey)); }
 
+void Endpoint::forbid(const std::string& publicKey) { impl_->allowed.erase(binaryKey(publicKey)); }
+
 PeerId Endpoint::connect(const std::string& address, const std::string& serverKey) {
     binaryKey(serverKey);
     zmq::socket_t socket{impl_->context, zmq::socket_type::dealer};
@@ -150,6 +155,11 @@ void Endpoint::disconnect(PeerId peer) {
 std::optional<std::string> Endpoint::keyOf(PeerId peer) const {
     if (auto found = impl_->outgoing.find(peer); found != impl_->outgoing.end()) return found->second.key;
     if (auto found = impl_->incoming.find(peer); found != impl_->incoming.end()) return found->second.key;
+    return std::nullopt;
+}
+
+std::optional<std::string> Endpoint::hostOf(PeerId peer) const {
+    if (auto found = impl_->incoming.find(peer); found != impl_->incoming.end()) return found->second.host;
     return std::nullopt;
 }
 
