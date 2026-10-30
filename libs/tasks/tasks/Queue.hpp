@@ -1,10 +1,12 @@
 #pragma once
 
+#include <async/Result.hpp>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
 #include <future>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <type_traits>
@@ -37,14 +39,31 @@ public:
         wake_.notify_all();
     }
 
+    /// Run `task` like post(); the result carries its value or its exception.
+    template<class F>
+    auto submit(F&& task) -> Async::Result<std::invoke_result_t<std::decay_t<F>&>> {
+        using Value = std::invoke_result_t<std::decay_t<F>&>;
+        auto source = std::make_shared<Async::ResultSource<Value>>();
+        auto result = source->result();
+        post([source, task = std::forward<F>(task)]() mutable { source->run(task); });
+        return result;
+    }
+
     /// Run `task` like post() and wait for its result.
     template<class F>
-    auto call(F&& task) -> std::invoke_result_t<F&> {
-        using Result = std::invoke_result_t<F&>;
-        std::packaged_task<Result()> packaged(std::forward<F>(task));
-        auto result = packaged.get_future();
-        post([&packaged] { packaged(); });
-        return result.get();
+    auto call(F&& task) -> std::invoke_result_t<std::decay_t<F>&> {
+        auto result = submit(std::forward<F>(task));
+        if (result.status() == Async::Completion::Status::Pending) {
+            // Shared: the owner may still be inside set_value() when the waiter returns.
+            auto done = std::make_shared<std::promise<void>>();
+            auto ready = done->get_future();
+            auto subscription = result.subscribe([done] { done->set_value(); });
+            ready.wait();
+        }
+        if constexpr (std::is_void_v<decltype(result.get())>)
+            result.get();
+        else
+            return std::move(result.get());
     }
 
     // Owner side.

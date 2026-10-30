@@ -49,6 +49,40 @@ TEST(Tasks_ownerRunsCommandsBetweenSteps, Lattice::Fixture) {
     queue.post([&] { late = 1; });
     REQUIRE((late == 1), "after serving ends commands run on the caller");
 }
+
+TEST(Tasks_submitReturnsResultWithoutWaiting, Lattice::Fixture) {
+    Tasks::Queue queue;
+    std::atomic<bool> stop{false}, release{false};
+    std::thread owner([&] {
+        queue.beginServing();
+        while (!stop) {
+            if (release)
+                queue.runUntil(std::chrono::steady_clock::now() + std::chrono::milliseconds(5),
+                               [&] { return stop.load(); });
+            else
+                std::this_thread::yield();
+        }
+        queue.endServing();
+    });
+    while (!queue.serving()) std::this_thread::yield();
+    auto value = queue.submit([] { return 42; });
+    auto failed = queue.submit([]() -> int { throw std::runtime_error("boom"); });
+    REQUIRE((value.status() == Async::Completion::Status::Pending), "submit does not wait for the owner");
+    std::atomic<bool> notified{false};
+    auto subscription = value.subscribe([&] { notified = true; });
+    release = true;
+    queue.call([] {}); // commands run in order: both results are resolved after it
+    REQUIRE((notified && value.get() == 42), "the result carries the value");
+    REQUIRE((failed.status() == Async::Completion::Status::Failed), "the exception fails the result, not the owner");
+    bool rethrown = false;
+    try {
+        queue.call([]() -> int { throw std::runtime_error("boom"); });
+    } catch (const std::runtime_error&) { rethrown = true; }
+    REQUIRE(rethrown, "call rethrows on the caller");
+    stop = true;
+    queue.wake();
+    owner.join();
+}
 }
 
 void coversEveryRowOnce(Tasks::Pool& pool) {
