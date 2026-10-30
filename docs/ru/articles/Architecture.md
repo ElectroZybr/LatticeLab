@@ -89,6 +89,7 @@ Root
 | [Algorithms](../../../libs/algorithms/README.md) | Параллельные алгоритмы: Reduce и Scan на CPU с результатом, не зависящим от числа потоков |
 | [Async](../../../libs/async/README.md) | Completion, подписки и ленивый прогресс `ProgressAPI`: ниже Tasks и Transfer |
 | [Tasks](../../../libs/tasks/) | Очередь команд потока-владельца; пул потоков, которые стартуют один раз и спят между задачами; `Team` — доля пула одной задачи |
+| [Control](../../../libs/control/README.md) | Сеть управления между нодами: двоичные сообщения поверх ZeroMQ, ключи CurveZMQ и список разрешённых, `Handshake` с версиями протокола и пакетов |
 | [Transfer](../../../libs/transfer/README.md) | Версии, пулы, Link и CPU/WGPU-транспорт; базовая цель без GPU, адаптеры без runtime |
 | [ParticleDynamics](../../../libs/particledynamics/README.md) | Хранилище частиц и контракты симуляции |
 | [Integrators](../../../libs/integrators/README.md) | Интеграторы |
