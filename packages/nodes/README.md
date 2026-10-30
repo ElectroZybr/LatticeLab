@@ -8,8 +8,8 @@
 ```text
 Nodes
 └── self                   Machine::Node — описание машины (lattice-sysinfo), события доставок; обслуживание в maintain
-    ├── cpu0               Machine::CpuDevice [shared, DeviceAPI] — узел NUMA 0, host: домен host-памяти и пул потоков
-    └── gpu0               Machine::GpuDevice [shared, DeviceAPI] — устройство WGPU и его память; actions adapter, resources
+    ├── cpu0               Machine::CpuDevice [shared] — узел NUMA 0, host: домен host-памяти и пул потоков
+    └── gpu0               Machine::GpuDevice [shared] — устройство WGPU и его память; actions adapter, resources
 ```
 
 * **Потоки устройства CPU.** `pool()` — по потоку на логический CPU узла. Потоки стартуют
@@ -23,6 +23,8 @@ Nodes
   его удерживает, узлом он не является.
 * **Как найти устройство.** Локальный доступ — по конкретному типу:
   `mount<Machine::GpuDevice>()` → `device()`, `memory()`; `mount<Machine::CpuDevice>()` →
-  `memory()`. Роль `Machine::DeviceAPI` — для выбора места исполнения (`focus` ветки).
+  `memory()`. Роль `Machine::DeviceAPI` не публикуется: два устройства под одной ролью дали бы
+  глобальный параметр выбора, а выбирать место исполнения пока некому. Вернётся с размещением
+  ([Ресурсы и маршруты](../../docs/ru/plans/Execution.md#ресурсы-и-маршруты)).
 * **Закрытие.** Устройство уходит после своих потребителей: закрывает транспорт и само
   обслуживает свою память, пока она не опустошится.

@@ -41,7 +41,7 @@ void closeOnRetire(Lattice::ObjectBuild<Device>& device) {
 }
 
 // This machine: the node object and its devices. Consumers mount a device by its type
-// (CpuDevice, GpuDevice) for local access; DeviceAPI is the role placement chooses by.
+// (CpuDevice, GpuDevice) for local access.
 extern "C" void compose(NodeBuild root) {
     auto self = root.branch("self");
     auto node = self.construct<Machine::Node>();
@@ -53,7 +53,7 @@ extern "C" void compose(NodeBuild root) {
     if (numa.empty()) numa.emplace_back();
     uint64_t domain = 1;
     for (size_t i = 0; i < numa.size(); ++i) {
-        auto cpu = self.emplaceShared<Machine::CpuDevice, Machine::DeviceAPI>(
+        auto cpu = self.emplaceShared<Machine::CpuDevice>(
             std::format("cpu{}", i), numa[i], Transfer::DomainId{domain++}, node->events(), i == 0,
             std::chrono::microseconds{50}, coresOf(node->info(), numa[i]));
         cpu.action("pool", [](Machine::CpuDevice& self, Lattice::ActionContext& context) {
@@ -65,8 +65,8 @@ extern "C" void compose(NodeBuild root) {
 
     // GPUs share one instance of the process: the adapters come from it.
     auto gpuInstance = std::make_shared<Wgpu::Instance>();
-    auto gpu = self.emplaceShared<Machine::GpuDevice, Machine::DeviceAPI>("gpu0", gpuInstance,
-                                                                          Transfer::DomainId{domain++}, node->events());
+    auto gpu =
+        self.emplaceShared<Machine::GpuDevice>("gpu0", gpuInstance, Transfer::DomainId{domain++}, node->events());
     gpu.action("adapter", [](Machine::GpuDevice& self, Lattice::ActionContext& context) {
         context.emit(Lattice::Value{self.adapter()});
     });
