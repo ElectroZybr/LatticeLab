@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 #include <Lattice/kernel/NodeSystem.hpp>
-#include <Lattice/kernel/TableAPI.hpp>
+#include <lattice-tools/TableAPI.hpp>
 #include <stdio/IOSubsystem.hpp>
 
 namespace Serialization {

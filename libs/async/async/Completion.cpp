@@ -1,6 +1,6 @@
 #include "Completion.hpp"
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <algorithm>
 #include <mutex>
 #include <vector>

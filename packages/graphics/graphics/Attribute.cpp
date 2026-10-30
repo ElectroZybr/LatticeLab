@@ -1,6 +1,6 @@
 #include "Attribute.hpp"
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 namespace {
 

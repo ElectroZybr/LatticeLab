@@ -1,6 +1,6 @@
 #include "RenderPass.hpp"
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 using Error = Lattice::Exception<RenderPass>;
 

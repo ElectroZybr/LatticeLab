@@ -6,7 +6,7 @@
 #include <string_view>
 #include <vector>
 
-#include <Lattice/tools/ObjectRegistry.hpp>
+#include <lattice-tools/ObjectRegistry.hpp>
 #include <Lattice/kernel/Consts.hpp>
 #include <Lattice/kernel/Exports.hpp>
 #include <Lattice/kernel/NodeViews.hpp>

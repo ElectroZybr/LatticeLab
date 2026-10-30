@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include <Lattice/kernel/Restrict.hpp>
+#include <Lattice/kernel/Compiler.hpp>
 
 namespace Integrators {
 

@@ -11,8 +11,8 @@
 #include <string>
 #include <vector>
 
-#include <Lattice/kernel/TableAPI.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/TableAPI.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <transfer/BufferPool.hpp>
 #include <transfer/Projection.hpp>
 #include <transfer/Source.hpp>

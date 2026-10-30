@@ -5,7 +5,7 @@
 #include <span>
 
 #include <boundaries/Program.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <wgpu/Device.hpp>
 #include <wgpu/Resources.hpp>
 

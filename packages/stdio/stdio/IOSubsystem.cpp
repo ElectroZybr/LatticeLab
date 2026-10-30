@@ -1,7 +1,7 @@
 #include "IOSubsystem.hpp"
 #include <mutex>
 #include <utility>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 namespace {
 using Error = Lattice::Exception<IOSubsystem>;

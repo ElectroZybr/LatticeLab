@@ -4,7 +4,7 @@
 #include <type_traits>
 
 #include <glm/vec4.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 namespace Boundaries {
 

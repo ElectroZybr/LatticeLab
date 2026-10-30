@@ -279,7 +279,7 @@ Transfer::Link link{positions, gpu, transport, executor}; // тот же Link
   - [ ] Провайдер с размещением на узле NUMA и описанием домена
   - [ ] Alias между доменами когерентной памяти, копия — по замеру
 - [ ] **Память между процессами одной машины** — ноды на одной машине обмениваются через общую память без сети и копии.
-  - [ ] Провайдер общей памяти (memfd/shm) и передача идентификатора ресурса по каналу управления
+  - [ ] Провайдер общей памяти адаптером `platform/` (memfd/shm на Linux, file mapping на Windows, shm на macOS) и передача идентификатора ресурса по каналу управления
   - [ ] Alias между процессами; удержание на стороне владельца
 - [ ] **CUDA/HIP** — память устройства, pinned host, асинхронные копии с событиями.
   - [ ] Провайдер памяти устройства и pinned host
@@ -287,11 +287,12 @@ Transfer::Link link{positions, gpu, transport, executor}; // тот же Link
   - [ ] Peer-копия GPU↔GPU и CUDA IPC между процессами
   - [ ] NVLink (и xGMI у AMD): обнаружение связей через NVML, рёбра GPU↔GPU в топологии отдельно от PCIe, peer-копия и alias по NVLink, бенч ребра
 - [ ] **Interop между API** — общий буфер WGPU/Vulkan и CUDA через внешнюю память вместо копии через host
-- [ ] **Сетевой Transfer** — тот же Link между нодами, другой транспорт.
+- [ ] **Сетевой Transfer** — тот же Link между нодами, другой транспорт; базовый — TCP на всех ОС, быстрые выбираются по ребру.
   - [ ] Wire format: лимиты, checksum, endianness/schema negotiation и владение удалённым источником
   - [ ] Net transport: повтор/дубликаты/перестановка, reconnect с новой идентичностью, потеря базы → resync, подтверждение готовой версии
+  - [ ] TCP-транспорт `transfertcp` на standalone asio (epoll, IOCP, kqueue — без своего кода под ОС): Linux, Windows и macOS
   - [ ] CPU→CPU между нодами и бенч ребра между ними
-- [ ] **UCX** — TCP сейчас, RDMA (InfiniBand/RoCE) позже; active messages как вариант канала управления
+- [ ] **UCX** — только Linux: RDMA (InfiniBand/RoCE) и общая память между Linux-нодами; там, где UCX нет, ребро идёт по TCP-транспорту
 - [ ] **GPU напрямую по сети** — GPUDirect RDMA как отдельная capability после staging-маршрута
 
 ## Бэкенды вычислений

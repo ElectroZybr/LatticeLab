@@ -1,6 +1,6 @@
 #include <lattice-test/Tests.hpp>
 #include <wgpu/CommandList.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <array>
 #include <algorithm>
 #include <stdexcept>

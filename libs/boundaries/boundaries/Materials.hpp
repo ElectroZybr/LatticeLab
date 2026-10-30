@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <span>
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 #include "Laws.hpp"
 #include "Program.hpp"

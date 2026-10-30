@@ -3,7 +3,7 @@
 #include <fstream>
 #include <iterator>
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 namespace Wgpu {
 

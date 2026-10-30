@@ -2,25 +2,17 @@
 
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
-#include <Lattice/tools/TextFormatter.hpp>
+#include <lattice-tools/TextFormatter.hpp>
 
 #include "Keys.hpp"
 #include "LineEditor.hpp"
 #include "ValueParser.hpp"
 
-#if defined(_WIN32)
-#include <conio.h>
-#include <io.h>
-#include <windows.h>
-#else
-#include <poll.h>
-#include <termios.h>
-#include <optional>
-#include <unistd.h>
-#endif
+#include "platform/Platform.hpp"
 
 namespace Console {
 namespace {
@@ -55,9 +47,6 @@ size_t characterCount(std::string_view text) {
 }
 
 struct LocalTerminal::Impl {
-    static constexpr int NoInput = -1;
-    static constexpr int EndOfInput = -2;
-
     LocalTerminal& owner;
 
     explicit Impl(LocalTerminal& owner) : owner(owner) {}
@@ -66,29 +55,7 @@ struct LocalTerminal::Impl {
         std::lock_guard lock(mutex);
         if (started) return;
 
-#if defined(_WIN32)
-        interactive = _isatty(_fileno(stdin)) && _isatty(_fileno(stdout));
-        if (interactive) {
-            inputHandle = GetStdHandle(STD_INPUT_HANDLE);
-            outputHandle = GetStdHandle(STD_OUTPUT_HANDLE);
-            inputConfigured = GetConsoleMode(inputHandle, &oldInputMode) != 0;
-            outputConfigured = GetConsoleMode(outputHandle, &oldOutputMode) != 0;
-            if (inputConfigured)
-                SetConsoleMode(inputHandle,
-                               oldInputMode & ~(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT));
-            if (outputConfigured) SetConsoleMode(outputHandle, oldOutputMode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
-        }
-#else
-        interactive = isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
-        if (interactive && tcgetattr(STDIN_FILENO, &oldTermios) == 0) {
-            termios raw = oldTermios;
-            raw.c_lflag &= static_cast<tcflag_t>(~(ICANON | ECHO | IEXTEN | ISIG));
-            raw.c_iflag &= static_cast<tcflag_t>(~(IXON | ICRNL));
-            raw.c_cc[VMIN] = 0;
-            raw.c_cc[VTIME] = 0;
-            terminalConfigured = tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == 0;
-        }
-#endif
+        interactive = terminal.enter();
 
         started = true;
         if (interactive) redrawUnlocked();
@@ -106,15 +73,7 @@ struct LocalTerminal::Impl {
             std::cout << "\033[0 q\033[?25h" << std::flush;
         }
 
-#if defined(_WIN32)
-        if (inputConfigured) SetConsoleMode(inputHandle, oldInputMode);
-        if (outputConfigured) SetConsoleMode(outputHandle, oldOutputMode);
-        inputConfigured = false;
-        outputConfigured = false;
-#else
-        if (terminalConfigured) tcsetattr(STDIN_FILENO, TCSAFLUSH, &oldTermios);
-        terminalConfigured = false;
-#endif
+        terminal.leave();
 
         interactive = false;
         started = false;
@@ -154,15 +113,11 @@ struct LocalTerminal::Impl {
             if (byte < 0) {
                 std::lock_guard lock(mutex);
                 if (edited) redrawUnlocked();
-                return {.closed = byte == EndOfInput, .complete = completionRequestUnlocked()};
+                return {.closed = byte == Platform::EndOfInput, .complete = completionRequestUnlocked()};
             }
 
             std::lock_guard lock(mutex);
             if (menu) return menuKeyUnlocked(byte);
-#if defined(_WIN32)
-            // The Windows console gives Backspace as 8 and Ctrl+Backspace as 127.
-            if (byte == 8 || byte == 127) byte = byte == 8 ? 127 : 8;
-#endif
             const auto key = decodeKey(byte, [this](int timeout) { return readByte(timeout); });
             if (!key.text.empty()) {
                 editor.insert(key.text);
@@ -239,28 +194,7 @@ struct LocalTerminal::Impl {
         redrawUnlocked();
     }
 
-    int readByte(int timeoutMs) {
-#if defined(_WIN32)
-        if (timeoutMs == 0 && !_kbhit()) return NoInput;
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
-        while (!_kbhit()) {
-            if (std::chrono::steady_clock::now() >= deadline) return NoInput;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        return _getch();
-#else
-        pollfd descriptor{.fd = STDIN_FILENO, .events = POLLIN, .revents = 0};
-        const int result = ::poll(&descriptor, 1, timeoutMs);
-        if (result == 0) return NoInput;
-        if (result < 0 || (descriptor.revents & (POLLERR | POLLNVAL))) return NoInput;
-        if (descriptor.revents & POLLIN) {
-            unsigned char byte = 0;
-            const ssize_t count = ::read(STDIN_FILENO, &byte, 1);
-            return count == 1 ? byte : (count == 0 ? EndOfInput : NoInput);
-        }
-        return descriptor.revents & POLLHUP ? EndOfInput : NoInput;
-#endif
-    }
+    int readByte(int timeoutMs) { return terminal.readByte(timeoutMs); }
 
     /// Echo a submitted line in place of the prompt and keep it in the history.
     void submitUnlocked(const std::string& line) {
@@ -405,17 +339,7 @@ struct LocalTerminal::Impl {
     std::optional<Terminal::Menu> menu;
     size_t shownLines = 2;
 
-#if defined(_WIN32)
-    HANDLE inputHandle = INVALID_HANDLE_VALUE;
-    HANDLE outputHandle = INVALID_HANDLE_VALUE;
-    DWORD oldInputMode = 0;
-    DWORD oldOutputMode = 0;
-    bool inputConfigured = false;
-    bool outputConfigured = false;
-#else
-    termios oldTermios{};
-    bool terminalConfigured = false;
-#endif
+    Platform::RawTerminal terminal;
 };
 
 LocalTerminal::LocalTerminal(const KeyBindings& keys) : keys_(keys), impl_(std::make_unique<Impl>(*this)) {}

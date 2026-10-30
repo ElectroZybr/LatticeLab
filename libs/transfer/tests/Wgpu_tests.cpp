@@ -5,7 +5,7 @@
 #include <transferwgpu/Storage.hpp>
 #include <transferwgpu/Transport.hpp>
 #include <wgpu/CommandList.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <algorithm>
 #include <array>
 #include <chrono>

@@ -3,7 +3,7 @@
 #include <string_view>
 #include <vector>
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include "Native.hpp"
 
 namespace Wgpu {

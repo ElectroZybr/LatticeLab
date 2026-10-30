@@ -7,7 +7,7 @@
 #include <string>
 
 #include <toml++/toml.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 #include "Document.hpp"
 #include "ParserAPI.hpp"

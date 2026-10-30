@@ -2,7 +2,7 @@
 
 #include <vector>
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <wgpu/Native.hpp>
 
 using Error = Lattice::Exception<RenderPipeline>;

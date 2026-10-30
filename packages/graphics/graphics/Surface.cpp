@@ -7,7 +7,7 @@
 
 #include "Surface.hpp"
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <wgpu/Native.hpp>
 
 using namespace Wgpu;

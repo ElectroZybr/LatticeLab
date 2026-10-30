@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cstdint>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 namespace Parallel {
 

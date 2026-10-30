@@ -4,7 +4,7 @@
 #include <limits>
 #include <string>
 
-#include <Lattice/tools/ObjectRegistry.hpp>
+#include <lattice-tools/ObjectRegistry.hpp>
 
 #include <glm/glm.hpp>
 

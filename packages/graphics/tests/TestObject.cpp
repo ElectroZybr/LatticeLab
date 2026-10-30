@@ -5,7 +5,7 @@
 #include <iterator>
 #include <span>
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 namespace {
 

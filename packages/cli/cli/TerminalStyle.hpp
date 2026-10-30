@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-#include <Lattice/tools/TextStyle.hpp>
+#include <lattice-tools/TextStyle.hpp>
 
 namespace Console {
 

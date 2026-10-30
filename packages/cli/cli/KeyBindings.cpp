@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 #include "Keys.hpp"
 #include "ValueParser.hpp"

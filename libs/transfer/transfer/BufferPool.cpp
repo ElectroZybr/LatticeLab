@@ -1,5 +1,5 @@
 #include "BufferPool.hpp"
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <mutex>
 #include <utility>
 #include <algorithm>

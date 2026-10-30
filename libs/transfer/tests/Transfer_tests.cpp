@@ -2,7 +2,7 @@
 #include <transfer/Transfer.hpp>
 #include <transfercpu/Storage.hpp>
 #include <transfercpu/Transport.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <algorithm>
 #include <atomic>
 #include <barrier>

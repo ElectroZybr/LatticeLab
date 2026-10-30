@@ -6,7 +6,7 @@
 #include <vector>
 #include <stdexcept>
 #include <string_view>
-#include <Lattice/kernel/TableAPI.hpp>
+#include <lattice-tools/TableAPI.hpp>
 #include <data/CSR.hpp>
 #include <data/Color.hpp>
 #include <data/Columns.hpp>

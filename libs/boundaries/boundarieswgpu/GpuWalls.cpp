@@ -7,7 +7,7 @@
 #include <string>
 
 #include <boundaries/Materials.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <wgpu/ComputePass.hpp>
 #include <wgpu/ShaderFile.hpp>
 

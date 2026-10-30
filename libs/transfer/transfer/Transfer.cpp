@@ -1,6 +1,6 @@
 #include "Transfer.hpp"
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <algorithm>
 #include <atomic>
 #include <limits>

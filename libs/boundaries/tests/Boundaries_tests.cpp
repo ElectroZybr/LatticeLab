@@ -14,8 +14,8 @@
 #include <boundariescpu/Walls.hpp>
 #include <tasks/Pool.hpp>
 #include <boundariescpu/Wrap.hpp>
-#include <Lattice/tools/TypeName.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/TypeName.hpp>
+#include <lattice-tools/Exception.hpp>
 
 using namespace Boundaries;
 using namespace Boundaries::Cpu;

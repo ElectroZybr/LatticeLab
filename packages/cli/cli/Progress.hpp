@@ -4,8 +4,8 @@
 #include <optional>
 #include <string>
 
-#include <Lattice/kernel/Value.hpp>
-#include <Lattice/tools/TextFormatter.hpp>
+#include <lattice-tools/Value.hpp>
+#include <lattice-tools/TextFormatter.hpp>
 
 namespace Console {
 

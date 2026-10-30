@@ -6,7 +6,7 @@
 #include <vector>
 #include <tasks/Pool.hpp>
 #include <algorithms/Blocks.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 namespace Algorithms::Cpu {
 using Algorithms::Blocks;

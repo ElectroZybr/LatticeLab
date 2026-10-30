@@ -8,8 +8,8 @@
 #include <string_view>
 #include <vector>
 
-#include <Lattice/kernel/TableAPI.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/TableAPI.hpp>
+#include <lattice-tools/Exception.hpp>
 
 #include "Color.hpp"
 

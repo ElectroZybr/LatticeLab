@@ -3,7 +3,7 @@
 
 #include <glm/vec3.hpp>
 #include <Lattice/Composition.hpp>
-#include <Lattice/tools/TypeName.hpp>
+#include <lattice-tools/TypeName.hpp>
 #include <actions/InputTargetAPI.hpp>
 #include <boundaries/BoundarySource.hpp>
 #include <graphics/objects/Camera.hpp>

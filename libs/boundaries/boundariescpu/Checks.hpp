@@ -3,7 +3,7 @@
 #include <cmath>
 
 #include <boundaries/Space.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 #include "Geometry.hpp"
 

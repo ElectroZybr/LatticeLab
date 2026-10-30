@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-#include <Lattice/kernel/TableAPI.hpp>
+#include <lattice-tools/TableAPI.hpp>
 #include <data/SoA.hpp>
 
 #include "Device.hpp"

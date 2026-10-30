@@ -1,6 +1,6 @@
 #include "ComputePass.hpp"
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 #include "Native.hpp"
 #include "Timer.hpp"

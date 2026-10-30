@@ -1,6 +1,6 @@
 #include "Operation.hpp"
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <mutex>
 #include <utility>
 

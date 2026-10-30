@@ -22,7 +22,7 @@
 #include <wgpu/GpuSoA.hpp>
 #include <wgpu/Timer.hpp>
 #include <tasks/Workers.hpp>
-#include <Lattice/tools/TypeName.hpp>
+#include <lattice-tools/TypeName.hpp>
 
 using namespace Boundaries;
 using namespace Boundaries::Cpu;

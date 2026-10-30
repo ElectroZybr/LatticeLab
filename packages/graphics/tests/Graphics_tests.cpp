@@ -41,7 +41,7 @@
 #include "TestObject.hpp"
 #include <graphics/Viewport.hpp>
 #include <graphics/TransformMode.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 namespace {
 

@@ -15,7 +15,7 @@
 #include <particledynamics/IntegratorAPI.hpp>
 #include <particledynamics/ParticleSource.hpp>
 #include <async/Progress.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <tasks/Queue.hpp>
 #include <tasks/Team.hpp>
 #include <transfercpu/Storage.hpp>

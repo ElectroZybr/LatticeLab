@@ -6,7 +6,7 @@
 #include <string_view>
 #include <vector>
 
-#include <Lattice/kernel/Value.hpp>
+#include <lattice-tools/Value.hpp>
 #include "Lattice/kernel/Consts.hpp"
 #include "Lattice/kernel/TreeView.hpp"
 

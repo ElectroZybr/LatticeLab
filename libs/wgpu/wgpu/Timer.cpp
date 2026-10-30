@@ -2,7 +2,7 @@
 
 #include <cstring>
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 #include "Native.hpp"
 

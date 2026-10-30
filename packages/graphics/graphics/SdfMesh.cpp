@@ -8,7 +8,7 @@
 
 #include <boundarieswgpu/Codegen.hpp>
 #include <boundarieswgpu/GeometrySource.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <wgpu/CommandList.hpp>
 #include <wgpu/ComputePass.hpp>
 #include <wgpu/ShaderFile.hpp>

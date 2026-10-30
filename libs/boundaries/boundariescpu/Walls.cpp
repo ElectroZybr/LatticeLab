@@ -5,7 +5,7 @@
 #include <tuple>
 
 #include <boundaries/Materials.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 namespace Boundaries::Cpu {
 

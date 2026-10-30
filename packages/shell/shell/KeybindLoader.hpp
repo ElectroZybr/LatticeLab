@@ -3,8 +3,8 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <Lattice/tools/Exception.hpp>
-#include <Lattice/kernel/Value.hpp>
+#include <lattice-tools/Exception.hpp>
+#include <lattice-tools/Value.hpp>
 
 #include <actions/ActionRouter.hpp>
 #include <stdio/LoaderAPI.hpp>

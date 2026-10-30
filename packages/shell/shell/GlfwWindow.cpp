@@ -1,6 +1,6 @@
 #include "GlfwWindow.hpp"
 // Lattice headers go before native X11 headers: X11 defines macros such as None.
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <lattice-logger/Logger.hpp>
 
 #include <algorithm>

@@ -4,7 +4,7 @@
 #include <transfer/Executor.hpp>
 #include <transfer/Source.hpp>
 #include <transfer/Replica.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <algorithm>
 #include <stdexcept>
 

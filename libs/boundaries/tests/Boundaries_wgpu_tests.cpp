@@ -15,8 +15,8 @@
 #include <boundarieswgpu/Codegen.hpp>
 #include <boundarieswgpu/GpuGeometry.hpp>
 #include <boundarieswgpu/GpuWalls.hpp>
-#include <Lattice/tools/Exception.hpp>
-#include <Lattice/tools/TypeName.hpp>
+#include <lattice-tools/Exception.hpp>
+#include <lattice-tools/TypeName.hpp>
 #include <wgpu/CommandList.hpp>
 #include <wgpu/ComputePass.hpp>
 #include <wgpu/Device.hpp>

@@ -9,7 +9,7 @@
 #include <utility>
 #include <webgpu/wgpu.h>
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <lattice-logger/Logger.hpp>
 
 namespace Wgpu {

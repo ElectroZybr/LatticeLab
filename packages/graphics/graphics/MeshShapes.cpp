@@ -4,7 +4,7 @@
 #include <numbers>
 
 #include <glm/geometric.hpp>
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 namespace MeshShapes {
 

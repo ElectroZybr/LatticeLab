@@ -12,7 +12,7 @@
 
 #include <Lattice/kernel/NodeViews.hpp>
 #include <Lattice/kernel/TreeView.hpp>
-#include <Lattice/tools/TextFormatter.hpp>
+#include <lattice-tools/TextFormatter.hpp>
 
 #include "Command.hpp"
 #include "Terminal.hpp"

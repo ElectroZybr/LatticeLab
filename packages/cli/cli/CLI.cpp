@@ -6,7 +6,7 @@
 #include <thread>
 #include <unordered_set>
 
-#include <Lattice/tools/TreeFormatter.hpp>
+#include <lattice-tools/TreeFormatter.hpp>
 #include <lattice-logger/Logger.hpp>
 
 #include "Filter.hpp"

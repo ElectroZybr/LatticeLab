@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Lattice/tools/Exception.hpp>
+#include <lattice-tools/Exception.hpp>
 
 #include <filesystem>
 #include <string_view>

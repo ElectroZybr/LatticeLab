@@ -8,8 +8,8 @@
 #include <type_traits>
 
 #include <transfer/Types.hpp>
-#include <Lattice/tools/Exception.hpp>
-#include <Lattice/tools/TypeName.hpp>
+#include <lattice-tools/Exception.hpp>
+#include <lattice-tools/TypeName.hpp>
 
 namespace Data {
 

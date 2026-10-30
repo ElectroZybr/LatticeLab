@@ -4,7 +4,7 @@
 #include <string_view>
 #include <unordered_map>
 
-#include <Lattice/kernel/Value.hpp>
+#include <lattice-tools/Value.hpp>
 
 class Document {
 public:
