@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 
+#include <Lattice/kernel/Status.hpp>
 #include <machine/DeviceAPI.hpp>
 #include <machine/Events.hpp>
 #include <transferwgpu/Domain.hpp>
@@ -17,7 +18,12 @@ class GpuDevice final : public DeviceAPI {
 public:
     GpuDevice(std::shared_ptr<Wgpu::Instance> gpuInstance, Transfer::DomainId id, std::shared_ptr<Events> events)
         : gpuInstance_(std::move(gpuInstance)), adapter_(gpuInstance_->adapterName()), events_(std::move(events)),
-          device_(*gpuInstance_), memory_(id, device_, *events_, events_.get()) {}
+          device_(*gpuInstance_), memory_(id, device_, *events_, events_.get()) {
+        device_.onLost([this](const std::string& reason) { status.set(Lattice::Status::State::Lost, reason); });
+    }
+
+    /// Up while the GPU works; lost with the driver's reason when it is gone (reset, removed).
+    Lattice::Status status;
 
     Transfer::Wgpu::Domain& memory() override { return memory_; }
     Wgpu::Device& device() noexcept { return device_; }

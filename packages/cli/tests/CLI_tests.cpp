@@ -124,7 +124,7 @@ TEST(CLI_servesScriptedTerminal, Lattice::Fixture) {
         root.branch("folder");
         auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
         terminal->lines = {"cd folder", "ls", "nope", "cd missing"};
-        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
+        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
         cli->setTerminals({terminal.get()});
         cli.globalAction("ls", &Console::CLI::showList);
         cli.globalAction("cd", &Console::CLI::changeDirectory, {"path"});
@@ -155,7 +155,7 @@ TEST(CLI_terminalsChangeWhileServing, Lattice::Fixture) {
         auto second = root.emplace<ScriptTerminal, Console::Terminal>("second");
         first->keepOpen = true;
         second->keepOpen = true;
-        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
+        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
         cli->setTerminals({first.get()});
         std::thread worker([&] { cli->run([] {}); });
         while (!first->attached()) std::this_thread::yield();
@@ -192,7 +192,7 @@ TEST(CLI_explicitAssignmentsAndReset, Lattice::Fixture) {
         });
         auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
         terminal->lines = {"gain 4", "reset gain"};
-        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
+        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
         cli->setTerminals({terminal.get()});
         cli->run([&] { cli->processCommands(); });
         REQUIRE((gain == 4 && sets == 1 && resets == 1), "CLI records edits and reset without rewriting state");
@@ -214,7 +214,7 @@ TEST(CLI_assignsByExportIdWithoutContext, Lattice::Fixture) {
         const ExportId id = second.param("gain", &Gain::value);
         auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
         terminal->lines = {"gain 5", std::format("#{} 7", id)};
-        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
+        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
         cli->setTerminals({terminal.get()});
         cli->run([&] { cli->processCommands(); });
         REQUIRE((first->value == 1 && second->value == 7), "an export id selects its owner without Context");
@@ -234,7 +234,7 @@ TEST(CLI_chainsCommandsAndAddressesByIdOrName, Lattice::Fixture) {
         auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
         terminal->lines = {std::format("Gain:first/gain 2; #{}/gain 3", first.id()),
                            std::format("missing && #{} 9; Gain:second/#{} 4", id, id), "nope; cd Gain:second && cd .."};
-        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
+        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
         cli->setTerminals({terminal.get()});
         cli.globalAction("cd", &Console::CLI::changeDirectory, {"path"});
         cli->run([&] { cli->processCommands(); });
@@ -255,7 +255,7 @@ TEST(CLI_findsInTreeAndExports, Lattice::Fixture) {
         root.emplace<Gain>("hay").param("level", &Gain::value);
         auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
         terminal->lines = {"tree NEEDLE", "exports lev", "tree | grep hay | count; nope | grep x && tree"};
-        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
+        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
         cli->setTerminals({terminal.get()});
         cli.globalAction("tree", &Console::CLI::showTree, {"pattern"});
         cli.globalAction("exports", &Console::CLI::showExports, {"pattern"});
@@ -293,7 +293,7 @@ TEST(CLI_helpNamesActionArguments, Lattice::Fixture) {
     NodeBuild root{rootId, runtime.nodes};
     // `err` is a style of the theme: the name must stay text.
     root.action<std::string, std::optional<int64_t>>("move", [](std::string, std::optional<int64_t>) {}, {"err", "by"});
-    Console::CLI cli{root.exports(), root.tree(), rootId};
+    Console::CLI cli{root.exports(), root.tree(), root.statuses(), rootId};
     ActionContext context{rootId};
     cli.showHelp(context);
     const auto output =
@@ -308,7 +308,7 @@ TEST(CLI_helpShowsAmbiguousExports, Lattice::Fixture) {
     // Two nodes export the global `mark`: the name has no single owner.
     root.branch("a").globalAction("mark", [] {});
     root.branch("b").globalAction("mark", [] {});
-    Console::CLI cli{root.exports(), root.tree(), rootId};
+    Console::CLI cli{root.exports(), root.tree(), root.statuses(), rootId};
     ActionContext context{rootId};
     cli.showHelp(context);
     const auto& output = std::get<Value>(context.output().front()).toString();
@@ -321,7 +321,7 @@ TEST(CLI_helpHidesAmbiguousObjectsWithoutChoice, Lattice::Fixture) {
     NodeBuild root{rootId, runtime.nodes};
     root.branch("a").emplaceShared<Vessel>("vessel"); // shared: candidates of the root, no choice there
     root.branch("b").emplaceShared<Vessel>("vessel");
-    Console::CLI cli{root.exports(), root.tree(), rootId};
+    Console::CLI cli{root.exports(), root.tree(), root.statuses(), rootId};
     ActionContext context{rootId};
     cli.showHelp(context);
     REQUIRE((std::get<Value>(context.output().front()).toString().find("ambiguous") == std::string::npos),
@@ -335,7 +335,7 @@ TEST(CLI_showsAmbiguousRoleOnItsChoice, Lattice::Fixture) {
     auto pool = root.branch("pool");
     pool.emplace<Vessel>("a"); // two candidates of one role: the pool gets a choice param
     pool.emplace<Vessel>("b");
-    Console::CLI cli{root.exports(), root.tree(), pool.id()};
+    Console::CLI cli{root.exports(), root.tree(), root.statuses(), pool.id()};
     const auto plain = [](ActionContext& context) {
         return std::regex_replace(std::get<Value>(context.output().front()).toString(), std::regex("\033\\[[0-9;]*m"),
                                   "");
@@ -392,7 +392,7 @@ TEST(CLI_showsRefusalsAndRules, Lattice::Fixture) {
         auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
         terminal->lines = {std::format("#{} 5", dt), std::format("#{} box(?)", shape), std::format("#{} 0.05", dt),
                            "exports"};
-        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
+        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
         cli.globalAction("exports", &Console::CLI::showExports, {"pattern"});
         cli->setTerminals({terminal.get()});
         cli->run([&] { cli->processCommands(); });
@@ -444,7 +444,7 @@ TEST(CLI_makesPendingChoices, Lattice::Fixture) {
         auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
         const auto choice = root.exports().pending().front().param;
         terminal->lines = {std::format("#{} Fast", choice)};
-        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
+        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
         cli->setTerminals({terminal.get()});
         cli->run([&] { cli->processCommands(); });
         runtime.nodes.ops.maintain();
@@ -466,7 +466,7 @@ TEST(CLI_picksChoicesFromAMenu, Lattice::Fixture) {
             terminal->menus = menus;
             terminal->pick = 1;
             terminal->lines = {std::format("#{}", mode)};
-            auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
+            auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
             cli->setTerminals({terminal.get()});
             cli->run([&] { cli->processCommands(); });
             if (menus) {
@@ -509,7 +509,7 @@ TEST(CLI_commandsRunOnHostAndSurviveErrors, Lattice::Fixture) {
     root.branch("folder");
     auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
     terminal->lines = {"cd folder", "fail", "mark"};
-    auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
+    auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
     cli->setTerminals({terminal.get()});
     cli.onMaintain(&Console::CLI::processCommands);
     cli.globalAction("cd", &Console::CLI::changeDirectory, {"path"});
@@ -544,7 +544,7 @@ TEST(CLI_removingTerminalCancelsRequestsAndStopDoesNotWait, Lattice::Fixture) {
     auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
     terminal->lines = {"mark"};
     terminal->keepOpen = true;
-    auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
+    auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
     cli->setTerminals({terminal.get()});
     cli.onMaintain(&Console::CLI::processCommands);
     {
@@ -564,7 +564,8 @@ TEST(CLI_removingTerminalCancelsRequestsAndStopDoesNotWait, Lattice::Fixture) {
     auto second = secondRoot.emplace<ScriptTerminal, Console::Terminal>("script");
     second->lines = {"mark"};
     second->keepOpen = true;
-    auto secondCLI = secondRoot.emplace<Console::CLI>("cli", secondRoot.exports(), secondRoot.tree(), secondId);
+    auto secondCLI = secondRoot.emplace<Console::CLI>("cli", secondRoot.exports(), secondRoot.tree(),
+                                                      secondRoot.statuses(), secondId);
     secondCLI->setTerminals({second.get()});
     {
         RunningCLI worker{*secondCLI};

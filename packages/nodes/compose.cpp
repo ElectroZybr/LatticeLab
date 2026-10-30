@@ -21,8 +21,9 @@ auto composeRemote(NodeBuild& slot) {
     remote.param("address", remote->address);
     remote.param("key", remote->key);
     remote.onMaintain([](Nodes::RemoteNode& self) { self.serve(); });
+    remote.status(remote->status);
     remote.action("status", [](Nodes::RemoteNode& self, Lattice::ActionContext& context) {
-        context.emit(Lattice::Value{self.status()});
+        context.emit(Lattice::Value{self.describe()});
     });
     remote.action<std::string>(
         "message", [](Nodes::RemoteNode& self, Lattice::ActionContext&, std::string text) { self.message(text); },
@@ -89,7 +90,7 @@ extern "C" void compose(NodeBuild root) {
     // keeps two nodes of one machine apart; the default instance is `user/nodes`.
     auto known = root.emplace<Nodes::KnownNodes>("known", root.mount<IOSubsystem>().ref());
     auto* runtime = known.ref().runtime();
-    const auto instance = runtime->registry.require(root.id()).name;
+    const std::string instance{root.name()};
     const bool named = !instance.empty() && instance != "Nodes";
     if (named) known->directory = std::format("user/nodes/{}", instance);
     known.param("directory", known->directory);
@@ -212,6 +213,7 @@ extern "C" void compose(NodeBuild root) {
             context.emit(Lattice::Value{std::format("{} threads, {} cores, spin {} µs", self.pool().threads(),
                                                     self.pool().cores(), self.pool().spin().count())});
         });
+        cpu.status(cpu->status);
         closeOnRetire(cpu);
     }
 
@@ -225,5 +227,6 @@ extern "C" void compose(NodeBuild root) {
     gpu.action("resources", [](Machine::GpuDevice& self, Lattice::ActionContext& context) {
         context.emit(Lattice::Value{self.device().resources().report()});
     });
+    gpu.status(gpu->status);
     closeOnRetire(gpu);
 }

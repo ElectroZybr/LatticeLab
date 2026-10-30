@@ -4,7 +4,7 @@
 и сервис объявляет `compose.cpp`.
 
 ```text
-CLI [service]
+CLI ● up                       сервис: точка — его статус (up, stalled, failed, left)
 ├── theme                      param на каждый стиль общей темы: err, ok, mut, … (`[CLI.theme]`)
 ├── KeyBindings:keys           param на каждое намерение строки ввода: copy, cut, …
 └── LocalTerminal:local        Terminal → keys; params prompt, prompt_color, path_color

@@ -8,10 +8,10 @@
 ```text
 Nodes                      Nodes::Network — связь нод (libs/control): name, listen, address, allow, connect, forget, peers
 ├── known                  Nodes::KnownNodes — user/nodes: свой ключ и файлы известных нод
-├── Remote:node1           Nodes::RemoteNode — другая нода: address, key, status, message <text>, exec <command>
+├── Remote:node1 ● up 16 ms  Nodes::RemoteNode — другая нода: address, key, status, message <text>, exec <command>
 └── self                   Machine::Node — описание машины (lattice-sysinfo), события доставок; обслуживание в maintain
-    ├── cpu0               Machine::CpuDevice [shared] — узел NUMA 0, host: домен host-памяти и пул потоков
-    └── gpu0               Machine::GpuDevice [shared] — устройство WGPU и его память; actions adapter, resources
+    ├── cpu0  host         Machine::CpuDevice [shared] — узел NUMA 0, host: домен host-памяти и пул потоков
+    └── gpu0  ● up         Machine::GpuDevice [shared] — устройство WGPU и его память; actions adapter, resources
 ```
 
 * **Потоки устройства CPU.** `pool()` — по потоку на логический CPU узла. Потоки стартуют
@@ -21,6 +21,9 @@ Nodes                      Nodes::Network — связь нод (libs/control): 
   время ожидания.
 * **Устройство CPU — узел NUMA.** На машине с двумя сокетами — `cpu0` и `cpu1`, у каждого своя
   память. Первый — устройство host-потока.
+* **Статус устройств.** `gpu0` — `up`, при потере устройства (сброс драйвера, отключение) —
+  `lost` с причиной от драйвера; закрытие устройства при выходе потерей не считается.
+  У устройства CPU хоста вместо точки синим `host`: на нём работает runtime; остальные CPU — `up`.
 * **Один `Wgpu::Instance` на процесс.** Адаптеры всех GPU берутся из него; каждое устройство
   его удерживает, узлом он не является.
 * **Как найти устройство.** Локальный доступ — по конкретному типу:
@@ -49,6 +52,9 @@ Nodes                      Nodes::Network — связь нод (libs/control): 
   ping раз в секунду, тишина дольше 5 с — `lost`; при штатном завершении нода прощается
   (`Bye`), и у остальных она сразу `left`. Смена состояния пишется в лог
   (`• [Nodes] second left`); со следующим handshake нода снова `ready`. `allow <key>` — разовое разрешение без файла.
+* **Точка в `tree` и `ls`** — статус узла ([ядро](../../../Lattice/docs/ru/articles/Composition.md#статус-узла)):
+  зелёная с задержкой ping у готовой ноды, голубая — подключается, красная — `lost` или отказ,
+  серая — `left` и сколько прошло.
 * **`message <text>`** выводит текст в лог той ноды с именем отправителя
   (`• [Nodes] first: привет`) и не ждёт ответа.
 * **`exec <command>`** исполняет строку в CLI той ноды и возвращает её вывод; строку с

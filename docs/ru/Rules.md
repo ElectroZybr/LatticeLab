@@ -10,7 +10,7 @@
 
 | Где | Что | Зависит от |
 | --- | --- | --- |
-| `libs/<name>/` | модели, алгоритмы, структуры данных, бэкенды | другие `libs/`, сторонние библиотеки; из Lattice — только заголовочные `Table`, `Exception`, `PipelineAPI`, `NamedRegistry` и `lattice-logger` |
+| `libs/<name>/` | модели, алгоритмы, структуры данных, бэкенды | другие `libs/`, сторонние библиотеки; из Lattice — только заголовочные `Table`, `Exception`, `PipelineAPI`, `NamedRegistry`, `Status` и `lattice-logger` |
 | `packages/<name>/` | композиция ветки (`compose.cpp`) и классы, нужные только ей | `libs/`, другие пакеты, runtime Lattice |
 | `../Lattice` | ядро | — (не меняется из LatticeLab) |
 

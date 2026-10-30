@@ -23,7 +23,7 @@ extern "C" void compose(NodeBuild root) {
     auto local = root.emplace<Console::LocalTerminal, Console::Terminal>("local", keys);
     exportStyle(local);
 
-    auto cli = root.construct<Console::CLI>(root.exports(), root.tree(), root.id());
+    auto cli = root.construct<Console::CLI>(root.exports(), root.tree(), root.statuses(), root.id());
     auto theme = root.branch("theme");
     for (auto& entry : cli->theme().entries()) theme.param(entry.name, entry.style);
 

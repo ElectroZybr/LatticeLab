@@ -28,10 +28,11 @@ public:
     /// Runs a command line of a peer here and returns what it printed.
     using Run = std::function<std::string(std::string_view line)>;
 
-    /// Lost — silent past `silence`; Left — said goodbye. Both come back with its next handshake.
-    enum class State { Connecting, Ready, Refused, Lost, Left };
+    /// Lost — silent past `silence`; Left — said goodbye; Offline — a connection not made within
+    /// `silence` (the node is not running). All come back with its next handshake.
+    enum class State { Connecting, Ready, Refused, Lost, Left, Offline };
     static std::string_view stateName(State state) {
-        constexpr std::string_view names[] = {"connecting", "ready", "refused", "lost", "left"};
+        constexpr std::string_view names[] = {"connecting", "up", "refused", "lost", "left", "offline"};
         return names[size_t(state)];
     }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -16,6 +17,7 @@ namespace Wgpu {
 class Buffer;
 namespace Detail {
 struct AsyncState;
+struct LostState;
 }
 
 /// Owns the native instance and selects adapters.
@@ -27,7 +29,8 @@ public:
     Instance& operator=(const Instance&) = delete;
 
     /// Request a device from the first available adapter; returns it with `adapter` set.
-    WGPUDevice createDevice(WGPUAdapter& adapter);
+    /// `lost` receives the device's loss (Detail::LostState of its Device), or nothing.
+    WGPUDevice createDevice(WGPUAdapter& adapter, Detail::LostState* lost = nullptr);
     /// Name of the adapter createDevice selects, e.g. "NVIDIA GeForce RTX 3060".
     std::string adapterName();
     WGPUInstance native() const noexcept { return instance_; }
@@ -80,6 +83,8 @@ struct DeviceLimits {
 class Device final {
 public:
     using Done = std::function<void(std::exception_ptr)>;
+    /// Called once, on any thread, when the GPU is gone (driver reset, device removed); not on destruction.
+    using Lost = std::function<void(const std::string& reason)>;
     explicit Device(Instance& instance);
     ~Device();
     Device(const Device&) = delete;
@@ -113,6 +118,11 @@ public:
     /// this to keep a transfer inside its own phase.
     void flush();
 
+    /// Handler of the loss; a device already lost calls it at once.
+    void onLost(Lost lost);
+    /// Why the device was lost; nothing while it works.
+    std::optional<std::string> lost() const;
+
     bool has(Feature feature) const noexcept;
     DeviceLimits limits() const noexcept;
     /// Nanoseconds per timestamp tick.
@@ -131,6 +141,7 @@ private:
     // while accepted commands are still using their storage.
     void submitTracked(WGPUCommandBuffer commands, Done done);
     friend class CommandList;
+    std::unique_ptr<Detail::LostState> lost_;
     WGPUAdapter adapter_ = nullptr;
     WGPUInstance instance_ = nullptr;
     WGPUDevice device_ = nullptr;

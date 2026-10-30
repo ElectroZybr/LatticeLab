@@ -2,6 +2,7 @@
 
 #include <memory>
 
+#include <Lattice/kernel/Status.hpp>
 #include <lattice-sysinfo/SystemInfo.hpp>
 #include <tasks/Pool.hpp>
 #include <transfercpu/Domain.hpp>
@@ -21,7 +22,13 @@ public:
         : numa_(std::move(numa)), events_(std::move(events)), memory_(id, *events_, events_.get()), host_(host),
           pool_(numa_.logicalCpus.empty() ? std::max(1u, std::thread::hardware_concurrency())
                                           : numa_.logicalCpus.size(),
-                spin, cores) {}
+                spin, cores) {
+        // The runtime runs here: up, as `host`.
+        if (host_) status.set(Lattice::Status::State::Ready, "host");
+    }
+
+    /// Up; the host's device says `host`. A CPU of this process goes only with the process.
+    Lattice::Status status;
 
     Transfer::Cpu::Domain& memory() override { return memory_; }
     Tasks::Pool& pool() noexcept { return pool_; }

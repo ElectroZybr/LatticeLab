@@ -9,6 +9,7 @@
 #include <thread>
 #include <utility>
 
+#include <Lattice/kernel/Status.hpp>
 #include <cli/Terminal.hpp>
 
 #include "Network.hpp"
@@ -21,6 +22,7 @@ class RemoteNode {
     Network& network_;
     Control::PeerId outgoing_ = 0;
     std::string allowed_;
+    std::chrono::steady_clock::time_point seen_{};
 
     /// The connection commands go by: a ready one, ours first; else ours, else the one it opened here.
     std::optional<Control::PeerId> link() const {
@@ -39,6 +41,8 @@ public:
     std::string address;
     std::string key;
     std::chrono::milliseconds timeout{5000};
+    /// Shown on the node: the state of its best connection, the round trip of its ping.
+    Lattice::Status status;
 
     explicit RemoteNode(Network& network) : network_(network) {}
     ~RemoteNode() {
@@ -56,13 +60,39 @@ public:
             allowed_ = key;
         }
         if (!outgoing_ && !address.empty()) outgoing_ = network_.connect(address, key);
+        report();
     }
 
-    std::string status() const {
+    /// The node's status from its link: every answer is a sign of life with the latest round trip.
+    void report() {
+        using State = Lattice::Status::State;
+        const auto id = link();
+        const auto* peer = id ? network_.peer(*id) : nullptr;
+        if (!peer) {
+            const auto now = status.read();
+            // Without an address there is nothing to try: it is offline until it connects here.
+            const auto waiting = address.empty() ? State::Offline : State::Connecting;
+            if (now.state != waiting && now.state != State::Lost && now.state != State::Left) status.set(waiting);
+            return;
+        }
+        constexpr State states[] = {State::Connecting, State::Ready, State::Failed,
+                                    State::Lost,       State::Left,  State::Offline};
+        const auto state = states[size_t(peer->state)];
+        const auto shown = status.read();
+        const auto detail = peer->state == Network::State::Refused ? "refused: " + peer->refusal : std::string{};
+        if (shown.state != state || shown.detail != detail) status.set(state, detail);
+        if (state == State::Ready && peer->seen != seen_) {
+            seen_ = peer->seen;
+            status.touch(peer->latency ? std::optional<std::chrono::nanoseconds>{*peer->latency} : std::nullopt);
+        }
+    }
+
+    std::string describe() const {
         const auto id = link();
         const auto* peer = id ? network_.peer(*id) : nullptr;
         if (!peer) return key.empty() ? "no key" : address.empty() ? "waiting for it to connect" : "not connected";
-        auto text = std::format("{} {}", Network::stateName(peer->state), peer->incoming ? "(it connected here)" : address);
+        auto text =
+            std::format("{} {}", Network::stateName(peer->state), peer->incoming ? "(it connected here)" : address);
         if (peer->state == Network::State::Ready)
             text += std::format(", {} (instance {:x})", peer->handshake.name, peer->handshake.instance);
         if (peer->latency) text += std::format(", round trip {} µs", peer->latency->count());

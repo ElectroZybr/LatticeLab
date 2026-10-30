@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <Lattice/kernel/NodeViews.hpp>
+#include <Lattice/kernel/StatusView.hpp>
 #include <Lattice/kernel/TreeView.hpp>
 #include <lattice-tools/TextFormatter.hpp>
 
@@ -38,7 +39,7 @@ namespace Console {
 class CLI final {
 public:
     /// @param context node whose runtime root becomes the initial terminal path.
-    CLI(ExportsView exports, Lattice::TreeView tree, Lattice::NodeId context);
+    CLI(ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId context);
 
     /// Host: replace the terminal set. Removed sessions and their pending work are
     /// cancelled before returning; new terminals attach on the I/O thread.
@@ -120,6 +121,7 @@ private:
     Console::CommandDispatcher commands_;
     ExportsView exports_;
     Lattice::TreeView tree_;
+    Lattice::StatusView statuses_;
     // The shared system theme: its exported styles recolor every output, not a copy.
     Lattice::TextTheme& theme_ = Lattice::TextTheme::system();
 };

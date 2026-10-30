@@ -1,3 +1,4 @@
+#include <mutex>
 #include "Device.hpp"
 #include "CommandList.hpp"
 #include "Resources.hpp"
@@ -131,7 +132,26 @@ std::string Instance::adapterName() {
     return name.empty() ? std::string{"device"} : name;
 }
 
-WGPUDevice Instance::createDevice(WGPUAdapter& selectedAdapter) {
+namespace Detail {
+struct LostState {
+    std::mutex mutex;
+    std::optional<std::string> reason;
+    Device::Lost handler;
+
+    void report(std::string text) {
+        Device::Lost call;
+        {
+            std::lock_guard lock(mutex);
+            if (reason) return;
+            reason = std::move(text);
+            call = handler;
+        }
+        if (call) call(*reason);
+    }
+};
+}
+
+WGPUDevice Instance::createDevice(WGPUAdapter& selectedAdapter, Detail::LostState* lost) {
     auto adapters = enumerateAdapters();
     struct AdapterCleanup {
         std::vector<WGPUAdapter>& adapters;
@@ -161,10 +181,14 @@ WGPUDevice Instance::createDevice(WGPUAdapter& selectedAdapter) {
     desc.requiredFeatures = features.data();
     if (haveLimits) desc.requiredLimits = &limits;
     desc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
+    desc.deviceLostCallbackInfo.userdata1 = lost;
     desc.deviceLostCallbackInfo.callback = [](WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringView message,
-                                              void*, void*) {
-        Logger::error("WGPU", "device lost ({}): {}", static_cast<int>(reason),
-                      std::string_view(message.data, message.length));
+                                              void* state, void*) {
+        // Releasing the device or the instance is how it ends, not a loss.
+        if (reason == WGPUDeviceLostReason_Destroyed || reason == WGPUDeviceLostReason_InstanceDropped) return;
+        std::string text(message.data, message.length);
+        Logger::error("WGPU", "device lost ({}): {}", static_cast<int>(reason), text);
+        if (state) static_cast<Detail::LostState*>(state)->report(text.empty() ? "device lost" : text);
     };
 
     desc.uncapturedErrorCallbackInfo.callback = [](WGPUDevice const*, WGPUErrorType type, WGPUStringView message, void*,
@@ -250,11 +274,27 @@ std::string ResourceRegistry::report() const {
     return text;
 }
 
-Device::Device(Instance& instance) : async_(std::make_shared<Detail::AsyncState>()) {
-    device_ = instance.createDevice(adapter_);
+Device::Device(Instance& instance)
+    : lost_(std::make_unique<Detail::LostState>()), async_(std::make_shared<Detail::AsyncState>()) {
+    device_ = instance.createDevice(adapter_, lost_.get());
     instance_ = instance.native();
     wgpuInstanceAddRef(instance_);
     queue_ = wgpuDeviceGetQueue(device_);
+}
+
+void Device::onLost(Lost lost) {
+    std::optional<std::string> already;
+    {
+        std::lock_guard lock(lost_->mutex);
+        lost_->handler = lost;
+        already = lost_->reason;
+    }
+    if (already && lost) lost(*already);
+}
+
+std::optional<std::string> Device::lost() const {
+    std::lock_guard lock(lost_->mutex);
+    return lost_->reason;
 }
 
 Device::~Device() {

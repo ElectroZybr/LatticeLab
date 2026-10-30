@@ -2,6 +2,7 @@
 #include "CLI.hpp"
 
 #include <chrono>
+#include <optional>
 #include <memory>
 #include <thread>
 #include <unordered_set>
@@ -17,7 +18,42 @@ namespace Console {
 
 namespace {
 
-std::string formatTreeNode(const Lattice::TreeNodeInfo& node) {
+std::string age(std::chrono::nanoseconds time) {
+    using namespace std::chrono;
+    if (time < 1s) return std::format("{} ms", duration_cast<milliseconds>(time).count());
+    if (time < 120s) return std::format("{} s", duration_cast<seconds>(time).count());
+    if (time < 120min) return std::format("{} min", duration_cast<minutes>(time).count());
+    return std::format("{} h", duration_cast<hours>(time).count());
+}
+
+// Liveness as a dot in a theme color and a few words: `● up 16 ms`, `● stalled 3 s`, `● lost: silent`.
+std::string statusMark(const Lattice::Status::Snapshot& status) {
+    using State = Lattice::Status::State;
+    // A sign of life older than this is shown: the work may have gone quiet.
+    constexpr auto stale = std::chrono::seconds{3};
+    const auto since = std::chrono::steady_clock::now() - status.updated;
+    std::string_view color = "ok";
+    switch (status.state) {
+    case State::Ready: break;
+    case State::Connecting:
+    case State::Stalled: color = "a2"; break;
+    case State::Lost:
+    case State::Failed: color = "err"; break;
+    case State::Left:
+    case State::Offline: color = "mut"; break;
+    }
+    // Up with a detail is a role, not a state to watch (`host`): the word alone, without a dot.
+    if (status.state == State::Ready && !status.detail.empty()) return std::format("<a2>{}</>", status.detail);
+    auto mark = std::format("<{}>● {}</>", color, Lattice::Status::name(status.state));
+    if (!status.detail.empty()) mark += std::format("<{}>: {}</>", color, status.detail);
+    if (status.state != State::Ready || (status.beats && since >= stale))
+        mark += std::format(" <mut>{}</>", age(since));
+    else if (status.latency)
+        mark += std::format(" <mut>{}</>", age(*status.latency));
+    return mark;
+}
+
+std::string formatTreeNode(const Lattice::TreeNodeInfo& node, std::optional<Lattice::Status::Snapshot> status) {
     std::string line;
 
     switch (node.kind) {
@@ -38,8 +74,10 @@ std::string formatTreeNode(const Lattice::TreeNodeInfo& node) {
     case Lattice::NodeKind::Binding: line = std::format("{} <action>λ</>", node.name); break;
     }
 
-    if (node.service) line += " <a2>[service]</>";
-    return line + std::format(" <mut2>#{}</>", node.id);
+    line += std::format(" <mut2>#{}</>", node.id);
+    // Services, devices, remote nodes: a dot of their liveness after the id.
+    if (status) line += " " + statusMark(*status);
+    return line;
 }
 
 // A dot in the color of a style param ("#28d08a bold"); a string that is no style (a column
@@ -121,7 +159,8 @@ std::string formatExport(const ExportsView& exports, const Lattice::VisibleExpor
 
 }
 
-CLI::CLI(ExportsView exports, Lattice::TreeView tree, Lattice::NodeId context) : exports_(exports), tree_(tree) {
+CLI::CLI(ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId context)
+    : exports_(exports), tree_(tree), statuses_(statuses) {
     if (theme_.find("param") == Lattice::TextTheme::InvalidTextStyleId) theme_.add("param", TextStyle::rgb(0x28D08A));
     if (theme_.find("action") == Lattice::TextTheme::InvalidTextStyleId) theme_.add("action", TextStyle::rgb(0xffff55));
 
@@ -159,8 +198,11 @@ void CLI::showLogo() const {
 }
 
 void CLI::showList(Lattice::ActionContext& context) const {
-    for (Lattice::NodeId child : tree_.children(context.node()))
-        context.emit(Lattice::Value{TextFormatter::format(theme_, "<h>{}</>", tree_.label(child)).render()});
+    for (Lattice::NodeId child : tree_.children(context.node())) {
+        auto line = std::format("<h>{}</>", tree_.label(child));
+        if (const auto status = statuses_.status(child)) line += " " + statusMark(*status);
+        context.emit(Lattice::Value{TextFormatter::format(theme_, "{}", line).render()});
+    }
 }
 
 void CLI::showHelp(Lattice::ActionContext& context) const {
@@ -231,7 +273,7 @@ void CLI::showTree(Lattice::ActionContext& context, std::optional<std::string> p
     Lattice::TreeFormatter logTree(tree_.label(context.node()), theme_);
     for (const Lattice::TreeEntry entry : tree_.subtree(context.node()))
         if (entry.id != context.node() && shown.contains(entry.id))
-            logTree.node(formatTreeNode(tree_.info(entry.id)), entry.depth - 1);
+            logTree.node(formatTreeNode(tree_.info(entry.id), statuses_.status(entry.id)), entry.depth - 1);
 
     context.emit(Lattice::Value{logTree.format().render()});
 }

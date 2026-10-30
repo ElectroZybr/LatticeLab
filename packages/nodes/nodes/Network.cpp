@@ -83,6 +83,7 @@ Control::PeerId Network::connect(const std::string& address, const std::string& 
     const auto id = endpoint().connect(address, key);
     auto& peer = peers_[id];
     peer.key = key;
+    peer.address = address;
     peer.seen = Clock::now();
     endpoint().send(id, self_.encode());
     return id;
@@ -232,7 +233,7 @@ void Network::setState(Control::PeerId id, Peer& peer, State state) {
     if (state == State::Lost) failRequests(id, "the node is silent");
     if (state == State::Left) failRequests(id, "the node left");
     // The node is as good as its best connection: ready over connecting over refused over left over lost.
-    constexpr int rank[] = {3, 4, 2, 0, 1};
+    constexpr int rank[] = {3, 4, 2, 0, 1, 1};
     auto best = state;
     for (const auto& [other, link] : peers_)
         if (link.key == peer.key && rank[size_t(link.state)] > rank[size_t(best)]) best = link.state;
@@ -279,9 +280,11 @@ void Network::serve() {
                     continue;
                 }
                 network.send(id, Control::message(Ping, [&](Control::Writer& writer) { writer.u64(ticks(now)); }));
-            } else if (!peer.incoming && peer.state != State::Refused)
+            } else if (!peer.incoming && peer.state != State::Refused) {
+                if (peer.state == State::Connecting && now - peer.seen > silence) setState(id, peer, State::Offline);
                 // Until it answers — also after a restart there, which forgets the session.
                 network.send(id, self_.encode());
+            }
         }
     }
 
