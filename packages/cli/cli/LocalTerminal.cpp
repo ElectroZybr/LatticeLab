@@ -9,6 +9,7 @@
 
 #include "Keys.hpp"
 #include "LineEditor.hpp"
+#include "ValueParser.hpp"
 
 #if defined(_WIN32)
 #include <conio.h>
@@ -208,12 +209,12 @@ struct LocalTerminal::Impl {
         return true;
     }
 
-    /// The rest of the first completion, kept while typing along it; only with the cursor at the end.
+    /// The rest of the first completion, kept while typing along it in any case; only with the cursor at the end.
     std::string_view hintUnlocked() const {
         const auto& input = editor.text();
         const auto [first, last] = editor.selection();
         if (first != last || editor.cursor() != input.size() || input.empty() || !input.starts_with(hint.text) ||
-            hint.lines.empty() || !hint.lines.front().starts_with(input))
+            hint.lines.empty() || !startsWithText(hint.lines.front(), input))
             return {};
         return std::string_view(hint.lines.front()).substr(input.size());
     }

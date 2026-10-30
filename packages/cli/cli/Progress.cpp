@@ -47,7 +47,7 @@ std::string Progress::line(const Lattice::TextTheme& theme, double rate) const {
         text += rate >= 1000.0 ? std::format(" · {:.1f} <mut>k/s</>", rate / 1000.0)
                                : std::format(" · <mut>{:.0f}/s</>", rate);
     if (!finished())
-        text += std::format("<mut> · eta </><light>{}</>", rate > 0.0 ? clock(double(total - done) / rate) : "--:--");
+        text += std::format(" · <mut>eta </><light>{}</>", rate > 0.0 ? clock(double(total - done) / rate) : "--:--");
     return Lattice::TextFormatter::format(theme, "{}", text).render();
 }
 }

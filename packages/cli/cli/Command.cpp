@@ -121,11 +121,11 @@ void CommandDispatcher::completeSelector(Lattice::NodeId current, std::string_vi
     if (node == Lattice::InvalidNodeId) return;
 
     for (Lattice::NodeId child : tree_.children(node))
-        if (const auto label = tree_.label(child); label.starts_with(stem))
+        if (const auto label = tree_.label(child); startsWithText(label, stem))
             result.push_back(std::format("{}{}/", dir, label));
     if (!exports) return;
     for (const auto entry : exports_.available(node))
-        if (const auto name = exports_.name(entry); name.starts_with(stem))
+        if (const auto name = exports_.name(entry); startsWithText(name, stem))
             result.push_back(std::format("{}{}", dir, name));
 }
 
@@ -142,7 +142,7 @@ std::vector<std::string> CommandDispatcher::complete(Lattice::NodeId current, st
     if (!pipeline.filters.empty()) {
         if (separator == std::string_view::npos)
             for (const auto name : filterNames())
-                if (name.starts_with(typed)) words.emplace_back(name);
+                if (startsWithText(name, typed)) words.emplace_back(name);
     } else if (separator == std::string_view::npos) {
         completeSelector(current, typed, true, words);
     } else {
@@ -155,12 +155,14 @@ std::vector<std::string> CommandDispatcher::complete(Lattice::NodeId current, st
         } else if (const auto target = resolve(current, selector); target.resolved.set) {
             // A value of a param: its choices.
             for (const auto& option : exports_.rules(target.resolved.id).choices)
-                if (auto value = option.toString(); value.starts_with(word)) words.push_back(std::move(value));
+                if (auto value = option.toString(); startsWithText(value, word)) words.push_back(std::move(value));
         }
     }
 
     std::ranges::sort(words);
     words.erase(std::ranges::unique(words).begin(), words.end());
+    // Matches in the typed case first: the first one is the hint.
+    std::ranges::stable_partition(words, [&](const std::string& candidate) { return candidate.starts_with(word); });
     std::vector<std::string> lines;
     for (const auto& candidate : words)
         if (candidate.size() > word.size())

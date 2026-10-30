@@ -307,6 +307,10 @@ TEST(CLI_completesFromTreeAndExports, Lattice::Fixture) {
         REQUIRE((complete("outer/Vessel:vessel/mode e") == Lines{"outer/Vessel:vessel/mode exact"}), "choices");
         REQUIRE((complete("mark; tree | gr") == Lines{"mark; tree | grep"}), "filters after a bar");
         REQUIRE((complete("mark") == Lines{} && complete("nope x") == Lines{}), "nothing to add");
+        REQUIRE((complete("outer/v") == Lines{"outer/Vessel:vessel/"} && complete("MA") == Lines{"mark"}),
+                "any case matches; the line takes the name's case");
+        REQUIRE((complete("outer/Vessel:vessel/mode E") == Lines{"outer/Vessel:vessel/mode exact"}),
+                "choices in any case");
         REQUIRE((runtime.nodes.context.findRole("nope") == InvalidRoleId), "unknown words register no roles");
     }
     runtime.nodes.ops.destroyBranch(rootId);

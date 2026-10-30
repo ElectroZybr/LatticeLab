@@ -32,6 +32,9 @@ Pipeline splitPipeline(std::string_view command);
 /// Case-insensitive substring match; an empty needle matches everything.
 bool containsText(std::string_view text, std::string_view needle);
 
+/// Case-insensitive prefix match.
+bool startsWithText(std::string_view text, std::string_view prefix);
+
 /// `a; b && c`: separators inside quotes or after `\` do not split.
 std::vector<ChainLink> splitChain(std::string_view line);
 

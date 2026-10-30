@@ -143,6 +143,11 @@ bool containsText(std::string_view text, std::string_view needle) {
     return !std::ranges::search(text, needle, {}, lower, lower).empty() || needle.empty();
 }
 
+bool startsWithText(std::string_view text, std::string_view prefix) {
+    const auto lower = [](char value) { return std::tolower(static_cast<unsigned char>(value)); };
+    return std::ranges::starts_with(text, prefix, {}, lower, lower);
+}
+
 Lattice::NodeId resolveTreePath(const Lattice::TreeView& tree, Lattice::NodeId current, std::string_view expression) {
     if (!tree.contains(current)) return Lattice::InvalidNodeId;
 
