@@ -29,11 +29,10 @@ extern "C" void compose(NodeBuild root) {
 
     cli.globalAction("ls", &Console::CLI::showList);
     cli.globalAction("help", &Console::CLI::showHelp);
-    cli.globalAction("cd", &Console::CLI::changeDirectory);
-    cli.globalAction("tree", &Console::CLI::showTree);
-    cli.globalAction("exports", &Console::CLI::showExports);
+    cli.globalAction("cd", &Console::CLI::changeDirectory, {"path"});
+    cli.globalAction("tree", &Console::CLI::showTree, {"pattern"});
+    cli.globalAction("exports", &Console::CLI::showExports, {"pattern"});
     cli.globalAction("logo", &Console::CLI::showLogo);
-    cli.globalAction("choices", &Console::CLI::showChoices);
     cli.onMaintain(&Console::CLI::processCommands);
     cli.service(&Console::CLI::run, &Console::CLI::requestStop);
 }

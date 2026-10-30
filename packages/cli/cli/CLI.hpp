@@ -59,7 +59,6 @@ public:
     void showExports(Lattice::ActionContext& context, std::optional<std::string> pattern) const;
     void showLogo() const;
     /// Choices that pending branches wait for: `renderer ∈ {Software, Hardware} #12`.
-    void showChoices(Lattice::ActionContext& context) const;
     void changeDirectory(Lattice::ActionContext& context, std::string path) const;
 
     Lattice::TextTheme& theme() noexcept { return theme_; }

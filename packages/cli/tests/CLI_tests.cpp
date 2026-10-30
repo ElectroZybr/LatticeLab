@@ -6,6 +6,7 @@
 #include <chrono>
 #include <format>
 #include <iostream>
+#include <regex>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -126,7 +127,7 @@ TEST(CLI_servesScriptedTerminal, Lattice::Fixture) {
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
         cli->setTerminals({terminal.get()});
         cli.globalAction("ls", &Console::CLI::showList);
-        cli.globalAction("cd", &Console::CLI::changeDirectory);
+        cli.globalAction("cd", &Console::CLI::changeDirectory, {"path"});
         REQUIRE((!terminal->path.empty()), "initial path is set");
 
         cli->theme().style(cli->theme().find("err")) = TextStyle::rgb(0x336688);
@@ -235,7 +236,7 @@ TEST(CLI_chainsCommandsAndAddressesByIdOrName, Lattice::Fixture) {
                            std::format("missing && #{} 9; Gain:second/#{} 4", id, id), "nope; cd Gain:second && cd .."};
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
         cli->setTerminals({terminal.get()});
-        cli.globalAction("cd", &Console::CLI::changeDirectory);
+        cli.globalAction("cd", &Console::CLI::changeDirectory, {"path"});
         cli->run([&] { cli->processCommands(); });
         REQUIRE((first->value == 3), "a node path by name and by id address the same param");
         REQUIRE((second->value == 4), "&& skips after a failure, ; continues");
@@ -256,8 +257,8 @@ TEST(CLI_findsInTreeAndExports, Lattice::Fixture) {
         terminal->lines = {"tree NEEDLE", "exports lev", "tree | grep hay | count; nope | grep x && tree"};
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
         cli->setTerminals({terminal.get()});
-        cli.globalAction("tree", &Console::CLI::showTree);
-        cli.globalAction("exports", &Console::CLI::showExports);
+        cli.globalAction("tree", &Console::CLI::showTree, {"pattern"});
+        cli.globalAction("exports", &Console::CLI::showExports, {"pattern"});
         cli->run([&] { cli->processCommands(); });
         const auto& out = terminal->output;
         const size_t exportsAt = out.find("Root", out.find("Root") + 1);
@@ -283,6 +284,70 @@ struct Vessel {
         return {};
     }
 };
+
+TEST(CLI_helpNamesActionArguments, Lattice::Fixture) {
+    REQUIRE((Console::argumentUsage(std::vector<std::string>{"type", "name"}, 1) == "<type> <?name>"),
+            "names, optional ones marked");
+    Context runtime;
+    const auto rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
+    NodeBuild root{rootId, runtime.nodes};
+    // `err` is a style of the theme: the name must stay text.
+    root.action<std::string, std::optional<int64_t>>("move", [](std::string, std::optional<int64_t>) {}, {"err", "by"});
+    Console::CLI cli{root.exports(), root.tree(), rootId};
+    ActionContext context{rootId};
+    cli.showHelp(context);
+    const auto output =
+        std::regex_replace(std::get<Value>(context.output().front()).toString(), std::regex("\033\\[[0-9;]*m"), "");
+    REQUIRE((output.find("move <err> <?by>") != std::string::npos), "help shows argument names, not types");
+}
+
+TEST(CLI_helpShowsAmbiguousExports, Lattice::Fixture) {
+    Context runtime;
+    const auto rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
+    NodeBuild root{rootId, runtime.nodes};
+    // Two nodes export the global `mark`: the name has no single owner.
+    root.branch("a").globalAction("mark", [] {});
+    root.branch("b").globalAction("mark", [] {});
+    Console::CLI cli{root.exports(), root.tree(), rootId};
+    ActionContext context{rootId};
+    cli.showHelp(context);
+    const auto& output = std::get<Value>(context.output().front()).toString();
+    REQUIRE((output.find("ambiguous") != std::string::npos), "the ambiguous name is listed, not an error");
+}
+
+TEST(CLI_helpHidesAmbiguousObjectsWithoutChoice, Lattice::Fixture) {
+    Context runtime;
+    const auto rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
+    NodeBuild root{rootId, runtime.nodes};
+    root.branch("a").emplaceShared<Vessel>("vessel"); // shared: candidates of the root, no choice there
+    root.branch("b").emplaceShared<Vessel>("vessel");
+    Console::CLI cli{root.exports(), root.tree(), rootId};
+    ActionContext context{rootId};
+    cli.showHelp(context);
+    REQUIRE((std::get<Value>(context.output().front()).toString().find("ambiguous") == std::string::npos),
+            "an ambiguous role of objects nobody chooses here is not listed");
+}
+
+TEST(CLI_showsAmbiguousRoleOnItsChoice, Lattice::Fixture) {
+    Context runtime;
+    const auto rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
+    NodeBuild root{rootId, runtime.nodes};
+    auto pool = root.branch("pool");
+    pool.emplace<Vessel>("a"); // two candidates of one role: the pool gets a choice param
+    pool.emplace<Vessel>("b");
+    Console::CLI cli{root.exports(), root.tree(), pool.id()};
+    const auto plain = [](ActionContext& context) {
+        return std::regex_replace(std::get<Value>(context.output().front()).toString(), std::regex("\033\\[[0-9;]*m"),
+                                  "");
+    };
+    ActionContext help{pool.id()}, exports{rootId};
+    cli.showHelp(help);
+    cli.showExports(exports, std::nullopt);
+    for (const auto& output : {plain(help), plain(exports)})
+        REQUIRE((output.find("@ vessel = ambiguous ∈ {a, b}") != std::string::npos &&
+                 output.find("ambiguous:") == std::string::npos),
+                "help and exports show the ambiguous role on its choice param, in one line");
+}
 
 TEST(CLI_completesFromTreeAndExports, Lattice::Fixture) {
     Context runtime;
@@ -328,7 +393,7 @@ TEST(CLI_showsRefusalsAndRules, Lattice::Fixture) {
         terminal->lines = {std::format("#{} 5", dt), std::format("#{} box(?)", shape), std::format("#{} 0.05", dt),
                            "exports"};
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
-        cli.globalAction("exports", &Console::CLI::showExports);
+        cli.globalAction("exports", &Console::CLI::showExports, {"pattern"});
         cli->setTerminals({terminal.get()});
         cli->run([&] { cli->processCommands(); });
         const auto& out = terminal->output;
@@ -367,7 +432,7 @@ void composePendingRun(NodeBuild root) {
     root.emplace<BackendUser>("user", backend.ref());
 }
 
-TEST(CLI_listsAndMakesPendingChoices, Lattice::Fixture) {
+TEST(CLI_makesPendingChoices, Lattice::Fixture) {
     Context runtime;
     const auto rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
     runtime.blueprints.addImplementation(implementation<Backend, composeSlow>("Slow"), "Test");
@@ -378,12 +443,10 @@ TEST(CLI_listsAndMakesPendingChoices, Lattice::Fixture) {
         NodeBuild root{rootId, runtime.nodes};
         auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
         const auto choice = root.exports().pending().front().param;
-        terminal->lines = {"choices", std::format("#{} Fast", choice)};
+        terminal->lines = {std::format("#{} Fast", choice)};
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
-        cli.globalAction("choices", &Console::CLI::showChoices);
         cli->setTerminals({terminal.get()});
         cli->run([&] { cli->processCommands(); });
-        REQUIRE((terminal->output.find("backend ∈ {Slow, Fast}") != std::string::npos), "pending choices are listed");
         runtime.nodes.ops.maintain();
         REQUIRE((NodeBuild{branch, runtime.nodes}.require<BackendUser>("user")->backend.kind() == 2),
                 "the CLI choice built the branch");
@@ -449,7 +512,7 @@ TEST(CLI_commandsRunOnHostAndSurviveErrors, Lattice::Fixture) {
     auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.id());
     cli->setTerminals({terminal.get()});
     cli.onMaintain(&Console::CLI::processCommands);
-    cli.globalAction("cd", &Console::CLI::changeDirectory);
+    cli.globalAction("cd", &Console::CLI::changeDirectory, {"path"});
     const auto host = std::this_thread::get_id();
     std::thread::id executed;
     root.globalAction("fail", [] { throw std::runtime_error("expected failure"); });

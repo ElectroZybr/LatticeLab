@@ -54,25 +54,48 @@ std::string withStylePreview(const Lattice::Value& value, std::string text) {
     return std::format("{} {}", preview.markup(), text);
 }
 
-std::string_view valueType(const Lattice::Value& value) {
-    if (value.is<std::string>()) return "string";
-    if (value.is<bool>()) return "bool";
-    if (value.is<int64_t>()) return "int";
-    if (value.is<double>()) return "number";
-    if (value.is<glm::vec2>()) return "vec2";
-    if (value.is<glm::vec3>()) return "vec3";
-    if (value.is<glm::vec4>()) return "vec4";
-    if (value.is<Lattice::Array>()) return "array";
-    return "table";
+std::string formatArguments(std::span<const std::string> names, size_t required) {
+    const auto usage = argumentUsage(names, required);
+    return usage.empty() ? usage : std::format(" <mut>{}</>", Lattice::TextMarkup::escape(usage));
 }
 
 // Params whose value is a text style: the theme's and `*color` ones get a preview dot.
+// An ambiguous export has no owner.
 bool styleParam(const Lattice::TreeView& tree, Lattice::NodeId owner, std::string_view name) {
-    return tree.label(owner) == "theme" || name.ends_with("color");
+    return (tree.contains(owner) && tree.label(owner) == "theme") || name.ends_with("color");
 }
 
+// Choice params of the roles ambiguous from `node`, among the exports visible there.
+std::vector<Lattice::ExportId> unchosenChoices(const ExportsView& exports, Lattice::NodeId node) {
+    const auto entries = exports.available(node);
+    std::vector<Lattice::ExportId> result;
+    for (const auto entry : entries)
+        if (entry.state == Lattice::ContextResolutionState::Ambiguous)
+            if (const auto param = exports.choice(entry);
+                param != Lattice::InvalidExportId &&
+                std::ranges::any_of(entries, [&](const auto& visible) { return visible.exportId == param; }))
+                result.push_back(param);
+    return result;
+}
+
+// An ambiguous role of objects, not of an export name: nothing to type or choose here.
+bool objectRole(const ExportsView& exports, const Lattice::VisibleExport& entry) {
+    if (entry.state != Lattice::ContextResolutionState::Ambiguous) return false;
+    const auto name = exports.name(entry);
+    for (const Lattice::NodeId candidate : exports.candidates(entry))
+        for (const Lattice::ExportId id : exports.owned(candidate))
+            if (exports.name(id) == name) return false;
+    return true;
+}
+
+std::string formatUnchosen(const ExportsView& exports, std::string_view name, Lattice::ExportId id) {
+    return std::format("<param>@</> {} <mut>=</> <err>ambiguous</><mut>{}</> <mut2>#{}</>", name,
+                       Lattice::TextMarkup::escape(formatRules(exports.rules(id))), id);
+}
+
+/// `unchosen`: the param chooses among the candidates of an ambiguous role and has no choice yet.
 std::string formatExport(const ExportsView& exports, const Lattice::VisibleExport& entry, std::string_view name,
-                         bool style) {
+                         bool style, bool unchosen = false) {
     if (entry.state == Lattice::ContextResolutionState::Ambiguous) {
         std::string candidates;
         for (Lattice::NodeId candidate : exports.candidates(entry)) {
@@ -87,19 +110,13 @@ std::string formatExport(const ExportsView& exports, const Lattice::VisibleExpor
         std::string formattedValue = value ? value->toString() : "unreadable";
         if (style && value && value->is<std::string>())
             formattedValue = withStylePreview(*value, std::move(formattedValue));
+        if (unchosen) return formatUnchosen(exports, name, entry.exportId);
         return std::format("<param>@</> {} <mut>= {}{}</> <mut2>#{}</>", name, formattedValue,
                            Lattice::TextMarkup::escape(formatRules(exports.rules(entry.exportId))), entry.exportId);
     }
 
-    std::string arguments;
-    const auto argumentTypes = exports.argumentTypes(entry);
-    const size_t requiredArguments = exports.requiredArguments(entry);
-    for (size_t index = 0; index < argumentTypes.size(); ++index) {
-        arguments +=
-            std::format(" <mut><{}{}></>", index < requiredArguments ? "" : "?", valueType(argumentTypes[index]));
-    }
-
-    return std::format("<action>λ</> {}{} <mut2>#{}</>", name, arguments, entry.exportId);
+    return std::format("<action>λ</> {}{} <mut2>#{}</>", name,
+                       formatArguments(exports.argumentNames(entry), exports.requiredArguments(entry)), entry.exportId);
 }
 
 }
@@ -141,23 +158,6 @@ void CLI::showLogo() const {
 </>)");
 }
 
-void CLI::showChoices(Lattice::ActionContext& context) const {
-    const auto pending = exports_.pending();
-    if (pending.empty()) {
-        context.emit(Lattice::Value{std::string("Nothing waits for a choice")});
-        return;
-    }
-    for (const auto& choice : pending) {
-        std::string options;
-        for (const auto& option : choice.options) options += (options.empty() ? "" : ", ") + option;
-        context.emit(Lattice::Value{TextFormatter::format(theme_, "<h>{}</> <mut>waits:</> {} ∈ {{{}}} <mut2>#{}</>",
-                                                          Lattice::TextMarkup::escape(tree_.label(choice.branch)),
-                                                          Lattice::TextMarkup::escape(choice.name),
-                                                          Lattice::TextMarkup::escape(options), choice.param)
-                                        .render()});
-    }
-}
-
 void CLI::showList(Lattice::ActionContext& context) const {
     for (Lattice::NodeId child : tree_.children(context.node()))
         context.emit(Lattice::Value{TextFormatter::format(theme_, "<h>{}</>", tree_.label(child)).render()});
@@ -166,10 +166,16 @@ void CLI::showList(Lattice::ActionContext& context) const {
 void CLI::showHelp(Lattice::ActionContext& context) const {
     const auto entries = exports_.available(context.node());
 
+    // An ambiguous role with a visible choice param is shown on the param's line.
+    const auto unchosen = unchosenChoices(exports_, context.node());
+
     Lattice::TreeFormatter output(std::format("Context {}", tree_.path(context.node())), theme_);
     const auto appendSection = [&](bool global) {
         for (const auto entry : entries) {
             if (entry.global != global) continue;
+            if (entry.state == Lattice::ContextResolutionState::Ambiguous &&
+                (std::ranges::contains(unchosen, exports_.choice(entry)) || objectRole(exports_, entry)))
+                continue;
 
             std::string names{exports_.name(entry)};
             if (entry.exportId != Lattice::InvalidExportId) {
@@ -190,7 +196,9 @@ void CLI::showHelp(Lattice::ActionContext& context) const {
                 }
             }
 
-            output.node(formatExport(exports_, entry, names, styleParam(tree_, entry.owner, names)), 1);
+            output.node(formatExport(exports_, entry, names, styleParam(tree_, entry.owner, names),
+                                     std::ranges::contains(unchosen, entry.exportId)),
+                        1);
         }
     };
 
@@ -235,6 +243,7 @@ void CLI::showExports(Lattice::ActionContext& context, std::optional<std::string
     const auto formatOwned = [&](Lattice::NodeId owner, Lattice::ExportId id) {
         const std::string_view name = exports_.name(id);
         if (exports_.kind(id) == Lattice::ExportKind::Param) {
+            if (std::ranges::contains(unchosenChoices(exports_, owner), id)) return formatUnchosen(exports_, name, id);
             const auto value = exports_.value(id);
             std::string text = value ? value->toString() : "unreadable";
             // Color params get a preview dot, as in help.
@@ -243,12 +252,8 @@ void CLI::showExports(Lattice::ActionContext& context, std::optional<std::string
             return std::format("<param>@</> {} <mut>= {}{}</> <mut2>#{}</>", name, text,
                                Lattice::TextMarkup::escape(formatRules(exports_.rules(id))), id);
         }
-        std::string arguments;
-        const auto types = exports_.argumentTypes(id);
-        const size_t required = exports_.requiredArguments(id);
-        for (size_t index = 0; index < types.size(); ++index)
-            arguments += std::format(" <mut><{}{}></>", index < required ? "" : "?", valueType(types[index]));
-        return std::format("<action>λ</> {}{} <mut2>#{}</>", name, arguments, id);
+        return std::format("<action>λ</> {}{} <mut2>#{}</>", name,
+                           formatArguments(exports_.argumentNames(id), exports_.requiredArguments(id)), id);
     };
     // Global exports are listed once, at the root; owners show only their local ones.
     const auto local = [&](Lattice::NodeId node) {
@@ -349,8 +354,7 @@ void CLI::processCommands() {
         terminal.attach();
         std::optional<Lattice::NodeId> watched;
         if (request.startup) {
-            for (std::string_view name : {"logo", "config"})
-                if (exports_.resolve(exports_.role(name), current)) commands_.execute(terminal, name);
+            if (exports_.resolve(exports_.role("logo"), current)) commands_.execute(terminal, "logo");
         } else {
             // `a; b && c`; `<command> --watch`: the command, then the progress of its owner above the prompt.
             constexpr std::string_view WatchFlag = "--watch";

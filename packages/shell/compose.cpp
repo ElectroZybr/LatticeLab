@@ -40,7 +40,7 @@ extern "C" void compose(NodeBuild root) {
     auto router = root.emplace<ActionRouter>("router", root.exports(), root.id());
 
     auto keybinds = root.emplace<KeybindsLoader, LoaderAPI>("keybinds", router, io.ref());
-    const auto load = keybinds.action("load", &KeybindsLoader::loadFile);
+    const auto load = keybinds.action("load", &KeybindsLoader::loadFile, {"path"});
     // Startup calls load on the composition root; forward through Exports so a
     // retired loader rejects the call instead of using a stale pointer.
     root.action<std::optional<std::string>>("load",
@@ -51,7 +51,8 @@ extern "C" void compose(NodeBuild root) {
                                                     exports->invoke(load, context, {&argument, 1});
                                                 } else
                                                     exports->invoke(load, context);
-                                            });
+                                            },
+                                            {"path"});
 
     root.addSlot<WindowAPI>("window"); // filled from the implementations of WindowAPI
     root.compose("Graphics", "render");

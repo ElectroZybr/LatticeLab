@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cctype>
 #include <cstdlib>
+#include <format>
 #include <string>
 
 namespace Console {
@@ -146,6 +147,13 @@ bool containsText(std::string_view text, std::string_view needle) {
 bool startsWithText(std::string_view text, std::string_view prefix) {
     const auto lower = [](char value) { return std::tolower(static_cast<unsigned char>(value)); };
     return std::ranges::starts_with(text, prefix, {}, lower, lower);
+}
+
+std::string argumentUsage(std::span<const std::string> names, size_t required) {
+    std::string usage;
+    for (size_t index = 0; index < names.size(); ++index)
+        usage += std::format("{}<{}{}>", index == 0 ? "" : " ", index < required ? "" : "?", names[index]);
+    return usage;
 }
 
 Lattice::NodeId resolveTreePath(const Lattice::TreeView& tree, Lattice::NodeId current, std::string_view expression) {

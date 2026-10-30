@@ -215,12 +215,9 @@ CommandDispatcher::Executed CommandDispatcher::execute(Terminal& terminal, std::
 
             if (sourceArguments->size() < resolved.requiredArguments ||
                 sourceArguments->size() > resolved.argumentTypes.size()) {
-                const std::string expected =
-                    resolved.requiredArguments == resolved.argumentTypes.size()
-                        ? std::to_string(resolved.requiredArguments)
-                        : std::format("{}-{}", resolved.requiredArguments, resolved.argumentTypes.size());
+                const auto usage = argumentUsage(resolved.argumentNames, resolved.requiredArguments);
                 reply(terminal, Level::Warning,
-                      std::format("Action '{}' expects {} argument(s), received {}", name, expected,
+                      std::format("Usage: {}{}{}, received {} argument(s)", name, usage.empty() ? "" : " ", usage,
                                   sourceArguments->size()));
                 return {};
             }
@@ -232,7 +229,8 @@ CommandDispatcher::Executed CommandDispatcher::execute(Terminal& terminal, std::
                 auto value = parseValue((*sourceArguments)[index], resolved.argumentTypes[index]);
                 if (!value) {
                     reply(terminal, Level::Warning,
-                          std::format("Invalid argument {} for action '{}'", index + 1, name));
+                          std::format("Invalid {} for '{}': '{}'", resolved.argumentNames[index], name,
+                                      (*sourceArguments)[index]));
                     return {};
                 }
                 arguments.push_back(std::move(*value));

@@ -29,22 +29,20 @@ extern "C" void compose(NodeBuild root) {
     // retired serializer rejects the call instead of using a stale pointer.
     const auto forward = [&](std::string_view name, Lattice::ExportId target) {
         root.action<std::optional<std::string>>(
-            name, [exports = &nodes.exports, target](Lattice::ActionContext& context, std::optional<std::string> path) {
+            name,
+            [exports = &nodes.exports, target](Lattice::ActionContext& context, std::optional<std::string> path) {
                 if (path) {
                     const Lattice::Value argument{*path};
                     exports->invoke(target, context, {&argument, 1});
                 } else
                     exports->invoke(target, context);
-            });
+            },
+            {"path"});
     };
-    forward("load", serializer.action("load", &Serialization::Serializer::load));
-    forward("save", serializer.action("save", &Serialization::Serializer::save));
-    const auto status =
-        serializer.action("status", [](Serialization::Serializer& self, Lattice::ActionContext& context) {
-            context.emit(self.status());
-        });
-    root.globalAction("config", [exports = &nodes.exports, status](Lattice::ActionContext& context) {
-        exports->invoke(status, context);
+    forward("load", serializer.action("load", &Serialization::Serializer::load, {"path"}));
+    forward("save", serializer.action("save", &Serialization::Serializer::save, {"path"}));
+    serializer.action("status", [](Serialization::Serializer& self, Lattice::ActionContext& context) {
+        context.emit(self.status());
     });
 }
 

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <optional>
+#include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -34,6 +36,9 @@ bool containsText(std::string_view text, std::string_view needle);
 
 /// Case-insensitive prefix match.
 bool startsWithText(std::string_view text, std::string_view prefix);
+
+/// `<path> <?pattern>`: the arguments of an action by name, optional ones marked.
+std::string argumentUsage(std::span<const std::string> names, size_t required);
 
 /// `a; b && c`: separators inside quotes or after `\` do not split.
 std::vector<ChainLink> splitChain(std::string_view line);
