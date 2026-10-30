@@ -66,7 +66,13 @@ std::string_view valueType(const Lattice::Value& value) {
     return "table";
 }
 
-std::string formatExport(const ExportsView& exports, const Lattice::VisibleExport& entry, std::string_view name) {
+// Params whose value is a text style: the theme's and `*color` ones get a preview dot.
+bool styleParam(const Lattice::TreeView& tree, Lattice::NodeId owner, std::string_view name) {
+    return tree.label(owner) == "theme" || name.ends_with("color");
+}
+
+std::string formatExport(const ExportsView& exports, const Lattice::VisibleExport& entry, std::string_view name,
+                         bool style) {
     if (entry.state == Lattice::ContextResolutionState::Ambiguous) {
         std::string candidates;
         for (Lattice::NodeId candidate : exports.candidates(entry)) {
@@ -79,7 +85,7 @@ std::string formatExport(const ExportsView& exports, const Lattice::VisibleExpor
     if (exports.kind(entry) == Lattice::ExportKind::Param) {
         const auto value = exports.value(entry);
         std::string formattedValue = value ? value->toString() : "unreadable";
-        if (name.starts_with("theme.") && value && value->is<std::string>())
+        if (style && value && value->is<std::string>())
             formattedValue = withStylePreview(*value, std::move(formattedValue));
         return std::format("<param>@</> {} <mut>= {}{}</> <mut2>#{}</>", name, formattedValue,
                            Lattice::TextMarkup::escape(formatRules(exports.rules(entry.exportId))), entry.exportId);
@@ -184,7 +190,7 @@ void CLI::showHelp(Lattice::ActionContext& context) const {
                 }
             }
 
-            output.node(formatExport(exports_, entry, names), 1);
+            output.node(formatExport(exports_, entry, names, styleParam(tree_, entry.owner, names)), 1);
         }
     };
 
@@ -226,13 +232,13 @@ void CLI::showExports(Lattice::ActionContext& context, std::optional<std::string
     const std::string needle = pattern.value_or("");
     Lattice::TreeFormatter output(tree_.label(context.node()), theme_);
 
-    const auto formatOwned = [&](Lattice::ExportId id) {
+    const auto formatOwned = [&](Lattice::NodeId owner, Lattice::ExportId id) {
         const std::string_view name = exports_.name(id);
         if (exports_.kind(id) == Lattice::ExportKind::Param) {
             const auto value = exports_.value(id);
             std::string text = value ? value->toString() : "unreadable";
             // Color params get a preview dot, as in help.
-            if (value && value->is<std::string>() && (name.starts_with("theme.") || name.ends_with("color")))
+            if (value && value->is<std::string>() && styleParam(tree_, owner, name))
                 text = withStylePreview(*value, std::move(text));
             return std::format("<param>@</> {} <mut>= {}{}</> <mut2>#{}</>", name, text,
                                Lattice::TextMarkup::escape(formatRules(exports_.rules(id))), id);
@@ -256,7 +262,7 @@ void CLI::showExports(Lattice::ActionContext& context, std::optional<std::string
         for (const Lattice::TreeEntry entry : tree_.subtree(context.node()))
             for (Lattice::ExportId id : exports_.owned(entry.id))
                 if (exports_.global(id) && containsText(exports_.name(id), needle))
-                    output.node(formatOwned(id), 0);
+                    output.node(formatOwned(entry.id, id), 0);
 
     // A node is shown only when it or a descendant owns exports.
     const auto owns = [&](auto&& self, Lattice::NodeId node) -> bool {
@@ -267,7 +273,7 @@ void CLI::showExports(Lattice::ActionContext& context, std::optional<std::string
     };
     const auto append = [&](auto&& self, Lattice::NodeId node, size_t depth) -> void {
         if (depth > 0) output.node(std::format("<h>{}</> <mut2>#{}</>", tree_.label(node), node), depth - 1);
-        for (Lattice::ExportId id : local(node)) output.node(formatOwned(id), depth);
+        for (Lattice::ExportId id : local(node)) output.node(formatOwned(node, id), depth);
         for (Lattice::NodeId child : tree_.children(node))
             if (owns(owns, child)) self(self, child, depth + 1);
     };

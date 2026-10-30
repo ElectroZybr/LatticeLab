@@ -4,8 +4,10 @@
 и сервис объявляет `compose.cpp`.
 
 ```text
-CLI [service]                 params theme.*
-└── LocalTerminal:local        Terminal; params prompt, prompt_color, path_color
+CLI [service]
+├── theme                      param на каждый стиль общей темы: err, ok, mut, … (`[CLI.theme]`)
+├── KeyBindings:keys           param на каждое намерение строки ввода: copy, cut, …
+└── LocalTerminal:local        Terminal → keys; params prompt, prompt_color, path_color
 ```
 
 Глобальные команды (`ls`, `help`, `cd`, `tree`, `logo`) принадлежат корневому объекту `CLI`
@@ -46,6 +48,17 @@ xmake build CLI.tests && xmake run CLI.tests
 Поиск: `tree <шаблон>` показывает узлы, где шаблон есть в имени, типе или реализации, вместе
 с путём к ним; `exports <шаблон>` — экспорты с шаблоном в имени и все экспорты узлов с ним
 в имени. Регистр не важен.
+
+Клавиши строки ввода — намерения (`copy`, `delete_word_back`, `select_word_left`, …), у каждого
+свой параметр узла `keys`: `copy = Ctrl+C`, `delete_word_back = Ctrl+Backspace, Ctrl+W, Alt+Backspace`.
+По умолчанию как в полях ввода: Ctrl+C/X/V, Ctrl+A, Shift и Ctrl+Shift со стрелками,
+Ctrl+Backspace, Ctrl+стрелки. Все привязки — в [config/CLI.toml](../../config/CLI.toml), раздел
+`[CLI.keys]`; неперечисленные намерения сохраняют свои клавиши, `""` снимает привязку. Из CLI —
+как любой параметр: `exports keys`, затем `#<id> Ctrl+Shift+C`. Клавиша нескольких намерений
+пробует их по порядку, пока одно не сработает. Ctrl+C только копирует выделение, очистка
+строки — Ctrl+U. Копирование уходит и в системный буфер (OSC 52, если терминал его понимает);
+Ctrl+V вставляет из своего буфера, системная вставка терминала (Ctrl+Shift+V) работает как ввод.
+Терминал различает не все сочетания: Ctrl+Shift+буква приходит как Ctrl+буква, Ctrl+цифра — никак.
 
 Подсказки: по набранному началу терминал показывает тусклое продолжение, Tab или → в конце
 строки его принимает. Кандидаты — view над деревом и экспортами, разбор тот же, что у

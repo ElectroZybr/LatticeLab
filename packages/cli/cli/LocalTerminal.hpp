@@ -2,13 +2,14 @@
 
 #include <memory>
 
+#include "KeyBindings.hpp"
 #include "Terminal.hpp"
 
 namespace Console {
 
 class LocalTerminal final : public Terminal {
 public:
-    LocalTerminal();
+    explicit LocalTerminal(const KeyBindings& keys);
     ~LocalTerminal() override;
 
 protected:
@@ -19,8 +20,10 @@ protected:
     void onPathChanged(std::string path) override;
     bool onMenu(const Menu& menu) override;
     void onStatus(std::string status) override;
+    void onCompletion(Completion completion) override;
 
 private:
+    const KeyBindings& keys_;
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

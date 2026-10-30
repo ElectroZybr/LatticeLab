@@ -7,6 +7,9 @@
 
 #include <Lattice/tools/TextFormatter.hpp>
 
+#include "Keys.hpp"
+#include "LineEditor.hpp"
+
 #if defined(_WIN32)
 #include <conio.h>
 #include <io.h>
@@ -27,18 +30,18 @@ std::string styled(std::string_view text, Lattice::TextStyle style) {
     return formatted.render();
 }
 
-size_t previousCharacter(std::string_view text, size_t position) {
-    if (position == 0) return 0;
-    --position;
-    while (position != 0 && (static_cast<unsigned char>(text[position]) & 0xc0) == 0x80) --position;
-    return position;
-}
-
-size_t nextCharacter(std::string_view text, size_t position) {
-    if (position >= text.size()) return text.size();
-    ++position;
-    while (position < text.size() && (static_cast<unsigned char>(text[position]) & 0xc0) == 0x80) ++position;
-    return position;
+// Copy to the system clipboard through the terminal (OSC 52); terminals without it ignore it.
+std::string clipboardSequence(std::string_view text) {
+    constexpr std::string_view Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string encoded;
+    for (size_t index = 0; index < text.size(); index += 3) {
+        uint32_t chunk = uint32_t(static_cast<unsigned char>(text[index])) << 16;
+        if (index + 1 < text.size()) chunk |= uint32_t(static_cast<unsigned char>(text[index + 1])) << 8;
+        if (index + 2 < text.size()) chunk |= static_cast<unsigned char>(text[index + 2]);
+        for (size_t digit = 0; digit < 4; ++digit)
+            encoded += index + digit <= text.size() ? Alphabet[(chunk >> (18 - 6 * digit)) & 63] : '=';
+    }
+    return "\033]52;c;" + encoded + "\a";
 }
 
 size_t characterCount(std::string_view text) {
@@ -142,45 +145,97 @@ struct LocalTerminal::Impl {
             std::cout << std::flush;
     }
 
+    /// Everything already typed or pasted up to the end of a line, drawn once.
     Terminal::Input pollInput() {
-        const int byte = readByte(0);
-        if (byte < 0) return {.closed = byte == EndOfInput};
-
-        std::lock_guard lock(mutex);
-        if (menu) return menuKeyUnlocked(byte);
-
-        if (byte == 3 || byte == 4) return {.closed = true};
-
-        if (byte == '\r' || byte == '\n') {
-            std::string line = std::move(input);
-            input.clear();
-            cursor = 0;
-            submitUnlocked(line);
-            return {.line = std::move(line)};
-        }
-
-        if (byte == 8 || byte == 127) {
-            if (cursor != 0) {
-                const size_t previous = previousCharacter(input, cursor);
-                input.erase(previous, cursor - previous);
-                cursor = previous;
+        bool edited = false;
+        while (true) {
+            int byte = readByte(0);
+            if (byte < 0) {
+                std::lock_guard lock(mutex);
+                if (edited) redrawUnlocked();
+                return {.closed = byte == EndOfInput, .complete = completionRequestUnlocked()};
             }
-            redrawUnlocked();
-            return {};
-        }
 
-        if (byte == 27) {
-            handleEscapeUnlocked();
-            redrawUnlocked();
-            return {};
+            std::lock_guard lock(mutex);
+            if (menu) return menuKeyUnlocked(byte);
+#if defined(_WIN32)
+            // The Windows console gives Backspace as 8 and Ctrl+Backspace as 127.
+            if (byte == 8 || byte == 127) byte = byte == 8 ? 127 : 8;
+#endif
+            const auto key = decodeKey(byte, [this](int timeout) { return readByte(timeout); });
+            if (!key.text.empty()) {
+                editor.insert(key.text);
+                edited = true;
+                continue;
+            }
+            for (const Intent intent : owner.keys_.intents(key.name)) {
+                if (intent == Intent::Submit) {
+                    std::string line = editor.text();
+                    editor.set({});
+                    submitUnlocked(line);
+                    return {.line = std::move(line)};
+                }
+                if (intent == Intent::Close && editor.text().empty()) return {.closed = true};
+                if (applyUnlocked(intent)) {
+                    edited = true;
+                    break;
+                }
+            }
         }
+    }
 
-        if (byte >= 32) {
-            input.insert(cursor, 1, static_cast<char>(byte));
-            ++cursor;
-            redrawUnlocked();
+    /// An intent beyond the line itself (hint, history, clipboard) or an edit of it.
+    bool applyUnlocked(Intent intent) {
+        const bool atEnd = editor.cursor() == editor.text().size();
+        switch (intent) {
+        case Intent::Complete: return acceptHintUnlocked();
+        case Intent::Right:
+            if (atEnd && acceptHintUnlocked()) return true;
+            break;
+        case Intent::HistoryPrev:
+            if (history.empty() || historyIndex == 0) return false;
+            editor.set(history[--historyIndex]);
+            return true;
+        case Intent::HistoryNext:
+            if (historyIndex >= history.size()) return false;
+            ++historyIndex;
+            editor.set(historyIndex == history.size() ? std::string{} : history[historyIndex]);
+            return true;
+        default: break;
         }
-        return {};
+        if (!editor.apply(intent)) return false;
+        if (intent == Intent::Copy || intent == Intent::Cut) std::cout << clipboardSequence(editor.clipboard());
+        return true;
+    }
+
+    /// The rest of the first completion, kept while typing along it; only with the cursor at the end.
+    std::string_view hintUnlocked() const {
+        const auto& input = editor.text();
+        const auto [first, last] = editor.selection();
+        if (first != last || editor.cursor() != input.size() || input.empty() || !input.starts_with(hint.text) ||
+            hint.lines.empty() || !hint.lines.front().starts_with(input))
+            return {};
+        return std::string_view(hint.lines.front()).substr(input.size());
+    }
+
+    bool acceptHintUnlocked() {
+        if (hintUnlocked().empty()) return false;
+        editor.set(hint.lines.front());
+        return true;
+    }
+
+    /// Asks for completions once per new input, only at the end of the line.
+    std::optional<std::string> completionRequestUnlocked() {
+        const auto& input = editor.text();
+        if (!interactive || editor.cursor() != input.size() || input.empty() || input == requested) return std::nullopt;
+        requested = input;
+        return input;
+    }
+
+    void setCompletion(Terminal::Completion value) {
+        std::lock_guard lock(mutex);
+        hint = std::move(value);
+        redrawUnlocked();
     }
 
     int readByte(int timeoutMs) {
@@ -206,36 +261,10 @@ struct LocalTerminal::Impl {
 #endif
     }
 
-    void handleEscapeUnlocked() {
-        if (readByte(10) != '[') return;
-        switch (readByte(10)) {
-        case 'A':
-            if (!history.empty() && historyIndex != 0) {
-                input = history[--historyIndex];
-                cursor = input.size();
-            }
-            break;
-        case 'B':
-            if (historyIndex < history.size()) {
-                ++historyIndex;
-                input = historyIndex == history.size() ? std::string{} : history[historyIndex];
-                cursor = input.size();
-            }
-            break;
-        case 'C': cursor = nextCharacter(input, cursor); break;
-        case 'D': cursor = previousCharacter(input, cursor); break;
-        case 'H': cursor = 0; break;
-        case 'F': cursor = input.size(); break;
-        case '3':
-            if (readByte(10) == '~' && cursor < input.size())
-                input.erase(cursor, nextCharacter(input, cursor) - cursor);
-            break;
-        default: break;
-        }
-    }
-
     /// Echo a submitted line in place of the prompt and keep it in the history.
     void submitUnlocked(const std::string& line) {
+        hint = {};
+        requested.clear();
         if (interactive) {
             const auto& style = owner.style();
             clearPromptUnlocked();
@@ -271,27 +300,20 @@ struct LocalTerminal::Impl {
             const auto count = current.options.size();
             current.selected = (current.selected + (step < 0 ? count - 1 : 1)) % count;
         };
-        if (byte == '\r' || byte == '\n') {
+        const auto key = decodeKey(byte, [this](int timeout) { return readByte(timeout); });
+        const std::string_view name = key.name.empty() ? std::string_view(key.text) : std::string_view(key.name);
+        if (name == "Enter") {
             std::string line = current.command + ' ' + current.options[current.selected];
             closeMenuUnlocked();
             submitUnlocked(line);
             return {.line = std::move(line)};
         }
-        if (byte == 27) {
-            if (readByte(10) != '[') {
-                closeMenuUnlocked(); // a plain Esc
-            } else {
-                const int key = readByte(10);
-                if (key == 'A') move(-1);
-                if (key == 'B') move(1);
-            }
-        } else if (byte == 'k') {
+        if (name == "Up" || name == "k" || name == "Shift+Tab")
             move(-1);
-        } else if (byte == 'j' || byte == '\t') {
+        else if (name == "Down" || name == "j" || name == "Tab")
             move(1);
-        } else if (byte == 'q' || byte == 3) {
+        else if (name == "Esc" || name == "q" || name == "Ctrl+C")
             closeMenuUnlocked();
-        }
         redrawUnlocked();
         return {};
     }
@@ -329,9 +351,16 @@ struct LocalTerminal::Impl {
 
         std::cout << "\033[" << static_cast<int>(style.cursor) << " q\r\033[2K";
         if (!status.empty()) std::cout << status << "\n\r\033[2K";
-        std::cout << styled(path, style.pathColor) << '\n' << styled(style.prompt, style.promptColor) << ' ' << input;
+        // The selection in reverse video, then the hint.
+        const std::string_view input = editor.text();
+        const auto [first, last] = editor.selection();
+        std::cout << styled(path, style.pathColor) << '\n'
+                  << styled(style.prompt, style.promptColor) << ' ' << input.substr(0, first) << "\033[7m"
+                  << input.substr(first, last - first) << "\033[27m" << input.substr(last);
+        const auto ghost = hintUnlocked();
+        if (!ghost.empty()) std::cout << styled(ghost, Lattice::TextStyle::Dim);
 
-        const size_t tail = characterCount(std::string_view(input).substr(cursor));
+        const size_t tail = characterCount(input.substr(editor.cursor())) + characterCount(ghost);
         if (tail != 0) std::cout << "\033[" << tail << 'D';
 
         std::cout << std::flush;
@@ -361,12 +390,13 @@ struct LocalTerminal::Impl {
     }
 
     std::mutex mutex;
-    std::string input;
-    size_t cursor = 0;
+    LineEditor editor;
     std::vector<std::string> history;
     size_t historyIndex = 0;
     std::string path = "Root";
     std::string status;
+    Terminal::Completion hint;
+    std::string requested;
     bool interactive = false;
     bool started = false;
     bool promptVisible = false;
@@ -387,7 +417,7 @@ struct LocalTerminal::Impl {
 #endif
 };
 
-LocalTerminal::LocalTerminal() : impl_(std::make_unique<Impl>(*this)) {}
+LocalTerminal::LocalTerminal(const KeyBindings& keys) : keys_(keys), impl_(std::make_unique<Impl>(*this)) {}
 
 LocalTerminal::~LocalTerminal() { detach(); }
 
@@ -398,5 +428,6 @@ void LocalTerminal::onWrite(std::string_view text) { impl_->write(text); }
 void LocalTerminal::onPathChanged(std::string path) { impl_->setPath(std::move(path)); }
 bool LocalTerminal::onMenu(const Menu& menu) { return impl_->openMenu(menu); }
 void LocalTerminal::onStatus(std::string status) { impl_->setStatus(std::move(status)); }
+void LocalTerminal::onCompletion(Completion completion) { impl_->setCompletion(std::move(completion)); }
 
 }

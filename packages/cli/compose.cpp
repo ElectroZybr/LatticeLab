@@ -1,4 +1,3 @@
-#include <format>
 #include <Lattice/Composition.hpp>
 #include <cli/CLI.hpp>
 #include <cli/LocalTerminal.hpp>
@@ -18,11 +17,15 @@ void exportStyle(Lattice::ObjectBuild<Console::LocalTerminal>& terminal) {
 }
 
 extern "C" void compose(NodeBuild root) {
-    auto local = root.emplace<Console::LocalTerminal, Console::Terminal>("local");
+    auto keys = root.emplace<Console::KeyBindings>("keys");
+    for (size_t intent = 0; intent < Console::IntentNames.size(); ++intent)
+        keys.param(Console::IntentNames[intent], keys->keys(Console::Intent(intent)));
+    auto local = root.emplace<Console::LocalTerminal, Console::Terminal>("local", keys);
     exportStyle(local);
 
     auto cli = root.construct<Console::CLI>(root.exports(), root.tree(), root.id());
-    for (auto& entry : cli->theme().entries()) cli.param(std::format("theme.{}", entry.name), entry.style);
+    auto theme = root.branch("theme");
+    for (auto& entry : cli->theme().entries()) theme.param(entry.name, entry.style);
 
     cli.globalAction("ls", &Console::CLI::showList);
     cli.globalAction("help", &Console::CLI::showHelp);
