@@ -1,5 +1,6 @@
 -- Control network between nodes: binary messages over ZeroMQ, CurveZMQ keys and an allow
--- list of peers, the handshake, the channel of requests and events. Plain C++, no runtime.
+-- list of peers, the handshake, the channel of requests and events, the beacon in the local
+-- network. Plain C++, no runtime.
 target("Control")
     set_kind("static")
     add_files("control/*.cpp")
@@ -9,6 +10,10 @@ target("Control")
     add_packages("lattice", {links = {}, syslinks = {}, public = true})
     add_packages("cppzmq")
     add_deps("Async", {public = true})
+    -- The beacon's UDP socket (platform/Windows.hpp).
+    if is_plat("windows", "mingw") then
+        add_syslinks("ws2_32", "iphlpapi", {public = true})
+    end
 
 target("Control.tests")
     add_rules("lab.test")

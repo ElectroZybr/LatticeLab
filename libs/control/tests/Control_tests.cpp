@@ -1,11 +1,13 @@
 #include <lattice-test/Tests.hpp>
 // Control messages and the network of endpoints over loopback, without any runtime.
 #include <chrono>
+#include <control/Beacon.hpp>
 #include <control/Channel.hpp>
 #include <control/Endpoint.hpp>
 #include <control/Handshake.hpp>
 #include <string>
 #include <optional>
+#include <random>
 #include <thread>
 #include <vector>
 
@@ -243,4 +245,32 @@ TEST(Control_channelFailsWhatWaits, Lattice::Fixture) {
     REQUIRE((failsWith<std::runtime_error>(left)), "with the reason");
 }
 
+}
+
+TEST(Control_announcementRefusesOtherDatagrams, Lattice::Fixture) {
+    const Control::Announcement sent{.name = "desk", .port = 7401, .key = std::string(40, 'k'), .instance = 42};
+    const auto decoded = Control::Announcement::decode(sent.encode());
+    REQUIRE(decoded && decoded->name == "desk" && decoded->port == 7401 && decoded->instance == 42);
+    auto bytes = sent.encode();
+    bytes[0] = std::byte{0};
+    REQUIRE(!Control::Announcement::decode(bytes), "another magic is not an announcement");
+    bytes = sent.encode();
+    bytes.pop_back();
+    REQUIRE(!Control::Announcement::decode(bytes), "a truncated datagram is skipped");
+}
+
+TEST(Control_beaconsHearEachOther, Lattice::Fixture) {
+    // The port of the nodes: one firewall rule for them and this test; a running node's own
+    // announcements are told apart by the instance.
+    const uint64_t instance = std::random_device{}() | (uint64_t(std::random_device{}()) << 32);
+    Control::Beacon first, second;
+    REQUIRE(first.announce({.name = "first", .port = 7401, .instance = instance}));
+    bool heard = false;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (!heard && std::chrono::steady_clock::now() < until) {
+        for (const auto& one : second.receive())
+            heard |= one.announcement.instance == instance && one.announcement.name == "first" && !one.host.empty();
+        std::this_thread::sleep_for(std::chrono::milliseconds{5});
+    }
+    REQUIRE(heard, "multicast loops back to this machine; nothing heard — the firewall drops UDP 7400?");
 }

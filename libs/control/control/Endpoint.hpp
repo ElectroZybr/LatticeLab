@@ -58,6 +58,9 @@ public:
     /// No longer accepted from now on; a peer already connected stays.
     void forbid(const std::string& publicKey);
     bool allows(const std::string& publicKey) const;
+    /// Incoming peers with keys not allowed connect too: their key is proven all the same, what
+    /// they may do is the owner's to decide (keyOf, allows). Off: they are refused at once.
+    void admitStrangers(bool admit);
 
     /// A connection to the node at `address` holding `serverKey`; ZeroMQ reconnects it on loss.
     PeerId connect(const std::string& address, const std::string& serverKey);

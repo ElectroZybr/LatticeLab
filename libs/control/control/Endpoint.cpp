@@ -57,6 +57,7 @@ struct Endpoint::Impl {
     zmq::socket_t zap{context, zmq::socket_type::rep};
     zmq::socket_t router{context, zmq::socket_type::router};
     std::unordered_set<std::string> allowed;
+    bool strangers = false;
 
     struct Outgoing {
         zmq::socket_t socket;
@@ -77,7 +78,7 @@ struct Endpoint::Impl {
         while (zmq::recv_multipart(zap, std::back_inserter(request), zmq::recv_flags::dontwait)) {
             // version, request id, domain, address, identity, mechanism, client key
             const bool curve = request.size() >= 7 && request[5].to_string_view() == "CURVE";
-            const bool accepted = curve && allowed.contains(request[6].to_string());
+            const bool accepted = curve && (strangers || allowed.contains(request[6].to_string()));
             const std::string user =
                 curve ? z85Key(std::as_bytes(std::span{request[6].data<char>(), request[6].size()})) : std::string{};
             std::array<zmq::const_buffer, 6> reply{zmq::str_buffer("1.0"),
@@ -143,6 +144,8 @@ bool Endpoint::encrypted() const noexcept { return impl_->encrypt; }
 void Endpoint::allow(const std::string& publicKey) { impl_->allowed.insert(binaryKey(publicKey)); }
 
 void Endpoint::forbid(const std::string& publicKey) { impl_->allowed.erase(binaryKey(publicKey)); }
+
+void Endpoint::admitStrangers(bool admit) { impl_->strangers = admit; }
 
 bool Endpoint::allows(const std::string& publicKey) const {
     try {
