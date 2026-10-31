@@ -13,6 +13,7 @@
 #include <Lattice/kernel/Status.hpp>
 #include <cli/Terminal.hpp>
 #include <lattice-logger/Logger.hpp>
+#include <lattice-tools/Param.hpp>
 #include <machine/Node.hpp>
 
 #include "Network.hpp"
@@ -27,6 +28,9 @@ class Node {
     Network& network_;
     std::unique_ptr<Machine::Node> machine_;
     Control::PeerId outgoing_ = 0;
+    /// Where `outgoing_` goes: a new address replaces the connection.
+    std::string connected_;
+    bool trustChanged_ = false;
     std::string allowed_;
     std::chrono::steady_clock::time_point seen_{};
 
@@ -53,6 +57,9 @@ public:
     std::string address;
     std::string key;
     std::chrono::milliseconds timeout{5000};
+    /// How far another node is trusted: `trust` — known, with its file; `once` — until this node
+    /// stops; `reject` — it goes. Empty while it asks: the answer is a pending choice.
+    std::string trust = "trust";
     /// Another node: the state of its best connection, the round trip of its ping; this one — `self`.
     Lattice::Status status;
 
@@ -73,9 +80,47 @@ public:
     /// This machine's description and the events its devices deliver to; none for another node.
     Machine::Node* machine() noexcept { return machine_.get(); }
 
+    bool asking() const noexcept { return !machine_ && trust.empty(); }
+
+    /// A new trust: the answer of a node that asks goes to the network; the file follows in compose.
+    Lattice::ParamResult setTrust(const std::string& choice) {
+        if (choice == trust) return {};
+        if (asking()) {
+            const auto answer = choice == "trust"  ? Network::Answer::Trust
+                                : choice == "once" ? Network::Answer::Once
+                                                   : Network::Answer::Reject;
+            try {
+                network_.answer(key, answer);
+                // Claimed at once: an accepted node is no stranger to be adopted again.
+                if (answer != Network::Answer::Reject) {
+                    network_.claim(key);
+                    allowed_ = key;
+                }
+            } catch (const std::exception& failure) {
+                return Lattice::reject(Lattice::ParamError::Invalid, failure.what());
+            }
+        }
+        // A known node rejected: its live connections go too, or it would be adopted again.
+        else if (choice == "reject") {
+            network_.revoke(key);
+            allowed_.clear();
+        }
+        trust = choice;
+        trustChanged_ = true;
+        return {};
+    }
+    /// The trust changed since the last call: its file is written or removed.
+    bool takeTrustChange() noexcept { return std::exchange(trustChanged_, false); }
+
     void serve() {
         if (machine_) return machine_->serve();
         if (key.empty()) return;
+        // Not trusted: its key is not allowed here and it is not connected to; its request shows.
+        if (asking() || trust == "reject") {
+            if (!allowed_.empty()) network_.release(allowed_);
+            allowed_.clear();
+            return report();
+        }
         if (allowed_ != key) {
             if (!allowed_.empty()) network_.release(allowed_);
             allowed_.clear();
@@ -84,8 +129,17 @@ public:
             } catch (const std::exception& failure) { return refuse(failure.what()); }
             allowed_ = key;
         }
+        // Not reached where it was: its beacon says where it is now.
+        const auto* ours = outgoing_ ? network_.peer(outgoing_) : nullptr;
+        if (!ours || ours->state != Network::State::Ready)
+            if (const auto heard = network_.heard(key); heard && *heard != address) address = *heard;
+        if (outgoing_ && address != connected_) {
+            network_.disconnect(outgoing_);
+            outgoing_ = 0;
+        }
         if (!outgoing_ && !address.empty()) try {
                 outgoing_ = network_.connect(address, key);
+                connected_ = address;
             } catch (const std::exception& failure) { return refuse(failure.what()); }
         report();
     }
@@ -101,11 +155,13 @@ public:
             if (now.state != waiting && now.state != State::Lost && now.state != State::Left) status.set(waiting);
             return;
         }
-        constexpr State states[] = {State::Connecting, State::Ready, State::Failed,
-                                    State::Lost,       State::Left,  State::Offline};
+        constexpr State states[] = {State::Connecting, State::Ready,   State::Failed,    State::Lost,
+                                    State::Left,       State::Offline, State::Connecting};
         const auto state = states[size_t(peer->state)];
         const auto shown = status.read();
-        const auto detail = peer->state == Network::State::Refused ? "refused: " + peer->refusal : std::string{};
+        const auto detail = peer->state == Network::State::Refused  ? "refused: " + peer->refusal
+                            : peer->state == Network::State::Asking ? peer->refusal
+                                                                    : std::string{};
         if (shown.state != state || shown.detail != detail) status.set(state, detail);
         if (state == State::Ready && peer->seen != seen_) {
             seen_ = peer->seen;

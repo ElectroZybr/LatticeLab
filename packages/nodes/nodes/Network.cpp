@@ -3,6 +3,8 @@
 #include <format>
 #include <random>
 
+#include <lattice-tools/Exception.hpp>
+
 namespace Nodes {
 
 namespace {
@@ -10,7 +12,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 // Messages after the channel's own types; Exec is a request.
-enum Type : uint16_t { Refuse = 16, Ping = 17, Pong = 18, Note = 19, Bye = 20 };
+enum Type : uint16_t { Refuse = 16, Ping = 17, Pong = 18, Note = 19, Bye = 20, Wait = 21 };
 enum Kind : uint16_t { Exec = 1 };
 
 uint64_t ticks(Clock::time_point time) {
@@ -30,15 +32,28 @@ Network::Network(std::string name, std::vector<Control::PackageVersion> packages
     self_.packages = std::move(packages);
 }
 
+void Network::start() { endpoint(); }
+
 Control::Endpoint& Network::endpoint() {
     if (!endpoint_) {
         keys_ = keysSource_();
-        endpoint_ = std::make_unique<Control::Endpoint>(keys_, listen, encrypt);
+        try {
+            endpoint_ = std::make_unique<Control::Endpoint>(keys_, listen, encrypt);
+        } catch (const std::exception& failure) {
+            // The endpoint names the address and why; where to change it is ours to say.
+            throw Lattice::Exception<Network>("{} (listen in user/nodes/self.toml)", failure.what());
+        }
+        endpoint_->admitStrangers(ask);
         channel_ = std::make_unique<Control::Channel>(*endpoint_);
         handle(*channel_);
         self_.name = name;
         self_.key = keys_.publicKey;
         self_.address = endpoint_->address();
+        port_ = uint16_t(std::stoul(self_.address.substr(self_.address.rfind(':') + 1)));
+        // Without a beacon the node still works: others reach it by address.
+        if (beacon) try {
+                beacon_ = std::make_unique<Control::Beacon>();
+            } catch (const std::exception& failure) { beaconFailure_ = failure.what(); }
     }
     return *endpoint_;
 }
@@ -140,11 +155,30 @@ void Network::greet(Control::PeerId id, Peer& peer, const Control::Handshake& ha
     auto conflicts = self_.conflicts(handshake);
     // Encrypted, the connection proves the key; an unencrypted incoming peer only names it.
     if (handshake.protocol == Control::Protocol) {
-        if (!endpoint().encrypted() && peer.incoming) {
+        if (!endpoint().encrypted() && peer.incoming)
             peer.key = handshake.key;
-            if (!endpoint().allows(peer.key)) conflicts.push_back("key not allowed");
-        } else if (handshake.key != peer.key)
+        else if (handshake.key != peer.key)
             conflicts.push_back("its key is not the one it is known by");
+    }
+    // A node not trusted here asks: nothing it sends is served until the answer.
+    if (conflicts.empty() && peer.incoming && !endpoint().allows(peer.key)) {
+        const auto rejected = answered_.find(peer.key);
+        if (!ask)
+            conflicts.push_back("key not allowed");
+        else if (rejected != answered_.end() && rejected->second == Answer::Reject)
+            conflicts.push_back("rejected");
+        else {
+            auto& request = requests_.try_emplace(peer.key, Request{.since = Clock::now()}).first->second;
+            request.name = handshake.name;
+            request.key = peer.key;
+            request.address = peer.address;
+            endpoint().send(id, Control::message(Wait, [&](Control::Writer& writer) {
+                                writer.string(std::format("waits for {} to answer", name));
+                            }));
+            peer.refusal.clear();
+            setState(id, peer, State::Asking);
+            return;
+        }
     }
     if (!conflicts.empty()) {
         std::string reason;
@@ -154,10 +188,62 @@ void Network::greet(Control::PeerId id, Peer& peer, const Control::Handshake& ha
         setState(id, peer, State::Refused);
         return;
     }
+    accept(id, peer);
+}
+
+void Network::accept(Control::PeerId id, Peer& peer) {
     // Every handshake of an incoming peer opens its session again (it may have restarted).
     if (peer.incoming) endpoint().send(id, self_.encode());
     peer.refusal.clear();
     setState(id, peer, State::Ready);
+}
+
+std::vector<Network::Request> Network::requests() const {
+    std::vector<Request> result;
+    const auto now = Clock::now();
+    for (const auto& [key, request] : requests_) {
+        if (now - request.since > askTimeout) continue;
+        for (const auto& [id, peer] : peers_)
+            if (peer.incoming && peer.key == key && peer.state == State::Asking && now - peer.seen <= 3 * silence) {
+                result.push_back(request);
+                break;
+            }
+    }
+    return result;
+}
+
+void Network::revoke(const std::string& key) {
+    requests_.erase(key);
+    answered_[key] = Answer::Reject;
+    claims_.erase(key);
+    forbid(key);
+    for (auto& [id, peer] : peers_) {
+        if (peer.key != key || peer.state == State::Refused) continue;
+        peer.refusal = "rejected";
+        if (endpoint_)
+            endpoint_->send(id,
+                            Control::message(Refuse, [&](Control::Writer& writer) { writer.string(peer.refusal); }));
+        setState(id, peer, State::Refused);
+    }
+}
+
+void Network::answer(const std::string& key, Answer answer) {
+    if (!requests_.erase(key)) throw Lattice::Exception<Network>("no node asks with key {}", key);
+    if (answer == Answer::Reject)
+        answered_[key] = Answer::Reject;
+    else
+        endpoint().allow(key);
+    for (auto& [id, peer] : peers_) {
+        if (!peer.incoming || peer.key != key || peer.state != State::Asking) continue;
+        if (answer == Answer::Reject) {
+            peer.refusal = "rejected";
+            endpoint().send(id,
+                            Control::message(Refuse, [&](Control::Writer& writer) { writer.string(peer.refusal); }));
+            setState(id, peer, State::Refused);
+            continue;
+        }
+        accept(id, peer);
+    }
 }
 
 void Network::handle(Control::Channel& channel) {
@@ -178,6 +264,13 @@ void Network::handle(Control::Channel& channel) {
         setState(id, peer, State::Refused);
     });
     channel.on(Bye, [this](Control::PeerId id, Control::Reader&) { setState(id, peers_.at(id), State::Left); });
+    // That node does not trust this one yet: it asks its owner.
+    channel.on(Wait, [this](Control::PeerId id, Control::Reader& reader) {
+        auto& peer = peers_.at(id);
+        if (peer.incoming) return;
+        peer.refusal = reader.string();
+        setState(id, peer, State::Asking);
+    });
     channel.on(Ping, [this](Control::PeerId id, Control::Reader& reader) {
         if (peers_.at(id).state == State::Ready)
             endpoint().send(id, Control::message(Pong, [&](Control::Writer& writer) { writer.u64(reader.u64()); }));
@@ -208,7 +301,7 @@ void Network::setState(Control::PeerId id, Peer& peer, State state) {
     if (state == State::Lost) channel_->fail(id, "the node is silent");
     if (state == State::Left) channel_->fail(id, "the node left");
     // The node is as good as its best connection: ready over connecting over refused over left over lost.
-    constexpr int rank[] = {3, 4, 2, 0, 1, 1};
+    constexpr int rank[] = {3, 4, 2, 0, 1, 1, 2};
     auto best = state;
     for (const auto& [other, link] : peers_)
         if (link.key == peer.key && rank[size_t(link.state)] > rank[size_t(best)]) best = link.state;
@@ -232,6 +325,14 @@ void Network::serve() {
     channel_->serve();
 
     const auto now = Clock::now();
+    listenBeacon(now);
+    // Unanswered for too long: no.
+    for (auto it = requests_.begin(); it != requests_.end();)
+        if (now - it->second.since > askTimeout) {
+            const auto key = (it++)->first;
+            answer(key, Answer::Reject);
+        } else
+            ++it;
     if (now >= nextPing_) {
         nextPing_ = now + pingPeriod;
         for (auto& [id, peer] : peers_) {
@@ -249,5 +350,45 @@ void Network::serve() {
         }
     }
 }
+
+void Network::listenBeacon(Clock::time_point now) {
+    if (!beacon_) return;
+    if (now >= nextAnnounce_) {
+        nextAnnounce_ = now + beaconPeriod;
+        beacon_->announce({.name = name, .port = port_, .key = keys_.publicKey, .instance = self_.instance});
+    }
+    for (auto& heard : beacon_->receive()) {
+        const auto& said = heard.announcement;
+        if (said.instance == self_.instance || said.key.empty()) continue;
+        auto address = std::format("tcp://{}:{}", heard.host, said.port);
+        auto [found, fresh] = nearby_.try_emplace(said.key);
+        auto& neighbor = found->second;
+        const bool silent = now - neighbor.seen > 3 * beaconPeriod;
+        // A node on two networks of ours is heard at two addresses: the one in use stays while it is heard.
+        if (!fresh && !silent && neighbor.address != address && neighbor.name == said.name) {
+            neighbor.seen = now;
+            continue;
+        }
+        const bool changed = fresh || silent || neighbor.address != address || neighbor.name != said.name;
+        neighbor = {said.name, std::move(address), said.key, said.instance, now};
+        if (changed) arrivals_.push_back(neighbor);
+    }
+}
+
+std::vector<Network::Neighbor> Network::nearby() const {
+    std::vector<Neighbor> result;
+    const auto now = Clock::now();
+    for (const auto& [key, neighbor] : nearby_)
+        if (now - neighbor.seen <= 3 * beaconPeriod) result.push_back(neighbor);
+    return result;
+}
+
+std::optional<std::string> Network::heard(const std::string& key) const {
+    const auto found = nearby_.find(key);
+    if (found == nearby_.end() || Clock::now() - found->second.seen > 3 * beaconPeriod) return std::nullopt;
+    return found->second.address;
+}
+
+std::vector<Network::Neighbor> Network::arrivals() { return std::exchange(arrivals_, {}); }
 
 }

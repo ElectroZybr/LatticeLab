@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <async/Result.hpp>
+#include <control/Beacon.hpp>
 #include <control/Channel.hpp>
 #include <control/Endpoint.hpp>
 #include <control/Handshake.hpp>
@@ -29,10 +30,11 @@ public:
     using Run = std::function<std::string(std::string_view line)>;
 
     /// Lost — silent past `silence`; Left — said goodbye; Offline — a connection not made within
-    /// `silence` (the node is not running). All come back with its next handshake.
-    enum class State { Connecting, Ready, Refused, Lost, Left, Offline };
+    /// `silence` (the node is not running). All come back with its next handshake. Asking — a node
+    /// not trusted here waits for an answer to its request; there — this one waits for it.
+    enum class State { Connecting, Ready, Refused, Lost, Left, Offline, Asking };
     static std::string_view stateName(State state) {
-        constexpr std::string_view names[] = {"connecting", "up", "refused", "lost", "left", "offline"};
+        constexpr std::string_view names[] = {"connecting", "up", "refused", "lost", "left", "offline", "asking"};
         return names[size_t(state)];
     }
 
@@ -50,6 +52,15 @@ public:
         bool adopted = false;
     };
 
+    /// A node heard in the local network: where it listens, as its beacon says.
+    struct Neighbor {
+        std::string name;
+        std::string address;
+        std::string key;
+        uint64_t instance = 0;
+        std::chrono::steady_clock::time_point seen;
+    };
+
     /// The node's key pair, asked for when the network starts.
     using KeysSource = std::function<Control::Keys()>;
 
@@ -57,13 +68,25 @@ public:
 
     /// This node for its peers and in the tree: fixed when the node is built.
     const std::string name;
-    /// Where to listen; read when the network starts — at the first address, allow or connect.
+    /// Where to listen; read when the network starts.
     std::string listen = "tcp://127.0.0.1:*";
     /// CurveZMQ on commands; read when the network starts. Off — no proof of keys: anyone who
     /// reaches `listen` may name an allowed key. Peers must agree, or they never connect.
     bool encrypt = true;
+    /// Announces this node to the local network and hears the others; read when the network starts.
+    bool beacon = true;
+    /// A node not trusted here may connect and ask (requests); off — it is refused at once. Read
+    /// when the network starts.
+    bool ask = true;
+    /// How long a request waits for its answer.
+    std::chrono::minutes askTimeout{10};
+    std::chrono::milliseconds beaconPeriod{2000};
     std::chrono::milliseconds pingPeriod{1000};
     std::chrono::milliseconds silence{5000};
+
+    /// Listens on `listen`; a port that cannot be taken fails with the address and why. Every
+    /// other call starts the network too when it has not started.
+    void start();
 
     std::string address();
     std::string publicKey();
@@ -72,6 +95,34 @@ public:
     /// A known node holds `key`: allowed, and its peer is no stranger.
     void claim(const std::string& key);
     void release(const std::string& key);
+    /// Nodes heard lately (three beacon periods), whatever their trust.
+    std::vector<Neighbor> nearby() const;
+    /// Where the node with `key` listens, when it was heard lately.
+    std::optional<std::string> heard(const std::string& key) const;
+    /// Nodes heard for the first time, again after silence, or at another address since the last call.
+    std::vector<Neighbor> arrivals();
+    /// Why this node has no beacon; empty when it has one or it is off.
+    const std::string& beaconFailure() const noexcept { return beaconFailure_; }
+
+    /// A node not trusted here that connected and waits for an answer.
+    struct Request {
+        std::string name;
+        std::string key;
+        std::string address;
+        std::chrono::steady_clock::time_point since;
+    };
+    /// Requests whose nodes are still there and still within askTimeout.
+    std::vector<Request> requests() const;
+    /// Reject — refused, and again until this node stops; Once and Trust — served from now on (the
+    /// file of a trusted node is its owner's to keep).
+    enum class Answer { Reject, Once, Trust };
+    void answer(const std::string& key, Answer answer);
+    /// Trusted no more: its connections are refused now and its knocks until this node stops.
+    void revoke(const std::string& key);
+
+    /// A known node holds `key`.
+    bool trusted(const std::string& key) const { return claims_.contains(key); }
+
     /// Ready peers that connected here with a key no known node holds.
     std::vector<Control::PeerId> strangers() const;
     void adopt(Control::PeerId peer);
@@ -110,7 +161,9 @@ private:
     /// The handlers of the channel: peers' messages and requests.
     void handle(Control::Channel& channel);
     void greet(Control::PeerId peer, Peer& state, const Control::Handshake& handshake);
+    void accept(Control::PeerId id, Peer& peer);
     void setState(Control::PeerId id, Peer& peer, State state);
+    void listenBeacon(std::chrono::steady_clock::time_point now);
 
     KeysSource keysSource_;
     Control::Keys keys_;
@@ -122,6 +175,14 @@ private:
     std::unordered_map<std::string, size_t> claims_;
     std::unordered_map<std::string, State> nodeStates_;
     std::chrono::steady_clock::time_point nextPing_{};
+    std::unique_ptr<Control::Beacon> beacon_;
+    std::string beaconFailure_;
+    uint16_t port_ = 0;
+    std::chrono::steady_clock::time_point nextAnnounce_{};
+    std::unordered_map<std::string, Neighbor> nearby_;
+    std::unordered_map<std::string, Request> requests_;
+    std::unordered_map<std::string, Answer> answered_;
+    std::vector<Neighbor> arrivals_;
 };
 
 }
