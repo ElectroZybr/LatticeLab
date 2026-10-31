@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <format>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -11,15 +12,20 @@
 
 #include <Lattice/kernel/Status.hpp>
 #include <cli/Terminal.hpp>
+#include <lattice-logger/Logger.hpp>
+#include <machine/Node.hpp>
 
 #include "Network.hpp"
 
 namespace Nodes {
 
-/// Another node, known by its key: connections from it are accepted, and with an address it
-/// is connected to as well. Either connection carries the commands.
-class RemoteNode {
+/// A node of the network, this machine or another one: the same in the tree, with its
+/// devices as children. This one is described by lattice-sysinfo and runs its commands here;
+/// another one is known by its key — connections from it are accepted, and with an address it
+/// is connected to as well, either connection carrying the commands.
+class Node {
     Network& network_;
+    std::unique_ptr<Machine::Node> machine_;
     Control::PeerId outgoing_ = 0;
     std::string allowed_;
     std::chrono::steady_clock::time_point seen_{};
@@ -37,37 +43,57 @@ class RemoteNode {
         return ours ? ours : theirs;
     }
 
+    const Network::Peer* peer() const {
+        const auto id = link();
+        return id ? network_.peer(*id) : nullptr;
+    }
+
 public:
+    /// Another node: where it listens (none — it only connects here) and its public key.
     std::string address;
     std::string key;
     std::chrono::milliseconds timeout{5000};
-    /// Shown on the node: the state of its best connection, the round trip of its ping.
+    /// Another node: the state of its best connection, the round trip of its ping; this one — `self`.
     Lattice::Status status;
 
-    explicit RemoteNode(Network& network) : network_(network) {}
-    ~RemoteNode() {
+    /// This machine.
+    Node(Network& network, std::unique_ptr<Machine::Node> machine) : network_(network), machine_(std::move(machine)) {
+        status.set(Lattice::Status::State::Ready, "self");
+    }
+    /// Another node, known by its key.
+    explicit Node(Network& network) : network_(network) {}
+    ~Node() {
         if (!allowed_.empty()) network_.release(allowed_);
         if (outgoing_) network_.disconnect(outgoing_);
     }
-    RemoteNode(const RemoteNode&) = delete;
-    RemoteNode& operator=(const RemoteNode&) = delete;
+    Node(const Node&) = delete;
+    Node& operator=(const Node&) = delete;
+
+    bool self() const noexcept { return machine_ != nullptr; }
+    /// This machine's description and the events its devices deliver to; none for another node.
+    Machine::Node* machine() noexcept { return machine_.get(); }
 
     void serve() {
+        if (machine_) return machine_->serve();
         if (key.empty()) return;
         if (allowed_ != key) {
             if (!allowed_.empty()) network_.release(allowed_);
-            network_.claim(key);
+            allowed_.clear();
+            try {
+                network_.claim(key);
+            } catch (const std::exception& failure) { return refuse(failure.what()); }
             allowed_ = key;
         }
-        if (!outgoing_ && !address.empty()) outgoing_ = network_.connect(address, key);
+        if (!outgoing_ && !address.empty()) try {
+                outgoing_ = network_.connect(address, key);
+            } catch (const std::exception& failure) { return refuse(failure.what()); }
         report();
     }
 
     /// The node's status from its link: every answer is a sign of life with the latest round trip.
     void report() {
         using State = Lattice::Status::State;
-        const auto id = link();
-        const auto* peer = id ? network_.peer(*id) : nullptr;
+        const auto* peer = this->peer();
         if (!peer) {
             const auto now = status.read();
             // Without an address there is nothing to try: it is offline until it connects here.
@@ -87,10 +113,13 @@ public:
         }
     }
 
-    std::string describe() const {
-        const auto id = link();
-        const auto* peer = id ? network_.peer(*id) : nullptr;
-        if (!peer) return key.empty() ? "no key" : address.empty() ? "waiting for it to connect" : "not connected";
+    std::string describe() {
+        if (machine_) return std::format("self {} {}, key {}", network_.name, network_.address(), network_.publicKey());
+        const auto* peer = this->peer();
+        if (!peer) {
+            if (const auto shown = status.read(); shown.state == Lattice::Status::State::Failed) return shown.detail;
+            return key.empty() ? "no key" : address.empty() ? "waiting for it to connect" : "not connected";
+        }
         auto text =
             std::format("{} {}", Network::stateName(peer->state), peer->incoming ? "(it connected here)" : address);
         if (peer->state == Network::State::Ready)
@@ -100,15 +129,17 @@ public:
         return text;
     }
 
-    /// Shows `text` there, in its log; does not wait.
+    /// Shows `text` in the log of that node; does not wait.
     void message(const std::string& text) {
+        if (machine_) return Logger::info("Nodes", "{}: {}", network_.name, text);
         serve();
         const auto id = link();
         if (!id || !network_.message(*id, text)) throw std::runtime_error("the node is not ready");
     }
 
-    /// Output of `line` there; waits up to the timeout, serving the network meanwhile.
+    /// Output of `line` run on that node; another one waits up to the timeout, serving the network meanwhile.
     std::string exec(std::string line) {
+        if (machine_) return network_.run(line);
         serve();
         const auto id = link();
         if (!id) throw std::runtime_error("the node is not connected");
@@ -118,6 +149,12 @@ public:
             std::this_thread::sleep_for(std::chrono::microseconds{100});
         }
         return result.get();
+    }
+
+private:
+    void refuse(const std::string& reason) {
+        if (const auto shown = status.read(); shown.state != Lattice::Status::State::Failed || shown.detail != reason)
+            status.set(Lattice::Status::State::Failed, reason);
     }
 };
 

@@ -11,43 +11,7 @@
 #include <machinewgpu/GpuDevice.hpp>
 #include <nodes/KnownNodes.hpp>
 #include <nodes/Network.hpp>
-#include <nodes/RemoteNode.hpp>
-
-namespace {
-
-// Another node under Nodes: `connect` builds it, setting its address and key.
-auto composeRemote(NodeBuild& slot) {
-    auto remote = slot.construct<Nodes::RemoteNode>(slot.mount<Nodes::Network>().ref());
-    remote.param("address", remote->address);
-    remote.param("key", remote->key);
-    remote.onMaintain([](Nodes::RemoteNode& self) { self.serve(); });
-    remote.status(remote->status);
-    remote.action("status", [](Nodes::RemoteNode& self, Lattice::ActionContext& context) {
-        context.emit(Lattice::Value{self.describe()});
-    });
-    remote.action<std::string>(
-        "message", [](Nodes::RemoteNode& self, Lattice::ActionContext&, std::string text) { self.message(text); },
-        {"text"});
-    remote.action<std::string>("exec",
-                               [](Nodes::RemoteNode& self, Lattice::ActionContext& context, std::string command) {
-                                   context.emit(Lattice::Value{self.exec(std::move(command))});
-                               },
-                               {"command"});
-    return remote;
-}
-
-constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<Nodes::RemoteNode, composeRemote>("Remote"),
-};
-
-}
-
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "Nodes",
-    .version = {1, 0, 0},
-    .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}},
-    .implementations = implementations,
-};
+#include <nodes/Node.hpp>
 
 namespace {
 
@@ -74,10 +38,85 @@ void closeOnRetire(Lattice::ObjectBuild<Device>& device) {
     });
 }
 
+// What every node shows, this one or another: its status, a message to its log, a command line run there.
+void exportNode(Lattice::ObjectBuild<Nodes::Node>& node) {
+    node.onMaintain([](Nodes::Node& self) { self.serve(); });
+    node.status(node->status);
+    node.action("status", [](Nodes::Node& self, Lattice::ActionContext& context) {
+        context.emit(Lattice::Value{self.describe()});
+    });
+    node.action<std::string>(
+        "message", [](Nodes::Node& self, Lattice::ActionContext&, std::string text) { self.message(text); }, {"text"});
+    node.action<std::string>("exec",
+                             [](Nodes::Node& self, Lattice::ActionContext& context, std::string command) {
+                                 context.emit(Lattice::Value{self.exec(std::move(command))});
+                             },
+                             {"command"});
 }
 
-// This machine: the node object and its devices. Consumers mount a device by its type
-// (CpuDevice, GpuDevice) for local access.
+// This machine: the node and its devices. Consumers mount a device by its type (CpuDevice,
+// GpuDevice) for local access.
+auto composeSelf(NodeBuild& slot) {
+    auto node = slot.construct<Nodes::Node>(slot.mount<Nodes::Network>().ref(), std::make_unique<Machine::Node>());
+    exportNode(node);
+    auto& machine = *node->machine();
+
+    // One CPU device per NUMA node; the first is the host's. Its threads poll 50 µs for the
+    // next job before they sleep: the jobs of one step follow each other that closely
+    auto numa = machine.info().memory.nodes;
+    if (numa.empty()) numa.emplace_back();
+    uint64_t domain = 1;
+    for (size_t i = 0; i < numa.size(); ++i) {
+        auto cpu = slot.emplaceShared<Machine::CpuDevice>(
+            std::format("cpu{}", i), numa[i], Transfer::DomainId{domain++}, machine.events(), i == 0,
+            std::chrono::microseconds{50}, coresOf(machine.info(), numa[i]));
+        cpu.action("pool", [](Machine::CpuDevice& self, Lattice::ActionContext& context) {
+            context.emit(Lattice::Value{std::format("{} threads, {} cores, spin {} µs", self.pool().threads(),
+                                                    self.pool().cores(), self.pool().spin().count())});
+        });
+        cpu.status(cpu->status);
+        closeOnRetire(cpu);
+    }
+
+    // GPUs share one instance of the process: the adapters come from it.
+    auto gpuInstance = std::make_shared<Wgpu::Instance>();
+    auto gpu =
+        slot.emplaceShared<Machine::GpuDevice>("gpu0", gpuInstance, Transfer::DomainId{domain++}, machine.events());
+    gpu.action("adapter", [](Machine::GpuDevice& self, Lattice::ActionContext& context) {
+        context.emit(Lattice::Value{self.adapter()});
+    });
+    gpu.action("resources", [](Machine::GpuDevice& self, Lattice::ActionContext& context) {
+        context.emit(Lattice::Value{self.device().resources().report()});
+    });
+    gpu.status(gpu->status);
+    closeOnRetire(gpu);
+    return node;
+}
+
+// Another node: `connect` and its file build it, setting its address and key.
+auto composeRemote(NodeBuild& slot) {
+    auto node = slot.construct<Nodes::Node>(slot.mount<Nodes::Network>().ref());
+    node.param("address", node->address);
+    node.param("key", node->key);
+    exportNode(node);
+    return node;
+}
+
+constinit const Lattice::Implementation implementations[] = {
+    Lattice::implementation<Nodes::Node, composeSelf>("Self"),
+    Lattice::implementation<Nodes::Node, composeRemote>("Remote"),
+};
+
+}
+
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "Nodes",
+    .version = {1, 0, 0},
+    .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}},
+    .implementations = implementations,
+};
+
+// The network of nodes: this machine and the others, each a Node with its devices.
 extern "C" void compose(NodeBuild root) {
     // The network of nodes: a peer's command line runs here as if typed in this CLI.
     auto exports = root.exports();
@@ -86,16 +125,14 @@ extern "C" void compose(NodeBuild root) {
     commands->setExports(exports);
     commands->setTree(tree);
     const auto top = tree.root(root.id());
-    // The instance of the branch names the node (`Nodes.second = "on"`), and its own directory
-    // keeps two nodes of one machine apart; the default instance is `user/nodes`.
+    // One node per machine: its data in `user/nodes`, its name from there or the machine's.
     auto known = root.emplace<Nodes::KnownNodes>("known", root.mount<IOSubsystem>().ref());
     auto* runtime = known.ref().runtime();
-    const std::string instance{root.name()};
-    const bool named = !instance.empty() && instance != "Nodes";
-    if (named) known->directory = std::format("user/nodes/{}", instance);
-    known.param("directory", known->directory);
+    std::vector<std::string> failures;
+    const auto name = known->name(failures);
+    for (const auto& failure : failures) Logger::warning("Nodes", "{}", failure);
     auto network = root.constructShared<Nodes::Network>(
-        named ? instance : "main", std::vector<Control::PackageVersion>{{"Nodes", 1, 0, 0}},
+        name, std::vector<Control::PackageVersion>{{"Nodes", 1, 0, 0}},
         [commands, tree, top](std::string_view line) {
             Nodes::CaptureTerminal terminal;
             terminal.attach();
@@ -116,12 +153,15 @@ extern "C" void compose(NodeBuild root) {
     };
     // Peers learn at once that this node goes; the sockets keep a moment to send it.
     network.onRetire([](Nodes::Network& self) { self.leave(); });
-    network.param("name", network->name);
     network.param("listen", network->listen);
+    network.param("encrypt", network->encrypt);
 
     // A file of the directory is the configuration of one node: its keys are the node's exports.
-    const auto apply = [exports](Lattice::NodeId node, const Lattice::Object& values, std::string_view origin) {
+    const auto apply = [exports, branch = root.id()](Lattice::NodeId node, const Lattice::Object& values,
+                                                     std::string_view origin) {
         for (const auto& [param, value] : values) {
+            // The name named the node when it was built.
+            if (node == branch && param == "name") continue;
             const auto target = exports.resolve(exports.role(param), node);
             if (!target)
                 Logger::warning("Nodes", "{}: '{}' is not a param here", origin, param);
@@ -141,8 +181,11 @@ extern "C" void compose(NodeBuild root) {
             *loaded = true;
             std::vector<std::string> failures;
             if (auto self = known->self(failures)) apply(branch, self->document.root(), self->file.string());
-            for (const auto& node : known->read(failures))
-                addRemote(node.name, node.document.root(), node.file.string());
+            for (const auto& node : known->read(failures)) try {
+                    addRemote(node.name, node.document.root(), node.file.string());
+                } catch (const std::exception& failure) {
+                    failures.push_back(std::format("{}: {}", node.file.string(), failure.what()));
+                }
             for (const auto& failure : failures) Logger::warning("Nodes", "{}", failure);
         }
         self.serve();
@@ -152,14 +195,14 @@ extern "C" void compose(NodeBuild root) {
             self.adopt(id);
             const auto& peer = *self.peer(id);
             auto name = peer.handshake.name.empty() ? std::string{"node"} : peer.handshake.name;
-            for (size_t n = 2; runtime->registry.find(name, branch, runtime->blueprints.resolve("Nodes::Remote")) !=
-                               Lattice::InvalidNodeId;
+            for (size_t n = 2;
+                 runtime->registry.find(name, branch, runtime->blueprints.id<Nodes::Node>()) != Lattice::InvalidNodeId;
                  ++n)
                 name = std::format("{}-{}", peer.handshake.name, n);
             Lattice::Object values{{"address", Lattice::Value{peer.address}}, {"key", Lattice::Value{peer.key}}};
             addRemote(name, values, "connected");
             known->write(name, std::move(values));
-            Logger::info("Nodes", "{} connected: known as Remote:{}", peer.address, name);
+            Logger::info("Nodes", "{} connected: known as Node:{}", peer.address, name);
         }
     });
     network.action("address", [](Nodes::Network& self, Lattice::ActionContext& context) {
@@ -185,48 +228,17 @@ extern "C" void compose(NodeBuild root) {
             context.emit(Lattice::Value{std::format("{} → {}, saved in {}", name, address, known->directory)});
         },
         {"name", "address", "key"});
-    network.action<std::string>(
-        "forget",
-        [known = known.ref(), runtime = network.ref().runtime(),
-         branch = root.id()](Nodes::Network&, Lattice::ActionContext& context, std::string name) {
-            const auto node = runtime->registry.find(name, branch, runtime->blueprints.resolve("Nodes::Remote"));
-            if (node != Lattice::InvalidNodeId) runtime->builder.del(branch, node);
-            known->remove(name);
-            context.emit(Lattice::Value{std::format("{} forgotten", name)});
-        },
-        {"name"});
+    network.action<std::string>("forget",
+                                [known = known.ref(), runtime = network.ref().runtime(), branch = root.id()](
+                                    Nodes::Network&, Lattice::ActionContext& context, std::string name) {
+                                    const auto node =
+                                        runtime->registry.find(name, branch, runtime->blueprints.id<Nodes::Node>());
+                                    if (node != Lattice::InvalidNodeId) runtime->builder.del(branch, node);
+                                    known->remove(name);
+                                    context.emit(Lattice::Value{std::format("{} forgotten", name)});
+                                },
+                                {"name"});
 
-    auto self = root.branch("self");
-    auto node = self.construct<Machine::Node>();
-    node.onMaintain([](Machine::Node& self) { self.serve(); });
-
-    // One CPU device per NUMA node; the first is the host's. Its threads poll 50 µs for the
-    // next job before they sleep: the jobs of one step follow each other that closely
-    auto numa = node->info().memory.nodes;
-    if (numa.empty()) numa.emplace_back();
-    uint64_t domain = 1;
-    for (size_t i = 0; i < numa.size(); ++i) {
-        auto cpu = self.emplaceShared<Machine::CpuDevice>(
-            std::format("cpu{}", i), numa[i], Transfer::DomainId{domain++}, node->events(), i == 0,
-            std::chrono::microseconds{50}, coresOf(node->info(), numa[i]));
-        cpu.action("pool", [](Machine::CpuDevice& self, Lattice::ActionContext& context) {
-            context.emit(Lattice::Value{std::format("{} threads, {} cores, spin {} µs", self.pool().threads(),
-                                                    self.pool().cores(), self.pool().spin().count())});
-        });
-        cpu.status(cpu->status);
-        closeOnRetire(cpu);
-    }
-
-    // GPUs share one instance of the process: the adapters come from it.
-    auto gpuInstance = std::make_shared<Wgpu::Instance>();
-    auto gpu =
-        self.emplaceShared<Machine::GpuDevice>("gpu0", gpuInstance, Transfer::DomainId{domain++}, node->events());
-    gpu.action("adapter", [](Machine::GpuDevice& self, Lattice::ActionContext& context) {
-        context.emit(Lattice::Value{self.adapter()});
-    });
-    gpu.action("resources", [](Machine::GpuDevice& self, Lattice::ActionContext& context) {
-        context.emit(Lattice::Value{self.device().resources().report()});
-    });
-    gpu.status(gpu->status);
-    closeOnRetire(gpu);
+    // This machine is a node like the others, under its own name.
+    root.compose("Nodes::Self", name);
 }

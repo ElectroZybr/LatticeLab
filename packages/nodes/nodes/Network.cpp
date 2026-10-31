@@ -9,8 +9,9 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// Types after Control::Handshake::Type = 1.
-enum Type : uint16_t { Refuse = 2, Ping = 3, Pong = 4, Exec = 5, Reply = 6, Note = 7, Bye = 8 };
+// Messages after the channel's own types; Exec is a request.
+enum Type : uint16_t { Refuse = 16, Ping = 17, Pong = 18, Note = 19, Bye = 20 };
+enum Kind : uint16_t { Exec = 1 };
 
 uint64_t ticks(Clock::time_point time) {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count());
@@ -24,17 +25,19 @@ std::exception_ptr error(std::string text) {
 }
 
 Network::Network(std::string name, std::vector<Control::PackageVersion> packages, Run run, KeysSource keys)
-    : run_(std::move(run)), keysSource_(std::move(keys)) {
+    : name(std::move(name)), keysSource_(std::move(keys)), run_(std::move(run)) {
     self_.instance = std::random_device{}() | (uint64_t(std::random_device{}()) << 32);
-    this->name = std::move(name);
     self_.packages = std::move(packages);
 }
 
 Control::Endpoint& Network::endpoint() {
     if (!endpoint_) {
         keys_ = keysSource_();
-        endpoint_ = std::make_unique<Control::Endpoint>(keys_, listen);
+        endpoint_ = std::make_unique<Control::Endpoint>(keys_, listen, encrypt);
+        channel_ = std::make_unique<Control::Channel>(*endpoint_);
+        handle(*channel_);
         self_.name = name;
+        self_.key = keys_.publicKey;
         self_.address = endpoint_->address();
     }
     return *endpoint_;
@@ -51,7 +54,9 @@ void Network::forbid(const std::string& key) {
 }
 
 void Network::claim(const std::string& key) {
-    if (claims_[key]++ == 0) allow(key);
+    // Allowed first: a malformed key is refused and claims nothing.
+    if (!claims_.contains(key)) allow(key);
+    ++claims_[key];
 }
 
 void Network::release(const std::string& key) {
@@ -93,7 +98,7 @@ void Network::disconnect(Control::PeerId peer) {
     // The other side sees this connection leave, not go silent.
     if (auto found = peers_.find(peer); endpoint_ && found != peers_.end() && found->second.state == State::Ready)
         endpoint_->send(peer, Control::message(Bye, [](Control::Writer&) {}));
-    failRequests(peer, "disconnected");
+    if (channel_) channel_->fail(peer, "disconnected");
     peers_.erase(peer);
     if (endpoint_) endpoint_->disconnect(peer);
 }
@@ -104,29 +109,24 @@ const Network::Peer* Network::peer(Control::PeerId id) const {
 }
 
 Async::Result<std::string> Network::exec(Control::PeerId peer, std::string line, std::chrono::milliseconds timeout) {
-    auto source = std::make_shared<Async::ResultSource<std::string>>();
-    auto result = source->result();
     const auto* state = this->peer(peer);
     if (!state || state->state != State::Ready) {
-        source->fail(
+        Async::ResultSource<std::string> source;
+        source.fail(
             error<std::runtime_error>(state && !state->refusal.empty() ? state->refusal : "the node is not ready"));
-        return result;
+        return source.result();
     }
-    const auto id = nextRequest_++;
-    endpoint().send(peer, Control::message(Exec, [&](Control::Writer& writer) {
-                        writer.u64(id);
-                        writer.string(line);
-                    }));
-    const auto deadline = Clock::now() + timeout;
-    requests_.emplace(id, Request{peer, source, deadline});
-    deadlines_.emplace(deadline, id);
-    return result;
+    Control::Bytes payload;
+    Control::Writer{payload}.string(line);
+    return channel_->request<std::string>(peer, Exec, std::move(payload), timeout,
+                                          [](Control::Reader& reader) { return reader.string(); });
 }
 
 bool Network::message(Control::PeerId peer, const std::string& text) {
     const auto* state = this->peer(peer);
     if (!state || state->state != State::Ready) return false;
-    return endpoint().send(peer, Control::message(Note, [&](Control::Writer& writer) { writer.string(text); }));
+    channel_->send(peer, Control::message(Note, [&](Control::Writer& writer) { writer.string(text); }));
+    return true;
 }
 
 void Network::greet(Control::PeerId id, Peer& peer, const Control::Handshake& handshake) {
@@ -137,7 +137,15 @@ void Network::greet(Control::PeerId id, Peer& peer, const Control::Handshake& ha
         if (peer.address.starts_with(wildcard))
             if (auto host = endpoint().hostOf(id))
                 peer.address = std::format("tcp://{}:{}", *host, peer.address.substr(wildcard.size()));
-    const auto conflicts = self_.conflicts(handshake);
+    auto conflicts = self_.conflicts(handshake);
+    // Encrypted, the connection proves the key; an unencrypted incoming peer only names it.
+    if (handshake.protocol == Control::Protocol) {
+        if (!endpoint().encrypted() && peer.incoming) {
+            peer.key = handshake.key;
+            if (!endpoint().allows(peer.key)) conflicts.push_back("key not allowed");
+        } else if (handshake.key != peer.key)
+            conflicts.push_back("its key is not the one it is known by");
+    }
     if (!conflicts.empty()) {
         std::string reason;
         for (const auto& conflict : conflicts) reason += (reason.empty() ? "" : "; ") + conflict;
@@ -152,86 +160,53 @@ void Network::greet(Control::PeerId id, Peer& peer, const Control::Handshake& ha
     setState(id, peer, State::Ready);
 }
 
-void Network::handle(const Control::Message& message) {
-    auto [found, added] = peers_.try_emplace(message.peer);
-    auto& peer = found->second;
-    if (added) {
-        peer.incoming = true;
-        peer.key = endpoint().keyOf(message.peer).value_or("");
-    }
-    peer.seen = Clock::now();
-
-    Control::Reader reader{message.bytes};
-    switch (reader.u16()) {
-    case Control::Handshake::Type: greet(message.peer, peer, Control::Handshake::decode(reader)); break;
-    case Refuse:
+void Network::handle(Control::Channel& channel) {
+    channel.onReceive = [this](Control::PeerId id) {
+        auto [found, added] = peers_.try_emplace(id);
+        if (added) {
+            found->second.incoming = true;
+            found->second.key = endpoint().keyOf(id).value_or("");
+        }
+        found->second.seen = Clock::now();
+    };
+    channel.on(Control::Handshake::Type, [this](Control::PeerId id, Control::Reader& reader) {
+        greet(id, peers_.at(id), Control::Handshake::decode(reader));
+    });
+    channel.on(Refuse, [this](Control::PeerId id, Control::Reader& reader) {
+        auto& peer = peers_.at(id);
         peer.refusal = reader.string();
-        setState(message.peer, peer, State::Refused);
-        break;
-    case Bye: setState(message.peer, peer, State::Left); break;
-    case Ping:
-        if (peer.state == State::Ready)
-            endpoint().send(message.peer,
-                            Control::message(Pong, [&](Control::Writer& writer) { writer.u64(reader.u64()); }));
-        break;
-    case Pong: {
+        setState(id, peer, State::Refused);
+    });
+    channel.on(Bye, [this](Control::PeerId id, Control::Reader&) { setState(id, peers_.at(id), State::Left); });
+    channel.on(Ping, [this](Control::PeerId id, Control::Reader& reader) {
+        if (peers_.at(id).state == State::Ready)
+            endpoint().send(id, Control::message(Pong, [&](Control::Writer& writer) { writer.u64(reader.u64()); }));
+    });
+    channel.on(Pong, [this](Control::PeerId id, Control::Reader& reader) {
         const Clock::time_point sent{std::chrono::nanoseconds{reader.u64()}};
-        peer.latency = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - sent);
-        break;
-    }
-    case Exec: {
-        const auto id = reader.u64();
-        const auto line = reader.string();
-        bool ok = peer.state == State::Ready;
-        std::string text = "handshake first";
-        if (ok) try {
-                text = run_(line);
-            } catch (const std::exception& failure) {
-                ok = false;
-                text = failure.what();
-            }
-        endpoint().send(message.peer, Control::message(Reply, [&](Control::Writer& writer) {
-                            writer.u64(id);
-                            writer.boolean(ok);
-                            writer.string(text);
-                        }));
-        break;
-    }
-    case Note: {
+        peers_.at(id).latency = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - sent);
+    });
+    channel.on(Note, [this](Control::PeerId id, Control::Reader& reader) {
         auto text = reader.string();
+        const auto& peer = peers_.at(id);
         if (peer.state == State::Ready && onMessage) onMessage(peer, text);
-        break;
-    }
-    case Reply: {
-        const auto id = reader.u64();
-        const bool ok = reader.boolean();
-        auto text = reader.string();
-        auto request = requests_.find(id);
-        // An answer after its deadline finds nothing.
-        if (request == requests_.end()) break;
-        auto [first, last] = deadlines_.equal_range(request->second.deadline);
-        for (auto it = first; it != last; ++it)
-            if (it->second == id) {
-                deadlines_.erase(it);
-                break;
-            }
-        if (ok)
-            request->second.source->set(std::move(text));
-        else
-            request->second.source->fail(error<std::runtime_error>(std::move(text)));
-        requests_.erase(request);
-        break;
-    }
-    default: break;
-    }
+    });
+    channel.onRequest(Exec, [this](Control::Channel::Request& request) {
+        if (peers_.at(request.peer()).state != State::Ready) return request.refuse("handshake first");
+        auto reader = request.read();
+        const auto line = reader.string();
+        reader.finish();
+        const auto output = run_(line);
+        request.reply([&](Control::Writer& writer) { writer.string(output); });
+    });
 }
 
 void Network::setState(Control::PeerId id, Peer& peer, State state) {
     if (peer.state == state) return;
     peer.state = state;
-    if (state == State::Refused) failRequests(id, peer.refusal);
-    if (state == State::Lost) failRequests(id, "the node is silent");
-    if (state == State::Left) failRequests(id, "the node left");
+    if (state == State::Refused) channel_->fail(id, peer.refusal);
+    if (state == State::Lost) channel_->fail(id, "the node is silent");
+    if (state == State::Left) channel_->fail(id, "the node left");
     // The node is as good as its best connection: ready over connecting over refused over left over lost.
     constexpr int rank[] = {3, 4, 2, 0, 1, 1};
     auto best = state;
@@ -250,25 +225,11 @@ void Network::leave() {
         if (peer.state == State::Ready) endpoint_->send(id, bye);
 }
 
-void Network::failRequests(Control::PeerId peer, const std::string& reason) {
-    for (auto it = requests_.begin(); it != requests_.end();)
-        if (it->second.peer == peer) {
-            it->second.source->fail(error<std::runtime_error>(reason));
-            it = requests_.erase(it);
-        } else
-            ++it;
-    std::erase_if(deadlines_, [&](const auto& entry) { return !requests_.contains(entry.second); });
-}
-
 void Network::serve() {
     // The network starts at its first use: `listen` may still change until then.
     if (!endpoint_) return;
     auto& network = *endpoint_;
-    while (auto message = network.receive()) try {
-            handle(*message);
-        } catch (const std::exception&) {
-            // A corrupt message is dropped; the connection stays.
-        }
+    channel_->serve();
 
     const auto now = Clock::now();
     if (now >= nextPing_) {
@@ -285,15 +246,6 @@ void Network::serve() {
                 // Until it answers — also after a restart there, which forgets the session.
                 network.send(id, self_.encode());
             }
-        }
-    }
-
-    while (!deadlines_.empty() && deadlines_.begin()->first <= now) {
-        const auto id = deadlines_.begin()->second;
-        deadlines_.erase(deadlines_.begin());
-        if (auto request = requests_.find(id); request != requests_.end()) {
-            request->second.source->fail(error<Timeout>("no answer in time"));
-            requests_.erase(request);
         }
     }
 }

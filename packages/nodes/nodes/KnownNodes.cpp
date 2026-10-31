@@ -5,6 +5,8 @@
 
 #include <lattice-tools/Exception.hpp>
 
+#include "platform/Platform.hpp"
+
 namespace Nodes {
 
 namespace {
@@ -30,6 +32,19 @@ Control::Keys KnownNodes::keys() const {
     out << keys.publicKey << '\n' << keys.secretKey << '\n';
     if (!out) throw Error("cannot write {}", file.string());
     return keys;
+}
+
+std::string KnownNodes::name(std::vector<std::string>& failures) const {
+    if (auto node = self(failures))
+        for (const auto& [key, value] : node->document.root())
+            if (key == "name" && value.is<std::string>() && !value.get<std::string>().empty())
+                return value.get<std::string>();
+    try {
+        auto name = Platform::hostname();
+        name = name.substr(0, name.find('.'));
+        if (!name.empty()) return name;
+    } catch (const std::exception& failure) { failures.push_back(failure.what()); }
+    return "node";
 }
 
 std::vector<KnownNodes::Node> KnownNodes::read(std::vector<std::string>& failures) const {

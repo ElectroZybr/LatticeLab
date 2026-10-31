@@ -2,7 +2,6 @@
 
 #include <chrono>
 #include <functional>
-#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -10,6 +9,7 @@
 #include <vector>
 
 #include <async/Result.hpp>
+#include <control/Channel.hpp>
 #include <control/Endpoint.hpp>
 #include <control/Handshake.hpp>
 
@@ -50,17 +50,18 @@ public:
         bool adopted = false;
     };
 
-    struct Timeout : std::runtime_error { using std::runtime_error::runtime_error; };
-
     /// The node's key pair, asked for when the network starts.
     using KeysSource = std::function<Control::Keys()>;
 
     Network(std::string name, std::vector<Control::PackageVersion> packages, Run run, KeysSource keys);
 
-    /// This node for its peers; read when the network starts, like `listen`.
-    std::string name;
+    /// This node for its peers and in the tree: fixed when the node is built.
+    const std::string name;
     /// Where to listen; read when the network starts — at the first address, allow or connect.
     std::string listen = "tcp://127.0.0.1:*";
+    /// CurveZMQ on commands; read when the network starts. Off — no proof of keys: anyone who
+    /// reaches `listen` may name an allowed key. Peers must agree, or they never connect.
+    bool encrypt = true;
     std::chrono::milliseconds pingPeriod{1000};
     std::chrono::milliseconds silence{5000};
 
@@ -83,7 +84,11 @@ public:
     std::optional<Control::PeerId> incoming(const std::string& key) const;
     const std::unordered_map<Control::PeerId, Peer>& peers() const noexcept { return peers_; }
 
-    /// Output of `line` run on `peer`; fails when the peer refuses or is silent past `timeout`.
+    /// Output of `line` run here, as a peer's command line runs.
+    std::string run(std::string_view line) { return run_(line); }
+
+    /// Output of `line` run on `peer`; fails when the peer refuses or is silent past `timeout`
+    /// (Control::Channel::Timeout).
     Async::Result<std::string> exec(Control::PeerId peer, std::string line, std::chrono::milliseconds timeout);
 
     /// Shows `text` on `peer` (its log); false when the peer is not ready.
@@ -97,20 +102,14 @@ public:
     /// Says goodbye to every ready peer: they see this node left at once, not after the silence.
     void leave();
 
-    /// Handles what arrived, pings, expires requests. Never waits.
+    /// Sends what is queued, handles what arrived, pings, expires requests. Never waits.
     void serve();
 
 private:
-    struct Request {
-        Control::PeerId peer;
-        std::shared_ptr<Async::ResultSource<std::string>> source;
-        std::chrono::steady_clock::time_point deadline;
-    };
-
     Control::Endpoint& endpoint();
-    void handle(const Control::Message& message);
+    /// The handlers of the channel: peers' messages and requests.
+    void handle(Control::Channel& channel);
     void greet(Control::PeerId peer, Peer& state, const Control::Handshake& handshake);
-    void failRequests(Control::PeerId peer, const std::string& reason);
     void setState(Control::PeerId id, Peer& peer, State state);
 
     KeysSource keysSource_;
@@ -118,12 +117,10 @@ private:
     Control::Handshake self_;
     Run run_;
     std::unique_ptr<Control::Endpoint> endpoint_;
+    std::unique_ptr<Control::Channel> channel_;
     std::unordered_map<Control::PeerId, Peer> peers_;
     std::unordered_map<std::string, size_t> claims_;
     std::unordered_map<std::string, State> nodeStates_;
-    std::unordered_map<uint64_t, Request> requests_;
-    std::multimap<std::chrono::steady_clock::time_point, uint64_t> deadlines_;
-    uint64_t nextRequest_ = 1;
     std::chrono::steady_clock::time_point nextPing_{};
 };
 
