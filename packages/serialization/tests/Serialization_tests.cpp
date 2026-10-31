@@ -773,7 +773,7 @@ speed = 9
 )toml");
     loadProject(f, project);
     const auto speed = [&](std::string_view name) {
-        const auto child = nodes.registry.find(name, scene, nodes.blueprints.resolve("Test::Fast"));
+        const auto child = nodes.registry.find(name, scene, nodes.blueprints.id<Backend>());
         REQUIRE((child != InvalidNodeId), "Child was not built");
         return static_cast<const FastBackend*>(nodes.factory.resolve(child, nodes.blueprints.id<Backend>()))->speed;
     };

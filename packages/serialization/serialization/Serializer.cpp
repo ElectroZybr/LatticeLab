@@ -339,8 +339,10 @@ std::string Serializer::typeName(BlueprintId type) const {
 
 std::pair<std::string, std::string> Serializer::key(NodeId owner) const {
     const auto& node = nodes_.registry.require(owner);
-    const auto* blueprint = nodes_.blueprints.get(node.bp);
-    const std::string label = blueprint ? typeName(node.bp) : "";
+    // A child built from an implementation is written by it: that is what builds it again.
+    const auto source = node.kind == NodeKind::Object && node.choice != InvalidBlueprintId ? node.choice : node.bp;
+    const auto* blueprint = nodes_.blueprints.get(source);
+    const std::string label = blueprint ? typeName(source) : "";
     // A composition boundary carries its type so a missing branch can be rebuilt.
     if (blueprint && blueprint->meta.compose) return {label, node.name};
     if (!node.name.empty() && nodes_.exports.find(node.parent, node.name) == InvalidExportId) {
