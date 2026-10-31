@@ -56,6 +56,11 @@ void GlfwWindow::createWindow() {
     if (monitors && state_.monitorIndex >= 0 && state_.monitorIndex < monitorCount) {
         monitor = monitors[state_.monitorIndex];
     }
+    // No display (ssh, a server): an error to report, not a null monitor to crash on.
+    if (!monitor) {
+        glfwTerminate();
+        throw Lattice::Exception<GlfwWindow>("No display: a window needs a monitor");
+    }
 
     const GLFWvidmode* mode = glfwGetVideoMode(monitor);
     const int w = state_.fullscreen && mode ? mode->width : state_.width;
