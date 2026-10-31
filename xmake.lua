@@ -10,6 +10,7 @@ includes("xmake/rules.lua")
 add_rules("lab.defaults")
 includes("xmake/dependencies.lua")
 includes("xmake/modules.lua")
+includes("xmake/tasks.lua")
 
 target("LatticeLab")
     set_kind("binary")

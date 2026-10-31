@@ -3,8 +3,9 @@ if is_plat("windows") then
     add_requireconfs("**", {configs = {toolchains = "clang-cl"}})
 end
 
--- The core: the release from GitHub by default, a working copy with --lattice_source=../Lattice.
-local lattice_version = "1.0.0"
+-- The core: a release or a commit of its main (`xmake lattice-update`, docs/ru/Versioning.md); a
+-- working copy with --lattice_source=../Lattice.
+local lattice_version = "effe46670c7c059b6d414b5cbb1ed37d9fd2bc5b"
 local lattice_packages = {
     "lattice", "lattice-tools", "lattice-logger", "lattice-sysinfo", "lattice-test", "lbm-runner"
 }

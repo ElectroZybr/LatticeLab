@@ -10,6 +10,7 @@
 | [docs/ru/Rules.md](docs/ru/Rules.md) | Правила разработки: где что лежит, модули, шейдеры, тесты, бенчи, планы |
 | [docs/ru/Antipatterns.md](docs/ru/Antipatterns.md) | Чего не делать и как правильно |
 | [docs/ru/Build.md](docs/ru/Build.md) | Сборка, запуск, тесты, бенчи, `lbm` |
+| [docs/ru/Versioning.md](docs/ru/Versioning.md) | Номера версий, `CHANGELOG.md`, версия ядра и `xmake lattice-update` |
 | [docs/ru/plans/Roadmap.md](docs/ru/plans/Roadmap.md) | Что делается сейчас и что дальше |
 | [docs/ru/Planning.md](docs/ru/Planning.md) | Как писать планы: задачи, подзадачи, описание |
 | [Композиция Lattice](../Lattice/docs/ru/articles/Composition.md) | API композиции, Context, слоты, конвейеры, сервисы, экспорты |
@@ -35,6 +36,7 @@
   результат бенча (было → стало, прирост и его причина) — в сообщении коммита.
 - Перед завершением работы — `clang-format -i <свои файлы>`; чужие незакоммиченные файлы
   не форматируй.
-- Сборка всегда с `-y`; ядро — релиз с GitHub, для правок ядра `--lattice_source=../Lattice`, после
-  них — `xmake require -f -y lattice` и пересборка `-r`.
+- Сборка всегда с `-y`; ядро — релиз или коммит с GitHub (`xmake lattice-update`), для правок ядра
+  `--lattice_source=../Lattice`, после них — `xmake require -f -y lattice` и пересборка `-r`.
+- Заметное изменение — строка в `CHANGELOG.md` с пометкой **сломано**/**добавлено**/**исправлено**.
 - Планы ведутся в `docs/ru/plans/` по [Planning.md](docs/ru/Planning.md); выполненное отмечается там и не удаляется. Пример API с пометкой «ориентировочно» — намерение, а не контракт: не подгоняй под него код.

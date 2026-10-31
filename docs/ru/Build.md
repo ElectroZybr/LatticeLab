@@ -3,8 +3,9 @@
 ## Что нужно
 
 - xmake, компилятор C++23 (GCC или Clang);
-- ядро Lattice xmake скачивает сам: релиз с [GitHub](https://github.com/ElectroZybr/Lattice), версия
-  задана в `xmake/dependencies.lua`. Сторонние зависимости (glm, wgpu-native, yaml-cpp, toml++) — тоже.
+- ядро Lattice xmake скачивает сам с [GitHub](https://github.com/ElectroZybr/Lattice): релиз или
+  коммит `main`, заданный в `xmake/dependencies.lua` (`xmake lattice-update`,
+  [Версии](Versioning.md)). Сторонние зависимости (glm, wgpu-native, yaml-cpp, toml++) — тоже.
 
 ## Сборка
 
@@ -110,7 +111,7 @@ target("Control.tests")
 ### После правки ядра
 
 Править ядро — в рабочей копии, собранной вместо релиза: `xmake f -y --lattice_source=../Lattice`
-(обратно на релиз — `--lattice_source=`). Ядро ставится как пакет и само не пересобирается.
+(обратно на ядро с GitHub — `xmake f -c -y -m release`: пустое `--lattice_source=` xmake не применяет). Ядро ставится как пакет и само не пересобирается.
 После правки исходников в `../Lattice`:
 
 ```sh
