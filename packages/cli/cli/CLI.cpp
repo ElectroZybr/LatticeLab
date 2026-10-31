@@ -61,14 +61,14 @@ std::string formatTreeNode(const Lattice::TreeNodeInfo& node, std::optional<Latt
 
     case Lattice::NodeKind::Object:
         line = node.name.empty() ? std::format("{} <param>C</>", node.type)
-                                 : std::format("{}<mut2>::{}</> <param>C</>", node.type, node.name);
+                                 : std::format("{}<mut2>:{}</> <param>C</>", node.type, node.name);
         break;
 
     case Lattice::NodeKind::Slot:
-        line = node.name.empty() ? node.type : std::format("{}<mut2>::{}</>", node.type, node.name);
+        line = node.name.empty() ? node.type : std::format("{}<mut2>:{}</>", node.type, node.name);
         // Composition slots own their implementation in a child node: no object here.
         line += !node.implementation.empty() ? std::format("<mut2>::</><a2>{}</> <a2>S</>", node.implementation)
-                                             : "<mut2>::</><a2>empty</> <a2>S</>";
+                                             : "<mut2>:</><a2>empty</> <a2>S</>";
         break;
 
     case Lattice::NodeKind::Binding: line = std::format("{} <action>λ</>", node.name); break;
