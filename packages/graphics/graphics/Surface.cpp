@@ -1,10 +1,6 @@
 #include <cstdint>
 #include <string_view>
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
-
 #include "Surface.hpp"
 
 #include <lattice-tools/Exception.hpp>
@@ -20,11 +16,11 @@ WGPUTextureFormat presentationFormat(TextureFormat format) {
     return nativeFormat(format);
 }
 
+// Every source is described on every OS; the window layer gives only those of its own.
 WGPUSurface createNativeSurface(WGPUInstance instance, const NativeWindow& window) {
     WGPUSurfaceDescriptor desc{};
     using Kind = NativeWindow::Kind;
     switch (window.kind) {
-#if defined(__linux__)
     case Kind::X11: {
         WGPUSurfaceSourceXlibWindow source{};
         source.chain.sType = WGPUSType_SurfaceSourceXlibWindow;
@@ -41,16 +37,14 @@ WGPUSurface createNativeSurface(WGPUInstance instance, const NativeWindow& windo
         desc.nextInChain = &source.chain;
         return wgpuInstanceCreateSurface(instance, &desc);
     }
-#elif defined(_WIN32)
     case Kind::Win32: {
         WGPUSurfaceSourceWindowsHWND source{};
         source.chain.sType = WGPUSType_SurfaceSourceWindowsHWND;
-        source.hinstance = window.extra ? window.extra : GetModuleHandleW(nullptr);
+        source.hinstance = window.extra; // the window's module: the window layer knows it
         source.hwnd = window.window;
         desc.nextInChain = &source.chain;
         return wgpuInstanceCreateSurface(instance, &desc);
     }
-#elif defined(__APPLE__)
     case Kind::Metal: {
         WGPUSurfaceSourceMetalLayer source{};
         source.chain.sType = WGPUSType_SurfaceSourceMetalLayer;
@@ -58,7 +52,6 @@ WGPUSurface createNativeSurface(WGPUInstance instance, const NativeWindow& windo
         desc.nextInChain = &source.chain;
         return wgpuInstanceCreateSurface(instance, &desc);
     }
-#endif
     default: throw Lattice::Exception<Surface>("unsupported native window");
     }
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "InputState.hpp"
+#include <array>
 #include <GLFW/glfw3.h>
 
 class GlfwKeyboard final : public InputAPI {

@@ -1,156 +1,16 @@
 #include "GlfwWindow.hpp"
-// Lattice headers go before native X11 headers: X11 defines macros such as None.
 #include <lattice-tools/Exception.hpp>
 #include <lattice-logger/Logger.hpp>
 
-#include <algorithm>
-#include <dlfcn.h>
-#include <cstdlib>
-#include <fstream>
 #include <format>
 #include <string>
 #include <utility>
-#include <filesystem>
-#include <unistd.h>
 
-#include <vector>
-
-#ifdef _WIN32
-#include <windows.h>
-#ifdef NEAR
-#undef NEAR
-#endif
-#ifdef FAR
-#undef FAR
-#endif
-#define GLFW_EXPOSE_NATIVE_WIN32
-#elif defined(__APPLE__)
-#define GLFW_EXPOSE_NATIVE_COCOA
-#include "MetalLayer.hpp"
-#else
-#define GLFW_EXPOSE_NATIVE_X11
-#define GLFW_EXPOSE_NATIVE_WAYLAND
-#define STB_IMAGE_IMPLEMENTATION
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wstringop-overflow"
-#endif
-#include "stb/stb_image.h"
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
-#endif
-#include <GLFW/glfw3native.h>
-
+#include "platform/Platform.hpp"
 #include "GlfwKeyboard.hpp"
 #include "GlfwMouse.hpp"
 
 namespace {
-
-#ifdef __linux__
-constexpr std::string_view kAppId = "LatticeLab";
-
-std::filesystem::path executableDirectory() {
-    char buffer[PATH_MAX + 1]{};
-    ssize_t len = readlink("/proc/self/exe", buffer, PATH_MAX);
-    if (len <= 0) return std::filesystem::current_path();
-    buffer[len] = '\0';
-    return std::filesystem::path(buffer).parent_path();
-}
-
-std::filesystem::path moduleDirectory() {
-    Dl_info info{};
-    if (dladdr(reinterpret_cast<const void*>(&executableDirectory), &info) && info.dli_fname)
-        return std::filesystem::path(info.dli_fname).parent_path();
-    return {};
-}
-
-std::filesystem::path findIconPath() {
-    std::vector<std::filesystem::path> roots;
-    auto addRoot = [&](std::filesystem::path p) {
-        if (p.empty()) return;
-        std::error_code ec;
-        auto n = std::filesystem::weakly_canonical(p, ec);
-        if (!ec) p = std::move(n);
-        if (std::find(roots.begin(), roots.end(), p) == roots.end()) roots.push_back(std::move(p));
-    };
-    addRoot(std::filesystem::current_path());
-    addRoot(executableDirectory());
-    addRoot(moduleDirectory());
-
-    for (auto root : roots) {
-        for (int i = 0; i < 6 && !root.empty(); ++i) {
-            const auto path = root / "assets" / "icon.png";
-            std::error_code ec;
-            if (std::filesystem::is_regular_file(path, ec)) return path;
-            if (!root.has_parent_path() || root == root.parent_path()) break;
-            root = root.parent_path();
-        }
-    }
-    return {};
-}
-
-std::filesystem::path xdgDataHome() {
-    if (const char* d = std::getenv("XDG_DATA_HOME"); d && *d) return d;
-    if (const char* h = std::getenv("HOME"); h && *h) return std::filesystem::path(h) / ".local" / "share";
-    return {};
-}
-
-bool installDesktopIcon(const std::filesystem::path& iconPng) {
-    const auto data = xdgDataHome();
-    if (data.empty()) {
-        Logger::warning("Window", "cannot install desktop icon: no HOME/XDG_DATA_HOME");
-        return false;
-    }
-
-    std::error_code ec;
-    const auto iconDir = data / "icons" / "hicolor" / "256x256" / "apps";
-    const auto appDir = data / "applications";
-    std::filesystem::create_directories(iconDir, ec);
-    std::filesystem::create_directories(appDir, ec);
-
-    const auto iconDst = iconDir / std::format("{}.png", kAppId);
-    std::filesystem::copy_file(iconPng, iconDst, std::filesystem::copy_options::overwrite_existing, ec);
-    if (ec) {
-        Logger::warning("Window", "failed to copy icon to {}: {}", iconDst.string(), ec.message());
-        return false;
-    }
-
-    const auto desktop = appDir / std::format("{}.desktop", kAppId);
-    const auto exe = executableDirectory() / "LatticeLab";
-    std::ofstream out(desktop);
-    if (!out) {
-        Logger::warning("Window", "failed to write {}", desktop.string());
-        return false;
-    }
-    out << "[Desktop Entry]\n"
-        << "Type=Application\n"
-        << "Name=LatticeLab\n"
-        << "Exec=" << exe.string() << "\n"
-        << "Icon=" << iconDst.string() << "\n"
-        << "StartupWMClass=" << kAppId << "\n"
-        << "Terminal=false\n"
-        << "Categories=Science;Education;\n";
-    out.close();
-    Logger::info("Window", "Wayland app icon via {} (Icon={})", desktop.string(), iconDst.string());
-    return true;
-}
-
-bool applyX11Icon(GLFWwindow* window, const std::filesystem::path& iconPng) {
-    int w = 0, h = 0, c = 0;
-    unsigned char* pixels = stbi_load(iconPng.string().c_str(), &w, &h, &c, 4);
-    if (!pixels) {
-        Logger::warning("Window", "icon decode failed: {} ({})", iconPng.string(),
-                        stbi_failure_reason() ? stbi_failure_reason() : "unknown");
-        return false;
-    }
-    GLFWimage icon{w, h, pixels};
-    glfwSetWindowIcon(window, 1, &icon);
-    stbi_image_free(pixels);
-    Logger::info("Window", "X11 icon {}x{} from {}", w, h, iconPng.string());
-    return true;
-}
-#endif // __linux__
 
 bool monitorWorkArea(GLFWmonitor* monitor, int& x, int& y, int& w, int& h) {
     if (!monitor) return false;
@@ -186,14 +46,7 @@ void GlfwWindow::createWindow() {
 #if defined(GLFW_WAYLAND_APP_ID)
     glfwWindowHintString(GLFW_WAYLAND_APP_ID, "LatticeLab");
 #endif
-#ifdef __linux__
-    const auto iconPath = findIconPath();
-    if (iconPath.empty()) {
-        Logger::warning("Window", "icon not found (assets/icon.png from cwd/exe/plugin)");
-    } else if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND) {
-        installDesktopIcon(iconPath);
-    }
-#endif
+    Shell::Platform::prepareWindow();
 
     int monitorCount = 0;
     GLFWmonitor** monitors = glfwGetMonitors(&monitorCount);
@@ -222,30 +75,14 @@ void GlfwWindow::createWindow() {
         if (state_.maximized) { glfwMaximizeWindow(window_); }
     }
 
-#ifdef _WIN32
-    if (HWND hwnd = glfwGetWin32Window(window_)) {
-        HINSTANCE inst = GetModuleHandleW(nullptr);
-        if (HICON big =
-                static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(101), IMAGE_ICON, 256, 256, LR_DEFAULTCOLOR))) {
-            SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(big));
-        }
-        if (HICON small =
-                static_cast<HICON>(LoadImageW(inst, MAKEINTRESOURCEW(101), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR))) {
-            SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small));
-        }
-    }
-    Logger::info("Window", "created {}x{} at {},{} (Win32)", w, h, state_.x, state_.y);
-#else
     const int platform = glfwGetPlatform();
     const char* platformName = platform == GLFW_PLATFORM_WAYLAND ? "Wayland"
                                : platform == GLFW_PLATFORM_X11   ? "X11"
+                               : platform == GLFW_PLATFORM_WIN32 ? "Win32"
                                : platform == GLFW_PLATFORM_COCOA ? "Cocoa"
                                                                  : "unknown";
     Logger::info("Window", "created {}x{} at {},{} ({})", w, h, state_.x, state_.y, platformName);
-#ifdef __linux__
-    if (!iconPath.empty() && platform == GLFW_PLATFORM_X11) applyX11Icon(window_, iconPath);
-#endif
-#endif
+    Shell::Platform::decorateWindow(window_);
 
     setupCallbacks();
 
@@ -388,35 +225,8 @@ void GlfwWindow::setTitle(std::string_view title) {
 }
 
 NativeWindow GlfwWindow::native() const {
-    NativeWindow n{};
+    NativeWindow n = window_ ? Shell::Platform::nativeWindow(window_) : NativeWindow{};
     n.owner = windowOwner_;
-    if (!window_) return n;
-
-#if defined(_WIN32)
-    n.kind = NativeWindow::Kind::Win32;
-    n.window = glfwGetWin32Window(window_);
-
-#elif defined(__APPLE__)
-    n.kind = NativeWindow::Kind::Metal;
-    n.window = glfwGetCocoaWindow(window_);
-    n.extra = glfwMetalLayer(window_);
-
-#else
-    const int platform = glfwGetPlatform(); // GLFW ≥ 3.4
-
-    if (platform == GLFW_PLATFORM_WAYLAND) {
-        n.kind = NativeWindow::Kind::Wayland;
-        n.display = glfwGetWaylandDisplay();
-        n.window = glfwGetWaylandWindow(window_); // wl_surface*
-    } else if (platform == GLFW_PLATFORM_X11) {
-        n.kind = NativeWindow::Kind::X11;
-        n.display = glfwGetX11Display();
-        n.window = reinterpret_cast<void*>(static_cast<uintptr_t>(glfwGetX11Window(window_)));
-    } else {
-        Logger::error("Window", "unsupported glfw platform {}", platform);
-    }
-#endif
-
     return n;
 }
 
