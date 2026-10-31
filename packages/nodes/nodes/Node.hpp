@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <format>
 #include <memory>
@@ -8,7 +9,9 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include <Lattice/kernel/Status.hpp>
 #include <cli/Terminal.hpp>
@@ -17,6 +20,8 @@
 #include <machine/Node.hpp>
 
 #include "Network.hpp"
+#include "Session.hpp"
+#include "Summary.hpp"
 
 namespace Nodes {
 
@@ -31,8 +36,23 @@ class Node {
     /// Where `outgoing_` goes: a new address replaces the connection.
     std::string connected_;
     bool trustChanged_ = false;
+
+    /// A session of the CLI here forwarded to that node: what came back, waiting to be polled.
+    struct Forwarded {
+        Control::PeerId link = 0;
+        std::vector<Console::RemoteOutput> parts;
+        /// Nothing came back yet: that node may not serve sessions.
+        bool answered = false;
+        std::chrono::steady_clock::time_point opened;
+    };
+    /// A session there unanswered this long ends; one unread past PartsLimit ends too.
+    static constexpr std::chrono::seconds AnswerTimeout{5};
+    static constexpr size_t PartsLimit = 4096;
+    std::unordered_map<uint64_t, Forwarded> sessions_;
+    uint64_t nextSession_ = 1;
     std::string allowed_;
     std::chrono::steady_clock::time_point seen_{};
+    std::optional<Summary> summary_;
 
     /// The connection commands go by: a ready one, ours first; else ours, else the one it opened here.
     std::optional<Control::PeerId> link() const {
@@ -205,6 +225,99 @@ public:
             std::this_thread::sleep_for(std::chrono::microseconds{100});
         }
         return result.get();
+    }
+
+    /// What that node said about itself last; `current` — said over a ready connection, not from before.
+    std::optional<Summary> summary(bool& current) {
+        current = false;
+        const auto id = link();
+        const auto* peer = id ? network_.peer(*id) : nullptr;
+        if (peer && peer->state == Network::State::Ready && !peer->summary.empty()) try {
+                summary_ = Summary::decode(peer->summary);
+                current = true;
+            } catch (const std::exception&) {}
+        return summary_;
+    }
+
+    /// A CLI session there: lines and completions go to its CLI, what it shows comes back by
+    /// pollSession. Opened over the ready connection; it ends with that connection.
+    uint64_t openSession() {
+        if (machine_) throw std::runtime_error("this node: its CLI is here");
+        serve();
+        const auto id = link();
+        const auto* peer = id ? network_.peer(*id) : nullptr;
+        if (!peer || peer->state != Network::State::Ready) throw std::runtime_error("the node is not ready");
+        const auto session = nextSession_++;
+        sessions_[session] = {.link = *id, .opened = std::chrono::steady_clock::now()};
+        network_.sendSession(*id, session, Network::SessionPart::Open);
+        return session;
+    }
+
+    /// A typed line, text to complete or the end of the session there.
+    void sessionInput(uint64_t session, const Console::Terminal::Input& input) {
+        const auto found = sessions_.find(session);
+        if (found == sessions_.end()) return;
+        using Part = Network::SessionPart;
+        const auto link = found->second.link;
+        if (input.line) network_.sendSession(link, session, Part::Line, SessionWire::text(*input.line));
+        if (input.complete) network_.sendSession(link, session, Part::Complete, SessionWire::text(*input.complete));
+        if (input.closed) {
+            network_.sendSession(link, session, Part::Close);
+            sessions_.erase(found);
+        }
+    }
+
+    /// Nodes: a part the session there showed.
+    void deliver(const Network::SessionMessage& message) {
+        const auto found = sessions_.find(message.session);
+        if (found == sessions_.end() || found->second.link != message.peer) return;
+        using Part = Network::SessionPart;
+        using Kind = Console::RemoteOutput::Kind;
+        Console::RemoteOutput output;
+        try {
+            switch (message.part) {
+            case Part::Text: output = {.kind = Kind::Text, .text = SessionWire::text(message.body)}; break;
+            case Part::Path: output = {.kind = Kind::Path, .text = SessionWire::text(message.body)}; break;
+            case Part::Status: output = {.kind = Kind::Status, .text = SessionWire::text(message.body)}; break;
+            case Part::Menu: output = {.kind = Kind::Menu, .menu = SessionWire::menu(message.body)}; break;
+            case Part::Completion:
+                output = {.kind = Kind::Completion, .completion = SessionWire::completion(message.body)};
+                break;
+            case Part::Closed: output = {.kind = Kind::Closed}; break;
+            default: return;
+            }
+        } catch (const std::exception&) {
+            output = {.kind = Kind::Closed, .text = "the node sent a broken session part"};
+        }
+        found->second.answered = true;
+        if (found->second.parts.size() >= PartsLimit) {
+            network_.sendSession(message.peer, message.session, Part::Close);
+            output = {.kind = Kind::Closed, .text = "the session showed more than was read"};
+        }
+        if (!found->second.parts.empty() && found->second.parts.back().kind == Kind::Closed) return;
+        found->second.parts.push_back(std::move(output));
+    }
+
+    /// What came back since the last poll; Closed ends the session, also when the link is gone.
+    std::vector<Console::RemoteOutput> pollSession(uint64_t session) {
+        using Kind = Console::RemoteOutput::Kind;
+        const auto found = sessions_.find(session);
+        if (found == sessions_.end()) return {{.kind = Kind::Closed, .text = "no such session"}};
+        auto result = std::exchange(found->second.parts, {});
+        const auto* peer = network_.peer(found->second.link);
+        bool ended = std::ranges::any_of(result, [](const auto& part) { return part.kind == Kind::Closed; });
+        if (!ended && (!peer || peer->state != Network::State::Ready)) {
+            result.push_back({.kind = Kind::Closed, .text = "the connection to the node is gone"});
+            ended = true;
+        }
+        if (!ended && !found->second.answered &&
+            std::chrono::steady_clock::now() - found->second.opened > AnswerTimeout) {
+            network_.sendSession(found->second.link, session, Network::SessionPart::Close);
+            result.push_back({.kind = Kind::Closed, .text = "the node does not answer: it may serve no sessions"});
+            ended = true;
+        }
+        if (ended) sessions_.erase(found);
+        return result;
     }
 
 private:

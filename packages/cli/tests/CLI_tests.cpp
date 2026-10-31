@@ -576,3 +576,86 @@ TEST(CLI_removingTerminalCancelsRequestsAndStopDoesNotWait, Lattice::Fixture) {
 }
 
 }
+
+namespace {
+// Another CLI as the session sees it: what was typed there, what it shows back.
+class ScriptRemotes final : public Console::Remotes {
+public:
+    std::vector<std::string> opened;
+    std::vector<Console::Terminal::Input> inputs;
+    std::deque<Console::RemoteOutput> shows;
+
+    uint64_t open(std::string_view name) override {
+        if (name != "beta") throw Exception<ScriptRemotes>("No node '{}'", name);
+        opened.emplace_back(name);
+        return opened.size();
+    }
+    void input(uint64_t, Console::Terminal::Input input) override { inputs.push_back(std::move(input)); }
+    std::vector<Console::RemoteOutput> poll(uint64_t) override {
+        std::vector<Console::RemoteOutput> result(shows.begin(), shows.end());
+        shows.clear();
+        return result;
+    }
+};
+
+size_t closes(const ScriptRemotes& remotes) {
+    return std::ranges::count_if(remotes.inputs, [](const auto& input) { return input.closed; });
+}
+}
+
+// Lines go there until `exit`; the end of input ends the session there too; nothing stays open.
+TEST(CLI_forwardsSessionUntilExit, Lattice::Fixture) {
+    for (const bool exits : {true, false}) {
+        Context runtime;
+        const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
+        {
+            ::NodeBuild root{rootId, runtime.nodes};
+            auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
+            terminal->lines = {"session nobody", "session beta", "ls"};
+            if (exits) terminal->lines.push_back("exit");
+            auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
+            ScriptRemotes remotes;
+            remotes.shows.push_back({.kind = Console::RemoteOutput::Kind::Path, .text = "/Nodes"});
+            cli->setTerminals({terminal.get()});
+            root.globalAction<std::string>(
+                "session", [&](ActionContext& context, std::string node) { cli->openSession(context, remotes, node); },
+                {"node"});
+            cli->run([&] { cli->processCommands(); });
+
+            REQUIRE((terminal->output.find("No node 'nobody'") != std::string::npos), "an unknown node is named");
+            REQUIRE((remotes.opened == std::vector<std::string>{"beta"}));
+            REQUIRE((!remotes.inputs.empty() && remotes.inputs.front().line == "ls"), "the line went there");
+            REQUIRE((closes(remotes) == 1), "the session there ends once");
+            REQUIRE((terminal->output.find("back on this node") != std::string::npos));
+            REQUIRE((!terminal->attached()), "the terminal detaches after its session");
+        }
+        runtime.nodes.ops.destroyBranch(rootId);
+    }
+}
+
+// `session` outside a terminal opens nothing; a second session in one line ends the first.
+TEST(CLI_sessionOpensOnlyForATerminal, Lattice::Fixture) {
+    Context runtime;
+    const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
+    {
+        ::NodeBuild root{rootId, runtime.nodes};
+        auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
+        terminal->lines = {"session beta; session beta", "exit"};
+        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
+        ScriptRemotes remotes;
+        root.globalAction<std::string>(
+            "session", [&](ActionContext& context, std::string node) { cli->openSession(context, remotes, node); },
+            {"node"});
+        ActionContext context{rootId};
+        bool refused = false;
+        try {
+            cli->openSession(context, remotes, "beta");
+        } catch (const ExceptionBase&) { refused = true; }
+        REQUIRE((refused && remotes.opened.empty()), "no terminal, no session");
+
+        cli->setTerminals({terminal.get()});
+        cli->run([&] { cli->processCommands(); });
+        REQUIRE((remotes.opened.size() == 2 && closes(remotes) == 2), "both sessions there ended");
+    }
+    runtime.nodes.ops.destroyBranch(rootId);
+}

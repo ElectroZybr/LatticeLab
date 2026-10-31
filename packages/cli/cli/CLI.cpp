@@ -6,6 +6,7 @@
 #include <memory>
 #include <thread>
 #include <unordered_set>
+#include <utility>
 
 #include <lattice-tools/TreeFormatter.hpp>
 #include <lattice-logger/Logger.hpp>
@@ -176,6 +177,7 @@ void CLI::setTerminals(std::vector<Terminal*> terminals) {
     std::lock_guard lock(mutex_);
     std::erase_if(sessions_, [&](Session& session) {
         if (std::ranges::find(terminals, session.terminal) != terminals.end()) return false;
+        if (session.forward) session.forward->remotes->input(session.forward->id, {.closed = true});
         session.terminal->detach();
         std::erase_if(requests_, [&](const Request& request) { return request.session == session.id; });
         return true;
@@ -183,18 +185,34 @@ void CLI::setTerminals(std::vector<Terminal*> terminals) {
     for (Terminal* terminal : terminals) {
         if (std::ranges::find(sessions_, terminal, &Session::terminal) != sessions_.end()) continue;
         terminal->setCurrent(root_, rootPath_);
-        sessions_.push_back(Session{.id = nextSession_++, .terminal = terminal, .current = root_});
+        sessions_.push_back(
+            Session{.id = nextSession_++, .terminal = terminal, .current = root_, .greeted = terminal->greeted()});
     }
 }
 
-void CLI::showLogo() const {
-    Logger::message(R"(<a2>
+void CLI::forget(Remotes& remotes) {
+    if (opened_ && opened_->remotes == &remotes) opened_.reset();
+    std::lock_guard lock(mutex_);
+    for (auto& session : sessions_)
+        if (session.forward && session.forward->remotes == &remotes) {
+            session.forward.reset();
+            session.replies.push_back({.text = TextFormatter::format(theme_, "<err>the session is gone</>\n").render(),
+                                       .current = session.current,
+                                       .path = tree_.path(session.current),
+                                       .status = std::string{}});
+        }
+}
+
+void CLI::showLogo(Lattice::ActionContext& context) const {
+    // Output of the command, not a log line: only the terminal that asked shows it.
+    constexpr std::string_view logo = R"(<a2>
     __    ___  ____________________________   ________    ____
    / /   /   |/_  __/_  __/  _/ ____/ ____/  / ____/ /   /  _/
   / /   / /| | / /   / /  / // /   / __/    / /   / /    / /
  / /___/ ___ |/ /   / / _/ // /___/ /___   / /___/ /____/ /
 /_____/_/  |_/_/   /_/ /___/\____/_____/   \____/_____/___/
-</>)");
+</>)";
+    context.emit(Lattice::Value{TextFormatter::format(theme_, "{}", logo).render()});
 }
 
 void CLI::showList(Lattice::ActionContext& context) const {
@@ -369,6 +387,7 @@ void CLI::processCommands() {
     for (size_t count = 0; count < 32 && !stop_; ++count) {
         Request request;
         Lattice::NodeId current;
+        bool greeted = true;
         {
             std::lock_guard lock(mutex_);
             if (requests_.empty()) break;
@@ -377,10 +396,15 @@ void CLI::processCommands() {
             const auto session = std::ranges::find(sessions_, request.session, &Session::id);
             if (session == sessions_.end()) continue;
             current = session->current;
+            greeted = session->greeted;
         }
         if (!tree_.contains(current)) current = root_;
         if (request.progress) {
             pollProgress(request);
+            continue;
+        }
+        if (request.remote != Remote::None) {
+            serveForward(request);
             continue;
         }
         if (request.complete) {
@@ -395,8 +419,9 @@ void CLI::processCommands() {
         terminal.setCurrent(current, tree_.path(current));
         terminal.attach();
         std::optional<Lattice::NodeId> watched;
+        running_ = true;
         if (request.startup) {
-            if (exports_.resolve(exports_.role("logo"), current)) commands_.execute(terminal, "logo");
+            if (greeted && exports_.resolve(exports_.role("logo"), current)) commands_.execute(terminal, "logo");
         } else {
             // `a; b && c`; `<command> --watch`: the command, then the progress of its owner above the prompt.
             constexpr std::string_view WatchFlag = "--watch";
@@ -426,12 +451,17 @@ void CLI::processCommands() {
                 if (watch && executed.ok) watched = owner(executed.id);
             }
         }
+        running_ = false;
         {
             std::lock_guard lock(mutex_);
             const auto session = std::ranges::find(sessions_, request.session, &Session::id);
-            if (session == sessions_.end() || stop_) continue; // Removed or stopped during the command.
+            if (session == sessions_.end() || stop_) { // Removed or stopped during the command.
+                closeOpened();
+                continue;
+            }
             session->current = terminal.current();
             --session->pending;
+            if (opened_) session->forward = std::exchange(opened_, {});
             if (watched) {
                 const auto now = std::chrono::steady_clock::now();
                 session->watch = Session::Watch{.node = *watched, .next = now, .sampled = now};
@@ -440,6 +470,78 @@ void CLI::processCommands() {
                 {std::move(terminal.output), terminal.current(), std::move(terminal.path), std::move(terminal.menu)});
         }
     }
+}
+
+void CLI::openSession(Lattice::ActionContext& context, Remotes& remotes, std::string node) {
+    if (!running_) throw Lattice::Exception<CLI>("A session needs a terminal of this CLI");
+    // `session a; session b`: the last one stays, the one before it ends there.
+    closeOpened();
+    opened_ = Session::Forward{
+        .remotes = &remotes, .id = remotes.open(node), .name = node, .next = std::chrono::steady_clock::now()};
+    context.emit(Lattice::Value{
+        TextFormatter::format(theme_, "<mut>session on {}: `exit` comes back</>", Lattice::TextMarkup::escape(node))
+            .render()});
+}
+
+void CLI::closeOpened() {
+    if (opened_) opened_->remotes->input(opened_->id, {.closed = true});
+    opened_.reset();
+}
+
+void CLI::serveForward(const Request& request) {
+    Session::Forward forward;
+    Lattice::NodeId current;
+    {
+        std::lock_guard lock(mutex_);
+        const auto session = std::ranges::find(sessions_, request.session, &Session::id);
+        if (session == sessions_.end() || !session->forward) return;
+        forward = *session->forward;
+        current = session->current;
+    }
+    std::vector<Reply> replies;
+    std::optional<std::string> ended;
+    try {
+        using Kind = RemoteOutput::Kind;
+        switch (request.remote) {
+        case Remote::Line: forward.remotes->input(forward.id, {.line = request.line}); break;
+        case Remote::Complete: forward.remotes->input(forward.id, {.complete = request.line}); break;
+        case Remote::Close:
+            forward.remotes->input(forward.id, {.closed = true});
+            ended = "";
+            break;
+        case Remote::Poll:
+            for (auto& output : forward.remotes->poll(forward.id)) switch (output.kind) {
+                case Kind::Text: replies.push_back({.text = std::move(output.text)}); break;
+                case Kind::Path:
+                    replies.push_back({.current = current, .path = forward.name + ":" + output.text});
+                    break;
+                case Kind::Status: replies.push_back({.status = std::move(output.text)}); break;
+                case Kind::Menu: replies.push_back({.menu = std::move(output.menu)}); break;
+                case Kind::Completion: replies.push_back({.completion = std::move(output.completion)}); break;
+                case Kind::Closed: ended = std::move(output.text); break;
+                }
+            break;
+        case Remote::None: break;
+        }
+    } catch (const std::exception& failure) { ended = failure.what(); }
+
+    std::lock_guard lock(mutex_);
+    const auto session = std::ranges::find(sessions_, request.session, &Session::id);
+    if (session == sessions_.end() || !session->forward || stop_) return;
+    if (request.remote == Remote::Poll) {
+        session->forward->polling = false;
+        session->forward->next = std::chrono::steady_clock::now() + std::chrono::milliseconds{30};
+    }
+    for (auto& reply : replies) session->replies.push_back(std::move(reply));
+    if (!ended) return;
+    // Back on this node: its prompt again, with why when the other side ended it.
+    session->forward.reset();
+    auto text = ended->empty()
+                    ? std::string{}
+                    : TextFormatter::format(theme_, "<err>{}</>\n", Lattice::TextMarkup::escape(*ended)).render();
+    text += TextFormatter::format(theme_, "<mut>back on this node</>\n").render();
+    session->replies.push_back(
+        {.text = std::move(text), .current = current, .path = tree_.path(current), .status = std::string{}});
 }
 
 Lattice::NodeId CLI::owner(Lattice::ExportId id) const {
@@ -573,7 +675,24 @@ bool CLI::pollTerminals() {
             watch->polling = true;
             requests_.push_back({.session = session.id, .progress = true, .node = watch->node});
         }
-        if (!session.closed) {
+        if (auto& forward = session.forward;
+            forward && !forward->polling && std::chrono::steady_clock::now() >= forward->next) {
+            forward->polling = true;
+            requests_.push_back({.session = session.id, .remote = Remote::Poll});
+        }
+        if (!session.closed && session.forward) {
+            // Forwarded: what is typed goes to the other node; `exit` and the end of input come back.
+            auto input = terminal.poll();
+            if (input.line) {
+                const auto remote = trim(*input.line) == "exit" ? Remote::Close : Remote::Line;
+                requests_.push_back({.session = session.id, .line = std::move(*input.line), .remote = remote});
+            }
+            if (input.complete)
+                requests_.push_back(
+                    {.session = session.id, .line = std::move(*input.complete), .remote = Remote::Complete});
+            if (input.closed) requests_.push_back({.session = session.id, .remote = Remote::Close});
+            session.closed = input.closed;
+        } else if (!session.closed) {
             auto input = terminal.poll();
             if (input.line) {
                 requests_.push_back({session.id, std::move(*input.line)});
@@ -583,10 +702,11 @@ bool CLI::pollTerminals() {
                 requests_.push_back({.session = session.id, .line = std::move(*input.complete), .complete = true});
             session.closed = input.closed;
         }
-        if (session.closed && !session.pending)
+        // Drain accepted commands, replies and the end of a forwarded session before handling EOF.
+        if (session.closed && !session.pending && !session.forward)
             terminal.detach();
         else
-            active = true; // Drain accepted commands and replies before handling EOF.
+            active = true;
     }
     return active;
 }

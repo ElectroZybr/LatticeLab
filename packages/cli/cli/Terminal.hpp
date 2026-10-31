@@ -66,6 +66,9 @@ public:
 
     bool attached() const noexcept { return attached_.load(); }
 
+    /// Greeted at start (the logo); a session from another CLI already was there.
+    virtual bool greeted() const { return true; }
+
     Lattice::NodeId current() const noexcept { return current_; }
 
     void setCurrent(Lattice::NodeId current, std::string path) {

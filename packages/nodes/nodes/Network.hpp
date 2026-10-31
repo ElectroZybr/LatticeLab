@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -50,6 +51,8 @@ public:
         std::chrono::steady_clock::time_point seen;
         /// A known node was made of it: no longer a stranger, even before that node claims its key.
         bool adopted = false;
+        /// What it said about itself last (Summary), when ready.
+        Control::Bytes summary;
     };
 
     /// A node heard in the local network: where it listens, as its beacon says.
@@ -142,6 +145,24 @@ public:
     /// (Control::Channel::Timeout).
     Async::Result<std::string> exec(Control::PeerId peer, std::string line, std::chrono::milliseconds timeout);
 
+    /// A CLI session between two nodes: the side that opens it sends Open, its lines and its
+    /// completions and Close; the side that serves it answers with what its CLI shows.
+    enum class SessionPart : uint8_t { Open, Line, Complete, Close, Text, Path, Menu, Status, Completion, Closed };
+    struct SessionMessage {
+        Control::PeerId peer = 0;
+        uint64_t session = 0;
+        SessionPart part = SessionPart::Text;
+        Control::Bytes body;
+    };
+    /// Session messages from ready peers since the last call.
+    std::vector<SessionMessage> sessionMessages() { return std::exchange(sessions_, {}); }
+    /// False when the peer is not ready.
+    bool sendSession(Control::PeerId peer, uint64_t session, SessionPart part, std::span<const std::byte> body = {});
+
+    /// What this node says about itself (Summary): to every ready peer when it changes, and to a
+    /// peer when its connection becomes ready.
+    void setSummary(Control::Bytes summary);
+
     /// Shows `text` on `peer` (its log); false when the peer is not ready.
     bool message(Control::PeerId peer, const std::string& text);
     /// Where a peer's message goes: this node's log by default.
@@ -182,6 +203,8 @@ private:
     std::unordered_map<std::string, Neighbor> nearby_;
     std::unordered_map<std::string, Request> requests_;
     std::unordered_map<std::string, Answer> answered_;
+    std::vector<SessionMessage> sessions_;
+    Control::Bytes summary_;
     std::vector<Neighbor> arrivals_;
 };
 

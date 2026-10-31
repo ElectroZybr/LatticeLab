@@ -12,7 +12,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 // Messages after the channel's own types; Exec is a request.
-enum Type : uint16_t { Refuse = 16, Ping = 17, Pong = 18, Note = 19, Bye = 20, Wait = 21 };
+enum Type : uint16_t { Refuse = 16, Ping = 17, Pong = 18, Note = 19, Bye = 20, Wait = 21, Session = 22, Summary = 23 };
 enum Kind : uint16_t { Exec = 1 };
 
 uint64_t ticks(Clock::time_point time) {
@@ -137,6 +137,25 @@ Async::Result<std::string> Network::exec(Control::PeerId peer, std::string line,
                                           [](Control::Reader& reader) { return reader.string(); });
 }
 
+bool Network::sendSession(Control::PeerId peer, uint64_t session, SessionPart part, std::span<const std::byte> body) {
+    const auto* state = this->peer(peer);
+    if (!state || state->state != State::Ready) return false;
+    channel_->send(peer, Control::message(Session, [&](Control::Writer& writer) {
+                       writer.u64(session);
+                       writer.u8(uint8_t(part));
+                       writer.bytes(body);
+                   }));
+    return true;
+}
+
+void Network::setSummary(Control::Bytes summary) {
+    if (summary == summary_) return;
+    summary_ = std::move(summary);
+    for (const auto& [id, peer] : peers_)
+        if (peer.state == State::Ready)
+            channel_->send(id, Control::message(Summary, [&](Control::Writer& writer) { writer.bytes(summary_); }));
+}
+
 bool Network::message(Control::PeerId peer, const std::string& text) {
     const auto* state = this->peer(peer);
     if (!state || state->state != State::Ready) return false;
@@ -196,6 +215,8 @@ void Network::accept(Control::PeerId id, Peer& peer) {
     if (peer.incoming) endpoint().send(id, self_.encode());
     peer.refusal.clear();
     setState(id, peer, State::Ready);
+    if (!summary_.empty())
+        channel_->send(id, Control::message(Summary, [&](Control::Writer& writer) { writer.bytes(summary_); }));
 }
 
 std::vector<Network::Request> Network::requests() const {
@@ -278,6 +299,22 @@ void Network::handle(Control::Channel& channel) {
     channel.on(Pong, [this](Control::PeerId id, Control::Reader& reader) {
         const Clock::time_point sent{std::chrono::nanoseconds{reader.u64()}};
         peers_.at(id).latency = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - sent);
+    });
+    channel.on(Summary, [this](Control::PeerId id, Control::Reader& reader) {
+        auto& peer = peers_.at(id);
+        if (peer.state != State::Ready) return;
+        const auto body = reader.bytes();
+        peer.summary.assign(body.begin(), body.end());
+    });
+    channel.on(Session, [this](Control::PeerId id, Control::Reader& reader) {
+        if (peers_.at(id).state != State::Ready) return;
+        SessionMessage message{.peer = id, .session = reader.u64()};
+        const auto part = reader.u8();
+        if (part > uint8_t(SessionPart::Closed)) return;
+        message.part = SessionPart(part);
+        const auto body = reader.bytes();
+        message.body.assign(body.begin(), body.end());
+        sessions_.push_back(std::move(message));
     });
     channel.on(Note, [this](Control::PeerId id, Control::Reader& reader) {
         auto text = reader.string();
