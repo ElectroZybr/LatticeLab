@@ -1,7 +1,8 @@
 -- The router module has no branch of its own; Shell composes it.
 includes("../actions")
 
-add_requires("stb", "glfw")
+add_requires("stb")
+add_requires("glfw >=3.4", {configs = {wayland = is_plat("linux")}})
 
 -- Window, input devices, keybinds and the window loop: ordinary classes.
 target("Shell.core")

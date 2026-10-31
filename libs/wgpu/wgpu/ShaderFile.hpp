@@ -9,6 +9,7 @@ namespace Wgpu {
 
 /// Text of a WGSL file. Shaders are files next to the code that uses them (`shaders/` in the
 /// module root); the module passes the path, the shader is read when its object is created.
+/// A bundled module path beside the executable takes priority over the original source path.
 std::string readShader(const std::filesystem::path& path);
 
 /// Value of `const NAME: u32 = <n>u;` in WGSL text, or -1 when there is none.

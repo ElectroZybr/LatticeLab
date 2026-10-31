@@ -4,6 +4,7 @@
 target("Wgpu")
     set_kind("static")
     add_files("wgpu/*.cpp")
+    add_defines('WGPU_SOURCE_ROOT="' .. os.projectdir():gsub("\\", "/") .. '"')
     add_headerfiles("(wgpu/*.hpp)")
     add_includedirs(".", {public = true})
     add_packages("wgpu-native", {public = true})

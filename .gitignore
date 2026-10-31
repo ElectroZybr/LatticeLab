@@ -1,5 +1,6 @@
 # Directories
 /build/
+/dist/
 /.cache/
 /build-*/
 /Debug/

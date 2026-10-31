@@ -2,7 +2,7 @@ rule("lab.defaults")
     on_load(function (target)
         import("core.project.config")
         target:add("defines", 'BUILD_VERSION="' .. target:version() .. '"')
-        if config.mode() == "release" then target:add("cxxflags", "-march=native") end
+        if config.mode() == "release" and config.get("native") then target:add("cxxflags", "-march=native") end
         if target:is_static() then
             target:set("targetdir", path.join(config.builddir(), "lib"))
             if not target:is_plat("windows", "mingw") then

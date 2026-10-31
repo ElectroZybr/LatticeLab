@@ -1,42 +1,65 @@
-name: Cross-platform Build Check
+name: Build and tests
 
 on:
+  push:
+    branches: [main, master]
   pull_request:
-    branches: [ "main", "master" ]
+    branches: [main, master]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
-    name: Build on ${{ matrix.os }}
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - name: Linux (GCC 14)
+            os: ubuntu-24.04
+            toolchain: gcc-14
+          - name: Windows (clang-cl)
+            os: windows-2025
+            toolchain: clang-cl
+          - name: macOS Intel (Clang)
+            os: macos-15-intel
+            toolchain: clang
 
     steps:
-    - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-    - name: Install Dependencies (Linux)
-      if: runner.os == 'Linux'
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y libx11-dev libxrandr-dev libudev-dev libgl1-mesa-dev \
-          libxcursor-dev libxi-dev libfreetype6-dev libxinerama-dev libwayland-dev
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: "3.1.1"
+          package-cache: true
+          package-cache-key: ${{ matrix.os }}-${{ matrix.toolchain }}
+          build-cache: true
+          build-cache-key: ${{ matrix.os }}-${{ matrix.toolchain }}-release
 
-    - name: Configure and Build (Windows MinGW)
-      if: runner.os == 'Windows'
-      shell: bash
-      run: |
-        export PATH=$(echo $PATH | tr ':' '\n' | grep -v "Git/bin" | tr '\n' ':')
-        cmake -S . -B build -G "MinGW Makefiles" \
-          -DCMAKE_BUILD_TYPE=Release \
-          -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-        cmake --build build -j 4
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-14 g++-14 pkg-config \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libgl1-mesa-dev libwayland-dev wayland-protocols libxkbcommon-dev
 
-    - name: Configure and Build (Linux/macOS)
-      if: runner.os != 'Windows'
-      run: |
-        cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
-          -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-        cmake --build build -j 4
+      - name: Configure
+        run: xmake f -y -m release --toolchain=${{ matrix.toolchain }}
+
+      - name: Build application
+        run: xmake build -y
+
+      - name: Build tests
+        run: xmake build -y -g tests
+
+      - name: Run tests
+        run: xmake run -y -g tests -w .

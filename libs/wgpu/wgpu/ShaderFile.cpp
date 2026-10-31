@@ -5,6 +5,8 @@
 
 #include <lattice-tools/Exception.hpp>
 
+#include "platform/Platform.hpp"
+
 namespace Wgpu {
 
 namespace {
@@ -17,7 +19,18 @@ bool isWord(char c) { return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && 
 }
 
 std::string readShader(const std::filesystem::path& path) {
-    std::ifstream file(path);
+    // The archive preserves module paths below the executable. Prefer its files over
+    // a checkout that happens to remain on the machine; tests may still use source files.
+    auto resolved = path;
+    const auto relative = path.lexically_relative(std::filesystem::path(WGPU_SOURCE_ROOT));
+    if (!relative.empty() && *relative.begin() != "..") {
+        const auto directory = Platform::executableDirectory();
+        if (!directory.empty()) {
+            const auto bundled = directory / relative;
+            if (std::filesystem::is_regular_file(bundled)) resolved = bundled;
+        }
+    }
+    std::ifstream file(resolved);
     if (!file) throw Error("cannot read shader '{}'", path.string());
     return {std::istreambuf_iterator<char>(file), {}};
 }
