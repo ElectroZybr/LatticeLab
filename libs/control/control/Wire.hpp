@@ -103,6 +103,9 @@ public:
 
     size_t remaining() const noexcept { return in_.size() - at_; }
 
+    /// Everything left: a payload that ends the message needs no length.
+    std::span<const std::byte> rest() { return take(remaining()); }
+
     /// The message is read whole: bytes left over mean another layout.
     void finish() const {
         if (at_ != in_.size()) throw Lattice::Exception<Reader>("{} bytes left over", in_.size() - at_);

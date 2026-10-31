@@ -13,8 +13,10 @@
  @brief This node's end of the control network over ZeroMQ.
 
  The node listens for any node and connects to others; every connection carries messages both
- ways. Peers prove themselves by CurveZMQ keys: an incoming peer is accepted only if its public
- key is allowed. Only the owner thread uses an Endpoint; nothing here waits.
+ ways. Encrypted, peers prove themselves by CurveZMQ keys: an incoming peer is accepted only if
+ its public key is allowed. Unencrypted, anyone who reaches the port connects, and the key a peer
+ names is checked above (`allows`) without proof. Only the owner thread uses an Endpoint;
+ nothing here waits.
 */
 
 namespace Control {
@@ -40,7 +42,8 @@ class Endpoint {
 
 public:
     /// Listens on `listen` (`tcp://127.0.0.1:7400`; port `*` — any free one). Throws when it cannot.
-    Endpoint(Keys keys, const std::string& listen);
+    /// Both ends of a connection must agree on `encrypt`: otherwise it is never made.
+    Endpoint(Keys keys, const std::string& listen, bool encrypt = true);
     ~Endpoint();
     Endpoint(const Endpoint&) = delete;
     Endpoint& operator=(const Endpoint&) = delete;
@@ -48,17 +51,19 @@ public:
     /// The address it listens on, with the port actually taken.
     std::string address() const;
     const std::string& publicKey() const;
+    bool encrypted() const noexcept;
 
     /// Incoming peers with this public key are accepted; all others are refused.
     void allow(const std::string& publicKey);
     /// No longer accepted from now on; a peer already connected stays.
     void forbid(const std::string& publicKey);
+    bool allows(const std::string& publicKey) const;
 
     /// A connection to the node at `address` holding `serverKey`; ZeroMQ reconnects it on loss.
     PeerId connect(const std::string& address, const std::string& serverKey);
     void disconnect(PeerId peer);
 
-    /// The peer's public key, Z85.
+    /// The peer's public key, Z85: proven when encrypted; of an unencrypted incoming peer — empty.
     std::optional<std::string> keyOf(PeerId peer) const;
     /// The IP an incoming peer connected from.
     std::optional<std::string> hostOf(PeerId peer) const;

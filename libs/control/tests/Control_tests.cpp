@@ -1,9 +1,11 @@
 #include <lattice-test/Tests.hpp>
 // Control messages and the network of endpoints over loopback, without any runtime.
 #include <chrono>
+#include <control/Channel.hpp>
 #include <control/Endpoint.hpp>
 #include <control/Handshake.hpp>
 #include <string>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -105,6 +107,25 @@ TEST(Control_endpointsTalkBothWays, Lattice::Fixture) {
     REQUIRE((!worker.send(12345, textMessage("lost"))), "an unknown peer");
 }
 
+TEST(Control_unencryptedEndpointsTalk, Lattice::Fixture) {
+    const auto hostKeys = Control::Keys::generate(), workerKeys = Control::Keys::generate();
+    Control::Endpoint host(hostKeys, "tcp://127.0.0.1:*", false);
+    Control::Endpoint worker(workerKeys, "tcp://127.0.0.1:*", false);
+    const auto toWorker = host.connect(worker.address(), workerKeys.publicKey);
+    host.send(toWorker, textMessage("tree"));
+    auto request = await(worker, {&host});
+    REQUIRE((request && text(*request) == "tree"), "no key check: the message gets through");
+    REQUIRE((worker.keyOf(request->peer) == ""), "the key of the sender is unproven, so unknown");
+    worker.allow(hostKeys.publicKey);
+    REQUIRE((worker.allows(hostKeys.publicKey) && !worker.allows("not a key")), "the allow list stays to ask");
+
+    // An encrypted node and an unencrypted one never connect.
+    Control::Endpoint secure(Control::Keys::generate(), "tcp://127.0.0.1:*");
+    const auto toSecure = host.connect(secure.address(), workerKeys.publicKey);
+    host.send(toSecure, textMessage("dt 1"));
+    REQUIRE((!await(secure, {&host}, std::chrono::milliseconds{300})), "mismatched encryption");
+}
+
 TEST(Control_endpointRefusesUnknownKey, Lattice::Fixture) {
     const auto workerKeys = Control::Keys::generate();
     Control::Endpoint worker(workerKeys, "tcp://127.0.0.1:*");
@@ -113,6 +134,113 @@ TEST(Control_endpointRefusesUnknownKey, Lattice::Fixture) {
     stranger.send(peer, textMessage("dt 1"));
     REQUIRE((!await(worker, {&stranger}, std::chrono::milliseconds{300})), "a key not allowed never gets through");
     REQUIRE((fails([&] { worker.allow("not a key"); })), "a malformed key");
+}
+
+// Two nodes, each with its channel; `serve` pumps both until `done` or the timeout.
+struct Pair {
+    Control::Keys hostKeys = Control::Keys::generate(), workerKeys = Control::Keys::generate();
+    Control::Endpoint hostEnd{hostKeys, "tcp://127.0.0.1:*"}, workerEnd{workerKeys, "tcp://127.0.0.1:*"};
+    Control::Channel host{hostEnd}, worker{workerEnd};
+    Control::PeerId toWorker = 0;
+
+    Pair() {
+        workerEnd.allow(hostKeys.publicKey);
+        toWorker = hostEnd.connect(workerEnd.address(), workerKeys.publicKey);
+    }
+
+    bool serve(auto&& done, std::chrono::milliseconds timeout = std::chrono::milliseconds{2000}) {
+        const auto until = std::chrono::steady_clock::now() + timeout;
+        while (std::chrono::steady_clock::now() < until) {
+            host.serve();
+            worker.serve();
+            if (done()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        return false;
+    }
+};
+
+constexpr uint16_t Echo = 1, Later = 2, Note = 16;
+
+std::string decodeText(Control::Reader& reader) { return reader.string(); }
+
+bool pending(const auto& result) { return result.status() == Async::Completion::Status::Pending; }
+
+template<class Error>
+bool failsWith(const auto& result) {
+    try {
+        result.get();
+    } catch (const Error&) { return true; } catch (...) {
+    }
+    return false;
+}
+
+TEST(Control_channelRequestsAndEvents, Lattice::Fixture) {
+    Pair pair;
+    std::optional<Control::Channel::Request> kept;
+    std::string noted;
+    pair.worker.onRequest(Echo, [](Control::Channel::Request& request) {
+        auto reader = request.read();
+        auto value = reader.string();
+        request.reply([&](Control::Writer& writer) { writer.string(value + "!"); });
+    });
+    pair.worker.onRequest(Later, [&](Control::Channel::Request& request) { kept.emplace(std::move(request)); });
+    pair.worker.on(Note, [&](Control::PeerId, Control::Reader& reader) { noted = reader.string(); });
+
+    const auto timeout = std::chrono::milliseconds{2000};
+    auto echo = pair.host.request<std::string>(pair.toWorker, Echo, textMessage("tree"), timeout, decodeText);
+    auto later = pair.host.request<std::string>(pair.toWorker, Later, textMessage(""), timeout, decodeText);
+    pair.host.send(pair.toWorker, Control::message(Note, [](Control::Writer& writer) { writer.string("hi"); }));
+    REQUIRE((pair.serve([&] { return !pending(echo) && kept && !noted.empty(); })), "answered and delivered");
+    REQUIRE((echo.get() == "tree!" && noted == "hi"), "the answer is decoded, the event handled");
+    REQUIRE((pending(later)), "a request kept by its handler waits");
+
+    // Answered later, from another thread.
+    std::thread([&] { kept->reply([](Control::Writer& writer) { writer.string("done"); }); }).join();
+    REQUIRE((pair.serve([&] { return !pending(later); }) && later.get() == "done"), "the late answer arrives");
+
+    auto unknown = pair.host.request<std::string>(pair.toWorker, 99, textMessage(""), timeout, decodeText);
+    REQUIRE((pair.serve([&] { return !pending(unknown); })), "an unknown kind is answered");
+    REQUIRE((failsWith<Control::Channel::Refused>(unknown)), "with a refusal");
+}
+
+TEST(Control_channelFailsWhatWaits, Lattice::Fixture) {
+    Pair pair;
+    std::vector<Control::Channel::Request> kept;
+    pair.worker.onRequest(Later, [&](Control::Channel::Request& request) { kept.push_back(std::move(request)); });
+    pair.worker.onRequest(Echo, [](Control::Channel::Request&) { throw std::runtime_error("no tree"); });
+
+    auto thrown = pair.host.request<std::string>(pair.toWorker, Echo, textMessage(""), std::chrono::milliseconds{2000},
+                                                 decodeText);
+    REQUIRE((pair.serve([&] { return !pending(thrown); }) && failsWith<Control::Channel::Refused>(thrown)),
+            "a throwing handler refuses with its reason");
+
+    auto slow = pair.host.request<std::string>(pair.toWorker, Later, textMessage(""), std::chrono::milliseconds{50},
+                                               decodeText);
+    REQUIRE((pair.serve([&] { return !pending(slow); })), "expires");
+    REQUIRE((failsWith<Control::Channel::Timeout>(slow)), "with a timeout");
+    kept.front().reply([](Control::Writer& writer) { writer.string("late"); });
+    pair.serve([] { return false; }, std::chrono::milliseconds{50});
+    REQUIRE((failsWith<Control::Channel::Timeout>(slow)), "a late answer changes nothing");
+
+    auto dropped = pair.host.request<std::string>(pair.toWorker, Later, textMessage(""),
+                                                  std::chrono::milliseconds{2000}, decodeText);
+    REQUIRE((pair.serve([&] { return kept.size() == 2; })), "kept");
+    kept.pop_back();
+    REQUIRE((pair.serve([&] { return !pending(dropped); }) && failsWith<Control::Channel::Refused>(dropped)),
+            "a request dropped unanswered is refused");
+
+    auto left = pair.host.request<std::string>(pair.toWorker, Later, textMessage(""), std::chrono::milliseconds{2000},
+                                               decodeText);
+    std::optional<Async::Result<std::string>> fromThread;
+    std::thread([&] {
+        fromThread = pair.host.request<std::string>(pair.toWorker, Later, textMessage(""),
+                                                    std::chrono::milliseconds{2000}, decodeText);
+    }).join();
+    REQUIRE((pair.serve([&] { return kept.size() == 3; })), "both are sent, the one of another thread too");
+    pair.host.fail(pair.toWorker, "the node left");
+    REQUIRE((!pending(left) && !pending(*fromThread)), "fail resolves what waits at once");
+    REQUIRE((failsWith<std::runtime_error>(left)), "with the reason");
 }
 
 }

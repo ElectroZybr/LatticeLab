@@ -51,6 +51,7 @@ Keys Keys::generate() {
 
 struct Endpoint::Impl {
     Keys keys;
+    bool encrypt = true;
     zmq::context_t context;
     // Key checks of incoming connections (ZAP): answered in receive, on the owner thread.
     zmq::socket_t zap{context, zmq::socket_type::rep};
@@ -92,26 +93,38 @@ struct Endpoint::Impl {
         }
     }
 
+    void secure(zmq::socket_t& socket, const std::string& serverKey) {
+        if (!encrypt) return;
+        socket.set(zmq::sockopt::curve_serverkey, serverKey);
+        socket.set(zmq::sockopt::curve_publickey, keys.publicKey);
+        socket.set(zmq::sockopt::curve_secretkey, keys.secretKey);
+    }
+
     std::optional<Message> fromRouter() {
         std::vector<zmq::message_t> parts;
         if (!zmq::recv_multipart(router, std::back_inserter(parts), zmq::recv_flags::dontwait)) return std::nullopt;
         if (parts.size() != 2) return std::nullopt;
         auto [route, added] = routes.try_emplace(parts[0].to_string(), next);
         if (added)
-            incoming.emplace(next++, Incoming{route->first, parts[1].gets("User-Id"), parts[1].gets("Peer-Address")});
+            // Without CurveZMQ there is no proven key to read.
+            incoming.emplace(next++, Incoming{route->first, encrypt ? parts[1].gets("User-Id") : std::string{},
+                                              parts[1].gets("Peer-Address")});
         return Message{route->second, bytesOf(parts[1])};
     }
 };
 
-Endpoint::Endpoint(Keys keys, const std::string& listen) : impl_(std::make_unique<Impl>()) {
-    if (!zmq_has("curve")) throw Error("libzmq is built without CurveZMQ");
+Endpoint::Endpoint(Keys keys, const std::string& listen, bool encrypt) : impl_(std::make_unique<Impl>()) {
     impl_->keys = std::move(keys);
-    // The key check handler of this context must exist before the server socket.
-    impl_->zap.bind("inproc://zeromq.zap.01");
+    impl_->encrypt = encrypt;
     auto& router = impl_->router;
     configure(router);
-    router.set(zmq::sockopt::curve_server, true);
-    router.set(zmq::sockopt::curve_secretkey, impl_->keys.secretKey);
+    if (encrypt) {
+        if (!zmq_has("curve")) throw Error("libzmq is built without CurveZMQ");
+        // The key check handler of this context must exist before the server socket.
+        impl_->zap.bind("inproc://zeromq.zap.01");
+        router.set(zmq::sockopt::curve_server, true);
+        router.set(zmq::sockopt::curve_secretkey, impl_->keys.secretKey);
+    }
     // Sending to a gone peer fails instead of dropping the message silently.
     router.set(zmq::sockopt::router_mandatory, true);
     try {
@@ -125,17 +138,23 @@ std::string Endpoint::address() const { return impl_->router.get(zmq::sockopt::l
 
 const std::string& Endpoint::publicKey() const { return impl_->keys.publicKey; }
 
+bool Endpoint::encrypted() const noexcept { return impl_->encrypt; }
+
 void Endpoint::allow(const std::string& publicKey) { impl_->allowed.insert(binaryKey(publicKey)); }
 
 void Endpoint::forbid(const std::string& publicKey) { impl_->allowed.erase(binaryKey(publicKey)); }
+
+bool Endpoint::allows(const std::string& publicKey) const {
+    try {
+        return impl_->allowed.contains(binaryKey(publicKey));
+    } catch (const Lattice::ExceptionBase&) { return false; }
+}
 
 PeerId Endpoint::connect(const std::string& address, const std::string& serverKey) {
     binaryKey(serverKey);
     zmq::socket_t socket{impl_->context, zmq::socket_type::dealer};
     configure(socket);
-    socket.set(zmq::sockopt::curve_serverkey, serverKey);
-    socket.set(zmq::sockopt::curve_publickey, impl_->keys.publicKey);
-    socket.set(zmq::sockopt::curve_secretkey, impl_->keys.secretKey);
+    impl_->secure(socket, serverKey);
     try {
         socket.connect(address);
     } catch (const zmq::error_t& error) { throw Error("cannot connect to {}: {}", address, error.what()); }
