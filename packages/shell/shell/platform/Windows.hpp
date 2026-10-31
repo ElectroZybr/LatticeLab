@@ -1,3 +1,5 @@
+#pragma once
+
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -10,14 +12,14 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 
-#include "Platform.hpp"
+#include "../NativeWindow.hpp"
 
 namespace Shell::Platform {
 
-void prepareWindow() {}
+inline void prepareWindow() {}
 
 // The icon is resource 101 of the executable.
-void decorateWindow(GLFWwindow* window) {
+inline void decorateWindow(GLFWwindow* window) {
     HWND hwnd = glfwGetWin32Window(window);
     if (!hwnd) return;
     HINSTANCE instance = GetModuleHandleW(nullptr);
@@ -29,7 +31,7 @@ void decorateWindow(GLFWwindow* window) {
         SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(small));
 }
 
-NativeWindow nativeWindow(GLFWwindow* window) {
+inline NativeWindow nativeWindow(GLFWwindow* window) {
     NativeWindow native{};
     native.kind = NativeWindow::Kind::Win32;
     native.window = glfwGetWin32Window(window);

@@ -1,18 +1,13 @@
 #pragma once
 
-#include "../NativeWindow.hpp"
-
-struct GLFWwindow;
-
-/// What the window needs from its OS; one file per OS (Linux.cpp, Windows.cpp, Apple.cpp),
-/// xmake builds the one of the target. GLFW is initialized before any of these.
-namespace Shell::Platform {
-
-/// Before the window exists: what the desktop needs to show it (Wayland: a desktop entry with the icon).
-void prepareWindow();
-/// The created window's icon.
-void decorateWindow(GLFWwindow* window);
-/// The handles a presentation surface is created from.
-NativeWindow nativeWindow(GLFWwindow* window);
-
-}
+// GLFW must be initialized before calling prepareWindow(), decorateWindow() or nativeWindow().
+// Include only from implementation .cpp files: adapters pull native OS headers.
+#if defined(_WIN32)
+#include "Windows.hpp"
+#elif defined(__APPLE__)
+#include "Apple.hpp"
+#elif defined(__linux__)
+#include "Linux.hpp"
+#else
+#error "Shell: no window adapter for this OS"
+#endif

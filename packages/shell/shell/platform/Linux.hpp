@@ -1,7 +1,9 @@
+#pragma once
+
 // Lattice headers go before native X11 headers: X11 defines macros such as None.
 #include <lattice-logger/Logger.hpp>
 
-#include "Platform.hpp"
+#include "../NativeWindow.hpp"
 
 #include <algorithm>
 #include <climits>
@@ -21,21 +23,13 @@
 #define GLFW_EXPOSE_NATIVE_WAYLAND
 #include <GLFW/glfw3native.h>
 
-#define STB_IMAGE_IMPLEMENTATION
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wstringop-overflow"
-#endif
-#include "stb/stb_image.h"
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
+#include <stb/stb_image.h>
 
-namespace {
+namespace Shell::Platform::Detail {
 
-constexpr std::string_view kAppId = "LatticeLab";
+inline constexpr std::string_view kAppId = "LatticeLab";
 
-std::filesystem::path executableDirectory() {
+inline std::filesystem::path executableDirectory() {
     char buffer[PATH_MAX + 1]{};
     ssize_t len = readlink("/proc/self/exe", buffer, PATH_MAX);
     if (len <= 0) return std::filesystem::current_path();
@@ -43,14 +37,14 @@ std::filesystem::path executableDirectory() {
     return std::filesystem::path(buffer).parent_path();
 }
 
-std::filesystem::path moduleDirectory() {
+inline std::filesystem::path moduleDirectory() {
     Dl_info info{};
     if (dladdr(reinterpret_cast<const void*>(&executableDirectory), &info) && info.dli_fname)
         return std::filesystem::path(info.dli_fname).parent_path();
     return {};
 }
 
-std::filesystem::path findIconPath() {
+inline std::filesystem::path findIconPath() {
     std::vector<std::filesystem::path> roots;
     auto addRoot = [&](std::filesystem::path p) {
         if (p.empty()) return;
@@ -75,13 +69,13 @@ std::filesystem::path findIconPath() {
     return {};
 }
 
-std::filesystem::path xdgDataHome() {
+inline std::filesystem::path xdgDataHome() {
     if (const char* d = std::getenv("XDG_DATA_HOME"); d && *d) return d;
     if (const char* h = std::getenv("HOME"); h && *h) return std::filesystem::path(h) / ".local" / "share";
     return {};
 }
 
-bool installDesktopIcon(const std::filesystem::path& iconPng) {
+inline bool installDesktopIcon(const std::filesystem::path& iconPng) {
     const auto data = xdgDataHome();
     if (data.empty()) {
         Logger::warning("Window", "cannot install desktop icon: no HOME/XDG_DATA_HOME");
@@ -121,7 +115,7 @@ bool installDesktopIcon(const std::filesystem::path& iconPng) {
     return true;
 }
 
-bool applyX11Icon(GLFWwindow* window, const std::filesystem::path& iconPng) {
+inline bool applyX11Icon(GLFWwindow* window, const std::filesystem::path& iconPng) {
     int w = 0, h = 0, c = 0;
     unsigned char* pixels = stbi_load(iconPng.string().c_str(), &w, &h, &c, 4);
     if (!pixels) {
@@ -139,20 +133,20 @@ bool applyX11Icon(GLFWwindow* window, const std::filesystem::path& iconPng) {
 
 namespace Shell::Platform {
 
-void prepareWindow() {
-    const auto iconPath = findIconPath();
+inline void prepareWindow() {
+    const auto iconPath = Detail::findIconPath();
     if (iconPath.empty())
         Logger::warning("Window", "icon not found (assets/icon.png from cwd/exe/plugin)");
     else if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND)
-        installDesktopIcon(iconPath);
+        Detail::installDesktopIcon(iconPath);
 }
 
-void decorateWindow(GLFWwindow* window) {
+inline void decorateWindow(GLFWwindow* window) {
     if (glfwGetPlatform() != GLFW_PLATFORM_X11) return;
-    if (const auto iconPath = findIconPath(); !iconPath.empty()) applyX11Icon(window, iconPath);
+    if (const auto iconPath = Detail::findIconPath(); !iconPath.empty()) Detail::applyX11Icon(window, iconPath);
 }
 
-NativeWindow nativeWindow(GLFWwindow* window) {
+inline NativeWindow nativeWindow(GLFWwindow* window) {
     NativeWindow native{};
     const int platform = glfwGetPlatform();
     if (platform == GLFW_PLATFORM_WAYLAND) {

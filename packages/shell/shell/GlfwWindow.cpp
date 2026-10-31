@@ -6,9 +6,11 @@
 #include <string>
 #include <utility>
 
-#include "platform/Platform.hpp"
 #include "GlfwKeyboard.hpp"
 #include "GlfwMouse.hpp"
+
+// Native headers may define macros; parse the ordinary headers first.
+#include "platform/Platform.hpp"
 
 namespace {
 

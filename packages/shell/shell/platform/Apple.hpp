@@ -1,18 +1,20 @@
+#pragma once
+
 #include <GLFW/glfw3.h>
 #define GLFW_EXPOSE_NATIVE_COCOA
 #include <GLFW/glfw3native.h>
 
-#include "../MetalLayer.hpp"
-#include "Platform.hpp"
+#include "MetalLayer.hpp"
+#include "../NativeWindow.hpp"
 
 namespace Shell::Platform {
 
-void prepareWindow() {}
+inline void prepareWindow() {}
 
 // The application bundle carries the icon.
-void decorateWindow(GLFWwindow*) {}
+inline void decorateWindow(GLFWwindow*) {}
 
-NativeWindow nativeWindow(GLFWwindow* window) {
+inline NativeWindow nativeWindow(GLFWwindow* window) {
     NativeWindow native{};
     native.kind = NativeWindow::Kind::Metal;
     native.window = glfwGetCocoaWindow(window);
