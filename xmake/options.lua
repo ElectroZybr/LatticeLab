@@ -1,0 +1,11 @@
+option("lattice_source")
+    set_default("")
+    set_showmenu(true)
+    set_description("A Lattice working copy to build the core from; empty: the release from GitHub")
+option_end()
+
+option("lab_packages")
+    set_default("")
+    set_showmenu(true)
+    set_description("Comma-separated package directories; empty builds all packages")
+option_end()

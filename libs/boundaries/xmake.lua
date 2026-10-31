@@ -5,10 +5,6 @@
 -- Plain C++: no Lattice runtime, no domain (atoms) and no rendering.
 target("Boundaries")
     set_kind("static")
-    set_targetdir("$(builddir)/lib")
-    if not is_plat("windows", "mingw") then
-        add_cxflags("-fPIC")
-    end
     add_files("boundaries/*.cpp")
     add_headerfiles("(boundaries/*.hpp)")
     add_includedirs(".", {public = true})
@@ -20,10 +16,6 @@ target("Boundaries")
 
 target("Boundaries.cpu")
     set_kind("static")
-    set_targetdir("$(builddir)/lib")
-    if not is_plat("windows", "mingw") then
-        add_cxflags("-fPIC")
-    end
     add_files("boundariescpu/*.cpp")
     add_headerfiles("(boundariescpu/*.hpp)")
     add_deps("Boundaries", "Data", {public = true})
@@ -31,10 +23,6 @@ target("Boundaries.cpu")
 -- Executors on the GPU over Wgpu::GpuSoA: the same program, materials and laws in WGSL.
 target("Boundaries.wgpu")
     set_kind("static")
-    set_targetdir("$(builddir)/lib")
-    if not is_plat("windows", "mingw") then
-        add_cxflags("-fPIC")
-    end
     -- WGSL sources are files in shaders/, read when an executor is created.
     add_files("boundarieswgpu/*.cpp")
     add_defines("BOUNDARIES_SHADERS=\"" .. path.join(os.scriptdir(), "shaders"):gsub("\\", "/") .. "\"")
@@ -43,16 +31,12 @@ target("Boundaries.wgpu")
 
 -- The model, every backend and their equivalence on the same data (GPU skipped without an adapter).
 target("Boundaries.tests")
-    add_packages("lattice-test")
-    set_kind("binary")
-    set_targetdir("$(builddir)/tests")
+    add_rules("lab.test")
     add_files("tests/*.cpp")
     add_deps("Boundaries.cpu", "Boundaries.wgpu", "Tasks")
 
 -- Benchmarks of the hot paths (BmRunner, no runtime): xmake run Boundaries.bench [name]
 target("Boundaries.bench")
-    set_kind("binary")
-    set_targetdir("$(builddir)/bench")
+    add_rules("lab.bench")
     add_files("bench/*.cpp")
     add_deps("Boundaries.cpu", "Boundaries.wgpu", "Tasks")
-    add_packages("lbm-runner")

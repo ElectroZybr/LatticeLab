@@ -11,10 +11,8 @@ target("Geometry")
     add_deps("Data", {public = true})
 
 target("Geometry.tests")
-    set_kind("binary")
-    set_targetdir("$(builddir)/tests")
+    add_rules("lab.test")
     add_files("tests/*.cpp")
-    add_packages("lattice-test")
     add_deps("Geometry")
     if has_config("geometry_gpu") then
         add_deps("Transfer.wgpu")
@@ -22,8 +20,6 @@ target("Geometry.tests")
     end
 
 target("Geometry.bench")
-    set_kind("binary")
-    set_targetdir("$(builddir)/bench")
+    add_rules("lab.bench")
     add_files("bench/*.cpp")
-    add_packages("lbm-runner")
     add_deps("Geometry")

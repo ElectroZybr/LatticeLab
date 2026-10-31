@@ -79,8 +79,8 @@ Documentation is in Russian for now: [docs/ru/README.md](docs/ru/README.md).
 
 ## Build
 
-The project uses [xmake](https://xmake.io) and a C++23 compiler. The Lattice runtime is expected next to
-this repository (`../Lattice`, see the `lattice_source` option); third-party dependencies are installed by xmake.
+The project uses [xmake](https://xmake.io) and a C++23 compiler. xmake downloads the Lattice runtime release
+from GitHub and the third-party dependencies; `--lattice_source=../Lattice` builds a local core working copy instead.
 
 ```bash
 xmake f -y

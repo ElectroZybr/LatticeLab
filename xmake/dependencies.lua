@@ -1,0 +1,39 @@
+-- Lattice builds with clang-cl only (TypeName.hpp); packages do not inherit the project toolchain.
+if is_plat("windows") then
+    add_requireconfs("**", {configs = {toolchains = "clang-cl"}})
+end
+
+-- The core: the release from GitHub by default, a working copy with --lattice_source=../Lattice.
+local lattice_version = "1.0.0"
+local lattice_packages = {
+    "lattice", "lattice-tools", "lattice-logger", "lattice-sysinfo", "lattice-test", "lbm-runner"
+}
+local lattice_source = get_config("lattice_source")
+if lattice_source and lattice_source ~= "" then
+    add_repositories("lattice-local " .. path.absolute(lattice_source, os.projectdir()))
+else
+    add_repositories("lattice https://github.com/ElectroZybr/Lattice.git main")
+    -- Every core package at one version, dependencies of other packages included.
+    for _, name in ipairs(lattice_packages) do
+        add_requireconfs(name, "**." .. name, {version = lattice_version, override = true})
+    end
+end
+add_requires("lattice", {configs = {shared = true}})
+add_requires("lattice-logger", "lattice-sysinfo", "lbm-runner", "lattice-test")
+add_requires("glm 1.0.1", "toml++ 3.4.0", "yaml-cpp >=0.8.0", "indicators 2.3")
+
+add_requires("wgpu-native", "cppzmq")
+-- A system ZeroMQ may lack CurveZMQ support.
+add_requireconfs("cppzmq.zeromq", {override = true, system = false, configs = {curve = true}})
+
+-- Runtime dependency shared by the composed packages.
+target("Lattice")
+    set_kind("phony")
+    add_packages("lattice", {public = true})
+    on_load(function (target)
+        local lattice = target:pkg("lattice")
+        if lattice and not target:is_plat("windows") then
+            target:add("rpathdirs", path.join(lattice:installdir(), "lib"), {public = true})
+        end
+    end)
+target_end()

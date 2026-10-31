@@ -18,9 +18,7 @@ target("Data")
     add_deps("Transfer.cpu", {public = true})
 
 target("Data.tests")
-    add_packages("lattice-test")
-    set_kind("binary")
-    set_targetdir("$(builddir)/tests")
+    add_rules("lab.test")
     add_files("tests/*.cpp")
     add_deps("Data")
     if has_config("data_gpu") then
@@ -29,11 +27,9 @@ target("Data.tests")
     end
 
 target("Data.bench")
-    set_kind("binary")
-    set_targetdir("$(builddir)/bench")
+    add_rules("lab.bench")
     add_files("bench/*.cpp")
     add_deps("Data")
-    add_packages("lbm-runner")
     if has_config("data_gpu") then
         add_deps("Data.wgpu")
         add_defines("DATA_GPU")
