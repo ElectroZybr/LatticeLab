@@ -27,7 +27,7 @@ public:
 
     float dt = 0.01f;
 
-    void step() override {
+    void run() override {
         predict();
         rest_->run();
         correct();

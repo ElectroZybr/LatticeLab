@@ -1,6 +1,6 @@
 # Every ClassicMD branch: what composition leaves open.
 [ClassicMD]
-integrator.Verlet.dt = 0.002
+step.integrator.Verlet.dt = 0.002
 AtomData = ["config/Atoms/BaseData.tsv", "config/Atoms/VisualData.tsv"]
 space.shape = "cylinder(5, 10)"
 # The box holds the shape: the walls are meshed and atoms are placed only inside it.

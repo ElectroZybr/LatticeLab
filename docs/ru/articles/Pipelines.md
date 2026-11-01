@@ -164,7 +164,7 @@ if (auto lease = positions.latest())                              // верси�
 auto composeGpuWalls(NodeBuild& slot) {
     auto gpu = slot.mount<Machine::GpuDevice>().ref();
     return slot.construct<Boundaries::Wgpu::GpuWalls, BoundaryCondition, PipelineAPI>(
-        gpu->device(), slot.owner<ClassicMD::ClassicMD>()->laws());
+        gpu->device(), slot.require<Boundaries::Cpu::WallLaws>("laws"));
 }
 constinit const Lattice::Implementation implementations[] = {
     Lattice::implementation<BoundaryCondition, composeCpuWalls>("Cpu"),

@@ -40,7 +40,7 @@ TEST(Integrators_verletMovesMobileParticles, Lattice::Fixture) {
         Integrators::Verlet verlet{storage, rest, team()};
         verlet.dt = 0.5f;
         REQUIRE((storage.has("PrevForceX")), "Verlet adds its columns");
-        verlet.step();
+        verlet.run();
         REQUIRE((rest.runs == 1), "the rest of the step runs once, between the halves");
         const auto position = storage.get<Pos>(0);
         REQUIRE((std::abs(position.x - 0.5f) < 1e-6f && std::abs(position.y - 1.0f) < 1e-6f), "mobile particle moved");
@@ -60,7 +60,7 @@ TEST(Integrators_verletFollowsConstantForce, Lattice::Fixture) {
     const auto force = [&] { storage.at<Force::Y>(0) += 4.0f; };
     rest.work = force;
     force();
-    for (int step = 0; step < 50; ++step) verlet.step();
+    for (int step = 0; step < 50; ++step) verlet.run();
     const float t = 5.0f;
     const auto position = storage.get<Pos>(0);
     const auto velocity = storage.get<Vel>(0);
@@ -80,7 +80,7 @@ TEST(Integrators_kdkFollowsConstantForce, Lattice::Fixture) {
     const auto force = [&] { storage.at<Force::Y>(0) += 4.0f; };
     rest.work = force;
     force();
-    for (int step = 0; step < 50; ++step) kdk.step();
+    for (int step = 0; step < 50; ++step) kdk.run();
     const float t = 5.0f;
     const auto position = storage.get<Pos>(0);
     const auto velocity = storage.get<Vel>(0);
@@ -102,7 +102,7 @@ TEST(Integrators_kdkMatchesVerletOnSpring, Lattice::Fixture) {
         rest.work();
         auto integrator = make(storage, rest);
         integrator->dt = 0.05f;
-        for (int step = 0; step < 400; ++step) integrator->step();
+        for (int step = 0; step < 400; ++step) integrator->run();
         return std::pair{storage.get<Pos>(0).x, storage.get<Vel>(0).x};
     };
     const auto kdk = run([](auto& s, auto& r) { return std::make_unique<Integrators::KDK>(s, r, team()); });

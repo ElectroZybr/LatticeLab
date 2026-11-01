@@ -1,19 +1,19 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include <boundaries/Laws.hpp>
-#include <boundaries/ParticleLayout.hpp>
-#include <boundariescpu/PeriodicWrap.hpp>
-#include <boundariescpu/Walls.hpp>
-#include <particledynamics/ParticleStorage.hpp>
 
 #include "Domain.hpp"
+#include "PeriodicWrap.hpp"
+#include "Walls.hpp"
 
-namespace ClassicMD {
+namespace Boundaries::Cpu {
 
 /// What the walls of a domain do: the materials of its surfaces. Data, not a stage — the
 /// stages that act at the walls (HardWalls, SoftWalls) read them. walls() follows the
@@ -33,27 +33,41 @@ public:
     float range = 0.2f;
     float exponent = 2.0f;
 
-    /// After a change of any law param: walls() builds the walls anew.
-    void changed() { walls_.reset(); }
+    std::expected<void, std::string> setLaw(const std::string& value) {
+        if (std::ranges::find(LawNames, value) == std::end(LawNames))
+            return std::unexpected("unknown law '" + value + "'");
+        law = value;
+        walls_.reset();
+        return {};
+    }
+    void setRestitution(float value) { set(restitution, value); }
+    void setStiffness(float value) { set(stiffness, value); }
+    void setRange(float value) { set(range, value); }
+    void setExponent(float value) { set(exponent, value); }
 
-    const Boundaries::Cpu::Walls& walls() {
+    const Walls& walls() {
         if (!walls_ || built_ != domain_.version()) {
-            walls_.emplace(domain_.geometry(), Boundaries::Cpu::particleLayout(),
-                           std::vector<Boundaries::Material>{material()});
+            walls_.emplace(domain_.geometry(), particleLayout(), std::vector<Material>{material()});
             built_ = domain_.version();
         }
         return *walls_;
     }
 
-    Boundaries::Material material() const {
-        if (law == "soft") return Boundaries::Laws::Soft::make(stiffness, range, exponent);
-        if (law == "open") return Boundaries::Laws::Open::make();
-        return Boundaries::Laws::Hard::make(restitution);
+    Material material() const {
+        if (law == "soft") return Laws::Soft::make(stiffness, range, exponent);
+        if (law == "open") return Laws::Open::make();
+        return Laws::Hard::make(restitution);
     }
 
 private:
+    /// Новый закон — стенки строятся заново при следующем walls().
+    void set(float& field, float value) {
+        field = value;
+        walls_.reset();
+    }
+
     const Domain& domain_;
-    std::optional<Boundaries::Cpu::Walls> walls_;
+    std::optional<Walls> walls_;
     uint64_t built_ = 0;
 };
 

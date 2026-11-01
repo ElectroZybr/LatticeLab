@@ -37,7 +37,7 @@ struct Step : Lattice::Fixture {
     void run(Run& run) {
         team.workers = uint32_t(run.value<Tasks::Workers>());
         auto execute = run.trace().span(Phase::Execute);
-        integrator.step();
+        integrator.run();
     }
     ParticleStorage storage;
     Nothing rest;

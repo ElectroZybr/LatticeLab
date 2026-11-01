@@ -170,9 +170,9 @@ node.construct<Runner>(step);          // поток, очередь, перио
 [ClassicMD]
 step.integrator.Verlet.dt = 0.002
 
-[ClassicMD.step.boundary.PeriodicWrap.wrap]
+[ClassicMD.interactions.boundary.PeriodicWrap.wrap]
 
-[ClassicMD.step.forces.PairForces.lj]
+[ClassicMD.interactions.forces.PairForces.lj]
 epsilon = 1.0
 sigma = 1.0
 ```

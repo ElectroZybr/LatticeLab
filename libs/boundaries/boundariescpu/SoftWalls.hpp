@@ -6,7 +6,7 @@
 
 #include "WallLaws.hpp"
 
-namespace ClassicMD {
+namespace Boundaries::Cpu {
 
 /// The force of soft walls: a repulsive layer at surfaces whose material is Soft.
 class SoftWalls final : public ParticleDynamics::ForceField {

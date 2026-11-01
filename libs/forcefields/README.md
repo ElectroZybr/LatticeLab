@@ -9,7 +9,7 @@
 
 Сетка соседей по `Space` придёт другой реализацией той же работы
 ([план](../../docs/ru/plans/Simulation.md#границы-симуляции)). В ClassicMD стадия
-`PairForces` — узел `step/forces/lj`.
+`PairForces` — узел `interactions/forces/lj`.
 
 ```sh
 xmake build ForceFields.tests && xmake run ForceFields.tests

@@ -102,14 +102,14 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
   - [x] ClassicMD реализует оба и публикует после шага в host-память `Nodes/self/cpu0`; Graphics читает своими входами (2026-10-28)
   - [x] `ParticleDynamics` не зависит от `Boundaries`; `ParticleSystemAPI` удалён (2026-10-28)
 - [ ] **Граничные условия и Domain — в `libs/boundaries`** — обвязка стенок нужна любой симуляции частиц, а не только MD.
-  - [ ] `Domain` (коробка, форма с текстом, версия) — в модель `Boundaries`
+  - [x] `Domain` (коробка, форма с текстом, версия) — в `Boundaries.cpu`: форма хранится как `Cpu::Geometry` (2026-11-01)
   - [x] `PeriodicWrap` и `particleLayout()` — в `Boundaries.cpu`; стадия объявляет свои колонки (2026-11-01)
-  - [ ] `WallLaws`, `HardWalls`, `SoftWalls` — в `Boundaries.cpu`
-  - [ ] ClassicMD — атомы, симуляция и `compose`; его тесты на стенки — в тесты `boundaries`
+  - [x] `WallLaws`, `HardWalls`, `SoftWalls` — в `Boundaries.cpu` (2026-11-01)
+  - [x] ClassicMD — атомы, `fillRegion` и `compose`; тесты стенок остаются в пакете: они гоняют шаг целиком с интегратором (2026-11-01)
   - [x] Решено: `Boundaries.cpu` зависит от `ParticleDynamics` — стенки действуют на частицы, теги колонок там (2026-11-01)
 - [ ] **libs/forcefields** — силы с раскладкой по бэкендам, как у `boundaries`.
   - [x] Раскладка: модель `ForceFields` и `ForceFields.cpu`, позже `.wgpu` (2026-10-31)
-  - [ ] `SoftWalls` — из ClassicMD
+  - [x] `SoftWalls` — из ClassicMD: в `Boundaries.cpu` рядом с `WallLaws`, а не в ForceFields — сила стенок следует их закону (2026-11-01)
   - [x] Леннард-Джонс заново под `ForceField`: без соседей — полный перебор с бенчем; соседи — отдельным пунктом сетки (2026-10-31)
   - [x] Тесты: сила и энергия против аналитики; бенч cpu (2026-10-31)
 - [ ] **Graphics: минимальная ветка** — `compose` собирает только кадр окна и пустую сцену; содержимое сцены — реализации каталога из конфигурации. Пакет остаётся одним, нарушения ответственности исправляются внутри.

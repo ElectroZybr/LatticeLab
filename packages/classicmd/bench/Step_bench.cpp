@@ -4,13 +4,12 @@
 #include <boundaries/Shape.hpp>
 #include <boundariescpu/PeriodicWrap.hpp>
 #include <classicmd/AtomStorage.hpp>
-#include <classicmd/BoundaryConditions.hpp>
-#include <classicmd/ClassicMD.hpp>
-#include <classicmd/Domain.hpp>
-#include <classicmd/WallForces.hpp>
-#include <classicmd/WallLaws.hpp>
+#include <boundariescpu/HardWalls.hpp>
+#include <boundariescpu/SoftWalls.hpp>
+#include <classicmd/FillRegion.hpp>
 #include <integrators/KDK.hpp>
 #include <integrators/Verlet.hpp>
+#include <particledynamics/ParticlePublisher.hpp>
 #include <lbm-runner/Metrics/MemoryTraffic.hpp>
 #include <tasks/Team.hpp>
 #include <tasks/Workers.hpp>
@@ -28,24 +27,25 @@ struct World : Lattice::Fixture {
     static constexpr bool Reuse = true;
     World(const Input& input, Tasks::Pool& pool) : team(pool) {
         ClassicMD::fillRegion(atoms, domain, input.n, 0.02f, 1.0f);
-        boundaries.setStages({&wrap, &hardWalls});
+        boundary.setStages({&wrap, &hardWalls});
         forces.setStages({&softWalls});
-        step.setStages({&boundaries, &forces});
+        interactions.setStages({&boundary, &forces});
     }
     void run(Run& run) {
         team.workers = uint32_t(run.value<Tasks::Workers>());
         auto execute = run.trace().span(Phase::Execute);
-        integrator.step();
+        integrator.run();
     }
     ClassicMD::AtomStorage atoms;
-    ClassicMD::Domain domain{Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), Boundaries::Shape::sphere(1.5f)};
-    ClassicMD::WallLaws laws{domain};
+    Boundaries::Cpu::Domain domain{Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)),
+                                   Boundaries::Shape::sphere(1.5f)};
+    Boundaries::Cpu::WallLaws laws{domain};
     Tasks::Team team;
     Boundaries::Cpu::PeriodicWrap wrap{atoms, domain.space(), team};
-    ClassicMD::HardWalls hardWalls{atoms, laws, team};
-    ClassicMD::SoftWalls softWalls{atoms, laws, team};
-    Lattice::Pipeline boundaries, forces, step;
-    Integrator integrator{atoms, step, team};
+    Boundaries::Cpu::HardWalls hardWalls{atoms, laws, team};
+    Boundaries::Cpu::SoftWalls softWalls{atoms, laws, team};
+    Lattice::Pipeline boundary, forces, interactions;
+    Integrator integrator{atoms, interactions, team};
 };
 
 struct VerletWorld : World<Integrators::Verlet> {
@@ -75,7 +75,7 @@ BENCH_IMPLEMENTATION(Step, Verlet, "kdk", KdkWorld) {
 }
 
 namespace {
-/// What a step publishes for readers: x, y, z and the kind of every atom (ClassicMD::publish).
+/// What a step publishes for readers: x, y, z and the kind of every atom (ParticlePublisher).
 struct Published : Lattice::Fixture {
     using Input = Atoms;
     static constexpr bool Reuse = true;
@@ -83,11 +83,11 @@ struct Published : Lattice::Fixture {
         ClassicMD::fillRegion(atoms, domain, input.n, 0.02f, 1.0f);
     }
     ClassicMD::AtomStorage atoms;
-    ClassicMD::Domain domain{Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), Boundaries::Shape::sphere(1.5f)};
-    Tasks::Queue commands;
+    Boundaries::Cpu::Domain domain{Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)),
+                                   Boundaries::Shape::sphere(1.5f)};
     Transfer::Cpu::Provider host{{1}};
     Tasks::Team team;
-    ClassicMD::ClassicMD simulation{atoms, commands, host, nullptr, nullptr, &team};
+    ParticleDynamics::ParticlePublisher<ClassicMD::DataId> publisher{atoms, host, nullptr, &team};
 };
 }
 BENCH_WORK(Step, Publish, Atoms, "publish x, y, z and kind of N atoms after a step") {
@@ -98,7 +98,7 @@ BENCH_IMPLEMENTATION(Step, Publish, "table", Published) {
     impl.measure([](Published& data, Run& run) {
         data.team.workers = uint32_t(run.value<Tasks::Workers>());
         auto execute = run.trace().span(Phase::Execute);
-        data.simulation.publish();
+        data.publisher.run();
     });
 }
 

@@ -4,6 +4,18 @@
 
 ## Не выпущено
 
+- **сломано** `Boundaries::Cpu::Domain`: `setBox` → `setOrigin`, `setSize`; `setShapeText` разбирает
+  текст; умолчание — `cube(10)` в коробке [-2, 2). `WallLaws::changed()` удалён: сеттеры законов
+  сами перестраивают стенки. Неверное значение — `std::expected` с причиной.
+- **сломано** ClassicMD: `compose.cpp` — оглавление из `compose<Ветка>`, параметры — сеттеры классов.
+- **сломано** ClassicMD — только композиция: класса `ClassicMD` нет. Шаг — конвейер `step`:
+  слот `integrator` (сама стадия), затем `publish` — `particles` и `boundaries`; то, что интегратор
+  запускает между половинами, — `interactions` (было `step`). `ParticleDynamics::IntegratorAPI` —
+  стадия (`run()` вместо `step()`).
+- **добавлено** Стадии публикации: `ParticleDynamics::ParticlePublisher<Kind>` (`ParticleSourceAPI`)
+  и `Boundaries::Cpu::BoundaryPublisher` (`BoundarySourceAPI`).
+- **сломано** `ClassicMD::Domain`, `WallLaws`, `HardWalls`, `SoftWalls` → `Boundaries::Cpu::…`
+  (`boundariescpu/`); `ClassicMD::fillRegion` — в `classicmd/FillRegion.hpp`.
 - **добавлено** `Async::Job` — работа: завершение, ленивый прогресс, отмена; `Transfer::Operation::job()`.
 - **добавлено** `Tasks::Loop`: шаг на потоке-владельце очереди — команды между шагами, период;
   `runSteps` возвращает работу. Сервис ветки ClassicMD.

@@ -21,7 +21,7 @@ public:
 
     float dt = 0.01f;
 
-    void step() override {
+    void run() override {
         kickDrift();
         rest_->run();
         kick();

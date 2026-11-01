@@ -6,7 +6,7 @@
 
 #include "WallLaws.hpp"
 
-namespace ClassicMD {
+namespace Boundaries::Cpu {
 
 /// Atoms in a hard wall are moved back onto its surface, their normal velocity reflected.
 class HardWalls final : public ParticleDynamics::BoundaryCondition {

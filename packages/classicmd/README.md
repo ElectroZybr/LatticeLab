@@ -3,46 +3,53 @@
 Пакет Lattice: `compose.cpp` собирает ветку классической MD. Остальное — обычные классы.
 
 ```text
-ClassicMD:<name> [service]     Tasks::Loop — цикл шага; actions step, run <steps> (работа: run 100 --watch)
+ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <steps> (работа: run 100 --watch)
 ├── Queue:commands             очередь потока симуляции
 ├── Team:threads               потоки cpu0 для стадий шага: workers (0 — по одному на ядро), grain — строк на поток
 ├── AtomData:data              NamedSoA, Table (view/addRow)
 ├── AtomStorage:atoms          ParticleStorage, Table (view/addRow)
-├── space                      Domain: коробка (origin, size) и SDF-форма сосуда
-│   └── laws                   WallLaws: закон стенок law ∈ {hard, soft, open}; hard — restitution [0..1], soft — stiffness, range, exponent — данные
-├── step                       Pipeline: всё между половинами интегратора, по порядку детей
+├── space                      Boundaries::Cpu::Domain: коробка (origin, size) и SDF-форма сосуда (shape)
+│   └── laws                   Boundaries::Cpu::WallLaws: law ∈ {hard, soft, open}; hard — restitution [0..1], soft — stiffness, range, exponent
+├── interactions               Pipeline: всё между половинами интегратора, по порядку детей
 │   ├── boundary               Pipeline
 │   │   ├── wrap               Boundaries::Cpu::PeriodicWrap (BoundaryCondition) — заворот по периодическим осям
-│   │   └── walls              HardWalls (BoundaryCondition) — выталкивание и отражение
+│   │   └── walls              Boundaries::Cpu::HardWalls (BoundaryCondition) — выталкивание и отражение
 │   └── forces                 Pipeline
-│       ├── walls              SoftWalls (ForceField) — мягкий слой стенок
-│       └── lj                 ForceFields::Cpu::PairForces (ForceField) — Леннард-Джонс между атомами: epsilon, sigma, cutoff
-├── integrator                 слот IntegratorAPI: Verlet (dt, по умолчанию 0.002) — predict → step.run() → correct
-└── simulation                 ClassicMD (shared ParticleSourceAPI, BoundarySourceAPI): шаг интегратора и публикация
+│       ├── walls              Boundaries::Cpu::SoftWalls (ForceField) — мягкий слой стенок
+│       └── lj                 ForceFields::Cpu::PairForces (ForceField) — Леннард-Джонс: epsilon, sigma, cutoff
+└── step                       Pipeline: шаг целиком, по порядку детей
+    ├── integrator             слот IntegratorAPI, сам стадия: Verlet (dt, по умолчанию 0.002) — predict → interactions → correct
+    └── publish                Pipeline: точка, где читатели получают согласованные данные
+        ├── particles          ParticleDynamics::ParticlePublisher<DataId> (shared ParticleSourceAPI)
+        └── boundaries         Boundaries::Cpu::BoundaryPublisher (shared BoundarySourceAPI)
 ```
 
-Шаг ведёт интегратор: его схема решает, когда двигать частицы, а когда выполнить `step`.
-`step` — конвейер узлов (`Lattice::Pipeline`, ядро). Его стадии реализуют контракты
-`ParticleDynamics`: граничные условия (`BoundaryCondition`) — в `boundary`, силы
-(`ForceField`, например стенки) — в `forces`; новая сила — узел в `forces`,
-порядок — порядок детей. Интегратор — слот: реализации объявляют пакеты (`Verlet` — этот), одна
-заполняет его сама, несколько — выбор `integrator`. `configure` пакета назначает стадии
-(`Lattice::configurePipelines`) и отдаёт симуляции интегратор слота (`setIntegrator`):
-симуляция от него не зависит, смена слота её не останавливает.
+Пакет — только композиция: классы шага лежат в библиотеках, `compose.cpp` описывает дерево. В
+пакете остались данные атомов (`AtomStorage`, `AtomData`) и начальное заполнение
+(`fillRegion` — временно, до генераторов). `compose()` — оглавление из `compose<Ветка>`; параметр — одна строка: поле и
+сеттер-метод класса через `checked`, который переводит отказ сеттера (`std::expected`) в
+отказ параметра. Умолчания — в классах, стартовые значения — в `config/ClassicMD.toml`.
 
-Объект ветки — цикл `Tasks::Loop`, сервис ветки: шагает `simulation` с периодом (по
-умолчанию 16 мс) до остановки и между шагами выполняет команды очереди `commands`
-(`Tasks::Queue`); `run <steps>` — работа из шагов подряд, без периода: её прогресс показывает
-`run <steps> --watch`. Поток цикла —
-единственный владелец состояния. Экспорты привязаны к очереди (`executeOn(commands)`). Без
-цикла команды выполняются сразу у вызывающего.
+Шаг — конвейер `step` (`Lattice::Pipeline`, ядро): сначала интегратор, затем публикация. Схема
+интегратора решает, когда двигать частицы и когда выполнить `interactions`. Стадии
+`interactions` реализуют контракты `ParticleDynamics`: граничные условия (`BoundaryCondition`)
+— в `boundary`, силы (`ForceField`) — в `forces`. Новая сила — узел в `forces`, порядок —
+порядок детей. Интегратор — слот: реализации объявляют пакеты (`Verlet`, `KDK` — этот), выбор —
+`step.integrator` в конфигурации. `configure` пакета — одна строка `configurePipelines`: каждый
+конвейер берёт стадии из своих детей, новая реализация слота попадает в `step` до ухода старой.
+
+Объект ветки — цикл `Tasks::Loop`, сервис ветки: шагает `step` с периодом (по умолчанию 16 мс)
+до остановки и между шагами выполняет команды очереди `commands` (`Tasks::Queue`);
+`run <steps>` — работа из шагов подряд, без периода: её прогресс показывает
+`run <steps> --watch`. Поток цикла — единственный владелец состояния. Экспорты привязаны к
+очереди (`executeOn(commands)`). Без цикла команды выполняются сразу у вызывающего.
 
 Симуляция не знает о рендере и WGPU. Читателям она отдаёт опубликованные данные
-(`Transfer::Source` в host-памяти домена `Nodes/self/cpu0`): после каждого шага — позиции
-(колонки x, y, z) и виды (`DataId`, только при изменении), при смене коробки или формы —
+(`Transfer::Source` в host-памяти домена `Nodes/self/cpu0`): стадии `publish` в конце шага —
+позиции (колонки x, y, z) и виды (`DataId`, только при изменении), при смене коробки или формы —
 границы (`Boundaries::Published`). Контракты — `ParticleDynamics::ParticleSourceAPI` и
-`Boundaries::BoundarySourceAPI`; кто читает и где, симуляция не знает, в её поток читатели
-не заходят.
+`Boundaries::BoundarySourceAPI`; кто читает и где, симуляция не знает, в её поток читатели не
+заходят. Публиковать после другой стадии — переставить узел.
 
 ```toml
 [Startup]
@@ -53,21 +60,19 @@ ClassicMD.Universe1 = "on"
 
 ```cpp
 ClassicMD::AtomStorage atoms;
-Integrators::Verlet verlet{atoms};
-Lattice::CallStage<Integrators::Verlet> predict{verlet, &Integrators::Verlet::predict};
-Lattice::CallStage<Integrators::Verlet> correct{verlet, &Integrators::Verlet::correct};
-Lattice::Pipeline step;
-step.setStages({&predict, &correct});
-Tasks::Queue commands;
+Lattice::Pipeline interactions, publish, step;
+Integrators::Verlet verlet{atoms, interactions, team};
 Transfer::Cpu::Provider host{{1}};
-ClassicMD::ClassicMD simulation{atoms, commands, host};
-simulation.setIntegrator(&verlet);
-Tasks::Loop loop{simulation, commands};
+ParticleDynamics::ParticlePublisher<ClassicMD::DataId> particles{atoms, host};
+publish.setStages({&particles});
+step.setStages({&verlet, &publish});
+Tasks::Queue commands;
+Tasks::Loop loop{step, commands};
 loop.runSteps(10); // без запущенного цикла — сразу у вызывающего
 ```
 
 Тест `Compose_tests` собирает ветку настоящими пакетами (StdIo, Nodes, ClassicMD) и
-проверяет, что шаги цикла двигают атомы и публикуют их.
+проверяет, что `step` получил интегратор слота и публикацию, а шаги цикла публикуют частицы.
 
 ```sh
 xmake build ClassicMD.tests && xmake run ClassicMD.tests
