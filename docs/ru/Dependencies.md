@@ -1,0 +1,91 @@
+# Зависимости модулей
+
+Граф зависимостей пакетов и библиотек: `A --> B` — модуль A подключает B через `add_deps` в
+своём `xmake.lua`. Выше — то, что опирается на нижнее: внизу инфраструктура и ядро Lattice,
+наверху симуляция. Граф ведётся вручную; его изменение — изменение границ модулей
+([правила](Rules.md#границы-модулей)).
+
+## Слои
+
+Что можно каждому слою — в [правилах](Rules.md#границы-модулей).
+
+| Слой | Цвет | Модули |
+| --- | --- | --- |
+| Симуляция | оранжевый | ClassicMD |
+| Инфраструктурные пакеты | фиолетовый | Graphics, Nodes, Shell, Serialization, StdIo, Actions, CLI, LatticeBench |
+| Библиотеки симуляции | зелёный | Integrators, ForceFields, ParticleDynamics, Boundaries |
+| Инфраструктура | голубой | Algorithms, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Tasks, Async |
+| Ядро Lattice | серый пунктир | Lattice — внешний, runtime |
+
+## Граф
+
+- Ребро — между модулями, а не между целями: `Boundaries.wgpu → Wgpu` — ребро
+  `Boundaries → Wgpu`. Цели внутри модуля (`<Name>`, `.core`, `.cpu`, `.wgpu`, `.tasks`)
+  зависят друг от друга свободно. Цели `.tests` и `.bench` рёбер не дают.
+- Транзитивных рёбер нет: если B достижим из A через другие модули, прямой `add_deps` A → B
+  на графе не рисуется. Прямые зависимости модуля — в его README.
+- Ядро Lattice — runtime: от него зависят только пакеты. Заголовки ядра без runtime
+  (`Table`, `Exception`, `PipelineAPI`…), которые берут библиотеки, и библиотеки Lattice
+  (`lattice-logger`, `lattice-sysinfo`, `lattice-test`, `lbm-runner`) не рисуются.
+- Пунктир — нарушение (ниже). «слой» — ребро, запрещённое слоями. «цикл» — нижний модуль
+  подключает верхний; модуль стоит там, где должен быть после исправления.
+- Строки `~~~` только раскладывают: симуляция — над пакетами, инфраструктурные пакеты — над
+  библиотеками, ядро — внизу.
+
+```mermaid
+flowchart TD
+    classDef simulation stroke:#f97316,stroke-width:2px
+    classDef infrapackage stroke:#8b5cf6,stroke-width:2px
+    classDef simlib stroke:#22c55e,stroke-width:2px
+    classDef infra stroke:#0ea5e9,stroke-width:2px
+    classDef core stroke:#9ca3af,stroke-width:2px,stroke-dasharray:5 3
+
+    ClassicMD --> Integrators & ForceFields & Machine & Lattice
+
+    Graphics --> Shell & Machine
+    Graphics -. слой .-> Boundaries
+    Graphics -. слой .-> ParticleDynamics
+    Nodes --> Machine & Control & CLI & StdIo
+    Serialization --> StdIo & Data
+    Serialization -. цикл .- StdIo
+    Shell --> StdIo & Actions
+    StdIo & Actions & CLI & LatticeBench --> Lattice
+
+    %% симуляция над пакетами, инфраструктурные пакеты над библиотеками
+    ClassicMD ~~~ Graphics & Nodes
+    StdIo & Actions & CLI & LatticeBench ~~~ Integrators & ForceFields & Algorithms & Geometry
+
+    Integrators --> ParticleDynamics
+    ForceFields --> Boundaries
+    ParticleDynamics --> Data
+    Boundaries --> Data
+
+    Algorithms --> Parallel & Data
+    Geometry --> Data
+    Parallel --> Transfer
+    Machine --> Transfer
+    Data --> Transfer
+    Data -. цикл .- Wgpu
+    Transfer --> Wgpu
+    Wgpu --> Tasks
+    Control --> Async
+    Tasks --> Async
+
+    %% ядро внизу, рядом с Async
+    Tasks ~~~ Lattice
+
+    class ClassicMD simulation
+    class Graphics,Nodes,Shell,Serialization,StdIo,Actions,CLI,LatticeBench infrapackage
+    class Integrators,ForceFields,ParticleDynamics,Boundaries simlib
+    class Algorithms,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Tasks,Async infra
+    class Lattice core
+```
+
+## Нарушения
+
+| Ребро | Что не так | Исправление |
+| --- | --- | --- |
+| `Graphics → Boundaries` | Инфраструктурный пакет зависит от библиотеки симуляции: `SdfMesh` строит сетку по программе формы (`Program`, `GpuGeometry`, WGSL расстояния), `composeWalls` ищет `BoundarySourceAPI`; тесты — `Boundaries.cpu` | [Graphics без библиотек симуляции](plans/Infrastructure.md#границы-модулей) |
+| `Graphics → ParticleDynamics` | Инфраструктурный пакет зависит от библиотеки симуляции: `composeSpheres` ищет `ParticleSourceAPI` | [Graphics без библиотек симуляции](plans/Infrastructure.md#границы-модулей) |
+| `Wgpu → Data` | Цикл Transfer → Wgpu → Data → Transfer: `Transfer.wgpu` подключает `Wgpu`, `Wgpu` — `Data` ради `GpuSoA.hpp` (`data/SoA.hpp`), `Data` — `Transfer.cpu` | [Wgpu ниже Data](plans/Infrastructure.md#границы-модулей) |
+| `StdIo → Serialization` | Цикл StdIo ⇄ Serialization: `StdIo` подключает `Serialization.core` ради `Serializer`, тот — `stdio/IOSubsystem.hpp`; так же `Serialization.tests` подключает `StdIo` | [Serialization — свой пакет](plans/Infrastructure.md#границы-модулей) |

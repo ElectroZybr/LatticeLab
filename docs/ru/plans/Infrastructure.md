@@ -83,16 +83,19 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
             cli, actions, stdio (форматы), serialization, wgpu, bench
 ```
 
-- [x] **Мёртвый код** — удалено всё, что не собирается и не используется.
-  - [x] `libs/particledynamics`: `IThermostat` и `INeighborSearch`
-  - [x] `libs/particledynamics`: `NeighborList`, `SpatialGrid`, `SpatialIndexAPI` вместе с тестом; вернутся с сеткой соседей по `Space` ([границы](Simulation.md#границы-симуляции))
-  - [x] `libs/integrators`: `StepOps.hpp` удалён; `KDK` — реализация `IntegratorAPI`, второй вариант слота `integrator`, тест против Верле на пружине
-  - [x] `packages/forcefields` удалён; LJ переписывается в `libs/forcefields`
-  - [x] `packages/graphics`: `TestObject` — из кода продукта в `tests/`
 - [ ] **Serialization — свой пакет** — форматы не знают о сохранении состояния runtime. Делать вместе с конфигурацией проекта или сразу после.
   - [ ] Пакет `Serialization` с `compose`: `Serializer` над `IOSubsystem`, найденным через Context; действия `load`, `save`, `status`
   - [ ] `StdIo` — парсеры и `IOSubsystem`, без `Serialization.core`
   - [ ] Конфигурация загружается и сохраняется как раньше; `[Startup]` включает оба пакета
+  - [ ] Ребро `StdIo → Serialization` убрано из [графа](../Dependencies.md#нарушения), `Serialization.tests` не подключает `StdIo`-пакет
+- [ ] **Graphics без библиотек симуляции** — рендер рисует общие представления (колонки таблиц, меши), а частицы и стенки к ним привязывает слой симуляции через Lattice ([граф](../Dependencies.md#нарушения)).
+  - [ ] Сетка по программе формы (`SdfMesh`) — в `Boundaries.wgpu`; Graphics рисует готовый меш `Geometry`
+  - [ ] `Spheres` и меш сцены принимают общие входы — таблицы колонок и меш, без `ParticleSourceAPI` и `BoundarySourceAPI`
+  - [ ] Объекты сцены для частиц и сосуда объявляет слой симуляции (ClassicMD или свой пакет — решить) реализациями каталога сцены; `config/Scene.toml` работает как раньше
+  - [ ] Рёбра `Graphics → Boundaries` и `Graphics → ParticleDynamics` убраны из графа, тесты Graphics без `Boundaries.cpu`
+- [ ] **Wgpu ниже Data** — снять цикл Transfer → Wgpu → Data → Transfer ([граф](../Dependencies.md#нарушения)).
+  - [ ] `GpuSoA` — в `Data.wgpu`; `Wgpu` не подключает `Data`
+  - [ ] `Boundaries.wgpu`, тесты и бенчи — на новом месте `GpuSoA`; ребро `Wgpu → Data` убрано из графа
 - [x] **Контракты источников симуляции** — рендер берёт частицы и границы по отдельности, опубликованными данными.
   - [x] `ParticleDynamics::ParticleSourceAPI` — позиции (колонки x, y, z) и виды как `Transfer::Source`; очередь владельца читателям не нужна (2026-10-28)
   - [x] `Boundaries::BoundarySourceAPI` — блок `Published`: коробка и программа, новая версия при смене (2026-10-28)
@@ -104,10 +107,10 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
   - [ ] ClassicMD — атомы, симуляция и `compose`; его тесты на стенки — в тесты `boundaries`
   - [ ] Решить: `Boundaries.cpu` зависит от `ParticleDynamics` или контракты стадий опускаются в общий заголовок без хранилища
 - [ ] **libs/forcefields** — силы с раскладкой по бэкендам, как у `boundaries`.
-  - [ ] Реализации `ForceField`: модель, `.cpu`, позже `.wgpu`
+  - [x] Раскладка: модель `ForceFields` и `ForceFields.cpu`, позже `.wgpu` (2026-10-31)
   - [ ] `SoftWalls` — из ClassicMD
-  - [ ] Леннард-Джонс заново под `ForceField`: без соседей — полный перебор с бенчем; соседи — отдельным пунктом сетки
-  - [ ] Тесты: сила и энергия против аналитики; бенч cpu
+  - [x] Леннард-Джонс заново под `ForceField`: без соседей — полный перебор с бенчем; соседи — отдельным пунктом сетки (2026-10-31)
+  - [x] Тесты: сила и энергия против аналитики; бенч cpu (2026-10-31)
 - [ ] **Graphics: минимальная ветка** — `compose` собирает только кадр окна и пустую сцену; содержимое сцены — реализации каталога из конфигурации. Пакет остаётся одним, нарушения ответственности исправляются внутри.
   ```toml
   [Shell.render.main.Spheres.atoms]
