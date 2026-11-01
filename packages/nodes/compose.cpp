@@ -116,18 +116,17 @@ auto composeSelf(NodeBuild& slot) {
     exportNode(node);
     auto& machine = *node->machine();
 
-    // One CPU device per NUMA node; the first is the host's. Its threads poll 50 µs for the
-    // next job before they sleep: the jobs of one step follow each other that closely
+    // One CPU device per NUMA node; the first is the host's.
     auto numa = machine.info().memory.nodes;
     if (numa.empty()) numa.emplace_back();
     uint64_t domain = 1;
     for (size_t i = 0; i < numa.size(); ++i) {
-        auto cpu = slot.emplaceShared<Machine::CpuDevice>(
-            std::format("cpu{}", i), numa[i], Transfer::DomainId{domain++}, machine.events(), i == 0,
-            std::chrono::microseconds{50}, coresOf(machine.info(), numa[i]));
+        auto cpu =
+            slot.emplaceShared<Machine::CpuDevice>(std::format("cpu{}", i), numa[i], Transfer::DomainId{domain++},
+                                                   machine.events(), i == 0, coresOf(machine.info(), numa[i]));
         cpu.action("pool", [](Machine::CpuDevice& self, Lattice::ActionContext& context) {
-            context.emit(Lattice::Value{std::format("{} threads, {} cores, spin {} µs", self.pool().threads(),
-                                                    self.pool().cores(), self.pool().spin().count())});
+            context.emit(
+                Lattice::Value{std::format("{} threads, {} cores", self.pool().threads(), self.pool().cores())});
         });
         cpu.status(cpu->status);
         serveMemory(cpu);

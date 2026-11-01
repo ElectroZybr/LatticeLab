@@ -101,8 +101,20 @@ void coversEveryRowOnce(Tasks::Pool& pool) {
             });
             REQUIRE((std::ranges::all_of(seen, [](int v) { return v == 1; })), "every row once");
             REQUIRE((threads.size() <= std::min<size_t>(workers, 4)), "no more threads than workers");
-            if (rows >= 1000 && workers >= 2) REQUIRE((threads.size() >= 2), "large jobs run in parallel");
         }
+    // Partitions run side by side: each waits until another one has started.
+    std::atomic<int> started = 0;
+    std::atomic<bool> together = true;
+    pool.forPartitions(128, 2, [&](size_t, size_t) {
+        ++started;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (started < 2)
+            if (std::chrono::steady_clock::now() > until) {
+                together = false;
+                return;
+            }
+    });
+    REQUIRE((together), "two partitions run at the same time");
     // Many small jobs in a row (the pool is reused), and errors reach the caller.
     std::atomic<size_t> total = 0;
     for (int i = 0; i < 1000; ++i) pool.forPartitions(4096, 4, [&](size_t begin, size_t end) { total += end - begin; });
@@ -117,11 +129,25 @@ void coversEveryRowOnce(Tasks::Pool& pool) {
 }
 
 TEST(Tasks_poolCoversEveryRowOnce, Lattice::Fixture) {
-    Tasks::Pool sleeping{4};
-    coversEveryRowOnce(sleeping);
-    // Threads that poll for the next job before they sleep: the same jobs, the same rows.
-    Tasks::Pool spinning{4, std::chrono::microseconds{200}};
-    coversEveryRowOnce(spinning);
+    Tasks::Pool pool{4};
+    coversEveryRowOnce(pool);
+}
+
+// Jobs from two threads at once and a job inside a partition: the stages of a pipeline that
+// run side by side, each parallel inside.
+TEST(Tasks_poolRunsConcurrentAndNestedJobs, Lattice::Fixture) {
+    Tasks::Pool pool{4};
+    std::atomic<size_t> total = 0;
+    auto job = [&] {
+        for (int i = 0; i < 100; ++i)
+            pool.forPartitions(4096, 4, [&](size_t begin, size_t end) {
+                pool.forPartitions(end - begin, 2, [&](size_t b, size_t e) { total += e - b; });
+            });
+    };
+    std::thread other(job);
+    job();
+    other.join();
+    REQUIRE((total == 2 * 100 * 4096), "every row of every job once");
 }
 
 TEST(Tasks_teamSharesAPool, Lattice::Fixture) {
@@ -130,7 +156,7 @@ TEST(Tasks_teamSharesAPool, Lattice::Fixture) {
     REQUIRE((team.threadsFor(999) == 1 && team.threadsFor(2500) == 2 && team.threadsFor(1'000'000) == 4));
     team.workers = 3;
     REQUIRE((team.threadsFor(1'000'000) == 3), "a share of the pool chosen by hand");
-    Tasks::Pool smt{4, {}, 2};
+    Tasks::Pool smt{4, 2};
     REQUIRE((Tasks::Team{smt, 0, 1}.threadsFor(1'000'000) == 2), "by default a thread per core");
     REQUIRE((Tasks::Team{smt, 4, 1}.threadsFor(1'000'000) == 4), "every thread, chosen by hand");
     std::set<std::thread::id> threads;

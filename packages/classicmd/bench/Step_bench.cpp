@@ -15,21 +15,11 @@
 #include <tasks/Workers.hpp>
 
 // One integrator step of N atoms in a sphere: predict, wrap, hard walls, soft walls,
-// correct — five jobs on the threads of a pool. Workers sleep between jobs, or first poll
-// for the next one (spin); the step's jobs follow each other closely.
+// correct — five jobs on the threads of a pool; the step's jobs follow each other closely.
 namespace {
 using Lattice::Benchmarks::Phase;
 using Lattice::Benchmarks::Run;
 struct Atoms { size_t n; };
-
-/// A pool of its own per variant. Several polling pools in one process compete for the
-/// cores while the runner alternates the variants: compare polling variants one at a time
-/// (the application has one polling pool per CPU device).
-template<int>
-Tasks::Pool& spinningPool() {
-    static Tasks::Pool pool{Tasks::benchPool().threads(), std::chrono::microseconds{50}};
-    return pool;
-}
 
 template<class Integrator>
 struct World : Lattice::Fixture {
@@ -57,14 +47,11 @@ struct World : Lattice::Fixture {
     Integrator integrator{atoms, step, team};
 };
 
-struct Sleeping : World<Integrators::Verlet> {
-    explicit Sleeping(const Input& input) : World(input, Tasks::benchPool()) {}
+struct VerletWorld : World<Integrators::Verlet> {
+    explicit VerletWorld(const Input& input) : World(input, Tasks::benchPool()) {}
 };
-struct Spinning : World<Integrators::Verlet> {
-    explicit Spinning(const Input& input) : World(input, spinningPool<0>()) {}
-};
-struct SpinningKdk : World<Integrators::KDK> {
-    explicit SpinningKdk(const Input& input) : World(input, spinningPool<1>()) {}
+struct KdkWorld : World<Integrators::KDK> {
+    explicit KdkWorld(const Input& input) : World(input, Tasks::benchPool()) {}
 };
 }
 // DRAM bytes per step (AMD Data Fabric counters): whether a step is bound by memory.
@@ -76,18 +63,14 @@ BENCH_GROUP(Step) {
 BENCH_WORK(Step, Verlet, Atoms, "one Verlet step of N atoms in a sphere with hard and soft walls") {
     work.input([](size_t n) { return Atoms{n}; });
 }
-BENCH_IMPLEMENTATION(Step, Verlet, "cpu", Sleeping) {
+BENCH_IMPLEMENTATION(Step, Verlet, "cpu", VerletWorld) {
     impl.axis<Tasks::Workers>();
-    impl.measure([](Sleeping& world, Run& run) { world.run(run); });
-}
-BENCH_IMPLEMENTATION(Step, Verlet, "spin", Spinning) {
-    impl.axis<Tasks::Workers>();
-    impl.measure([](Spinning& world, Run& run) { world.run(run); });
+    impl.measure([](VerletWorld& world, Run& run) { world.run(run); });
 }
 // KDK keeps no previous forces: three columns fewer to read and write.
-BENCH_IMPLEMENTATION(Step, Verlet, "kdk-spin", SpinningKdk) {
+BENCH_IMPLEMENTATION(Step, Verlet, "kdk", KdkWorld) {
     impl.axis<Tasks::Workers>();
-    impl.measure([](SpinningKdk& world, Run& run) { world.run(run); });
+    impl.measure([](KdkWorld& world, Run& run) { world.run(run); });
 }
 
 namespace {

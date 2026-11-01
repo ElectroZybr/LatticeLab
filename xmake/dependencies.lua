@@ -23,7 +23,7 @@ add_requires("lattice", {configs = {shared = true}})
 add_requires("lattice-logger", "lattice-sysinfo", "lbm-runner", "lattice-test")
 add_requires("glm 1.0.1", "toml++ 3.4.0", "yaml-cpp >=0.8.0", "indicators 2.3")
 
-add_requires("wgpu-native", "cppzmq")
+add_requires("wgpu-native", "cppzmq", "tbb")
 -- A system ZeroMQ may lack CurveZMQ support.
 add_requireconfs("cppzmq.zeromq", {override = true, system = false, configs = {curve = true}})
 

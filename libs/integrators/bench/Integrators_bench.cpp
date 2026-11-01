@@ -20,16 +20,11 @@ struct Nothing final : Lattice::PipelineAPI {
     void run() override {}
 };
 
-Tasks::Pool& pool() {
-    static Tasks::Pool pool{Tasks::benchPool().threads(), std::chrono::microseconds{50}};
-    return pool;
-}
-
 template<class Integrator>
 struct Step : Lattice::Fixture {
     using Input = Particles;
     static constexpr bool Reuse = true;
-    explicit Step(const Input& input) : team(pool()) {
+    explicit Step(const Input& input) : team(Tasks::benchPool()) {
         std::mt19937 random(1);
         std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
         for (size_t i = 0; i < input.n; ++i) {

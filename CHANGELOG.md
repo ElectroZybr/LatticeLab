@@ -4,6 +4,10 @@
 
 ## Не выпущено
 
+- **сломано** Tasks: `Pool` — арена oneTBB; параметр `spin` удалён из `Pool` и `CpuDevice`, в
+  ответе `pool` устройства ноды больше нет `spin`. Работы из разных потоков и работа внутри
+  части пула идут одновременно, а не по очереди.
+
 - **сломано** Algorithms: `reduce`, `exclusiveScan`, `inclusiveScan` принимают `Tasks::Team` вместо
   `pool, workers`, размер блока — константа `Blocks::size`; описания `Scan`/`Reduce` и
   `Algorithms::Cpu::tryExecute` удалены. **добавлено** `Algorithms::Cpu::copy`.
