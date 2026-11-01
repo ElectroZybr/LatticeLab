@@ -89,8 +89,22 @@ class ProgressWatch {                                     // перемещае�
 public:
     void reset();
 };
+
+// Job.hpp — работа с объёмом: прогон шагов, передача, загрузка. Копии делят одну работу.
+class Job {
+public:
+    Job();                                                // пустая: уже готова, без прогресса
+    Job(Completion completion, std::shared_ptr<const ProgressAPI> progress, std::function<void()> cancel = {});
+    const Completion& completion() const noexcept;        // готова ли, чем кончилась
+    Progress progress() const;                            // из любого потока; без прогресса — пустой
+    void requestCancel() const;                           // просьба остановиться
+};
 }
 ```
+
+Прогресс — свойство работы, а не узла или сервиса: у бесконечного цикла его нет, у прогона
+N шагов — есть. Кто запустил работу, тот её и смотрит; консоль следит за работой, которую
+вернуло действие (`--watch`).
 
 Семантика Completion в передаче данных — в [Transfer](../transfer/README.md): Transfer
 отдаёт эти типы под своими именами (`Transfer::Completion`).

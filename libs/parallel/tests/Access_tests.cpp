@@ -1,4 +1,6 @@
 #include <lattice-test/Tests.hpp>
+#include <chrono>
+#include <thread>
 #include <parallelcpu/Execute.hpp>
 #include <data/Array.hpp>
 #include <geometry/Mesh.hpp>
@@ -153,18 +155,21 @@ TEST(Parallel_failedProducerOrWorkerNeverReplacesOutput, Lattice::Fixture) {
     REQUIRE(c.tryRead()->stamp() == old.stamp());
     waiting.succeed();
     std::array ready{Dependency{fill(a, 1), Region::whole(a.size())}};
-    std::atomic<size_t> finished{0};
+    std::atomic<int> running{0};
     rejects([&] {
         Parallel::Cpu::tryExecute(pool, 4, c.source(), outputAccess(c), ready, [&](auto, auto& output) {
             auto values = Data::Cpu::ArrayAccess<float>::write(output).values();
             return [&, values](size_t begin, size_t end) {
+                ++running;
                 for (size_t i = begin; i < end; ++i) values[i] = 100;
-                finished.fetch_add(end - begin);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                --running;
                 if (begin == 0) throw std::runtime_error("kernel failed");
             };
         });
     });
-    REQUIRE(finished == c.size(), "Pool joins all workers before propagating failure");
+    // Parts not yet started are skipped; those started are joined before the failure arrives.
+    REQUIRE(running == 0, "no part runs once the failure reaches the caller");
     REQUIRE(c.tryRead()->stamp() == old.stamp() && c.tryRead()->values()[0] == 9);
     REQUIRE(c.tryWrite().has_value(), "abandoned private output returns to the existing pool");
 }

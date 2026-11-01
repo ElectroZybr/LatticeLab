@@ -1,5 +1,6 @@
 #pragma once
 
+#include <async/Job.hpp>
 #include "TransferJob.hpp"
 #include <atomic>
 
@@ -18,6 +19,8 @@ public:
     /// Bytes of the job's ranges copied so far; moves in steps only while the job's interest is watched.
     Async::Progress progress() const;
     void requestCancel() const;
+    /// The same transfer as a job: completion, progress and cancel for whoever watches work.
+    Async::Job job() const;
 
 private:
     explicit Operation(std::shared_ptr<Detail::OperationState> state);

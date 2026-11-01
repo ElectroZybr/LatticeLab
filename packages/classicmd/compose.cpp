@@ -14,6 +14,7 @@
 #include <particledynamics/BoundaryCondition.hpp>
 #include <particledynamics/ForceField.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
+#include <tasks/Loop.hpp>
 #include <tasks/Queue.hpp>
 #include <tasks/Team.hpp>
 #include <machine/CpuDevice.hpp>
@@ -153,30 +154,31 @@ extern "C" void compose(NodeBuild root) {
     // The scheme of the step: any IntegratorAPI a package implements (one fills it itself).
     root.addSlot<ParticleDynamics::IntegratorAPI>("integrator");
 
-    // The branch object is the simulation itself, run as the branch service and shared
-    // with readers (rendering) as published particles and boundaries in the memory of its CPU device.
+    // The step of the simulation, shared with readers (rendering) as published particles
+    // and boundaries in the memory of its CPU device.
     auto simulation =
-        root.constructShared<ClassicMD::ClassicMD, ParticleDynamics::ParticleSourceAPI, Boundaries::BoundarySourceAPI>(
-            atoms, commands, host->memory().provider(), space.get(), data.get(), threads.get());
+        root.emplaceShared<ClassicMD::ClassicMD, ParticleDynamics::ParticleSourceAPI, Boundaries::BoundarySourceAPI>(
+            "simulation", atoms, commands, host->memory().provider(), space.get(), data.get(), threads.get());
     simulation.executeOn(commands);
-    simulation.param("cell_size", &ClassicMD::ClassicMD::cellSize);
-    simulation.action("step", &ClassicMD::ClassicMD::step);
-    simulation.action("run", &ClassicMD::ClassicMD::runSteps, {"steps"});
-    simulation.action("progress", [](ClassicMD::ClassicMD& self, Lattice::ActionContext& context) {
-        const auto progress = self.progress();
-        context.emit(Lattice::Value{Lattice::Object{{"phase", std::string(progress.phase)},
-                                                    {"done", int64_t(progress.done)},
-                                                    {"total", int64_t(progress.total)},
-                                                    {"unit", std::string(progress.unit)}}});
-    });
-    simulation.service(&ClassicMD::ClassicMD::run, &ClassicMD::ClassicMD::requestStop);
+
+    // The branch object is the loop that steps it, run as the branch service.
+    auto loop = root.construct<Tasks::Loop>(simulation, commands);
+    loop.executeOn(commands);
+    loop.action("step", &Tasks::Loop::step);
+    // `run <steps>` is a job the console watches (`--watch`): the loop holds it until the next run.
+    loop.action<uint64_t>("run",
+                          [](Tasks::Loop& self, Lattice::ActionContext& context, uint64_t steps) {
+                              context.present(self.runSteps(steps));
+                          },
+                          {"steps"});
+    loop.service(&Tasks::Loop::run, &Tasks::Loop::requestStop);
 }
 
 // The simulation takes the integrator now on the slot: replacing it reaches the simulation
 // here, before the old one goes, and the simulation never depends on it.
 extern "C" void configure(NodeConfigure root) {
     Lattice::configurePipelines(root);
-    auto* simulation = root.self<ClassicMD::ClassicMD>();
+    auto* simulation = root.find<ClassicMD::ClassicMD>("simulation");
     auto* integrator = root.find<ParticleDynamics::IntegratorAPI>("integrator");
     if (simulation->integrator() != integrator) simulation->setIntegrator(integrator);
 }

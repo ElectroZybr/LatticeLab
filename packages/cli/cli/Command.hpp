@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+#include <async/Job.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,6 +43,7 @@ public:
     struct Executed {
         bool ok = false;
         Lattice::ExportId id = Lattice::InvalidExportId;
+        std::optional<Async::Job> job; // the work an action started, for `--watch`
     };
     /// `<export> [value]`, where an export is a name or `#<exportId>`, optionally after a node
     /// path (`folder/run`, `#12/run`): the path becomes the context of the name and the action.

@@ -4,6 +4,14 @@
 
 ## Не выпущено
 
+- **добавлено** `Async::Job` — работа: завершение, ленивый прогресс, отмена; `Transfer::Operation::job()`.
+- **добавлено** `Tasks::Loop`: шаг на потоке-владельце очереди — команды между шагами, период;
+  `runSteps` возвращает работу. Сервис ветки ClassicMD.
+- **сломано** ClassicMD: цикл, `runSteps` и сервис — у `Tasks::Loop` (объект ветки), симуляция —
+  узел `simulation`, `ClassicMD::run()` — один шаг (`PipelineAPI`); действия `progress` у ветки
+  больше нет — `run <steps> --watch` следит за работой прогона; мёртвый параметр `cell_size` удалён.
+- **сломано** CLI: `--watch` следит за работой, которую вернуло действие, а не за действием
+  `progress` узла; команда без работы — «Nothing to watch».
 - **добавлено** Стадии с объявленным доступом: `Parallel::StageAPI` (`access()` — колонки чтения и
   записи), конфликт стадий и `Parallel::waves`; `ForceField` и `BoundaryCondition` — такие стадии.
 - **сломано** `ClassicMD::PairForces` → `ForceFields::Cpu::PairForces`, `ClassicMD::PeriodicWrap` →

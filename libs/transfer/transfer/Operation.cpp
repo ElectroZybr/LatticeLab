@@ -66,6 +66,14 @@ Async::Progress Operation::progress() const {
             .unit = "bytes"};
 }
 void Operation::requestCancel() const { state_->cancel.store(true); }
+Async::Job Operation::job() const {
+    struct Progress final : Async::ProgressAPI {
+        explicit Progress(Operation operation) : operation(std::move(operation)) {}
+        Async::Progress progress() const override { return operation.progress(); }
+        Operation operation;
+    };
+    return {completion(), std::make_shared<const Progress>(*this), [operation = *this] { operation.requestCancel(); }};
+}
 OperationSource::OperationSource(TransferJob job)
     : state_(std::make_shared<Detail::OperationState>(std::move(job))),
       abandoned_(std::make_exception_ptr(Error("Backend abandoned transfer operation"))) {}

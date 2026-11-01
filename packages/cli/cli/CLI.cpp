@@ -418,12 +418,13 @@ void CLI::processCommands() {
         CommandTerminal terminal;
         terminal.setCurrent(current, tree_.path(current));
         terminal.attach();
-        std::optional<Lattice::NodeId> watched;
+        std::optional<Async::Job> watched;
+        std::string unwatched;
         running_ = true;
         if (request.startup) {
             if (greeted && exports_.resolve(exports_.role("logo"), current)) commands_.execute(terminal, "logo");
         } else {
-            // `a; b && c`; `<command> --watch`: the command, then the progress of its owner above the prompt.
+            // `a; b && c`; `<command> --watch`: the command, then the progress of the job it started.
             constexpr std::string_view WatchFlag = "--watch";
             bool succeeded = true;
             for (const auto& link : splitChain(request.line)) {
@@ -448,7 +449,12 @@ void CLI::processCommands() {
                     terminal.output += *filtered;
                 }
                 succeeded = executed.ok;
-                if (watch && executed.ok) watched = owner(executed.id);
+                if (watch && executed.ok) {
+                    if (executed.job)
+                        watched = std::move(executed.job);
+                    else
+                        unwatched = "Nothing to watch: the command started no job";
+                }
             }
         }
         running_ = false;
@@ -464,8 +470,11 @@ void CLI::processCommands() {
             if (opened_) session->forward = std::exchange(opened_, {});
             if (watched) {
                 const auto now = std::chrono::steady_clock::now();
-                session->watch = Session::Watch{.node = *watched, .next = now, .sampled = now};
+                session->watch = Session::Watch{.job = std::move(*watched), .next = now, .sampled = now};
             }
+            if (!unwatched.empty())
+                terminal.output +=
+                    TextFormatter::format(theme_, "<err>{}</>\n", Lattice::TextMarkup::escape(unwatched)).render();
             session->replies.push_back(
                 {std::move(terminal.output), terminal.current(), std::move(terminal.path), std::move(terminal.menu)});
         }
@@ -544,50 +553,37 @@ void CLI::serveForward(const Request& request) {
         {.text = std::move(text), .current = current, .path = tree_.path(current), .status = std::string{}});
 }
 
-Lattice::NodeId CLI::owner(Lattice::ExportId id) const {
-    for (const Lattice::TreeEntry entry : tree_.subtree(root_))
-        if (std::ranges::contains(exports_.owned(entry.id), id)) return entry.id;
-    return root_;
-}
-
 void CLI::pollProgress(const Request& request) {
-    std::optional<Progress> progress;
-    std::string error;
-    try {
-        const auto resolved = exports_.resolve(exports_.role("progress"), request.node);
-        if (resolved.invoke) {
-            Lattice::ActionContext context{request.node};
-            resolved.invoke(resolved.object, context, {});
-            for (const auto& item : context.output())
-                if (const auto* value = std::get_if<Lattice::Value>(&item); value && !progress)
-                    progress = Progress::from(*value);
-        }
-        if (!progress) error = "Nothing to watch: no 'progress' here";
-    } catch (const std::exception& failure) { error = failure.what(); }
-
     std::lock_guard lock(mutex_);
     const auto session = std::ranges::find(sessions_, request.session, &Session::id);
     if (session == sessions_.end() || !session->watch || stop_) return;
     auto& watch = *session->watch;
+    // Статус раньше снимка: у законченной работы снимок уже итоговый.
+    const auto status = watch.job.completion().status();
+    const auto progress = Progress::from(watch.job.progress());
     Reply reply{.status = std::string{}};
-    if (!progress || progress->finished()) {
-        if (!progress)
+    if (status != Async::Completion::Status::Pending) {
+        if (status == Async::Completion::Status::Failed) {
+            std::string error = "failed";
+            try {
+                watch.job.completion().requireReady();
+            } catch (const std::exception& failure) { error = failure.what(); }
             reply.text = TextFormatter::format(theme_, "<err>{}</>\n", Lattice::TextMarkup::escape(error)).render();
-        else if (progress->total)
-            reply.text = progress->line(theme_) + '\n';
+        } else if (progress.total)
+            reply.text = progress.line(theme_) + '\n';
         session->watch.reset();
     } else {
         const auto now = std::chrono::steady_clock::now();
         const double seconds = std::chrono::duration<double>(now - watch.sampled).count();
-        if (seconds > 0.0 && progress->done >= watch.done) {
-            const double rate = double(progress->done - watch.done) / seconds;
+        if (seconds > 0.0 && progress.done >= watch.done) {
+            const double rate = double(progress.done - watch.done) / seconds;
             watch.rate = watch.rate > 0.0 ? 0.7 * watch.rate + 0.3 * rate : rate;
         }
-        watch.done = progress->done;
+        watch.done = progress.done;
         watch.sampled = now;
         watch.polling = false;
         watch.next = now + std::chrono::milliseconds(100);
-        reply.status = progress->line(theme_, watch.rate);
+        reply.status = progress.line(theme_, watch.rate);
     }
     session->replies.push_back(std::move(reply));
 }
@@ -673,7 +669,7 @@ bool CLI::pollTerminals() {
         session.replies.clear();
         if (auto& watch = session.watch; watch && !watch->polling && std::chrono::steady_clock::now() >= watch->next) {
             watch->polling = true;
-            requests_.push_back({.session = session.id, .progress = true, .node = watch->node});
+            requests_.push_back({.session = session.id, .progress = true});
         }
         if (auto& forward = session.forward;
             forward && !forward->polling && std::chrono::steady_clock::now() >= forward->next) {

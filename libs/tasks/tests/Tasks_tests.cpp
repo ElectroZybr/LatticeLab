@@ -7,6 +7,7 @@
 #include <thread>
 #include <tasks/Pool.hpp>
 #include <tasks/Team.hpp>
+#include <tasks/Loop.hpp>
 #include <tasks/Queue.hpp>
 #include <numeric>
 #include <set>
@@ -165,4 +166,79 @@ TEST(Tasks_teamSharesAPool, Lattice::Fixture) {
         threads.insert(std::this_thread::get_id());
     });
     REQUIRE((threads.size() == 1 && *threads.begin() == std::this_thread::get_id()), "small work stays on the caller");
+}
+
+namespace {
+struct Counted final : Lattice::PipelineAPI {
+    std::atomic<int> runs = 0;
+    std::atomic<std::thread::id> thread;
+    void run() override {
+        ++runs;
+        thread = std::this_thread::get_id();
+    }
+};
+}
+
+// The loop's commands run on its thread, between its steps; an extra step is one more step.
+TEST(Tasks_loopRunsCommandsBetweenItsSteps, Lattice::Fixture) {
+    Counted step;
+    Tasks::Queue commands;
+    Tasks::Loop loop{step, commands, std::chrono::hours(1)};
+    std::thread worker([&] { loop.run(); });
+    // The first step comes right away, the next one in an hour.
+    while (loop.steps() == 0) std::this_thread::yield();
+    REQUIRE((commands.call([] { return std::this_thread::get_id(); }) == worker.get_id()),
+            "commands run on the loop's thread");
+    const auto before = commands.call([&] { return loop.steps(); });
+    commands.call([&] { loop.step(); });
+    REQUIRE((commands.call([&] { return loop.steps(); }) == before + 1), "an extra step between the loop's steps");
+    const auto stopped = std::chrono::steady_clock::now();
+    loop.requestStop();
+    worker.join();
+    REQUIRE((std::chrono::steady_clock::now() - stopped < std::chrono::seconds(1)), "stop wakes the loop");
+    REQUIRE((step.runs == 2), "one step per period, and the extra one");
+}
+
+// A run of steps is a job: back to back, not once a period, with its own progress.
+TEST(Tasks_loopRunsStepsAsAJob, Lattice::Fixture) {
+    Counted step;
+    Tasks::Queue commands;
+    Tasks::Loop loop{step, commands, std::chrono::hours(1)};
+    const auto at = loop.runSteps(3);
+    REQUIRE((step.runs == 3 && at.progress().done == 3 && at.completion().status() == Async::Completion::Status::Ready),
+            "without a loop the steps run at once");
+    std::thread worker([&] { loop.run(); });
+    while (loop.steps() == 3) std::this_thread::yield();
+    const auto job = commands.call([&] { return loop.runSteps(50); });
+    const auto started = std::chrono::steady_clock::now();
+    while (job.completion().status() == Async::Completion::Status::Pending) std::this_thread::yield();
+    REQUIRE((std::chrono::steady_clock::now() - started < std::chrono::seconds(5)), "steps do not wait for the period");
+    REQUIRE((job.progress().done == 50 && job.progress().total == 50 &&
+             job.completion().status() == Async::Completion::Status::Ready));
+    loop.requestStop();
+    worker.join();
+}
+
+// A cancelled or replaced run ends as a failure; the loop goes on.
+TEST(Tasks_loopRunIsCancelledOrReplaced, Lattice::Fixture) {
+    Counted step;
+    Tasks::Queue commands;
+    Tasks::Loop loop{step, commands, std::chrono::hours(1)};
+    std::thread worker([&] { loop.run(); });
+    while (loop.steps() == 0) std::this_thread::yield(); // serving: commands go to the loop's thread
+    const auto endless = commands.call([&] { return loop.runSteps(uint64_t(1) << 60); });
+    while (endless.progress().done < 10) std::this_thread::yield();
+    endless.requestCancel();
+    while (endless.completion().status() == Async::Completion::Status::Pending) std::this_thread::yield();
+    REQUIRE((endless.completion().status() == Async::Completion::Status::Failed &&
+             endless.progress().phase == "cancelled"));
+    const auto first = commands.call([&] { return loop.runSteps(uint64_t(1) << 60); });
+    const auto second = commands.call([&] { return loop.runSteps(5); });
+    REQUIRE((first.completion().status() == Async::Completion::Status::Failed), "a new run replaces the old one");
+    while (second.completion().status() == Async::Completion::Status::Pending) std::this_thread::yield();
+    REQUIRE((second.progress().done == 5));
+    const auto stopped = commands.call([&] { return loop.runSteps(uint64_t(1) << 60); });
+    loop.requestStop();
+    worker.join();
+    REQUIRE((stopped.completion().status() == Async::Completion::Status::Failed), "stopping the loop ends its run");
 }

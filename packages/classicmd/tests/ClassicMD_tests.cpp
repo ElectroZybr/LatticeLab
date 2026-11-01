@@ -30,8 +30,7 @@ using Verlet = Integrators::Verlet;
 
 /// A sphere of radius 1.5 in a box of 4: Verlet runs boundary → forces between its halves.
 struct World {
-    explicit World(std::chrono::milliseconds period = std::chrono::milliseconds(16))
-        : simulation(atoms, commands, host, &domain, nullptr, nullptr, period) {
+    World() : simulation(atoms, commands, host, &domain) {
         boundaries.setStages({&wrap, &hardWalls});
         forces.setStages({&softWalls});
         step.setStages({&boundaries, &forces});
@@ -73,8 +72,8 @@ TEST(ClassicMD_simulationWithoutAnIntegratorWaits, Lattice::Fixture) {
     Tasks::Queue commands;
     Transfer::Cpu::Provider host{{1}};
     ClassicMD::ClassicMD simulation{atoms, commands, host};
-    simulation.step();
-    REQUIRE((simulation.steps() == 0 && atoms.get<Pos>(0).x == 0.0f), "no integrator, no step");
+    simulation.run();
+    REQUIRE((atoms.get<Pos>(0).x == 0.0f), "no integrator, no step");
 }
 
 TEST(ClassicMD_simulationStepsThroughThePipeline, Lattice::Fixture) {
@@ -82,7 +81,7 @@ TEST(ClassicMD_simulationStepsThroughThePipeline, Lattice::Fixture) {
     world.atoms.add({0, 0, 0}, {1, 10, 0});
     world.verlet.dt = 0.01f;
     REQUIRE((world.atoms.has("Energy") && world.atoms.has("PrevForceX")), "atoms and columns");
-    world.simulation.step();
+    world.simulation.run();
     REQUIRE((world.atoms.get<Pos>(0).y > 0.0f), "the step moved the atom");
     const auto& columns = world.simulation.particleColumns();
     REQUIRE((columns.indices().size() == 4 && columns.entries()[1].name == "y"), "x, y, z, DataId");
@@ -103,7 +102,7 @@ TEST(ClassicMD_atomsStayInsideAndKeepTheirEnergy, Lattice::Fixture) {
     REQUIRE((world.atoms.mobileCount() == 500), "the region is filled");
     world.verlet.dt = 0.005f;
     const float before = world.kineticEnergy();
-    for (int i = 0; i < 4000; ++i) world.simulation.step();
+    for (int i = 0; i < 4000; ++i) world.simulation.run();
     float deepest = 0.0f;
     for (size_t i = 0; i < world.atoms.size(); ++i)
         deepest = std::min(deepest, world.domain.geometry().distance(world.atoms.get<Pos>(i)));
@@ -118,13 +117,13 @@ TEST(ClassicMD_wallsFollowTheDomainAndTheirLaws, Lattice::Fixture) {
     world.verlet.dt = 0.005f;
     const auto version = world.simulation.boundaries().latest()->stamp().version;
     world.domain.setShape(Boundaries::Shape::sphere(1.0f));
-    world.simulation.step();
+    world.simulation.run();
     REQUIRE((world.simulation.boundaries().latest()->stamp().version > version),
             "a new shape is a new version for readers");
     world.laws.restitution = 0.5f;
     world.laws.changed();
     const float before = world.kineticEnergy();
-    for (int i = 0; i < 2000; ++i) world.simulation.step();
+    for (int i = 0; i < 2000; ++i) world.simulation.run();
     float deepest = 0.0f;
     for (size_t i = 0; i < world.atoms.size(); ++i)
         deepest = std::min(deepest, world.domain.geometry().distance(world.atoms.get<Pos>(i)));
@@ -141,7 +140,7 @@ TEST(ClassicMD_hardWallReflectsWithRestitution, Lattice::Fixture) {
     world.verlet.dt = 0.01f;
     world.laws.restitution = 0.5f;
     world.laws.changed();
-    for (int i = 0; i < 200; ++i) world.simulation.step();
+    for (int i = 0; i < 200; ++i) world.simulation.run();
     const auto position = world.atoms.get<Pos>(0);
     const auto velocity = world.atoms.get<Vel>(0);
     REQUIRE((std::abs(velocity.x + 0.5f) < 1e-3f), "the normal velocity is reflected and halved");
@@ -161,7 +160,7 @@ TEST(ClassicMD_softWallTurnsTheAtomBeforeTheSurface, Lattice::Fixture) {
     // Out at t = 1.2, in the layer, back at x = 0 well before t = 3.
     float closest = 1.0f;
     for (int i = 0; i < 500; ++i) {
-        world.simulation.step();
+        world.simulation.run();
         closest = std::min(closest, world.domain.geometry().distance(world.atoms.get<Pos>(0)));
     }
     REQUIRE((closest > 0.0f && closest < 0.3f), "turned inside the layer, never at the surface");
@@ -186,61 +185,9 @@ TEST(ClassicMD_pairForcesKeepTheTotalEnergy, Lattice::Fixture) {
         return world.kineticEnergy() + float(potential);
     };
     const float before = total();
-    for (int i = 0; i < 2000; ++i) world.simulation.step();
+    for (int i = 0; i < 2000; ++i) world.simulation.run();
     // dt 0.005 drifts by half in these 2000 steps, 0.01 blows the atoms apart.
     REQUIRE((std::abs(total() - before) < 0.03f * std::abs(before)), "the total energy is kept");
-}
-
-TEST(ClassicMD_commandsRunOnTheSimulationThread, Lattice::Fixture) {
-    World world{std::chrono::hours(1)};
-    auto& simulation = world.simulation;
-    world.commands.post([&] { world.verlet.dt = 0.5f; });
-    REQUIRE((world.verlet.dt == 0.5f), "without a running loop a command runs at once");
-
-    std::thread worker([&] { simulation.run(); });
-    // The loop's first step comes right away, the next one in an hour.
-    while (simulation.steps() == 0) std::this_thread::yield();
-    const auto thread = world.commands.call([] { return std::this_thread::get_id(); });
-    REQUIRE((thread == worker.get_id()), "commands run on the simulation thread");
-    const auto before = world.commands.call([&] { return simulation.steps(); });
-    world.commands.call([&] {
-        simulation.step();
-        return 0;
-    });
-    REQUIRE((world.commands.call([&] { return simulation.steps(); }) == before + 1),
-            "an extra step runs between the loop's steps");
-    simulation.requestStop();
-    worker.join();
-}
-
-TEST(ClassicMD_loopStopsPromptly, Lattice::Fixture) {
-    World world{std::chrono::hours(1)};
-    auto& simulation = world.simulation;
-    std::thread worker([&] { simulation.run(); });
-    while (simulation.steps() == 0) std::this_thread::yield();
-    const auto started = std::chrono::steady_clock::now();
-    simulation.requestStop();
-    worker.join();
-    REQUIRE((std::chrono::steady_clock::now() - started < std::chrono::seconds(1)), "stop wakes the loop");
-    REQUIRE((simulation.steps() == 1), "one step per period");
-}
-
-TEST(ClassicMD_runStepsBackToBackWithProgress, Lattice::Fixture) {
-    World world{std::chrono::hours(1)};
-    auto& simulation = world.simulation;
-    simulation.runSteps(3);
-    REQUIRE((simulation.steps() == 3 && simulation.progress().done == 3), "without a loop the steps run at once");
-
-    std::thread worker([&] { simulation.run(); });
-    while (simulation.steps() == 3) std::this_thread::yield();
-    world.commands.call([&] { simulation.runSteps(50); });
-    const auto started = std::chrono::steady_clock::now();
-    while (simulation.progress().phase == "run") std::this_thread::yield();
-    const auto progress = simulation.progress();
-    REQUIRE((std::chrono::steady_clock::now() - started < std::chrono::seconds(5)), "steps do not wait for the period");
-    REQUIRE((progress.done == 50 && progress.total == 50), "progress counts the asked steps");
-    simulation.requestStop();
-    worker.join();
 }
 
 TEST(ClassicMD_atomDataHasNamedRows, Lattice::Fixture) {
@@ -256,7 +203,7 @@ TEST(ClassicMD_stepOnThreadsMatchesOneThread, Lattice::Fixture) {
         World world;
         world.team.workers = workers;
         ClassicMD::fillRegion(world.atoms, world.domain, 5000, 0.02f, 2.0f);
-        for (int i = 0; i < 20; ++i) world.simulation.step();
+        for (int i = 0; i < 20; ++i) world.simulation.run();
         std::vector<glm::vec3> state;
         for (size_t i = 0; i < world.atoms.size(); ++i) {
             state.push_back(world.atoms.get<Pos>(i));

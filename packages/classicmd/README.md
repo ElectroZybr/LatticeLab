@@ -3,8 +3,7 @@
 Пакет Lattice: `compose.cpp` собирает ветку классической MD. Остальное — обычные классы.
 
 ```text
-ClassicMD:<name> [service]     ClassicMD (shared ParticleSourceAPI, BoundarySourceAPI) → atoms, commands, space
-│                              param cell_size, action step
+ClassicMD:<name> [service]     Tasks::Loop — цикл шага; actions step, run <steps> (работа: run 100 --watch)
 ├── Queue:commands             очередь потока симуляции
 ├── Team:threads               потоки cpu0 для стадий шага: workers (0 — по одному на ядро), grain — строк на поток
 ├── AtomData:data              NamedSoA, Table (view/addRow)
@@ -18,7 +17,8 @@ ClassicMD:<name> [service]     ClassicMD (shared ParticleSourceAPI, BoundarySour
 │   └── forces                 Pipeline
 │       ├── walls              SoftWalls (ForceField) — мягкий слой стенок
 │       └── lj                 ForceFields::Cpu::PairForces (ForceField) — Леннард-Джонс между атомами: epsilon, sigma, cutoff
-└── integrator                 слот IntegratorAPI: Verlet (dt, по умолчанию 0.002) — predict → step.run() → correct
+├── integrator                 слот IntegratorAPI: Verlet (dt, по умолчанию 0.002) — predict → step.run() → correct
+└── simulation                 ClassicMD (shared ParticleSourceAPI, BoundarySourceAPI): шаг интегратора и публикация
 ```
 
 Шаг ведёт интегратор: его схема решает, когда двигать частицы, а когда выполнить `step`.
@@ -30,10 +30,12 @@ ClassicMD:<name> [service]     ClassicMD (shared ParticleSourceAPI, BoundarySour
 (`Lattice::configurePipelines`) и отдаёт симуляции интегратор слота (`setIntegrator`):
 симуляция от него не зависит, смена слота её не останавливает.
 
-`ClassicMD::run()` шагает симуляцию с периодом (по умолчанию 16 мс) до `requestStop` и
-между шагами выполняет команды очереди `commands` (`Tasks::Queue`). Поток `run` —
-единственный владелец состояния. Экспорты привязаны к очереди (`executeOn(commands)`). Без `run` команды выполняются сразу у
-вызывающего.
+Объект ветки — цикл `Tasks::Loop`, сервис ветки: шагает `simulation` с периодом (по
+умолчанию 16 мс) до остановки и между шагами выполняет команды очереди `commands`
+(`Tasks::Queue`); `run <steps>` — работа из шагов подряд, без периода: её прогресс показывает
+`run <steps> --watch`. Поток цикла —
+единственный владелец состояния. Экспорты привязаны к очереди (`executeOn(commands)`). Без
+цикла команды выполняются сразу у вызывающего.
 
 Симуляция не знает о рендере и WGPU. Читателям она отдаёт опубликованные данные
 (`Transfer::Source` в host-памяти домена `Nodes/self/cpu0`): после каждого шага — позиции
@@ -57,9 +59,15 @@ Lattice::CallStage<Integrators::Verlet> correct{verlet, &Integrators::Verlet::co
 Lattice::Pipeline step;
 step.setStages({&predict, &correct});
 Tasks::Queue commands;
-ClassicMD::ClassicMD simulation{atoms, step, commands};
-simulation.step();
+Transfer::Cpu::Provider host{{1}};
+ClassicMD::ClassicMD simulation{atoms, commands, host};
+simulation.setIntegrator(&verlet);
+Tasks::Loop loop{simulation, commands};
+loop.runSteps(10); // без запущенного цикла — сразу у вызывающего
 ```
+
+Тест `Compose_tests` собирает ветку настоящими пакетами (StdIo, Nodes, ClassicMD) и
+проверяет, что шаги цикла двигают атомы и публикуют их.
 
 ```sh
 xmake build ClassicMD.tests && xmake run ClassicMD.tests

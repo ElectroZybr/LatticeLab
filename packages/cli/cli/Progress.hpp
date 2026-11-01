@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 
+#include <async/Progress.hpp>
 #include <lattice-tools/Value.hpp>
 #include <lattice-tools/TextFormatter.hpp>
 
@@ -24,6 +25,10 @@ struct Progress {
                         .total = uint64_t(field("total")->second.get<int64_t>())};
         if (const auto unit = field("unit"); unit != object.end()) result.unit = unit->second.toString();
         return result;
+    }
+
+    static Progress from(const Async::Progress& progress) {
+        return {.done = progress.done, .total = progress.total, .unit = std::string(progress.unit)};
     }
 
     bool finished() const noexcept { return !total || done >= total; }

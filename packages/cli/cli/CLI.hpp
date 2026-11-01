@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <Lattice/kernel/NodeViews.hpp>
+#include <async/Job.hpp>
 #include <Lattice/kernel/StatusView.hpp>
 #include <Lattice/kernel/TreeView.hpp>
 #include <lattice-tools/TextFormatter.hpp>
@@ -94,9 +95,9 @@ private:
         bool closed = false;
         size_t pending = 0;
         std::deque<Reply> replies;
-        /// `--watch`: the `progress` of `node` polled into the status line until it is finished.
+        /// `--watch`: the progress of the job a command started, in the status line until it ends.
         struct Watch {
-            Lattice::NodeId node;
+            Async::Job job;
             bool polling = false;
             std::chrono::steady_clock::time_point next, sampled;
             uint64_t done = 0;
@@ -125,8 +126,6 @@ private:
         Lattice::NodeId node = Lattice::InvalidNodeId;
         Remote remote = Remote::None;
     };
-    /// Node that owns an export: `--watch` polls its `progress`, whether named or `#id`.
-    Lattice::NodeId owner(Lattice::ExportId id) const;
     /// Host: one poll of a session's watch.
     void pollProgress(const Request& request);
     /// Host: a line, completion, poll or close of a forwarded session.

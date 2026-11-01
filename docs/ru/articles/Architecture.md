@@ -40,11 +40,12 @@ Lattice        дерево владения, Context, lifecycle, загрузк
 Root
 ├── StdIo                       парсеры (YAML, TOML, TSV), IO, сериализатор конфигурации
 ├── Nodes/self                  машина (Node): cpu0 — узел NUMA, gpu0 — устройство WGPU; их память
-├── ClassicMD::Universe1 [service]   симуляция в своём потоке; публикует частицы и границы
+├── ClassicMD::Universe1 [service]   цикл шага (Tasks::Loop) в своём потоке
 │   ├── commands                очередь команд потока симуляции
 │   ├── atoms                   частицы
 │   ├── space …                 сосуд: коробка, SDF-форма, стенки
-│   └── step                    конвейер шага
+│   ├── step                    конвейер шага
+│   └── simulation              шаг интегратора; публикует частицы и границы
 ├── Shell [service, host]       окно, ввод, кейбинды, цикл окна
 │   ├── window                  слот окна (Glfw) с клавиатурой и мышью
 │   └── render                  ветка рендера (пакет Graphics)

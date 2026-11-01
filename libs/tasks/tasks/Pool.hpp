@@ -27,7 +27,8 @@ public:
 
     /// Split [0, rows) into at most `workers` contiguous partitions (whole multiples of
     /// `grain` rows but the last) and run `kernel(begin, end)` on them in parallel;
-    /// returns when all are done. The first exception of a kernel is rethrown here.
+    /// returns when all are done. The first exception of a kernel is rethrown here, after the
+    /// partitions already running end; those not yet started are skipped.
     template<class Kernel>
     void forPartitions(size_t rows, size_t workers, Kernel&& kernel, size_t grain = 64) {
         if (rows == 0) return;

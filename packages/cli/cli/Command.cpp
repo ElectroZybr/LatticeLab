@@ -246,6 +246,7 @@ CommandDispatcher::Executed CommandDispatcher::execute(Terminal& terminal, std::
             if (context.node() != node) terminal.setCurrent(context.node(), tree_.path(context.node()));
 
             std::string output;
+            std::optional<Async::Job> job;
             for (const Lattice::ActionOutput& item : context.output()) {
                 if (const auto* value = std::get_if<Lattice::Value>(&item)) {
                     const auto progress = Progress::from(*value);
@@ -255,10 +256,14 @@ CommandDispatcher::Executed CommandDispatcher::execute(Terminal& terminal, std::
                 }
 
                 const auto& view = std::get<Lattice::ActionView>(item);
+                if (view.is<Async::Job>()) { // the work the action started: copied while its owner holds it
+                    job = view.as<Async::Job>();
+                    continue;
+                }
                 output += std::format("Unsupported action view '{}'\n", view.type());
             }
             if (!output.empty()) terminal.write(output);
-            return {true, resolved.id};
+            return {true, resolved.id, std::move(job)};
         }
 
         if (!resolved.get) {

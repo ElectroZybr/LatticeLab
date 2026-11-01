@@ -50,6 +50,7 @@ flowchart TD
     Serialization -. цикл .- StdIo
     Shell --> StdIo & Actions
     StdIo & Actions & CLI & LatticeBench --> Lattice
+    CLI --> Async
 
     %% симуляция над пакетами, инфраструктурные пакеты над библиотеками
     ClassicMD ~~~ Graphics & Nodes

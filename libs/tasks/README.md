@@ -9,7 +9,7 @@
 - **Слой:** инфраструктура.
 - **Зависит от:** Async (`Result` команд); oneTBB — арена пула, только в `Pool.cpp`, наружу
   не видна.
-- **Подключение:** `add_deps("Tasks")`, `#include <tasks/Team.hpp>`, `<tasks/Queue.hpp>`.
+- **Подключение:** `add_deps("Tasks")`, `#include <tasks/Team.hpp>`, `<tasks/Queue.hpp>`, `<tasks/Loop.hpp>`.
 - **Не делает:** не знает устройств, памяти и других машин — пул работает в одном процессе;
   какой пул у какого узла NUMA, решает Machine; не привязывает потоки к ядрам.
 
@@ -53,6 +53,19 @@ public:
     bool serving() const;
     void wake();
     void runPending();
+};
+
+// Loop.hpp — шаг (Lattice::PipelineAPI) на потоке-владельце очереди: между шагами — её команды;
+// раз в период, а во время прогона runSteps — подряд. Без run шаги идут сразу у вызывающего.
+// У самого цикла прогресса нет — он бесконечен; прогресс у прогона.
+class Loop {
+public:
+    Loop(Lattice::PipelineAPI& step, Queue& commands, std::chrono::milliseconds period = 16ms);
+    void step();                                      // один шаг
+    const Async::Job& runSteps(uint64_t count);       // работа из count шагов подряд; новый прогон отменяет прежний
+    void run();                                       // сервис: шагает до requestStop
+    void requestStop();
+    uint64_t steps() const noexcept;
 };
 
 // Workers.hpp — ось бенчей «число потоков» и общий пул бенчей процесса.

@@ -1,4 +1,5 @@
 #include <lattice-test/Tests.hpp>
+#include <async/Job.hpp>
 // CLI over a plain Context runtime with scripted terminals; no package loading.
 #include <thread>
 #include <atomic>
@@ -656,6 +657,48 @@ TEST(CLI_sessionOpensOnlyForATerminal, Lattice::Fixture) {
         cli->setTerminals({terminal.get()});
         cli->run([&] { cli->processCommands(); });
         REQUIRE((remotes.opened.size() == 2 && closes(remotes) == 2), "both sessions there ended");
+    }
+    runtime.nodes.ops.destroyBranch(rootId);
+}
+
+namespace {
+struct Work final : Async::ProgressAPI {
+    std::atomic<uint64_t> done{0};
+    Async::Progress progress() const override { return {.phase = "work", .done = done, .total = 5, .unit = "items"}; }
+};
+struct Starter { Async::Job job; };
+}
+
+// `--watch` follows the job the action started, not the node: to its end, then its last line.
+TEST(CLI_watchesTheJobAnActionStarted, Lattice::Fixture) {
+    Context runtime;
+    const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
+    {
+        ::NodeBuild root{rootId, runtime.nodes};
+        auto work = std::make_shared<Work>();
+        Async::CompletionSource finished;
+        auto starter = root.emplace<Starter>("starter", Starter{Async::Job{finished.completion(), work}});
+        starter.action("start", [](Starter& self, ActionContext& context) { context.present(self.job); });
+        auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
+        terminal->lines = {"Starter:starter/start --watch", "ls --watch"};
+        terminal->keepOpen = true;
+        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
+        cli->setTerminals({terminal.get()});
+        cli.globalAction("ls", &Console::CLI::showList);
+        const auto started = std::chrono::steady_clock::now();
+        cli->run([&] {
+            cli->processCommands();
+            const auto elapsed = std::chrono::steady_clock::now() - started;
+            if (elapsed > std::chrono::milliseconds(300) &&
+                finished.completion().status() == Async::Completion::Status::Pending) {
+                work->done = 5;
+                finished.succeed();
+            }
+            if (terminal->output.find("5/5") != std::string::npos || elapsed > std::chrono::seconds(5))
+                terminal->keepOpen = false;
+        });
+        REQUIRE((terminal->output.find("5/5") != std::string::npos), "the last line of the finished job");
+        REQUIRE((terminal->output.find("Nothing to watch") != std::string::npos), "a command without a job");
     }
     runtime.nodes.ops.destroyBranch(rootId);
 }

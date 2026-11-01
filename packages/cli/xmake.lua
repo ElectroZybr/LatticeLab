@@ -5,7 +5,7 @@ target("CLI.core")
     add_files("cli/*.cpp")
     add_includedirs(".", {public = true})
     add_packages("indicators")
-    add_deps("Lattice", {public = true})
+    add_deps("Lattice", "Async", {public = true})
 
 target("CLI")
     set_kind("shared")

@@ -1,8 +1,5 @@
 #pragma once
 
-#include <atomic>
-#include <chrono>
-
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -11,15 +8,13 @@
 #include <string_view>
 #include <vector>
 
+#include <Lattice/kernel/PipelineAPI.hpp>
 #include <boundaries/BoundarySource.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
 #include <particledynamics/ParticleSource.hpp>
-#include <async/Progress.hpp>
-#include <lattice-tools/Exception.hpp>
 #include <tasks/Queue.hpp>
 #include <tasks/Team.hpp>
 #include <transfercpu/Storage.hpp>
-#include <glm/vec3.hpp>
 
 #include "AtomData.hpp"
 #include "AtomStorage.hpp"
@@ -27,15 +22,14 @@
 
 namespace ClassicMD {
 
+/// Шаг симуляции: интегратор и публикация после него. Шагает его цикл (Tasks::Loop).
 class ClassicMD final : public ParticleDynamics::ParticleSourceAPI,
                         public Boundaries::BoundarySourceAPI,
-                        public Async::ProgressAPI {
+                        public Lattice::PipelineAPI {
 public:
     ClassicMD(AtomStorage& atoms, Tasks::Queue& commands, Transfer::StorageProviderAPI& host,
-              const Domain* domain = nullptr, const AtomData* elements = nullptr, const Tasks::Team* team = nullptr,
-              std::chrono::milliseconds period = std::chrono::milliseconds(16))
+              const Domain* domain = nullptr, const AtomData* elements = nullptr, const Tasks::Team* team = nullptr)
         : atoms_(atoms), commands_(commands), host_(host), domain_(domain), elements_(elements), team_(team),
-          period_(period),
           published_(Transfer::uniqueDataset(), host, std::max<size_t>(atoms.size(), 1024), {.buffers = 3}),
           x_(published_.add<Pos::X>()), y_(published_.add<Pos::Y>()), z_(published_.add<Pos::Z>()),
           kind_(published_.add<DataId>()), columns_(published_.projection(x_, y_, z_, kind_)) {
@@ -52,15 +46,14 @@ public:
 
     ParticleDynamics::IntegratorAPI* integrator() const noexcept { return integrator_; }
 
-    /// One step, on the owner thread (from run() or a command).
-    void step() {
+    /// Один шаг на потоке-владельце; без интегратора — ничего.
+    void run() override {
         if (!integrator_) return;
         integrator_->step();
-        ++steps_;
         publish();
     }
 
-    /// Publishes what changed since the last publication; step() calls it.
+    /// Publishes what changed since the last publication; run() calls it.
     void publish() {
         publishParticles();
         if (elementBlock_) {
@@ -82,53 +75,13 @@ public:
         }
     }
 
-    void runSteps(uint64_t count) {
-        if (!integrator_) throw Lattice::Exception<ClassicMD>("no integrator to run");
-        runFrom_ = steps_.load();
-        runTo_ = runFrom_ + count;
-        if (!commands_.serving())
-            while (running()) step();
-    }
-
-    Async::Progress progress() const override {
-        const uint64_t from = runFrom_, to = runTo_, done = std::min<uint64_t>(steps_, to) - from;
-        return {.phase = done < to - from ? "run" : "done", .done = done, .total = to - from, .unit = "steps"};
-    }
-
-    void run() {
-        commands_.beginServing();
-        auto next = std::chrono::steady_clock::now();
-        while (!stop_) {
-            if (running()) {
-                commands_.runUntil(std::chrono::steady_clock::now(), [this] { return stop_.load(); });
-            } else {
-                commands_.runUntil(next, [this] { return stop_ || running(); });
-            }
-            if (stop_) break;
-            step();
-            next = std::chrono::steady_clock::now() + period_;
-        }
-        commands_.endServing();
-    }
-
-    void requestStop() {
-        stop_ = true;
-        commands_.wake();
-    }
-
     Transfer::Source& particles() override { return published_.source(); }
     const Data::Table::Columns& particleColumns() const override { return columns_; }
     Transfer::Source* kinds() override { return elements_ ? &elementSource_ : nullptr; }
     std::span<const Data::ColumnInfo> kindColumns() const override { return elementSchema_; }
     Transfer::Source& boundaries() override { return boundaries_; }
 
-    [[nodiscard]] size_t steps() const noexcept { return steps_; }
-
-    glm::vec3 cellSize{};
-
 private:
-    bool running() const noexcept { return integrator_ && steps_ < runTo_; }
-
     void publishParticles() {
         const size_t rows = atoms_.size();
         if (rows > published_.capacity()) published_.reserve(std::max(rows, published_.capacity() * 3 / 2));
@@ -157,10 +110,6 @@ private:
     const Domain* domain_ = nullptr;
     const AtomData* elements_ = nullptr;
     const Tasks::Team* team_ = nullptr;
-    std::chrono::milliseconds period_;
-    std::atomic<bool> stop_{false};
-    std::atomic<size_t> steps_{0};
-    std::atomic<uint64_t> runFrom_{0}, runTo_{0};
     Data::Table published_;
     Data::Column<Pos::X> x_;
     Data::Column<Pos::Y> y_;
