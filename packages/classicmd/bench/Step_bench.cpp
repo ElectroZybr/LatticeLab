@@ -2,6 +2,7 @@
 #include <lbm-runner/Main.hpp>
 #include <Lattice/kernel/PipelineAPI.hpp>
 #include <boundaries/Shape.hpp>
+#include <boundariescpu/PeriodicWrap.hpp>
 #include <classicmd/AtomStorage.hpp>
 #include <classicmd/BoundaryConditions.hpp>
 #include <classicmd/ClassicMD.hpp>
@@ -40,7 +41,7 @@ struct World : Lattice::Fixture {
     ClassicMD::Domain domain{Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), Boundaries::Shape::sphere(1.5f)};
     ClassicMD::WallLaws laws{domain};
     Tasks::Team team;
-    ClassicMD::PeriodicWrap wrap{atoms, domain, team};
+    Boundaries::Cpu::PeriodicWrap wrap{atoms, domain.space(), team};
     ClassicMD::HardWalls hardWalls{atoms, laws, team};
     ClassicMD::SoftWalls softWalls{atoms, laws, team};
     Lattice::Pipeline boundaries, forces, step;

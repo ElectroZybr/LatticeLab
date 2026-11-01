@@ -7,7 +7,7 @@ Header-only библиотека (`libs/`, цель `ParticleDynamics`): обы�
 |---|---|
 | `ParticleStorage.hpp` | `ParticleStorage : Data::SoA` — позиции, скорости, силы; подвижные частицы первыми |
 | `IntegratorAPI.hpp` | схема шага: когда двигать частицы, запускать остальной шаг и обновлять скорости |
-| `ForceField.hpp`, `BoundaryCondition.hpp` | контракты стадий шага |
+| `ForceField.hpp`, `BoundaryCondition.hpp` | контракты стадий шага — `Parallel::StageAPI`: стадия объявляет колонки, которые читает и пишет |
 | `ParticleSource.hpp` | `ParticleSourceAPI` — позиции и виды частиц как Dataset для читателей; `publishColumns<Tags...>` — публикация колонок `SoA` одним блоком |
 
 Сетка соседей вернётся вместе с `Space` ([границы](../../docs/ru/plans/Simulation.md#границы-симуляции)).

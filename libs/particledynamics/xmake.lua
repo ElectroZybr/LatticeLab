@@ -3,9 +3,10 @@ target("ParticleDynamics")
     set_kind("headeronly")
     add_headerfiles("(particledynamics/*.hpp)")
     add_includedirs(".", {public = true})
-    add_deps("Data", "Tasks", "Transfer.cpu", {public = true})
+    -- Parallel::StageAPI under ForceField and BoundaryCondition: stages declare their columns.
+    add_deps("Data", "Tasks", "Transfer.cpu", "Parallel", {public = true})
     add_packages("glm", {public = true})
-    -- Header-only Lattice::PipelineAPI under ForceField and BoundaryCondition; no runtime.
+    -- Header-only Lattice headers; no runtime.
     add_packages("lattice", {links = {}, syslinks = {}, public = true})
 
 target("ParticleDynamics.tests")

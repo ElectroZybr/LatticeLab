@@ -103,9 +103,10 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
   - [x] `ParticleDynamics` не зависит от `Boundaries`; `ParticleSystemAPI` удалён (2026-10-28)
 - [ ] **Граничные условия и Domain — в `libs/boundaries`** — обвязка стенок нужна любой симуляции частиц, а не только MD.
   - [ ] `Domain` (коробка, форма с текстом, версия) — в модель `Boundaries`
-  - [ ] `WallLaws`, `PeriodicWrap`, `HardWalls` — в `Boundaries.cpu` как реализации `BoundaryCondition`; `particleLayout()` — из столбцов `ParticleStorage`
+  - [x] `PeriodicWrap` и `particleLayout()` — в `Boundaries.cpu`; стадия объявляет свои колонки (2026-11-01)
+  - [ ] `WallLaws`, `HardWalls`, `SoftWalls` — в `Boundaries.cpu`
   - [ ] ClassicMD — атомы, симуляция и `compose`; его тесты на стенки — в тесты `boundaries`
-  - [ ] Решить: `Boundaries.cpu` зависит от `ParticleDynamics` или контракты стадий опускаются в общий заголовок без хранилища
+  - [x] Решено: `Boundaries.cpu` зависит от `ParticleDynamics` — стенки действуют на частицы, теги колонок там (2026-11-01)
 - [ ] **libs/forcefields** — силы с раскладкой по бэкендам, как у `boundaries`.
   - [x] Раскладка: модель `ForceFields` и `ForceFields.cpu`, позже `.wgpu` (2026-10-31)
   - [ ] `SoftWalls` — из ClassicMD

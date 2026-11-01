@@ -13,11 +13,11 @@ ClassicMD:<name> [service]     ClassicMD (shared ParticleSourceAPI, BoundarySour
 │   └── laws                   WallLaws: закон стенок law ∈ {hard, soft, open}; hard — restitution [0..1], soft — stiffness, range, exponent — данные
 ├── step                       Pipeline: всё между половинами интегратора, по порядку детей
 │   ├── boundary               Pipeline
-│   │   ├── wrap               PeriodicWrap (BoundaryCondition) — заворот по периодическим осям
+│   │   ├── wrap               Boundaries::Cpu::PeriodicWrap (BoundaryCondition) — заворот по периодическим осям
 │   │   └── walls              HardWalls (BoundaryCondition) — выталкивание и отражение
 │   └── forces                 Pipeline
 │       ├── walls              SoftWalls (ForceField) — мягкий слой стенок
-│       └── lj                 PairForces (ForceField) — Леннард-Джонс между атомами: epsilon, sigma, cutoff
+│       └── lj                 ForceFields::Cpu::PairForces (ForceField) — Леннард-Джонс между атомами: epsilon, sigma, cutoff
 └── integrator                 слот IntegratorAPI: Verlet (dt, по умолчанию 0.002) — predict → step.run() → correct
 ```
 

@@ -18,7 +18,8 @@ target("Boundaries.cpu")
     set_kind("static")
     add_files("boundariescpu/*.cpp")
     add_headerfiles("(boundariescpu/*.hpp)")
-    add_deps("Boundaries", "Data", {public = true})
+    -- ParticleDynamics: stages that act on particle columns and declare them.
+    add_deps("Boundaries", "Data", "ParticleDynamics", "Tasks", {public = true})
 
 -- Executors on the GPU over Wgpu::GpuSoA: the same program, materials and laws in WGSL.
 target("Boundaries.wgpu")

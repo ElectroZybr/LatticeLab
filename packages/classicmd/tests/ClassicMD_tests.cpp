@@ -1,4 +1,5 @@
 #include <lattice-test/Tests.hpp>
+#include <map>
 // Ordinary MD classes without NodeSystem, builders or package loading: the step pipeline
 // is put together by hand as composition would.
 #include <algorithm>
@@ -12,7 +13,8 @@
 #include <classicmd/AtomData.hpp>
 #include <classicmd/AtomStorage.hpp>
 #include <classicmd/BoundaryConditions.hpp>
-#include <classicmd/PairForces.hpp>
+#include <boundariescpu/PeriodicWrap.hpp>
+#include <forcefieldscpu/PairForces.hpp>
 #include <classicmd/WallForces.hpp>
 #include <classicmd/WallLaws.hpp>
 #include <classicmd/Domain.hpp>
@@ -50,7 +52,7 @@ struct World {
     ClassicMD::WallLaws laws{domain};
     Tasks::Pool pool{4};
     Tasks::Team team{pool, 0, 64};
-    ClassicMD::PeriodicWrap wrap{atoms, domain, team};
+    Boundaries::Cpu::PeriodicWrap wrap{atoms, domain.space(), team};
     ClassicMD::HardWalls hardWalls{atoms, laws, team};
     ClassicMD::SoftWalls softWalls{atoms, laws, team};
     Lattice::Pipeline boundaries, forces, step;
@@ -170,11 +172,11 @@ TEST(ClassicMD_softWallTurnsTheAtomBeforeTheSurface, Lattice::Fixture) {
 /// energy stays where it was, and atoms placed apart never meet closer than their size allows.
 TEST(ClassicMD_pairForcesKeepTheTotalEnergy, Lattice::Fixture) {
     World world;
-    ClassicMD::PairForces pairs{world.atoms, world.domain, world.team};
+    ForceFields::Cpu::PairForces pairs{world.atoms, world.domain.space(), world.team};
     world.forces.setStages({&world.softWalls, &pairs});
     ClassicMD::fillRegion(world.atoms, world.domain, 300, 0.05f, 1.0f, pairs.potential.sigma);
     REQUIRE((world.atoms.mobileCount() == 300));
-    world.verlet.dt = ClassicMD::PairForces::StableStep;
+    world.verlet.dt = ForceFields::Cpu::PairForces::StableStep;
     const auto total = [&] {
         std::vector<float> fx(world.atoms.size()), fy(fx), fz(fx);
         const double potential = ForceFields::Cpu::addPairForces(
@@ -265,4 +267,40 @@ TEST(ClassicMD_stepOnThreadsMatchesOneThread, Lattice::Fixture) {
     const auto one = run(1);
     REQUIRE((one == run(4)), "the same atoms on one and on four threads");
 }
+}
+
+namespace {
+std::map<std::string_view, std::vector<float>> particleColumns(ClassicMD::AtomStorage& atoms) {
+    std::map<std::string_view, std::vector<float>> columns;
+    const auto take = [&](auto tag) {
+        const auto values = atoms.span<decltype(tag)>();
+        columns[decltype(tag)::name] = {values.begin(), values.end()};
+    };
+    take(Pos::X{}), take(Pos::Y{}), take(Pos::Z{}), take(Vel::X{}), take(Vel::Y{}), take(Vel::Z{});
+    take(Force::X{}), take(Force::Y{}), take(Force::Z{});
+    return columns;
+}
+}
+
+// An executor runs stages side by side by what they declare: a stage writes no column it did not declare.
+TEST(ClassicMD_stagesWriteOnlyWhatTheyDeclare, Lattice::Fixture) {
+    World world;
+    ClassicMD::fillRegion(world.atoms, world.domain, 200, 0.02f, 1.0f);
+    for (size_t i = 0; i < 20; ++i) world.atoms.span<Pos::X>()[i] = 1.6f; // in the wall: the hard walls act
+    std::ranges::fill(world.atoms.span<Vel::X>(), 3.0f);
+    ForceFields::Cpu::PairForces pairs{world.atoms, world.domain.space(), world.team};
+    const std::vector<Parallel::StageAPI*> stages{&world.wrap, &world.hardWalls, &world.softWalls, &pairs};
+    std::vector<Parallel::StageAccess> declared;
+    for (auto* stage : stages) {
+        const auto before = particleColumns(world.atoms);
+        stage->run();
+        const auto after = particleColumns(world.atoms);
+        const auto access = stage->access();
+        for (const auto& [name, values] : before)
+            if (std::ranges::find(access.writes, name) == access.writes.end())
+                REQUIRE((after.at(name) == values), "column '" + std::string(name) + "' is not declared as written");
+        declared.push_back(access);
+    }
+    REQUIRE((Parallel::waves(declared) == std::vector<size_t>{0, 1, 2, 3}),
+            "wrap, hard walls, soft walls, pairs in order");
 }

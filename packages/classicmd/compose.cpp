@@ -4,7 +4,8 @@
 #include <classicmd/AtomStorage.hpp>
 #include <classicmd/BoundaryConditions.hpp>
 #include <classicmd/Domain.hpp>
-#include <classicmd/PairForces.hpp>
+#include <forcefieldscpu/PairForces.hpp>
+#include <boundariescpu/PeriodicWrap.hpp>
 #include <classicmd/WallForces.hpp>
 #include <classicmd/WallLaws.hpp>
 #include <classicmd/ClassicMD.hpp>
@@ -39,7 +40,7 @@ auto composeIntegrator(NodeBuild& slot) {
         slot.require<Tasks::Team>("threads"));
     integrator.executeOn(slot.require<Tasks::Queue>("commands"));
     // Lennard-Jones of the step needs a short one.
-    integrator->dt = ClassicMD::PairForces::StableStep;
+    integrator->dt = ForceFields::Cpu::PairForces::StableStep;
     integrator.param("dt", &Integrator::dt).range(1e-6f, 0.1f);
     return integrator;
 }
@@ -132,15 +133,16 @@ extern "C" void compose(NodeBuild root) {
     // The step: everything between the integrator's halves, in tree order.
     auto step = root.branch("step");
     auto boundaries = step.branch("boundary");
-    boundaries.emplace<ClassicMD::PeriodicWrap, ParticleDynamics::BoundaryCondition, PipelineAPI>("wrap", atoms, space,
-                                                                                                  threads);
+    boundaries.emplace<Boundaries::Cpu::PeriodicWrap, ParticleDynamics::BoundaryCondition, PipelineAPI>(
+        "wrap", atoms, space->space(), threads);
     boundaries.emplace<ClassicMD::HardWalls, ParticleDynamics::BoundaryCondition, PipelineAPI>("walls", atoms, laws,
                                                                                                threads);
     boundaries.construct<Pipeline, PipelineAPI>();
     auto forces = step.branch("forces");
     forces.emplace<ClassicMD::SoftWalls, ParticleDynamics::ForceField, PipelineAPI>("walls", atoms, laws, threads);
     // Lennard-Jones between atoms: the well depth, the size of an atom, how far a pair feels.
-    auto pairs = forces.emplace<ClassicMD::PairForces, ParticleDynamics::ForceField, PipelineAPI>("lj", atoms, space, threads);
+    auto pairs = forces.emplace<ForceFields::Cpu::PairForces, ParticleDynamics::ForceField, PipelineAPI>(
+        "lj", atoms, space->space(), threads);
     pairs.executeOn(commands);
     pairs.param("epsilon", pairs->potential.epsilon).range(0.0f, 1e3f);
     pairs.param("sigma", pairs->potential.sigma).range(1e-3f, 10.0f);

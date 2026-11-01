@@ -4,6 +4,10 @@
 
 ## Не выпущено
 
+- **добавлено** Стадии с объявленным доступом: `Parallel::StageAPI` (`access()` — колонки чтения и
+  записи), конфликт стадий и `Parallel::waves`; `ForceField` и `BoundaryCondition` — такие стадии.
+- **сломано** `ClassicMD::PairForces` → `ForceFields::Cpu::PairForces`, `ClassicMD::PeriodicWrap` →
+  `Boundaries::Cpu::PeriodicWrap` (берут `Boundaries::Space`, а не `Domain`).
 - **добавлено** `Wgpu::Kernel`: вычислительное ядро, привязки группы 0 и размер рабочей группы
   читаются из WGSL; `Data::Wgpu::run` — ядро над версиями массивов без ручных completion.
 - **сломано** `Boundaries::Wgpu::GpuWalls::WorkgroupSize` удалён: размер группы — в шейдере.

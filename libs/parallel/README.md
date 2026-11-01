@@ -5,6 +5,20 @@
 CPU-исполнитель через существующий `Tasks::Pool`. Ни Transfer, ни Data не зависят от Parallel.
 Geometry использует этот контракт как внешний предметный потребитель.
 
+## Стадии
+
+`<parallel/Stage.hpp>`: стадия конвейера, которая объявляет, какие колонки читает и какие
+пишет (`StageAPI` — `Lattice::PipelineAPI` с `access()`). Две стадии конфликтуют, если одна
+пишет колонку, которую другая читает или пишет; тогда важен их порядок в конвейере.
+`waves(stages)` раскладывает стадии по волнам: стадия идёт на волну позже последней более
+ранней, с которой конфликтует, — стадии одной волны независимы и могут идти одновременно.
+
+```cpp
+Parallel::StageAccess access() const override {
+    return {.reads = Parallel::columns<Pos::X, Pos::Y, Pos::Z>(), .writes = Parallel::columns<Force::X, Force::Y, Force::Z>()};
+}
+```
+
 ## Области и версии
 
 `Region::whole(extent)` и `Region::range(extent, offset, count)` описывают логические

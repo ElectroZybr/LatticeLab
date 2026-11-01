@@ -7,19 +7,13 @@
 
 #include <boundaries/Laws.hpp>
 #include <boundaries/ParticleLayout.hpp>
+#include <boundariescpu/PeriodicWrap.hpp>
 #include <boundariescpu/Walls.hpp>
 #include <particledynamics/ParticleStorage.hpp>
 
 #include "Domain.hpp"
 
 namespace ClassicMD {
-
-/// Columns of the particle storage the boundaries read and write.
-inline Boundaries::ParticleLayout particleLayout() {
-    const auto name = [](auto tag) { return std::string(Data::columnName<decltype(tag)>()); };
-    return {name(Pos::X{}), name(Pos::Y{}),   name(Pos::Z{}),   name(Vel::X{}),  name(Vel::Y{}),
-            name(Vel::Z{}), name(Force::X{}), name(Force::Y{}), name(Force::Z{})};
-}
 
 /// What the walls of a domain do: the materials of its surfaces. Data, not a stage — the
 /// stages that act at the walls (HardWalls, SoftWalls) read them. walls() follows the
@@ -44,7 +38,8 @@ public:
 
     const Boundaries::Cpu::Walls& walls() {
         if (!walls_ || built_ != domain_.version()) {
-            walls_.emplace(domain_.geometry(), particleLayout(), std::vector<Boundaries::Material>{material()});
+            walls_.emplace(domain_.geometry(), Boundaries::Cpu::particleLayout(),
+                           std::vector<Boundaries::Material>{material()});
             built_ = domain_.version();
         }
         return *walls_;
