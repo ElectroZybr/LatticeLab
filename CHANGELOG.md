@@ -4,6 +4,10 @@
 
 ## Не выпущено
 
+- **сломано** Algorithms: `reduce`, `exclusiveScan`, `inclusiveScan` принимают `Tasks::Team` вместо
+  `pool, workers`, размер блока — константа `Blocks::size`; описания `Scan`/`Reduce` и
+  `Algorithms::Cpu::tryExecute` удалены. **добавлено** `Algorithms::Cpu::copy`.
+
 - **добавлено** Nodes: нода готова на старте — `self.toml` с `name` и `listen = "tcp://*:7401"`,
   ключи, сеть слушает до первой команды; занятый порт — ошибка с причиной.
 - **добавлено** Nodes: маяк в локальной сети (UDP multicast `239.255.74.1:7400`), `nearby`,

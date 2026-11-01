@@ -1,14 +1,13 @@
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
-#include <algorithmscpu/Operations.hpp>
-#include <data/Array.hpp>
+#include <algorithmscpu/Algorithms.hpp>
 #include <tasks/Workers.hpp>
 #include <cmath>
 #include <numeric>
 #include <vector>
 
 // Reduce and scan of floats against the standard sequential algorithms; the CPU variants
-// run on Tasks::Workers threads of the shared bench pool, blocks of 4096 elements.
+// run on a team of Tasks::Workers threads of the shared bench pool, blocks of 4096 elements.
 namespace {
 using Lattice::Benchmarks::Phase;
 using Lattice::Benchmarks::Run;
@@ -34,6 +33,8 @@ Floats generate(size_t n) {
     return input;
 }
 
+Tasks::Team team(Run& run) { return Tasks::Team{Tasks::benchPool(), uint32_t(run.value<Tasks::Workers>())}; }
+
 struct Plain : Lattice::Fixture {
     using Input = Floats;
     static constexpr bool Reuse = true;
@@ -42,28 +43,6 @@ struct Plain : Lattice::Fixture {
     float total{};
 };
 
-/// The same input as a published array version; each step publishes a new output version.
-struct Resources : Lattice::Fixture {
-    using Input = Floats;
-    static constexpr bool Reuse = true;
-    explicit Resources(const Input& input)
-        : in({91, 1}, host, input.values.size()), out({91, 2}, host, input.values.size()), total({91, 3}, host, 1) {
-        auto write = in.tryWrite();
-        std::ranges::copy(input.values, write->values().begin());
-        snapshot = write->publish();
-    }
-    Transfer::Cpu::Provider host{{1}};
-    Data::Array<float> in, out, total;
-    std::optional<Transfer::Snapshot> snapshot;
-};
-
-template<class Operation>
-void execute(Resources& d, Data::Array<float>& output, const Operation& operation, Run& run) {
-    auto execute = run.trace().span(Phase::Execute);
-    if (Algorithms::Cpu::tryExecute(Tasks::benchPool(), run.value<Tasks::Workers>(), output.source(), operation)
-            .status != Parallel::Cpu::Status::Published)
-        throw std::runtime_error("operation did not publish");
-}
 }
 BENCH_GROUP(Algorithms) { bench.config.sizes = {1'000, 100'000, 1'000'000, 10'000'000}; }
 
@@ -84,16 +63,7 @@ BENCH_IMPLEMENTATION(Algorithms, Reduce, "cpu", Plain) {
     impl.output([](Plain& d) { return Floats{{}, d.total}; });
     impl.measure([](Plain& d, Run& run) {
         auto execute = run.trace().span(Phase::Execute);
-        return d.total = Algorithms::Cpu::reduce(Tasks::benchPool(), run.value<Tasks::Workers>(),
-                                                 std::span<const float>{d.in}, 0.f, std::plus<>{});
-    });
-}
-
-BENCH_IMPLEMENTATION(Algorithms, Reduce, "operation", Resources) {
-    impl.axis<Tasks::Workers>();
-    impl.output([](Resources& d) { return Floats{{}, d.total.tryRead()->values()[0]}; });
-    impl.measure([](Resources& d, Run& run) {
-        execute(d, d.total, Algorithms::reduce<float>(*d.snapshot, d.total.source().dataset()), run);
+        return d.total = Algorithms::Cpu::reduce(team(run), std::span<const float>{d.in});
     });
 }
 
@@ -115,21 +85,8 @@ BENCH_IMPLEMENTATION(Algorithms, Scan, "cpu", Plain) {
     impl.output([](Plain& d) { return Floats{d.out, d.total}; });
     impl.measure([](Plain& d, Run& run) {
         auto execute = run.trace().span(Phase::Execute);
-        return d.total = Algorithms::Cpu::exclusiveScan(Tasks::benchPool(), run.value<Tasks::Workers>(),
-                                                        std::span<const float>{d.in}, std::span<float>{d.out}, 0.f,
-                                                        std::plus<>{});
-    });
-}
-BENCH_IMPLEMENTATION(Algorithms, Scan, "operation", Resources) {
-    impl.axis<Tasks::Workers>();
-    impl.output([](Resources& d) {
-        auto read = d.out.tryRead();
-        const auto values = read->values();
-        const auto in = d.in.tryRead()->values();
-        return Floats{{values.begin(), values.end()}, values.back() + in.back()};
-    });
-    impl.measure([](Resources& d, Run& run) {
-        execute(d, d.out, Algorithms::scan<float>(*d.snapshot, d.out.source().dataset()), run);
+        return d.total =
+                   Algorithms::Cpu::exclusiveScan(team(run), std::span<const float>{d.in}, std::span<float>{d.out});
     });
 }
 int main(int argc, char** argv) { return Lattice::Benchmarks::main(argc, argv); }

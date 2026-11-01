@@ -60,7 +60,7 @@ flowchart TD
     ParticleDynamics --> Data
     Boundaries --> Data
 
-    Algorithms --> Parallel & Data
+    Algorithms --> Tasks
     Geometry --> Data
     Parallel --> Transfer
     Machine --> Transfer

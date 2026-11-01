@@ -1,59 +1,64 @@
-# Algorithms: параллельные алгоритмы
+# Algorithms
 
-Библиотека без runtime: модель (`Algorithms`, `<algorithms/...>`) и бэкенды рядом.
-Модель — описания операций Reduce и Scan и `Blocks`, фиксированное разбиение работы, от
-которого зависит результат. CPU-бэкенд (`Algorithms.cpu`) исполняет описания и даёт те же
-алгоритмы над локальными данными. GPU-бэкенд — следующий шаг.
+Параллельные примитивы над массивами: reduce, scan и copy с результатом, который не зависит
+от числа потоков. Модель (`Algorithms`) — общая для бэкендов группировка `Blocks`;
+CPU-бэкенд (`Algorithms.cpu`) — функции над `span` с `Tasks::Team` первым аргументом.
 
-## Операции
+## Граница
 
-Описание — точная входная версия (`Parallel::Dependency`), объявленный выход
-(`Parallel::Access::write`) и оператор. Где и на скольких потоках исполнять, решает
-исполнитель; результат — новая версия выходного ресурса, её снимок — точный вход следующей
-операции. Вход и выход — массивы `Data::Array<T>`; вход другого типа элементов отклоняется
-при описании, выход другого размера — при исполнении. Результат Reduce — массив из одного
-элемента.
+- **Слой:** инфраструктура.
+- **Зависит от:** Tasks (`Team`); из ядра — `Lattice::Exception`.
+- **Подключение:** `add_deps("Algorithms.cpu")`, `#include <algorithmscpu/Algorithms.hpp>`.
+- **Не делает:** не знает версий, памяти устройств и дерева — вход и выход уже лежат в
+  `span`; не выбирает потоки сам — их даёт `Team`; деление строк на потоки — `team.forRows`.
 
 ```cpp
-auto prefix = Algorithms::scan<uint32_t>(lengthsSnapshot, offsets.source().dataset()); // exclusive, +
-auto done = Algorithms::Cpu::tryExecute(pool, workers, offsets.source(), prefix);
-// done.status: WaitingInputs | Backpressure | Published; done.snapshot — версия offsets
-auto sum = Algorithms::reduce<uint32_t>(*done.snapshot, total.source().dataset());
-Algorithms::Cpu::tryExecute(pool, workers, total.source(), sum);
+// algorithms/Blocks.hpp — группировка, от которой зависит результат: блоки по size элементов,
+// блок — parts смежных частей, всё объединяется по порядку. Константа библиотеки, а не параметр.
+struct Blocks {
+    static constexpr size_t size = 4096;
+    static constexpr size_t parts = 8;
+};
+
+namespace Algorithms::Cpu {
+// op(identity, values…) в группировке Blocks; op ассоциативна, коммутативность не нужна
+template<class T, class Op = std::plus<>>
+T reduce(const Tasks::Team& team, std::span<const T> values, T identity = T{}, Op op = {});
+template<class T, class Op, class Map>
+T reduce(const Tasks::Team& team, size_t n, T identity, Op op, Map map); // map(i) — элемент i: SoA, несколько массивов
+
+// out[i] — op префикса до i (exclusive) или включая i (inclusive); возвращает сумму всего,
+// равную reduce тех же данных; out может быть in; другой размер out — исключение
+template<class T, class Op = std::plus<>>
+T exclusiveScan(const Tasks::Team& team, std::span<const T> in, std::span<T> out, T identity = T{}, Op op = {});
+template<class T, class Op = std::plus<>>
+T inclusiveScan(const Tasks::Team& team, std::span<const T> in, std::span<T> out, T identity = T{}, Op op = {});
+
+template<class T>
+void copy(const Tasks::Team& team, std::span<const T> from, std::span<T> to); // другой размер — исключение
+}
 ```
 
-`tryExecute` вызывается в контексте владельца выходного Source и следует протоколу
-`Parallel::Cpu::tryExecute`: при Pending входе ничего не исполняется и выходной буфер не
-берётся, при нехватке буферов — Backpressure, ошибка оставляет прежнюю версию.
-
-## Алгоритмы над локальными данными
-
-`<algorithmscpu/Algorithms.hpp>`, цель `Algorithms.cpu` — Reduce и Scan над локальными данными на `Tasks::Pool`:
+## Использование
 
 ```cpp
-float sum = Algorithms::Cpu::reduce(pool, workers, std::span<const float>{values}, 0.f, std::plus<>{});
+Tasks::Team team{pool};
+float sum = Algorithms::Cpu::reduce(team, std::span<const float>{values});
 // смещения строк CSR из их длин: offsets[i] — сумма длин до i, total — число значений
-auto total = Algorithms::Cpu::exclusiveScan(pool, workers, std::span<const uint32_t>{lengths},
-                                          std::span<uint32_t>{offsets}, 0u, std::plus<>{});
+auto total = Algorithms::Cpu::exclusiveScan(team, std::span<const uint32_t>{lengths}, std::span<uint32_t>{offsets});
 ```
 
-- **Воспроизводимость.** Работа делится на блоки фиксированного размера (`Blocks{4096}`)
-  независимо от числа workers; блок считается `Blocks::parts` (8) смежными частями бок о бок, блоки
-  объединяются по порядку. Результат побитово одинаков при любом `workers`, в том числе для float.
-- **Оператор.** Ассоциативный, `identity` — его нейтральный элемент; порядок операндов
-  сохраняется, коммутативность не нужна. `reduce(pool, workers, n, identity, op, map)` читает
-  элемент через `map(i)` — для SoA и нескольких массивов.
-- **Scan** — inclusive и exclusive, можно на месте (`out == in`), возвращает сумму всех
-  элементов, равную `reduce` тех же данных; два прохода: суммы блоков, затем каждый блок
-  по порядку с суммой предыдущих. Для float префикс в конце блока может отличаться от начала
-  следующего на округление: внутри блока порядок последовательный, а суммы блоков — по `Blocks`.
+- **Воспроизводимость.** Блоки делятся между потоками команды, но считаются и объединяются
+  в одном порядке: результат побитово одинаков при любом числе потоков, в том числе для float.
+- **Потоки.** Сколько потоков взять, решает `Team` по размеру входа (`team.threadsFor(n)`):
+  на малых входах — меньше, чем дано. Вход до одного блока считается в вызывающем потоке.
+- **Scan** — два прохода: суммы блоков, затем каждый блок по порядку с суммой предыдущих. Для
+  float префикс в конце блока может отличаться от начала следующего на округление: внутри
+  блока порядок последовательный, а суммы блоков — по `Blocks`.
 
-Вариант `operation` бенча — то же через описание и ресурсы: постоянная часть ≈0,45 мкс против
-≈0,13 мкс у прямого вызова (точный снимок, приватная запись, публикация), на элемент — та же.
-
-Замер `Algorithms` (Ryzen 7 5700X, float, 16 потоков — `cpu×16`), медианы для 10 млн:
-reduce — accumulate 9,05 мс, cpu 2,14 мс, cpu×16 0,47 мс; scan — std 8,96 мс, cpu 11,25 мс,
-cpu×16 3,55 мс. Один поток scan медленнее std: к цепочке прохода добавляются суммы блоков.
+Замер (Ryzen 7 5700X, float, 16 потоков — `cpu×16`), медианы для 10 млн: reduce — accumulate
+9,05 мс, cpu 2,19 мс, cpu×16 0,46–0,56 мс; scan — std 8,96 мс, cpu 11,27 мс, cpu×16 3,3–3,8 мс.
+Один поток scan медленнее std: к цепочке прохода добавляются суммы блоков.
 
 ## Проверки и замеры
 

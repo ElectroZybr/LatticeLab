@@ -2,14 +2,14 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <span>
 #include <vector>
-#include <tasks/Pool.hpp>
+#include <tasks/Team.hpp>
 #include <algorithms/Blocks.hpp>
 #include <lattice-tools/Exception.hpp>
 
 namespace Algorithms::Cpu {
-using Algorithms::Blocks;
 using Error = Lattice::Exception<Blocks>;
 
 namespace Detail {
@@ -31,45 +31,47 @@ T combine(size_t begin, size_t end, const T& identity, Op& op, Map&& map) {
     return sum;
 }
 
-inline size_t blockCount(size_t n, Blocks blocks) {
-    if (!blocks.size) throw Error("block size must be positive");
-    return n / blocks.size + (n % blocks.size != 0);
+inline size_t blockCount(size_t n) { return n / Blocks::size + (n % Blocks::size != 0); }
+
+/// kernel(block) for every block of n elements, blocks shared by the team's threads.
+template<class Kernel>
+void forBlocks(const Tasks::Team& team, size_t n, Kernel&& kernel) {
+    team.pool().forPartitions(
+        blockCount(n), team.threadsFor(n),
+        [&](size_t first, size_t last) {
+            for (size_t b = first; b < last; ++b) kernel(b, b * Blocks::size, std::min(n, (b + 1) * Blocks::size));
+        },
+        1);
 }
 }
 
-/// op(identity, map(0), map(1), …, map(n-1)) in a fixed grouping. `map(i)` reads element i.
+/// op(identity, map(0), map(1), …, map(n-1)) in the Blocks grouping; `map(i)` reads element i.
 template<class T, class Op, class Map>
-T reduce(Tasks::Pool& pool, size_t workers, size_t n, T identity, Op op, Map map, Blocks blocks = {}) {
-    const size_t count = Detail::blockCount(n, blocks);
-    if (count <= 1) return Detail::combine(0, n, identity, op, map);
-    std::vector<T> partial(count, identity);
-    pool.forPartitions(
-        count, workers,
-        [&](size_t first, size_t last) {
-            for (size_t b = first; b < last; ++b)
-                partial[b] = Detail::combine(b * blocks.size, std::min(n, (b + 1) * blocks.size), identity, op, map);
-        },
-        1);
+T reduce(const Tasks::Team& team, size_t n, T identity, Op op, Map map) {
+    if (n <= Blocks::size) return Detail::combine(0, n, identity, op, map);
+    std::vector<T> partial(Detail::blockCount(n), identity);
+    Detail::forBlocks(team, n, [&](size_t b, size_t begin, size_t end) {
+        partial[b] = Detail::combine(begin, end, identity, op, map);
+    });
     T total = identity;
     for (const T& value : partial) total = op(total, value);
     return total;
 }
 
-template<class T, class Op>
-T reduce(Tasks::Pool& pool, size_t workers, std::span<const T> values, T identity, Op op, Blocks blocks = {}) {
-    return reduce(pool, workers, values.size(), identity, op, [values](size_t i) { return values[i]; }, blocks);
+template<class T, class Op = std::plus<>>
+T reduce(const Tasks::Team& team, std::span<const T> values, T identity = T{}, Op op = {}) {
+    return reduce(team, values.size(), identity, op, [values](size_t i) { return values[i]; });
 }
 
 /// out[i] = op(identity, in[0], …, in[i - 1]) for exclusive, … in[i] for inclusive; returns
-/// the total of all elements, equal to reduce of the same input. `out` may be `in` (in
-/// place). Two passes: block totals in the Blocks grouping, then each block in order from
-/// the total of the blocks before it. For floating point the prefix at the end of a block may
-/// differ from the next block's start by rounding: the two use different groupings.
+/// the total, equal to reduce of the same input. `out` may be `in`. Two passes: block totals
+/// in the Blocks grouping, then each block in order from the total of the blocks before it;
+/// for floating point the prefix at the end of a block may differ from the next block's start
+/// by rounding.
 template<bool Inclusive, class T, class Op>
-T scan(Tasks::Pool& pool, size_t workers, std::span<const T> in, std::span<T> out, T identity, Op op,
-       Blocks blocks = {}) {
+T scan(const Tasks::Team& team, std::span<const T> in, std::span<T> out, T identity, Op op) {
     if (in.size() != out.size()) throw Error("scan of {} elements into {}", in.size(), out.size());
-    const size_t n = in.size(), count = Detail::blockCount(n, blocks);
+    const size_t n = in.size();
     auto sweep = [&](size_t begin, size_t end, T carry) {
         for (size_t i = begin; i < end; ++i) {
             const T value = in[i]; // read before an in-place write
@@ -77,48 +79,42 @@ T scan(Tasks::Pool& pool, size_t workers, std::span<const T> in, std::span<T> ou
             out[i] = Inclusive ? next : carry;
             carry = next;
         }
-        return carry;
     };
-    auto blockTotal = [&](size_t b) {
-        return Detail::combine(b * blocks.size, std::min(n, (b + 1) * blocks.size), identity, op,
-                               [&](size_t i) { return in[i]; });
+    auto total = [&](size_t begin, size_t end) {
+        return Detail::combine(begin, end, identity, op, [&](size_t i) { return in[i]; });
     };
-    if (count <= 1) {
-        const T total = blockTotal(0); // before an in-place sweep overwrites the input
+    if (n <= Blocks::size) {
+        const T sum = total(0, n); // before an in-place sweep overwrites the input
         sweep(0, n, identity);
-        return total;
+        return sum;
     }
-    std::vector<T> carry(count, identity);
-    pool.forPartitions(
-        count, workers,
-        [&](size_t first, size_t last) {
-            for (size_t b = first; b < last; ++b) carry[b] = blockTotal(b);
-        },
-        1);
-    T total = identity;
+    std::vector<T> carry(Detail::blockCount(n), identity);
+    Detail::forBlocks(team, n, [&](size_t b, size_t begin, size_t end) { carry[b] = total(begin, end); });
+    T sum = identity;
     for (T& value : carry) { // block totals → the total of the blocks before each one
-        const T sum = value;
-        value = total;
-        total = op(total, sum);
+        const T block = value;
+        value = sum;
+        sum = op(sum, block);
     }
-    pool.forPartitions(
-        count, workers,
-        [&](size_t first, size_t last) {
-            for (size_t b = first; b < last; ++b) sweep(b * blocks.size, std::min(n, (b + 1) * blocks.size), carry[b]);
-        },
-        1);
-    return total;
+    Detail::forBlocks(team, n, [&](size_t b, size_t begin, size_t end) { sweep(begin, end, carry[b]); });
+    return sum;
 }
 
-template<class T, class Op>
-T inclusiveScan(Tasks::Pool& pool, size_t workers, std::span<const T> in, std::span<T> out, T identity, Op op,
-                Blocks blocks = {}) {
-    return scan<true>(pool, workers, in, out, identity, op, blocks);
+template<class T, class Op = std::plus<>>
+T inclusiveScan(const Tasks::Team& team, std::span<const T> in, std::span<T> out, T identity = T{}, Op op = {}) {
+    return scan<true>(team, in, out, identity, op);
 }
 
-template<class T, class Op>
-T exclusiveScan(Tasks::Pool& pool, size_t workers, std::span<const T> in, std::span<T> out, T identity, Op op,
-                Blocks blocks = {}) {
-    return scan<false>(pool, workers, in, out, identity, op, blocks);
+template<class T, class Op = std::plus<>>
+T exclusiveScan(const Tasks::Team& team, std::span<const T> in, std::span<T> out, T identity = T{}, Op op = {}) {
+    return scan<false>(team, in, out, identity, op);
+}
+
+template<class T>
+void copy(const Tasks::Team& team, std::span<const T> from, std::span<T> to) {
+    if (from.size() != to.size()) throw Error("copy of {} elements into {}", from.size(), to.size());
+    team.forRows(from.size(), [&](size_t begin, size_t end) {
+        std::copy(from.begin() + begin, from.begin() + end, to.begin() + begin);
+    });
 }
 }

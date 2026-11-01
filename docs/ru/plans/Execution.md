@@ -12,9 +12,10 @@
 
 - [x] **Правила кода** — бюджет сложности, ответственность, клей; compose — описание дерева (2026-11-01)
 - [x] **Проект API** — четыре сценария: публикация, чтение, алгоритм на CPU, ядро на GPU (2026-11-01)
-- [ ] **Algorithms над Team** — `forRows`, `reduce`, `exclusiveScan`, `countingSort`, `copy` с `Team` первым аргументом; пары `pool, workers` и `blocks` уходят из вызова
-  - [ ] Примитивы над `span` и `Team`, тесты и бенч против нынешних
-  - [ ] Обёртки `Algorithms::Cpu::tryExecute` с локальными `Kernel` удалены; цепочка версий — граница из проекта
+- [x] **Algorithms над Team** — `reduce`, `exclusiveScan`, `inclusiveScan`, `copy` с `Team` первым аргументом; пары `pool, workers` и `Blocks` ушли из вызова (2026-11-01)
+  - [x] Примитивы над `span` и `Team`, тесты и бенч против прежних (2026-11-01)
+  - [x] Описания `Scan`/`Reduce` и `Algorithms::Cpu::tryExecute` удалены; Algorithms не зависит от Parallel и Data (2026-11-01)
+  - [ ] `countingSort` — вместе с [сеткой соседей](Simulation.md#границы-симуляции), первым потребителем
 - [ ] **Transfer у потребителя** — таблица владельца с тегами столбцов, `Input` с нужными столбцами, версия с `span`; `Link`, `Transport`, `Executor`, `Provider`, `Stamp`, аренды и `Changes` уходят в адаптеры
   - [ ] Публикация ClassicMD по сценарию «публикация»
   - [ ] Чтение Graphics по сценарию «чтение»: без смещений столбцов по раскладке у потребителя

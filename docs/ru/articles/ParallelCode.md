@@ -11,7 +11,7 @@
 | Библиотека | Отвечает за | Пользователь видит |
 | --- | --- | --- |
 | `Tasks` | потоки устройства и доля задачи в них | `Team` |
-| `Algorithms` | параллельные примитивы над массивами | `forRows`, `reduce`, `exclusiveScan`, `countingSort` с `Team` первым аргументом |
+| `Algorithms` | параллельные примитивы над массивами | `Algorithms::Cpu::reduce`, `exclusiveScan`, `copy` с `Team` первым аргументом; `team.forRows` — в Tasks |
 | `Transfer` | версии данных, память устройств, копии между ними | таблица или массив владельца, `Input` читателя, версия |
 | `Wgpu` | ядра и проходы на GPU | `Kernel`, запуск ядра |
 | `Parallel` | доступ стадий и зависимости операций для планировщика | `Reads`/`Writes` стадии тегами столбцов; автор алгоритма — ничего |
@@ -34,10 +34,10 @@ Transfer::Table<Pos::X, Pos::Y, Pos::Z, DataId> published{host};
 void Simulation::publish() {
     auto write = published.write(atoms.size());
     if (!write) return;
-    Algorithms::copy(team, atoms.span<Pos::X>(), write->span<Pos::X>());
-    Algorithms::copy(team, atoms.span<Pos::Y>(), write->span<Pos::Y>());
-    Algorithms::copy(team, atoms.span<Pos::Z>(), write->span<Pos::Z>());
-    Algorithms::copy(team, atoms.span<DataId>(), write->span<DataId>());
+    Algorithms::Cpu::copy(team, atoms.span<Pos::X>(), write->span<Pos::X>());
+    Algorithms::Cpu::copy(team, atoms.span<Pos::Y>(), write->span<Pos::Y>());
+    Algorithms::Cpu::copy(team, atoms.span<Pos::Z>(), write->span<Pos::Z>());
+    Algorithms::Cpu::copy(team, atoms.span<DataId>(), write->span<DataId>());
     write->publish();
 }
 ```
@@ -67,10 +67,10 @@ void Spheres::render(RenderPass& pass) {
 ```cpp
 // ориентировочно: сетка ячеек сортировкой подсчётом
 void CellGrid::build(const Tasks::Team& team, Positions positions) {
-    Algorithms::forRows(team, positions.size(), [&](size_t begin, size_t end) {
+    team.forRows(positions.size(), [&](size_t begin, size_t end) {
         for (size_t i = begin; i < end; ++i) cellOf[i] = cell(positions[i]);
     });
-    Algorithms::countingSort(team, cellOf, cellStart, order);
+    Algorithms::Cpu::countingSort(team, cellOf, cellStart, order);
 }
 ```
 
@@ -80,7 +80,7 @@ void CellGrid::build(const Tasks::Team& team, Positions positions) {
 // ориентировочно
 if (auto in = lengths.latest())
     if (auto out = offsets.write(in->size())) {
-        Algorithms::exclusiveScan(team, in->values(), out->values());
+        Algorithms::Cpu::exclusiveScan(team, in->values(), out->values());
         out->publish();
     }
 ```

@@ -88,7 +88,7 @@ Root
 | [Data](../../../libs/data/README.md) | Типизированные ресурсы поверх Transfer: владеющий CPU-массив `Array`, локальный `ArrayView`, чтение в домене через `ArrayInput`; таблицы `SoA` и `CSR`, N-мерные `TensorView` и `Tensor`; целевой базовый примитив также Graph. Предметные представления — в доменных библиотеках |
 | [Geometry](../../../libs/geometry/README.md) | Предметная геометрия: Mesh/MeshView/MeshInput, вершины, индексы и топология одного снимка Transfer |
 | [Parallel](../../../libs/parallel/README.md) | Region/Access и точные зависимости версий; явный CPU-исполнитель через Tasks, без планировщика размещения |
-| [Algorithms](../../../libs/algorithms/README.md) | Параллельные алгоритмы: Reduce и Scan на CPU с результатом, не зависящим от числа потоков |
+| [Algorithms](../../../libs/algorithms/README.md) | Параллельные примитивы над `span` и `Team`: reduce, scan, copy; результат не зависит от числа потоков |
 | [Async](../../../libs/async/README.md) | Completion, подписки и ленивый прогресс `ProgressAPI`: ниже Tasks и Transfer |
 | [Tasks](../../../libs/tasks/) | Очередь команд потока-владельца; пул потоков, которые стартуют один раз и спят между задачами; `Team` — доля пула одной задачи |
 | [Control](../../../libs/control/README.md) | Сеть управления между нодами: двоичные сообщения поверх ZeroMQ, ключи CurveZMQ и список разрешённых, `Handshake` с версиями протокола и пакетов |
