@@ -195,6 +195,12 @@ particles.close();
 // Обслуживать домен до particles.idle().
 ```
 
+## Ядро над версиями на GPU
+
+`<datawgpu/Run.hpp>`: `Data::Wgpu::run(kernel, count, write, reads…)` записывает ядро
+(`Wgpu::Kernel`) над версиями — входы на привязках 0…n−1, выход на n, — отправляет его,
+держит входы до конца работы GPU и публикует выход, когда GPU закончит.
+
 ## Native GPU-массив
 
 `Data::Wgpu::Array<T>` и `Data::Wgpu::ArrayInput<T>` — aliases общих Array/ArrayInput

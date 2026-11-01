@@ -14,6 +14,7 @@
 #include <wgpu/ComputePass.hpp>
 #include <wgpu/Device.hpp>
 #include <wgpu/GpuSoA.hpp>
+#include <wgpu/Kernel.hpp>
 #include <wgpu/Resources.hpp>
 #include <wgpu/Timer.hpp>
 
@@ -269,3 +270,33 @@ bool resourcesRegisterOnDevice() {
 }
 
 TEST(Wgpu_resourcesRegisterOnDevice, Lattice::Fixture) { (void)resourcesRegisterOnDevice(); }
+
+// A kernel binds what its shader declares: types, order and the workgroup size come from the WGSL.
+TEST(Wgpu_kernelReadsItsBindingsFromTheShader, Lattice::Fixture) {
+    const std::string source = R"(
+const WORKGROUP: u32 = 128u;
+@group(0) @binding(2) var<storage, read_write> out: array<f32>;
+@group(0) @binding(0) var<uniform> params: vec4<u32>;
+@group(0)@binding(1) var<storage> points: array<f32>;
+@compute @workgroup_size(WORKGROUP)
+fn forces(@builtin(global_invocation_id) id: vec3<u32>) {}
+@compute @workgroup_size(32, 1)
+fn main() {})";
+    const auto entries = Wgpu::computeBindings(source);
+    REQUIRE((entries.size() == 3 && entries[0].type == Wgpu::BindingType::Uniform &&
+             entries[1].type == Wgpu::BindingType::ReadOnlyStorage && entries[2].type == Wgpu::BindingType::Storage),
+            "uniform, storage read by default, read_write — in binding order");
+    REQUIRE((Wgpu::workgroupSize(source, "forces") == 128 && Wgpu::workgroupSize(source, "main") == 32),
+            "a const or a number, of the asked entry point");
+    const auto rejects = [](auto&& call) {
+        try {
+            call();
+        } catch (const Lattice::ExceptionBase&) { return true; }
+        return false;
+    };
+    REQUIRE(rejects([] { Wgpu::computeBindings("@group(1) @binding(0) var<uniform> u: f32;"); }), "group 0 only");
+    REQUIRE(rejects([] {
+        Wgpu::computeBindings("@group(0) @binding(0) var<uniform> a: f32; @group(0) @binding(0) var<uniform> b: f32;");
+    }));
+    REQUIRE(rejects([&] { Wgpu::workgroupSize(source, "missing"); }), "no such entry point");
+}

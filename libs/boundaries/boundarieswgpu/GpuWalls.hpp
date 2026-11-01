@@ -9,6 +9,7 @@
 #include <boundaries/ParticleLayout.hpp>
 #include <wgpu/CommandList.hpp>
 #include <wgpu/GpuSoA.hpp>
+#include <wgpu/Kernel.hpp>
 #include <wgpu/Timer.hpp>
 
 #include "Codegen.hpp"
@@ -44,21 +45,16 @@ public:
     void constrain(::Wgpu::CommandList& commands, ::Wgpu::GpuSoA& particles, size_t rows,
                    ::Wgpu::Timer* timer = nullptr);
 
-    static constexpr uint32_t WorkgroupSize = 64;
-
 private:
     struct Stage;
     void record(::Wgpu::CommandList& commands, ::Wgpu::GpuSoA& particles, size_t rows, Stage& stage,
                 ::Wgpu::Timer* timer);
 
-    uint64_t errorsBefore_; // first: counted before any GPU object is created
     const GpuGeometry& geometry_;
     ParticleLayout layout_;
     std::vector<Material> materials_;
     float forceRange_ = 0.0f;
     ::Wgpu::Buffer materialBuffer_;
-    ::Wgpu::BindingLayout bindings_;
-    ::Wgpu::Shader shader_;
     std::unique_ptr<Stage> constrain_, forces_;
 };
 

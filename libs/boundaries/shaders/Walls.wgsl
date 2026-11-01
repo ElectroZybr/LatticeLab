@@ -1,7 +1,7 @@
 // Wall laws per particle, after the geometry machine (Geometry.wgsl).
 // Bindings: 0 geometry code, 1 materials, 2 particle table (f32 words), 3 parameters.
 
-const WORKGROUP: u32 = 64u;               // GpuWalls::WorkgroupSize
+const WORKGROUP: u32 = 64u; // the dispatch takes it from here (Wgpu::Kernel)
 const LAW_HARD: u32 = 1u;                 // Boundaries::Laws::Hard::id
 const LAW_SOFT: u32 = 2u;                 // Boundaries::Laws::Soft::id
 

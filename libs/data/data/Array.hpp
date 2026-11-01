@@ -53,6 +53,11 @@ public:
             return view_;
         }
         ReadView view() const&& = delete;
+        /// Число элементов версии.
+        size_t size() const {
+            lease_.storage();
+            return view_.size();
+        }
         ::Transfer::Stamp stamp() const { return lease_.stamp(); }
         ::Transfer::Snapshot snapshot() const { return lease_.snapshot(); }
         ::Transfer::DomainId domain() const { return lease_.storage().domain(); }

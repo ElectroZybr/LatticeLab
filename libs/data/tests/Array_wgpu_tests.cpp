@@ -2,6 +2,8 @@
 #include <lattice-test/Tests.hpp>
 #include <datawgpu/Array.hpp>
 #include <datawgpu/ArrayInput.hpp>
+#include <datawgpu/Run.hpp>
+#include <filesystem>
 #include <transferwgpu/Domain.hpp>
 #include <wgpu/ComputePass.hpp>
 #include <wgpu/ShaderFile.hpp>
@@ -127,42 +129,13 @@ TEST(Data_gpuOwnedArrayComputeAndLocalAliasRetainLeases, Lattice::Fixture) {
         Data::Wgpu::ArrayInput<Coordinate> input{source, domain};
         until(transport, [&] { return bool(input.tryRead()); });
         auto old = input.tryRead();
-        const auto inputView = old->view();
 
         GpuArray output{Transfer::uniqueDataset(), domain.provider(), count, {.buffers = 1}};
         auto write = output.tryWrite();
         const auto outputView = write->view();
-        auto code = ::Wgpu::readShader(DATA_TESTS_SHADERS "/ArrayScale.wgsl");
-        ::Wgpu::requireShaderConstant(code, "WORKGROUP", Workgroup, "array-scale");
-        ::Wgpu::Shader shader{device, {.source = code, .label = "array-scale"}};
-        const std::array entries{
-            ::Wgpu::LayoutEntry{
-                .binding = 0, .type = ::Wgpu::BindingType::ReadOnlyStorage, .visibility = ::Wgpu::ShaderStage::Compute},
-            ::Wgpu::LayoutEntry{
-                .binding = 1, .type = ::Wgpu::BindingType::Storage, .visibility = ::Wgpu::ShaderStage::Compute}};
-        ::Wgpu::BindingLayout layout{device, entries};
-        ::Wgpu::ComputePipeline pipeline{device, shader, {.layouts = {&layout}}};
-        const std::array buffers{
-            ::Wgpu::Binding{.binding = 0, .buffer = &inputView.buffer(), .size = inputView.size_bytes()},
-            ::Wgpu::Binding{.binding = 1, .buffer = &outputView.buffer(), .size = outputView.size_bytes()}};
-        ::Wgpu::BindingSet bindings{device, layout, buffers};
-        ::Wgpu::CommandList commands{device};
-        {
-            ::Wgpu::ComputePass pass{commands};
-            pass.setPipeline(pipeline);
-            pass.setBindings(0, bindings);
-            pass.dispatch(::Wgpu::workgroups(count * 3, Workgroup));
-        }
-        Async::CompletionSource produced;
-        commands.submit();
-        const auto stamp = write->publish({}, produced.completion()).stamp();
-        old->releaseAfter(produced.completion());
-        device.onSubmittedWorkDone([&](std::exception_ptr error) {
-            if (error)
-                produced.fail(error);
-            else
-                produced.succeed();
-        });
+        ::Wgpu::Kernel scale{device, std::filesystem::path(DATA_TESTS_SHADERS) / "ArrayScale.wgsl"};
+        REQUIRE(scale.workgroupSize() == Workgroup, "the workgroup size comes from the shader");
+        const auto stamp = Data::Wgpu::run(scale, old->size() * 3, *write, std::move(*old)).stamp();
         REQUIRE(!output.tryRead(), "GPU publication remains pending until native completion");
         bool rejected = false;
         try {
@@ -175,8 +148,7 @@ TEST(Data_gpuOwnedArrayComputeAndLocalAliasRetainLeases, Lattice::Fixture) {
         std::ranges::fill(newer->values(), Coordinate{7, 8, 9});
         const auto newStamp = newer->publish().stamp();
         input.close();
-        // releaseAfter still pins the input even though its public Read was consumed.
-        REQUIRE(!input.idle() || produced.completion().status() != Async::Completion::Status::Pending);
+        REQUIRE(!input.idle(), "the GPU work still holds the input it was given");
         until(transport, [&] { return bool(alias.tryRead()); });
         auto resident = alias.tryRead();
         REQUIRE(resident->stamp() == stamp && &resident->view().buffer() == &outputView.buffer());
