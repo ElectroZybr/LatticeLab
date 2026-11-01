@@ -42,6 +42,12 @@ class SoftWalls;                // ForceField: мягкий слой у стен
 class BoundaryPublisher;        // стадия публикации (BoundarySourceAPI): Published при смене версии домена
 }
 
+// Стадии над полями частей (boundariescpu/Stages.hpp): модель и ядро CPU рядом.
+struct Wrap;                    // Pos → Pos: заворот по периодическим осям
+struct WallConstraint;          // Pos, Vel → Pos, Vel: жёсткие стенки; prepare() — стенки до ядер
+struct WallForce;               // Pos, Force → Force: мягкий слой
+namespace Cpu { class Wrap; class WallConstraint; class WallForce; } // ядра; Walls::constrain(Columns), addForces(spans)
+
 namespace Wgpu {                // Boundaries.wgpu
 class GpuGeometry;              // программа на устройстве
 class GpuWalls;                 // те же стенки на GPU над GpuSoA

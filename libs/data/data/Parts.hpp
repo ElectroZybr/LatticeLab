@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -84,6 +85,17 @@ private:
     std::span<Byte> bytes_;
     size_t rows_;
 };
+
+/// Строки [begin, end) прежней версии поля — в новую, все колонки.
+template<class Tag>
+void carry(const FieldView<Tag, std::byte>& next, const FieldView<Tag, const std::byte>& old, size_t begin,
+           size_t end) {
+    [&]<class... C>(std::tuple<C...>*) {
+        (std::copy(old.template column<C>().begin() + begin, old.template column<C>().begin() + end,
+                   next.template column<C>().begin() + begin),
+         ...);
+    }(static_cast<typename Field<Tag>::Columns*>(nullptr));
+}
 
 namespace Cpu {
 template<class Tag>

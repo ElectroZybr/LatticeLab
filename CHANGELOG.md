@@ -4,6 +4,14 @@
 
 ## Не выпущено
 
+- **добавлено** Стадии над полями частей: `Boundaries::Wrap`, `WallConstraint`, `WallForce` и
+  `ForceFields::Pairs` с ядрами CPU; `Parallel::Cpu::run(team, kernel, io)` — строки части на
+  потоках; `StageModelAPI::prepare()`; `Data::carry` — строки прежней версии поля в новую.
+- **добавлено** Половины Verlet и KDK над полями частей: модели `Integrators::VerletPredict`,
+  `VerletCorrect`, `KdkKickDrift`, `KdkKick` и их ядра CPU; прошлые силы — прежняя версия Force.
+  `ParticleDynamics::Particles` — части с подвижными строками; у `Pos`, `Vel`, `Force` — `Columns`.
+- **добавлено** `Parallel::StageModelAPI` (доступ к полям и `Reach`), `Parallel::PartIo` и
+  `Parallel::Cpu::KernelAPI` — ядро стадии над строками одной части; `Parallel.cpu` зависит от Data.
 - **добавлено** `Data::Parts`: части строк с полями, у поля каждой части свои версии
   (`Transfer::Versions`); виды полей `Data::Cpu::read/write<Tag>` и `Data::Wgpu::FieldView`.
 - **добавлено** `Transfer::Versions`: версии одного Dataset в доменах писателей, точная доставка

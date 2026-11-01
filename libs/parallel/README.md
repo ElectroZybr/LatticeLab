@@ -19,6 +19,32 @@ Parallel::StageAccess access() const override {
 }
 ```
 
+## Модель стадии и ядра
+
+Модель стадии (`StageModelAPI`) говорит, какие поля она читает и пишет (`Parallel::fields<Pos,
+Vel>()`) и какие строки видит (`Reach`: только себя, соседей в радиусе, все). Ядро на
+устройстве — отдельный тип рядом с моделью: `Parallel::Cpu::KernelAPI::run(io, begin, end)` —
+строки `[begin, end)` одной части. `PartIo` даёт ядру версии полей, которые оно читает
+(`read<Tag>()`, чужой части — `read<Tag>(part)`), и буфер новой версии (`write<Tag>()`);
+заполняет его исполнитель, прочитанные версии не меняются. `Parallel::Cpu::run(team, kernel, io)`
+— все строки части, поделённые между потоками доли пула. Проект —
+[исполнение шага](../../docs/ru/articles/StepRuntime.md#стадии-и-ядра).
+
+```cpp
+struct Drift final : Parallel::StageModelAPI {
+    Parallel::StageAccess access() const override {
+        return {.reads = Parallel::fields<Pos, Vel>(), .writes = Parallel::fields<Pos>()};
+    }
+};
+struct CpuDrift final : Parallel::Cpu::KernelAPI {
+    void run(const Parallel::Cpu::PartIo& io, size_t begin, size_t end) override {
+        const auto pos = io.read<Pos>(), vel = io.read<Vel>();
+        const auto next = io.write<Pos>();
+        for (size_t i = begin; i < end; ++i) next.column<Pos::X>()[i] = pos.column<Pos::X>()[i] + dt * vel.column<Vel::X>()[i];
+    }
+};
+```
+
 ## Области и версии
 
 `Region::whole(extent)` и `Region::range(extent, offset, count)` описывают логические

@@ -8,7 +8,8 @@ target("Parallel")
 target("Parallel.cpu")
     set_kind("headeronly")
     add_headerfiles("(parallelcpu/*.hpp)")
-    add_deps("Parallel", "Tasks", {public = true})
+    -- Ядра над полями частей: виды полей — из Data.
+    add_deps("Parallel", "Tasks", "Data", {public = true})
 
 target("Parallel.tests")
     add_rules("lab.test")

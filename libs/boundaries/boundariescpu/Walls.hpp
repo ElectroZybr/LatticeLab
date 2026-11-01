@@ -36,13 +36,18 @@ public:
     void addForces(Data::SoA& particles, size_t begin, size_t end) const;
     void constrain(Data::SoA& particles, size_t begin, size_t end) const;
 
+    /// The same over columns of the rows to process, wherever they come from (fields of a part).
+    struct Columns { std::span<float> x, y, z, vx, vy, vz, fx, fy, fz; };
+    void addForces(std::span<const float> x, std::span<const float> y, std::span<const float> z, std::span<float> fx,
+                   std::span<float> fy, std::span<float> fz) const;
+    void constrain(const Columns& rows) const;
+
     const ParticleLayout& layout() const noexcept { return layout_; }
 
     const std::vector<Material>& materials() const noexcept { return materials_; }
     const Geometry& geometry() const noexcept { return geometry_; }
 
 private:
-    struct Columns { std::span<float> x, y, z, vx, vy, vz, fx, fy, fz; };
     Columns columns(Data::SoA& particles, size_t begin, size_t end, bool velocities, bool forces) const;
 
     const Geometry& geometry_;

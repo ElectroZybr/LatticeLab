@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <span>
 
 #include <boundaries/ParticleLayout.hpp>
 #include <boundaries/Space.hpp>
@@ -22,6 +23,21 @@ inline void wrapPositions(const Space& space, Data::SoA& particles, const Partic
         if (!space.periodic()[axis]) continue;
         const float o = origin[axis], l = size[axis], k = inverse[axis];
         for (float& value : particles.span<float>(*names[axis]).subspan(begin, end - begin)) {
+            float wrapped = (value - o) - l * std::floor((value - o) * k);
+            if (wrapped >= l) wrapped -= l;
+            value = o + wrapped;
+        }
+    }
+}
+
+/// The same over columns of the rows to wrap.
+inline void wrapPositions(const Space& space, std::span<float> x, std::span<float> y, std::span<float> z) {
+    std::span<float> columns[3] = {x, y, z};
+    const glm::vec3 origin = space.origin(), size = space.size(), inverse = space.inverseSize();
+    for (int axis = 0; axis < 3; ++axis) {
+        if (!space.periodic()[axis]) continue;
+        const float o = origin[axis], l = size[axis], k = inverse[axis];
+        for (float& value : columns[axis]) {
             float wrapped = (value - o) - l * std::floor((value - o) * k);
             if (wrapped >= l) wrapped -= l;
             value = o + wrapped;

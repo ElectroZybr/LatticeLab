@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string_view>
+#include <tuple>
 
 #include <glm/vec3.hpp>
 
@@ -12,6 +13,7 @@ struct Pos {
     struct Y { using type = float; static constexpr std::string_view name = "y"; };
     struct Z { using type = float; static constexpr std::string_view name = "z"; };
     // clang-format on
+    using Columns = std::tuple<X, Y, Z>;
 };
 
 struct Vel {
@@ -20,6 +22,7 @@ struct Vel {
     struct Y { using type = float; static constexpr std::string_view name = "vy"; };
     struct Z { using type = float; static constexpr std::string_view name = "vz"; };
     // clang-format on
+    using Columns = std::tuple<X, Y, Z>;
 };
 
 struct Force {
@@ -28,6 +31,7 @@ struct Force {
     struct Y { using type = float; static constexpr std::string_view name = "fy"; };
     struct Z { using type = float; static constexpr std::string_view name = "fz"; };
     // clang-format on
+    using Columns = std::tuple<X, Y, Z>;
 };
 
 struct InvMass { using type = float; };

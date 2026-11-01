@@ -14,7 +14,7 @@ target("ForceFields.cpu")
     add_headerfiles("(forcefieldscpu/*.hpp)")
     -- Boundaries::Space: separations take the minimum image along periodic axes.
     -- ParticleDynamics: the stages act on particle columns and declare them.
-    add_deps("ForceFields", "Boundaries", "ParticleDynamics", "Tasks", {public = true})
+    add_deps("ForceFields", "Boundaries", "ParticleDynamics", "Parallel.cpu", "Tasks", {public = true})
 
 target("ForceFields.tests")
     add_rules("lab.test")

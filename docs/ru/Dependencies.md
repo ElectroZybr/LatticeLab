@@ -58,12 +58,12 @@ flowchart TD
 
     Integrators --> ParticleDynamics
     ForceFields --> Boundaries
-    ParticleDynamics --> Data & Parallel
+    ParticleDynamics --> Parallel
     Boundaries --> ParticleDynamics
 
     Algorithms --> Tasks
     Geometry --> Data
-    Parallel --> Transfer
+    Parallel --> Data
     Machine --> Transfer
     Data --> Transfer
     Data -. цикл .- Wgpu

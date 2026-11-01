@@ -4,7 +4,8 @@ target("Integrators")
     add_files("integrators/*.cpp")
     add_headerfiles("(integrators/*.hpp)")
     add_includedirs(".", {public = true})
-    add_deps("ParticleDynamics", {public = true})
+    -- Parallel.cpu: половины схем — ядра над полями частей.
+    add_deps("ParticleDynamics", "Parallel.cpu", {public = true})
     -- Header-only Lattice::PipelineAPI; no runtime linkage.
     add_packages("lattice", {links = {}, syslinks = {}, public = true})
 

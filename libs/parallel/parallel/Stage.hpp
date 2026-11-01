@@ -6,12 +6,18 @@
 #include <vector>
 
 #include <Lattice/kernel/PipelineAPI.hpp>
+#include <lattice-tools/TypeName.hpp>
 
 namespace Parallel {
 
-/// Колонки, которые стадия читает и пишет, — по именам.
+/// Какие строки видит строка стадии: только себя, соседей в радиусе, все строки всех частей.
+enum class Reach { Rows, Neighbors, All };
+
+/// Что стадия читает и пишет — колонки или поля по именам — и какие строки видит.
 struct StageAccess {
     std::vector<std::string_view> reads, writes;
+    Reach reach = Reach::Rows;
+    float radius = 0.0f; // для Reach::Neighbors
 
     /// Одна пишет то, что другая читает или пишет: их порядок важен, вместе их не запустить.
     bool conflicts(const StageAccess& other) const {
@@ -32,8 +38,23 @@ std::vector<std::string_view> columns() {
     return {Tags::name...};
 }
 
+/// Имена полей по тегам: поле — колонки, которые пишутся вместе (Data::Field).
+template<class... Tags>
+std::vector<std::string_view> fields() {
+    return {Lattice::typeName<Tags>()...};
+}
+
 /// Стадия конвейера, которая объявляет свой доступ: по нему исполнитель строит зависимости.
 struct StageAPI : Lattice::PipelineAPI { virtual StageAccess access() const = 0; };
+
+/// Модель стадии: что читает и пишет. Ядра на устройствах — отдельные типы рядом с ней
+/// (`Cpu::KernelAPI`, позже `Wgpu::KernelAPI`); исполнитель выбирает, где запустить.
+struct StageModelAPI {
+    virtual ~StageModelAPI() = default;
+    virtual StageAccess access() const = 0;
+    /// Раз за шаг до ядер любой части, на одном потоке: ядра потом только читают модель.
+    virtual void prepare() {}
+};
 
 /// Волна каждой стадии в порядке конвейера: на одну позже последней более ранней стадии, с
 /// которой она конфликтует. Стадии одной волны независимы и могут идти одновременно.

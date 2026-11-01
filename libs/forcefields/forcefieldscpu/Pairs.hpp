@@ -22,4 +22,9 @@ struct Forces { std::span<float> x, y, z; };
 double addPairForces(const LennardJones& potential, const Boundaries::Space& space, Positions positions, Forces forces,
                      size_t begin, size_t end);
 
+/// The same when rows are split into parts: rows [begin, end) of part `own` feel every row of
+/// every part, summed in part order — the same sum as over one table of the parts in a row.
+double addPairForces(const LennardJones& potential, const Boundaries::Space& space, std::span<const Positions> parts,
+                     size_t own, Forces forces, size_t begin, size_t end);
+
 }

@@ -18,9 +18,9 @@ constexpr size_t Chunk = 256;
 // Calls apply(index, contact, material) for every particle closer than `within` to a
 // surface (or inside a wall), with the contact's distance and normal filled in.
 template<class Apply>
-void forNear(const Geometry& geometry_, const std::vector<Material>& materials_, std::span<float> px,
-             std::span<float> py, std::span<float> pz, float within, Apply&& apply) {
-    struct { std::span<float> x, y, z; } p{px, py, pz};
+void forNear(const Geometry& geometry_, const std::vector<Material>& materials_, std::span<const float> px,
+             std::span<const float> py, std::span<const float> pz, float within, Apply&& apply) {
+    struct { std::span<const float> x, y, z; } p{px, py, pz};
     std::array<float, Chunk> distance;
     std::array<uint32_t, Chunk> material;
     std::array<uint32_t, Chunk> selected;
@@ -75,18 +75,26 @@ Walls::Columns Walls::columns(Data::SoA& particles, size_t begin, size_t end, bo
 }
 
 void Walls::addForces(Data::SoA& particles, size_t begin, size_t end) const {
-    if (forceRange_ <= 0.0f) return;
     const Columns p = columns(particles, begin, end, false, true);
-    forNear(geometry_, materials_, p.x, p.y, p.z, forceRange_,
-            [&](size_t i, const Contact& contact, const Material& material) {
-                if (material.law != Laws::Soft::id) return;
-                const glm::vec3 force = Laws::Soft::force(contact, material);
-                p.fx[i] += force.x, p.fy[i] += force.y, p.fz[i] += force.z;
-            });
+    addForces(p.x, p.y, p.z, p.fx, p.fy, p.fz);
 }
 
 void Walls::constrain(Data::SoA& particles, size_t first, size_t last) const {
-    const Columns p = columns(particles, first, last, true, false);
+    constrain(columns(particles, first, last, true, false));
+}
+
+void Walls::addForces(std::span<const float> x, std::span<const float> y, std::span<const float> z, std::span<float> fx,
+                      std::span<float> fy, std::span<float> fz) const {
+    if (forceRange_ <= 0.0f) return;
+    forNear(geometry_, materials_, x, y, z, forceRange_,
+            [&](size_t i, const Contact& contact, const Material& material) {
+                if (material.law != Laws::Soft::id) return;
+                const glm::vec3 force = Laws::Soft::force(contact, material);
+                fx[i] += force.x, fy[i] += force.y, fz[i] += force.z;
+            });
+}
+
+void Walls::constrain(const Columns& p) const {
     std::array<float, Chunk> distance;
     std::array<uint32_t, Chunk> material;
     // Particles of the chunk in Hard walls: their index, position, distance, normal.
