@@ -4,6 +4,10 @@
 
 ## Не выпущено
 
+- **добавлено** Ядра стадий на GPU над полями частей: `Parallel::Wgpu::KernelAPI`, `PartIo`,
+  `Uniforms`; половины Verlet и KDK (`Integrators.wgpu`), `Boundaries::Wgpu::Wrap`,
+  `WallConstraint`, `WallForce`, `ForceFields::Wgpu::Pairs` (`ForceFields.wgpu`). Совпадают с CPU
+  с точностью округления.
 - **добавлено** Стадии над полями частей: `Boundaries::Wrap`, `WallConstraint`, `WallForce` и
   `ForceFields::Pairs` с ядрами CPU; `Parallel::Cpu::run(team, kernel, io)` — строки части на
   потоках; `StageModelAPI::prepare()`; `Data::carry` — строки прежней версии поля в новую.

@@ -53,6 +53,8 @@ public:
         return *walls_;
     }
 
+    const Domain& domain() const noexcept { return domain_; }
+
     Material material() const {
         if (law == "soft") return Laws::Soft::make(stiffness, range, exponent);
         if (law == "open") return Laws::Open::make();

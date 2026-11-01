@@ -47,6 +47,8 @@ struct Wrap;                    // Pos → Pos: заворот по период
 struct WallConstraint;          // Pos, Vel → Pos, Vel: жёсткие стенки; prepare() — стенки до ядер
 struct WallForce;               // Pos, Force → Force: мягкий слой
 namespace Cpu { class Wrap; class WallConstraint; class WallForce; } // ядра; Walls::constrain(Columns), addForces(spans)
+namespace Wgpu { class Wrap; class WallConstraint; class WallForce; } // те же на GPU (boundarieswgpu/Stages.hpp, шейдеры Field*.wgsl);
+                                                                      // Surfaces — геометрия и материал на устройстве, следуют домену
 
 namespace Wgpu {                // Boundaries.wgpu
 class GpuGeometry;              // программа на устройстве

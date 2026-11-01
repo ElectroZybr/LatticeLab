@@ -16,10 +16,18 @@ target("ForceFields.cpu")
     -- ParticleDynamics: the stages act on particle columns and declare them.
     add_deps("ForceFields", "Boundaries", "ParticleDynamics", "Parallel.cpu", "Tasks", {public = true})
 
+-- Силы на GPU над полями частей: шейдеры — файлы в shaders/.
+target("ForceFields.wgpu")
+    set_kind("static")
+    add_files("forcefieldswgpu/*.cpp")
+    add_headerfiles("(forcefieldswgpu/*.hpp)")
+    add_defines("FORCEFIELDS_SHADERS=\"" .. path.join(os.scriptdir(), "shaders"):gsub("\\", "/") .. "\"")
+    add_deps("ForceFields.cpu", "Parallel.wgpu", {public = true})
+
 target("ForceFields.tests")
     add_rules("lab.test")
     add_files("tests/*.cpp")
-    add_deps("ForceFields.cpu")
+    add_deps("ForceFields.cpu", "ForceFields.wgpu")
 
 -- xmake run ForceFields.bench [name]
 target("ForceFields.bench")

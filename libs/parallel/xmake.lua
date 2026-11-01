@@ -11,6 +11,12 @@ target("Parallel.cpu")
     -- Ядра над полями частей: виды полей — из Data.
     add_deps("Parallel", "Tasks", "Data", {public = true})
 
+-- Ядра над полями частей на GPU.
+target("Parallel.wgpu")
+    set_kind("headeronly")
+    add_headerfiles("(parallelwgpu/*.hpp)")
+    add_deps("Parallel", "Data.wgpu", {public = true})
+
 target("Parallel.tests")
     add_rules("lab.test")
     add_files("tests/*.cpp")
