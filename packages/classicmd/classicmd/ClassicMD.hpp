@@ -27,19 +27,6 @@
 
 namespace ClassicMD {
 
-/// Classical MD simulation. A step is its integrator's step: the scheme runs the step
-/// pipeline (boundaries, forces) between its halves. The integrator is assigned, not owned
-/// (setIntegrator): replacing it leaves the simulation running; without one a step does
-/// nothing. run() steps with a fixed period until requestStop(), or back to back while
-/// steps asked by runSteps() remain; composition decides whether it runs as a service.
-///
-/// The thread running run() owns the state. Everything else changes it through the
-/// command queue it serves: extra steps and parameters run between steps. Without run()
-/// commands execute at once on their callers, one at a time.
-///
-/// Readers get, in memory of `host`: the particles (x, y, z, DataId) after every step, copied
-/// into a free buffer of a table (none free — the step publishes nothing), the elements and
-/// the boundaries when they change.
 class ClassicMD final : public ParticleDynamics::ParticleSourceAPI,
                         public Boundaries::BoundarySourceAPI,
                         public Async::ProgressAPI {
@@ -59,8 +46,6 @@ public:
         publish();
     }
 
-    /// Use `integrator` from the next step; returns once the current step is over, so the
-    /// old one may go right after.
     void setIntegrator(ParticleDynamics::IntegratorAPI* integrator) {
         commands_.call([&] { integrator_ = integrator; });
     }
@@ -97,7 +82,6 @@ public:
         }
     }
 
-    /// `count` steps back to back, from the owner thread; without run() — at once, here.
     void runSteps(uint64_t count) {
         if (!integrator_) throw Lattice::Exception<ClassicMD>("no integrator to run");
         runFrom_ = steps_.load();
@@ -136,7 +120,6 @@ public:
     const Data::Table::View& particleView() const override { return view_; }
     Transfer::Source* kinds() override { return elements_ ? &elementSource_ : nullptr; }
     std::span<const Data::ColumnInfo> kindColumns() const override { return elementSchema_; }
-    /// Without a domain nothing is published here.
     Transfer::Source& boundaries() override { return boundaries_; }
 
     [[nodiscard]] size_t steps() const noexcept { return steps_; }

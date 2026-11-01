@@ -28,21 +28,32 @@ class WallLaws final {
 public:
     explicit WallLaws(const Domain& domain) : domain_(domain) {}
 
-    /// Normal velocity kept by a hard wall: 1 — elastic, 0 — the atom stops at the wall.
+    /// `hard` — atoms bounce off the surface; `soft` — a repulsive layer pushes them back
+    /// before it; `open` — they pass.
+    static constexpr const char* LawNames[] = {"hard", "soft", "open"};
+    std::string law = "hard";
+    /// Hard: normal velocity kept, 1 — elastic, 0 — the atom stops at the wall.
     float restitution = 1.0f;
+    /// Soft: U = stiffness / exponent · (range − d)^exponent inside the layer of thickness range.
+    float stiffness = 100.0f;
+    float range = 0.2f;
+    float exponent = 2.0f;
 
-    void setRestitution(float value) {
-        restitution = value;
-        walls_.reset();
-    }
+    /// After a change of any law param: walls() builds the walls anew.
+    void changed() { walls_.reset(); }
 
     const Boundaries::Cpu::Walls& walls() {
         if (!walls_ || built_ != domain_.version()) {
-            walls_.emplace(domain_.geometry(), particleLayout(),
-                           std::vector<Boundaries::Material>{Boundaries::Laws::Hard::make(restitution)});
+            walls_.emplace(domain_.geometry(), particleLayout(), std::vector<Boundaries::Material>{material()});
             built_ = domain_.version();
         }
         return *walls_;
+    }
+
+    Boundaries::Material material() const {
+        if (law == "soft") return Boundaries::Laws::Soft::make(stiffness, range, exponent);
+        if (law == "open") return Boundaries::Laws::Open::make();
+        return Boundaries::Laws::Hard::make(restitution);
     }
 
 private:

@@ -13,11 +13,11 @@
 ClassicMD::Universe1 [service]           шаг: integrator.step()
 ├── commands, data, atoms
 ├── space            Domain              shape (строка, свой сеттер), size, periodic
-│   └── laws         WallLaws            материалы стенок: restitution [0..1], soft: stiffness, range
+│   └── laws         WallLaws            law ∈ {hard, soft, open}; hard: restitution [0..1], soft: stiffness, range, exponent
 ├── integrator       slot IntegratorAPI  Verlet: dt — predict → step.run() → correct
 └── step             Pipeline            всё между половинами интегратора, по порядку детей
     ├── boundary     Pipeline            BoundaryCondition: wrap (PeriodicWrap), walls (HardWalls)
-    └── forces       Pipeline            ForceField: walls (SoftWalls); позже LJ, coulomb
+    └── forces       Pipeline            ForceField: walls (SoftWalls), lj (PairForces); позже coulomb
 ```
 
 - [x] **Язык форм** (`libs/boundaries`, модель) — `space.shape "rounded(sphere(25) + cylinder(5, 100), 1)"`.
@@ -32,7 +32,8 @@ ClassicMD::Universe1 [service]           шаг: integrator.step()
   - [ ] `periodic` — когда у параметров будет `bvec3`
   - [x] `WallLaws` (ребёнок `space`) — данные стенок: материалы и `Cpu::Walls`, следует версии `Domain`; `restitution [0..1]`
   - [x] Контракты стадий в `ParticleDynamics`: `ForceField` и `BoundaryCondition` (оба — `PipelineAPI`); `PeriodicWrap`, `HardWalls` — граничные условия, `SoftWalls` — сила
-  - [ ] Мягкий слой и материалы по поверхностям в параметрах законов
+  - [x] Мягкий слой в параметрах законов: `law ∈ {hard, soft, open}`, `stiffness`, `range`, `exponent`; тест — атом разворачивается в слое, не касаясь поверхности (2026-10-31)
+  - [ ] Материалы по поверхностям: свой закон у части формы
   - [x] `step` — `Pipeline` с группами `boundary` и `forces`
   - [x] Переходник `Boundary` и узлы `geometry`/`walls` удалены
   - [x] Имена столбцов уникальны: тег объявляет `name` (`x`, `vx`, `fx`), `SoA` отказывает на повторе
@@ -82,5 +83,9 @@ ClassicMD::Universe1 [service]           шаг: integrator.step()
 `libs/forcefields` ([границы модулей](Infrastructure.md#границы-модулей)).
 
 - [ ] **ForceFields** — новая реализация: контракт потенциала в `libs/`, варианты в пакете
+  - [x] `libs/forcefields`: `LennardJones` (модель) и `addPairForces` полным перебором (`.cpu`), минимальный образ по периодическим осям; тесты — F = −dU/dr, сумма сил ноль, пара через шов; бенч: 1000 частиц — 12,6 мс на одном потоке, 1,9 мс на 16 (2026-10-31)
+  - [x] Стадия `step/forces/lj` в ClassicMD (`epsilon`, `sigma`, `cutoff`); атомы расставляются не ближе σ; шаг по умолчанию 0.002 — при 0.01 атомы разлетаются, тест на сохранение полной энергии (2026-10-31)
+  - [ ] Сетка соседей вместо перебора — пункт «Сетка соседей по Space»
+  - [ ] Кулон, связи; энергия стадии для наблюдения в CLI
 - [ ] **Интеграторы как варианты пакетов** — один код, несколько сборок (CPU / CUDA)
 - [x] **NeighborList удалён** — сетка соседей вернётся по `Space`

@@ -12,6 +12,7 @@
 #include <classicmd/AtomData.hpp>
 #include <classicmd/AtomStorage.hpp>
 #include <classicmd/BoundaryConditions.hpp>
+#include <classicmd/PairForces.hpp>
 #include <classicmd/WallForces.hpp>
 #include <classicmd/WallLaws.hpp>
 #include <classicmd/Domain.hpp>
@@ -118,7 +119,8 @@ TEST(ClassicMD_wallsFollowTheDomainAndTheirLaws, Lattice::Fixture) {
     world.simulation.step();
     REQUIRE((world.simulation.boundaries().latest()->stamp().version > version),
             "a new shape is a new version for readers");
-    world.laws.setRestitution(0.5f);
+    world.laws.restitution = 0.5f;
+    world.laws.changed();
     const float before = world.kineticEnergy();
     for (int i = 0; i < 2000; ++i) world.simulation.step();
     float deepest = 0.0f;
@@ -135,12 +137,56 @@ TEST(ClassicMD_hardWallReflectsWithRestitution, Lattice::Fixture) {
     world.atoms.add({0, 0, 0}, {1, 0, 0});
     world.atoms.at<InvMass>(0) = 1.0f;
     world.verlet.dt = 0.01f;
-    world.laws.setRestitution(0.5f);
+    world.laws.restitution = 0.5f;
+    world.laws.changed();
     for (int i = 0; i < 200; ++i) world.simulation.step();
     const auto position = world.atoms.get<Pos>(0);
     const auto velocity = world.atoms.get<Vel>(0);
     REQUIRE((std::abs(velocity.x + 0.5f) < 1e-3f), "the normal velocity is reflected and halved");
     REQUIRE((std::abs(position.x - 1.25f) < 0.02f), "the atom comes back from the wall");
+}
+
+/// A soft wall turns the atom inside its layer: it never touches the surface and leaves at its speed.
+TEST(ClassicMD_softWallTurnsTheAtomBeforeTheSurface, Lattice::Fixture) {
+    World world;
+    world.atoms.add({0, 0, 0}, {1, 0, 0});
+    world.atoms.at<InvMass>(0) = 1.0f;
+    world.verlet.dt = 0.005f;
+    world.laws.law = "soft";
+    world.laws.range = 0.3f;
+    world.laws.stiffness = 200.0f;
+    world.laws.changed();
+    // Out at t = 1.2, in the layer, back at x = 0 well before t = 3.
+    float closest = 1.0f;
+    for (int i = 0; i < 500; ++i) {
+        world.simulation.step();
+        closest = std::min(closest, world.domain.geometry().distance(world.atoms.get<Pos>(0)));
+    }
+    REQUIRE((closest > 0.0f && closest < 0.3f), "turned inside the layer, never at the surface");
+    REQUIRE((std::abs(world.atoms.get<Vel>(0).x + 1.0f) < 1e-2f), "a soft wall keeps the speed");
+}
+
+/// Lennard-Jones with the defaults of the package (σ 0.2, ε 1, dt 0.002): kinetic plus pair
+/// energy stays where it was, and atoms placed apart never meet closer than their size allows.
+TEST(ClassicMD_pairForcesKeepTheTotalEnergy, Lattice::Fixture) {
+    World world;
+    ClassicMD::PairForces pairs{world.atoms, world.domain, world.team};
+    world.forces.setStages({&world.softWalls, &pairs});
+    ClassicMD::fillRegion(world.atoms, world.domain, 300, 0.05f, 1.0f, pairs.potential.sigma);
+    REQUIRE((world.atoms.mobileCount() == 300));
+    world.verlet.dt = ClassicMD::PairForces::StableStep;
+    const auto total = [&] {
+        std::vector<float> fx(world.atoms.size()), fy(fx), fz(fx);
+        const double potential = ForceFields::Cpu::addPairForces(
+            pairs.potential, world.domain.space(),
+            {world.atoms.span<Pos::X>(), world.atoms.span<Pos::Y>(), world.atoms.span<Pos::Z>()}, {fx, fy, fz}, 0,
+            world.atoms.size());
+        return world.kineticEnergy() + float(potential);
+    };
+    const float before = total();
+    for (int i = 0; i < 2000; ++i) world.simulation.step();
+    // dt 0.005 drifts by half in these 2000 steps, 0.01 blows the atoms apart.
+    REQUIRE((std::abs(total() - before) < 0.03f * std::abs(before)), "the total energy is kept");
 }
 
 TEST(ClassicMD_commandsRunOnTheSimulationThread, Lattice::Fixture) {

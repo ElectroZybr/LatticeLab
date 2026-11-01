@@ -1,0 +1,27 @@
+-- Forces between particles: the model and its executors side by side, as in boundaries.
+--   ForceFields      model: potentials as plain values, the force and energy of a pair
+--   ForceFields.cpu  executors on the CPU over position and force columns
+-- Plain C++: no Lattice runtime, no domain (atoms) and no rendering.
+target("ForceFields")
+    set_kind("headeronly")
+    add_headerfiles("(forcefields/*.hpp)")
+    add_includedirs(".", {public = true})
+    add_packages("glm", {public = true})
+
+target("ForceFields.cpu")
+    set_kind("static")
+    add_files("forcefieldscpu/*.cpp")
+    add_headerfiles("(forcefieldscpu/*.hpp)")
+    -- Boundaries::Space: separations take the minimum image along periodic axes.
+    add_deps("ForceFields", "Boundaries", {public = true})
+
+target("ForceFields.tests")
+    add_rules("lab.test")
+    add_files("tests/*.cpp")
+    add_deps("ForceFields.cpu")
+
+-- xmake run ForceFields.bench [name]
+target("ForceFields.bench")
+    add_rules("lab.bench")
+    add_files("bench/*.cpp")
+    add_deps("ForceFields.cpu", "Tasks")

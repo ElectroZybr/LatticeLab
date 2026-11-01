@@ -3,17 +3,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 #include "Pool.hpp"
 
 namespace Tasks {
 
-/// The share of a pool one task runs on: how many of its threads split the task's rows.
-/// `workers` is chosen by hand for now (0 — a thread per core of the pool: its other
-/// threads share cores and add little to streaming kernels); a scheduler will set it later.
-/// Work too small to share runs on fewer threads: below `grain` rows per thread the
-/// synchronization costs more than the thread adds (Integrators.bench: 100 000 rows run
-/// best on 4–8 threads, not 16).
 class Team {
 public:
     explicit Team(Pool& pool, uint32_t workers = 0, uint32_t grain = 16384)
@@ -23,15 +18,19 @@ public:
     uint32_t grain;
 
     Pool& pool() const noexcept { return *pool_; }
-    /// Threads a task of `rows` rows runs on.
-    size_t threadsFor(size_t rows) const noexcept {
+    size_t threadsFor(size_t rows, size_t rowCost = 1) const noexcept {
         const size_t chosen = workers ? std::min<size_t>(workers, pool_->threads()) : pool_->cores();
-        return std::clamp<size_t>(rows / std::max<size_t>(grain, 1), 1, chosen);
+        return std::clamp<size_t>(rows * std::max<size_t>(rowCost, 1) / std::max<size_t>(grain, 1), 1,
+                                  std::min(chosen, std::max<size_t>(rows, 1)));
     }
-    /// `kernel(begin, end)` over [0, rows): on the calling thread alone or split over the team.
+
     template<class Kernel>
     void forRows(size_t rows, Kernel&& kernel) const {
-        const size_t threads = threadsFor(rows);
+        forRows(rows, 1, std::forward<Kernel>(kernel));
+    }
+    template<class Kernel>
+    void forRows(size_t rows, size_t rowCost, Kernel&& kernel) const {
+        const size_t threads = threadsFor(rows, rowCost);
         if (threads <= 1) {
             if (rows) kernel(size_t(0), rows);
             return;

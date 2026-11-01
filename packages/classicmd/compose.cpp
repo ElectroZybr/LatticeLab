@@ -4,6 +4,7 @@
 #include <classicmd/AtomStorage.hpp>
 #include <classicmd/BoundaryConditions.hpp>
 #include <classicmd/Domain.hpp>
+#include <classicmd/PairForces.hpp>
 #include <classicmd/WallForces.hpp>
 #include <classicmd/WallLaws.hpp>
 #include <classicmd/ClassicMD.hpp>
@@ -37,6 +38,8 @@ auto composeIntegrator(NodeBuild& slot) {
         slot.require<ClassicMD::AtomStorage>("atoms"), slot.require<Lattice::PipelineAPI>("step"),
         slot.require<Tasks::Team>("threads"));
     integrator.executeOn(slot.require<Tasks::Queue>("commands"));
+    // Lennard-Jones of the step needs a short one.
+    integrator->dt = ClassicMD::PairForces::StableStep;
     integrator.param("dt", &Integrator::dt).range(1e-6f, 0.1f);
     return integrator;
 }
@@ -106,13 +109,25 @@ extern "C" void compose(NodeBuild root) {
                 });
     auto laws = region.emplace<ClassicMD::WallLaws>("laws", space);
     laws.executeOn(commands);
-    laws.param("restitution", &ClassicMD::WallLaws::restitution,
-               [](ClassicMD::WallLaws& walls, const float& value) -> Lattice::ParamResult {
-                   walls.setRestitution(value);
-                   return {};
-               })
-        .range(0.0f, 1.0f);
-    ClassicMD::fillRegion(*atoms, *space, 1000, 0.05f, 1.0f);
+    // Every law param builds the walls anew; a hard wall reads restitution, a soft one the rest.
+    const auto lawParam = [&laws](std::string_view name, auto member) {
+        using Value = std::remove_cvref_t<decltype(std::declval<ClassicMD::WallLaws&>().*member)>;
+        return laws.param(name, member,
+                          [member](ClassicMD::WallLaws& walls, const Value& value) -> Lattice::ParamResult {
+                              walls.*member = value;
+                              walls.changed();
+                              return {};
+                          });
+    };
+    lawParam("law", &ClassicMD::WallLaws::law)
+        .choices(
+            {ClassicMD::WallLaws::LawNames[0], ClassicMD::WallLaws::LawNames[1], ClassicMD::WallLaws::LawNames[2]});
+    lawParam("restitution", &ClassicMD::WallLaws::restitution).range(0.0f, 1.0f);
+    lawParam("stiffness", &ClassicMD::WallLaws::stiffness).range(1e-3f, 1e6f);
+    lawParam("range", &ClassicMD::WallLaws::range).range(1e-3f, 10.0f);
+    lawParam("exponent", &ClassicMD::WallLaws::exponent).range(1.0f, 12.0f);
+    // Atoms no closer than the size of one: pair forces would throw them apart.
+    ClassicMD::fillRegion(*atoms, *space, 1000, 0.05f, 1.0f, 0.2f);
 
     // The step: everything between the integrator's halves, in tree order.
     auto step = root.branch("step");
@@ -124,6 +139,12 @@ extern "C" void compose(NodeBuild root) {
     boundaries.construct<Pipeline, PipelineAPI>();
     auto forces = step.branch("forces");
     forces.emplace<ClassicMD::SoftWalls, ParticleDynamics::ForceField, PipelineAPI>("walls", atoms, laws, threads);
+    // Lennard-Jones between atoms: the well depth, the size of an atom, how far a pair feels.
+    auto pairs = forces.emplace<ClassicMD::PairForces, ParticleDynamics::ForceField, PipelineAPI>("lj", atoms, space, threads);
+    pairs.executeOn(commands);
+    pairs.param("epsilon", pairs->potential.epsilon).range(0.0f, 1e3f);
+    pairs.param("sigma", pairs->potential.sigma).range(1e-3f, 10.0f);
+    pairs.param("cutoff", pairs->potential.cutoff).range(1e-3f, 30.0f);
     forces.construct<Pipeline, PipelineAPI>();
     step.construct<Pipeline, PipelineAPI>();
 

@@ -10,14 +10,15 @@ ClassicMD:<name> [service]     ClassicMD (shared ParticleSourceAPI, BoundarySour
 ├── AtomData:data              NamedSoA, Table (view/addRow)
 ├── AtomStorage:atoms          ParticleStorage, Table (view/addRow)
 ├── space                      Domain: коробка (origin, size) и SDF-форма сосуда
-│   └── laws                   WallLaws: материалы стенок (restitution [0..1]) — данные
+│   └── laws                   WallLaws: закон стенок law ∈ {hard, soft, open}; hard — restitution [0..1], soft — stiffness, range, exponent — данные
 ├── step                       Pipeline: всё между половинами интегратора, по порядку детей
 │   ├── boundary               Pipeline
 │   │   ├── wrap               PeriodicWrap (BoundaryCondition) — заворот по периодическим осям
 │   │   └── walls              HardWalls (BoundaryCondition) — выталкивание и отражение
 │   └── forces                 Pipeline
-│       └── walls              SoftWalls (ForceField) — мягкий слой стенок
-└── integrator                 слот IntegratorAPI: Verlet (dt) — predict → step.run() → correct
+│       ├── walls              SoftWalls (ForceField) — мягкий слой стенок
+│       └── lj                 PairForces (ForceField) — Леннард-Джонс между атомами: epsilon, sigma, cutoff
+└── integrator                 слот IntegratorAPI: Verlet (dt, по умолчанию 0.002) — predict → step.run() → correct
 ```
 
 Шаг ведёт интегратор: его схема решает, когда двигать частицы, а когда выполнить `step`.

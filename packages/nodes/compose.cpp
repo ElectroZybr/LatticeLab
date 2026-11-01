@@ -32,10 +32,12 @@ size_t coresOf(const Lattice::SystemInfo::MachineInfo& machine, const Lattice::S
     return cores;
 }
 
-// A device goes after its consumers: it closes the transport into its memory and serves
-// it until drained — maintain no longer serves a retiring node.
+// A device serves its memory every maintain: deliveries and the device's completions (a GPU
+// copy starts and finishes only there). It goes after its consumers: it closes the transport
+// into its memory and serves it until drained — maintain no longer serves a retiring node.
 template<class Device>
-void closeOnRetire(Lattice::ObjectBuild<Device>& device) {
+void serveMemory(Lattice::ObjectBuild<Device>& device) {
+    device.onMaintain([](Device& self) { self.memory().progress(); });
     device.onRetire([](Device& self) { self.memory().close(); });
     device.readyToDestroy([self = device.ref()](const Device&) {
         self->memory().progress();
@@ -128,7 +130,7 @@ auto composeSelf(NodeBuild& slot) {
                                                     self.pool().cores(), self.pool().spin().count())});
         });
         cpu.status(cpu->status);
-        closeOnRetire(cpu);
+        serveMemory(cpu);
     }
 
     // GPUs share one instance of the process: the adapters come from it.
@@ -142,7 +144,7 @@ auto composeSelf(NodeBuild& slot) {
         context.emit(Lattice::Value{self.device().resources().report()});
     });
     gpu.status(gpu->status);
-    closeOnRetire(gpu);
+    serveMemory(gpu);
     return node;
 }
 

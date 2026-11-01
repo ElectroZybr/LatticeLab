@@ -18,7 +18,7 @@ controller = "TrackballCamera"          # FreeCamera, OrbitCamera, TrackballCame
 kind = "DataId"
 color = "table.Color"
 radius = "table.Radius"
-radiusScale = 0.25
+radiusScale = 0.056                     # Radius 2 → 0.11: half the Lennard-Jones well distance (σ 0.2)
 
 # The walls of the published boundaries, a surface built on the GPU.
 [Shell.render.main.Walls.vessel]

@@ -3,7 +3,7 @@ target("ClassicMD.core")
     set_kind("headeronly")
     add_headerfiles("(classicmd/*.hpp)")
     add_includedirs(".", {public = true})
-    add_deps("Data", "ParticleDynamics", "Integrators", "Tasks", "Boundaries.cpu", {public = true})
+    add_deps("Data", "ParticleDynamics", "Integrators", "Tasks", "Boundaries.cpu", "ForceFields.cpu", {public = true})
     -- Header-only Lattice::PipelineAPI; no runtime linkage.
     add_packages("lattice", {links = {}, syslinks = {}, public = true})
 
