@@ -28,7 +28,7 @@ void rejects(F&& action) {
     REQUIRE(failed);
 }
 Transfer::Snapshot fill(Array& data, float value, Async::Completion done = {}) {
-    auto write = data.tryWrite();
+    auto write = data.write();
     REQUIRE(write.has_value());
     std::ranges::fill(write->values(), value);
     return write->publish(Transfer::Changes::full(), done);
@@ -88,15 +88,15 @@ TEST(Parallel_exactAccessUsesExistingReplicaAndRejectsLatest, Lattice::Fixture) 
     auto next = fill(data, 2);
     Transfer::Replica replica{data.source().dataset(), host.domain()};
     REQUIRE(replica.publish(first) == Transfer::Replica::Result::Published);
-    auto read = replica.tryRead();
+    auto read = replica.read();
     exact.access().validate(*read);
     auto rw = Access::readWrite(first, Region::range(8, 2, 3));
     rw.validate(*read);
     REQUIRE(rw.conflicts(exact.access()));
     REQUIRE(!exact.access().conflicts(Access::read(first, Region::whole(8))));
     replica.publish(next);
-    rejects([&] { exact.access().validate(*replica.tryRead()); });
-    rejects([&] { exact.tryAcquire(next); });
+    rejects([&] { exact.access().validate(*replica.read()); });
+    rejects([&] { exact.acquire(next); });
     REQUIRE(Data::Cpu::ArrayAccess<float>::read(*read).values()[0] == 1);
 }
 
@@ -114,12 +114,12 @@ TEST(Parallel_sumWaitsForInputsAndPublishesAfterAllParts, Lattice::Fixture) {
         bound = true;
         return BindSum{c.size()}(reads, write);
     };
-    auto run = [&] { return Parallel::Cpu::tryExecute(pool, 4, c.source(), outputAccess(c), inputs, binder); };
+    auto run = [&] { return Parallel::Cpu::execute(pool, 4, c.source(), outputAccess(c), inputs, binder); };
     REQUIRE(run().status == Status::WaitingInputs && !bound);
-    REQUIRE(c.tryRead()->stamp() == old.stamp());
+    REQUIRE(c.read()->stamp() == old.stamp());
     producer.succeed();
     std::atomic<size_t> visited{0};
-    auto result = Parallel::Cpu::tryExecute(pool, 4, c.source(), outputAccess(c), inputs, [&](auto reads, auto& write) {
+    auto result = Parallel::Cpu::execute(pool, 4, c.source(), outputAccess(c), inputs, [&](auto reads, auto& write) {
         auto kernel = BindSum{c.size()}(reads, write);
         return [&, kernel](size_t begin, size_t end) {
             if (c.source().latest()->stamp() != old.stamp()) throw std::runtime_error("premature output publication");
@@ -128,15 +128,15 @@ TEST(Parallel_sumWaitsForInputsAndPublishesAfterAllParts, Lattice::Fixture) {
         };
     });
     REQUIRE(result.status == Status::Published && visited == c.size());
-    REQUIRE(c.tryRead()->stamp() == result.snapshot->stamp());
-    for (auto v : c.tryRead()->values()) REQUIRE(v == 5);
+    REQUIRE(c.read()->stamp() == result.snapshot->stamp());
+    for (auto v : c.read()->values()) REQUIRE(v == 5);
     Array::Read oldRead{old.read()};
     REQUIRE(oldRead.values()[0] == -1);
     // ReadWrite uses the old snapshot as an explicit input and a private full Write result.
     std::array inPlace{Dependency{*result.snapshot, Region::whole(c.size())}, inputs[0]};
-    auto replaced = Parallel::Cpu::tryExecute(pool, 4, c.source(), outputAccess(c), inPlace, BindSum{c.size()});
+    auto replaced = Parallel::Cpu::execute(pool, 4, c.source(), outputAccess(c), inPlace, BindSum{c.size()});
     REQUIRE(replaced.status == Status::Published);
-    for (auto v : c.tryRead()->values()) REQUIRE(v == 7);
+    for (auto v : c.read()->values()) REQUIRE(v == 7);
     Array::Read previous{result.snapshot->read()};
     REQUIRE(previous.values()[0] == 5);
 }
@@ -151,13 +151,13 @@ TEST(Parallel_failedProducerOrWorkerNeverReplacesOutput, Lattice::Fixture) {
                        Dependency{fill(b, 2, bad.completion()), Region::whole(b.size())}};
     bad.fail(std::make_exception_ptr(std::runtime_error("producer failed")));
     Tasks::Pool pool{4};
-    rejects([&] { Parallel::Cpu::tryExecute(pool, 4, c.source(), outputAccess(c), pending, BindSum{c.size()}); });
-    REQUIRE(c.tryRead()->stamp() == old.stamp());
+    rejects([&] { Parallel::Cpu::execute(pool, 4, c.source(), outputAccess(c), pending, BindSum{c.size()}); });
+    REQUIRE(c.read()->stamp() == old.stamp());
     waiting.succeed();
     std::array ready{Dependency{fill(a, 1), Region::whole(a.size())}};
     std::atomic<int> running{0};
     rejects([&] {
-        Parallel::Cpu::tryExecute(pool, 4, c.source(), outputAccess(c), ready, [&](auto, auto& output) {
+        Parallel::Cpu::execute(pool, 4, c.source(), outputAccess(c), ready, [&](auto, auto& output) {
             auto values = Data::Cpu::ArrayAccess<float>::write(output).values();
             return [&, values](size_t begin, size_t end) {
                 ++running;
@@ -170,27 +170,27 @@ TEST(Parallel_failedProducerOrWorkerNeverReplacesOutput, Lattice::Fixture) {
     });
     // Parts not yet started are skipped; those started are joined before the failure arrives.
     REQUIRE(running == 0, "no part runs once the failure reaches the caller");
-    REQUIRE(c.tryRead()->stamp() == old.stamp() && c.tryRead()->values()[0] == 9);
-    REQUIRE(c.tryWrite().has_value(), "abandoned private output returns to the existing pool");
+    REQUIRE(c.read()->stamp() == old.stamp() && c.read()->values()[0] == 9);
+    REQUIRE(c.write().has_value(), "abandoned private output returns to the existing pool");
 }
 
 TEST(Parallel_outputBackpressureAndEmptyOperation, Lattice::Fixture) {
     Transfer::Cpu::Provider host{{1}};
     Array c{Transfer::uniqueDataset(), host, 0, {.buffers = 1}};
-    auto held = c.tryWrite();
+    auto held = c.write();
     Tasks::Pool pool{1};
     bool ran = false;
     auto bind = [&](auto, auto& output) {
         REQUIRE(Data::Cpu::ArrayAccess<float>::write(output).size() == 0);
         return [&](size_t, size_t) { ran = true; };
     };
-    REQUIRE(Parallel::Cpu::tryExecute(pool, 1, c.source(), outputAccess(c), {}, bind).status == Status::Backpressure);
+    REQUIRE(Parallel::Cpu::execute(pool, 1, c.source(), outputAccess(c), {}, bind).status == Status::Backpressure);
     held.reset();
-    REQUIRE(Parallel::Cpu::tryExecute(pool, 1, c.source(), outputAccess(c), {}, bind).status == Status::Published);
-    REQUIRE(c.tryRead()->values().empty() && !ran);
+    REQUIRE(Parallel::Cpu::execute(pool, 1, c.source(), outputAccess(c), {}, bind).status == Status::Published);
+    REQUIRE(c.read()->values().empty() && !ran);
     rejects([&] {
-        Parallel::Cpu::tryExecute(pool, 1, c.source(), Access::write({7, 1}, c.layout().schema, Region::whole(0)), {},
-                                  bind);
+        Parallel::Cpu::execute(pool, 1, c.source(), Access::write({7, 1}, c.layout().schema, Region::whole(0)), {},
+                               bind);
     });
 }
 
@@ -221,24 +221,24 @@ TEST(Parallel_exactDependencyAcceptsDelayedCpuDelivery, Lattice::Fixture) {
     Async::CompletionSource producer;
     auto first = fill(a, 4, producer.completion());
     Dependency exact{first, Region::whole(a.size())};
-    REQUIRE(!delivered.tryRead());
+    REQUIRE(!delivered.read());
     producer.succeed();
-    REQUIRE(!delivered.tryRead());
+    REQUIRE(!delivered.read());
     domain.serve();
-    auto read = delivered.tryRead();
+    auto read = delivered.read();
     REQUIRE(read && read->storage().domain() == domain.provider().domain());
-    auto accepted = exact.tryAcquire(read->snapshot());
+    auto accepted = exact.acquire(read->snapshot());
     REQUIRE(accepted && accepted->stamp() == first.stamp());
     Tasks::Pool pool{2};
     {
         std::array inputs{Dependency{read->snapshot(), Region::whole(a.size())},
                           Dependency{fill(b, 6), Region::whole(b.size())}};
-        REQUIRE(Parallel::Cpu::tryExecute(pool, 2, c.source(), outputAccess(c), inputs, BindSum{c.size()}).status ==
+        REQUIRE(Parallel::Cpu::execute(pool, 2, c.source(), outputAccess(c), inputs, BindSum{c.size()}).status ==
                 Status::Published);
-        REQUIRE(c.tryRead()->values()[16] == 10);
+        REQUIRE(c.read()->values()[16] == 10);
         fill(a, 20);
         domain.serve();
-        rejects([&] { exact.tryAcquire(delivered.tryRead()->snapshot()); });
+        rejects([&] { exact.acquire(delivered.read()->snapshot()); });
     }
     read.reset();
     accepted.reset();
@@ -256,7 +256,7 @@ TEST(Parallel_domainMeshUsesTheSameExecutionContract, Lattice::Fixture) {
     using Format = Geometry::MeshFormat<Vertex>;
     Transfer::Cpu::Provider host{{1}};
     Mesh input{Transfer::uniqueDataset(), host, 3, 3}, output{Transfer::uniqueDataset(), host, 3, 3};
-    auto first = input.tryWrite(3, 3);
+    auto first = input.write(3, 3);
     auto initial = first->view();
     for (size_t i = 0; i < 3; ++i) {
         initial.vertices()[i] = {float(i), 2, 3};
@@ -289,19 +289,19 @@ TEST(Parallel_domainMeshUsesTheSameExecutionContract, Lattice::Fixture) {
         std::ranges::copy(source.indices(), target.indices().begin());
         return Translate{source, target};
     };
-    auto result = Parallel::Cpu::tryExecute(pool, 2, output.source(), declaration, dependencies, binder);
+    auto result = Parallel::Cpu::execute(pool, 2, output.source(), declaration, dependencies, binder);
     REQUIRE(result.status == Status::Published);
-    auto read = output.tryRead();
+    auto read = output.read();
     REQUIRE(read->view().vertices()[2][0] == 12 && read->view().indices()[2] == 2);
     const auto old = read->stamp();
     rejects([&] {
-        Parallel::Cpu::tryExecute(pool, 2, output.source(), declaration, dependencies, [&](auto reads, auto& write) {
+        Parallel::Cpu::execute(pool, 2, output.source(), declaration, dependencies, [&](auto reads, auto& write) {
             auto bound = binder(reads, write);
             bound.output.indices()[0] = 3;
             return bound;
         });
     });
-    REQUIRE(output.tryRead()->stamp() == old, "failed domain validation never publishes invalid geometry");
+    REQUIRE(output.read()->stamp() == old, "failed domain validation never publishes invalid geometry");
 }
 
 TEST(Parallel_opaqueInputDoesNotGainImplicitCpuAccess, Lattice::Fixture) {
@@ -317,11 +317,11 @@ TEST(Parallel_opaqueInputDoesNotGainImplicitCpuAccess, Lattice::Fixture) {
                                  Transfer::Changes::full(), produced.completion());
     std::array inputs{Dependency{remote, Region::whole(8)}, Dependency{fill(b, 2), Region::whole(8)}};
     Tasks::Pool pool{1};
-    REQUIRE(Parallel::Cpu::tryExecute(pool, 1, c.source(), outputAccess(c), inputs, BindSum{8}).status ==
+    REQUIRE(Parallel::Cpu::execute(pool, 1, c.source(), outputAccess(c), inputs, BindSum{8}).status ==
             Status::WaitingInputs);
     produced.succeed();
-    rejects([&] { Parallel::Cpu::tryExecute(pool, 1, c.source(), outputAccess(c), inputs, BindSum{8}); });
-    REQUIRE(!c.tryRead(), "native backend access must be established explicitly, no hidden readback");
+    rejects([&] { Parallel::Cpu::execute(pool, 1, c.source(), outputAccess(c), inputs, BindSum{8}); });
+    REQUIRE(!c.read(), "native backend access must be established explicitly, no hidden readback");
 }
 }
 
@@ -340,20 +340,19 @@ TEST(Parallel_executorRejectsUnsupportedOrInvalidOutputBeforePublication, Lattic
     const auto id = output.source().dataset();
     const auto schema = output.layout().schema;
     rejects([&] {
-        Parallel::Cpu::tryExecute(pool, 1, output.source(), Access::write(id, schema, Region::range(8, 0, 4)), {},
-                                  bind);
+        Parallel::Cpu::execute(pool, 1, output.source(), Access::write(id, schema, Region::range(8, 0, 4)), {}, bind);
     });
     rejects([&] {
-        Parallel::Cpu::tryExecute(pool, 1, output.source(), Access::write(id, schema, Region::unknown(8)), {}, bind);
+        Parallel::Cpu::execute(pool, 1, output.source(), Access::write(id, schema, Region::unknown(8)), {}, bind);
     });
     rejects([&] {
-        Parallel::Cpu::tryExecute(pool, 1, output.source(), Access::write(id, schema + 1, Region::whole(8)), {}, bind);
+        Parallel::Cpu::execute(pool, 1, output.source(), Access::write(id, schema + 1, Region::whole(8)), {}, bind);
     });
     rejects([&] {
-        Parallel::Cpu::tryExecute(pool, 1, output.source(), Access::readWrite(previous, Region::whole(8)), {}, bind);
+        Parallel::Cpu::execute(pool, 1, output.source(), Access::readWrite(previous, Region::whole(8)), {}, bind);
     });
-    REQUIRE(output.tryRead()->stamp() == previous.stamp());
+    REQUIRE(output.read()->stamp() == previous.stamp());
     output.close();
-    rejects([&] { Parallel::Cpu::tryExecute(pool, 1, output.source(), outputAccess(output), {}, bind); });
+    rejects([&] { Parallel::Cpu::execute(pool, 1, output.source(), outputAccess(output), {}, bind); });
 }
 }

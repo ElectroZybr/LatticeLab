@@ -55,8 +55,8 @@ public:
     }
 
     /// Последняя версия в host-памяти: колонки по Column<Tag>.
-    std::optional<Table::Read> tryRead() const {
-        if (auto lease = input_.tryRead()) return columns_.read(std::move(*lease));
+    std::optional<Table::Read> read() const {
+        if (auto lease = input_.read()) return columns_.read(std::move(*lease));
         return std::nullopt;
     }
 

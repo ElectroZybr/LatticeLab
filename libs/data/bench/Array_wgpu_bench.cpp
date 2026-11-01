@@ -40,7 +40,7 @@ void wait(Gpu::Transport& transport, Async::Completion completion) {
 }
 
 Transfer::Operation copy(Gpu::Transport& transport, const Transfer::Snapshot& snapshot, Transfer::BufferPool& pool) {
-    auto destination = pool.tryAcquire();
+    auto destination = pool.acquire();
     if (!destination) throw std::runtime_error("Unexpected array benchmark backpressure");
     const Transfer::ByteRange all{0, snapshot.layout().bytes};
     return transport.start({snapshot, Transfer::Candidate{snapshot, std::move(*destination)},
@@ -68,7 +68,7 @@ template<bool Typed>
 size_t roundtrip(RoundTrip& data, Trace& trace) {
     auto source = [&] {
         auto prepare = trace.span(Phase::Prepare);
-        auto write = data.array.tryWrite();
+        auto write = data.array.write();
         if (!write) throw std::runtime_error("Unexpected source backpressure");
         std::ranges::fill(write->values(), Coordinate{1, 2, 3});
         return write->publish();
@@ -114,7 +114,7 @@ size_t roundtrip(RoundTrip& data, Trace& trace) {
 
 struct Resident : RoundTrip {
     explicit Resident(size_t n) : RoundTrip(n) {
-        auto write = array.tryWrite();
+        auto write = array.write();
         std::ranges::fill(write->values(), Coordinate{1, 2, 3});
         auto operation = copy(transport, write->publish(), gpuPool);
         wait(transport, operation.completion());

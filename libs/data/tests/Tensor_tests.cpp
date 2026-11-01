@@ -34,12 +34,12 @@ TEST(Data_tensor_slices_keep_strides, Lattice::Fixture) {
 TEST(Data_tensor_resource_and_delivered_shape, Lattice::Fixture) {
     Transfer::Cpu::Provider host{{1}};
     Data::Tensor<float, 2> tensor{{61, 1}, host, {3, 2}};
-    auto write = tensor.tryWrite();
+    auto write = tensor.write();
     auto view = write->view();
     for (size_t i = 0; i < 3; ++i)
         for (size_t j = 0; j < 2; ++j) view(i, j) = float(10 * i + j);
     auto snapshot = write->publish();
-    REQUIRE(tensor.tryRead()->view()(2, 1) == 21.f);
+    REQUIRE(tensor.read()->view()(2, 1) == 21.f);
     Data::Tensor<float, 2>::Read delivered{snapshot.read(), {2, 3}};
     REQUIRE(delivered.view()(1, 0) == 11.f, "the reader's shape interprets the same elements");
     REQUIRE(rejects([&] { Data::Tensor<float, 2>::Read{snapshot.read(), {4, 2}}; }), "a shape of another size");

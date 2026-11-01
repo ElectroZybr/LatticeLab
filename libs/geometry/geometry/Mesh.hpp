@@ -73,12 +73,12 @@ public:
          size_t indexCapacity, Transfer::PoolLimits limits = {})
         : vertexCapacity_(vertexCapacity), indexCapacity_(indexCapacity),
           source_(dataset, provider, Format::layout(vertexCapacity, indexCapacity), limits) {}
-    std::optional<Write> tryWrite(size_t vertices, size_t indices, MeshTopology topology = MeshTopology::Triangles) {
+    std::optional<Write> write(size_t vertices, size_t indices, MeshTopology topology = MeshTopology::Triangles) {
         const auto header = Format::header(vertices, indices, vertexCapacity_, indexCapacity_, topology);
-        if (auto write = source_.tryWrite()) return Write{std::move(*write), header};
+        if (auto write = source_.write()) return Write{std::move(*write), header};
         return {};
     }
-    std::optional<Read> tryRead() const {
+    std::optional<Read> read() const {
         auto snapshot = source_.latest();
         if (!snapshot || snapshot->produced().status() == Async::Completion::Status::Pending) return {};
         return Read{snapshot->read(), typename Read::TrustedIndices{}}; // publication validated its indices

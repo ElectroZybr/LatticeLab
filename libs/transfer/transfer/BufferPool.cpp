@@ -33,7 +33,7 @@ BufferPool::BufferPool(StorageProviderAPI& provider, Layout layout, PoolLimits l
     state_->free.reserve(limits.buffers);
 }
 BufferPool::~BufferPool() { close(); }
-std::optional<WriteLease> BufferPool::tryAcquire() {
+std::optional<WriteLease> BufferPool::acquire() {
     auto state = state_;
     std::shared_ptr<StorageAPI> allocation;
     {

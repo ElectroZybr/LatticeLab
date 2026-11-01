@@ -72,8 +72,8 @@ public:
         : access_(Access::read(snapshot, region)), snapshot_(snapshot) {}
     const Access& access() const noexcept { return access_; }
     Async::Completion produced() const { return snapshot_.produced(); }
-    std::optional<Transfer::ReadLease> tryAcquire() const { return tryAcquire(snapshot_); }
-    std::optional<Transfer::ReadLease> tryAcquire(const Transfer::Snapshot& resident) const {
+    std::optional<Transfer::ReadLease> acquire() const { return acquire(snapshot_); }
+    std::optional<Transfer::ReadLease> acquire(const Transfer::Snapshot& resident) const {
         if (resident.stamp() != snapshot_.stamp() || resident.layout() != snapshot_.layout())
             throw Lattice::Exception<Dependency>("delivery does not match the exact input snapshot");
         if (resident.produced().status() == Async::Completion::Status::Pending) return {};

@@ -22,8 +22,8 @@ struct Result {
 /// Source and this call belong to its owner context. Pool joins before returning or
 /// rethrowing; leases and the private write therefore outlive every worker on failure too.
 template<class Bind>
-Result tryExecute(Tasks::Pool& pool, size_t workers, Transfer::Source& output, const Access& writeAccess,
-                  std::span<const Dependency> inputs, Bind&& bind) {
+Result execute(Tasks::Pool& pool, size_t workers, Transfer::Source& output, const Access& writeAccess,
+               std::span<const Dependency> inputs, Bind&& bind) {
     using Error = Lattice::Exception<Result>;
     const auto region = writeAccess.region();
     if (writeAccess.resource() != output.dataset() || writeAccess.mode() != AccessMode::Write || !region.isWhole())
@@ -40,8 +40,8 @@ Result tryExecute(Tasks::Pool& pool, size_t workers, Transfer::Source& output, c
     if (waiting) return {Status::WaitingInputs, {}};
     std::vector<Transfer::ReadLease> reads;
     reads.reserve(inputs.size());
-    for (const auto& input : inputs) reads.push_back(std::move(*input.tryAcquire()));
-    auto write = output.tryWrite();
+    for (const auto& input : inputs) reads.push_back(std::move(*input.acquire()));
+    auto write = output.write();
     if (!write) return {Status::Backpressure, {}};
     if (write->lease().storage().layout().schema != writeAccess.schema()) throw Error("output schema mismatch");
     auto kernel = bind(std::span<const Transfer::ReadLease>{reads}, write->lease());

@@ -44,7 +44,7 @@ BENCH_GROUPED(TransferCore, NormalizeRanges, Ranges, "sort and coalesce N dirty 
 BENCH_GROUPED(TransferCore, AliasRead, Resident, "read an existing N-byte replica without copying payload") {
     bench.measure<Resident>([](Resident& values, Trace& trace) {
         auto issue = trace.span(Phase::Issue);
-        auto read = values.replica.tryRead();
+        auto read = values.replica.read();
         return Transfer::Cpu::map(*read).size();
     });
 }
@@ -79,7 +79,7 @@ struct CopyFlow : Flow {
 };
 
 std::size_t step(Flow& flow, Trace& trace) {
-    auto write = flow.source.tryWrite();
+    auto write = flow.source.write();
     if (!write) throw std::runtime_error("Unexpected backpressure in single-consumer benchmark");
     {
         auto prepare = trace.span(Phase::Prepare);
@@ -90,7 +90,7 @@ std::size_t step(Flow& flow, Trace& trace) {
         write->publish();
     }
     auto complete = trace.span(Phase::Complete);
-    auto read = flow.link.tryRead();
+    auto read = flow.link.read();
     return Transfer::Cpu::map(*read).size();
 }
 }
@@ -130,7 +130,7 @@ struct Linked : Lattice::Fixture {
 };
 
 Transfer::Snapshot fill(Linked& data, Trace& trace) {
-    auto write = data.source.tryWrite();
+    auto write = data.source.write();
     if (!write) throw std::runtime_error("Unexpected backpressure in single-consumer benchmark");
     {
         auto prepare = trace.span(Phase::Prepare);
@@ -161,7 +161,7 @@ BENCH_IMPLEMENTATION(TransferStep, Exchange, "latest", Linked) {
         auto& trace = run.trace();
         fill(data, trace);
         auto complete = trace.span(Phase::Complete);
-        return Transfer::Cpu::map(*data.link.tryRead()).size();
+        return Transfer::Cpu::map(*data.link.read()).size();
     });
 }
 BENCH_IMPLEMENTATION(TransferStep, Exchange, "exact", Linked) {

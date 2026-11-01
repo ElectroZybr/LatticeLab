@@ -14,11 +14,11 @@
 - [x] **Проект API** — четыре сценария: публикация, чтение, алгоритм на CPU, ядро на GPU (2026-11-01)
 - [x] **Algorithms над Team** — `reduce`, `exclusiveScan`, `inclusiveScan`, `copy` с `Team` первым аргументом; пары `pool, workers` и `Blocks` ушли из вызова (2026-11-01)
   - [x] Примитивы над `span` и `Team`, тесты и бенч против прежних (2026-11-01)
-  - [x] Описания `Scan`/`Reduce` и `Algorithms::Cpu::tryExecute` удалены; Algorithms не зависит от Parallel и Data (2026-11-01)
+  - [x] Описания `Scan`/`Reduce` и `Algorithms::Cpu::execute` удалены; Algorithms не зависит от Parallel и Data (2026-11-01)
   - [ ] `countingSort` — вместе с [сеткой соседей](Simulation.md#границы-симуляции), первым потребителем
 - [x] **CPU-пул на oneTBB** — `Tasks::Pool` над `tbb::task_arena`: работы из разных потоков и вложенные идут одновременно, что нужно исполнителю конвейера; `Team` и алгоритмы не изменились (2026-11-01)
 - [ ] **Transfer у потребителя** — таблица владельца с тегами столбцов, `Input` с нужными столбцами, версия с `span`; `Link`, `Transport`, `Executor`, `Provider`, `Stamp`, аренды и `Changes` уходят в адаптеры
-  - [x] Публикация по сценарию «публикация»: `Data::Table::tryWrite(rows)` (2026-11-01)
+  - [x] Публикация по сценарию «публикация»: `Data::Table::write(rows)` (2026-11-01)
   - [x] Чтение по сценарию «чтение»: `Data::TableInput` — выбранные колонки (`Table::Columns`) в домене читателя, смещения и ёмкость версии; `Spheres` без смещений по раскладке (2026-11-01)
   - [x] Память устройства обслуживается в `maintain` её устройства; тест Nodes с runtime: копия на GPU доезжает только через `maintain` и краснеет без него (поломка 2026-10-31 прошла без единого красного теста) (2026-11-01)
   - [x] Обслуживание названо `serve()` (`DomainAPI`, `Transfer::ServeAPI`, `Wgpu::Device`), чтобы не путать с отчётом `Async::ProgressAPI::progress()` (2026-11-01)
@@ -117,7 +117,7 @@
 Transfer::Source positions{{1, 42}, host, {1024, 64, 1}, {.buffers = 2}};
 Transfer::Link link{positions, gpu, transport, executor};
 auto updates = link.followLatest([](Transfer::ReadLease ready) { /* draw */ });
-if (auto write = positions.tryWrite()) { fill(*write); write->publish(); }
+if (auto write = positions.write()) { fill(*write); write->publish(); }
 ```
 
 - [ ] **Проектирование API** — сущности и границы библиотеки согласованы и записаны в статье.
@@ -159,7 +159,7 @@ if (auto write = positions.tryWrite()) { fill(*write); write->publish(); }
   - [ ] close/drain внешнего модуля: отказ новых операций, завершение in-flight и callbacks до выгрузки
 - [x] **Рабочий CPU-сценарий** — управляемый Source, ограниченные пулы и Link followLatest через Tasks::Queue.
   - [x] BufferPool с фиксированным Layout: лимит allocation/байтов, возврат после последнего pin, available без polling
-  - [x] Управляемый Source: tryWrite/publish, whenWritable, события публикации и монотонные версии при освобождении cached latest
+  - [x] Управляемый Source: write/publish, whenWritable, события публикации и монотонные версии при освобождении cached latest
   - [x] CPU transport full/delta и alias через Link; preparedBytes отдельно от реального переноса
   - [x] Link followLatest: один in-flight, объединение ожиданий, replay готового результата, подписки и close/drain
   - [x] Transfer.tasks: ExecutorAPI поверх существующей Tasks::Queue без runtime
@@ -276,7 +276,7 @@ if (auto write = positions.tryWrite()) { fill(*write); write->publish(); }
 - [ ] **Reduce и выходы DAG** — расширить минимальный контракт до новых контейнеров; [текущие ограничения](../../../libs/parallel/README.md).
   - [x] Reduce на CPU в `libs/algorithms`: оператор, начальное значение, фиксированные блоки — результат не зависит от числа workers, в том числе для float; тест против последовательного эталона (2026-10-29)
   - [x] Scan на CPU в `libs/algorithms`: inclusive/exclusive, на месте, те же блоки (2026-10-29)
-  - [x] Reduce и Scan как описания операций: точный вход, объявленный выход, оператор; CPU-исполнитель через протокол `Parallel::Cpu::tryExecute`, результат Reduce — массив из одного элемента; цепочка scan → reduce через снимок (2026-10-29)
+  - [x] Reduce и Scan как описания операций: точный вход, объявленный выход, оператор; CPU-исполнитель через протокол `Parallel::Cpu::execute`, результат Reduce — массив из одного элемента; цепочка scan → reduce через снимок (2026-10-29)
   - [ ] Вход как выход операции DAG: разрешение в точный снимок, отказ зависимости и лимиты удерживаемых версий; использовать будущие exact-запросы Transfer без подмены latest
   - [ ] Асинхронный backend executor: удержание leases до физического completion, отказ и закрытие без раннего освобождения; CPU Pool остаётся существующим исполнителем
 - [ ] **Базовые контейнеры Data** — структуры без предметной семантики поверх Array и Transfer.
@@ -303,7 +303,7 @@ if (auto write = positions.tryWrite()) { fill(*write); write->publish(); }
   - [x] Полная сборка и проверки потребителей; отказы GPU-проверок callbacks и лимита binding вынесены в задачи WGPU и Boundaries
 - [x] **Типизированное чтение массива между CPU-доменами** — `ArrayInput<T>` поверх существующего Input; [контракт](../../../libs/data/README.md#массив-в-домене-потребителя).
   - [x] Тот же `Array<T>::Read`: версия, домен и прямой span после однократной проверки; alias локального размещения и копия в другой CPU-домен
-  - [x] `Transfer::Input::tryRead()` удерживает shared-читателя без нового allocation; close/idle учитывает Read и releaseAfter до физического completion
+  - [x] `Transfer::Input::read()` удерживает shared-читателя без нового allocation; close/idle учитывает Read и releaseAfter до физического completion
   - [x] Тесты задержанной публикации/копирования/доставки, старого снимка, backpressure, отказа и несовместимой схемы; бенч Input против локального доступа
 - [ ] **Массив, SoA и меш на одном механизме** — новые типы данных не требуют изменений транспорта.
   - [x] Массив координат между доменами: `Data.wgpu`, статический ArrayAccess, native GPU-view, CPU→GPU→CPU с сохранением версии и значений; GPU-владелец, alias, padding и pins проверены; бенчи native-доступа и полного roundtrip

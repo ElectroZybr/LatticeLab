@@ -31,7 +31,7 @@
 Data::Table published{dataset, host, capacity};
 const auto x = published.add<Pos::X>();
 
-if (auto write = published.tryWrite(atoms.size())) {
+if (auto write = published.write(atoms.size())) {
     Algorithms::Cpu::copy(team, atoms.span<Pos::X>(), write->column(x)); // atoms.span — ориентировочно
     write->publish();
 }
@@ -91,8 +91,8 @@ if (auto in = lengths.latest())
 ```cpp
 Wgpu::Kernel scale{device, shaders / "ArrayScale.wgsl"};
 
-if (auto in = coordinates.tryRead())
-    if (auto out = scaled.tryWrite()) Data::Wgpu::run(scale, in->size(), *out, std::move(*in)); // входы — 0…n−1, выход — n
+if (auto in = coordinates.read())
+    if (auto out = scaled.write()) Data::Wgpu::run(scale, in->size(), *out, std::move(*in)); // входы — 0…n−1, выход — n
 ```
 
 Ядро без версий — `scale.record(commands, count, buffers)`: так стадии пишут несколько

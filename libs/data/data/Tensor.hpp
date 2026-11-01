@@ -61,12 +61,12 @@ public:
     size_t size() const noexcept { return elements_.size(); }
     ::Transfer::Layout layout() const noexcept { return elements_.layout(); }
 
-    std::optional<Write> tryWrite() {
-        if (auto write = elements_.tryWrite()) return Write{std::move(*write), shape_};
+    std::optional<Write> write() {
+        if (auto write = elements_.write()) return Write{std::move(*write), shape_};
         return {};
     }
-    std::optional<Read> tryRead() const {
-        if (auto read = elements_.tryRead()) return Read{std::move(*read), shape_};
+    std::optional<Read> read() const {
+        if (auto read = elements_.read()) return Read{std::move(*read), shape_};
         return {};
     }
     ::Async::Completion whenWritable() const { return elements_.whenWritable(); }

@@ -53,7 +53,7 @@ public:
     Link& operator=(const Link&) = delete;
     Subscription followLatest(std::function<void(ReadLease)> callback);
     Request request(Snapshot target);
-    std::optional<ReadLease> tryRead() const;
+    std::optional<ReadLease> read() const;
     Replica& replica() const;
     TransferStats stats() const;
     PoolStats poolStats() const;

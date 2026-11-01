@@ -23,13 +23,13 @@ public:
     StorageProviderAPI& provider() const;
     // changes: relative to the visible version, or full.
     Result publish(const Snapshot& candidate, Changes changes = Changes::full());
-    std::optional<ReadLease> tryRead() const;
+    std::optional<ReadLease> read() const;
     void clear(); // withdraws the visible version; readers keep theirs
     void close();
     std::exception_ptr observerError() const;
 
     // One pool per layout; a new layout closes the previous pool.
-    std::optional<WriteLease> tryAcquire(Layout layout);
+    std::optional<WriteLease> acquire(Layout layout);
     Completion available() const;
     PoolStats poolStats() const;
 

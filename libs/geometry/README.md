@@ -15,7 +15,7 @@
 #include <geometry/MeshInput.hpp>
 
 Geometry::Mesh<Coordinate> mesh{Transfer::uniqueDataset(), host, 1024, 3072};
-if (auto write = mesh.tryWrite(3, 3, Geometry::MeshTopology::Triangles)) {
+if (auto write = mesh.write(3, 3, Geometry::MeshTopology::Triangles)) {
     auto view = write->view();
     view.vertices()[0] = {0, 0, 0};
     view.vertices()[1] = {1, 0, 0};
@@ -25,7 +25,7 @@ if (auto write = mesh.tryWrite(3, 3, Geometry::MeshTopology::Triangles)) {
     view.indices()[2] = 2;
     write->publish();
 }
-if (auto read = mesh.tryRead()) {
+if (auto read = mesh.read()) {
     auto view = read->view(); // span<const Coordinate>, span<const uint32_t>
     // view.vertices(), view.indices(), view.topology(), view.primitives()
 }
@@ -41,12 +41,12 @@ Transfer переносит всю ёмкость. Старое чтение у�
 Проверка заголовка отклоняет неверную схему, формат, смещения, размер и выравнивание;
 число индексов должно соответствовать топологии. `publish()` дополнительно проверяет
 каждый индекс относительно числа вершин. При ошибке запись остаётся доступна для
-исправления, прежняя публикация сохраняется. Прямой `Mesh::tryRead()` выполняет только
+исправления, прежняя публикация сохраняется. Прямой `Mesh::read()` выполняет только
 проверки раскладки за O(1), поскольку индексы проверены при публикации.
 Сырой писатель через `source()` обязан соблюдать те же инварианты.
 
 `Mesh::Read{snapshot.read()}` проверяет и раскладку, и все индексы внешнего снимка.
-`MeshInput::tryRead()` проверяет индексы один раз для каждой доставленной версии;
+`MeshInput::read()` проверяет индексы один раз для каждой доставленной версии;
 повторное получение той же версии — O(1). Проверка индексов не входит в цикл обхода.
 Прямой `MeshView` из двух spans невладеющий и не сканирует индексы автоматически:
 для внешних данных следует вызвать `validateIndices()` перед их использованием.

@@ -63,28 +63,28 @@ TEST(Data_arrayOldReadSurvivesPublicationAndOwner, Lattice::Fixture) {
         ::Transfer::Cpu::Provider host{{1}};
         Array array{{51, 1}, host, 2};
         REQUIRE(array.size() == 2 && array.layout() == Array::layout(2));
-        REQUIRE(!array.tryRead(), "there is no version before the first publication");
-        auto first = array.tryWrite();
+        REQUIRE(!array.read(), "there is no version before the first publication");
+        auto first = array.write();
         REQUIRE(first.has_value());
         auto initial = first->values();
         initial[0] = {1, 2, 3};
         initial[1] = {4, 5, 6};
         const auto snapshot = first->publish();
-        old = array.tryRead();
+        old = array.read();
         REQUIRE(old.has_value() && old->stamp() == snapshot.stamp());
         rejects([&] { (void)first->values(); });
         const auto before = old->values();
 
-        auto second = array.tryWrite();
+        auto second = array.write();
         REQUIRE(second.has_value());
         auto updated = second->values();
         REQUIRE(updated.data() != before.data(), "a pinned publication cannot be overwritten");
         updated[0] = {7, 8, 9};
         updated[1] = {10, 11, 12};
-        REQUIRE((before[0] == Coordinate{1, 2, 3} && array.tryRead()->stamp() == snapshot.stamp()),
+        REQUIRE((before[0] == Coordinate{1, 2, 3} && array.read()->stamp() == snapshot.stamp()),
                 "preparing a new version does not change the published one");
         const auto latest = second->publish();
-        auto read = array.tryRead();
+        auto read = array.read();
         REQUIRE(read.has_value() && read->stamp() == latest.stamp());
         const auto current = read->values();
         REQUIRE((current[0] == Coordinate{7, 8, 9} && before[0] == Coordinate{1, 2, 3}),
@@ -98,13 +98,13 @@ TEST(Data_arrayOldReadSurvivesPublicationAndOwner, Lattice::Fixture) {
 TEST(Data_arrayUsesExistingReadinessAndConsumerPin, Lattice::Fixture) {
     ::Transfer::Cpu::Provider host{{1}};
     Array array{{51, 2}, host, 1, {.buffers = 1}};
-    auto write = array.tryWrite();
+    auto write = array.write();
     write->values()[0] = {2, 3, 4};
     ::Async::CompletionSource produced, consumed;
     auto read = [&] {
         auto snapshot = write->publish({}, produced.completion());
         rejects([&] { (void)snapshot.read(); });
-        REQUIRE(!array.tryRead(), "a pending producer does not block the reader");
+        REQUIRE(!array.read(), "a pending producer does not block the reader");
         produced.succeed();
         return Array::Read{snapshot.read()};
     }();
@@ -113,29 +113,29 @@ TEST(Data_arrayUsesExistingReadinessAndConsumerPin, Lattice::Fixture) {
     static_assert(std::is_same_v<decltype(read.values()), std::span<const Coordinate>>);
     read.releaseAfter(consumed.completion());
     rejects([&] { (void)read.values(); });
-    // tryWrite withdraws the cached latest; the consumer is now the only pin.
-    REQUIRE(!array.tryWrite(), "a one-buffer pool cannot reuse the consumer's allocation");
+    // write withdraws the cached latest; the consumer is now the only pin.
+    REQUIRE(!array.write(), "a one-buffer pool cannot reuse the consumer's allocation");
     auto available = array.whenWritable();
     REQUIRE(available.status() == ::Async::Completion::Status::Pending);
     REQUIRE(value[0].z == 4, "the consumer's pin keeps the borrowed memory alive");
     consumed.succeed();
     REQUIRE(available.status() == ::Async::Completion::Status::Ready);
-    auto next = array.tryWrite();
+    auto next = array.write();
     REQUIRE(next.has_value() && array.source().poolStats().allocations == 1, "completed consumption permits reuse");
 }
 
 TEST(Data_arrayMovedAndAbandonedHandles, Lattice::Fixture) {
     ::Transfer::Cpu::Provider host{{1}};
     Array array{{51, 3}, host, 1};
-    auto first = array.tryWrite();
+    auto first = array.write();
     first->values()[0] = {1, 2, 3};
     const auto snapshot = first->publish();
-    auto firstRead = array.tryRead();
+    auto firstRead = array.read();
     auto movedRead = std::move(*firstRead);
     rejects([&] { (void)firstRead->values(); });
     REQUIRE((movedRead.values()[0] == Coordinate{1, 2, 3}));
 
-    auto next = array.tryWrite();
+    auto next = array.write();
     next->values()[0] = {7, 8, 9};
     auto movedWrite = std::move(*next);
     rejects([&] { (void)next->values(); });
@@ -144,7 +144,7 @@ TEST(Data_arrayMovedAndAbandonedHandles, Lattice::Fixture) {
     array.close();
     rejects([&] { movedWrite.publish(); });
     rejects([&] { (void)movedWrite.values(); });
-    REQUIRE(!array.tryWrite() && !array.tryRead());
+    REQUIRE(!array.write() && !array.read());
     REQUIRE((movedRead.values()[0] == Coordinate{1, 2, 3}), "closing the owner keeps existing readers valid");
 }
 
@@ -154,11 +154,11 @@ TEST(Data_arrayAbortAndWriterOutlivesOwner, Lattice::Fixture) {
     {
         Array array{{51, 4}, host, 1, {.buffers = 1}};
         {
-            auto write = array.tryWrite();
+            auto write = array.write();
             write->values()[0] = {9, 8, 7};
         }
-        REQUIRE(!array.tryRead(), "abandoning a write does not publish a version");
-        abandoned = array.tryWrite();
+        REQUIRE(!array.read(), "abandoning a write does not publish a version");
+        abandoned = array.write();
         REQUIRE(abandoned.has_value() && array.source().poolStats().allocations == 1);
         abandoned->values()[0] = {1, 2, 3};
     }
@@ -169,17 +169,17 @@ TEST(Data_arrayAbortAndWriterOutlivesOwner, Lattice::Fixture) {
 TEST(Data_arrayChecksReceivedLeaseAndProducerFailure, Lattice::Fixture) {
     ::Transfer::Cpu::Provider host{{1}};
     Array array{{51, 5}, host, 1};
-    auto write = array.tryWrite();
+    auto write = array.write();
     write->values()[0] = {1, 2, 3};
     const auto snapshot = write->publish();
     rejects([&] { Data::Array<float>::Read wrong{snapshot.read()}; });
 
-    auto failed = array.tryWrite();
+    auto failed = array.write();
     failed->values()[0] = {4, 5, 6};
     ::Async::CompletionSource produced;
     failed->publish({}, produced.completion());
     produced.fail(std::make_exception_ptr(Lattice::Exception<Array>("producer failed")));
-    rejects([&] { (void)array.tryRead(); });
+    rejects([&] { (void)array.read(); });
     Array::Read previous{snapshot.read()};
     REQUIRE((previous.values()[0] == Coordinate{1, 2, 3}), "a failed producer does not invalidate an old snapshot");
 }
@@ -187,10 +187,10 @@ TEST(Data_arrayChecksReceivedLeaseAndProducerFailure, Lattice::Fixture) {
 TEST(Data_arrayEmptyResource, Lattice::Fixture) {
     ::Transfer::Cpu::Provider host{{1}};
     Array array{{51, 6}, host, 0};
-    auto write = array.tryWrite();
+    auto write = array.write();
     REQUIRE(write.has_value() && write->values().empty());
     write->publish();
-    auto read = array.tryRead();
+    auto read = array.read();
     REQUIRE(read.has_value() && read->values().empty());
 }
 

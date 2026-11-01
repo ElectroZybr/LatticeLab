@@ -86,7 +86,7 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
         std::lock_guard lock(viewMutex);
         lastError = std::move(error);
     }
-    std::optional<ReadLease> read() const { return replica.tryRead(); }
+    std::optional<ReadLease> read() const { return replica.read(); }
     void withdraw() { replica.clear(); }
     /// The projection of versions of `source` layout; null — whole versions.
     const Projection* projection(const Layout& source) const { return options.projection(source); }
@@ -385,10 +385,10 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
         if (awaitAdmission()) return Outcome::Waiting;
         admissionSubscription.reset();
         const auto layout = placedLayout(target);
-        auto write = replica.tryAcquire(layout);
+        auto write = replica.acquire(layout);
         if (!write && replica.bufferCapacity() == 1) {
             withdraw(); // single-buffer mode explicitly withdraws idle cached visibility
-            write = replica.tryAcquire(layout);
+            write = replica.acquire(layout);
         }
         if (!write) {
             poolSubscription = replica.available().subscribe([weak = weak_from_this()] {
@@ -523,7 +523,7 @@ Request Link::request(Snapshot target) {
     state_->wake();
     return Request{std::move(request)};
 }
-std::optional<ReadLease> Link::tryRead() const { return state_->read(); }
+std::optional<ReadLease> Link::read() const { return state_->read(); }
 TransferStats Link::stats() const {
     std::lock_guard lock(state_->viewMutex);
     return state_->counters;

@@ -29,7 +29,7 @@ auto updates = link.followLatest([](Transfer::ReadLease ready) {
     // Потребитель может сохранить ready или вызвать releaseAfter(completion).
 });
 
-if (auto write = positions.tryWrite()) {
+if (auto write = positions.write()) {
     std::ranges::fill(Transfer::Cpu::map(*write), std::byte{7});
     write->publish();                       // дальше доставка выполняется Link
 }
@@ -43,13 +43,13 @@ link.close();
 зависит от Tasks; адаптер очереди — отдельная header-only цель. Очередь без обслуживающего
 потока исполняет post синхронно, как обычно в Tasks. Отдельные runtime-пакеты не нужны.
 
-Управляемый Source имеет фиксированный Layout и собственный BufferPool. tryWrite получает
+Управляемый Source имеет фиксированный Layout и собственный BufferPool. write получает
 готовый allocation, а не выделяет новый на каждом шаге. Заполняется полный результат;
 содержимое повторно выданного буфера не обязано соответствовать предыдущей версии.
 Managed Source принимает публикации только из своего пула. Низкоуровневый Source без
 provider по-прежнему принимает внешний WriteLease.
 
-Если tryWrite вернул пустой результат, `whenWritable()` возвращает Completion-подсказку:
+Если write вернул пустой результат, `whenWritable()` возвращает Completion-подсказку:
 сохранить подписку, после уведомления повторить попытку в очереди производителя. Событие
 уже Ready, если память освободилась между попыткой и подпиской: уведомление не теряется.
 Это не резервирование и не FIFO-очередь запросов; несколько желающих могут конкурировать.
@@ -63,7 +63,7 @@ PoolLimits ограничивает число allocation и сумму StorageP
 
 Когда пул занят, Source снимает свой cached latest, сохраняя счётчик версий и журнал.
 Существующие Snapshot и ReadLease остаются неизменными. В режиме одного буфера Link
-также снимает cached alias/назначение: tryRead временно пуст, пока память записывается.
+также снимает cached alias/назначение: read временно пуст, пока память записывается.
 Активный читатель или releaseAfter всё равно запрещает повторное использование.
 При двух буферах готовый результат сохраняется, пока другой allocation готовится; если
 оба заняты, доставка ждёт возврата старого читателя. Один буфер не обещает сохранение
@@ -235,7 +235,7 @@ std::ranges::fill(Transfer::Cpu::map(write), std::byte{7});
 auto snapshot = source.publish(std::move(write)); // Completion по умолчанию Ready
 replica.publish(snapshot);                       // alias; без копии payload
 
-auto read = replica.tryRead();
+auto read = replica.read();
 auto bytes = Transfer::Cpu::map(*read);           // const span; живёт не дольше read
 ```
 
@@ -387,7 +387,7 @@ drain разрешается после окончания принятых. У�
 std::array<std::array<float, 4>, 2> colors{{{1, 0, 0, 0.5f}, {0, 1, 0, 0.4f}}};
 Transfer::Cpu::Provider host{{1}};
 Transfer::Source palette{{1, 7}, host, {sizeof(colors), alignof(decltype(colors)), 1}};
-if (auto write = palette.tryWrite()) {
+if (auto write = palette.write()) {
     std::memcpy(Transfer::Cpu::map(*write).data(), colors.data(), sizeof(colors));
     write->publish();
 } else {
@@ -395,7 +395,7 @@ if (auto write = palette.tryWrite()) {
 }
 ```
 
-`tryWrite()` учитывает pins старых читателей и лимит пула; публикации сериализует владелец.
+`write()` учитывает pins старых читателей и лимит пула; публикации сериализует владелец.
 Управляемый источник имеет фиксированный Layout. Link принимает новую раскладку источника:
 закрывает пул назначения прежней раскладки (её allocation освобождаются, когда читатели их
 отпустят) и создаёт новый; лимиты действуют на каждую раскладку отдельно.
@@ -418,7 +418,7 @@ positions.close();
 // Обслуживать до positions.idle(): Link опустошён и выданные lease отпущены.
 ```
 
-`Input::tryRead()` выдаёт перемещаемый `ReadLease` той же готовой версии вместо shared pointer.
+`Input::read()` выдаёт перемещаемый `ReadLease` той же готовой версии вместо shared pointer.
 Нового выделения памяти нет: lease сохраняет shared-владельца чтения Input через aliasing
 shared pointer. Поэтому `releaseAfter(done)` удерживает также учёт читателя в `idle()` до
 физического завершения потребителя. До первой доставки и после close результат пуст.

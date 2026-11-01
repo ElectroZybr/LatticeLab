@@ -25,7 +25,7 @@ struct OperationData : Lattice::Fixture {
                  Parallel::Dependency{fill(b, 2), Parallel::Region::whole(size.count)}},
           output(
               Parallel::Access::write(c.source().dataset(), c.layout().schema, Parallel::Region::whole(size.count))) {
-        auto ar = a.tryRead(), br = b.tryRead();
+        auto ar = a.read(), br = b.read();
         av = ar->values();
         bv = br->values();
         if (size.count) {
@@ -35,7 +35,7 @@ struct OperationData : Lattice::Fixture {
         }
     }
     static Transfer::Snapshot fill(Array& a, float v) {
-        auto write = a.tryWrite();
+        auto write = a.write();
         std::ranges::fill(write->values(), v);
         return write->publish();
     }
@@ -76,15 +76,15 @@ BENCH_IMPLEMENTATION(Operation, SumOperation, "tasks4", OperationData) {
 }
 BENCH_IMPLEMENTATION(Operation, SumOperation, "execute1", OperationData) {
     impl.measure([](OperationData& d) {
-        auto result = Parallel::Cpu::tryExecute(d.pool, 1, d.c.source(), d.output, d.inputs,
-                                                [&](auto reads, auto& write) { return d.bind(reads, write); });
+        auto result = Parallel::Cpu::execute(d.pool, 1, d.c.source(), d.output, d.inputs,
+                                             [&](auto reads, auto& write) { return d.bind(reads, write); });
         return result.snapshot->stamp().version.revision;
     });
 }
 BENCH_IMPLEMENTATION(Operation, SumOperation, "execute4", OperationData) {
     impl.measure([](OperationData& d) {
-        auto result = Parallel::Cpu::tryExecute(d.pool, 4, d.c.source(), d.output, d.inputs,
-                                                [&](auto reads, auto& write) { return d.bind(reads, write); });
+        auto result = Parallel::Cpu::execute(d.pool, 4, d.c.source(), d.output, d.inputs,
+                                             [&](auto reads, auto& write) { return d.bind(reads, write); });
         return result.snapshot->stamp().version.revision;
     });
 }
@@ -94,8 +94,8 @@ BENCH_WORK(Operation, AcquireOperation, SumSize,
 }
 BENCH_IMPLEMENTATION(Operation, AcquireOperation, "native", OperationData) {
     impl.measure([](OperationData& d) {
-        std::array leases{std::move(*d.inputs[0].tryAcquire()), std::move(*d.inputs[1].tryAcquire())};
-        auto write = d.c.tryWrite();
+        std::array leases{std::move(*d.inputs[0].acquire()), std::move(*d.inputs[1].acquire())};
+        auto write = d.c.write();
         auto a = Data::Cpu::ArrayAccess<float>::read(leases[0]);
         auto b = Data::Cpu::ArrayAccess<float>::read(leases[1]);
         auto c = write->view();

@@ -17,8 +17,8 @@ public:
         : input_(source, domain, options) {}
     MeshInput(MeshType& source, Transfer::DomainAPI& domain, Transfer::LinkOptions options = {})
         : MeshInput(source.source(), domain, options) {}
-    std::optional<Read> tryRead() const {
-        auto lease = input_.tryRead();
+    std::optional<Read> read() const {
+        auto lease = input_.read();
         if (!lease) return {};
         Read read{std::move(*lease), typename Read::TrustedIndices{}};
         if (validated_ != read.stamp()) {

@@ -519,7 +519,7 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
         kinds.add({0, 255, 0, 255}, 0.8f);
         const auto publishTable = [&] {
             if (particles.size() > table.capacity()) table.reserve(8);
-            auto write = table.tryWrite(particles.size());
+            auto write = table.write(particles.size());
             REQUIRE(write.has_value());
             std::ranges::copy(particles.span<PX>(), write->column(px).begin());
             std::ranges::copy(particles.span<PY>(), write->column(py).begin());

@@ -14,7 +14,7 @@ GPU-доступ подключается отдельно: `<datawgpu/Array.hpp
 
 | Роль | Что это | Массив | Таблица | Тензор |
 |---|---|---|---|---|
-| Владелец | хранит версии и публикует новую (`tryWrite` → `publish`) | `Array.hpp` | `Table.hpp` | `Tensor.hpp` |
+| Владелец | хранит версии и публикует новую (`write` → `publish`) | `Array.hpp` | `Table.hpp` | `Tensor.hpp` |
 | View | доступ к одной версии в своей памяти, ничем не владеет | `ArrayView.hpp` | `TableView.hpp` | `TensorView.hpp` |
 | Input | последняя версия чужих данных в памяти читателя | `ArrayInput.hpp` | `TableInput.hpp` | — |
 
@@ -28,9 +28,9 @@ GPU-доступ подключается отдельно: `<datawgpu/Array.hpp
 | `ArrayInput<T>` | Типизированное чтение последней доставленной версии массива в выбранном домене через `Transfer::Input` |
 | `Data::Wgpu::Array<T>`, `Data::Wgpu::ArrayInput<T>` | Те же ресурсы и входы с native GPU-view вместо CPU span; цель `Data.wgpu` |
 | `ArrayView<T>` | Невладеющий типизированный доступ к непрерывному CPU-массиву; прямой span или проверка байтов при получении доступа |
-| `Table` | Таблица-ресурс поверх Transfer: колонки добавляются во время работы, `add<Tag>()` и `find<Tag>()` дают `Column<Tag>` — номер колонки в этой таблице, дальше доступ по номеру без поиска по имени. Буферы — пул на две версии (одну держат читатели, в другую пишут); заголовок с числом строк, колонки на кеш-линиях. `tryWrite(rows)` — следующая версия из `rows` строк. Новая колонка или ёмкость — новая раскладка и эпоха версии; удалённая колонка оставляет свой номер. `projection(колонки…)` — `Table::Columns`, выбор колонок для читателя: Transfer везёт только их и заголовок |
+| `Table` | Таблица-ресурс поверх Transfer: колонки добавляются во время работы, `add<Tag>()` и `find<Tag>()` дают `Column<Tag>` — номер колонки в этой таблице, дальше доступ по номеру без поиска по имени. Буферы — пул на две версии (одну держат читатели, в другую пишут); заголовок с числом строк, колонки на кеш-линиях. `write(rows)` — следующая версия из `rows` строк. Новая колонка или ёмкость — новая раскладка и эпоха версии; удалённая колонка оставляет свой номер. `projection(колонки…)` — `Table::Columns`, выбор колонок для читателя: Transfer везёт только их и заголовок |
 | `TableView` | Колонки одной версии таблицы по `Column<Tag>`, без владения; основа `Table::Read` и `Table::Write` |
-| `TableInput` | Последняя версия выбранных колонок таблицы (`Table::Columns`) в домене читателя: переносит только их; `latest()` — версия в любом домене со смещениями колонок и ёмкостью её раскладки, `tryRead()` — колонки в host-памяти по `Column<Tag>`. Смену раскладки читатель не отслеживает |
+| `TableInput` | Последняя версия выбранных колонок таблицы (`Table::Columns`) в домене читателя: переносит только их; `latest()` — версия в любом домене со смещениями колонок и ёмкостью её раскладки, `read()` — колонки в host-памяти по `Column<Tag>`. Смену раскладки читатель не отслеживает |
 | `SoA` | Structure of Arrays с колонками-тегами; реализует `Lattice::Table` |
 | `NamedSoA` | `SoA` + поиск строк по имени |
 | `CSR<T, Offset>` | Сжатые строки переменной длины: `assign(lengths)` строит смещения префиксной суммой, отказ при переполнении типа смещения не меняет строки; `offsets()` — `rows + 1` значений |
@@ -90,24 +90,24 @@ Transfer. Постоянной отдельной копии данных в Arr
 using Coordinate = std::array<float, 3>;
 Transfer::Cpu::Provider host{{1}};
 Data::Array<Coordinate> coordinates{Transfer::uniqueDataset(), host, 1024};
-if (auto write = coordinates.tryWrite()) {
+if (auto write = coordinates.write()) {
     auto values = write->values();
     for (auto& p : values) p = {1, 2, 3};
     write->publish(); // выдаёт Transfer::Snapshot, mutable span больше не используется
 }
-if (auto read = coordinates.tryRead()) {
+if (auto read = coordinates.read()) {
     auto values = read->values(); // span<const Coordinate>, версия закреплена Read
     // Обычный локальный цикл; checks/Transfer-вызовов на элемент нет.
 }
 ```
 
 Provider живёт до уничтожения ресурса; писатель вызывается из контекста владельца.
-`tryWrite()` возвращает пустой результат при занятых allocation или закрытом ресурсе.
+`write()` возвращает пустой результат при занятых allocation или закрытом ресурсе.
 `whenWritable()` — существующее событие Transfer: после готовности следует повторить
 попытку записи. Полученный allocation нужно заполнить целиком, его прежнее содержимое
 не определено. Отказ от Write освобождает allocation без публикации.
 
-`tryRead()` не блокирует: до первой публикации и при Pending producer результат пустой,
+`read()` не блокирует: до первой публикации и при Pending producer результат пустой,
 Failed producer сообщает ошибку. Старый Read сохраняет прежнюю версию во время подготовки
 и публикации новой. Пул и бюджет берутся из `Transfer::PoolLimits`; политика снятия cached
 latest при нехватке памяти совпадает с [Source](../transfer/README.md).
@@ -148,7 +148,7 @@ auto values = received.values(); // схема и CPU-доступ провер�
 Transfer::Cpu::Domain consumer{{2}, executor, &events};
 Data::ArrayInput<Coordinate> input{source, consumer};
 consumer.serve();
-if (auto read = input.tryRead()) {
+if (auto read = input.read()) {
     auto values = read->values(); // тот же Array<Coordinate>::Read и span<const Coordinate>
     auto version = read->stamp(); // версия источника сохраняется при передаче
     auto domain = read->domain(); // размещение в домене потребителя
@@ -160,12 +160,12 @@ input.close();
 Схема, размер элементов, CPU-доступ и выравнивание проверяются при получении Read.
 В цикле по span нет запросов или проверок на элемент. В совместимом локальном домене
 Transfer может использовать alias без копии; в разных CPU-доменах текущий CPU-транспорт
-копирует данные. Прямой `Array::tryRead()` не создаёт Input и не запускает передачу.
+копирует данные. Прямой `Array::read()` не создаёт Input и не запускает передачу.
 
-До первой доставки и после close `tryRead()` пуст. Пока новая версия ожидает producer,
+До первой доставки и после close `read()` пуст. Пока новая версия ожидает producer,
 копирование или доставку, доступна последняя доставленная версия. Отказ передачи виден
 через `error()` и не повреждает прежнюю версию. Несовместимая схема доставленного массива
-отклоняется исключением при `tryRead()`; готовность байтов сама по себе не доказывает их тип.
+отклоняется исключением при `read()`; готовность байтов сама по себе не доказывает их тип.
 
 Read из Input сохраняет lease, которую отслеживает `Transfer::Input`, без выделения новой
 памяти для владения доступом. Поэтому `releaseAfter()` удерживает и данные, и учёт читателя
@@ -190,7 +190,7 @@ if (auto version = particles.latest()) {
     uint64_t at = version->offset(0);         // байтовое смещение x в этой версии
     size_t rows = version->capacity();        // строк в раскладке; сами строки — в заголовке
 }
-if (auto read = particles.tryRead()) float x0 = read->column(x)[0]; // в host-памяти
+if (auto read = particles.read()) float x0 = read->column(x)[0]; // в host-памяти
 particles.close();
 // Обслуживать домен до particles.idle().
 ```
@@ -211,7 +211,7 @@ particles.close();
 #include <datawgpu/ArrayInput.hpp>
 
 Data::Wgpu::ArrayInput<Coordinate> input{coordinates, gpuDomain};
-if (auto read = input.tryRead()) {
+if (auto read = input.read()) {
     auto native = read->view();
     // native.buffer(): const Wgpu::Buffer&, native.size(): число Coordinate,
     // native.size_bytes(): логические байты, native.stride(): sizeof(Coordinate).
@@ -228,8 +228,8 @@ View невладеющий; lease удерживается до completion ис
 потребителем по требованиям GPU; padding не превращается в дополнительные элементы.
 
 Для данных, которыми владеет GPU, создаётся `Data::Wgpu::Array<T>` с GPU-провайдером.
-`tryWrite()->view()` даёт mutable buffer для команд записи; `publish(changes, produced)`
-публикует версию с completion GPU-работы. До его завершения `tryRead()` пуст. Read-only
+`write()->view()` даёт mutable buffer для команд записи; `publish(changes, produced)`
+публикует версию с completion GPU-работы. До его завершения `read()` пуст. Read-only
 реплика не становится писателем: вычисление читает вход и пишет allocation своего ресурса.
 Локальный Input совместимого GPU-домена использует alias, без копирования или чтения на CPU.
 Device живёт до завершения всех GPU-работ и освобождения внешних GPU leases.

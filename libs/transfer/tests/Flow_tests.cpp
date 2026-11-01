@@ -53,7 +53,7 @@ void rejects(F f) {
     throw std::runtime_error("Expected Transfer rejection");
 }
 Stamp publish(Source& source, unsigned char value, Changes changes = Changes::full(), Completion produced = {}) {
-    auto write = source.tryWrite();
+    auto write = source.write();
     REQUIRE(write.has_value(), "producer has a writable buffer");
     std::ranges::fill(Cpu::map(*write), std::byte{value});
     return write->publish(std::move(changes), std::move(produced)).stamp();
@@ -122,27 +122,27 @@ TEST(Transfer_pool_reuse_and_pins, Lattice::Fixture) {
     Cpu::Provider memory{Host};
     BufferPool pool{memory, Layout16, {.buffers = 2, .bytes = 16}};
     REQUIRE(pool.capacity() == 1);
-    auto write = pool.tryAcquire();
+    auto write = pool.acquire();
     const auto* address = &write->storage();
-    REQUIRE(!pool.tryAcquire());
+    REQUIRE(!pool.acquire());
     auto available = pool.available();
     int wakes = 0;
     auto token = available.subscribe([&] { ++wakes; });
     REQUIRE(wakes == 0);
     write.reset();
     REQUIRE(wakes == 1);
-    auto reused = pool.tryAcquire();
+    auto reused = pool.acquire();
     REQUIRE(&reused->storage() == address);
     REQUIRE(pool.stats().allocations == 1 && pool.stats().reuses == 1);
     pool.close();
     REQUIRE(pool.available().status() == Completion::Status::Failed);
-    REQUIRE(!pool.tryAcquire());
+    REQUIRE(!pool.acquire());
     reused.reset();
     REQUIRE(pool.stats().allocated == 0);
     rejects([&] { BufferPool invalid{memory, Layout16, {.buffers = 1, .bytes = 15}}; });
     BufferPool empty{memory, {0}, {.buffers = 1, .bytes = 0}};
-    auto zero = empty.tryAcquire();
-    REQUIRE(zero && !empty.tryAcquire());
+    auto zero = empty.acquire();
+    REQUIRE(zero && !empty.acquire());
 }
 TEST(Transfer_single_buffer_alias_and_notification, Lattice::Fixture) {
     Cpu::Provider memory{Host};
@@ -159,8 +159,8 @@ TEST(Transfer_single_buffer_alias_and_notification, Lattice::Fixture) {
     auto first = publish(source, 1);
     const auto* allocation = &slow->storage();
     REQUIRE(updates == 1);
-    REQUIRE(!source.tryWrite());
-    REQUIRE(!link.tryRead(), "single-buffer visibility is withdrawn before reuse");
+    REQUIRE(!source.write());
+    REQUIRE(!link.read(), "single-buffer visibility is withdrawn before reuse");
     auto available = source.whenWritable();
     int wakes = 0;
     auto ready = available.subscribe([&] { ++wakes; });
@@ -169,7 +169,7 @@ TEST(Transfer_single_buffer_alias_and_notification, Lattice::Fixture) {
     CompletionSource consumed;
     slow->releaseAfter(consumed.completion());
     slow.reset();
-    REQUIRE(wakes == 0 && !source.tryWrite());
+    REQUIRE(wakes == 0 && !source.write());
     consumed.succeed();
     REQUIRE(wakes == 1);
     auto second = publish(source, 2);
@@ -192,13 +192,13 @@ TEST(Transfer_two_buffer_slow_reader, Lattice::Fixture) {
     Inline executor;
     Link link{source, memory, transport, executor};
     publish(source, 1);
-    auto old = link.tryRead();
+    auto old = link.read();
     publish(source, 2);
-    auto recent = link.tryRead();
-    REQUIRE(!source.tryWrite());
+    auto recent = link.read();
+    REQUIRE(!source.write());
     REQUIRE(Cpu::map(*old).front() == std::byte{1});
     REQUIRE(Cpu::map(*recent).front() == std::byte{2});
-    REQUIRE(link.tryRead()->stamp() == recent->stamp(), "two-buffer backpressure preserves ready visibility");
+    REQUIRE(link.read()->stamp() == recent->stamp(), "two-buffer backpressure preserves ready visibility");
     old.reset();
     publish(source, 3);
     REQUIRE(Cpu::map(*recent).front() == std::byte{2});
@@ -219,13 +219,13 @@ TEST(Transfer_cpu_full_delta_and_destination_reuse, Lattice::Fixture) {
         ++updates;
     });
     REQUIRE(updates == 1, "subscription replays the current ready version");
-    auto write = source.tryWrite();
+    auto write = source.write();
     std::ranges::fill(Cpu::map(*write), std::byte{1});
     Cpu::map(*write)[5] = std::byte{7};
     write->publish(Changes::since(a, {{5, 1}}));
     REQUIRE(updates == 2);
     {
-        auto read = link.tryRead();
+        auto read = link.read();
         REQUIRE(Cpu::map(*read)[5] == std::byte{7} && Cpu::map(*read)[4] == std::byte{1});
     }
     REQUIRE(link.stats().copiedBytes == 17 && link.stats().preparedBytes == 16);
@@ -247,13 +247,13 @@ TEST(Transfer_destination_backpressure_and_single_buffer, Lattice::Fixture) {
     Inline executor;
     Link link{source, destination, transport, executor, {.destination = {.buffers = 1}}};
     publish(source, 1);
-    auto old = link.tryRead();
+    auto old = link.read();
     publish(source, 2);
-    REQUIRE(!link.tryRead());
+    REQUIRE(!link.read());
     REQUIRE(Cpu::map(*old).front() == std::byte{1});
     REQUIRE(link.poolStats().allocations == 1);
     old.reset(); // pool event completes pending delivery, no polling
-    auto read = link.tryRead();
+    auto read = link.read();
     REQUIRE(read && Cpu::map(*read).front() == std::byte{2});
     REQUIRE(link.poolStats().allocations == 1);
     link.close();
@@ -301,12 +301,12 @@ TEST(Transfer_pending_producer_and_failed_transfer, Lattice::Fixture) {
     auto a = publish(source, 1, Changes::full(), producer.completion());
     REQUIRE(transport.starts == 0);
     producer.succeed();
-    REQUIRE(transport.starts == 1 && !link.tryRead());
+    REQUIRE(transport.starts == 1 && !link.read());
     transport.finish();
-    REQUIRE(updates == 1 && link.tryRead()->stamp() == a);
+    REQUIRE(updates == 1 && link.read()->stamp() == a);
     publish(source, 2);
     transport.finish(true);
-    REQUIRE(updates == 1 && link.tryRead()->stamp() == a && link.error());
+    REQUIRE(updates == 1 && link.read()->stamp() == a && link.error());
     publish(source, 3);
     REQUIRE(transport.pending.size() == 1);
     auto drain = link.drain();
@@ -368,7 +368,7 @@ TEST(Transfer_close_cancels_pending_notifications, Lattice::Fixture) {
     int updates = 0;
     auto token = link.followLatest([&](ReadLease) { ++updates; });
     publish(source, 1);
-    auto reader = link.tryRead();
+    auto reader = link.read();
     publish(source, 2); // waits for reader to return the only destination buffer
     link.close();
     link.drain().requireReady();
@@ -401,7 +401,7 @@ TEST(Transfer_tasks_queue_and_producer_thread, Lattice::Fixture) {
     std::exception_ptr failure;
     std::thread producer([&] {
         try {
-            auto write = source.tryWrite();
+            auto write = source.write();
             std::ranges::fill(Cpu::map(*write), std::byte{5});
             write->publish();
         } catch (...) { failure = std::current_exception(); }
@@ -421,9 +421,9 @@ TEST(Transfer_closed_source_and_orphan_write, Lattice::Fixture) {
     std::optional<Source::Write> orphan;
     {
         Source source{Dataset, host, Layout16, {.buffers = 1}};
-        orphan = source.tryWrite();
+        orphan = source.write();
         source.close();
-        REQUIRE(!source.tryWrite());
+        REQUIRE(!source.write());
         REQUIRE(source.whenWritable().status() == Completion::Status::Failed);
         rejects([&] { orphan->publish(); });
     }
@@ -473,10 +473,9 @@ TEST(Transfer_busy_shared_transport_keeps_versions, Lattice::Fixture) {
     REQUIRE(transport.starts == 1 && transport.admission().status() == Completion::Status::Pending);
     const auto latest = publish(first, 4); // a newer version while the transport is busy
     while (!transport.pending.empty()) transport.finish();
-    REQUIRE(a.tryRead()->stamp() == latest && b.tryRead()->stamp() == secondStamp &&
-            c.tryRead()->stamp() == thirdStamp);
+    REQUIRE(a.read()->stamp() == latest && b.read()->stamp() == secondStamp && c.read()->stamp() == thirdStamp);
     REQUIRE(!a.error() && !b.error() && !c.error(), "busy refusals are transient");
-    REQUIRE(std::ranges::all_of(Cpu::map(*c.tryRead()), [](std::byte v) { return v == std::byte{3}; }));
+    REQUIRE(std::ranges::all_of(Cpu::map(*c.read()), [](std::byte v) { return v == std::byte{3}; }));
     for (auto* link : {&a, &b, &c}) {
         link->close();
         link->drain().requireReady();
@@ -490,7 +489,7 @@ TEST(Transfer_link_reports_transport_rejection, Lattice::Fixture) {
     Source source{Dataset, host, Layout16, {.buffers = 1}};
     Link link{source, receiver, transport, executor};
     publish(source, 5);
-    REQUIRE(link.error() != nullptr && !link.tryRead());
+    REQUIRE(link.error() != nullptr && !link.read());
     try {
         std::rethrow_exception(link.error());
     } catch (const std::exception& e) {
@@ -515,12 +514,12 @@ TEST(Transfer_link_follows_a_new_layout, Lattice::Fixture) {
         return source.publish(std::move(write));
     };
     publishBytes(16, 1);
-    std::optional<ReadLease> held = link.tryRead();
+    std::optional<ReadLease> held = link.read();
     publishBytes(48, 2);
     REQUIRE(!link.error(), "a new layout is not an error");
     REQUIRE((sizes == std::vector<std::uint64_t>{16, 48}), "both layouts are delivered");
-    REQUIRE(link.tryRead()->stamp().version.epoch != held->stamp().version.epoch, "a new epoch");
-    REQUIRE(Cpu::map(*held)[0] == std::byte{1} && Cpu::map(*link.tryRead())[47] == std::byte{2},
+    REQUIRE(link.read()->stamp().version.epoch != held->stamp().version.epoch, "a new epoch");
+    REQUIRE(Cpu::map(*held)[0] == std::byte{1} && Cpu::map(*link.read())[47] == std::byte{2},
             "a reader of the old layout keeps its bytes");
     held.reset();
     link.close();
@@ -533,18 +532,18 @@ TEST(Transfer_input_holds_latest_until_readers_release, Lattice::Fixture) {
     Cpu::Provider host{Host};
     Source source{Dataset, host, Layout16};
     Input input{source, consumer};
-    REQUIRE(!input.latest() && !input.tryRead(), "nothing before the first version");
+    REQUIRE(!input.latest() && !input.read(), "nothing before the first version");
     publish(source, 3);
     auto first = input.latest();
     REQUIRE(first && first->storage().domain() == Other && Cpu::map(*first)[0] == std::byte{3});
     publish(source, 4);
     REQUIRE(Cpu::map(*input.latest())[0] == std::byte{4} && Cpu::map(*first)[0] == std::byte{3});
-    auto movable = input.tryRead();
+    auto movable = input.read();
     REQUIRE(movable && Cpu::map(*movable)[0] == std::byte{4});
     auto snapshot = std::optional{movable->snapshot()};
     REQUIRE(snapshot->stamp() == movable->stamp());
     input.close();
-    REQUIRE(!input.latest() && !input.tryRead() && !input.idle(), "a reader still holds a version");
+    REQUIRE(!input.latest() && !input.read() && !input.idle(), "a reader still holds a version");
     first.reset();
     CompletionSource consumed;
     movable->releaseAfter(consumed.completion());
@@ -581,7 +580,7 @@ TEST(Transfer_exact_request_keeps_its_version_behind_latest, Lattice::Fixture) {
     REQUIRE(request.status() == Request::Status::Ready && request.target() == a.stamp());
     REQUIRE(request.completion().status() == Completion::Status::Ready);
     REQUIRE(first(request) == std::byte{1} && request.read().storage().domain() == Other);
-    REQUIRE(Cpu::map(*link.tryRead()).front() == std::byte{2}, "an older exact result does not replace latest");
+    REQUIRE(Cpu::map(*link.read()).front() == std::byte{2}, "an older exact result does not replace latest");
     REQUIRE(!link.error());
     link.close();
     link.drain().requireReady();
@@ -612,7 +611,7 @@ TEST(Transfer_exact_and_latest_alternate_and_share_work, Lattice::Fixture) {
     transport.finish();
     REQUIRE(r3.status() == Request::Status::Ready && first(r3) == std::byte{3});
     REQUIRE(transport.starts == 3 && transport.pending.empty(), "r3 is the new latest: no second copy");
-    REQUIRE(link.tryRead()->stamp() == v3.stamp());
+    REQUIRE(link.read()->stamp() == v3.stamp());
     link.close();
     link.drain().requireReady();
 }
@@ -670,11 +669,11 @@ TEST(Transfer_link_chain_delta_on_second_hop, Lattice::Fixture) {
     Link first{source, middle, transport, executor};
     Link second{first.replica(), far, transport, executor};
     auto a = publish(source, 1);
-    auto write = source.tryWrite();
+    auto write = source.write();
     std::ranges::fill(Cpu::map(*write), std::byte{1});
     Cpu::map(*write)[5] = std::byte{7};
     auto b = write->publish(Changes::since(a, {{5, 1}})).stamp();
-    auto read = second.tryRead();
+    auto read = second.read();
     REQUIRE(read && read->stamp() == b && read->storage().domain() == DomainId{3});
     REQUIRE(Cpu::map(*read)[5] == std::byte{7} && Cpu::map(*read)[4] == std::byte{1});
     REQUIRE(second.stats().copiedBytes == 17, "the middle replica journal gives the second hop its delta");
@@ -704,20 +703,20 @@ TEST(Transfer_projection_moves_only_its_parts, Lattice::Fixture) {
     auto v1 = change(0, 48, 1);
     change(32, 16, 3);
     {
-        auto read = link.tryRead();
+        auto read = link.read();
         REQUIRE(read && read->storage().layout().bytes == 32 && read->stamp() == previous);
         REQUIRE(Cpu::map(*read)[0] == std::byte{1} && Cpu::map(*read)[16] == std::byte{3});
     }
     const auto copied = link.stats().copiedBytes;
     REQUIRE(copied == 32 + 16, "the full projection, then the changed part only");
     change(16, 16, 2); // outside the projection: a new version, nothing to copy
-    REQUIRE(link.tryRead()->stamp() == previous && link.stats().copiedBytes == copied);
+    REQUIRE(link.read()->stamp() == previous && link.stats().copiedBytes == copied);
     change(40, 1, 9);
-    REQUIRE(Cpu::map(*link.tryRead())[24] == std::byte{9} && link.stats().copiedBytes == copied + 1);
+    REQUIRE(Cpu::map(*link.read())[24] == std::byte{9} && link.stats().copiedBytes == copied + 1);
     // The projected Replica is a source in its own coordinates: the next hop moves 1 byte too.
     Link next{link.replica(), far, transport, executor};
     change(41, 1, 8);
-    REQUIRE(Cpu::map(*next.tryRead())[25] == std::byte{8} && next.stats().copiedBytes == 32 + 1);
+    REQUIRE(Cpu::map(*next.read())[25] == std::byte{8} && next.stats().copiedBytes == 32 + 1);
     // An exact older version arrives projected too.
     auto old = link.request(v1);
     REQUIRE(old.read().storage().layout().bytes == 32 && Cpu::map(old.read())[16] == std::byte{1});
@@ -781,7 +780,7 @@ TEST(Transfer_exact_request_waits_for_its_producer, Lattice::Fixture) {
     transport.finish(true);
     REQUIRE(request.status() == Request::Status::Failed, "a failed transfer fails the request");
     REQUIRE(!link.error(), "exact failures belong to the request, not to latest");
-    REQUIRE(link.tryRead()->stamp() == v3.stamp());
+    REQUIRE(link.read()->stamp() == v3.stamp());
     link.close();
     link.drain().requireReady();
 }
@@ -791,7 +790,7 @@ TEST(Transfer_exact_request_alias_in_the_same_domain, Lattice::Fixture) {
     Cpu::Transport transport;
     Inline executor;
     Link link{source, memory, transport, executor};
-    auto a = source.tryWrite();
+    auto a = source.write();
     std::ranges::fill(Cpu::map(*a), std::byte{5});
     auto snapshot = a->publish();
     auto request = link.request(snapshot);

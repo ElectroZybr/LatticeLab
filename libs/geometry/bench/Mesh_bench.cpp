@@ -21,15 +21,15 @@ struct MeshResident : Lattice::Fixture {
     static constexpr bool Reuse = true;
     explicit MeshResident(const Input& size)
         : mesh(Transfer::uniqueDataset(), host, 3 * size.triangles, 3 * size.triangles) {
-        auto write = mesh.tryWrite(3 * size.triangles, 3 * size.triangles);
+        auto write = mesh.write(3 * size.triangles, 3 * size.triangles);
         auto view = write->view();
         for (size_t i = 0; i < view.vertices().size(); ++i) {
             view.vertices()[i] = {float(i % 17), 2, 3};
             view.indices()[i] = uint32_t(i);
         }
         snapshot.emplace(write->publish());
-        read = mesh.tryRead();
-        delivered = input.tryRead();
+        read = mesh.read();
+        delivered = input.read();
         vertices = read->view().vertices();
         indices = read->view().indices();
     }
@@ -92,13 +92,13 @@ BENCH_WORK(MeshAccess, AcquireMesh, MeshSize, "acquire/validate mesh access sepa
 }
 BENCH_IMPLEMENTATION(MeshAccess, AcquireMesh, "local", MeshResident) {
     impl.measure([](MeshResident& data) {
-        auto read = data.mesh.tryRead();
+        auto read = data.mesh.read();
         return read->view().primitives();
     });
 }
 BENCH_IMPLEMENTATION(MeshAccess, AcquireMesh, "input", MeshResident) {
     impl.measure([](MeshResident& data) {
-        auto read = data.input.tryRead();
+        auto read = data.input.read();
         return read->view().primitives();
     });
 }

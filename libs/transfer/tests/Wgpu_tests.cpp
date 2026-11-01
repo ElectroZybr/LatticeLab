@@ -93,8 +93,8 @@ TEST(Transfer_gpu_roundtrip_padding_and_copy, Lattice::Fixture) {
         REQUIRE(device.pendingCallbacks() == 0);
         rejects([&] { BufferPool tooSmall{gpu, {31}, {.buffers = 1, .bytes = 31}}; });
         BufferPool pool{gpu, {31}, {.buffers = 2, .bytes = 32}};
-        auto single = pool.tryAcquire();
-        REQUIRE(single && !pool.tryAcquire() && pool.stats().bytes == 32 && pool.capacity() == 1);
+        auto single = pool.acquire();
+        REQUIRE(single && !pool.acquire() && pool.stats().bytes == 32 && pool.capacity() == 1);
         single.reset();
         transport.close();
         done(transport, transport.drain());
@@ -196,7 +196,7 @@ TEST(Transfer_gpu_limits_cancellation_and_detached_work, Lattice::Fixture) {
         Cpu::Provider host{Host};
         Gpu::Provider gpu{GpuDomain, device};
         Source source{Dataset, host, {16}, {.buffers = 1}};
-        auto write = source.tryWrite();
+        auto write = source.write();
         std::ranges::fill(Cpu::map(*write), std::byte{3});
         auto snapshot = write->publish();
         auto transport = std::make_unique<Gpu::Transport>(device, Gpu::Limits{.inFlight = 1, .stagingBytes = 16});
@@ -233,7 +233,7 @@ TEST(Transfer_gpu_link_and_native_producer, Lattice::Fixture) {
         Link download{source, host, transport, executor};
         std::optional<ReadLease> output;
         auto subscription = download.followLatest([&](ReadLease read) { output = std::move(read); });
-        auto write = source.tryWrite();
+        auto write = source.write();
         const std::array<std::byte, 16> content{std::byte{8}, std::byte{4}};
         device.writeBuffer(Gpu::buffer(*write), 0, content);
         ::Wgpu::CommandList{device}.submit();
@@ -253,9 +253,9 @@ TEST(Transfer_gpu_link_and_native_producer, Lattice::Fixture) {
         Gpu::Provider shaderOnly{OtherGpu, device, ::Wgpu::BufferUsage::Storage};
         Source resident{{12, 35}, shaderOnly, {16}, {.buffers = 1}};
         Link alias{resident, shaderOnly, transport, executor};
-        auto native = resident.tryWrite();
+        auto native = resident.write();
         native->publish(); // freshly created GPU buffers are zero initialized
-        auto read = alias.tryRead();
+        auto read = alias.read();
         REQUIRE(read && alias.stats().copiedBytes == 0 && alias.poolStats().allocated == 0);
         auto consumerDone = std::make_shared<CompletionSource>();
         ::Wgpu::CommandList{device}.submit();
@@ -267,9 +267,9 @@ TEST(Transfer_gpu_link_and_native_producer, Lattice::Fixture) {
         });
         read->releaseAfter(consumerDone->completion());
         read.reset();
-        REQUIRE(!resident.tryWrite(), "native consumer pins the single buffer");
+        REQUIRE(!resident.write(), "native consumer pins the single buffer");
         done(transport, consumerDone->completion());
-        REQUIRE(resident.tryWrite().has_value());
+        REQUIRE(resident.write().has_value());
         alias.close();
         alias.drain().requireReady();
         download.close();
@@ -331,15 +331,15 @@ TEST(Transfer_gpu_shared_transport_admission_and_owner_context, Lattice::Fixture
             Source second{{12, 36}, host, {16}, {.buffers = 1}};
             Link a{first, gpu, transport, executor};
             Link b{second, gpu, transport, executor};
-            auto write = first.tryWrite();
+            auto write = first.write();
             std::ranges::fill(Cpu::map(*write), std::byte{1});
             const auto firstStamp = write->publish().stamp();
-            write = second.tryWrite();
+            write = second.write();
             std::ranges::fill(Cpu::map(*write), std::byte{2});
             const auto secondStamp = write->publish().stamp();
             REQUIRE(transport.stats().inFlight == 1 && transport.admission().status() == Completion::Status::Pending);
-            until([&] { transport.serve(); }, [&] { return a.tryRead() && b.tryRead(); });
-            REQUIRE(a.tryRead()->stamp() == firstStamp && b.tryRead()->stamp() == secondStamp);
+            until([&] { transport.serve(); }, [&] { return a.read() && b.read(); });
+            REQUIRE(a.read()->stamp() == firstStamp && b.read()->stamp() == secondStamp);
             REQUIRE(!a.error() && !b.error());
             a.close();
             b.close();

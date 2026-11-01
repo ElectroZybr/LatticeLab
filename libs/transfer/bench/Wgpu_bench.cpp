@@ -39,7 +39,7 @@ void wait(RoundTrip& fixture, Async::Completion completion) {
     completion.requireReady();
 }
 Transfer::Operation start(RoundTrip& fixture, const Transfer::Snapshot& source, Transfer::BufferPool& pool) {
-    auto destination = pool.tryAcquire();
+    auto destination = pool.acquire();
     if (!destination) throw std::runtime_error("Unexpected benchmark pool pressure");
     const Transfer::ByteRange all{0, source.layout().bytes};
     return fixture.transport.start({source, Transfer::Candidate{source, std::move(*destination)},
@@ -53,7 +53,7 @@ BENCH_GROUPED(TransferGpu, CpuGpuCpu, RoundTrip, "bounded CPU-GPU-CPU roundtrip;
         std::optional<Transfer::Snapshot> input;
         {
             auto prepare = trace.span(Phase::Prepare);
-            auto write = fixture.source.tryWrite();
+            auto write = fixture.source.write();
             if (!write) throw std::runtime_error("Unexpected source pressure");
             std::ranges::fill(Transfer::Cpu::map(*write), std::byte{7});
             input = write->publish();

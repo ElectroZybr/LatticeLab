@@ -177,10 +177,10 @@ Snapshot Source::Write::publish(Changes changes, Completion produced) {
     if (lifetime_.expired()) throw Error("Write owner no longer exists");
     return source_->publish(std::move(lease_), std::move(changes), std::move(produced));
 }
-std::optional<Source::Write> Source::tryWrite() {
+std::optional<Source::Write> Source::write() {
     if (!pool_) throw Error("Source has no managed pool");
     if (isClosed()) return {};
-    if (auto write = pool_->tryAcquire()) return Write{*this, std::move(*write)};
+    if (auto write = pool_->acquire()) return Write{*this, std::move(*write)};
     std::optional<Snapshot> retired;
     {
         std::lock_guard lock(mutex_);
@@ -192,7 +192,7 @@ std::optional<Source::Write> Source::tryWrite() {
         retired.reset();
         notify();
     }
-    if (auto write = pool_->tryAcquire()) return Write{*this, std::move(*write)};
+    if (auto write = pool_->acquire()) return Write{*this, std::move(*write)};
     return {};
 }
 Completion Source::whenWritable() const {
@@ -391,7 +391,7 @@ bool Replica::isClosed() const {
     std::lock_guard lock(mutex_);
     return closed_;
 }
-std::optional<ReadLease> Replica::tryRead() const {
+std::optional<ReadLease> Replica::read() const {
     std::lock_guard lock(mutex_);
     if (!visible_) return std::nullopt;
     return visible_->read();
@@ -431,7 +431,7 @@ std::exception_ptr Replica::observerError() const {
     std::lock_guard lock(mutex_);
     return observerError_;
 }
-std::optional<WriteLease> Replica::tryAcquire(Layout layout) {
+std::optional<WriteLease> Replica::acquire(Layout layout) {
     auto& provider = this->provider();
     std::shared_ptr<BufferPool> pool, retired;
     {
@@ -445,7 +445,7 @@ std::optional<WriteLease> Replica::tryAcquire(Layout layout) {
         pool = pool_;
     }
     if (retired) retired->close();
-    return pool->tryAcquire();
+    return pool->acquire();
 }
 Completion Replica::available() const {
     std::lock_guard lock(mutex_);

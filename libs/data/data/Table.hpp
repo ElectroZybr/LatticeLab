@@ -220,19 +220,19 @@ public:
     Transfer::PoolStats poolStats() const { return pool_ ? pool_->stats() : Transfer::PoolStats{}; }
 
     /// Следующая версия из `rows` строк; пусто, пока читатели держат все буферы.
-    std::optional<Write> tryWrite(size_t rows) {
+    std::optional<Write> write(size_t rows) {
         if (rows > capacity()) throw Error("{} rows in a table of capacity {}", rows, capacity());
         if (!pool_) {
             pool_ = std::make_unique<Transfer::BufferPool>(provider_, layout(), limits_);
             std::lock_guard lock(schemas_->mutex);
             schemas_->known.push_back(schema_);
         }
-        auto lease = pool_->tryAcquire();
+        auto lease = pool_->acquire();
         if (!lease) return std::nullopt;
         return Write{*this, std::move(*lease), all(), rows};
     }
     /// Последняя версия; пусто, если её нет или она ещё не готова.
-    std::optional<Read> tryRead() const {
+    std::optional<Read> read() const {
         auto snapshot = source_.latest();
         if (!snapshot || snapshot->produced().status() == Async::Completion::Status::Pending) return std::nullopt;
         return read(snapshot->read());

@@ -33,13 +33,13 @@ struct Resident : Lattice::Fixture {
     static constexpr bool Reuse = true;
 
     explicit Resident(const Input& parameters) : array({52, 1}, host, parameters.count) {
-        auto write = array.tryWrite();
+        auto write = array.write();
         auto values = write->values();
         for (size_t i = 0; i < values.size(); ++i) values[i] = {float(i % 17), 2, 3};
         snapshot.emplace(write->publish());
         read.emplace(snapshot->read());
-        typed = array.tryRead();
-        delivered = input.tryRead();
+        typed = array.read();
+        delivered = input.read();
         raw = typed->values();
     }
     ~Resident() {
@@ -81,9 +81,9 @@ uint64_t publish(Publisher& data, Trace& trace) {
     {
         auto prepare = trace.span(Phase::Prepare);
         if constexpr (Typed)
-            write = data.array.tryWrite();
+            write = data.array.write();
         else
-            write = data.array.source().tryWrite();
+            write = data.array.source().write();
         if (!write) throw std::runtime_error("Unexpected backpressure in a single-writer benchmark");
         auto values = [&] {
             if constexpr (Typed)
@@ -164,7 +164,7 @@ BENCH_IMPLEMENTATION(ArrayAccess, Acquire, "snapshot", Resident) {
 
 BENCH_IMPLEMENTATION(ArrayAccess, Acquire, "input", Resident) {
     impl.measure([](Resident& data) {
-        auto read = data.input.tryRead();
+        auto read = data.input.read();
         const auto values = read->values();
         return std::pair{reinterpret_cast<uintptr_t>(values.data()), values.size()};
     });

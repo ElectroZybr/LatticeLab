@@ -19,8 +19,8 @@ public:
         : ArrayInput(source.source(), domain, options) {}
 
     /// Последняя доставленная версия; пусто до первой доставки и после close().
-    std::optional<Read> tryRead() const {
-        if (auto read = input_.tryRead()) return Read{std::move(*read)};
+    std::optional<Read> read() const {
+        if (auto read = input_.read()) return Read{std::move(*read)};
         return {};
     }
 

@@ -4,6 +4,8 @@
 
 ## Не выпущено
 
+- **сломано** Имена без `try`: `write()`, `read()`, `acquire()`, `Parallel::Cpu::execute()` вместо
+  `tryWrite`, `tryRead`, `tryAcquire`, `tryExecute` (Transfer, Data, Geometry, Parallel).
 - **сломано** `Boundaries::Cpu::Domain`: `setBox` → `setOrigin`, `setSize`; `setShapeText` разбирает
   текст; умолчание — `cube(10)` в коробке [-2, 2). `WallLaws::changed()` удалён: сеттеры законов
   сами перестраивают стенки. Неверное значение — `std::expected` с причиной.

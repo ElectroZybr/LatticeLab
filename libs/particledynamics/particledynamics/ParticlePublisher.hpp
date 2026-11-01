@@ -55,7 +55,7 @@ private:
     void publishParticles() {
         const size_t rows = particles_.size();
         if (rows > table_.capacity()) table_.reserve(std::max(rows, table_.capacity() * 3 / 2));
-        auto write = table_.tryWrite(rows);
+        auto write = table_.write(rows);
         if (!write) return;
         const auto copy = [&](size_t begin, size_t end) {
             const auto part = [&](auto column, const auto* from) {

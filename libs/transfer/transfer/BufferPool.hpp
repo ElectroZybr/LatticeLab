@@ -28,7 +28,7 @@ public:
     ~BufferPool();
     BufferPool(const BufferPool&) = delete;
     BufferPool& operator=(const BufferPool&) = delete;
-    std::optional<WriteLease> tryAcquire();
+    std::optional<WriteLease> acquire();
     Completion available() const; // level-triggered hint; acquire may race another writer
     PoolStats stats() const;
     void close();

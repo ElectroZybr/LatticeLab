@@ -37,11 +37,11 @@ TEST(Nodes_devicesServeTheirMemoryInMaintain, Lattice::Fixture) {
     {
         Data::Array<float> values{Transfer::uniqueDataset(), cpu->memory().provider(), 64};
         Data::Wgpu::ArrayInput<float> input{values, gpu->memory()};
-        auto write = values.tryWrite();
+        auto write = values.write();
         std::ranges::fill(write->values(), 2.0f);
         write->publish();
-        for (int i = 0; i < 1000 && !input.tryRead(); ++i) nodes.ops.maintain();
-        REQUIRE((input.tryRead().has_value()), "the copy to the GPU arrives through maintain alone");
+        for (int i = 0; i < 1000 && !input.read(); ++i) nodes.ops.maintain();
+        REQUIRE((input.read().has_value()), "the copy to the GPU arrives through maintain alone");
         input.close();
         for (int i = 0; i < 1000 && !input.idle(); ++i) nodes.ops.maintain();
         REQUIRE((input.idle()));

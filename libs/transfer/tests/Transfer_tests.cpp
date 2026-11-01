@@ -220,14 +220,14 @@ TEST(Transfer_pins, Lattice::Fixture) {
 TEST(Transfer_replicas, Lattice::Fixture) {
     Source source{Dataset};
     Replica replica{Dataset, Host};
-    REQUIRE((!replica.tryRead()), "Empty replica");
+    REQUIRE((!replica.read()), "Empty replica");
     auto a = source.publish(bytes(16, 1));
     REQUIRE((replica.publish(a) == Replica::Result::Published), "Publish initial ready snapshot");
-    auto held = replica.tryRead();
+    auto held = replica.read();
     CompletionSource produced;
     auto b = source.publish(bytes(16, 2), Changes::full(), produced.completion());
     REQUIRE((replica.publish(b) == Replica::Result::NotReady), "Pending candidate stays invisible");
-    REQUIRE((replica.tryRead()->stamp() == a.stamp()), "Last ready snapshot stays visible");
+    REQUIRE((replica.read()->stamp() == a.stamp()), "Last ready snapshot stays visible");
     rejects([&] { source.publish(bytes(), Changes::since(b.stamp(), {})); });
     auto c = source.publish(bytes(16, 3));
     REQUIRE((replica.publish(c) == Replica::Result::Published), "New ready version supersedes pending");
@@ -239,7 +239,7 @@ TEST(Transfer_replicas, Lattice::Fixture) {
     auto d = source.publish(bytes(), Changes::full(), failed.completion());
     failed.fail(std::make_exception_ptr(Lattice::Exception<Source>("Producer failed")));
     rejects([&] { replica.publish(d); });
-    REQUIRE((replica.tryRead()->stamp() == c.stamp()), "Failure preserves last ready version");
+    REQUIRE((replica.read()->stamp() == c.stamp()), "Failure preserves last ready version");
     Replica wrongDomain{Dataset, {2}};
     rejects([&] { wrongDomain.publish(c); });
     Replica wrongDataset{{1, 3}, Host};
@@ -252,7 +252,7 @@ TEST(Transfer_replicas, Lattice::Fixture) {
         readers.emplace_back([&] {
             start.arrive_and_wait();
             for (int j = 0; j != 500; ++j) {
-                auto read = replica.tryRead();
+                auto read = replica.read();
                 auto data = Cpu::map(*read);
                 if (!std::ranges::all_of(data, [&](auto b) { return b == data.front(); })) valid = false;
             }

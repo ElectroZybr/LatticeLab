@@ -41,7 +41,7 @@ TEST(Geometry_meshGpuRoundtripKeepsLayoutAndOldSnapshot, Lattice::Fixture) {
         Gpu::Provider gpu{{2}, *device};
         Gpu::Transport transport{*device};
         Mesh mesh{Transfer::uniqueDataset(), host, 4, 9};
-        auto write = mesh.tryWrite(3, 3);
+        auto write = mesh.write(3, 3);
         auto view = write->view();
         for (size_t i = 0; i < 3; ++i) {
             view.vertices()[i] = {float(i), 2, 3};
@@ -51,7 +51,7 @@ TEST(Geometry_meshGpuRoundtripKeepsLayoutAndOldSnapshot, Lattice::Fixture) {
         auto resident = meshCopy(transport, first, gpu);
         REQUIRE(resident.layout() == first.layout() && resident.stamp() == first.stamp());
         REQUIRE(resident.layout().bytes % 4 != 0, "the logical mesh extent is distinct from GPU padding");
-        auto next = mesh.tryWrite(4, 6, Geometry::MeshTopology::Lines);
+        auto next = mesh.write(4, 6, Geometry::MeshTopology::Lines);
         for (auto& vertex : next->view().vertices()) vertex = {9, 8, 7};
         for (size_t i = 0; i < 6; ++i) next->view().indices()[i] = uint16_t(i % 4);
         const auto newer = next->publish().stamp();

@@ -31,7 +31,7 @@ public:
     };
 
     DatasetId dataset() const override { return dataset_; }
-    std::optional<Write> tryWrite();
+    std::optional<Write> write();
     Completion whenWritable() const;
     PoolStats poolStats() const;
     std::size_t bufferCapacity() const override;

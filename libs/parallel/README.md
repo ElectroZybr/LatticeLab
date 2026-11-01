@@ -38,8 +38,8 @@ workers и не сливает результаты разных Source. Дос�
 декларации; сравнение консервативно и не оптимизирует зависимости разных immutable версий.
 
 `Dependency{snapshot, region}` удерживает точный вход, даже если его producer ещё Pending.
-`tryAcquire()` возвращает пустой результат до готовности и сообщает Failed исключением.
-`tryAcquire(deliveredSnapshot)` принимает другое размещение только с теми же Stamp/Layout.
+`acquire()` возвращает пустой результат до готовности и сообщает Failed исключением.
+`acquire(deliveredSnapshot)` принимает другое размещение только с теми же Stamp/Layout.
 Это проверка уже доставленного снимка, а не новый транспорт или exact-запрос к Link.
 Готовый lease существующей Replica проверяется через `dependency.access().validate(lease)`.
 Новый latest не подменяет выбранный вход. Сам lease удерживается вызывающим кодом;
@@ -64,7 +64,7 @@ std::array inputs{
 };
 auto output = Parallel::Access::write(c.source().dataset(), c.layout().schema,
                                       Parallel::Region::whole(c.size()));
-auto result = Parallel::Cpu::tryExecute(pool, 4, c.source(), output, inputs,
+auto result = Parallel::Cpu::execute(pool, 4, c.source(), output, inputs,
     [&](std::span<const Transfer::ReadLease> reads, Transfer::WriteLease& write) {
         auto a = Data::Cpu::ArrayAccess<float>::read(reads[0]).values();
         auto b = Data::Cpu::ArrayAccess<float>::read(reads[1]).values();
@@ -96,7 +96,7 @@ reduce из [Algorithms](../algorithms/README.md). Ядро обязано со�
 Если типу нужна проверка перед публикацией, возвращённое ядро предоставляет `validate()`.
 Geometry-тест проверяет индексы меша таким способом; executor не знает о мешах.
 
-`tryExecute` вызывается в контексте владельца Source. Готовое CPU-вычисление синхронно:
+`execute` вызывается в контексте владельца Source. Готовое CPU-вычисление синхронно:
 Pool возвращает управление после всех workers, затем вызывается validate и publish.
 При ошибке начатые части дожидаются, не начатые пропускаются; приватная запись освобождается, прежняя
 версия остаётся опубликованной. Leases живут до завершения всех частей, отдельные потоки,

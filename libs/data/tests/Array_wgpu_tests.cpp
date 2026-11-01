@@ -81,12 +81,12 @@ TEST(Data_gpuArrayRoundtripPreservesTypedValuesAndVersion, Lattice::Fixture) {
         for (size_t count : {0, 1, 65, 1025}) {
             Array source{Transfer::uniqueDataset(), host, count};
             Data::Wgpu::ArrayInput<Coordinate> input{source, domain};
-            auto write = source.tryWrite();
+            auto write = source.write();
             for (size_t i = 0; i < count; ++i) write->values()[i] = {float(i), 2, 3};
             const auto stamp = write->publish().stamp();
-            if (count) REQUIRE(!input.tryRead(), "native upload completion has not been served");
-            until(transport, [&] { return bool(input.tryRead()); });
-            auto gpu = input.tryRead();
+            if (count) REQUIRE(!input.read(), "native upload completion has not been served");
+            until(transport, [&] { return bool(input.read()); });
+            auto gpu = input.read();
             const auto native = gpu->view();
             REQUIRE(gpu->stamp() == stamp && gpu->domain() == Transfer::DomainId{2});
             REQUIRE(native.size() == count && native.size_bytes() == count * sizeof(Coordinate));
@@ -123,20 +123,20 @@ TEST(Data_gpuOwnedArrayComputeAndLocalAliasRetainLeases, Lattice::Fixture) {
         auto& transport = static_cast<Gpu::Transport&>(domain.transport());
         constexpr size_t count = 65;
         Array source{Transfer::uniqueDataset(), host, count};
-        auto initial = source.tryWrite();
+        auto initial = source.write();
         std::ranges::fill(initial->values(), Coordinate{1, 2, 3});
         initial->publish();
         Data::Wgpu::ArrayInput<Coordinate> input{source, domain};
-        until(transport, [&] { return bool(input.tryRead()); });
-        auto old = input.tryRead();
+        until(transport, [&] { return bool(input.read()); });
+        auto old = input.read();
 
         GpuArray output{Transfer::uniqueDataset(), domain.provider(), count, {.buffers = 1}};
-        auto write = output.tryWrite();
+        auto write = output.write();
         const auto outputView = write->view();
         ::Wgpu::Kernel scale{device, std::filesystem::path(DATA_TESTS_SHADERS) / "ArrayScale.wgsl"};
         REQUIRE(scale.workgroupSize() == Workgroup, "the workgroup size comes from the shader");
         const auto stamp = Data::Wgpu::run(scale, old->size() * 3, *write, std::move(*old)).stamp();
-        REQUIRE(!output.tryRead(), "GPU publication remains pending until native completion");
+        REQUIRE(!output.read(), "GPU publication remains pending until native completion");
         bool rejected = false;
         try {
             (void)write->view();
@@ -144,13 +144,13 @@ TEST(Data_gpuOwnedArrayComputeAndLocalAliasRetainLeases, Lattice::Fixture) {
         REQUIRE(rejected);
 
         Data::Wgpu::ArrayInput<Coordinate> alias{output, domain};
-        auto newer = source.tryWrite();
+        auto newer = source.write();
         std::ranges::fill(newer->values(), Coordinate{7, 8, 9});
         const auto newStamp = newer->publish().stamp();
         input.close();
         REQUIRE(!input.idle(), "the GPU work still holds the input it was given");
-        until(transport, [&] { return bool(alias.tryRead()); });
-        auto resident = alias.tryRead();
+        until(transport, [&] { return bool(alias.read()); });
+        auto resident = alias.read();
         REQUIRE(resident->stamp() == stamp && &resident->view().buffer() == &outputView.buffer());
         REQUIRE(alias.stats().copiedBytes == 0 && newStamp != stamp);
         auto returned = download<Coordinate>(transport, *resident, receiver);
@@ -160,9 +160,9 @@ TEST(Data_gpuOwnedArrayComputeAndLocalAliasRetainLeases, Lattice::Fixture) {
         resident->releaseAfter(consumed.completion());
         resident.reset();
         alias.close();
-        REQUIRE(!alias.idle() && !output.tryWrite(), "one GPU allocation remains pinned by the consumer");
+        REQUIRE(!alias.idle() && !output.write(), "one GPU allocation remains pinned by the consumer");
         consumed.succeed();
-        REQUIRE(alias.idle() && output.tryWrite().has_value());
+        REQUIRE(alias.idle() && output.write().has_value());
         domain.close();
         until(transport, [&] { return domain.drain().status() != Async::Completion::Status::Pending; });
     }
@@ -180,19 +180,19 @@ TEST(Data_gpuArrayPaddingAndOldNativeViews, Lattice::Fixture) {
         auto& transport = static_cast<Gpu::Transport&>(domain.transport());
         Data::Array<uint8_t> source{Transfer::uniqueDataset(), host, 5};
         Data::Wgpu::ArrayInput<uint8_t> input{source, domain};
-        auto write = source.tryWrite();
+        auto write = source.write();
         std::ranges::fill(write->values(), uint8_t{3});
         const auto first = write->publish().stamp();
-        until(transport, [&] { return bool(input.tryRead()); });
-        auto old = input.tryRead();
+        until(transport, [&] { return bool(input.read()); });
+        auto old = input.read();
         REQUIRE(old->view().size() == 5 && old->view().size_bytes() == 5 && old->view().buffer().size() == 8);
         REQUIRE(input.stats().logicalBytes == 5 && input.stats().copiedBytes == 8);
-        auto next = source.tryWrite();
+        auto next = source.write();
         std::ranges::fill(next->values(), uint8_t{9});
         const auto second = next->publish().stamp();
-        REQUIRE(input.tryRead()->stamp() == first);
-        until(transport, [&] { return input.tryRead()->stamp() == second; });
-        auto latest = input.tryRead();
+        REQUIRE(input.read()->stamp() == first);
+        until(transport, [&] { return input.read()->stamp() == second; });
+        auto latest = input.read();
         REQUIRE(&old->view().buffer() != &latest->view().buffer());
         auto previous = download<uint8_t>(transport, *old, receiver);
         auto current = download<uint8_t>(transport, *latest, receiver);

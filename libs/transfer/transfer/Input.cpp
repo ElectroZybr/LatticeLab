@@ -40,7 +40,7 @@ Input::~Input() {
 
 std::shared_ptr<const ReadLease> Input::latest() const { return state_->current; }
 
-std::optional<ReadLease> Input::tryRead() const {
+std::optional<ReadLease> Input::read() const {
     auto current = latest();
     if (!current) return {};
     // current is an immutable ReadLease. Alias its shared owner instead of only

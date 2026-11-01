@@ -111,13 +111,13 @@ public:
     ::Transfer::Layout layout() const noexcept { return layout_; }
     size_t size() const noexcept { return layout_.bytes / sizeof(T); }
 
-    std::optional<Write> tryWrite() {
-        if (auto write = source_.tryWrite()) return Write{std::move(*write)};
+    std::optional<Write> write() {
+        if (auto write = source_.write()) return Write{std::move(*write)};
         return {};
     }
 
     /// Пусто до первой публикации и пока последняя версия не готова; отказ производителя — исключение.
-    std::optional<Read> tryRead() const {
+    std::optional<Read> read() const {
         auto snapshot = source_.latest();
         if (!snapshot || snapshot->produced().status() == ::Async::Completion::Status::Pending) return {};
         return Read{snapshot->read()};

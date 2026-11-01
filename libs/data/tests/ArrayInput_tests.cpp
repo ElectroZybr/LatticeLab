@@ -94,7 +94,7 @@ public:
 };
 
 Transfer::Stamp publish(Array& array, Coordinate value, Async::Completion produced = {}) {
-    auto write = array.tryWrite();
+    auto write = array.write();
     REQUIRE(write.has_value());
     std::ranges::fill(write->values(), value);
     return write->publish({}, std::move(produced)).stamp();
@@ -106,28 +106,28 @@ TEST(Data_arrayInputCopiesBetweenCpuDomains, Lattice::Fixture) {
     Transfer::Cpu::Domain consumer{Other, queue, &queue};
     Array array{{53, 1}, host, 2};
     Input input{array, consumer};
-    REQUIRE(!input.tryRead());
+    REQUIRE(!input.read());
     const auto first = publish(array, First);
-    REQUIRE(!input.tryRead(), "publication alone does not run the consumer's queued delivery");
+    REQUIRE(!input.read(), "publication alone does not run the consumer's queued delivery");
     consumer.serve();
-    auto old = input.tryRead();
+    auto old = input.read();
     REQUIRE(old && old->stamp() == first && old->domain() == Other);
-    REQUIRE(old->values().data() != array.tryRead()->values().data(), "different CPU domains use separate storage");
+    REQUIRE(old->values().data() != array.read()->values().data(), "different CPU domains use separate storage");
     REQUIRE(old->values()[1] == First);
 
     Async::CompletionSource produced;
     const auto second = publish(array, Second, produced.completion());
     consumer.serve();
-    REQUIRE(input.tryRead()->stamp() == first, "the last delivered version survives a pending producer");
+    REQUIRE(input.read()->stamp() == first, "the last delivered version survives a pending producer");
     produced.succeed();
-    REQUIRE(input.tryRead()->stamp() == first, "completion still waits for the consumer executor");
+    REQUIRE(input.read()->stamp() == first, "completion still waits for the consumer executor");
     consumer.serve();
-    auto latest = input.tryRead();
+    auto latest = input.read();
     REQUIRE(latest && latest->stamp() == second && latest->values()[1] == Second);
     REQUIRE(old->values()[1] == First, "a new delivery cannot overwrite an old reader");
     REQUIRE(input.stats().copiedBytes == 2 * Array::layout(2).bytes);
     input.close();
-    REQUIRE(!input.tryRead() && !input.idle());
+    REQUIRE(!input.read() && !input.idle());
     latest.reset();
     old.reset();
     REQUIRE(input.idle());
@@ -142,8 +142,8 @@ TEST(Data_arrayInputAliasesLocalStorage, Lattice::Fixture) {
     Input input{array, host};
     const auto stamp = publish(array, First);
     host.serve();
-    auto local = array.tryRead();
-    auto delivered = input.tryRead();
+    auto local = array.read();
+    auto delivered = input.read();
     REQUIRE(delivered && delivered->stamp() == stamp && delivered->domain() == Host);
     REQUIRE(delivered->values().data() == local->values().data());
     REQUIRE(input.stats().copiedBytes == 0 && input.stats().logicalBytes == 0);
@@ -162,26 +162,26 @@ TEST(Data_arrayInputKeepsOldVersionDuringCopyAndBackpressure, Lattice::Fixture) 
     Input input{array, consumer, {.destination = {.buffers = 2}}};
     const auto first = publish(array, First);
     consumer.serve();
-    REQUIRE(consumer.copies.pending && !input.tryRead());
+    REQUIRE(consumer.copies.pending && !input.read());
     consumer.copies.finish();
     consumer.serve();
-    auto old = input.tryRead();
+    auto old = input.read();
     const auto second = publish(array, Second);
     consumer.serve();
-    REQUIRE(consumer.copies.pending && input.tryRead()->stamp() == first);
+    REQUIRE(consumer.copies.pending && input.read()->stamp() == first);
     consumer.copies.finish();
     consumer.serve();
-    REQUIRE(input.tryRead()->stamp() == second && input.tryRead()->values()[0] == Second);
+    REQUIRE(input.read()->stamp() == second && input.read()->values()[0] == Second);
     const auto third = publish(array, Third);
     consumer.serve();
     REQUIRE(!consumer.copies.pending && consumer.copies.starts == 2, "both destination buffers are pinned");
-    REQUIRE(old->values()[0] == First && input.tryRead()->stamp() == second);
+    REQUIRE(old->values()[0] == First && input.read()->stamp() == second);
     old.reset();
     consumer.serve();
     REQUIRE(consumer.copies.pending && consumer.copies.starts == 3);
     consumer.copies.finish();
     consumer.serve();
-    REQUIRE(input.tryRead()->stamp() == third && input.tryRead()->values()[0] == Third);
+    REQUIRE(input.read()->stamp() == third && input.read()->values()[0] == Third);
     input.close();
     REQUIRE(input.idle());
     consumer.copies.close();
@@ -197,7 +197,7 @@ TEST(Data_arrayInputCloseRetainsCopyAndConsumerUntilCompletion, Lattice::Fixture
     consumer.serve();
     consumer.copies.finish();
     consumer.serve();
-    auto read = input.tryRead();
+    auto read = input.read();
     const auto span = read->values();
     Async::CompletionSource consumed;
     read->releaseAfter(consumed.completion());
@@ -206,14 +206,14 @@ TEST(Data_arrayInputCloseRetainsCopyAndConsumerUntilCompletion, Lattice::Fixture
     consumer.serve();
     REQUIRE(consumer.copies.pending);
     input.close();
-    REQUIRE(!input.tryRead() && !input.idle());
-    REQUIRE(!array.tryWrite(), "closing Input cannot release the source of a physical copy");
+    REQUIRE(!input.read() && !input.idle());
+    REQUIRE(!array.write(), "closing Input cannot release the source of a physical copy");
     consumer.copies.finish();
     REQUIRE(!input.idle(), "the copy drained but consumption of an older Input reader is still pending");
     REQUIRE(span[0] == First);
     consumed.succeed();
     REQUIRE(input.idle());
-    REQUIRE(array.tryWrite().has_value(), "physical copy completion releases the source pin");
+    REQUIRE(array.write().has_value(), "physical copy completion releases the source pin");
     consumer.copies.close();
     consumer.copies.drain().requireReady();
 }
@@ -231,13 +231,13 @@ TEST(Data_arrayInputReportsFailureAndChecksDeliveredSchema, Lattice::Fixture) {
     consumer.serve();
     consumer.copies.finish(true);
     consumer.serve();
-    REQUIRE(input.error() && input.tryRead()->stamp() == first && input.tryRead()->values()[0] == First);
+    REQUIRE(input.error() && input.read()->stamp() == first && input.read()->values()[0] == First);
     input.close();
     REQUIRE(input.idle());
 
     Data::Array<uint32_t> wrong{{53, 6}, host, 1};
     Data::ArrayInput<Coordinate> checked{wrong.source(), consumer};
-    auto wrongWrite = wrong.tryWrite();
+    auto wrongWrite = wrong.write();
     wrongWrite->values()[0] = 42;
     wrongWrite->publish();
     consumer.serve();
@@ -245,7 +245,7 @@ TEST(Data_arrayInputReportsFailureAndChecksDeliveredSchema, Lattice::Fixture) {
     consumer.serve();
     bool rejected = false;
     try {
-        (void)checked.tryRead();
+        (void)checked.read();
     } catch (const Lattice::ExceptionBase&) { rejected = true; }
     REQUIRE(rejected, "a ready transfer is not proof of a compatible typed layout");
     checked.close();

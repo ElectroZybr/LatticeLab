@@ -177,7 +177,7 @@ TEST(Transfer_runAdapterContractTests, Lattice::Fixture) {
         auto failed = transport.start(full(b, remote));
         transport.complete(0, true);
         rejects([&] { failed.result(); });
-        REQUIRE((replica.tryRead()->stamp() == b.stamp()), "Transfer failure preserves last ready replica");
+        REQUIRE((replica.read()->stamp() == b.stamp()), "Transfer failure preserves last ready replica");
         CompletionSource producer;
         auto c = source.publish(filled(host, std::byte{3}), Changes::full(), producer.completion());
         auto pending = transport.start(full(c, remote));
