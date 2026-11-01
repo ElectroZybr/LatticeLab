@@ -14,7 +14,7 @@ namespace Gpu = Transfer::Wgpu;
 void waitMesh(Gpu::Transport& transport, Async::Completion done) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (done.status() == Async::Completion::Status::Pending && std::chrono::steady_clock::now() < deadline) {
-        transport.progress();
+        transport.serve();
         std::this_thread::yield();
     }
     done.requireReady();

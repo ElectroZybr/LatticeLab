@@ -15,7 +15,7 @@ struct DrainCallbacks {
     ~DrainCallbacks() {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while (device.pendingCallbacks() && std::chrono::steady_clock::now() < deadline) {
-            device.progress();
+            device.serve();
             std::this_thread::yield();
         }
     }
@@ -65,14 +65,14 @@ TEST(Wgpu_async_submission_and_mapping, Lattice::Fixture) {
                 if (e) error = e;
                 ++mappings;
             });
-        // Native submit/poll may complete operations, but delivery belongs to progress().
+        // Native submit/poll may complete operations, but delivery belongs to serve().
         device->submitWrites();
         device->wait();
         REQUIRE(device->pendingCallbacks() == 3 && fences == 0 && mappings == 0 && consumed == 0);
         const auto pump = [&] {
             auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
             while (device->pendingCallbacks() && std::chrono::steady_clock::now() < deadline) {
-                device->progress();
+                device->serve();
                 std::this_thread::yield();
             }
             REQUIRE(device->pendingCallbacks() == 0);
@@ -108,12 +108,12 @@ TEST(Wgpu_callback_can_release_device, Lattice::Fixture) {
     } catch (const std::exception& e) { SKIP(e.what()); }
     const auto errors = Wgpu::errorCount();
     unsigned called = 0;
-    // progress() must retain its state and native refs after the callback drops its owner.
+    // serve() must retain its state and native refs after the callback drops its owner.
     device->onSubmittedWorkDone([&](std::exception_ptr) {
         ++called;
         device.reset();
     });
     device->wait();
-    device->progress();
+    device->serve();
     REQUIRE(!device && called == 1 && Wgpu::errorCount() == errors);
 }

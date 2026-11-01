@@ -46,7 +46,7 @@ private:
     int& alive_;
 };
 
-class ControlledTransport final : public TransportAPI, public ProgressAPI {
+class ControlledTransport final : public TransportAPI, public ServeAPI {
 public:
     TransportSupport inspect(const TransferIntent& intent) const override {
         if (closed_ || !dynamic_cast<const Memory*>(&intent.source.storage()) ||
@@ -75,7 +75,7 @@ public:
         if (!closed_) throw Error("Close transport before drain");
         return drained_.completion();
     }
-    void progress() override {} // tests choose which native completion arrives next
+    void serve() override {} // tests choose which native completion arrives next
     void complete(std::size_t index, bool fail = false) {
         auto operation = pending_.at(index);
         auto& job = operation->job();

@@ -36,7 +36,7 @@ void until(Pump pump, Ready ready) {
     REQUIRE(ready(), "GPU event completed before timeout");
 }
 void done(Gpu::Transport& transport, Completion completion) {
-    until([&] { transport.progress(); }, [&] { return completion.status() != Completion::Status::Pending; });
+    until([&] { transport.serve(); }, [&] { return completion.status() != Completion::Status::Pending; });
     completion.requireReady();
 }
 TransferJob full(const Snapshot& snapshot, WriteLease destination) {
@@ -210,7 +210,7 @@ TEST(Transfer_gpu_limits_cancellation_and_detached_work, Lattice::Fixture) {
         auto drained = transport->drain();
         REQUIRE(drained.status() == Completion::Status::Pending);
         transport.reset();
-        until([&] { device.progress(); }, [&] { return drained.status() != Completion::Status::Pending; });
+        until([&] { device.serve(); }, [&] { return drained.status() != Completion::Status::Pending; });
         drained.requireReady();
         Gpu::Transport tooSmall{device, {.inFlight = 1, .stagingBytes = 15}};
         rejects([&] { tooSmall.start(full(snapshot, gpu.allocate(snapshot.layout()))); });
@@ -246,7 +246,7 @@ TEST(Transfer_gpu_link_and_native_producer, Lattice::Fixture) {
         });
         write->publish(Changes::full(), produced->completion());
         REQUIRE(!output);
-        until([&] { transport.progress(); }, [&] { return output.has_value(); });
+        until([&] { transport.serve(); }, [&] { return output.has_value(); });
         REQUIRE(std::ranges::equal(Cpu::map(*output), content));
         REQUIRE(!download.error());
         // An alias needs neither copy usage nor a transfer allocation.
@@ -338,7 +338,7 @@ TEST(Transfer_gpu_shared_transport_admission_and_owner_context, Lattice::Fixture
             std::ranges::fill(Cpu::map(*write), std::byte{2});
             const auto secondStamp = write->publish().stamp();
             REQUIRE(transport.stats().inFlight == 1 && transport.admission().status() == Completion::Status::Pending);
-            until([&] { transport.progress(); }, [&] { return a.tryRead() && b.tryRead(); });
+            until([&] { transport.serve(); }, [&] { return a.tryRead() && b.tryRead(); });
             REQUIRE(a.tryRead()->stamp() == firstStamp && b.tryRead()->stamp() == secondStamp);
             REQUIRE(!a.error() && !b.error());
             a.close();
@@ -361,7 +361,7 @@ TEST(Transfer_gpu_shared_transport_admission_and_owner_context, Lattice::Fixture
             });
             other.join();
         });
-        until([&] { transport.progress(); }, [&] { return called; });
+        until([&] { transport.serve(); }, [&] { return called; });
         REQUIRE(rejected, "concurrent use is reported instead of racing");
         transport.close();
         transport.drain().requireReady();

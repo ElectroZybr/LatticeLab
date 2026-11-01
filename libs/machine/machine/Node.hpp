@@ -18,7 +18,7 @@ public:
     const std::shared_ptr<Events>& events() const noexcept { return events_; }
 
     /// Runs the deliveries that arrived; on the host, once per maintain.
-    void serve() { events_->progress(); }
+    void serve() { events_->serve(); }
 
 private:
     Lattice::SystemInfo::MachineInfo info_;

@@ -12,7 +12,7 @@
 namespace Machine {
 
 /// One GPU: its adapter from the instance shared by every GPU of the process, the device
-/// and its memory as a domain. Everything runs on the host; progress() serves both the
+/// and its memory as a domain. Everything runs on the host; serve() serves both the
 /// deliveries and the device's completions.
 class GpuDevice final : public DeviceAPI {
 public:

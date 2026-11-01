@@ -189,13 +189,13 @@ TEST(Parallel_outputBackpressureAndEmptyOperation, Lattice::Fixture) {
     });
 }
 
-class Deferred final : public Transfer::ExecutorAPI, public Transfer::ProgressAPI {
+class Deferred final : public Transfer::ExecutorAPI, public Transfer::ServeAPI {
 public:
     bool post(std::function<void()> work) override {
         queue.push_back(std::move(work));
         return true;
     }
-    void progress() override {
+    void serve() override {
         while (!queue.empty()) {
             auto work = std::move(queue.front());
             queue.pop_front();
@@ -219,7 +219,7 @@ TEST(Parallel_exactDependencyAcceptsDelayedCpuDelivery, Lattice::Fixture) {
     REQUIRE(!delivered.tryRead());
     producer.succeed();
     REQUIRE(!delivered.tryRead());
-    domain.progress();
+    domain.serve();
     auto read = delivered.tryRead();
     REQUIRE(read && read->storage().domain() == domain.provider().domain());
     auto accepted = exact.tryAcquire(read->snapshot());
@@ -232,7 +232,7 @@ TEST(Parallel_exactDependencyAcceptsDelayedCpuDelivery, Lattice::Fixture) {
                 Status::Published);
         REQUIRE(c.tryRead()->values()[16] == 10);
         fill(a, 20);
-        domain.progress();
+        domain.serve();
         rejects([&] { exact.tryAcquire(delivered.tryRead()->snapshot()); });
     }
     read.reset();

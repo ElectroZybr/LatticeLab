@@ -10,7 +10,7 @@
 | `BindingLayout`, `BindingSet` | Явные layout'ы bind group и наборы привязок (общие для разных pipeline) |
 | `CommandList` | Пакет команд: `copyBuffer`, `submit`, `keepAlive`; кодировщик для проходов (render — в Graphics) |
 | `ComputePipeline`, `ComputePass` | Compute-шейдер на явных layout'ах; проход (RAII): `setPipeline`, `setBindings`, `dispatch`; `workgroups(n, size)` |
-| `Device::submitWrites`, `onSubmittedWorkDone`, `mapReadAsync`, `progress` | Неблокирующая отправка queue writes, completion префикса очереди, mapping и обслуживание событий |
+| `Device::submitWrites`, `onSubmittedWorkDone`, `mapReadAsync`, `serve` | Неблокирующая отправка queue writes, completion префикса очереди, mapping и обслуживание событий |
 | `Device::readBuffer`, `Device::wait` | Чтение буфера на CPU с ожиданием (тесты, проверки — не путь кадра), ожидание завершения работы GPU |
 | `GpuSoA` | Таблица колонок на GPU (`Lattice::Table`); копия CPU-таблицы (`upload`) или GPU-владеемая; данные другого потока или устройства приходят через Transfer |
 
@@ -30,7 +30,7 @@ xmake build Wgpu.bench && xmake run Wgpu.bench [имя]   # GPU против CPU
 `mapReadAsync(staging, size, consume, done)` требует MapRead, offset=0 и размер кратный 4;
 consume видит mapped span только во время вызова, затем буфер unmap, и только потом done.
 Исключение consume передаётся в done; исключение done сохраняется в callbackError.
-Callbacks обслуживаются `progress()` без блокирующего poll. Native completion только ставит
+Callbacks обслуживаются `serve()` без блокирующего poll. Native completion только ставит
 операцию в очередь доставки: даже submit/wait не вызывает пользовательские consume/done.
 Очередь использует память, выделенную до запуска операции, и не выделяет её в native callback.
 pendingCallbacks показывает ещё не доставленные операции, включая уже завершённые на GPU.
@@ -39,7 +39,7 @@ Device должен жить до их завершения; в деструкт
 Ограниченный readback pool и связку с версиями предоставляет Transfer.wgpu.
 
 `CommandList::keepAlive(shared_ptr<const void>)` закрепляет данные приложения до физического
-завершения отправленных команд. Native callback обслуживается через `Device::progress()`.
+завершения отправленных команд. Native callback обслуживается через `Device::serve()`.
 При уничтожении списка без submit pins освобождаются сразу. Память для callback выделяется
 до отправки команд: отказ подготовки не освобождает используемые уже отправленной работой
 данные. Механизм не зависит от Transfer; Graphics использует его для immutable leases палитры.

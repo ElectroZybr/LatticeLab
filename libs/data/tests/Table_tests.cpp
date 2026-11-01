@@ -121,7 +121,7 @@ TEST(Data_tableInputFollowsLayouts, Lattice::Fixture) {
     for (size_t i = 0; i < 2; ++i) write->column(x)[i] = float(i + 1), write->column(y)[i] = 9.0f;
     write->column(kind)[1] = 4;
     write->publish();
-    consumer.progress();
+    consumer.serve();
     auto version = input.latest();
     REQUIRE(version && version->capacity() == 4);
     REQUIRE(version->offset(0) == 64 && version->offset(1) == 64 + 4 * 4, "x, then kind, packed after the header");
@@ -136,7 +136,7 @@ TEST(Data_tableInputFollowsLayouts, Lattice::Fixture) {
     grown->column(x)[9] = 42.0f;
     grown->column(kind)[9] = 7;
     grown->publish();
-    consumer.progress();
+    consumer.serve();
     auto after = input.latest();
     REQUIRE(after->capacity() == 16 && after->offset(1) == 64 + 16 * 4, "the placement of the new layout");
     REQUIRE(input.tryRead()->column(x)[9] == 42.0f && input.tryRead()->column(kind)[9] == 7);

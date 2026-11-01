@@ -44,7 +44,7 @@ template<class Ready>
 void until(Gpu::Transport& transport, Ready ready) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (!ready() && std::chrono::steady_clock::now() < deadline) {
-        transport.progress();
+        transport.serve();
         std::this_thread::yield();
     }
     REQUIRE(ready(), "GPU completion before timeout");

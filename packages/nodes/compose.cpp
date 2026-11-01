@@ -37,10 +37,10 @@ size_t coresOf(const Lattice::SystemInfo::MachineInfo& machine, const Lattice::S
 // into its memory and serves it until drained — maintain no longer serves a retiring node.
 template<class Device>
 void serveMemory(Lattice::ObjectBuild<Device>& device) {
-    device.onMaintain([](Device& self) { self.memory().progress(); });
+    device.onMaintain([](Device& self) { self.memory().serve(); });
     device.onRetire([](Device& self) { self.memory().close(); });
     device.readyToDestroy([self = device.ref()](const Device&) {
-        self->memory().progress();
+        self->memory().serve();
         return self->memory().drain().status() != Async::Completion::Status::Pending;
     });
 }

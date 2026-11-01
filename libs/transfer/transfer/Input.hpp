@@ -27,7 +27,7 @@ public:
     std::exception_ptr error() const;
     void close();
     // Closed, the Link drained and every lease given out released. Serves the domain
-    // (DomainAPI::progress) while it waits, never blocks.
+    // (DomainAPI::serve) while it waits, never blocks.
     bool idle() const;
 
 private:

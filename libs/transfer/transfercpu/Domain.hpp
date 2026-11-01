@@ -10,14 +10,14 @@ namespace Transfer::Cpu {
 // deliveries in the given serial context, served by `events` when there is one.
 class Domain final : public DomainAPI {
 public:
-    Domain(DomainId id, ExecutorAPI& executor, ProgressAPI* events = nullptr)
+    Domain(DomainId id, ExecutorAPI& executor, ServeAPI* events = nullptr)
         : provider_(id), executor_(executor), events_(events) {}
 
     StorageProviderAPI& provider() override { return provider_; }
     TransportAPI& transport() override { return transport_; }
     ExecutorAPI& executor() override { return executor_; }
-    void progress() override {
-        if (events_) events_->progress();
+    void serve() override {
+        if (events_) events_->serve();
     }
 
     // After every Link into the domain drained.
@@ -28,6 +28,6 @@ private:
     Provider provider_;
     Transport transport_;
     ExecutorAPI& executor_;
-    ProgressAPI* events_;
+    ServeAPI* events_;
 };
 }

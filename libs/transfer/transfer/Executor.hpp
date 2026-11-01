@@ -11,9 +11,9 @@ public:
     virtual bool post(std::function<void()> work) = 0;
 };
 
-class ProgressAPI {
+class ServeAPI {
 public:
-    virtual ~ProgressAPI() = default;
-    virtual void progress() = 0; // nonblocking; driven by the application/service
+    virtual ~ServeAPI() = default;
+    virtual void serve() = 0; // nonblocking; driven by the application/service
 };
 }

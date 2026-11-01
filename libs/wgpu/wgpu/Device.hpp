@@ -92,15 +92,15 @@ public:
 
     void writeBuffer(Buffer& buffer, uint64_t offset, std::span<const std::byte> data);
     // Completes the queue prefix submitted before this call; later submissions do
-    // not extend it. Callbacks run through progress(), outside native C++ exceptions.
+    // not extend it. Callbacks run through serve(), outside native C++ exceptions.
     void onSubmittedWorkDone(Done done);
     void submitWrites(); // submit pending queue writes, no command list or host wait
     // Map a submitted readback buffer, consume its bytes, then unmap BEFORE done.
     // Consume's span is valid only during that call; buffer/device must outlive done.
     void mapReadAsync(Buffer& buffer, uint64_t size, std::function<void(std::span<const std::byte>)> consume,
                       Done done);
-    void progress();                      // nonblocking, called on the device owner context
-    std::size_t pendingCallbacks() const; // includes completions awaiting delivery through progress()
+    void serve();                         // nonblocking, called on the device owner context
+    std::size_t pendingCallbacks() const; // includes completions awaiting delivery through serve()
     std::exception_ptr callbackError() const;
 
     /// Copy `size` bytes of a GPU buffer (CopySource) back to the host; waits for the

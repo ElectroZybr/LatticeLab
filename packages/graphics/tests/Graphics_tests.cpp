@@ -102,7 +102,7 @@ struct Kinds : Data::SoA {
 };
 
 /// Domains of a test served as the Nodes package serves them in maintain: deliveries on
-/// this thread, GPU completions by progress().
+/// this thread, GPU completions by serve().
 struct Domains {
     explicit Domains(Wgpu::Device& device) : gpu({2}, device, executor, &executor), host({3}, executor, &executor) {
         queue.beginServing();
@@ -117,7 +117,7 @@ struct Domains {
         queue.endServing();
     }
 
-    void serve() { gpu.progress(); }
+    void serve() { gpu.serve(); }
 
     template<class Done>
     void serveUntil(Done done) {

@@ -17,6 +17,6 @@ public:
     // Serves the domain without blocking: deliveries waiting in the executor, native
     // completions of the transport. In the executor's context; also while its consumers
     // drain, when nothing else serves it.
-    virtual void progress() = 0;
+    virtual void serve() = 0;
 };
 }

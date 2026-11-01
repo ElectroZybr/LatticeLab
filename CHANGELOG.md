@@ -7,6 +7,9 @@
 - **добавлено** `Data::TableInput`: последняя версия выбранных колонок таблицы в домене
   читателя со смещениями и ёмкостью её раскладки — читатель не следит за раскладкой.
 - **сломано** `Data::Table::tryWrite(rows)` вместо `tryWrite()` и `Write::resize`.
+- **сломано** Обслуживание асинхронной работы — `serve()` вместо `progress()`: `Transfer::DomainAPI`,
+  `Transfer::ServeAPI` (было `ProgressAPI`), `Wgpu::Device`. `progress()` теперь только отчёт
+  «сколько сделано» (`Async::ProgressAPI`).
 - **сломано** Data и Geometry: владелец, view и вход — отдельные файлы (`TableView.hpp`,
   `TensorView.hpp`, `datawgpu/ArrayView.hpp`, `datawgpu/ArrayInput.hpp`, `geometry/MeshInput.hpp`);
   выбор колонок `Table::View` → `Table::Columns` (`indices()` вместо `columns()`),

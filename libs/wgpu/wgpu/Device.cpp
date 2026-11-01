@@ -40,7 +40,7 @@ struct AsyncCallback {
         if (mapped) wgpuBufferRelease(mapped);
     }
     // wgpu-native can call back from queue submit despite AllowProcessEvents.
-    // Enqueue without allocating; application code runs only from progress().
+    // Enqueue without allocating; application code runs only from serve().
     void enqueue(std::exception_ptr result) noexcept {
         error = std::move(result);
         auto owner = std::move(state);
@@ -455,7 +455,7 @@ void Device::mapReadAsync(Buffer& buffer, uint64_t size, std::function<void(std:
     callback.userdata1 = data.release();
     wgpuBufferMapAsync(buffer.native(), WGPUMapMode_Read, 0, size, callback);
 }
-void Device::progress() {
+void Device::serve() {
     // Callback code may release its owner; do not access Device fields afterwards.
     const auto nativeDevice = device_;
     const auto nativeInstance = instance_;

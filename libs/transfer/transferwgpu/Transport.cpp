@@ -318,10 +318,10 @@ Operation Transport::start(TransferJob job) {
     }
     return operation;
 }
-void Transport::progress() {
+void Transport::serve() {
     auto state = state_;
     Detail::Entry entry{state->serial};
-    state->device.progress();
+    state->device.serve();
     const auto pending = state->active;
     for (const auto& flight : pending)
         if (!flight->armed) {

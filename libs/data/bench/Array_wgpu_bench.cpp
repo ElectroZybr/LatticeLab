@@ -32,7 +32,7 @@ using Lattice::Benchmarks::Trace;
 void wait(Gpu::Transport& transport, Async::Completion completion) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (completion.status() == Async::Completion::Status::Pending) {
-        transport.progress();
+        transport.serve();
         if (std::chrono::steady_clock::now() >= deadline) throw std::runtime_error("Array GPU benchmark timeout");
         std::this_thread::yield();
     }

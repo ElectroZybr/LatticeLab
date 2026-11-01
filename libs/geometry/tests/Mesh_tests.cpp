@@ -10,13 +10,13 @@ using Vertex = std::array<float, 3>;
 using Mesh = Geometry::Mesh<Vertex>;
 using Format = Geometry::MeshFormat<Vertex>;
 
-class Queued final : public Transfer::ExecutorAPI, public Transfer::ProgressAPI {
+class Queued final : public Transfer::ExecutorAPI, public Transfer::ServeAPI {
 public:
     bool post(std::function<void()> work) override {
         queue.push_back(std::move(work));
         return true;
     }
-    void progress() override {
+    void serve() override {
         while (!queue.empty()) {
             auto work = std::move(queue.front());
             queue.pop_front();
@@ -143,13 +143,13 @@ TEST(Geometry_meshInputRetainsBothArraysThroughCompletion, Lattice::Fixture) {
     Geometry::MeshInput<Vertex> input{mesh, consumer};
     const auto first = triangle(mesh, 1);
     REQUIRE(!input.tryRead());
-    consumer.progress();
+    consumer.serve();
     auto old = input.tryRead();
     const auto borrowed = old->view();
     REQUIRE(old->stamp() == first && old->domain() == Transfer::DomainId{2});
     const auto second = triangle(mesh, 2);
     REQUIRE(input.tryRead()->stamp() == first);
-    consumer.progress();
+    consumer.serve();
     auto current = input.tryRead();
     REQUIRE(current->stamp() == second && current->view().vertices()[0][0] == 2);
     REQUIRE(borrowed.vertices()[0][0] == 1 && borrowed.indices()[2] == 2);

@@ -151,7 +151,7 @@ Root
 │   ├── self
 │   │   ├── cpu0 [CpuDevice]     узел NUMA 0 (host); cpu1 — второй сокет
 │   │   ├── gpu0 [Device]        WGPU: провайдер, транспорт
-│   │   └── pump [service]       progress транспортов, без скрытых потоков
+│   │   └── pump [service]       обслуживание транспортов (serve), без скрытых потоков
 │   ├── topology                 рёбра, общие ресурсы, замеры
 │   └── routes                   планировщик маршрутов
 ├── ClassicMD::Universe1 [service]

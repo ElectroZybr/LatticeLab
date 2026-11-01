@@ -32,7 +32,7 @@ struct RoundTrip : Lattice::Fixture {
 void wait(RoundTrip& fixture, Async::Completion completion) {
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (completion.status() == Async::Completion::Status::Pending) {
-        fixture.transport.progress();
+        fixture.transport.serve();
         if (std::chrono::steady_clock::now() >= deadline) throw std::runtime_error("GPU benchmark timeout");
         std::this_thread::yield();
     }

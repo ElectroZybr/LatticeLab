@@ -56,7 +56,7 @@ std::exception_ptr Input::error() const { return state_->closed ? nullptr : stat
 void Input::close() { state_->close(); }
 
 bool Input::idle() const {
-    state_->domain.progress();
+    state_->domain.serve();
     std::erase_if(state_->readers, [](const auto& reader) { return reader.expired(); });
     return state_->closed && state_->link.drain().status() != Completion::Status::Pending && state_->readers.empty();
 }

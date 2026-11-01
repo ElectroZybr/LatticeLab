@@ -147,7 +147,7 @@ auto values = received.values(); // схема и CPU-доступ провер�
 // source — Array<Coordinate>, executor/events — контекст потребителя.
 Transfer::Cpu::Domain consumer{{2}, executor, &events};
 Data::ArrayInput<Coordinate> input{source, consumer};
-consumer.progress();
+consumer.serve();
 if (auto read = input.tryRead()) {
     auto values = read->values(); // тот же Array<Coordinate>::Read и span<const Coordinate>
     auto version = read->stamp(); // версия источника сохраняется при передаче
