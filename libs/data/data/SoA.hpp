@@ -18,8 +18,7 @@
 
 namespace Data {
 
-/// Name of a column: the tag's own `name` (`static constexpr std::string_view name`) or its
-/// type name. Columns are looked up by name too, so names are unique within a table.
+/// Имя колонки: `Tag::name` или имя типа; в таблице имена уникальны.
 template<class Tag>
 constexpr std::string_view columnName() {
     if constexpr (requires { Tag::name; })
@@ -28,12 +27,7 @@ constexpr std::string_view columnName() {
         return Lattice::typeName<Tag>();
 }
 
-/**
- @brief Контейнер табличных данных в формате Structure of Arrays.
-
- Хранит данные по колонкам в общем непрерывном буфере и предоставляет
- типизированный доступ к значениям, управление колонками и размером таблицы.
-*/
+/// Таблица по колонкам (Structure of Arrays) в одном непрерывном буфере.
 
 class SoA : public Lattice::Table {
 public:
@@ -58,10 +52,6 @@ public:
 
     ~SoA() { releaseStorage(); }
 
-    // -----------------------------------------------------------------
-    // Public API
-    // -----------------------------------------------------------------
-
     void clear() noexcept { size_ = 0; }
 
     void reserve(size_t required) {
@@ -84,11 +74,10 @@ public:
 
     [[nodiscard]] size_t rows() const noexcept override { return size_; }
 
-    /// The whole storage block: every column at its offset, capacity() rows each;
-    /// its size is a multiple of 4 bytes.
+    /// Весь буфер: колонки по своим смещениям, по capacity() строк; размер кратен 4 байтам.
     [[nodiscard]] std::span<const std::byte> bytes() const noexcept { return {storage_, storageBytes_}; }
 
-    /// Byte offset of a visible column inside bytes().
+    /// Смещение колонки в bytes().
     [[nodiscard]] size_t columnOffset(size_t index) const {
         size_t visibleIndex = 0;
         for (const auto& column : columns_)
@@ -128,8 +117,6 @@ protected:
     }
 
 public:
-    // -------
-    // Add/remove column
     template<class Tag>
     typename Tag::type* addCol() {
         using T = typename Tag::type;
@@ -172,8 +159,8 @@ public:
         columns_[id] = Column{};
         relayout(capacity_);
     }
-    /// Exchange the values of two columns of one type without copying them: their storage
-    /// is swapped. Pointers taken before point to the other column after.
+
+    /// Обмен двух колонок одного типа без копирования; старые указатели смотрят на другую колонку.
     template<class A, class B>
     void swapColumns() {
         static_assert(std::is_same_v<typename A::type, typename B::type>);
@@ -184,8 +171,6 @@ public:
         std::swap(a->offset, b->offset);
     }
 
-    // -------
-    // Сырой указатель на колонку
     template<class Tag>
     [[nodiscard]] typename Tag::type* getCol() noexcept {
         using T = typename Tag::type;
@@ -220,8 +205,6 @@ public:
 
     [[nodiscard]] bool has(std::string_view name) const noexcept { return findColumn(name) != nullptr; }
 
-    // -------
-    // require
     template<class Tag>
     [[nodiscard]] typename Tag::type* require() {
         using T = typename Tag::type;
@@ -237,8 +220,7 @@ public:
         if (!column) { throw Lattice::Exception<SoA>("Column '{}' not found", columnName<Tag>()); }
         return reinterpret_cast<const T*>(storage_ + column->offset);
     }
-    // -------
-    // span
+
     template<class Tag>
     [[nodiscard]] std::span<typename Tag::type> span() noexcept {
         return {getCol<Tag>(), size_};
@@ -249,8 +231,7 @@ public:
         return {getCol<Tag>(), size_};
     }
 
-    /// Column by name, typed: for code that is told column names (a layout) instead
-    /// of tags. Throws with the list of columns when absent or of another type.
+    /// Колонка по имени, а не по тегу; нет или другой тип — исключение со списком колонок.
     template<class T>
     [[nodiscard]] std::span<T> span(std::string_view name) {
         return {const_cast<T*>(std::as_const(*this).template span<T>(name).data()), size_};
@@ -270,8 +251,7 @@ public:
                                           Lattice::typeKey<std::remove_cv_t<T>>());
         return {reinterpret_cast<const T*>(storage_ + column->offset), size_};
     }
-    // -------
-    // доступ по индексу
+    
     template<class Tag>
     [[nodiscard]] typename Tag::type& at(size_t index) noexcept {
         return getCol<Tag>()[index];
@@ -322,7 +302,6 @@ private:
     std::byte* storage_ = nullptr;
     std::vector<Column> columns_;
 
-    // ----- type → dense id -----
     static size_t& nextTypeId() {
         static size_t counter = 0;
         return counter;
@@ -379,7 +358,7 @@ private:
         return nullptr;
     }
 
-    /// Storage on a cache line: the columns' offsets keep their lines.
+    /// Буфер с границы кеш-линии.
     static std::byte* allocate(size_t bytes) {
         if (!bytes) return nullptr;
         auto* storage = static_cast<std::byte*>(::operator new(bytes, std::align_val_t{64}));
@@ -403,7 +382,7 @@ private:
         std::vector<Column> oldColumns = columns_;
         std::byte* oldStorage = storage_;
 
-        // A column starts on a cache line: vector loads of a row range do not straddle lines.
+        // Колонка с границы кеш-линии: векторные чтения не пересекают линии.
         constexpr size_t Line = 64;
         size_t totalBytes = 0;
         for (Column& col : columns_) {
@@ -412,7 +391,7 @@ private:
             col.offset = totalBytes;
             totalBytes += col.elementSize * newCapacity;
         }
-        // Whole 32-bit words: the block can be copied as is (e.g. to a GPU buffer).
+        // Целые 32-битные слова: буфер копируется как есть, например на GPU.
         totalBytes = alignUp(totalBytes, 4);
 
         std::byte* newStorage = allocate(totalBytes);

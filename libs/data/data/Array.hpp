@@ -23,9 +23,7 @@ struct ArrayAccess {
 };
 }
 
-/// A fixed-layout array resource. Transfer owns its bounded allocations, versions and
-/// readiness; typed handles acquire native views once, before the element loop/dispatch.
-/// Provider and writer belong to one execution context. Readers retain immutable leases.
+/// Владеющий массив: версии в пуле Transfer, чтение и запись — типизированный доступ к одной версии.
 template<class T, class Access = Cpu::ArrayAccess<T>>
 class Array {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T>);
@@ -36,7 +34,7 @@ public:
 
     class Read {
     public:
-        /// Also accepts a ready lease delivered by Transfer, independently of the owner.
+        /// Версия, доставленная Transfer, — и без владельца.
         explicit Read(::Transfer::ReadLease lease) : lease_(std::move(lease)), view_(Access::read(lease_)) {}
         Read(Read&&) noexcept = default;
         Read& operator=(Read&&) noexcept = default;
@@ -44,7 +42,7 @@ public:
         auto values() const&
             requires requires(ReadView v) { v.values(); }
         {
-            lease_.storage(); // reject moved/released handles, before exposing the cached span
+            lease_.storage(); // отказ для перемещённой или отпущенной версии
             return view_.values();
         }
         auto values() const&&
@@ -70,11 +68,11 @@ public:
         Write(Write&&) noexcept = default;
         Write& operator=(Write&&) noexcept = default;
 
-        /// Every acquired allocation must be filled in full; old contents are unspecified.
+        /// Заполнить целиком: старое содержимое не определено.
         auto values() &
             requires requires(WriteView v) { v.values(); }
         {
-            write_.lease().storage(); // publication/move consumes the lease
+            write_.lease().storage(); // после публикации или перемещения версии нет
             return view_.values();
         }
         auto values() &&
@@ -113,8 +111,7 @@ public:
         return {};
     }
 
-    /// Empty before publication or while the latest producer is pending. A failed
-    /// producer is reported; no implicit wait or fallback to an older cached version.
+    /// Пусто до первой публикации и пока последняя версия не готова; отказ производителя — исключение.
     std::optional<Read> tryRead() const {
         auto snapshot = source_.latest();
         if (!snapshot || snapshot->produced().status() == ::Async::Completion::Status::Pending) return {};

@@ -13,8 +13,7 @@
 
 namespace Data {
 
-/// Borrowed contiguous array. A typed local span needs no validation; bytes are checked
-/// once at the boundary. The owner (or a read/write lease) must outlive every derived span.
+/// Невладеющий доступ к непрерывному массиву; байты проверяются один раз, на границе.
 template<class T>
 class ArrayView {
     using Value = std::remove_const_t<T>;
@@ -31,8 +30,7 @@ public:
     constexpr size_t size_bytes() const noexcept { return values_.size_bytes(); }
     static constexpr size_t stride() noexcept { return sizeof(Value); }
 
-    /// Native-build schema, not a wire format: includes the full C++ type, size and
-    /// alignment. const does not change the data layout. Cross-ABI transfer needs its own schema.
+    /// Схема этой сборки (тип, размер, выравнивание), а не формат для сети.
     static constexpr uint64_t schema() noexcept {
         uint64_t hash = 0xcbf29ce484222325;
         for (char c : std::string_view{"Data.Array/v1:"}) hash = (hash ^ uint8_t(c)) * 0x100000001b3;
@@ -48,10 +46,10 @@ public:
         return count * sizeof(Value);
     }
 
-    /// Map logical contiguous records to transfer bytes once, outside the element loop.
+    /// Диапазон элементов → диапазон байтов, с проверкой границ.
     static Transfer::ByteRange byteRange(size_t extent, size_t offset, size_t count) {
         if (offset > extent || count > extent - offset) throw Error("array region exceeds its extent");
-        bytes(extent); // validate the complete layout as well as the selected range
+        bytes(extent); // проверить и весь массив, не только диапазон
         return {bytes(offset), bytes(count)};
     }
 
@@ -62,8 +60,7 @@ public:
         return size_t(bytes / sizeof(Value));
     }
 
-    /// Storage must contain live Value objects (e.g. typed owner memory or an allocation
-    /// of implicit-lifetime values). Mapping never starts object lifetimes or copies bytes.
+    /// В памяти уже должны лежать живые объекты Value: отображение их не создаёт.
     static ArrayView fromBytes(std::span<Byte> data, uint64_t storedSchema) {
         const auto elements = count(data.size(), storedSchema);
         if (reinterpret_cast<uintptr_t>(data.data()) % alignof(Value))

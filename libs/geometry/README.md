@@ -5,14 +5,14 @@
 
 ## Меш одним снимком
 
-`<geometry/Mesh.hpp>` предоставляет `Mesh<Vertex, Index = uint32_t>` и `MeshInput`.
+`<geometry/Mesh.hpp>` — владелец `Mesh<Vertex, Index = uint32_t>`, `<geometry/MeshView.hpp>` — `MeshView`, `<geometry/MeshInput.hpp>` — `MeshInput`.
 В одном allocation находятся 64-байтовый заголовок, выровненные вершины и индексы.
 Заголовок содержит логические размеры, ёмкости, смещения и топологию — Points, Lines
 или Triangles. Все части публикуются одним Snapshot и переносятся обычным Transfer,
 без отдельного транспорта или протокола согласования для геометрии.
 
 ```cpp
-#include <geometry/Mesh.hpp>
+#include <geometry/MeshInput.hpp>
 
 Geometry::Mesh<Coordinate> mesh{Transfer::uniqueDataset(), host, 1024, 3072};
 if (auto write = mesh.tryWrite(3, 3, Geometry::MeshTopology::Triangles)) {

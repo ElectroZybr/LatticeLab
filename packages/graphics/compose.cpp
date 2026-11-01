@@ -22,6 +22,7 @@
 #include <machinewgpu/GpuDevice.hpp>
 #include <particledynamics/ParticleSource.hpp>
 #include <shell/WindowAPI.hpp>
+#include <data/TableInput.hpp>
 #include <transfer/Input.hpp>
 
 namespace {
@@ -91,13 +92,13 @@ auto composeShadedMesh(NodeBuild& slot) {
 // The lighting model of a window (the `lighting` slot of Render).
 auto composeBlinnPhong(NodeBuild& slot) { return slot.construct<BlinnPhong, LightingModel>(); }
 
-// A version of `source` in `domain`, followed while the input lives; closed when it
-// retires, destroyed once drained and released by the draws that used it.
-Lattice::ObjectBuild<Transfer::Input> input(NodeBuild& node, std::string_view name, Transfer::Source& source,
-                                            Transfer::DomainAPI& domain, Transfer::LinkOptions options = {}) {
-    auto in = node.emplace<Transfer::Input>(name, source, domain, std::move(options));
-    in.onRetire([](Transfer::Input& self) { self.close(); });
-    in.readyToDestroy([](const Transfer::Input& self) { return self.idle(); });
+// A version of a source in a domain (Transfer::Input, Data::TableInput), followed while the
+// input lives; closed when it retires, destroyed once drained and released by the draws that used it.
+template<class In, class... Args>
+Lattice::ObjectBuild<In> input(NodeBuild& node, std::string_view name, Args&&... args) {
+    auto in = node.emplace<In>(name, std::forward<Args>(args)...);
+    in.onRetire([](In& self) { self.close(); });
+    in.readyToDestroy([](const In& self) { return self.idle(); });
     return in;
 }
 
@@ -132,15 +133,14 @@ auto composeSpheres(NodeBuild& node) {
     auto gpu = node.mount<Machine::GpuDevice>().ref();
     // Only the columns the source offers move to the GPU.
     auto particles =
-        input(node, "particles", source->particles(), gpu->memory(), {.projection = source->particleView().transfer()});
+        input<Data::TableInput>(node, "particles", source->particles(), source->particleColumns(), gpu->memory());
     Transfer::Input* kinds = nullptr;
-    if (auto* table = source->kinds()) kinds = input(node, "kinds", *table, gpu->memory()).get();
+    if (auto* table = source->kinds()) kinds = input<Transfer::Input>(node, "kinds", *table, gpu->memory()).get();
     const auto kindColumns = source->kindColumns();
     node.focus<Material>();
     node.addSlot<SphereRenderer>("renderer");
-    auto spheres =
-        node.construct<Spheres, SceneObject>(particles, source->particleView(), kinds,
-                                             std::vector<Data::ColumnInfo>(kindColumns.begin(), kindColumns.end()));
+    auto spheres = node.construct<Spheres, SceneObject>(
+        particles, kinds, std::vector<Data::ColumnInfo>(kindColumns.begin(), kindColumns.end()));
     bindParam(spheres, "x", &Spheres::x, Spheres::Value::X);
     bindParam(spheres, "y", &Spheres::y, Spheres::Value::Y);
     bindParam(spheres, "z", &Spheres::z, Spheres::Value::Z);
@@ -157,7 +157,7 @@ auto composeWalls(NodeBuild& node) {
     auto boundaries = node.mount<Boundaries::BoundarySourceAPI>().ref();
     auto host = node.mount<Machine::CpuDevice>().ref();
     auto gpu = node.mount<Machine::GpuDevice>().ref();
-    auto published = input(node, "boundaries", boundaries->boundaries(), host->memory());
+    auto published = input<Transfer::Input>(node, "boundaries", boundaries->boundaries(), host->memory());
     auto mesh = node.emplace<SdfMesh>("mesh", gpu->device(), published.get(), 128u);
     mesh.param("resolution", &SdfMesh::resolution).range(8u, 1024u);
     mesh.onMaintain([](SdfMesh& self) { self.update(); });

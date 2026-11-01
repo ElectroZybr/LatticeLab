@@ -6,9 +6,7 @@
 
 namespace Data {
 
-/// Typed read-only Array access in a consumer domain. Transfer::Input owns delivery,
-/// version selection and drain; local Array access never creates this input implicitly.
-/// Calls/destruction belong to the domain executor; source/domain outlive close()+idle().
+/// Последняя версия чужого массива в памяти читателя; перед уничтожением — close() и idle().
 template<class T, class Access = Cpu::ArrayAccess<T>>
 class ArrayInput {
 public:
@@ -20,8 +18,7 @@ public:
     ArrayInput(Array<T, SourceAccess>& source, ::Transfer::DomainAPI& domain, ::Transfer::LinkOptions options = {})
         : ArrayInput(source.source(), domain, options) {}
 
-    /// Last delivered version, including while a newer version is pending/failed.
-    /// Empty before delivery or after close; wrong schema/storage throws at acquisition.
+    /// Последняя доставленная версия; пусто до первой доставки и после close().
     std::optional<Read> tryRead() const {
         if (auto read = input_.tryRead()) return Read{std::move(*read)};
         return {};

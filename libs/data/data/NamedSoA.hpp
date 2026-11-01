@@ -15,13 +15,7 @@
 
 namespace Data {
 
-/**
- @brief Таблица с поиском строки по значению столбца-ключа.
-
- Ключ — обычный столбец с текстом (`std::array<char, N>`, например `Element`): имя строки —
- это её данные, без отдельного реестра. Индекс ключ → строка следует за каждой записью в
- столбец-ключ, в том числе через общий контракт `Lattice::Table::write`.
-*/
+/// SoA с поиском строки по тексту в колонке-ключе; индекс обновляется при каждой записи в ключ.
 
 class NamedSoA : public SoA {
 public:
@@ -29,7 +23,7 @@ public:
 
     NamedSoA() = default;
 
-    /// The key column, added before; its text is unique per row.
+    /// Колонка-ключ: текст уникален для каждой строки.
     template<class Tag>
     void setKey() {
         using T = typename Tag::type;
@@ -53,7 +47,7 @@ public:
 
     [[nodiscard]] bool hasRow(std::string_view name) const noexcept { return find(name) != npos; }
 
-    /// A row with this key; the other columns keep their defaults.
+    /// Новая строка с этим ключом; остальные колонки — по умолчанию.
     [[nodiscard]] size_t addRow(std::string_view name) {
         requireKey();
         const auto type = column(key_).type();
@@ -80,7 +74,7 @@ public:
 
 protected:
     void writeElement(size_t column, size_t row, const void* value) override {
-        // A key another row has is refused before the cell changes.
+        // Чужой ключ — отказ до записи.
         if (column == key_) {
             const auto next = text(static_cast<const char*>(value), this->column(key_).type().size);
             if (const auto found = rows_.find(next); found != rows_.end() && found->second != row)
@@ -118,4 +112,4 @@ private:
     std::unordered_map<std::string, size_t> rows_;
 };
 
-} // namespace Data
+}

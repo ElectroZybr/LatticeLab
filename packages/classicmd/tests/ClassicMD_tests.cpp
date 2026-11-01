@@ -82,12 +82,12 @@ TEST(ClassicMD_simulationStepsThroughThePipeline, Lattice::Fixture) {
     REQUIRE((world.atoms.has("Energy") && world.atoms.has("PrevForceX")), "atoms and columns");
     world.simulation.step();
     REQUIRE((world.atoms.get<Pos>(0).y > 0.0f), "the step moved the atom");
-    const auto& view = world.simulation.particleView();
-    REQUIRE((view.columns().size() == 4 && view.entries()[1].name == "y"), "x, y, z, DataId");
+    const auto& columns = world.simulation.particleColumns();
+    REQUIRE((columns.indices().size() == 4 && columns.entries()[1].name == "y"), "x, y, z, DataId");
     const auto lease = world.simulation.particles().latest()->read();
     const auto block = Transfer::Cpu::map(lease);
     float publishedY = 0.0f;
-    std::memcpy(&publishedY, block.data() + view.offset(1, lease.storage().layout()), sizeof(publishedY));
+    std::memcpy(&publishedY, block.data() + columns.offset(1, lease.storage().layout()), sizeof(publishedY));
     REQUIRE((block[0] == std::byte{1} && publishedY > 0.0f), "the step is published: one row, y moved");
     const auto published = publishedBoundaries(world.simulation);
     REQUIRE((published.space.size() == world.domain.space().size() &&

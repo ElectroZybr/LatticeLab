@@ -23,40 +23,37 @@
 
 ## Публикация
 
-Владелец данных пишет версию в буфер своего пула и публикует её. Столбцы заданы тегами,
-раскладка следует из типов. Нет свободного буфера — шаг ничего не публикует: читатели ещё
-держат прежние версии.
+Владелец данных пишет версию в буфер своего пула и публикует её. Столбцы добавляются
+тегами и дальше адресуются номером (`Column<Tag>`). Нет свободного буфера — шаг ничего не
+публикует: читатели ещё держат прежние версии.
 
 ```cpp
-// ориентировочно
-Transfer::Table<Pos::X, Pos::Y, Pos::Z, DataId> published{host};
+Data::Table published{dataset, host, capacity};
+const auto x = published.add<Pos::X>();
 
-void Simulation::publish() {
-    auto write = published.write(atoms.size());
-    if (!write) return;
-    Algorithms::Cpu::copy(team, atoms.span<Pos::X>(), write->span<Pos::X>());
-    Algorithms::Cpu::copy(team, atoms.span<Pos::Y>(), write->span<Pos::Y>());
-    Algorithms::Cpu::copy(team, atoms.span<Pos::Z>(), write->span<Pos::Z>());
-    Algorithms::Cpu::copy(team, atoms.span<DataId>(), write->span<DataId>());
+if (auto write = published.tryWrite(atoms.size())) {
+    Algorithms::Cpu::copy(team, atoms.span<Pos::X>(), write->column(x)); // atoms.span — ориентировочно
     write->publish();
 }
 ```
 
 ## Чтение
 
-Читатель держит `Input` — последнюю версию источника в своей памяти — и берёт её, когда
-нужна. Копию между памятью делает устройство; читатель не знает, была ли она.
+Читатель выбирает колонки — по тегам (`projection(x, y, z)`) или по именам из конфигурации,
+как рендер, — и держит `Data::TableInput`: последнюю версию этих колонок в своей памяти.
+Копию между памятью делает устройство; читатель не знает, была ли она, и не следит за
+раскладкой — смещения колонок версии даёт вход.
 
 ```cpp
-// ориентировочно
-Transfer::Input<Pos::X, Pos::Y, Pos::Z, DataId> particles{simulation.particles(), gpu};
+Data::TableInput particles{source.particles(), source.particleColumns(), gpu.memory()};
 
 void Spheres::render(RenderPass& pass) {
-    if (auto version = particles.latest()) renderer.draw(pass, *version);
+    // renderer.draw — условно: буфер версии, смещение колонки x и ёмкость
+    if (auto version = particles.latest()) renderer.draw(pass, version->lease(), version->offset(0), version->capacity());
 }
 ```
 
-Читатель называет только нужные столбцы: остальные в его память не копируются.
+В память читателя копируются только выбранные колонки.
 
 ## Алгоритм на CPU
 
@@ -180,7 +177,7 @@ sigma = 1.0
 
 ```cpp
 // ориентировочно
-Transfer::Input<Pos::X, Pos::Y, Pos::Z> positions{step.at("end"), gpu};
+Data::TableInput positions{step.at("end"), atoms.projection(x, y, z), gpu};
 ```
 
 Схема, которая считает силы несколько раз за шаг, — составная стадия: интегратор получает

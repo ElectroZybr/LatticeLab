@@ -15,10 +15,10 @@
 
 namespace Data {
 
-/// Type of a column in a block; every type is one 32-bit word per row.
+/// Тип колонки блока: каждый — одно 32-битное слово на строку.
 enum class ColumnType : uint32_t { F32 = 1, U32 = 2, I32 = 3, Color = 4 };
 
-/// The block type of a table column; none when it does not fit a word (text, 64-bit).
+/// Тип колонки таблицы в блоке; пусто, если не помещается в слово (текст, 64 бита).
 inline std::optional<ColumnType> columnType(Lattice::TableType type) {
     if (type.is<float>()) return ColumnType::F32;
     if (type.is<uint32_t>()) return ColumnType::U32;
@@ -27,26 +27,21 @@ inline std::optional<ColumnType> columnType(Lattice::TableType type) {
     return std::nullopt;
 }
 
-/// A column of a block as its readers know it before any data: name and type.
+/// Колонка блока для читателя: имя и тип.
 struct ColumnInfo {
     std::string name;
     ColumnType type;
     friend bool operator==(const ColumnInfo&, const ColumnInfo&) = default;
 };
 
-/// Columns of a table as one buffer, the same for the CPU and the GPU: a header, an entry
-/// per column, then the columns one after another, each from a 16-byte boundary. The
-/// schema (names and types, in order) is fixed for a source; rows and offsets change.
-///
-///     Header { rows, count, 0, 0 }
-///     Entry  { type, offset in words, 0, 0 } × count
-///     column words …
+/// Колонки таблицы одним буфером, одинаковым для CPU и GPU:
+///     Header { rows, count, 0, 0 }, Entry { type, смещение в словах, 0, 0 } × count, колонки с границы 16 байт
 class ColumnsBlock {
 public:
     struct Header { uint32_t rows, count, pad0, pad1; };
     struct Entry { uint32_t type, offset, pad0, pad1; };
 
-    /// The columns `names` of `table` (all word-sized columns when empty).
+    /// Колонки `names` таблицы; пусто — все, что помещаются в слово.
     ColumnsBlock(const Lattice::Table& table, std::span<const std::string_view> names = {}) : table_(table) {
         if (names.empty()) {
             for (size_t i = 0; i < table.columns(); ++i)
@@ -68,7 +63,7 @@ public:
         return result;
     }
 
-    /// Key of the schema for Transfer::Layout: the same names and types give the same key.
+    /// Ключ схемы для Transfer::Layout: одинаковые имена и типы — одинаковый ключ.
     uint64_t schemaKey() const {
         uint64_t hash = 0xcbf29ce484222325;
         for (const auto& column : columns_) {
@@ -95,7 +90,7 @@ public:
         }
     }
 
-    /// Index of `name` in `schema`; none when absent.
+    /// Номер колонки `name`; пусто, если её нет.
     static std::optional<uint32_t> find(std::span<const ColumnInfo> schema, std::string_view name) {
         for (size_t i = 0; i < schema.size(); ++i)
             if (schema[i].name == name) return uint32_t(i);
@@ -114,7 +109,7 @@ private:
         throw Lattice::Exception<ColumnsBlock>("table has no column '{}'", name);
     }
 
-    /// Word offset of column `c` (of the end, for c == count).
+    /// Смещение колонки `c` в словах; при c == count — конец.
     size_t offset(size_t c) const {
         const size_t rows = (table_.rows() + 3) / 4 * 4;
         return (sizeof(Header) + columns_.size() * sizeof(Entry)) / 4 + c * rows;

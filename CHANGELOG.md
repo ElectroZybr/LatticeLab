@@ -4,6 +4,14 @@
 
 ## Не выпущено
 
+- **добавлено** `Data::TableInput`: последняя версия выбранных колонок таблицы в домене
+  читателя со смещениями и ёмкостью её раскладки — читатель не следит за раскладкой.
+- **сломано** `Data::Table::tryWrite(rows)` вместо `tryWrite()` и `Write::resize`.
+- **сломано** Data и Geometry: владелец, view и вход — отдельные файлы (`TableView.hpp`,
+  `TensorView.hpp`, `datawgpu/ArrayView.hpp`, `datawgpu/ArrayInput.hpp`, `geometry/MeshInput.hpp`);
+  выбор колонок `Table::View` → `Table::Columns` (`indices()` вместо `columns()`),
+  `ParticleSourceAPI::particleView()` → `particleColumns()`.
+
 - **сломано** Tasks: `Pool` — арена oneTBB; параметр `spin` удалён из `Pool` и `CpuDevice`, в
   ответе `pool` устройства ноды больше нет `spin`. Работы из разных потоков и работа внутри
   части пула идут одновременно, а не по очереди.

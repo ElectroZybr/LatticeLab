@@ -1,6 +1,6 @@
 #include <lbm-runner/Main.hpp>
 #include <lbm-runner/Benchmarks.hpp>
-#include <geometry/Mesh.hpp>
+#include <geometry/MeshInput.hpp>
 #include <transfercpu/Domain.hpp>
 #include <array>
 #include <optional>

@@ -18,7 +18,7 @@ struct ParticleSourceAPI {
 
     /// A row per particle; readers take the columns the view offers through its projection.
     virtual Transfer::Source& particles() = 0;
-    virtual const Data::Table::View& particleView() const = 0;
+    virtual const Data::Table::Columns& particleColumns() const = 0;
 
     /// A row per kind of particle, for columns of particles that index it; null when the
     /// particles have no kinds.

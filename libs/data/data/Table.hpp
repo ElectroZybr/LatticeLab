@@ -19,106 +19,18 @@
 #include <transfercpu/Storage.hpp>
 
 #include "SoA.hpp"
+#include "TableView.hpp"
 
 namespace Data {
 
-/// A column of one table: its index there and, through the tag, its type. Obtained once
-/// (Table::add, Table::find), then every access is an index — no lookup by name.
-template<class Tag>
-struct Column {
-    uint8_t index;
-};
-
-/// The columns of a table in index order and its capacity in rows. A removed column keeps
-/// its index, inactive: the indices of the others do not move.
-struct TableSchema {
-    struct Entry {
-        std::string name;
-        Lattice::TableType type;
-        bool active = true;
-    };
-    std::vector<Entry> columns;
-    size_t capacity = 0;
-
-    /// Where everything lies in a buffer: a 64-byte header, then each active column on a
-    /// cache line, capacity rows long.
-    struct Header {
-        uint32_t rows, capacity, columns, pad;
-        uint64_t schema;
-        uint8_t reserved[40];
-    };
-    static_assert(sizeof(Header) == 64);
-
-    std::vector<uint64_t> offsets() const {
-        std::vector<uint64_t> result(columns.size(), 0);
-        uint64_t at = sizeof(Header);
-        for (size_t i = 0; i < columns.size(); ++i) {
-            if (!columns[i].active) continue;
-            at = (at + 63) / 64 * 64;
-            result[i] = at;
-            at += columns[i].type.size * capacity;
-        }
-        return result;
-    }
-    uint64_t bytes() const {
-        uint64_t end = sizeof(Header);
-        const auto at = offsets();
-        for (size_t i = 0; i < columns.size(); ++i)
-            if (columns[i].active) end = at[i] + columns[i].type.size * capacity;
-        return (end + 63) / 64 * 64;
-    }
-    /// The same names, types, order and capacity give the same key.
-    uint64_t key() const {
-        uint64_t hash = 0xcbf29ce484222325;
-        const auto mix = [&](uint64_t value) { hash = (hash ^ value) * 0x100000001b3; };
-        for (const auto& column : columns) {
-            for (char c : column.name) mix(uint8_t(c));
-            for (char c : column.type.name) mix(uint8_t(c));
-            mix(column.active);
-        }
-        mix(capacity);
-        return hash;
-    }
-    Transfer::Layout layout() const { return {.bytes = bytes(), .alignment = 64, .schema = key()}; }
-};
-
-/// A table resource: columns added at run time, typed by their tags, in buffers of a
-/// Transfer pool (two by default: a version readers hold while the next is written). A new
-/// column or capacity is a new layout — the next version starts a new epoch; versions
-/// readers hold keep theirs. Owner and writer belong to one execution context.
+/// Владеющая таблица: колонки добавляются во время работы, версии в пуле Transfer.
+/// Новая колонка или ёмкость — новая раскладка; версии у читателей остаются в своей.
 class Table {
     using Error = Lattice::Exception<Table>;
 
 public:
-    /// Access to the columns of one buffer: offsets of its layout, rows from its header.
-    template<class Byte>
-    class Access {
-    public:
-        size_t rows() const noexcept { return header().rows; }
-        template<class Tag>
-        auto column(Column<Tag> column) const {
-            using T = std::conditional_t<std::is_const_v<Byte>, const typename Tag::type, typename Tag::type>;
-            const auto at = offset(column.index);
-            return std::span<T>{reinterpret_cast<T*>(bytes_.data() + at), rows()};
-        }
-
-    protected:
-        Access(std::span<Byte> bytes, std::vector<std::pair<uint8_t, uint64_t>> offsets)
-            : bytes_(bytes), offsets_(std::move(offsets)) {}
-        const TableSchema::Header& header() const {
-            return *reinterpret_cast<const TableSchema::Header*>(bytes_.data());
-        }
-        uint64_t offset(uint8_t index) const {
-            for (const auto& [column, at] : offsets_)
-                if (column == index) return at;
-            throw Error("column {} is not in this buffer", index);
-        }
-        std::span<Byte> bytes_;
-        std::vector<std::pair<uint8_t, uint64_t>> offsets_;
-    };
-
-    /// A version for reading: its lease keeps the buffer while the Read lives.
-    class Read : public Access<const std::byte> {
+    /// Версия для чтения; живёт, пока жив Read.
+    class Read : public TableView<const std::byte> {
     public:
         Transfer::Stamp stamp() const { return lease_.stamp(); }
         Transfer::Snapshot snapshot() const { return lease_.snapshot(); }
@@ -126,20 +38,15 @@ public:
 
     private:
         Read(Transfer::ReadLease lease, std::vector<std::pair<uint8_t, uint64_t>> offsets)
-            : Access(Transfer::Cpu::map(lease), std::move(offsets)), lease_(std::move(lease)) {}
+            : TableView(Transfer::Cpu::map(lease), std::move(offsets)), lease_(std::move(lease)) {}
         Transfer::ReadLease lease_;
         friend class Table;
-        friend class View;
+        friend class Columns;
     };
 
-    /// The next version: a free buffer of the pool, its old contents unspecified. Rows up to
-    /// the capacity; publish() makes it the latest version.
-    class Write : public Access<std::byte> {
+    /// Следующая версия: старое содержимое не определено, publish() делает её последней.
+    class Write : public TableView<std::byte> {
     public:
-        void resize(size_t rows) {
-            if (rows > capacity_) throw Error("{} rows in a table of capacity {}", rows, capacity_);
-            header().rows = uint32_t(rows);
-        }
         Transfer::Snapshot publish(Transfer::Changes changes = Transfer::Changes::full(),
                                    Async::Completion produced = {}) {
             auto snapshot = write_.publish(std::move(changes), std::move(produced));
@@ -148,13 +55,13 @@ public:
         }
 
     private:
-        Write(Table& table, Transfer::WriteLease lease, std::vector<std::pair<uint8_t, uint64_t>> offsets)
-            : Access(Transfer::Cpu::map(lease), std::move(offsets)), table_(&table), capacity_(table.capacity()),
+        Write(Table& table, Transfer::WriteLease lease, std::vector<std::pair<uint8_t, uint64_t>> offsets, size_t rows)
+            : TableView(Transfer::Cpu::map(lease), std::move(offsets)), table_(&table),
               write_(table, std::move(lease)) {
             auto& head = header();
             head = {};
-            head.rows = uint32_t(table.rows_);
-            head.capacity = uint32_t(capacity_);
+            head.rows = uint32_t(rows);
+            head.capacity = uint32_t(table.capacity());
             head.columns = uint32_t(table.schema_.columns.size());
             head.schema = table.schema_.key();
         }
@@ -168,12 +75,11 @@ public:
             Transfer::WriteLease lease;
         };
         Table* table_;
-        size_t capacity_;
         Pending write_;
         friend class Table;
     };
 
-    /// Every schema the table has had, by key: a reader of an older version finds its columns.
+    /// Все схемы таблицы по ключу: читатель старой версии находит её колонки.
     struct Schemas {
         std::mutex mutex;
         std::vector<TableSchema> known;
@@ -185,10 +91,8 @@ public:
         }
     };
 
-    /// Some columns of a table for a reader: the rule of the Transfer projection that moves
-    /// only them (and the header with the rows) for each layout of the table, and reading of a
-    /// delivered version of it. Shared by the Link that moves it and the code that reads it.
-    class View {
+    /// Выбор колонок для читателя: Transfer везёт только их и заголовок, в любой раскладке таблицы.
+    class Columns {
     public:
         Transfer::Projector transfer() const {
             return Transfer::Projector::Rule{
@@ -198,25 +102,24 @@ public:
             auto offsets = state_->packed(lease.storage().layout().schema);
             return Read{std::move(lease), std::move(offsets)};
         }
-        /// The table's columns in the view, in table order.
-        std::span<const uint8_t> columns() const noexcept { return state_->columns; }
+        /// Номера выбранных колонок в порядке таблицы.
+        std::span<const uint8_t> indices() const noexcept { return state_->columns; }
         std::span<const TableSchema::Entry> entries() const noexcept { return state_->entries; }
-        /// Byte offset of the `position`-th column of the view in a delivered version of `layout`
-        /// (for readers that address the buffer themselves, a GPU shader).
+        /// Смещение `position`-й выбранной колонки в доставленной версии раскладки `layout`.
         uint64_t offset(size_t position, const Transfer::Layout& layout) const {
             return state_->packed(layout.schema).at(position).second;
         }
-        /// Rows a version of `layout` has room for (its rows are in its header).
+        /// Ёмкость раскладки `layout` в строках.
         size_t capacity(const Transfer::Layout& layout) const { return state_->capacity(layout.schema); }
 
     private:
         struct State {
             std::shared_ptr<Schemas> schemas;
-            std::vector<uint8_t> columns; // in source order
+            std::vector<uint8_t> columns; // в порядке таблицы
             std::vector<TableSchema::Entry> entries;
             std::mutex mutex;
             std::vector<std::pair<uint64_t, std::vector<std::pair<uint8_t, uint64_t>>>> placed;
-            std::vector<std::pair<uint64_t, size_t>> capacities; // of projected layouts
+            std::vector<std::pair<uint64_t, size_t>> capacities; // по раскладкам проекции
 
             Transfer::Projection project(const Transfer::Layout& source) {
                 const auto schema = schemas->find(source.schema);
@@ -249,7 +152,7 @@ public:
                 }
                 return schemas->find(key).capacity;
             }
-            /// The view's columns in a version of a layout: projected, or a whole version.
+            /// Смещения выбранных колонок: в проекции или в целой версии.
             std::vector<std::pair<uint8_t, uint64_t>> packed(uint64_t key) {
                 {
                     std::lock_guard lock(mutex);
@@ -263,7 +166,7 @@ public:
                 return offsets;
             }
         };
-        explicit View(std::shared_ptr<State> state) : state_(std::move(state)) {}
+        explicit Columns(std::shared_ptr<State> state) : state_(std::move(state)) {}
         std::shared_ptr<State> state_;
         friend class Table;
     };
@@ -292,7 +195,7 @@ public:
         entry(column).active = false;
         pool_.reset();
     }
-    /// The column of a tag, if the table has it.
+    /// Колонка тега, если она есть.
     template<class Tag>
     std::optional<Column<Tag>> find() const {
         const auto name = columnName<Tag>();
@@ -316,7 +219,9 @@ public:
     Transfer::Source& source() noexcept { return source_; }
     Transfer::PoolStats poolStats() const { return pool_ ? pool_->stats() : Transfer::PoolStats{}; }
 
-    std::optional<Write> tryWrite() {
+    /// Следующая версия из `rows` строк; пусто, пока читатели держат все буферы.
+    std::optional<Write> tryWrite(size_t rows) {
+        if (rows > capacity()) throw Error("{} rows in a table of capacity {}", rows, capacity());
         if (!pool_) {
             pool_ = std::make_unique<Transfer::BufferPool>(provider_, layout(), limits_);
             std::lock_guard lock(schemas_->mutex);
@@ -324,29 +229,29 @@ public:
         }
         auto lease = pool_->tryAcquire();
         if (!lease) return std::nullopt;
-        return Write{*this, std::move(*lease), all()};
+        return Write{*this, std::move(*lease), all(), rows};
     }
-    /// The latest version, unless none is published or its producer is pending; in its own layout.
+    /// Последняя версия; пусто, если её нет или она ещё не готова.
     std::optional<Read> tryRead() const {
         auto snapshot = source_.latest();
         if (!snapshot || snapshot->produced().status() == Async::Completion::Status::Pending) return std::nullopt;
         return read(snapshot->read());
     }
-    /// Reading of a version of any layout of this table, delivered elsewhere too.
+    /// Чтение версии любой раскладки этой таблицы, в том числе доставленной.
     Read read(Transfer::ReadLease lease) const {
         const auto key = lease.storage().layout().schema;
         return Read{std::move(lease), key == schema_.key() ? all() : all(schemas_->find(key))};
     }
 
-    /// The columns `columns…` and the header for a reader, in any layout the table gets later.
+    /// Выбор колонок `columns…` для читателя.
     template<class... Tags>
-    View projection(Column<Tags>... columns) const {
-        auto state = std::make_shared<typename View::State>();
+    Columns projection(Column<Tags>... columns) const {
+        auto state = std::make_shared<typename Columns::State>();
         state->schemas = schemas_;
         state->columns = {columns.index...};
         std::ranges::sort(state->columns);
         for (const auto index : state->columns) state->entries.push_back(schema_.columns.at(index));
-        return View{std::move(state)};
+        return Columns{std::move(state)};
     }
 
 private:

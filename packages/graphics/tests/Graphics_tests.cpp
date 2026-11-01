@@ -519,9 +519,8 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
         kinds.add({0, 255, 0, 255}, 0.8f);
         const auto publishTable = [&] {
             if (particles.size() > table.capacity()) table.reserve(8);
-            auto write = table.tryWrite();
+            auto write = table.tryWrite(particles.size());
             REQUIRE(write.has_value());
-            write->resize(particles.size());
             std::ranges::copy(particles.span<PX>(), write->column(px).begin());
             std::ranges::copy(particles.span<PY>(), write->column(py).begin());
             std::ranges::copy(particles.span<PZ>(), write->column(pz).begin());
@@ -531,10 +530,10 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
         publishTable();
         publishBlock(kindSource, host, kinds);
         {
-            Transfer::Input particlesIn{table.source(), domains.gpu, {.projection = view.transfer()}},
-                kindsIn{kindSource, domains.gpu};
+            Data::TableInput particlesIn{table.source(), view, domains.gpu};
+            Transfer::Input kindsIn{kindSource, domains.gpu};
             domains.serveUntil([&] { return particlesIn.latest() && kindsIn.latest(); });
-            REQUIRE((particlesIn.latest()->storage().domain() == Transfer::DomainId{2}),
+            REQUIRE((particlesIn.latest()->lease()->storage().domain() == Transfer::DomainId{2}),
                     "the particles are on the GPU");
 
             RenderLayout layout{device, Wgpu::TextureFormat::RGBA8Unorm};
@@ -545,7 +544,7 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             Viewport viewport{layout, camera};
             Light light{.direction = {0, 0, -1}};
             viewport.setLights({&light});
-            Spheres spheres{particlesIn, view, &kindsIn, Data::ColumnsBlock{kinds}.schema()};
+            Spheres spheres{particlesIn, &kindsIn, Data::ColumnsBlock{kinds}.schema()};
             REQUIRE((!spheres.bind(Spheres::Value::Kind, "kind") &&
                      !spheres.bind(Spheres::Value::Color, "table.Color") &&
                      !spheres.bind(Spheres::Value::Radius, "table.Radius")),
@@ -582,14 +581,14 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             layout.setLighting(&lighting);
 
             // Five particles: the table grows, its columns move, the projection follows them.
-            const auto before = particlesIn.latest()->storage().layout();
+            const auto before = particlesIn.latest()->capacity();
             particles.add({5, 5, 0}, 0);
             particles.add({-5, 5, 0}, 0);
             particles.add({5, -5, 0}, 0);
             particles.add({-5, -5, 0}, 0);
             particles.span<PKind>()[0] = 0;
             publishTable();
-            domains.serveUntil([&] { return particlesIn.latest()->storage().layout() != before; });
+            domains.serveUntil([&] { return particlesIn.latest()->capacity() != before; });
             REQUIRE((!particlesIn.error()), "the input follows a new layout");
             pixels = drawFrame(device, layout, viewport);
             REQUIRE((spheres.count() == 8 && red(pixels)),
@@ -611,7 +610,8 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
                 RenderPass pass{frame, target, {0, 0, 0, 1}, &depth};
                 viewport.render(pass, {64, 64});
             }
-            for (auto* input : {&particlesIn, &kindsIn}) input->close();
+            particlesIn.close();
+            kindsIn.close();
             domains.serve();
             REQUIRE((!particlesIn.idle()), "retirement waits for an encoded draw");
             frame.submit();

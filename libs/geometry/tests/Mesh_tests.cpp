@@ -1,5 +1,5 @@
 #include <lattice-test/Tests.hpp>
-#include <geometry/Mesh.hpp>
+#include <geometry/MeshInput.hpp>
 #include <transfercpu/Domain.hpp>
 
 #include <array>

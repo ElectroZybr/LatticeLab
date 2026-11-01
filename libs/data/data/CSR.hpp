@@ -9,8 +9,7 @@
 
 namespace Data {
 
-/// Rows of variable length in one values array: row i is values[offsets[i], offsets[i + 1]).
-/// offsets has rows + 1 entries, the first is 0 and the last is the number of values.
+/// Строки разной длины в одном массиве: строка i — values[offsets[i], offsets[i + 1]).
 template<typename Type, typename Offset = uint32_t>
 class CSR {
     using Error = Lattice::Exception<CSR>;
@@ -33,16 +32,14 @@ public:
     std::span<Type> values() noexcept { return values_; }
     std::span<const Type> values() const noexcept { return values_; }
 
-    /// Room for `rows` rows and `values` values; offsets are zero until filled, e.g. by an
-    /// exclusive scan of row lengths (Algorithms::Cpu::exclusiveScan) and values.size() last.
+    /// Место под строки и значения; смещения — нули, заполнить, например, exclusiveScan длин строк.
     void resize(size_t rows, size_t values) {
         if (values > std::numeric_limits<Offset>::max()) throw Error("{} values exceed the offset type", values);
         offsets_.assign(rows + 1, Offset{});
         values_.resize(values);
     }
 
-    /// Rows of the given lengths: offsets are their prefix sums, values are value-initialized.
-    /// A rejection leaves the rows as they were.
+    /// Строки заданных длин; при отказе строки остаются прежними.
     void assign(std::span<const Offset> lengths) {
         std::vector<Offset> offsets(lengths.size() + 1);
         Offset total = 0;

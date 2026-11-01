@@ -14,10 +14,9 @@ Data::ColumnType typeOf(Spheres::Value value) {
 
 }
 
-Spheres::Spheres(Transfer::Input& elements, Data::Table::View elementView, Transfer::Input* table,
-                 std::vector<Data::ColumnInfo> tableColumns)
-    : elements_(elements), table_(table), tableColumns_(std::move(tableColumns)), view_(std::move(elementView)) {
-    for (const auto& column : view_.entries()) {
+Spheres::Spheres(Data::TableInput& elements, Transfer::Input* table, std::vector<Data::ColumnInfo> tableColumns)
+    : elements_(elements), table_(table), tableColumns_(std::move(tableColumns)) {
+    for (const auto& column : elements_.columns().entries()) {
         const auto type = Data::columnType(column.type);
         if (!type) throw Lattice::Exception<Spheres>("column '{}' is not a 32-bit word a shader reads", column.name);
         elementColumns_.push_back({column.name, *type});
@@ -35,7 +34,6 @@ std::optional<std::string> Spheres::bind(Value value, const std::string& spec) {
         std::string* specs[] = {&x, &y, &z, &kind, &radius, &color};
         bound_[size_t(value)] = attribute;
         *specs[size_t(value)] = spec;
-        mapped_.reset();
         return std::nullopt;
     } catch (const Lattice::ExceptionBase& error) { return std::string(error.what()); }
 }
@@ -47,20 +45,17 @@ void Spheres::setRenderer(SphereRenderer* renderer) {
 }
 
 void Spheres::render(RenderPass& pass, const ViewState& view) {
-    // The columns of the elements move with the layout of their version: offsets per layout.
-    if (const auto latest = elements_.latest()) {
-        const auto layout = latest->storage().layout();
-        if (mapped_ != layout) {
-            Attribute* targets[] = {&look_.x, &look_.y, &look_.z, &look_.kind, &look_.radius, &look_.color};
-            for (size_t i = 0; i < bound_.size(); ++i) {
-                *targets[i] = bound_[i];
-                if (bound_[i].source == Attribute::Element)
-                    targets[i]->column = uint32_t(view_.offset(bound_[i].column, layout) / 4);
-            }
-            capacity_ = view_.capacity(layout);
-            mapped_ = layout;
-        }
+    count_ = 0;
+    const auto elements = elements_.latest();
+    const auto table = table_ ? table_->latest() : nullptr;
+    if (!elements || (table_ && !table) || !renderer_) return;
+    // The columns of the elements lie where the layout of this version puts them.
+    Attribute* targets[] = {&look_.x, &look_.y, &look_.z, &look_.kind, &look_.radius, &look_.color};
+    for (size_t i = 0; i < bound_.size(); ++i) {
+        *targets[i] = bound_[i];
+        if (bound_[i].source == Attribute::Element)
+            targets[i]->column = uint32_t(elements->offset(bound_[i].column) / 4);
     }
     look_.material = material_ ? *material_ : Material{};
-    count_ = renderer_ ? renderer_->draw(pass, view, {elements_, capacity_, table_, look_}, binding_) : 0;
+    count_ = renderer_->draw(pass, view, {elements->lease(), elements->capacity(), table, look_}, binding_);
 }

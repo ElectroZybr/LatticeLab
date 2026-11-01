@@ -1,6 +1,7 @@
 #ifdef DATA_GPU
 #include <lattice-test/Tests.hpp>
 #include <datawgpu/Array.hpp>
+#include <datawgpu/ArrayInput.hpp>
 #include <transferwgpu/Domain.hpp>
 #include <wgpu/ComputePass.hpp>
 #include <wgpu/ShaderFile.hpp>

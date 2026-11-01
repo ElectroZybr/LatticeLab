@@ -74,9 +74,9 @@ ImpostorSpheres::Program& ImpostorSpheres::program() {
 
 size_t ImpostorSpheres::draw(RenderPass& pass, const ViewState& view, const SphereData& data,
                              std::unique_ptr<Binding>& binding) {
-    const auto elements = data.elements.latest();
-    const auto table = data.table ? data.table->latest() : nullptr;
-    if (!elements || (data.table && !table) || !layout_.lighting()) return 0;
+    const auto& elements = data.elements;
+    const auto& table = data.table;
+    if (!elements || !layout_.lighting()) return 0;
     const size_t rows = data.rows;
     if (!rows) return 0;
 

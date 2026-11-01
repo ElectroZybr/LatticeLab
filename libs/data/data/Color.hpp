@@ -4,8 +4,8 @@
 
 namespace Data {
 
-/// A color cell: 8 bits per channel, red first — the layout WGSL `unpack4x8unorm` reads.
-/// The configuration writes it as "#RRGGBB", "#RRGGBBAA" or [r, g, b(, a)] in 0..1.
+/// Цвет: 8 бит на канал, красный первым, как читает WGSL `unpack4x8unorm`; в конфигурации — "#RRGGBB(AA)" или [r, g,
+/// b(, a)].
 struct Color {
     uint8_t r = 255, g = 255, b = 255, a = 255;
     friend bool operator==(const Color&, const Color&) = default;

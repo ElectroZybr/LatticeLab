@@ -25,9 +25,9 @@ static_assert(sizeof(SphereLook) == 160);
 /// What a sphere renderer draws: blocks of columns on the GPU — the elements (a row per
 /// sphere) and the table they may index — and how they look. Owned above the renderer.
 struct SphereData {
-    Transfer::Input& elements;
+    std::shared_ptr<const Transfer::ReadLease> elements; // a version of the elements' columns
     size_t rows; // instances to draw: the capacity of the elements' version; rows past its own are skipped
-    Transfer::Input* table;
+    std::shared_ptr<const Transfer::ReadLease> table; // a version of the table, or none
     const SphereLook& look;
 };
 

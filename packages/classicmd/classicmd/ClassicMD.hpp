@@ -38,7 +38,7 @@ public:
           period_(period),
           published_(Transfer::uniqueDataset(), host, std::max<size_t>(atoms.size(), 1024), {.buffers = 3}),
           x_(published_.add<Pos::X>()), y_(published_.add<Pos::Y>()), z_(published_.add<Pos::Z>()),
-          kind_(published_.add<DataId>()), view_(published_.projection(x_, y_, z_, kind_)) {
+          kind_(published_.add<DataId>()), columns_(published_.projection(x_, y_, z_, kind_)) {
         if (elements_) {
             elementBlock_.emplace(*elements_);
             elementSchema_ = elementBlock_->schema();
@@ -117,7 +117,7 @@ public:
     }
 
     Transfer::Source& particles() override { return published_.source(); }
-    const Data::Table::View& particleView() const override { return view_; }
+    const Data::Table::Columns& particleColumns() const override { return columns_; }
     Transfer::Source* kinds() override { return elements_ ? &elementSource_ : nullptr; }
     std::span<const Data::ColumnInfo> kindColumns() const override { return elementSchema_; }
     Transfer::Source& boundaries() override { return boundaries_; }
@@ -132,9 +132,8 @@ private:
     void publishParticles() {
         const size_t rows = atoms_.size();
         if (rows > published_.capacity()) published_.reserve(std::max(rows, published_.capacity() * 3 / 2));
-        auto write = published_.tryWrite();
+        auto write = published_.tryWrite(rows);
         if (!write) return;
-        write->resize(rows);
         const auto copy = [&](size_t begin, size_t end) {
             const auto part = [&](auto column, const auto* from) {
                 std::copy(from + begin, from + end, write->column(column).data() + begin);
@@ -167,7 +166,7 @@ private:
     Data::Column<Pos::Y> y_;
     Data::Column<Pos::Z> z_;
     Data::Column<DataId> kind_;
-    Data::Table::View view_;
+    Data::Table::Columns columns_;
     std::optional<Data::ColumnsBlock> elementBlock_;
     std::vector<Data::ColumnInfo> elementSchema_;
     std::vector<std::byte> publishedElements_;
