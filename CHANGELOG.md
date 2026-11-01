@@ -4,6 +4,11 @@
 
 ## Не выпущено
 
+- **добавлено** `Data::Parts`: части строк с полями, у поля каждой части свои версии
+  (`Transfer::Versions`); виды полей `Data::Cpu::read/write<Tag>` и `Data::Wgpu::FieldView`.
+- **добавлено** `Transfer::Versions`: версии одного Dataset в доменах писателей, точная доставка
+  в домен читателя (`Delivery`) без промежуточных версий; `LinkOptions::latest = false` — Link
+  только точных запросов.
 - **сломано** Имена без `try`: `write()`, `read()`, `acquire()`, `Parallel::Cpu::execute()` вместо
   `tryWrite`, `tryRead`, `tryAcquire`, `tryExecute` (Transfer, Data, Geometry, Parallel).
 - **сломано** `Boundaries::Cpu::Domain`: `setBox` → `setOrigin`, `setSize`; `setShapeText` разбирает

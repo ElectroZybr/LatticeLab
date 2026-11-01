@@ -65,17 +65,22 @@ Runtime свой, алгоритмы чужие. Charm++, StarPU, Legion и PaRS
 ## Данные: поля частей
 
 ```cpp
-// ориентировочно — libs/data
 Data::Parts atoms{{.parts = 8, .capacity = 16384}};
-auto pos = atoms.field<Pos>();        // Source на каждую часть, буферы — в доменах писателей
-atoms.rows(part); atoms.mobile(part); // строки части, подвижные первыми
+atoms.add<Pos>();                                // поле: Transfer::Versions на каждую часть
+atoms.setRows(part, rows);                       // строки части, без новой эпохи
+auto write = atoms.field<Pos>(part).write(cpu);  // буфер в домене писателя
+auto pos = Data::Cpu::write<Pos>(*write, atoms.rows(part)); // pos.column<Pos::X>() — span
+auto version = atoms.field<Pos>(part).publish(std::move(*write));
+auto there = atoms.field<Pos>(part).read(version, gpu);     // именно эта версия на GPU
 ```
 
-- На пару (часть, поле) — один `Transfer::Source` (порядок версий) и по `Transfer::Replica` на
-  домен (кэш и пул буферов). Писатель берёт буфер у Replica своего домена (`acquire`),
-  публикует в Source и в свою Replica без копии — как внешний кандидат. Читатель другого домена
-  получает версию копией `TransferJob` через транспорт пары доменов в свою Replica.
-- Ёмкость части задаёт программа, число строк хранится в метаданных части. Смена числа строк —
+- Колонки поля объявляет его тег (`using Columns = std::tuple<X, Y, Z>`), Data их только
+  раскладывает. Подвижные строки — понятие частиц, оно в ParticleDynamics, не в Data.
+- На пару (часть, поле) — `Transfer::Versions`: один `Source` (порядок версий), пул буферов в
+  каждом домене-писателе и на каждую пару доменов `Replica` с `Link` только точных запросов
+  (`LinkOptions::latest = false`). Везёт транспорт домена читателя, а если он не умеет эту
+  пару — домена версии (GPU → CPU).
+- Ёмкость части задаёт программа, число строк хранится у части. Смена числа строк —
   не новая эпоха ([ёмкость вместо размера](Placement.md#что-для-этого-нужно)).
 - Пул на (часть, поле, домен): 2 буфера — пишется новая версия, читается прошлая; 3 — если
   читатель держит версию дольше шага (рендер). Бюджет домена —

@@ -1,7 +1,9 @@
 #ifdef TRANSFER_GPU
 #include <lattice-test/Tests.hpp>
 #include <transfer/Transfer.hpp>
+#include <transfercpu/Domain.hpp>
 #include <transfercpu/Storage.hpp>
+#include <transferwgpu/Domain.hpp>
 #include <transferwgpu/Storage.hpp>
 #include <transferwgpu/Transport.hpp>
 #include <wgpu/CommandList.hpp>
@@ -365,6 +367,70 @@ TEST(Transfer_gpu_shared_transport_admission_and_owner_context, Lattice::Fixture
         REQUIRE(rejected, "concurrent use is reported instead of racing");
         transport.close();
         transport.drain().requireReady();
+    }
+    REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0);
+    REQUIRE(::Wgpu::errorCount() == errors);
+}
+// Written on the CPU, read on the GPU; written on the GPU, read on the CPU: each time exactly
+// the requested version, the ones nobody asked for stay where they are.
+TEST(Transfer_versions_cpu_gpu_exact, Lattice::Fixture) {
+    Device environment;
+    auto& device = *environment.device;
+    const auto errors = ::Wgpu::errorCount();
+    {
+        Inline executor;
+        Cpu::Domain host{Host, executor};
+        Gpu::Domain gpu{GpuDomain, device, executor};
+        Versions positions{Dataset, {16, 4, 1}};
+        const auto onHost = [&](std::byte value) {
+            auto write = positions.write(host);
+            std::ranges::fill(Cpu::map(*write), value);
+            return positions.publish(std::move(*write));
+        };
+        const auto onGpu = [&](std::byte value) {
+            auto write = positions.write(gpu);
+            std::array<std::byte, 16> content;
+            content.fill(value);
+            device.writeBuffer(Gpu::buffer(*write), 0, content);
+            ::Wgpu::CommandList{device}.submit();
+            auto produced = std::make_shared<CompletionSource>();
+            device.onSubmittedWorkDone([produced](std::exception_ptr error) {
+                if (error)
+                    produced->fail(error);
+                else
+                    produced->succeed();
+            });
+            return positions.publish(std::move(*write), produced->completion());
+        };
+        const auto arrived = [&](const Delivery& delivery) {
+            until([&] { gpu.serve(); }, [&] { return delivery.completion().status() != Completion::Status::Pending; });
+            delivery.completion().requireReady();
+            return delivery.read();
+        };
+        const auto all = [](std::span<const std::byte> bytes, std::byte value) {
+            return std::ranges::all_of(bytes, [value](std::byte b) { return b == value; });
+        };
+        const auto first = onHost(std::byte{1});
+        onHost(std::byte{2});
+        {
+            const auto uploaded = arrived(positions.read(first, gpu));
+            REQUIRE((uploaded.stamp() == first.stamp() && uploaded.storage().domain() == GpuDomain));
+            REQUIRE((positions.stats().copiedBytes == 16), "only the requested version went to the GPU");
+            const auto back = send(static_cast<Gpu::Transport&>(gpu.transport()), uploaded.snapshot(), host.provider());
+            REQUIRE((all(Cpu::map(back.read()), std::byte{1})), "the GPU holds the older version's bytes");
+        }
+        const auto third = onGpu(std::byte{3});
+        REQUIRE((arrived(positions.read(third, gpu)).storage().domain() == GpuDomain &&
+                 positions.stats().copiedBytes == 16),
+                "written on the GPU, read there: no copy");
+        const auto downloaded = arrived(positions.read(third, host));
+        REQUIRE((downloaded.stamp() == third.stamp() && all(Cpu::map(downloaded), std::byte{3})),
+                "written on the GPU, read on the CPU");
+        positions.close();
+        until([&] { gpu.serve(); }, [&] { return positions.idle(); });
+        gpu.close();
+        host.close();
+        until([&] { gpu.serve(); }, [&] { return gpu.drain().status() != Completion::Status::Pending; });
     }
     REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0);
     REQUIRE(::Wgpu::errorCount() == errors);

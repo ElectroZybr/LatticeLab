@@ -1,5 +1,6 @@
 #include <lattice-test/Tests.hpp>
 #include <transfer/Transfer.hpp>
+#include <transfercpu/Domain.hpp>
 #include <transfercpu/Storage.hpp>
 #include <transfercpu/Transport.hpp>
 #include <lattice-tools/Exception.hpp>
@@ -300,5 +301,44 @@ TEST(Transfer_cpuWatchedCopySplitsAcrossChunks, Lattice::Fixture) {
     REQUIRE((std::ranges::equal(Cpu::map(a), data) && std::ranges::equal(Cpu::map(b), data)),
             "split and whole copies write the source bytes");
     transport.close();
+}
+class InlineExecutor final : public ExecutorAPI {
+public:
+    bool post(std::function<void()> task) override {
+        task();
+        return true;
+    }
+};
+
+Snapshot versionOf(Versions& versions, Cpu::Domain& domain, std::byte value) {
+    auto write = versions.write(domain);
+    std::ranges::fill(Cpu::map(*write), value);
+    return versions.publish(std::move(*write));
+}
+
+// A version lives where it was written; another domain gets exactly the one it asked for,
+// and versions nobody asked for go nowhere.
+TEST(Transfer_versions_move_only_the_requested_version, Lattice::Fixture) {
+    InlineExecutor executor;
+    Cpu::Domain host{Host, executor}, other{DomainId{9}, executor};
+    Versions positions{Dataset, {64}};
+    const auto first = versionOf(positions, host, std::byte{1});
+    const auto second = versionOf(positions, host, std::byte{2});
+    const auto here = positions.read(first, host);
+    REQUIRE((here.completion().status() == Completion::Status::Ready && here.read().stamp() == first.stamp() &&
+             positions.stats().copiedBytes == 0),
+            "read where written: no copy");
+    const auto there = positions.read(first, other);
+    there.completion().requireReady();
+    const auto lease = there.read();
+    REQUIRE((lease.stamp() == first.stamp() && lease.storage().domain() == DomainId{9} &&
+             std::ranges::all_of(Cpu::map(lease), [](std::byte b) { return b == std::byte{1}; })),
+            "the older version, though a newer one exists");
+    REQUIRE((positions.stats().copiedBytes == 64), "the newer version was not carried along");
+    const auto later = positions.read(second, other);
+    later.completion().requireReady();
+    REQUIRE((later.read().stamp() == second.stamp() && positions.stats().copiedBytes == 128));
+    positions.close();
+    REQUIRE((positions.idle()));
 }
 }

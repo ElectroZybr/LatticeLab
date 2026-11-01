@@ -220,7 +220,7 @@ struct LinkState : std::enable_shared_from_this<LinkState> {
             moving.reset(); // a failed operation leaves it: the source buffer must not stay pinned
             if (request) forget(request);
         }
-        auto target = source.latest();
+        auto target = options.latest ? source.latest() : std::nullopt;
         bool latestDue = false;
         if (!target) {
             producerSubscription.reset();
