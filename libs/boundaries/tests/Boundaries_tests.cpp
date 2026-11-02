@@ -14,7 +14,6 @@
 #include <boundariescpu/Walls.hpp>
 #include <tasks/Pool.hpp>
 #include <boundariescpu/Wrap.hpp>
-#include <lattice-tools/TypeName.hpp>
 #include <lattice-tools/Exception.hpp>
 
 using namespace Boundaries;
@@ -33,41 +32,32 @@ bool throws(F&& f) {
     return false;
 }
 
-// clang-format off
-struct PX { using type = float; };
-struct PY { using type = float; };
-struct PZ { using type = float; };
-struct VX { using type = float; };
-struct VY { using type = float; };
-struct VZ { using type = float; };
-struct FX { using type = float; };
-struct FY { using type = float; };
-struct FZ { using type = float; };
-// clang-format on
-
-const ParticleLayout layout{
-    std::string(Lattice::typeName<PX>()), std::string(Lattice::typeName<PY>()), std::string(Lattice::typeName<PZ>()),
-    std::string(Lattice::typeName<VX>()), std::string(Lattice::typeName<VY>()), std::string(Lattice::typeName<VZ>()),
-    std::string(Lattice::typeName<FX>()), std::string(Lattice::typeName<FY>()), std::string(Lattice::typeName<FZ>())};
-
-/// A particle table as a simulation keeps it: one SoA with named columns.
+/// Columns of particles as a part of fields keeps them.
 struct Particles {
-    explicit Particles(size_t n) {
-        table.addCol<PX>(), table.addCol<PY>(), table.addCol<PZ>();
-        table.addCol<VX>(), table.addCol<VY>(), table.addCol<VZ>();
-        table.addCol<FX>(), table.addCol<FY>(), table.addCol<FZ>();
-        table.resize(n);
-        x = table.span<PX>(), y = table.span<PY>(), z = table.span<PZ>();
-        vx = table.span<VX>(), vy = table.span<VY>(), vz = table.span<VZ>();
-        fx = table.span<FX>(), fy = table.span<FY>(), fz = table.span<FZ>();
+    explicit Particles(size_t n) : data(9 * n, 0.0f) {
+        const auto column = [&](size_t k) { return std::span(data).subspan(k * n, n); };
+        x = column(0), y = column(1), z = column(2);
+        vx = column(3), vy = column(4), vz = column(5);
+        fx = column(6), fy = column(7), fz = column(8);
     }
     static void fill(std::span<float> column, std::initializer_list<float> values) {
         std::copy(values.begin(), values.end(), column.begin());
     }
     glm::vec3 position(size_t i) const { return {x[i], y[i], z[i]}; }
     glm::vec3 velocity(size_t i) const { return {vx[i], vy[i], vz[i]}; }
+    /// Rows [begin, end) for the walls.
+    Walls::Columns rows(size_t begin, size_t end) const {
+        const auto cut = [&](std::span<float> column) { return column.subspan(begin, end - begin); };
+        return {cut(x), cut(y), cut(z), cut(vx), cut(vy), cut(vz)};
+    }
+    Walls::Columns rows() const { return rows(0, x.size()); }
+    void addForces(const Walls& walls, size_t begin, size_t end) const {
+        const auto cut = [&](std::span<float> column) { return column.subspan(begin, end - begin); };
+        walls.addForces(cut(x), cut(y), cut(z), cut(fx), cut(fy), cut(fz));
+    }
+    void addForces(const Walls& walls) const { addForces(walls, 0, x.size()); }
 
-    Data::SoA table;
+    std::vector<float> data;
     std::span<float> x, y, z, vx, vy, vz, fx, fy, fz;
 };
 
@@ -84,12 +74,10 @@ TEST(Boundaries_spaceWrapsAndTakesMinimumImage, Lattice::Fixture) {
     Particles::fill(p.x, {23.5f, -0.5f, 3});
     Particles::fill(p.y, {1, 2, 3});
     Particles::fill(p.z, {-7, 15, 0});
-    wrapPositions(space, p.table, layout, 2);
+    wrapPositions(space, p.x.first(2), p.y.first(2), p.z.first(2));
     REQUIRE((near(p.x[0], 3.5f) && near(p.x[1], 9.5f) && near(p.z[0], 3) && near(p.z[1], 5) && p.y[1] == 2),
             "columns wrap like points");
     REQUIRE((p.x[2] == 3 && p.z[2] == 0), "rows past the count are untouched");
-    REQUIRE((throws([&] { wrapPositions(space, p.table, {.x = "missing", .y = layout.y, .z = layout.z}, 3); })),
-            "a missing column is reported");
     REQUIRE((throws([] { Space{{0, 0, 0}, {1, 0, 1}}; })), "zero size is rejected");
 }
 
@@ -228,22 +216,22 @@ TEST(Boundaries_batchesMatchPointsAndStayLipschitz, Lattice::Fixture) {
 
 TEST(Boundaries_hardWallsReflect, Lattice::Fixture) {
     const Geometry sphere{Shape::sphere(1)};
-    const Walls walls{sphere, layout};
+    const Walls walls{sphere};
     Particles p(2);
     Particles::fill(p.x, {1.2f, 0.5f});
     Particles::fill(p.vx, {1, 1});
-    walls.constrain(p.table, p.table.size());
+    walls.constrain(p.rows());
     REQUIRE((near(glm::length(p.position(0)), 1.0f, 1e-4f) && sphere.distance(p.position(0)) >= -1e-5f),
             "a particle in the wall is moved onto the surface");
     REQUIRE((near(p.velocity(0), {-1, 0, 0})), "normal velocity reflected, speed kept (elastic)");
     REQUIRE((p.x[1] == 0.5f && p.vx[1] == 1), "particles inside the region are untouched");
 
-    const Walls damped{sphere, layout, {Laws::Hard::make(0.5f)}};
+    const Walls damped{sphere, {Laws::Hard::make(0.5f)}};
     Particles q(1);
     Particles::fill(q.x, {1.1f});
     Particles::fill(q.vx, {2});
     Particles::fill(q.vy, {1});
-    damped.constrain(q.table, q.table.size());
+    damped.constrain(q.rows());
     REQUIRE((near(q.velocity(0), {-1, 1, 0})), "restitution scales only the normal velocity");
 }
 
@@ -251,10 +239,10 @@ TEST(Boundaries_softWallsPushBack, Lattice::Fixture) {
     // Region y <= 10: the wall is above. Layer 1 thick, harmonic.
     const Geometry ceiling{Shape::halfSpace({0, 1, 0}, 10)};
     const auto soft = Laws::Soft::make(2, 1, 2);
-    const Walls walls{ceiling, layout, {soft}};
+    const Walls walls{ceiling, {soft}};
     Particles p(3);
     Particles::fill(p.y, {9.5f, 8.0f, 9.9f});
-    walls.addForces(p.table, p.table.size());
+    p.addForces(walls);
     REQUIRE((near(p.fy[0], -1.0f) && p.fy[1] == 0.0f), "harmonic: F = k (range − d), zero outside the layer");
 
     // Force is minus the potential gradient (numerical check at y = 9.9).
@@ -263,29 +251,29 @@ TEST(Boundaries_softWallsPushBack, Lattice::Fixture) {
                      Laws::Soft::potential(ceiling.distance({0, 9.9f - h, 0}), soft);
     REQUIRE((near(p.fy[2], -dU / (2 * h), 1e-2f)), "F = −dU/dy");
 
-    REQUIRE((throws([&] { Walls{ceiling, layout, {Laws::Soft::make(0, 1)}}; })), "invalid soft parameters");
-    REQUIRE((throws([&] { Walls{Geometry{std::move(Shape::sphere(1)).material(3)}, layout}; })), "missing material");
+    REQUIRE((throws([&] { Walls{ceiling, {Laws::Soft::make(0, 1)}}; })), "invalid soft parameters");
+    REQUIRE((throws([&] { Walls{Geometry{std::move(Shape::sphere(1)).material(3)}}; })), "missing material");
 }
 
 TEST(Boundaries_materialsChooseTheLaw, Lattice::Fixture) {
     // Box with a hole: box faces soft, the hole hard.
     const Geometry holed{std::move(Shape::box({2, 2, 2})).material(0) - std::move(Shape::sphere(0.5f)).material(1)};
-    const Walls walls{holed, layout, {Laws::Soft::make(1, 0.5f), Laws::Hard::make()}};
+    const Walls walls{holed, {Laws::Soft::make(1, 0.5f), Laws::Hard::make()}};
     Particles p(2);
     Particles::fill(p.x, {1.8f, 0.4f});
     Particles::fill(p.vx, {0, 1});
-    walls.addForces(p.table, p.table.size());
-    walls.constrain(p.table, p.table.size());
+    p.addForces(walls);
+    walls.constrain(p.rows());
     REQUIRE((p.fx[0] < 0 && p.vx[0] == 0), "near a box face: soft force, no reflection");
     REQUIRE((p.fx[1] == 0 && near(p.x[1], 0.5f, 1e-4f) && p.vx[1] > 0), "in the hole: pushed out and reflected");
 }
 
 TEST(Boundaries_wallsCoverEveryChunk, Lattice::Fixture) {
     const Geometry sphere{Shape::sphere(1)};
-    const Walls walls{sphere, layout};
+    const Walls walls{sphere};
     Particles p(1000); // several chunks of 256
     for (size_t i = 0; i < p.x.size(); ++i) p.x[i] = 1.5f, p.vx[i] = 1;
-    walls.constrain(p.table, p.table.size());
+    walls.constrain(p.rows());
     bool all = true;
     for (size_t i = 0; i < p.x.size(); ++i) all &= near(p.x[i], 1.0f, 1e-4f) && p.vx[i] < 0;
     REQUIRE((all), "every chunk is processed");
@@ -294,8 +282,8 @@ TEST(Boundaries_wallsCoverEveryChunk, Lattice::Fixture) {
 /// Stages over partitions on a pool give the same particles as one pass over all rows.
 TEST(Boundaries_partitionsMatchOnePass, Lattice::Fixture) {
     const Geometry geometry{Shape::capsule({0, -2, 0}, {0, 2, 0}, 1.8f) - Shape::sphere(0.5f)};
-    const Walls walls{geometry, layout, {Laws::Hard::make(0.8f), Laws::Soft::make(10, 0.5f, 6)}};
-    const Walls soft{geometry, layout, {Laws::Soft::make(10, 0.5f, 6)}};
+    const Walls walls{geometry, {Laws::Hard::make(0.8f), Laws::Soft::make(10, 0.5f, 6)}};
+    const Walls soft{geometry, {Laws::Soft::make(10, 0.5f, 6)}};
     std::mt19937 random(9);
     std::uniform_real_distribution<float> coordinate(-2.5f, 2.5f), speed(-1, 1);
     Particles serial(10'000), parallel(10'000);
@@ -304,13 +292,12 @@ TEST(Boundaries_partitionsMatchOnePass, Lattice::Fixture) {
         for (auto* p : {&serial, &parallel})
             p->x[i] = x, p->y[i] = y, p->z[i] = z, p->vx[i] = v, p->vy[i] = -v, p->vz[i] = v;
     }
-    walls.constrain(serial.table, serial.table.size());
-    soft.addForces(serial.table, serial.table.size());
+    walls.constrain(serial.rows());
+    serial.addForces(soft);
     Tasks::Pool pool{4};
-    pool.forPartitions(parallel.table.size(), 4,
-                       [&](size_t begin, size_t end) { walls.constrain(parallel.table, begin, end); });
-    pool.forPartitions(parallel.table.size(), 4,
-                       [&](size_t begin, size_t end) { soft.addForces(parallel.table, begin, end); });
+    pool.forPartitions(parallel.x.size(), 4,
+                       [&](size_t begin, size_t end) { walls.constrain(parallel.rows(begin, end)); });
+    pool.forPartitions(parallel.x.size(), 4, [&](size_t begin, size_t end) { parallel.addForces(soft, begin, end); });
     bool same = true;
     for (size_t i = 0; i < serial.x.size(); ++i)
         same &= serial.position(i) == parallel.position(i) && serial.velocity(i) == parallel.velocity(i) &&

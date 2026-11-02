@@ -2,57 +2,77 @@
 #include <lbm-runner/Main.hpp>
 #include <Lattice/kernel/PipelineAPI.hpp>
 #include <boundaries/Shape.hpp>
-#include <boundariescpu/PeriodicWrap.hpp>
-#include <classicmd/AtomStorage.hpp>
-#include <boundariescpu/HardWalls.hpp>
-#include <boundariescpu/SoftWalls.hpp>
+#include <boundariescpu/Stages.hpp>
+#include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
-#include <integrators/KDK.hpp>
-#include <integrators/Verlet.hpp>
-#include <particledynamics/ParticlePublisher.hpp>
+#include <integrators/Stages.hpp>
 #include <lbm-runner/Metrics/MemoryTraffic.hpp>
+#include <parallelcpu/Executor.hpp>
+#include <particledynamics/ParticlePublisher.hpp>
 #include <tasks/Team.hpp>
 #include <tasks/Workers.hpp>
+#include <transfercpu/Domain.hpp>
 
-// One integrator step of N atoms in a sphere: predict, wrap, hard walls, soft walls,
-// correct — five jobs on the threads of a pool; the step's jobs follow each other closely.
+// One integrator step of N atoms in a sphere: predict, wrap, hard walls, soft walls, correct —
+// by the program over fields of parts. The former pipeline over one table (cpu, kdk) is run
+// r0019 of lbm.
 namespace {
 using Lattice::Benchmarks::Phase;
 using Lattice::Benchmarks::Run;
 struct Atoms { size_t n; };
 
-template<class Integrator>
-struct World : Lattice::Fixture {
+class Inline final : public Transfer::ExecutorAPI {
+public:
+    bool post(std::function<void()> task) override {
+        task();
+        return true;
+    }
+};
+
+const Boundaries::Space space{glm::vec3(-2.0f), glm::vec3(4.0f)};
+
+/// Atoms of a region in `parts` parts, their fields in `memory`.
+struct Region {
+    Region(size_t n, size_t parts) : atoms({.parts = parts, .capacity = (n + parts - 1) / parts}) {
+        ClassicMD::fillRegion(atoms, memory, domain, n, 0.02f, 1.0f);
+    }
+    Inline executor;
+    Transfer::Cpu::Domain memory{{1}, executor};
+    ClassicMD::Atoms atoms;
+    Boundaries::Cpu::Domain domain{space, Boundaries::Shape::sphere(1.5f)};
+};
+
+/// The step by the program: the stages over the fields of `Parts` parts.
+template<size_t Parts>
+struct Program : Lattice::Fixture, Region {
     using Input = Atoms;
     static constexpr bool Reuse = true;
-    World(const Input& input, Tasks::Pool& pool) : team(pool) {
-        ClassicMD::fillRegion(atoms, domain, input.n, 0.02f, 1.0f);
-        boundary.setStages({&wrap, &hardWalls});
-        forces.setStages({&softWalls});
-        interactions.setStages({&boundary, &forces});
+    explicit Program(const Input& input) : Region(input.n, Parts), team(Tasks::benchPool()) {
+        program.setStages({{&predict, &predictCpu},
+                           {&wrap, &wrapCpu},
+                           {&walls, &wallsCpu},
+                           {&wallForce, &wallForceCpu},
+                           {&correct, &correctCpu}});
     }
     void run(Run& run) {
         team.workers = uint32_t(run.value<Tasks::Workers>());
         auto execute = run.trace().span(Phase::Execute);
-        integrator.run();
+        program.run();
     }
-    ClassicMD::AtomStorage atoms;
-    Boundaries::Cpu::Domain domain{Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)),
-                                   Boundaries::Shape::sphere(1.5f)};
     Boundaries::Cpu::WallLaws laws{domain};
     Tasks::Team team;
-    Boundaries::Cpu::PeriodicWrap wrap{atoms, domain.space(), team};
-    Boundaries::Cpu::HardWalls hardWalls{atoms, laws, team};
-    Boundaries::Cpu::SoftWalls softWalls{atoms, laws, team};
-    Lattice::Pipeline boundary, forces, interactions;
-    Integrator integrator{atoms, interactions, team};
-};
-
-struct VerletWorld : World<Integrators::Verlet> {
-    explicit VerletWorld(const Input& input) : World(input, Tasks::benchPool()) {}
-};
-struct KdkWorld : World<Integrators::KDK> {
-    explicit KdkWorld(const Input& input) : World(input, Tasks::benchPool()) {}
+    Integrators::Timestep timestep;
+    Integrators::VerletPredict predict{timestep};
+    Integrators::Cpu::VerletPredict predictCpu{predict, atoms};
+    Boundaries::Wrap wrap{domain.space()};
+    Boundaries::Cpu::Wrap wrapCpu{wrap, atoms};
+    Boundaries::WallConstraint walls{laws};
+    Boundaries::Cpu::WallConstraint wallsCpu{walls, atoms};
+    Boundaries::WallForce wallForce{laws};
+    Boundaries::Cpu::WallForce wallForceCpu{wallForce, atoms};
+    Integrators::VerletCorrect correct{timestep};
+    Integrators::Cpu::VerletCorrect correctCpu{correct, atoms};
+    Parallel::Cpu::Executor program{atoms.parts(), memory, team};
 };
 }
 // DRAM bytes per step (AMD Data Fabric counters): whether a step is bound by memory.
@@ -64,30 +84,23 @@ BENCH_GROUP(Step) {
 BENCH_WORK(Step, Verlet, Atoms, "one Verlet step of N atoms in a sphere with hard and soft walls") {
     work.input([](size_t n) { return Atoms{n}; });
 }
-BENCH_IMPLEMENTATION(Step, Verlet, "cpu", VerletWorld) {
+// The program over fields: one part, and four, as the package splits them.
+BENCH_IMPLEMENTATION(Step, Verlet, "program", Program<1>) {
     impl.axis<Tasks::Workers>();
-    impl.measure([](VerletWorld& world, Run& run) { world.run(run); });
+    impl.measure([](Program<1>& world, Run& run) { world.run(run); });
 }
-// KDK keeps no previous forces: three columns fewer to read and write.
-BENCH_IMPLEMENTATION(Step, Verlet, "kdk", KdkWorld) {
+BENCH_IMPLEMENTATION(Step, Verlet, "program4", Program<4>) {
     impl.axis<Tasks::Workers>();
-    impl.measure([](KdkWorld& world, Run& run) { world.run(run); });
+    impl.measure([](Program<4>& world, Run& run) { world.run(run); });
 }
-
 namespace {
 /// What a step publishes for readers: x, y, z and the kind of every atom (ParticlePublisher).
-struct Published : Lattice::Fixture {
+struct Published : Lattice::Fixture, Region {
     using Input = Atoms;
     static constexpr bool Reuse = true;
-    explicit Published(const Input& input) : team(Tasks::benchPool()) {
-        ClassicMD::fillRegion(atoms, domain, input.n, 0.02f, 1.0f);
-    }
-    ClassicMD::AtomStorage atoms;
-    Boundaries::Cpu::Domain domain{Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)),
-                                   Boundaries::Shape::sphere(1.5f)};
-    Transfer::Cpu::Provider host{{1}};
+    explicit Published(const Input& input) : Region(input.n, 1), team(Tasks::benchPool()) {}
     Tasks::Team team;
-    ParticleDynamics::ParticlePublisher<ClassicMD::DataId> publisher{atoms, host, nullptr, &team};
+    ParticleDynamics::ParticlePublisher<ClassicMD::DataId> publisher{atoms, memory.provider(), nullptr, &team};
 };
 }
 BENCH_WORK(Step, Publish, Atoms, "publish x, y, z and kind of N atoms after a step") {

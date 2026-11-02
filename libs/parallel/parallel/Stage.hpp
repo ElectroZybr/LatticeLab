@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <span>
 #include <string_view>
+#include <type_traits>
+#include <typeindex>
 #include <vector>
 
 #include <Lattice/kernel/PipelineAPI.hpp>
@@ -13,15 +15,34 @@ namespace Parallel {
 /// Какие строки видит строка стадии: только себя, соседей в радиусе, все строки всех частей.
 enum class Reach { Rows, Neighbors, All };
 
-/// Что стадия читает и пишет — колонки или поля по именам — и какие строки видит.
+/// Версия поля, с которой начался шаг: стадия читает её, даже если поле уже переписали
+/// стадии этого шага (прошлые силы Verlet). Только для полей с `Columns`.
+template<class Tag>
+struct StepStart {
+    using Columns = typename Tag::Columns;
+};
+
+/// Колонка или поле по тегу: тип — для исполнителя, имя — для людей.
+struct Name {
+    std::type_index tag;
+    std::string_view text;
+    /// Поле, чью версию читают: у `StepStart<T>` — `T`, иначе сам тег.
+    std::type_index field = tag;
+    bool stepStart = false;
+
+    bool operator==(const Name& other) const { return tag == other.tag; }
+    bool operator==(std::string_view other) const { return text == other; }
+};
+
+/// Что стадия читает и пишет — колонки или поля по тегам — и какие строки видит.
 struct StageAccess {
-    std::vector<std::string_view> reads, writes;
+    std::vector<Name> reads, writes;
     Reach reach = Reach::Rows;
     float radius = 0.0f; // для Reach::Neighbors
 
     /// Одна пишет то, что другая читает или пишет: их порядок важен, вместе их не запустить.
     bool conflicts(const StageAccess& other) const {
-        const auto touches = [](const std::vector<std::string_view>& columns, std::string_view column) {
+        const auto touches = [](const std::vector<Name>& columns, const Name& column) {
             return std::ranges::find(columns, column) != columns.end();
         };
         for (const auto column : writes)
@@ -32,16 +53,37 @@ struct StageAccess {
     }
 };
 
-/// Имена колонок по тегам: `Tag::name`.
+/// Колонки по тегам: имя — `Tag::name`.
 template<class... Tags>
-std::vector<std::string_view> columns() {
-    return {Tags::name...};
+std::vector<Name> columns() {
+    return {Name{.tag = typeid(Tags), .text = Tags::name}...};
 }
 
-/// Имена полей по тегам: поле — колонки, которые пишутся вместе (Data::Field).
+namespace detail {
+template<class Tag>
+struct FieldOf {
+    using type = Tag;
+    static constexpr bool stepStart = false;
+};
+template<class Tag>
+struct FieldOf<StepStart<Tag>> {
+    using type = Tag;
+    static constexpr bool stepStart = true;
+};
+template<class Tag>
+Name field() {
+    using Of = FieldOf<Tag>;
+    return {.tag = typeid(Tag),
+            .text = Lattice::typeName<Tag>(),
+            .field = typeid(typename Of::type),
+            .stepStart = Of::stepStart};
+}
+}
+
+/// Поля по тегам: поле — колонки, которые пишутся вместе (Data::Field).
 template<class... Tags>
-std::vector<std::string_view> fields() {
-    return {Lattice::typeName<Tags>()...};
+std::vector<Name> fields() {
+    return {detail::field<Tags>()...};
 }
 
 /// Стадия конвейера, которая объявляет свой доступ: по нему исполнитель строит зависимости.

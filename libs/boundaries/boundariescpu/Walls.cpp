@@ -5,11 +5,8 @@
 #include <tuple>
 
 #include <boundaries/Materials.hpp>
-#include <lattice-tools/Exception.hpp>
 
 namespace Boundaries::Cpu {
-
-using Error = Lattice::Exception<Walls>;
 
 namespace {
 
@@ -58,30 +55,9 @@ void forNear(const Geometry& geometry_, const std::vector<Material>& materials_,
 
 }
 
-Walls::Walls(const Geometry& geometry, ParticleLayout layout, std::vector<Material> materials)
-    : geometry_(geometry), layout_(std::move(layout)), materials_(std::move(materials)),
+Walls::Walls(const Geometry& geometry, std::vector<Material> materials)
+    : geometry_(geometry), materials_(std::move(materials)),
       forceRange_(checkMaterials(geometry_.program(), materials_)) {}
-
-Walls::Columns Walls::columns(Data::SoA& particles, size_t begin, size_t end, bool velocities, bool forces) const {
-    if (begin > end || end > particles.size())
-        throw Error("rows [{}, {}) of a table with {}", begin, end, particles.size());
-    const auto column = [&](const std::string& name) {
-        return particles.span<float>(name).subspan(begin, end - begin);
-    };
-    Columns c{column(layout_.x), column(layout_.y), column(layout_.z)};
-    if (velocities) c.vx = column(layout_.vx), c.vy = column(layout_.vy), c.vz = column(layout_.vz);
-    if (forces) c.fx = column(layout_.fx), c.fy = column(layout_.fy), c.fz = column(layout_.fz);
-    return c;
-}
-
-void Walls::addForces(Data::SoA& particles, size_t begin, size_t end) const {
-    const Columns p = columns(particles, begin, end, false, true);
-    addForces(p.x, p.y, p.z, p.fx, p.fy, p.fz);
-}
-
-void Walls::constrain(Data::SoA& particles, size_t first, size_t last) const {
-    constrain(columns(particles, first, last, true, false));
-}
 
 void Walls::addForces(std::span<const float> x, std::span<const float> y, std::span<const float> z, std::span<float> fx,
                       std::span<float> fy, std::span<float> fz) const {

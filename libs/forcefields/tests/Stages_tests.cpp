@@ -2,7 +2,6 @@
 #include <cmath>
 #include <cstring>
 #include <deque>
-#include <forcefieldscpu/PairForces.hpp>
 #include <forcefieldscpu/Stages.hpp>
 #include <transfercpu/Domain.hpp>
 
@@ -22,9 +21,17 @@ const Tasks::Team& team() {
     return team;
 }
 
-/// The same particles in a SoA and in two parts of fields: rows 0–5 all mobile, 6–9 one mobile.
+/// Particles in one table and in two parts of fields: rows 0–5 all mobile, 6–9 one mobile.
+struct Table {
+    std::vector<glm::vec3> pos, force;
+    template<class Field>
+    glm::vec3 get(size_t row) const {
+        return std::is_same_v<Field, Pos> ? pos[row] : force[row];
+    }
+};
+
 struct Twins {
-    ParticleDynamics::ParticleStorage storage;
+    Table storage;
     Inline executor;
     Transfer::Cpu::Domain host{{1}, executor};
     ParticleDynamics::Particles particles{{.parts = 2, .capacity = 8}};
@@ -84,18 +91,29 @@ struct Twins {
     }
 };
 
-void seed(ParticleDynamics::ParticleStorage& storage) {
+void seed(Table& table) {
     for (size_t i = 0; i < 10; ++i) {
         const float t = float(i) * 1.3f;
-        const size_t row = storage.add({0.4f * std::cos(t), 0.4f * std::sin(t), 0.05f * float(i)}, {}, i >= 7);
-        storage.set<Force>({0.1f * float(i), -0.2f, 0.3f}, row);
+        table.pos.push_back({0.4f * std::cos(t), 0.4f * std::sin(t), 0.05f * float(i)});
+        table.force.push_back({0.1f * float(i), -0.2f, 0.3f});
     }
+}
+
+/// The reference: the pair forces of the mobile rows 0–6 of the table against all its rows.
+void addPairForces(const ForceFields::LennardJones& potential, const Boundaries::Space& space, Table& table) {
+    std::vector<float> x, y, z, fx, fy, fz;
+    for (size_t i = 0; i < table.pos.size(); ++i) {
+        x.push_back(table.pos[i].x), y.push_back(table.pos[i].y), z.push_back(table.pos[i].z);
+        fx.push_back(table.force[i].x), fy.push_back(table.force[i].y), fz.push_back(table.force[i].z);
+    }
+    ForceFields::Cpu::addPairForces(potential, space, {x, y, z}, {fx, fy, fz}, 0, 7);
+    for (size_t i = 0; i < table.force.size(); ++i) table.force[i] = {fx[i], fy[i], fz[i]};
 }
 
 }
 
 // Pairs over fields of two parts — every row against all rows of both parts — give the forces
-// of PairForces over the SoA, bit for bit.
+// of the same rows in one table, bit for bit.
 TEST(ForceFields_pairs_over_parts_match_the_soa_stage, Lattice::Fixture) {
     const Boundaries::Space space{glm::vec3(-1.0f), glm::vec3(2.0f), glm::bvec3(true, false, false)};
     Twins twins{seed};
@@ -109,9 +127,7 @@ TEST(ForceFields_pairs_over_parts_match_the_soa_stage, Lattice::Fixture) {
             io.back().input<Pos>(other, *positions[other], twins.particles.rows(other));
         io.back().input<Force>(part, twins.snapshot<Force>(part), twins.particles.rows(part));
     }
-    ForceFields::Cpu::PairForces old{twins.storage, space, team()};
-    old.potential = model.potential;
-    old.run();
+    addPairForces(model.potential, space, twins.storage);
     REQUIRE((model.access().reach == Parallel::Reach::All));
     REQUIRE((twins.matches<Force>(kernel, io[0]) && twins.matches<Force>(kernel, io[1])), "pair forces");
 }

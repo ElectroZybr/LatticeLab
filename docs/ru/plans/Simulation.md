@@ -6,18 +6,18 @@
 
 ## Шаг симуляции и форма сосуда
 
-Шаг — интегратор-слот и конвейер `step` из узлов; сосуд — узел `space` с формой строкой и
-законами стенок.
+Шаг — программа стадий над полями частей: половины схемы-слота вокруг `interactions`; сосуд —
+узел `space` с формой строкой и законами стенок.
 
 ```text
-ClassicMD::Universe1 [service]           шаг: integrator.step()
-├── commands, data, atoms
+ClassicMD::Universe1 [service]           Tasks::Loop шагает step
+├── commands, data, atoms                atoms — поля частей
 ├── space            Domain              shape (строка, свой сеттер), size, periodic
 │   └── laws         WallLaws            law ∈ {hard, soft, open}; hard: restitution [0..1], soft: stiffness, range, exponent
-├── integrator       slot IntegratorAPI  Verlet: dt — predict → step.run() → correct
-└── step             Pipeline            всё между половинами интегратора, по порядку детей
-    ├── boundary     Pipeline            BoundaryCondition: wrap (PeriodicWrap), walls (HardWalls)
-    └── forces       Pipeline            ForceField: walls (SoftWalls), lj (PairForces); позже coulomb
+├── interactions                         стадии между половинами схемы, по порядку дерева
+│   ├── boundary                         wrap (Wrap), walls (WallConstraint); у каждой ядро cpu
+│   └── forces                           walls (WallForce), lj (Pairs); позже coulomb
+└── step             Pipeline            integrator (слот: Scheme, dt; половины first, second), program, publish
 ```
 
 - [x] **Язык форм** (`libs/boundaries`, модель) — `space.shape "rounded(sphere(25) + cylinder(5, 100), 1)"`.
@@ -93,7 +93,7 @@ ClassicMD::Universe1 [service]           шаг: integrator.step()
 ## Генераторы начальных данных
 
 Начальные частицы сцены создаёт отдельная подсистема генераторов, а не узел симуляции:
-генератор — обычный класс над `ParticleStorage` и областью, симуляция о нём не знает. Образец —
+генератор — обычный класс над полями частиц (`ParticleDynamics::Particles`) и областью, симуляция о нём не знает. Образец —
 `legacy/Generators` (RandomFill, LatticeFill, Region). Пока генераторов нет, ClassicMD
 заполняет атомы временным вызовом `fillRegion` в `compose.cpp`.
 

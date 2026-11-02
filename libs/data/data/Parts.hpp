@@ -143,6 +143,12 @@ public:
         if (!entry) throw Lattice::Exception<Parts>("no field '{}'", Lattice::typeName<Tag>());
         return *entry->parts.at(part);
     }
+    /// Поле по типу тега: для исполнителя программы, которому тег известен только как тип.
+    Transfer::Versions& field(std::type_index tag, size_t part) {
+        auto* entry = find(tag);
+        if (!entry) throw Lattice::Exception<Parts>("no field '{}'", tag.name());
+        return *entry->parts.at(part);
+    }
 
     void close() {
         for (auto& entry : fields_)

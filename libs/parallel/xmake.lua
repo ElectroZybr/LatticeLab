@@ -1,14 +1,16 @@
 target("Parallel")
-    set_kind("headeronly")
+    set_kind("static")
+    add_files("parallel/*.cpp")
     add_headerfiles("(parallel/*.hpp)")
     add_includedirs(".", {public = true})
     add_deps("Transfer", {public = true})
     add_packages("lattice", {links = {}, syslinks = {}, public = true})
 
 target("Parallel.cpu")
-    set_kind("headeronly")
+    set_kind("static")
+    add_files("parallelcpu/*.cpp")
     add_headerfiles("(parallelcpu/*.hpp)")
-    -- Ядра над полями частей: виды полей — из Data.
+    -- Ядра над полями частей и исполнитель программы шага: виды полей — из Data.
     add_deps("Parallel", "Tasks", "Data", {public = true})
 
 -- Ядра над полями частей на GPU.

@@ -4,7 +4,7 @@
 
 #include <parallel/Stage.hpp>
 #include <parallelcpu/Kernel.hpp>
-#include <particledynamics/ParticleStorage.hpp>
+#include <particledynamics/Fields.hpp>
 #include <particledynamics/Particles.hpp>
 
 #include "WallLaws.hpp"

@@ -5,7 +5,7 @@
 #include <data/Color.hpp>
 #include <data/NamedSoA.hpp>
 
-#include "AtomStorage.hpp"
+#include "Atoms.hpp"
 
 namespace ClassicMD {
 
@@ -15,6 +15,7 @@ struct Element {
 };
 
 struct Mass { using type = float; };
+struct Valence { using type = uint8_t; };
 
 /// How an element is usually drawn: its color and radius (config/Atoms/VisualData.tsv).
 struct Color {

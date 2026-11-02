@@ -10,19 +10,21 @@
 #include <tasks/Team.hpp>
 
 #include "ParticleSource.hpp"
-#include "ParticleStorage.hpp"
+#include "Fields.hpp"
+#include "Particles.hpp"
 
 namespace ParticleDynamics {
 
-/// Стадия публикации частиц: позиции и колонка вида Kind — новой версией таблицы при каждом
-/// запуске, таблица видов — только при её изменении. Читатели видят данные этой точки конвейера.
+/// Стадия публикации частиц: последние версии позиций и поля вида Kind всех частей — подряд,
+/// новой версией таблицы при каждом запуске; таблица видов — только при её изменении. Читатели
+/// видят данные этой точки конвейера. Версии полей — в памяти CPU.
 template<class Kind>
 class ParticlePublisher final : public ParticleSourceAPI, public Parallel::StageAPI {
 public:
-    ParticlePublisher(ParticleStorage& particles, Transfer::StorageProviderAPI& host,
-                      const Lattice::Table* kinds = nullptr, const Tasks::Team* team = nullptr)
+    ParticlePublisher(Particles& particles, Transfer::StorageProviderAPI& host, const Lattice::Table* kinds = nullptr,
+                      const Tasks::Team* team = nullptr)
         : particles_(particles), host_(host), team_(team),
-          table_(Transfer::uniqueDataset(), host, std::max<size_t>(particles.size(), 1024), {.buffers = 3}),
+          table_(Transfer::uniqueDataset(), host, std::max<size_t>(rows(), 1024), {.buffers = 3}),
           x_(table_.add<Pos::X>()), y_(table_.add<Pos::Y>()), z_(table_.add<Pos::Z>()), kind_(table_.add<Kind>()),
           columns_(table_.projection(x_, y_, z_, kind_)) {
         if (kinds) {
@@ -32,9 +34,7 @@ public:
         run();
     }
 
-    Parallel::StageAccess access() const override {
-        return {.reads = Parallel::columns<Pos::X, Pos::Y, Pos::Z, Kind>()};
-    }
+    Parallel::StageAccess access() const override { return {.reads = Parallel::fields<Pos, Kind>()}; }
 
     void run() override {
         publishParticles();
@@ -52,28 +52,50 @@ public:
     std::span<const Data::ColumnInfo> kindColumns() const override { return kindSchema_; }
 
 private:
+    size_t rows() const {
+        size_t total = 0;
+        for (size_t part = 0; part < particles_.parts().count(); ++part) total += particles_.rows(part);
+        return total;
+    }
+
+    /// Новая версия таблицы, если у всех частей уже есть версии позиций и видов.
     void publishParticles() {
-        const size_t rows = particles_.size();
-        if (rows > table_.capacity()) table_.reserve(std::max(rows, table_.capacity() * 3 / 2));
-        auto write = table_.write(rows);
+        auto& parts = particles_.parts();
+        std::vector<std::pair<Transfer::ReadLease, Transfer::ReadLease>> leases;
+        for (size_t part = 0; part < parts.count(); ++part) {
+            const auto pos = parts.field<Pos>(part).source().latest();
+            const auto kind = parts.field<Kind>(part).source().latest();
+            if (!pos || !kind) return;
+            leases.emplace_back(pos->read(), kind->read());
+        }
+        const size_t total = rows();
+        if (total > table_.capacity()) table_.reserve(std::max(total, table_.capacity() * 3 / 2));
+        auto write = table_.write(total);
         if (!write) return;
-        const auto copy = [&](size_t begin, size_t end) {
-            const auto part = [&](auto column, const auto* from) {
-                std::copy(from + begin, from + end, write->column(column).data() + begin);
+        size_t at = 0;
+        for (size_t part = 0; part < parts.count(); ++part) {
+            const size_t n = particles_.rows(part);
+            const auto pos = Data::Cpu::read<Pos>(leases[part].first, n);
+            const auto kind = Data::Cpu::read<Kind>(leases[part].second, n);
+            const auto copy = [&](size_t begin, size_t end) {
+                const auto rows = [&](auto column, auto from) {
+                    std::ranges::copy(from.subspan(begin, end - begin), write->column(column).data() + at + begin);
+                };
+                rows(x_, pos.template column<Pos::X>());
+                rows(y_, pos.template column<Pos::Y>());
+                rows(z_, pos.template column<Pos::Z>());
+                rows(kind_, kind.template column<Kind>());
             };
-            part(x_, particles_.getCol<Pos::X>());
-            part(y_, particles_.getCol<Pos::Y>());
-            part(z_, particles_.getCol<Pos::Z>());
-            part(kind_, particles_.getCol<Kind>());
-        };
-        if (team_)
-            team_->forRows(rows, copy);
-        else
-            copy(0, rows);
+            if (team_)
+                team_->forRows(n, copy);
+            else
+                copy(0, n);
+            at += n;
+        }
         write->publish();
     }
 
-    ParticleStorage& particles_;
+    Particles& particles_;
     Transfer::StorageProviderAPI& host_;
     const Tasks::Team* team_;
     Data::Table table_;

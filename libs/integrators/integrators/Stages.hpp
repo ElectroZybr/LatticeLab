@@ -2,7 +2,8 @@
 
 #include <parallel/Stage.hpp>
 #include <parallelcpu/Kernel.hpp>
-#include <particledynamics/ParticleStorage.hpp>
+#include <particledynamics/IntegratorAPI.hpp>
+#include <particledynamics/Fields.hpp>
 #include <particledynamics/Particles.hpp>
 
 namespace Integrators {
@@ -12,7 +13,13 @@ struct Timestep { float dt = 0.01f; };
 
 /// Силы, с которыми начался шаг: та версия поля Force, что была до первой половины. Своего
 /// хранилища у них нет — версии неизменяемы, прежняя никуда не делась.
-struct PrevForce { using Columns = Force::Columns; };
+using PrevForce = Parallel::StepStart<Force>;
+
+/// Схема из двух половин вокруг остальных стадий шага (Verlet, KDK): половины — дети её узла.
+struct Scheme final : ParticleDynamics::IntegratorAPI {
+    size_t before() const override { return 1; }
+    Timestep step;
+};
 
 /// Verlet, первая половина: частицы — по скоростям и силам начала шага, силы — с нуля.
 struct VerletPredict final : Parallel::StageModelAPI {

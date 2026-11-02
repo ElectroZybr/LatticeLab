@@ -1,6 +1,6 @@
 -- Simulation boundaries: the model and its executors side by side.
 --   Boundaries      model: space, geometry program and builder, materials and laws, layout
---   Boundaries.cpu  executors on the CPU over Data::SoA
+--   Boundaries.cpu  executors on the CPU over columns of rows and fields of parts
 --   Boundaries.wgpu executors on the GPU over fields of parts
 -- Plain C++: no Lattice runtime, no domain (atoms) and no rendering.
 target("Boundaries")

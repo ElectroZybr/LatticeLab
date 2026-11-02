@@ -1,9 +1,6 @@
 #include <lattice-test/Tests.hpp>
 #include <boundaries/Shape.hpp>
 #include <boundariescpu/Domain.hpp>
-#include <boundariescpu/HardWalls.hpp>
-#include <boundariescpu/PeriodicWrap.hpp>
-#include <boundariescpu/SoftWalls.hpp>
 #include <boundariescpu/Stages.hpp>
 #include <cstring>
 #include <deque>
@@ -25,9 +22,25 @@ const Tasks::Team& team() {
     return team;
 }
 
-/// The same particles in a SoA and in two parts of fields: rows 0–5 all mobile, 6–9 one mobile.
+/// Particles in columns of one table; the first `Mobile` rows move.
+struct Table {
+    static constexpr size_t Mobile = 7;
+    std::vector<float> x, y, z, vx, vy, vz, fx, fy, fz;
+    template<class Field>
+    glm::vec3 get(size_t row) const {
+        if constexpr (std::is_same_v<Field, Pos>)
+            return {x[row], y[row], z[row]};
+        else if constexpr (std::is_same_v<Field, Vel>)
+            return {vx[row], vy[row], vz[row]};
+        else
+            return {fx[row], fy[row], fz[row]};
+    }
+    static std::span<float> mobile(std::vector<float>& column) { return std::span(column).first(Mobile); }
+};
+
+/// The same particles in one table and in two parts of fields: rows 0–5 all mobile, 6–9 one mobile.
 struct Twins {
-    ParticleDynamics::ParticleStorage storage;
+    Table storage;
     Inline executor;
     Transfer::Cpu::Domain host{{1}, executor};
     ParticleDynamics::Particles particles{{.parts = 2, .capacity = 8}};
@@ -89,14 +102,14 @@ struct Twins {
 
 /// Ten particles across a sphere of 1.5 in a periodic box of 4: some in the wall, some out of
 /// the box; the last three fixed.
-void seed(ParticleDynamics::ParticleStorage& storage) {
+void seed(Table& table) {
     for (size_t i = 0; i < 10; ++i) {
         const float t = float(i) * 0.7f;
-        const size_t row =
-            storage.add({1.75f * std::cos(t) + (i % 4 == 0 ? 2.5f : 0.0f), 1.6f * std::sin(t), 0.3f * float(i % 3)},
-                        {std::sin(t), std::cos(t), 0.5f}, i >= 7);
-        storage.at<InvMass>(row) = 1.0f;
-        storage.set<Force>({0.1f * float(i), -0.2f, 0.3f}, row);
+        table.x.push_back(1.75f * std::cos(t) + (i % 4 == 0 ? 2.5f : 0.0f));
+        table.y.push_back(1.6f * std::sin(t));
+        table.z.push_back(0.3f * float(i % 3));
+        table.vx.push_back(std::sin(t)), table.vy.push_back(std::cos(t)), table.vz.push_back(0.5f);
+        table.fx.push_back(0.1f * float(i)), table.fy.push_back(-0.2f), table.fz.push_back(0.3f);
     }
 }
 
@@ -108,7 +121,8 @@ struct World {
 
 }
 
-// Each boundary stage over fields of two parts gives the same rows as the SoA stage, bit for bit.
+// Each boundary stage over fields of two parts gives the rows of the same arithmetic over the
+// mobile rows of one table, bit for bit.
 TEST(Boundaries_stages_over_parts_match_the_soa_stages, Lattice::Fixture) {
     World world;
     REQUIRE((world.laws.setLaw("hard").has_value()));
@@ -121,7 +135,9 @@ TEST(Boundaries_stages_over_parts_match_the_soa_stages, Lattice::Fixture) {
             io.emplace_back(part, twins.particles.rows(part));
             io.back().input<Pos>(part, twins.snapshot<Pos>(part), twins.particles.rows(part));
         }
-        Boundaries::Cpu::PeriodicWrap{twins.storage, world.domain.space(), team()}.run();
+        auto& t = twins.storage;
+        Boundaries::Cpu::wrapPositions(world.domain.space(), Table::mobile(t.x), Table::mobile(t.y),
+                                       Table::mobile(t.z));
         REQUIRE((twins.matches<Pos>(kernel, io[0]) && twins.matches<Pos>(kernel, io[1])), "wrap");
     }
     {
@@ -135,7 +151,9 @@ TEST(Boundaries_stages_over_parts_match_the_soa_stages, Lattice::Fixture) {
             io.back().input<Pos>(part, twins.snapshot<Pos>(part), twins.particles.rows(part));
             io.back().input<Vel>(part, twins.snapshot<Vel>(part), twins.particles.rows(part));
         }
-        Boundaries::Cpu::HardWalls{twins.storage, world.laws, team()}.run();
+        auto& t = twins.storage;
+        model.walls->constrain({Table::mobile(t.x), Table::mobile(t.y), Table::mobile(t.z), Table::mobile(t.vx),
+                                Table::mobile(t.vy), Table::mobile(t.vz)});
         REQUIRE((twins.matches<Pos, Vel>(kernel, io[0]) && twins.matches<Pos, Vel>(kernel, io[1])), "hard walls");
     }
     REQUIRE((world.laws.setLaw("soft").has_value()));
@@ -150,7 +168,9 @@ TEST(Boundaries_stages_over_parts_match_the_soa_stages, Lattice::Fixture) {
             io.back().input<Pos>(part, twins.snapshot<Pos>(part), twins.particles.rows(part));
             io.back().input<Force>(part, twins.snapshot<Force>(part), twins.particles.rows(part));
         }
-        Boundaries::Cpu::SoftWalls{twins.storage, world.laws, team()}.run();
+        auto& t = twins.storage;
+        model.walls->addForces(Table::mobile(t.x), Table::mobile(t.y), Table::mobile(t.z), Table::mobile(t.fx),
+                               Table::mobile(t.fy), Table::mobile(t.fz));
         REQUIRE((twins.matches<Force>(kernel, io[0]) && twins.matches<Force>(kernel, io[1])), "soft walls");
     }
 }

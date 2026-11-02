@@ -44,10 +44,12 @@ struct FY { using type = float; };
 struct FZ { using type = float; };
 // clang-format on
 
-const ParticleLayout Layout{
-    std::string(Lattice::typeName<PX>()), std::string(Lattice::typeName<PY>()), std::string(Lattice::typeName<PZ>()),
-    std::string(Lattice::typeName<VX>()), std::string(Lattice::typeName<VY>()), std::string(Lattice::typeName<VZ>()),
-    std::string(Lattice::typeName<FX>()), std::string(Lattice::typeName<FY>()), std::string(Lattice::typeName<FZ>())};
+/// Rows [begin, end) of the table for the walls.
+Walls::Columns rows(Data::SoA& t, size_t begin, size_t end) {
+    const auto cut = [&](std::span<float> column) { return column.subspan(begin, end - begin); };
+    return {cut(t.span<PX>()), cut(t.span<PY>()), cut(t.span<PZ>()),
+            cut(t.span<VX>()), cut(t.span<VY>()), cut(t.span<VZ>())};
+}
 
 /// Particle table as a simulation keeps it.
 Data::SoA particleTable(size_t n) {
@@ -120,7 +122,8 @@ struct WrapTable : Lattice::Fixture, Table {
 
 BENCH_GROUPED(Space, WrapColumns, WrapTable, "wrap positions of a SoA, three periodic axes") {
     const Space space{{0, 0, 0}, {10, 10, 10}, {true, true, true}};
-    bench.measure<WrapTable>([&](WrapTable& t) { wrapPositions(space, t.table, Layout, t.table.size()); });
+    bench.measure<WrapTable>(
+        [&](WrapTable& t) { wrapPositions(space, t.table.span<PX>(), t.table.span<PY>(), t.table.span<PZ>()); });
 }
 
 BENCH_GROUPED(Space, MinimumImage, Points, "minimum image of consecutive separations") {
@@ -186,9 +189,8 @@ bool near(const TubeInput& expected, const TubeInput& actual) {
     const auto& a = expected.table;
     const auto& b = actual.table;
     if (a.size() != b.size()) return false;
-    for (const auto& column :
-         {Layout.x, Layout.y, Layout.z, Layout.vx, Layout.vy, Layout.vz, Layout.fx, Layout.fy, Layout.fz}) {
-        const auto x = a.span<float>(column), y = b.span<float>(column);
+    for (size_t column = 0; column < a.columns(); ++column) {
+        const auto x = a.span<float>(a.column(column).name()), y = b.span<float>(b.column(column).name());
         float largest = 1e-6f, worst = 0;
         for (size_t i = 0; i < x.size(); ++i)
             largest = std::max(largest, std::abs(x[i])), worst = std::max(worst, std::abs(x[i] - y[i]));
@@ -362,11 +364,11 @@ BENCH_WORK(Walls, Constrain, TubeInput, "hard tube walls: project and reflect th
 
 BENCH_IMPLEMENTATION(Walls, Constrain, "cpu", TubeParticles) {
     const Geometry geometry{tube()};
-    const Walls walls{geometry, Layout};
+    const Walls walls{geometry};
     impl.axis<Tasks::Workers>();
     impl.output([](TubeParticles& p) { return p.state(); });
     impl.measure([&](TubeParticles& p, Run& run) {
-        onCpu(run, p.table, [&](Data::SoA& t, size_t begin, size_t end) { walls.constrain(t, begin, end); });
+        onCpu(run, p.table, [&](Data::SoA& t, size_t begin, size_t end) { walls.constrain(rows(t, begin, end)); });
     });
 }
 
@@ -387,11 +389,15 @@ BENCH_WORK(Walls, SoftForces, TubeInput, "soft tube walls, layer 0.5 thick") {
 
 BENCH_IMPLEMENTATION(Walls, SoftForces, "cpu", TubeParticles) {
     const Geometry geometry{tube()};
-    const Walls walls{geometry, Layout, {Laws::Soft::make(10, 0.5f, 6)}};
+    const Walls walls{geometry, {Laws::Soft::make(10, 0.5f, 6)}};
     impl.axis<Tasks::Workers>();
     impl.output([](TubeParticles& p) { return p.state(); });
     impl.measure([&](TubeParticles& p, Run& run) {
-        onCpu(run, p.table, [&](Data::SoA& t, size_t begin, size_t end) { walls.addForces(t, begin, end); });
+        onCpu(run, p.table, [&](Data::SoA& t, size_t begin, size_t end) {
+            const auto cut = [&](std::span<float> column) { return column.subspan(begin, end - begin); };
+            walls.addForces(cut(t.span<PX>()), cut(t.span<PY>()), cut(t.span<PZ>()), cut(t.span<FX>()),
+                            cut(t.span<FY>()), cut(t.span<FZ>()));
+        });
     });
 }
 

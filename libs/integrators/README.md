@@ -1,12 +1,8 @@
 # Integrators
 
-Статическая библиотека (`libs/`, цель `Integrators`): реализации `ParticleDynamics::IntegratorAPI` — схема шага вокруг остальной его части (`Lattice::PipelineAPI`: границы, силы).
-Подключение: `#include <integrators/Verlet.hpp>`, в xmake — `add_deps("Integrators")`.
-
-| Класс | Схема |
-|---|---|
-| `Verlet(ParticleStorage&, PipelineAPI& rest)` | скоростной Верле: `predict` → `rest.run()` → `correct`; добавляет колонки прежних сил и удаляет их при уничтожении |
-| `KDK(ParticleStorage&, PipelineAPI& rest)` | kick-drift-kick: та же траектория, без колонок прежних сил |
+Статическая библиотека (`libs/`, цель `Integrators`): схемы шага. `Scheme` — реализация
+`ParticleDynamics::IntegratorAPI`: шаг по времени и половины-стадии вокруг остальных стадий
+шага. Подключение: `#include <integrators/Stages.hpp>`, в xmake — `add_deps("Integrators")`.
 
 Половины схем над полями частей (`<integrators/Stages.hpp>`) — модели стадий и ядра CPU для
 исполнителя шага ([проект](../../docs/ru/articles/StepRuntime.md#стадии-и-ядра)):
@@ -18,20 +14,22 @@
 | `KdkKickDrift` | Pos, Vel, Force, InvMass → Pos, Vel, Force (с нуля) | `Cpu::KdkKickDrift` |
 | `KdkKick` | Vel, Force, InvMass → Vel | `Cpu::KdkKick` |
 
-`PrevForce` — не хранилище, а прежняя версия поля Force, с которой начался шаг: версии
-неизменяемы, обмена колонок и копии нет. Подвижные строки части (`ParticleDynamics::Particles`)
-считаются, неподвижные переписываются в новую версию как есть. Шаг совпадает с `Verlet` и `KDK`
-над SoA побитово.
+`PrevForce` — `Parallel::StepStart<Force>`: не хранилище, а версия поля Force, с которой
+начался шаг; исполнитель держит её до конца шага. Версии неизменяемы, обмена колонок и копии нет. Подвижные строки части (`ParticleDynamics::Particles`)
+считаются, неподвижные переписываются в новую версию как есть. Прежние `Verlet` и `KDK` над
+одной таблицей удалены; их замеры — прогон `r0020` в `lbm`.
 
 Те же половины на GPU — `Integrators::Wgpu::VerletPredict` и другие (цель `Integrators.wgpu`,
 шейдеры в `shaders/`): часть — один запуск; совпадают с CPU с точностью округления.
 
-Пакет ставит интегратор реализацией слота, например ClassicMD:
+Пакет ставит схему реализацией слота, половины — её дети с ядром `cpu`, например ClassicMD:
 
 ```cpp
 constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<ParticleDynamics::IntegratorAPI, composeIntegrator<Integrators::Verlet>>("Verlet"),
-    Lattice::implementation<ParticleDynamics::IntegratorAPI, composeIntegrator<Integrators::KDK>>("KDK"),
+    Lattice::implementation<ParticleDynamics::IntegratorAPI,
+                            composeIntegrator<Integrators::VerletPredict, Integrators::VerletCorrect>>("Verlet"),
+    Lattice::implementation<ParticleDynamics::IntegratorAPI,
+                            composeIntegrator<Integrators::KdkKickDrift, Integrators::KdkKick>>("KDK"),
 };
 ```
 

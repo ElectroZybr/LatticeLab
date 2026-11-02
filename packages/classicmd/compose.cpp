@@ -1,20 +1,16 @@
 #include <Lattice/Composition.hpp>
 #include <boundariescpu/BoundaryPublisher.hpp>
 #include <boundariescpu/Domain.hpp>
-#include <boundariescpu/HardWalls.hpp>
-#include <boundariescpu/PeriodicWrap.hpp>
-#include <boundariescpu/SoftWalls.hpp>
+#include <boundariescpu/Stages.hpp>
 #include <boundariescpu/WallLaws.hpp>
 #include <classicmd/AtomData.hpp>
-#include <classicmd/AtomStorage.hpp>
+#include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
 #include <expected>
-#include <forcefieldscpu/PairForces.hpp>
-#include <integrators/KDK.hpp>
-#include <integrators/Verlet.hpp>
+#include <forcefieldscpu/Stages.hpp>
+#include <integrators/Stages.hpp>
 #include <machine/CpuDevice.hpp>
-#include <particledynamics/BoundaryCondition.hpp>
-#include <particledynamics/ForceField.hpp>
+#include <parallelcpu/Executor.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
 #include <particledynamics/ParticlePublisher.hpp>
 #include <tasks/Loop.hpp>
@@ -24,11 +20,15 @@
 
 namespace {
 
+// Временно, до генераторов: столько атомов в стольких частях.
+constexpr size_t AtomCount = 1000, Parts = 4;
+
 using Boundaries::Cpu::Domain;
 using Boundaries::Cpu::WallLaws;
 using Lattice::ObjectBuild;
 using Lattice::Pipeline;
 using Lattice::PipelineAPI;
+using Lattice::Ref;
 using Queue = ObjectBuild<Tasks::Queue>;
 
 Lattice::ParamResult refusal(const std::string& message) {
@@ -53,18 +53,30 @@ auto checked(R (T::*set)(V)) {
     };
 }
 
-// An integrator on the slot of the step, itself a stage of it: its atoms, the interactions it
-// runs between its halves and the commands of the simulation thread are found around the slot.
-template<class Integrator>
+// A stage of the step: a node whose object is the model, its kernel on the CPU below it.
+template<class Model, class Kernel, class... Args>
+auto composeStage(NodeBuild stage, const Ref<ClassicMD::Atoms>& atoms, const Ref<Tasks::Queue>& commands,
+                  Args&&... args) {
+    auto model = stage.construct<Model, Parallel::StageModelAPI>(std::forward<Args>(args)...);
+    model.executeOn(commands);
+    stage.emplace<Kernel, Parallel::Cpu::KernelAPI>("cpu", model, atoms);
+    return model;
+}
+
+// The scheme on the slot of the step: its halves are stages below it, the first before the
+// other stages of the step, the second after them.
+template<class First, class Second>
 auto composeIntegrator(NodeBuild& slot) {
-    auto integrator = slot.construct<Integrator, ParticleDynamics::IntegratorAPI, PipelineAPI>(
-        slot.require<ClassicMD::AtomStorage>("atoms"), slot.require<PipelineAPI>("interactions"),
-        slot.require<Tasks::Team>("threads"));
-    integrator.executeOn(slot.require<Tasks::Queue>("commands"));
+    auto scheme = slot.construct<Integrators::Scheme, ParticleDynamics::IntegratorAPI>();
+    const auto commands = slot.require<Tasks::Queue>("commands");
+    const auto atoms = slot.require<ClassicMD::Atoms>("atoms");
+    scheme.executeOn(commands);
     // Lennard-Jones of the step needs a short one.
-    integrator->dt = ForceFields::Cpu::PairForces::StableStep;
-    integrator.param("dt", &Integrator::dt).range(1e-6f, 0.1f);
-    return integrator;
+    scheme->step.dt = ForceFields::Pairs::StableStep;
+    scheme.param("dt", scheme->step.dt).range(1e-6f, 0.1f);
+    composeStage<First, Integrators::Cpu::Half<First>>(slot.branch("first"), atoms, commands, scheme->step);
+    composeStage<Second, Integrators::Cpu::Half<Second>>(slot.branch("second"), atoms, commands, scheme->step);
+    return scheme;
 }
 
 // The threads of the CPU device every stage of the step splits its rows over: how many
@@ -95,42 +107,38 @@ auto composeSpace(NodeBuild region, const Queue& commands) {
     return std::pair{std::move(space), std::move(laws)};
 }
 
-// What the integrator runs between its halves, in tree order: boundary conditions, then forces.
-void composeInteractions(NodeBuild interactions, const ObjectBuild<ClassicMD::AtomStorage>& atoms,
-                         const ObjectBuild<Domain>& space, const ObjectBuild<WallLaws>& laws,
-                         const ObjectBuild<Tasks::Team>& threads, const Queue& commands) {
+// What the step runs between the halves of the scheme, in tree order: boundary conditions,
+// then forces.
+void composeInteractions(NodeBuild interactions, const ObjectBuild<ClassicMD::Atoms>& atoms,
+                         const ObjectBuild<Domain>& space, const ObjectBuild<WallLaws>& laws, const Queue& commands) {
     auto boundary = interactions.branch("boundary");
-    boundary.emplace<Boundaries::Cpu::PeriodicWrap, ParticleDynamics::BoundaryCondition, PipelineAPI>(
-        "wrap", atoms, space->space(), threads);
-    boundary.emplace<Boundaries::Cpu::HardWalls, ParticleDynamics::BoundaryCondition, PipelineAPI>("walls", atoms, laws,
-                                                                                                   threads);
-    boundary.construct<Pipeline, PipelineAPI>();
+    composeStage<Boundaries::Wrap, Boundaries::Cpu::Wrap>(boundary.branch("wrap"), atoms, commands, space->space());
+    composeStage<Boundaries::WallConstraint, Boundaries::Cpu::WallConstraint>(boundary.branch("walls"), atoms, commands,
+                                                                              laws);
     auto forces = interactions.branch("forces");
-    forces.emplace<Boundaries::Cpu::SoftWalls, ParticleDynamics::ForceField, PipelineAPI>("walls", atoms, laws,
-                                                                                          threads);
+    composeStage<Boundaries::WallForce, Boundaries::Cpu::WallForce>(forces.branch("walls"), atoms, commands, laws);
     // Lennard-Jones between atoms: the well depth, the size of an atom, how far a pair feels.
-    auto pairs = forces.emplace<ForceFields::Cpu::PairForces, ParticleDynamics::ForceField, PipelineAPI>(
-        "lj", atoms, space->space(), threads);
-    pairs.executeOn(commands);
+    auto pairs =
+        composeStage<ForceFields::Pairs, ForceFields::Cpu::Pairs>(forces.branch("lj"), atoms, commands, space->space());
     pairs.param("epsilon", pairs->potential.epsilon).range(0.0f, 1e3f);
     pairs.param("sigma", pairs->potential.sigma).range(1e-3f, 10.0f);
     pairs.param("cutoff", pairs->potential.cutoff).range(1e-3f, 30.0f);
-    forces.construct<Pipeline, PipelineAPI>();
-    interactions.construct<Pipeline, PipelineAPI>();
 }
 
-// The step: the scheme (any IntegratorAPI a package implements, one fills the slot itself),
-// then publication — the point where readers (rendering) get particles and boundaries in
-// the memory of the CPU device.
-auto composeStep(NodeBuild step, Machine::CpuDevice& host, const ObjectBuild<ClassicMD::AtomStorage>& atoms,
+// The step: the program of its stages — the scheme (any IntegratorAPI a package implements,
+// one fills the slot itself) around the interactions — then publication, the point where
+// readers (rendering) get particles and boundaries in the memory of the CPU device.
+auto composeStep(NodeBuild step, Machine::CpuDevice& host, const ObjectBuild<ClassicMD::Atoms>& atoms,
                  const ObjectBuild<ClassicMD::AtomData>& data, const ObjectBuild<Domain>& space,
                  const ObjectBuild<Tasks::Team>& threads, const Queue& commands) {
     step.addSlot<ParticleDynamics::IntegratorAPI>("integrator");
+    step.emplace<Parallel::Cpu::Executor, PipelineAPI>("program", atoms->parts(), host.memory(), threads)
+        .executeOn(commands);
     auto publish = step.branch("publish");
     auto& memory = host.memory().provider();
     publish
         .emplaceShared<ParticleDynamics::ParticlePublisher<ClassicMD::DataId>, ParticleDynamics::ParticleSourceAPI,
-                       PipelineAPI>("particles", atoms, memory, data.get(), threads.get())
+                       PipelineAPI>("particles", atoms, memory, data.get())
         .executeOn(commands);
     publish
         .emplaceShared<Boundaries::Cpu::BoundaryPublisher, Boundaries::BoundarySourceAPI, PipelineAPI>("boundaries",
@@ -155,8 +163,10 @@ void composeLoop(NodeBuild& root, const ObjectBuild<Pipeline>& step, const Queue
 }
 
 constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<ParticleDynamics::IntegratorAPI, composeIntegrator<Integrators::Verlet>>("Verlet"),
-    Lattice::implementation<ParticleDynamics::IntegratorAPI, composeIntegrator<Integrators::KDK>>("KDK"),
+    Lattice::implementation<ParticleDynamics::IntegratorAPI,
+                            composeIntegrator<Integrators::VerletPredict, Integrators::VerletCorrect>>("Verlet"),
+    Lattice::implementation<ParticleDynamics::IntegratorAPI,
+                            composeIntegrator<Integrators::KdkKickDrift, Integrators::KdkKick>>("KDK"),
 };
 
 extern "C" constinit const Lattice::Package lattice_package{
@@ -175,17 +185,45 @@ extern "C" void compose(NodeBuild root) {
     auto data = root.emplace<ClassicMD::AtomData, Data::NamedSoA, Lattice::Table>("data");
     data.executeOn(commands);
     Lattice::exportTable(data);
-    auto atoms = root.emplace<ClassicMD::AtomStorage, ParticleDynamics::ParticleStorage, Lattice::Table>("atoms");
+    auto atoms =
+        root.emplace<ClassicMD::Atoms>("atoms", Data::Parts::Shape{.parts = Parts, .capacity = AtomCount / Parts});
     atoms.executeOn(commands);
-    Lattice::exportTable(atoms);
     auto [space, laws] = composeSpace(root.branch("space"), commands);
-    // Временно, до генераторов: 1000 атомов не ближе размера атома (σ 0.2) друг к другу.
-    ClassicMD::fillRegion(*atoms, *space, 1000, 0.05f, 1.0f, 0.2f);
-    composeInteractions(root.branch("interactions"), atoms, space, laws, threads, commands);
+    // Временно, до генераторов: атомы не ближе размера атома (σ 0.2) друг к другу.
+    ClassicMD::fillRegion(*atoms, host->memory(), *space, AtomCount, 0.05f, 1.0f, 0.2f);
+    composeInteractions(root.branch("interactions"), atoms, space, laws, commands);
     auto step = composeStep(root.branch("step"), *host, atoms, data, space, threads, commands);
     composeLoop(root, step, commands);
 }
 
-// Every pipeline takes the stages now below it: a new integrator on the slot reaches the step
-// here, before the old one goes.
-extern "C" void configure(NodeConfigure root) { Lattice::configurePipelines(root); }
+namespace {
+// The CPU kernel below a stage's node.
+Parallel::Cpu::Stage stageOf(const NodeConfigure::Entry<Parallel::StageModelAPI>& stage) {
+    const auto kernels = stage.node.children<Parallel::Cpu::KernelAPI>();
+    return {stage.object, kernels.empty() ? nullptr : kernels.front()};
+}
+
+// The program of the step: the first halves of the scheme, the other stages of the branch in
+// tree order, then the rest of the halves. Without one scheme the step does nothing.
+void configureProgram(const NodeConfigure& root) {
+    const auto schemes = root.collectNodes<ParticleDynamics::IntegratorAPI>();
+    std::vector<Parallel::Cpu::Stage> stages;
+    if (schemes.size() == 1) {
+        const auto halves = schemes.front().node.childNodes<Parallel::StageModelAPI>();
+        const size_t before = std::min(schemes.front().object->before(), halves.size());
+        for (size_t i = 0; i < before; ++i) stages.push_back(stageOf(halves[i]));
+        for (const auto& stage : root.collectNodes<Parallel::StageModelAPI>())
+            if (std::ranges::none_of(halves, [&](const auto& half) { return half.object == stage.object; }))
+                stages.push_back(stageOf(stage));
+        for (size_t i = before; i < halves.size(); ++i) stages.push_back(stageOf(halves[i]));
+    }
+    for (auto* program : root.collect<Parallel::Cpu::Executor>()) program->setStages(stages);
+}
+}
+
+// Every pipeline takes the stages now below it, the program its stages: a new integrator on the
+// slot reaches the step here, before the old one goes.
+extern "C" void configure(NodeConfigure root) {
+    Lattice::configurePipelines(root);
+    configureProgram(root);
+}

@@ -4,6 +4,26 @@
 
 ## Не выпущено
 
+- **сломано** Удалены шаг над одной таблицей и его стадии: `ParticleDynamics::ParticleStorage`,
+  `BoundaryCondition`, `ForceField`; `Boundaries::Cpu::PeriodicWrap`, `HardWalls`, `SoftWalls`,
+  `Boundaries::ParticleLayout`; `ForceFields::Cpu::PairForces` (`StableStep` — у
+  `ForceFields::Pairs`); `Integrators::Verlet` и `KDK` над таблицей. `Walls` и `wrapPositions`
+  — только над колонками строк. Теги полей — `particledynamics/Fields.hpp`. Замеры прежнего
+  шага — прогоны `lbm` r0019–r0021.
+- **добавлено** Программа шага: `Parallel::build(stages, parts)` — инструкции «стадия × часть»
+  со ссылками на инструкцию-производителя или версию начала шага (`Parallel::StepStart<T>`);
+  `Parallel::Cpu::Executor` исполняет её на одной дорожке CPU прямыми вызовами.
+- **сломано** `StageAccess::reads`/`writes` — `Parallel::Name` (тип тега и имя) вместо имён;
+  `PartIo::input`/`output` и `Data::Parts::field` принимают и тип тега. `Parallel` и
+  `Parallel.cpu` — статические библиотеки.
+- **сломано** ClassicMD шагает программой по полям частей: `atoms` — `ClassicMD::Atoms`
+  (4 части, таблица `atoms` больше не экспортируется), стадии — модели с ядром `cpu`
+  (`Boundaries::Wrap`, `WallConstraint`, `WallForce`, `ForceFields::Pairs`), шаг — `program`
+  перед `publish`. `AtomStorage` удалён, `fillRegion` пишет поля частей (`ClassicMD::place`).
+- **сломано** `ParticleDynamics::IntegratorAPI` — схема с половинами-детьми (`before()`), а не
+  стадия; реализация — `Integrators::Scheme`. `Integrators::Verlet`/`KDK` над таблицей —
+  `Lattice::PipelineAPI`. `Integrators::PrevForce` — `Parallel::StepStart<Force>`.
+  `ParticlePublisher` публикует поля частей (`Particles`).
 - **сломано** `Wgpu::GpuSoA` и `Boundaries::Wgpu::GpuWalls` удалены: на GPU стенки — ядра стадий
   над полями частей; `Wgpu` не зависит от `Data`. `Boundaries::Wgpu::GpuDistances` удалён:
   сверка машины геометрии GPU с CPU — в тестах. Бенч `Walls/ConstrainOffload` удалён.

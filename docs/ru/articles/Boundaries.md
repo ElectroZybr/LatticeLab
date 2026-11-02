@@ -8,7 +8,7 @@
 
 | Где | Что | Зависит от |
 |---|---|---|
-| `libs/boundaries/boundaries` — цель `Boundaries` | модель: `Space`, `Shape`/`Program`, материалы, законы (параметры и смысл), `ParticleLayout`, проверки конфигурации | `glm`; без runtime Lattice, без бэкендов, без предметной области |
+| `libs/boundaries/boundaries` — цель `Boundaries` | модель: `Space`, `Shape`/`Program`, материалы, законы (параметры и смысл), проверки конфигурации | `glm`; без runtime Lattice, без бэкендов, без предметной области |
 | `libs/boundaries/boundariescpu` — `Boundaries.cpu` | стековая машина `Geometry`, `Walls`, `wrapPositions`, проверки, аниматор на CPU по `Data::SoA` | `Boundaries`, `Data` |
 | `libs/boundaries/boundarieswgpu` — `Boundaries.wgpu` | WGSL-стековая машина и законы, ядра стадий над полями частей | `Boundaries.cpu`, `Parallel.wgpu`, `libs/wgpu` |
 | `libs/boundaries/boundariescuda` — `Boundaries.cuda` | не реализован | `Boundaries`, `libs/cuda` |

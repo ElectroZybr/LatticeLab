@@ -1,12 +1,14 @@
 #pragma once
 
-#include <Lattice/kernel/PipelineAPI.hpp>
+#include <cstddef>
 
 namespace ParticleDynamics {
 
-/// The scheme of a simulation step, as a stage of it: when to move the particles, when to
-/// run the rest of the step (boundaries, forces) and when to update the velocities. Verlet,
-/// KDK and thermostats differ only here, so swapping the scheme leaves the rest alone.
-struct IntegratorAPI : Lattice::PipelineAPI {};
+/// Схема шага (Verlet, KDK, термостаты): её половины — стадии-дети её узла по порядку; первые
+/// `before()` идут до остальных стадий шага, прочие — после. Смена схемы не трогает остальное.
+struct IntegratorAPI {
+    virtual ~IntegratorAPI() = default;
+    virtual size_t before() const = 0;
+};
 
 }

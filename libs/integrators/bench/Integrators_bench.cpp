@@ -1,53 +1,21 @@
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
 #include <lbm-runner/Metrics/MemoryTraffic.hpp>
-#include <integrators/KDK.hpp>
 #include <integrators/Stages.hpp>
 #include <transfercpu/Domain.hpp>
-#include <integrators/Verlet.hpp>
 #include <tasks/Team.hpp>
 #include <tasks/Workers.hpp>
 #include <random>
 
-// The integrators alone: one step of N mobile particles around an empty rest of the step,
+// The integrators alone: the halves of one step of N mobile particles over fields of a part,
 // on the threads of a pool that polls 50 µs for the next job (as a CPU device's does).
-// MemoryTraffic gives the DRAM bytes of a step: integrators only stream columns.
+// MemoryTraffic gives the DRAM bytes of a step: integrators only stream columns. The former
+// Verlet and KDK over one table are runs r0020 and earlier of lbm.
 namespace {
 using Lattice::Benchmarks::Phase;
 using Lattice::Benchmarks::Run;
 using namespace ParticleDynamics;
 struct Atoms { size_t n; };
-
-struct Nothing final : Lattice::PipelineAPI {
-    void run() override {}
-};
-
-template<class Integrator>
-struct Step : Lattice::Fixture {
-    using Input = Atoms;
-    static constexpr bool Reuse = true;
-    explicit Step(const Input& input) : team(Tasks::benchPool()) {
-        std::mt19937 random(1);
-        std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
-        for (size_t i = 0; i < input.n; ++i) {
-            const size_t row =
-                storage.add({unit(random), unit(random), unit(random)}, {unit(random), unit(random), unit(random)});
-            storage.at<InvMass>(row) = 1.0f;
-            storage.at<Force::X>(row) = unit(random);
-        }
-    }
-    void run(Run& run) {
-        team.workers = uint32_t(run.value<Tasks::Workers>());
-        auto execute = run.trace().span(Phase::Execute);
-        integrator.run();
-    }
-    ParticleStorage storage;
-    Nothing rest;
-    Tasks::Team team;
-    Integrator integrator{storage, rest, team};
-};
-using VerletStep = Step<Integrators::Verlet>;
-using KdkStep = Step<Integrators::KDK>;
 
 class Inline final : public Transfer::ExecutorAPI {
 public:
@@ -137,23 +105,10 @@ BENCH_GROUP(Integrators) {
 BENCH_WORK(Integrators, Verlet, Atoms, "velocity Verlet: predict and correct of N particles") {
     work.input([](size_t n) { return Atoms{n}; });
 }
-BENCH_IMPLEMENTATION(Integrators, Verlet, "cpu", VerletStep) {
-    impl.axis<Tasks::Workers>();
-    impl.measure([](VerletStep& step, Run& run) { step.run(run); });
-}
-
 // The same halves over fields of a part: a new version per field instead of in place.
 BENCH_IMPLEMENTATION(Integrators, Verlet, "parts", VerletParts) {
     impl.axis<Tasks::Workers>();
     impl.measure([](VerletParts& step, Run& run) { step.run(run); });
-}
-
-BENCH_WORK(Integrators, KDK, Atoms, "kick-drift-kick: two kicks and a drift of N particles") {
-    work.input([](size_t n) { return Atoms{n}; });
-}
-BENCH_IMPLEMENTATION(Integrators, KDK, "cpu", KdkStep) {
-    impl.axis<Tasks::Workers>();
-    impl.measure([](KdkStep& step, Run& run) { step.run(run); });
 }
 
 int main(int argc, char** argv) { return Lattice::Benchmarks::main(argc, argv); }

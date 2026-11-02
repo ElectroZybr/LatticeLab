@@ -2,10 +2,11 @@
 #include <Lattice/Composition.hpp>
 #include <Lattice/kernel/Context.hpp>
 #include <Lattice/kernel/PackageManager.hpp>
-#include <classicmd/AtomStorage.hpp>
+#include <classicmd/Atoms.hpp>
 #include <Lattice/kernel/PipelineAPI.hpp>
 #include <filesystem>
 #include <nodes/Network.hpp>
+#include <parallelcpu/Executor.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
 #include <particledynamics/ParticlePublisher.hpp>
 #include <tasks/Loop.hpp>
@@ -58,5 +59,19 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
              job.completion().status() == Async::Completion::Status::Ready),
             "without the service the steps run at once");
     REQUIRE((publisher->particles().latest()->stamp() != before), "a step publishes the particles");
+    const auto programNode = nodes.registry.find("program", step, runtime.blueprints.id<Parallel::Cpu::Executor>());
+    auto* program = static_cast<Parallel::Cpu::Executor*>(
+        nodes.factory.resolve(programNode, runtime.blueprints.id<Parallel::Cpu::Executor>()));
+    REQUIRE((program && program->program().instructions.size() == 6 * 4),
+            "the program: two halves of Verlet, wrap, two walls, pairs — over four parts");
+    const auto writes = [&](size_t instruction) {
+        std::vector<std::string_view> names;
+        for (const auto& name : program->program().instructions[instruction].outputs) names.push_back(name.text);
+        return names;
+    };
+    REQUIRE((writes(0) == std::vector<std::string_view>{"Pos", "Force"} &&
+             writes(4 * 4) == std::vector<std::string_view>{"Force"} &&
+             writes(5 * 4) == std::vector<std::string_view>{"Vel"}),
+            "the first half first, pairs before the second half, the second half last");
     nodes.ops.destroyBranch(root);
 }

@@ -6,7 +6,7 @@
 #include <boundaries/Space.hpp>
 #include <parallel/Stage.hpp>
 #include <parallelcpu/Kernel.hpp>
-#include <particledynamics/ParticleStorage.hpp>
+#include <particledynamics/Fields.hpp>
 #include <particledynamics/Particles.hpp>
 
 #include "Pairs.hpp"
@@ -22,6 +22,8 @@ struct Pairs final : Parallel::StageModelAPI {
                 .reach = Parallel::Reach::All};
     }
     LennardJones potential{.epsilon = 1.0f, .sigma = 0.2f, .cutoff = 0.5f};
+    /// The step these defaults keep the energy at (ClassicMD.tests): the repulsion is steep.
+    static constexpr float StableStep = 0.002f;
     const Boundaries::Space& space;
 };
 

@@ -7,7 +7,7 @@ struct V { static constexpr std::string_view name = "v"; };
 struct F { static constexpr std::string_view name = "f"; };
 struct E { static constexpr std::string_view name = "e"; };
 
-Parallel::StageAccess access(std::vector<std::string_view> reads, std::vector<std::string_view> writes) {
+Parallel::StageAccess access(std::vector<Parallel::Name> reads, std::vector<Parallel::Name> writes) {
     return {std::move(reads), std::move(writes)};
 }
 }

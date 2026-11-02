@@ -42,15 +42,19 @@ public:
         throw Lattice::Exception<PartIo>("no output '{}'", Lattice::typeName<Tag>());
     }
 
-    /// Заполняет исполнитель.
+    /// Заполняет исполнитель: по тегу или по его типу, когда тег известен только программе.
     template<class Tag>
     void input(size_t part, const Transfer::ReadLease& lease, size_t rows) {
-        inputs_.push_back({typeid(Tag), part, &lease, rows});
+        input(typeid(Tag), part, lease, rows);
+    }
+    void input(std::type_index tag, size_t part, const Transfer::ReadLease& lease, size_t rows) {
+        inputs_.push_back({tag, part, &lease, rows});
     }
     template<class Tag>
     void output(Transfer::WriteLease& lease) {
-        outputs_.push_back({typeid(Tag), &lease});
+        output(typeid(Tag), lease);
     }
+    void output(std::type_index tag, Transfer::WriteLease& lease) { outputs_.push_back({tag, &lease}); }
 
 private:
     struct In {

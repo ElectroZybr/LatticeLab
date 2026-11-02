@@ -54,8 +54,9 @@ Runtime свой, алгоритмы чужие. Charm++, StarPU, Legion и PaRS
    привязка.
 3. **Дом версии — домен, где она записана.** Обратно её никто не копирует; копии в других
    доменах — кэш.
-4. **Реализации стадии — отдельные типы рядом с моделью:** `Boundaries::HardWalls` (что читает
-   и пишет), `Boundaries::Cpu::HardWalls`, `Boundaries::Wgpu::HardWalls`. Планировщик видит все.
+4. **Реализации стадии — отдельные типы рядом с моделью:** `Boundaries::WallConstraint` (что
+   читает и пишет), `Boundaries::Cpu::WallConstraint`, `Boundaries::Wgpu::WallConstraint`.
+   Планировщик видит все.
 5. **Частей больше, чем устройств,** 4–8 на устройство. Балансировка переносит части, а не
    переразбивает данные; пока одна часть едет, другая считается.
 6. **Программа строится один раз и повторяется.** Пересборка — при изменении композиции и по
@@ -112,19 +113,20 @@ auto there = atoms.field<Pos>(part).read(version, gpu);     // именно эт
 ## Стадии и ядра
 
 ```cpp
-// ориентировочно — libs/parallel
+// libs/parallel
 struct StageModelAPI {                      // что стадия читает и пишет
     virtual StageAccess access() const = 0; // поля и соседство: Rows | Neighbors(r) | All
+    virtual void prepare() {}               // раз за шаг, до ядер
 };
 namespace Cpu  { struct KernelAPI { virtual void run(const PartIo&, size_t begin, size_t end) = 0; }; }
 namespace Wgpu { struct KernelAPI { virtual void record(::Wgpu::CommandList&, const PartIo&) = 0; }; }
 ```
 
 ```cpp
-// ориентировочно — compose.cpp: реализации — дети узла стадии
-auto walls = boundary.emplace<Boundaries::HardWalls, Parallel::StageModelAPI>("walls", laws);
-walls.emplace<Boundaries::Cpu::HardWalls, Parallel::Cpu::KernelAPI>("cpu", walls);
-walls.emplace<Boundaries::Wgpu::HardWalls, Parallel::Wgpu::KernelAPI>("wgpu", walls, gpu);
+// compose.cpp ClassicMD: стадия — узел, чей объект — модель; ядра — её дети
+auto walls = boundary.branch("walls");
+auto model = walls.construct<Boundaries::WallConstraint, Parallel::StageModelAPI>(laws);
+walls.emplace<Boundaries::Cpu::WallConstraint, Parallel::Cpu::KernelAPI>("cpu", model, atoms);
 ```
 
 - Ядро CPU — функция над строками части, пул делит их как сейчас (`Team`). Ядра уже работают над
@@ -133,16 +135,17 @@ walls.emplace<Boundaries::Wgpu::HardWalls, Parallel::Wgpu::KernelAPI>("wgpu", wa
 - Ядро GPU записывает команды; выход публикуется по завершению очереди, как в
   [`Data::Wgpu::run`](../../../libs/data/datawgpu/Run.hpp#L24).
 - Интегратор отдаёт стадии до и после `interactions` (Verlet: `predict` | `correct`; KDK:
-  `kickDrift` | `kick`) и сам их не вызывает. Иначе половины нельзя разместить отдельно.
+  `kickDrift` | `kick`) и сам их не вызывает. Иначе половины нельзя разместить отдельно. Схема
+  (`ParticleDynamics::IntegratorAPI`) — узел слота, половины — её дети; первые `before()` идут
+  до остальных стадий шага.
 - Соседство: `Rows` — строка видит только себя (стенки, интегратор, wrap); `Neighbors(r)` —
   гало в радиусе (сетка соседей); `All` — все части (Леннард-Джонс перебором).
-- `ParticleStorage` и `Data::SoA` уходят из шага: состояние — поля частей. Генерация пишет поля.
+- Состояние шага — поля частей, генерация пишет поля. `ParticleStorage` и стадии над одной
+  таблицей удалены; их замеры — прогоны `r0019`–`r0021` в `lbm`.
 
-Что переносится: Verlet [`predict`](../../../libs/integrators/integrators/Verlet.cpp#L9) и
-[`correct`](../../../libs/integrators/integrators/Verlet.cpp#L51), KDK, PeriodicWrap, стенки,
-PairForces, публикаторы. На GPU: стенки
-([`Boundaries::Wgpu`](../../../libs/boundaries/boundarieswgpu/Stages.hpp)), Verlet, wrap,
-Леннард-Джонс перебором — на полях частей; `GpuSoA` и `GpuWalls` удалены.
+Перенесено: половины Verlet и KDK, wrap, жёсткие и мягкие стенки, Леннард-Джонс перебором — на
+CPU и на GPU ([`Boundaries::Wgpu`](../../../libs/boundaries/boundarieswgpu/Stages.hpp)) над
+полями частей; `GpuSoA` и `GpuWalls` удалены. Публикатор частиц читает поля частей.
 
 ## Программа шага
 
@@ -162,16 +165,21 @@ publish particles  Pos Kind  all parts      end of step
 выше — только печать (CLI `program`). Своего языка нет, инструкции — структуры.
 
 ```cpp
-// ориентировочно — libs/parallel
+// libs/parallel/parallel/Program.hpp — сейчас: только run, одна дорожка
+struct Input { Name name; uint32_t part; uint32_t producer; }; // producer — инструкция или StepStart
 struct Instruction {
-    enum class Kind { Run, Copy, Publish } kind;
-    uint32_t task;                       // стадия × часть; для Copy — поле части
-    Lane lane;                           // нода, устройство, очередь; для Copy — ребро from → to
+    uint32_t stage, part;
+    std::vector<Input> inputs;
+    std::vector<Name> outputs;
     std::vector<uint32_t> after;         // номера инструкций, которых ждёт
-    Interval expected;                   // прогноз планировщика: начало и длительность
 };
-struct Program { std::vector<Instruction> instructions; Conditions valid; uint64_t revision; };
+struct Program { std::vector<Instruction> instructions; size_t parts; };
+Program build(std::span<const StageAccess> stages, size_t parts);
 ```
+
+Дальше у инструкции появятся вид (`Run`, `Copy`, `Publish`), дорожка (нода, устройство,
+очередь; для копии — ребро) и прогноз планировщика (начало и длительность), у программы —
+условия верности и ревизия.
 
 Поэтому программу можно нарисовать. Ожидаемое расписание даёт сам HEFT — начало и конец
 каждой задачи и копии на дорожках нод, устройств и рёбер. Фактические интервалы трасса пишет с
@@ -185,8 +193,8 @@ struct Program { std::vector<Instruction> instructions; Conditions valid; uint64
 
 - **Сборка** — в `configure`: стадии в порядке дерева (модели и реализации), части, размещение
   (сначала из конфигурации, затем от планировщика), маршруты копий.
-- **Ссылки на версии** — «поле части после стадии k этого шага». При повторе они разрешаются в
-  точные снимки; `Parallel::Dependency` уже держит снимок, пока он Pending
+- **Ссылки на версии** — «поле части после инструкции k этого шага» или версия начала шага
+  (`StepStart<T>`). При повторе они разрешаются в точные снимки; `Parallel::Dependency` уже держит снимок, пока он Pending
   ([Access.hpp:69](../../../libs/parallel/parallel/Access.hpp#L69)).
 - **Повтор.** Инструкции выдаются асинхронно. CPU-задача уходит в пул, когда готовы входы: нужен
   неблокирующий `Pool::submit` с `Completion`, сейчас

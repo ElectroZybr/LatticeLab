@@ -10,13 +10,12 @@
 #include <boundaries/Laws.hpp>
 
 #include "Domain.hpp"
-#include "PeriodicWrap.hpp"
 #include "Walls.hpp"
 
 namespace Boundaries::Cpu {
 
 /// What the walls of a domain do: the materials of its surfaces. Data, not a stage — the
-/// stages that act at the walls (HardWalls, SoftWalls) read them. walls() follows the
+/// stages that act at the walls (WallConstraint, WallForce) read them. walls() follows the
 /// domain: a new shape or box, or new laws, rebuild it on the next use.
 class WallLaws final {
 public:
@@ -47,7 +46,7 @@ public:
 
     const Walls& walls() {
         if (!walls_ || built_ != domain_.version()) {
-            walls_.emplace(domain_.geometry(), particleLayout(), std::vector<Material>{material()});
+            walls_.emplace(domain_.geometry(), std::vector<Material>{material()});
             built_ = domain_.version();
         }
         return *walls_;

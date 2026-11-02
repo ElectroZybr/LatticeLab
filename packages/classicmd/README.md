@@ -7,36 +7,38 @@ ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <st
 ├── Queue:commands             очередь потока симуляции
 ├── Team:threads               потоки cpu0 для стадий шага: workers (0 — по одному на ядро), grain — строк на поток
 ├── AtomData:data              NamedSoA, Table (view/addRow)
-├── AtomStorage:atoms          ParticleStorage, Table (view/addRow)
+├── Atoms:atoms                поля частей (4 части): Pos, Vel, Force, InvMass, DataId
 ├── space                      Boundaries::Cpu::Domain: коробка (origin, size) и SDF-форма сосуда (shape)
 │   └── laws                   Boundaries::Cpu::WallLaws: law ∈ {hard, soft, open}; hard — restitution [0..1], soft — stiffness, range, exponent
-├── interactions               Pipeline: всё между половинами интегратора, по порядку детей
-│   ├── boundary               Pipeline
-│   │   ├── wrap               Boundaries::Cpu::PeriodicWrap (BoundaryCondition) — заворот по периодическим осям
-│   │   └── walls              Boundaries::Cpu::HardWalls (BoundaryCondition) — выталкивание и отражение
-│   └── forces                 Pipeline
-│       ├── walls              Boundaries::Cpu::SoftWalls (ForceField) — мягкий слой стенок
-│       └── lj                 ForceFields::Cpu::PairForces (ForceField) — Леннард-Джонс: epsilon, sigma, cutoff
+├── interactions               стадии между половинами интегратора, по порядку дерева
+│   ├── boundary
+│   │   ├── wrap               Boundaries::Wrap (StageModelAPI) — заворот по периодическим осям; cpu — ядро
+│   │   └── walls              Boundaries::WallConstraint — выталкивание и отражение; cpu
+│   └── forces
+│       ├── walls              Boundaries::WallForce — мягкий слой стенок; cpu
+│       └── lj                 ForceFields::Pairs — Леннард-Джонс: epsilon, sigma, cutoff; cpu
 └── step                       Pipeline: шаг целиком, по порядку детей
-    ├── integrator             слот IntegratorAPI, сам стадия: Verlet (dt, по умолчанию 0.002) — predict → interactions → correct
+    ├── integrator             слот IntegratorAPI: Integrators::Scheme (dt, по умолчанию 0.002), половины first и second — стадии с ядром cpu
+    ├── program                Parallel::Cpu::Executor: программа шага — first, interactions, second над всеми частями
     └── publish                Pipeline: точка, где читатели получают согласованные данные
         ├── particles          ParticleDynamics::ParticlePublisher<DataId> (shared ParticleSourceAPI)
         └── boundaries         Boundaries::Cpu::BoundaryPublisher (shared BoundarySourceAPI)
 ```
 
 Пакет — только композиция: классы шага лежат в библиотеках, `compose.cpp` описывает дерево. В
-пакете остались данные атомов (`AtomStorage`, `AtomData`) и начальное заполнение
+пакете остались данные атомов (`Atoms`, `AtomData`) и начальное заполнение
 (`fillRegion` — временно, до генераторов). `compose()` — оглавление из `compose<Ветка>`; параметр — одна строка: поле и
 сеттер-метод класса через `checked`, который переводит отказ сеттера (`std::expected`) в
 отказ параметра. Умолчания — в классах, стартовые значения — в `config/ClassicMD.toml`.
 
-Шаг — конвейер `step` (`Lattice::Pipeline`, ядро): сначала интегратор, затем публикация. Схема
-интегратора решает, когда двигать частицы и когда выполнить `interactions`. Стадии
-`interactions` реализуют контракты `ParticleDynamics`: граничные условия (`BoundaryCondition`)
-— в `boundary`, силы (`ForceField`) — в `forces`. Новая сила — узел в `forces`, порядок —
-порядок детей. Интегратор — слот: реализации объявляют пакеты (`Verlet`, `KDK` — этот), выбор —
-`step.integrator` в конфигурации. `configure` пакета — одна строка `configurePipelines`: каждый
-конвейер берёт стадии из своих детей, новая реализация слота попадает в `step` до ухода старой.
+Шаг — конвейер `step` (`Lattice::Pipeline`, ядро): программа шага, затем публикация. Стадия —
+узел, чей объект — модель (`Parallel::StageModelAPI`: какие поля читает и пишет), а ребёнок
+`cpu` — её ядро. Программа ([исполнение шага](../../docs/ru/articles/StepRuntime.md#программа-шага))
+— стадии над каждой частью атомов: первая половина схемы, стадии ветки в порядке дерева
+(`interactions`: граничные условия, затем силы), вторая половина. Новая сила — узел в
+`forces`. Интегратор — слот: реализации объявляют пакеты (`Verlet`, `KDK` — этот), выбор —
+`step.integrator` в конфигурации. `configure` пакета: конвейеры берут стадии из своих детей
+(`configurePipelines`), программа — из дерева; новая схема попадает в программу до ухода старой.
 
 Объект ветки — цикл `Tasks::Loop`, сервис ветки: шагает `step` с периодом (по умолчанию 16 мс)
 до остановки и между шагами выполняет команды очереди `commands` (`Tasks::Queue`);
@@ -59,20 +61,27 @@ ClassicMD.Universe1 = "on"
 ## Использование вне runtime
 
 ```cpp
-ClassicMD::AtomStorage atoms;
-Lattice::Pipeline interactions, publish, step;
-Integrators::Verlet verlet{atoms, interactions, team};
-Transfer::Cpu::Provider host{{1}};
-ParticleDynamics::ParticlePublisher<ClassicMD::DataId> particles{atoms, host};
+ClassicMD::Atoms atoms{{.parts = 4, .capacity = 256}};
+ClassicMD::fillRegion(atoms, memory, domain, 1000, 0.05f, 1.0f); // memory — Transfer::Cpu::Domain
+Integrators::Timestep timestep;
+Integrators::VerletPredict predict{timestep};
+Integrators::Cpu::VerletPredict predictCpu{predict, atoms};
+// … wrap, стенки, силы и вторая половина так же: модель и её ядро
+Parallel::Cpu::Executor program{atoms.parts(), memory, team};
+program.setStages({{&predict, &predictCpu}, /* … */ {&correct, &correctCpu}});
+ParticleDynamics::ParticlePublisher<ClassicMD::DataId> particles{atoms, memory.provider()};
+Lattice::Pipeline publish, step;
 publish.setStages({&particles});
-step.setStages({&verlet, &publish});
+step.setStages({&program, &publish});
 Tasks::Queue commands;
 Tasks::Loop loop{step, commands};
 loop.runSteps(10); // без запущенного цикла — сразу у вызывающего
 ```
 
 Тест `Compose_tests` собирает ветку настоящими пакетами (StdIo, Nodes, ClassicMD) и
-проверяет, что `step` получил интегратор слота и публикацию, а шаги цикла публикуют частицы.
+проверяет, что программа шага собрана из дерева в нужном порядке, а шаги цикла публикуют
+частицы. `ClassicMD_tests` сверяет программу по четырём частям с прежним конвейером над одной
+таблицей побитово.
 
 ```sh
 xmake build ClassicMD.tests && xmake run ClassicMD.tests
