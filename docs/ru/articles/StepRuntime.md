@@ -140,9 +140,9 @@ walls.emplace<Boundaries::Wgpu::HardWalls, Parallel::Wgpu::KernelAPI>("wgpu", wa
 
 Что переносится: Verlet [`predict`](../../../libs/integrators/integrators/Verlet.cpp#L9) и
 [`correct`](../../../libs/integrators/integrators/Verlet.cpp#L51), KDK, PeriodicWrap, стенки,
-PairForces, публикаторы. На GPU: стенки из
-[`GpuWalls`](../../../libs/boundaries/boundarieswgpu/GpuWalls.hpp#L41) на полях вместо
-`GpuSoA`, Verlet, wrap, Леннард-Джонс перебором.
+PairForces, публикаторы. На GPU: стенки
+([`Boundaries::Wgpu`](../../../libs/boundaries/boundarieswgpu/Stages.hpp)), Verlet, wrap,
+Леннард-Джонс перебором — на полях частей; `GpuSoA` и `GpuWalls` удалены.
 
 ## Программа шага
 

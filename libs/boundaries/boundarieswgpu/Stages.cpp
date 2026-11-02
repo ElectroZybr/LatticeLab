@@ -59,7 +59,7 @@ void Wrap::record(::Wgpu::CommandList& commands, const Parallel::Wgpu::PartIo& i
                             .pad = 0};
     const std::array bindings{binding(0, pos), binding(1, io.write<Pos>()),
                               ::Wgpu::Binding{.binding = 2, .buffer = &params_.write(io.part(), params)}};
-    kernel_.record(commands, io.rows(), bindings);
+    kernel_.record(commands, io.rows(), bindings, timer);
 }
 
 Surfaces::Surfaces(const Cpu::WallLaws& laws, ::Wgpu::Device& device)
@@ -109,7 +109,7 @@ void WallConstraint::record(::Wgpu::CommandList& commands, const Parallel::Wgpu:
                               binding(4, io.write<Pos>()),
                               binding(5, io.write<Vel>()),
                               ::Wgpu::Binding{.binding = 6, .buffer = &params_.write(io.part(), params)}};
-    kernel_.record(commands, io.rows(), bindings);
+    kernel_.record(commands, io.rows(), bindings, timer);
 }
 
 WallForce::WallForce(const Boundaries::WallForce& model, const ParticleDynamics::Particles& particles,
@@ -135,7 +135,7 @@ void WallForce::record(::Wgpu::CommandList& commands, const Parallel::Wgpu::Part
                               binding(3, io.read<Force>()),
                               binding(4, io.write<Force>()),
                               ::Wgpu::Binding{.binding = 5, .buffer = &params_.write(io.part(), params)}};
-    kernel_.record(commands, io.rows(), bindings);
+    kernel_.record(commands, io.rows(), bindings, timer);
 }
 
 }

@@ -8,6 +8,7 @@
 
 #include <parallel/PartIo.hpp>
 #include <wgpu/CommandList.hpp>
+#include <wgpu/Timer.hpp>
 #include <wgpu/Resources.hpp>
 
 namespace Parallel::Wgpu {
@@ -56,6 +57,8 @@ private:
 struct KernelAPI {
     virtual ~KernelAPI() = default;
     virtual void record(::Wgpu::CommandList& commands, const PartIo& io) = 0;
+    /// Если задан — время проходов ядра на GPU (для трассы и бенчей).
+    ::Wgpu::Timer* timer = nullptr;
 };
 
 }

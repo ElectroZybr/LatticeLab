@@ -10,7 +10,7 @@
 - **Зависит от:** Transfer (`Published` как данные для читателей); `.cpu` — Data,
   ParticleDynamics (стадии над колонками частиц), Tasks; `.wgpu` — Wgpu.
 - **Подключение:** `add_deps("Boundaries")` / `"Boundaries.cpu"` / `"Boundaries.wgpu"`,
-  `#include <boundaries/Shape.hpp>`, `<boundariescpu/Walls.hpp>`, `<boundarieswgpu/GpuWalls.hpp>`.
+  `#include <boundaries/Shape.hpp>`, `<boundariescpu/Walls.hpp>`, `<boundarieswgpu/Stages.hpp>`.
 - **Не делает:** не знает атомов и MD. Модель и ядра стенок от тела не зависят: колонки им
   задаёт `ParticleLayout`. От частиц зависят только стадии (`PeriodicWrap`, `HardWalls`,
   `SoftWalls`). Ничего не рисует.
@@ -52,7 +52,6 @@ namespace Wgpu { class Wrap; class WallConstraint; class WallForce; } // те ж
 
 namespace Wgpu {                // Boundaries.wgpu
 class GpuGeometry;              // программа на устройстве
-class GpuWalls;                 // те же стенки на GPU над GpuSoA
 std::string generateDistance(const Program&, std::string_view name); // WGSL расстояния без интерпретатора
 }
 }

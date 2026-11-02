@@ -4,8 +4,7 @@
 
 namespace Boundaries {
 
-/// Which columns of a particle table the boundaries read and write, by name: the same
-/// layout serves every backend (a Data::SoA on the CPU, a GpuSoA on the GPU).
+/// Which columns of a particle table (Data::SoA) the CPU walls read and write, by name.
 /// Columns are f32. A stage uses only what it needs: Constrain — positions and
 /// velocities, Force — positions and forces.
 struct ParticleLayout {

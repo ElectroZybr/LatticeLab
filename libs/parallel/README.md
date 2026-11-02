@@ -29,7 +29,8 @@ Vel>()`) и какие строки видит (`Reach`: только себя, 
 заполняет его исполнитель, прочитанные версии не меняются. `Parallel::Cpu::run(team, kernel, io)`
 — все строки части, поделённые между потоками доли пула. На GPU — `Parallel::Wgpu::KernelAPI::record(commands,
 io)`: работа над всеми строками части пишется в команды, `Parallel::Wgpu::PartIo` даёт поля
-привязками (`Data::Wgpu::FieldView`), цель `Parallel.wgpu`. `Parallel::Wgpu::Uniforms` —
+привязками (`Data::Wgpu::FieldView`), цель `Parallel.wgpu`; `timer`, если задан, меряет проходы
+ядра на GPU. `Parallel::Wgpu::Uniforms` —
 параметры на каждый запуск в буфере команд: записи буферов выполняются до submit, общий буфер
 дал бы всем запускам значения последнего. Проект —
 [исполнение шага](../../docs/ru/articles/StepRuntime.md#стадии-и-ядра).

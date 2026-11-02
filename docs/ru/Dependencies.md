@@ -66,7 +66,6 @@ flowchart TD
     Parallel --> Data
     Machine --> Transfer
     Data --> Transfer
-    Data -. цикл .- Wgpu
     Transfer --> Wgpu
     Wgpu --> Tasks
     Control --> Async
@@ -88,5 +87,4 @@ flowchart TD
 | --- | --- | --- |
 | `Graphics → Boundaries` | Инфраструктурный пакет зависит от библиотеки симуляции: `SdfMesh` строит сетку по программе формы (`Program`, `GpuGeometry`, WGSL расстояния), `composeWalls` ищет `BoundarySourceAPI`; тесты — `Boundaries.cpu` | [Graphics без библиотек симуляции](plans/Infrastructure.md#границы-модулей) |
 | `Graphics → ParticleDynamics` | Инфраструктурный пакет зависит от библиотеки симуляции: `composeSpheres` ищет `ParticleSourceAPI` | [Graphics без библиотек симуляции](plans/Infrastructure.md#границы-модулей) |
-| `Wgpu → Data` | Цикл Transfer → Wgpu → Data → Transfer: `Transfer.wgpu` подключает `Wgpu`, `Wgpu` — `Data` ради `GpuSoA.hpp` (`data/SoA.hpp`), `Data` — `Transfer.cpu` | [Wgpu ниже Data](plans/Infrastructure.md#границы-модулей) |
 | `StdIo → Serialization` | Цикл StdIo ⇄ Serialization: `StdIo` подключает `Serialization.core` ради `Serializer`, тот — `stdio/IOSubsystem.hpp`; так же `Serialization.tests` подключает `StdIo` | [Serialization — свой пакет](plans/Infrastructure.md#границы-модулей) |

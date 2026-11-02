@@ -4,6 +4,10 @@
 
 ## Не выпущено
 
+- **сломано** `Wgpu::GpuSoA` и `Boundaries::Wgpu::GpuWalls` удалены: на GPU стенки — ядра стадий
+  над полями частей; `Wgpu` не зависит от `Data`. `Boundaries::Wgpu::GpuDistances` удалён:
+  сверка машины геометрии GPU с CPU — в тестах. Бенч `Walls/ConstrainOffload` удалён.
+- **добавлено** `Parallel::Wgpu::KernelAPI::timer` — время проходов ядра на GPU.
 - **добавлено** Ядра стадий на GPU над полями частей: `Parallel::Wgpu::KernelAPI`, `PartIo`,
   `Uniforms`; половины Verlet и KDK (`Integrators.wgpu`), `Boundaries::Wgpu::Wrap`,
   `WallConstraint`, `WallForce`, `ForceFields::Wgpu::Pairs` (`ForceFields.wgpu`). Совпадают с CPU

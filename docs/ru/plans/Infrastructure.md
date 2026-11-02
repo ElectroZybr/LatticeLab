@@ -93,9 +93,9 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
   - [ ] `Spheres` и меш сцены принимают общие входы — таблицы колонок и меш, без `ParticleSourceAPI` и `BoundarySourceAPI`
   - [ ] Объекты сцены для частиц и сосуда объявляет слой симуляции (ClassicMD или свой пакет — решить) реализациями каталога сцены; `config/Scene.toml` работает как раньше
   - [ ] Рёбра `Graphics → Boundaries` и `Graphics → ParticleDynamics` убраны из графа, тесты Graphics без `Boundaries.cpu`
-- [ ] **Wgpu ниже Data** — снять цикл Transfer → Wgpu → Data → Transfer ([граф](../Dependencies.md#нарушения)).
-  - [ ] `GpuSoA` — в `Data.wgpu`; `Wgpu` не подключает `Data`
-  - [ ] `Boundaries.wgpu`, тесты и бенчи — на новом месте `GpuSoA`; ребро `Wgpu → Data` убрано из графа
+- [x] **Wgpu ниже Data** — снять цикл Transfer → Wgpu → Data → Transfer ([граф](../Dependencies.md#нарушения)).
+  - [x] `GpuSoA` удалён, а не перенесён: на GPU шаг идёт по полям частей (`Data::Wgpu::FieldView`); `Wgpu` не подключает `Data` (2026-11-02)
+  - [x] `Boundaries.wgpu`, тесты и бенчи — на полях частей; ребро `Wgpu → Data` убрано из графа (2026-11-02)
 - [x] **Контракты источников симуляции** — рендер берёт частицы и границы по отдельности, опубликованными данными.
   - [x] `ParticleDynamics::ParticleSourceAPI` — позиции (колонки x, y, z) и виды как `Transfer::Source`; очередь владельца читателям не нужна (2026-10-28)
   - [x] `Boundaries::BoundarySourceAPI` — блок `Published`: коробка и программа, новая версия при смене (2026-10-28)

@@ -45,7 +45,7 @@ void Pairs::record(::Wgpu::CommandList& commands, const Parallel::Wgpu::PartIo& 
             Data::Wgpu::binding(0, mine), Data::Wgpu::binding(1, other), Data::Wgpu::binding(2, force),
             Data::Wgpu::binding(3, next),
             ::Wgpu::Binding{.binding = 4, .buffer = &params_.write(io.part() * parts + part, params)}};
-        kernel_.record(commands, io.rows(), bindings);
+        kernel_.record(commands, io.rows(), bindings, timer);
     }
 }
 

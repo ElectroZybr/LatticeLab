@@ -1,6 +1,5 @@
 -- GPU compute library over wgpu-native: device, buffers, layouts, command lists and
--- GPU data structures (GpuSoA). No rendering (the renderer builds its passes and
--- pipelines on it), no runtime Lattice.
+-- kernels. No rendering (the renderer builds its passes and pipelines on it), no runtime Lattice.
 target("Wgpu")
     set_kind("static")
     add_files("wgpu/*.cpp")
@@ -8,8 +7,8 @@ target("Wgpu")
     add_headerfiles("(wgpu/*.hpp)")
     add_includedirs(".", {public = true})
     add_packages("wgpu-native", {public = true})
-    -- GpuSoA uploads Data::SoA tables; Tasks for the CPU side of tests and benches.
-    add_deps("Data", "Tasks", {public = true})
+    -- Tasks for the CPU side of tests and benches.
+    add_deps("Tasks", {public = true})
     -- Standalone Logger and header-only utilities; no runtime linkage.
     add_packages("lattice-logger", {public = true})
 

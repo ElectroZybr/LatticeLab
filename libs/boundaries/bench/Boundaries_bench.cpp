@@ -1,8 +1,7 @@
 // Hot paths of the boundaries library: run `xmake run Boundaries.bench [name or group]`.
 // Walls: implementations of one work side by side — cpu (one thread and all of them, the
-// Tasks::Workers axis) and gpu, each checked against cpu before it is measured — split into
-// phases (BmRunner Trace); ConstrainOffload measures data coming from memory (cold cache /
-// copies there and back). A group run prints the crossovers N*.
+// Tasks::Workers axis) and gpu — stages over fields of a part — each checked against cpu
+// before it is measured, split into phases (BmRunner Trace). A group run prints the crossovers N*.
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -10,16 +9,17 @@
 
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
-#include <lbm-runner/Evict.hpp>
 #include <boundaries/Space.hpp>
 #include <boundariescpu/Geometry.hpp>
 #include <boundariescpu/Walls.hpp>
 #include <boundariescpu/Wrap.hpp>
+#include <boundariescpu/Domain.hpp>
 #include <boundarieswgpu/GpuGeometry.hpp>
-#include <boundarieswgpu/GpuWalls.hpp>
+#include <boundarieswgpu/Stages.hpp>
+#include <transfercpu/Domain.hpp>
+#include <transferwgpu/Domain.hpp>
 #include <wgpu/CommandList.hpp>
 #include <wgpu/Device.hpp>
-#include <wgpu/GpuSoA.hpp>
 #include <wgpu/Timer.hpp>
 #include <tasks/Workers.hpp>
 #include <lattice-tools/TypeName.hpp>
@@ -204,58 +204,123 @@ struct TubeParticles : Lattice::Fixture, Table {
     TubeInput state() const { return {copyOf(table)}; }
 };
 
-/// The same particles out of every cache before each iteration: the CPU side of an
-/// offloaded step, whose data comes from memory.
-struct ColdTubeParticles : TubeParticles {
-    using TubeParticles::TubeParticles;
-    void prepare() override {
-        TubeParticles::prepare();
-        Lattice::Benchmarks::evictCaches();
-    }
-};
-
 ::Wgpu::Device& device() {
     static ::Wgpu::Instance instance;
     static ::Wgpu::Device device{instance};
     return device;
 }
 
-/// The tube particles resident on the GPU. The initial state is uploaded once into a
-/// second table on the device; prepare() resets the working table by a copy on the GPU —
-/// resident data never goes through the host between iterations.
-struct GpuTubeParticles : TubeParticles {
-    // One per point N: the walls' bind groups stay cached as in a simulation, instead of
-    // being created anew for the new buffers of every sample.
+class Inline final : public Transfer::ExecutorAPI {
+public:
+    bool post(std::function<void()> task) override {
+        task();
+        return true;
+    }
+};
+
+/// The tube particles as fields of one part resident on the GPU: the versions are uploaded once.
+/// A step reads them and writes new versions into buffers of its own, so iterations need no
+/// reset — the input versions never change.
+struct GpuTubeFields : TubeParticles {
     static constexpr bool Reuse = true;
-    explicit GpuTubeParticles(const TubeInput& input)
-        : TubeParticles(input), gpu(device(), "bench/particles"), initialGpu(device(), "bench/initial") {
-        gpu.upload(table);
-        initialGpu.upload(table);
-        // upload() only stages the data: the GPU copies it at the next submit.
-        device().flush();
+    explicit GpuTubeFields(const TubeInput& input)
+        : TubeParticles(input), host({1}, executor), gpu({2}, device(), executor),
+          particles({.parts = 1, .capacity = std::max<size_t>(input.table.size(), 1)}) {
+        const size_t n = table.size();
+        particles.setRows(0, n, n);
+        auto& parts = particles.parts();
+        parts.add<Pos>({.buffers = 4});
+        parts.add<Vel>({.buffers = 4});
+        parts.add<Force>({.buffers = 4});
+        pos = upload<Pos, PX, PY, PZ>();
+        vel = upload<Vel, VX, VY, VZ>();
+        force = upload<Force, FX, FY, FZ>();
+        nextPos = parts.field<Pos>(0).write(gpu);
+        nextVel = parts.field<Vel>(0).write(gpu);
+        nextForce = parts.field<Force>(0).write(gpu);
+        io = Parallel::Wgpu::PartIo{0, n};
+        io.input<Pos>(0, *pos, n);
+        io.input<Vel>(0, *vel, n);
+        io.input<Force>(0, *force, n);
+        io.output<Pos>(*nextPos);
+        io.output<Vel>(*nextVel);
+        io.output<Force>(*nextForce);
     }
-    void prepare() override {
-        TubeParticles::prepare();
-        ::Wgpu::CommandList commands{device()};
-        initialGpu.read([&](const ::Wgpu::GpuSoA::View& from) {
-            gpu.read([&](const ::Wgpu::GpuSoA::View& to) {
-                commands.copyBuffer(from.buffer, 0, to.buffer, 0, table.bytes().size());
-            });
-        });
-        commands.submit();
-        device().wait();
+    ~GpuTubeFields() override {
+        pos.reset(), vel.reset(), force.reset(), nextPos.reset(), nextVel.reset(), nextForce.reset();
+        particles.parts().close();
+        while (!particles.parts().idle()) gpu.serve();
+        gpu.close();
+        host.close();
+        while (gpu.drain().status() == Transfer::Completion::Status::Pending) gpu.serve();
     }
-    /// The table on the device, for the check against cpu.
-    TubeInput gpuState() {
+    template<class Field, class X, class Y, class Z>
+    std::optional<Transfer::ReadLease> upload() {
+        auto& versions = particles.parts().field<Field>(0);
+        auto write = versions.write(host);
+        const auto view = Data::Cpu::write<Field>(*write, table.size());
+        std::ranges::copy(table.span<X>(), view.template column<typename Field::X>().begin());
+        std::ranges::copy(table.span<Y>(), view.template column<typename Field::Y>().begin());
+        std::ranges::copy(table.span<Z>(), view.template column<typename Field::Z>().begin());
+        const auto delivery = versions.read(versions.publish(std::move(*write)), gpu);
+        while (delivery.completion().status() == Transfer::Completion::Status::Pending) gpu.serve();
+        return delivery.read();
+    }
+    /// The new versions on the device, for the check against cpu: what the kernel did not write
+    /// stays as it was.
+    TubeInput gpuState(bool velocities, bool forces) {
         TubeInput result{copyOf(table)};
-        gpu.read([&](const ::Wgpu::GpuSoA::View& view) {
-            device().readBuffer(
-                view.buffer, 0,
-                std::span(const_cast<std::byte*>(result.table.bytes().data()), result.table.bytes().size()));
-        });
+        const auto back = [&]<class X, class Y, class Z>(Transfer::WriteLease& lease) {
+            const size_t n = table.size();
+            const auto bytes = device().readBuffer(Transfer::Wgpu::buffer(lease), 0, 3 * n * sizeof(float));
+            const auto* values = reinterpret_cast<const float*>(bytes.data());
+            std::copy(values, values + n, result.table.span<X>().begin());
+            std::copy(values + n, values + 2 * n, result.table.span<Y>().begin());
+            std::copy(values + 2 * n, values + 3 * n, result.table.span<Z>().begin());
+        };
+        if (velocities) {
+            back.template operator()<PX, PY, PZ>(*nextPos);
+            back.template operator()<VX, VY, VZ>(*nextVel);
+        }
+        if (forces) back.template operator()<FX, FY, FZ>(*nextForce);
         return result;
     }
-    ::Wgpu::GpuSoA gpu, initialGpu;
+    Inline executor;
+    Transfer::Cpu::Domain host;
+    Transfer::Wgpu::Domain gpu;
+    ParticleDynamics::Particles particles;
+    std::optional<Transfer::ReadLease> pos, vel, force;
+    std::optional<Transfer::WriteLease> nextPos, nextVel, nextForce;
+    Parallel::Wgpu::PartIo io{0, 0};
+};
+
+/// The tube as a domain whose walls follow a law: what the stages over fields read.
+struct TubeLaws {
+    Boundaries::Cpu::Domain domain{Space(glm::vec3(0.0f), glm::vec3(10.0f)), tube()};
+    Boundaries::Cpu::WallLaws laws{domain};
+};
+
+/// Hard tube walls over the fields on the GPU; the kernel is built with the fixture, not measured.
+struct GpuTubeConstraint : GpuTubeFields {
+    explicit GpuTubeConstraint(const TubeInput& input)
+        : GpuTubeFields(input), model(tube.laws), kernel(model, particles, device()) {}
+    TubeLaws tube;
+    Boundaries::WallConstraint model;
+    Boundaries::Wgpu::WallConstraint kernel;
+};
+
+/// Soft tube walls, a layer 0.5 thick.
+struct GpuTubeForce : GpuTubeFields {
+    explicit GpuTubeForce(const TubeInput& input)
+        : GpuTubeFields(input), model(soft(tube.laws)), kernel(model, particles, device()) {}
+    static Boundaries::Cpu::WallLaws& soft(Boundaries::Cpu::WallLaws& laws) {
+        (void)laws.setLaw("soft");
+        laws.setStiffness(10), laws.setRange(0.5f), laws.setExponent(6);
+        return laws;
+    }
+    TubeLaws tube;
+    Boundaries::WallForce model;
+    Boundaries::Wgpu::WallForce kernel;
 };
 
 /// One GPU step: record, submit, wait; the GPU time of the pass comes from the timer.
@@ -285,16 +350,6 @@ void onCpu(Run& run, Data::SoA& table, Stage&& stage) {
                                      [&](size_t begin, size_t end) { stage(table, begin, end); });
 }
 
-/// Back into the particle table after a step on the GPU, as an offloading simulation would.
-void readBack(Trace& trace, GpuTubeParticles& p) {
-    const size_t bytes = p.table.bytes().size();
-    auto readback = trace.span(Phase::TransferOut);
-    p.gpu.read([&](const ::Wgpu::GpuSoA::View& view) {
-        device().readBuffer(view.buffer, 0, std::span(const_cast<std::byte*>(p.table.bytes().data()), bytes));
-    });
-    readback.bytes(bytes);
-}
-
 }
 
 BENCH_GROUP(Walls) { bench.config.sizes = Sizes; }
@@ -315,52 +370,12 @@ BENCH_IMPLEMENTATION(Walls, Constrain, "cpu", TubeParticles) {
     });
 }
 
-BENCH_IMPLEMENTATION(Walls, Constrain, "gpu", GpuTubeParticles) {
-    const Boundaries::Wgpu::GpuGeometry gpuGeometry{device(), tube().compile()};
-    Boundaries::Wgpu::GpuWalls gpuWalls{gpuGeometry, Layout};
+BENCH_IMPLEMENTATION(Walls, Constrain, "gpu", GpuTubeConstraint) {
     ::Wgpu::Timer timer{device(), 1024, "bench/walls"};
-    impl.output([](GpuTubeParticles& p) { return p.gpuState(); });
-    impl.measure([&](GpuTubeParticles& p, Run& run) {
-        stepOnGpu(run.trace(), timer,
-                  [&](::Wgpu::CommandList& commands) { gpuWalls.constrain(commands, p.gpu, p.table.size(), &timer); });
-    });
-}
-
-BENCH_WORK(Walls, ConstrainOffload, TubeInput,
-           "hard tube walls, data from memory: CPU from a cold cache, GPU with the copies there and back") {
-    work.input(tubeInput);
-    work.check(near);
-    work.reference("cpu");
-}
-
-BENCH_IMPLEMENTATION(Walls, ConstrainOffload, "cpu", ColdTubeParticles) {
-    const Geometry geometry{tube()};
-    const Walls walls{geometry, Layout};
-    impl.axis<Tasks::Workers>();
-    impl.output([](ColdTubeParticles& p) { return p.state(); });
-    impl.measure([&](ColdTubeParticles& p, Run& run) {
-        onCpu(run, p.table, [&](Data::SoA& t, size_t begin, size_t end) { walls.constrain(t, begin, end); });
-    });
-}
-
-BENCH_IMPLEMENTATION(Walls, ConstrainOffload, "gpu", GpuTubeParticles) {
-    const Boundaries::Wgpu::GpuGeometry gpuGeometry{device(), tube().compile()};
-    Boundaries::Wgpu::GpuWalls gpuWalls{gpuGeometry, Layout};
-    ::Wgpu::Timer timer{device(), 1024, "bench/walls"};
-    // The result is back in the host table, where the step leaves it.
-    impl.output([](GpuTubeParticles& p) { return p.state(); });
-    impl.measure([&](GpuTubeParticles& p, Run& run) {
-        Trace& trace = run.trace();
-        {
-            // upload() only stages; flush() makes the copy to the device part of this phase.
-            auto upload = trace.span(Phase::TransferIn);
-            p.gpu.upload(p.table);
-            device().flush();
-            upload.bytes(p.table.bytes().size());
-        }
-        stepOnGpu(trace, timer,
-                  [&](::Wgpu::CommandList& commands) { gpuWalls.constrain(commands, p.gpu, p.table.size(), &timer); });
-        readBack(trace, p);
+    impl.output([](GpuTubeConstraint& p) { return p.gpuState(true, false); });
+    impl.measure([&](GpuTubeConstraint& p, Run& run) {
+        p.kernel.timer = &timer;
+        stepOnGpu(run.trace(), timer, [&](::Wgpu::CommandList& commands) { p.kernel.record(commands, p.io); });
     });
 }
 
@@ -380,14 +395,12 @@ BENCH_IMPLEMENTATION(Walls, SoftForces, "cpu", TubeParticles) {
     });
 }
 
-BENCH_IMPLEMENTATION(Walls, SoftForces, "gpu", GpuTubeParticles) {
-    const Boundaries::Wgpu::GpuGeometry gpuGeometry{device(), tube().compile()};
-    Boundaries::Wgpu::GpuWalls gpuWalls{gpuGeometry, Layout, {Laws::Soft::make(10, 0.5f, 6)}};
+BENCH_IMPLEMENTATION(Walls, SoftForces, "gpu", GpuTubeForce) {
     ::Wgpu::Timer timer{device(), 1024, "bench/walls"};
-    impl.output([](GpuTubeParticles& p) { return p.gpuState(); });
-    impl.measure([&](GpuTubeParticles& p, Run& run) {
-        stepOnGpu(run.trace(), timer,
-                  [&](::Wgpu::CommandList& commands) { gpuWalls.addForces(commands, p.gpu, p.table.size(), &timer); });
+    impl.output([](GpuTubeForce& p) { return p.gpuState(false, true); });
+    impl.measure([&](GpuTubeForce& p, Run& run) {
+        p.kernel.timer = &timer;
+        stepOnGpu(run.trace(), timer, [&](::Wgpu::CommandList& commands) { p.kernel.record(commands, p.io); });
     });
 }
 

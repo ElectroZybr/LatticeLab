@@ -72,7 +72,7 @@ void Half<Model>::record(::Wgpu::CommandList& commands, const PartIo& io) {
                         .dt = model_.step.dt};
     auto bindings = Shader<Model>::bindings(io);
     bindings.push_back({.binding = uint32_t(bindings.size()), .buffer = &params_.write(io.part(), params)});
-    kernel_.record(commands, io.rows(), bindings);
+    kernel_.record(commands, io.rows(), bindings, timer);
 }
 
 template class Half<Integrators::VerletPredict>;

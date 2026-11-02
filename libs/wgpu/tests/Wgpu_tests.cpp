@@ -8,12 +8,11 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
-#include <thread>
+#include <lattice-tools/Exception.hpp>
 #include <wgpu/ShaderFile.hpp>
 #include <wgpu/CommandList.hpp>
 #include <wgpu/ComputePass.hpp>
 #include <wgpu/Device.hpp>
-#include <wgpu/GpuSoA.hpp>
 #include <wgpu/Kernel.hpp>
 #include <wgpu/Resources.hpp>
 #include <wgpu/Timer.hpp>
@@ -33,82 +32,12 @@ TEST(Wgpu_registryTracksLiveResources, Lattice::Fixture) {
 
 std::string triangleShader() { return Wgpu::readShader(WGPU_TESTS_SHADERS "/triangle.wgsl"); }
 
-// clang-format off
-struct PosX { using type = float; };
-struct PosY { using type = float; };
-struct Kind { using type = uint8_t; };
-// clang-format on
-
 template<class F>
 bool throws(F&& f) {
     try {
         f();
     } catch (const Lattice::ExceptionBase&) { return true; }
     return false;
-}
-
-void gpuSoAMirrorsCpuTable(Wgpu::Device& device) {
-    Data::SoA atoms;
-    atoms.addCol<PosX>();
-    atoms.addCol<Kind>();
-    atoms.addCol<PosY>();
-    atoms.resize(3);
-    REQUIRE((atoms.bytes().size() % 4 == 0), "SoA block is whole words");
-
-    Wgpu::GpuSoA table{device, "atoms"};
-    REQUIRE((table.wanted()), "an empty table wants the first upload");
-    table.upload(atoms);
-    const auto first = table.generation();
-    REQUIRE((table.rows() == 3 && table.columns() == 3), "schema follows the source");
-    REQUIRE((table.column(1).type().is<uint8_t>() && table.column(2).size() == 3), "column views");
-    REQUIRE((table.offset(atoms.column(2).name()) == atoms.columnOffset(2)), "same layout as the source");
-    REQUIRE((!table.wanted()), "upload is pending until read");
-
-    atoms.at<PosX>(1) = 7.5f;
-    table.upload(atoms);
-    bool seen = false, same = false;
-    table.read([&](const Wgpu::GpuSoA::View& view) {
-        seen = view.rows == 3 && view.generation == first && view.buffer.size() >= atoms.bytes().size();
-        const auto copy = device.readBuffer(view.buffer, 0, atoms.bytes().size());
-        same = std::equal(copy.begin(), copy.end(), atoms.bytes().begin());
-    });
-    REQUIRE((same), "the GPU block is a byte copy of the CPU block");
-    REQUIRE((seen && table.wanted()), "read takes the upload");
-
-    atoms.at<PosX>(0) = 1.0f;
-    table.upload(atoms);
-    REQUIRE((table.generation() == first), "same layout keeps the buffer");
-    atoms.resize(100);
-    table.upload(atoms);
-    REQUIRE((table.generation() != first && table.rows() == 100), "growth recreates the buffer");
-
-    REQUIRE((throws([&] { (void)table.column(0).values<float>(); })), "no host access to GPU columns");
-    REQUIRE((throws([&] { table.addRow(1.0f, uint8_t{1}, 2.0f); })), "no host writes");
-    REQUIRE((throws([&] { (void)table.offset("missing"); })), "unknown column");
-
-    // GPU-owned table: columns and growth on the device, rows are kept by a GPU copy.
-    Wgpu::GpuSoA owned{device, "owned"};
-    owned.addColumn("x", Lattice::tableType<float>());
-    owned.resize(10);
-    const auto before = owned.generation();
-    owned.addColumn("kind", Lattice::tableType<uint32_t>());
-    owned.resize(1000);
-    REQUIRE((owned.rows() == 1000 && owned.columns() == 2 && owned.generation() != before), "GPU-owned growth");
-    REQUIRE((owned.offset("kind") % 4 == 0), "GPU-owned offsets are word aligned");
-
-    // Writer thread uploads while this thread submits frames.
-    std::thread writer([&] {
-        for (int i = 0; i < 200; ++i) {
-            atoms.at<PosY>(0) = float(i);
-            table.upload(atoms);
-        }
-    });
-    for (int i = 0; i < 200; ++i) {
-        table.read([](const Wgpu::GpuSoA::View&) {});
-        Wgpu::CommandList commands{device};
-        commands.submit();
-    }
-    writer.join();
 }
 
 void layoutsAndTexturesOnDevice(Wgpu::Device& device) {
@@ -262,8 +191,7 @@ bool resourcesRegisterOnDevice() {
     layoutsAndTexturesOnDevice(*device);
     computeDoublesAnArray(*device);
     timerMeasuresPasses(*device);
-    gpuSoAMirrorsCpuTable(*device);
-    REQUIRE((device->resources().size() == 0), "GpuSoA releases its buffers");
+    REQUIRE((device->resources().size() == 0), "every resource is released");
     delete device;
     return true;
 }

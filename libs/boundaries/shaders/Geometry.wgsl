@@ -1,7 +1,7 @@
 // Geometry machine: the same postfix program as the CPU runs (BoundariesCpu/Geometry.cpp).
 // The including shader declares the program:
 //     @group(G) @binding(B) var<storage, read> geometryCode: array<Instruction>;
-// Constants mirror the C++ code; GpuWalls.cpp checks them at compile time.
+// Constants mirror the C++ code; GeometrySource.cpp checks them when a kernel is created.
 
 const GEOMETRY_DEPTH: u32 = 16u;          // Boundaries::Wgpu::MaxDepth
 
