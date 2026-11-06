@@ -1,26 +1,29 @@
 #include <lattice-test/Tests.hpp>
+#include <data/FieldInput.hpp>
+#include <data/Publication.hpp>
+#include <data/Rows.hpp>
 #include <data/Table.hpp>
-#include <data/TableInput.hpp>
-#include <transfer/Link.hpp>
 #include <transfercpu/Domain.hpp>
-#include <transfercpu/Transport.hpp>
-#include <optional>
 
 namespace {
-// clang-format off
-struct X { using type = float; static constexpr std::string_view name = "x"; };
-struct Y { using type = float; static constexpr std::string_view name = "y"; };
-struct Kind { using type = uint32_t; static constexpr std::string_view name = "kind"; };
-struct Speed { using type = float; static constexpr std::string_view name = "speed"; };
-// clang-format on
 
-template<class F>
-bool rejects(F&& action) {
-    try {
-        action();
-    } catch (const Lattice::ExceptionBase&) { return true; }
-    return false;
-}
+struct Pos {
+    // clang-format off
+    struct X { using type = float; static constexpr std::string_view name = "x"; };
+    struct Y { using type = float; static constexpr std::string_view name = "y"; };
+    struct Z { using type = float; static constexpr std::string_view name = "z"; };
+    // clang-format on
+    using Columns = std::tuple<X, Y, Z>;
+};
+struct Mass { using type = float; };
+struct Name {
+    using type = std::array<char, 8>;
+    static constexpr std::string_view name = "Name";
+};
+struct Kind { using type = uint8_t; };
+struct Color { using type = Data::Color; };
+/// A row of a reference table: columns of different types in one field.
+struct Element { using Columns = std::tuple<Name, Mass, Kind, Color>; };
 
 class Inline final : public Transfer::ExecutorAPI {
 public:
@@ -30,123 +33,187 @@ public:
     }
 };
 
-TEST(Data_tableBuffersAlternateWhileReadersHold, Lattice::Fixture) {
-    Transfer::Cpu::Provider host{{1}};
-    Data::Table table{{71, 1}, host, 8};
-    const auto x = table.add<X>();
-    const auto kind = table.add<Kind>();
-    REQUIRE(rejects([&] { table.add<X>(); }), "a column name once");
-    auto write = table.write(3);
-    for (size_t i = 0; i < 3; ++i) write->column(x)[i] = float(i), write->column(kind)[i] = uint32_t(10 + i);
-    write->publish();
-    auto first = table.read();
-    REQUIRE(first && first->rows() == 3 && first->column(x)[2] == 2.0f && first->column(kind)[1] == 11);
-    // The next version goes to the other buffer: the reader of the first keeps its values.
-    auto next = table.write(3);
-    REQUIRE(next.has_value(), "a second buffer while the first is read");
-    next->column(x)[2] = 7.0f;
-    next->publish();
-    REQUIRE(first->column(x)[2] == 2.0f && table.read()->column(x)[2] == 7.0f);
-    REQUIRE(!table.write(3), "both buffers held: the old reader and the latest version");
-    first.reset();
-    REQUIRE(table.write(3).has_value(), "a released reader frees its buffer");
-    REQUIRE(rejects([&] { table.write(9); }), "rows within the capacity");
+template<class F>
+bool throws(F f) {
+    try {
+        f();
+    } catch (const Lattice::ExceptionBase&) { return true; }
+    return false;
 }
 
-TEST(Data_tableColumnsAtRunTimeKeepIndices, Lattice::Fixture) {
-    Transfer::Cpu::Provider host{{1}};
-    Data::Table table{{71, 2}, host, 4};
-    const auto x = table.add<X>();
-    const auto y = table.add<Y>();
-    auto write = table.write(1);
-    write->column(y)[0] = 5.0f;
-    const auto old = write->publish();
-    auto oldRead = table.read();
-    // A new column is a new layout: the next version starts a new epoch, the old one stays whole.
-    const auto speed = table.add<Speed>();
-    auto wider = table.write(1);
-    wider->column(speed)[0] = 3.0f;
-    wider->column(y)[0] = 6.0f;
-    const auto newer = wider->publish();
-    REQUIRE(newer.stamp().version.epoch == old.stamp().version.epoch + 1);
-    REQUIRE(oldRead->column(y)[0] == 5.0f && table.read()->column(speed)[0] == 3.0f);
-    REQUIRE(rejects([&] { oldRead->column(speed); }), "the old version has no such column");
-    // A removed column leaves its index: the others keep theirs.
-    table.remove(x);
-    REQUIRE(!table.find<X>() && table.find<Y>()->index == y.index && table.find<Speed>()->index == speed.index);
+static_assert(Data::Field<Pos>::columns == 3 && Data::Field<Mass>::columns == 1);
+static_assert(Data::Field<Pos>::index<Pos::Y>() == 1);
+
 }
 
-TEST(Data_tableProjectionMovesItsColumns, Lattice::Fixture) {
-    Transfer::Cpu::Provider host{{1}}, other{{2}};
-    Data::Table table{{71, 3}, host, 4};
-    const auto x = table.add<X>();
-    const auto y = table.add<Y>();
-    const auto kind = table.add<Kind>();
-    const auto view = table.projection(kind, x); // any order: parts go in source order
-    Transfer::Cpu::Transport transport;
+// A field of a part is its own versions: writing positions of one part touches neither its
+// other fields nor other parts, and another domain reads the columns where they were written.
+TEST(Data_table_fields_keep_their_own_versions, Lattice::Fixture) {
     Inline executor;
-    Transfer::Link link{table.source(), other, transport, executor, {.projection = view.transfer()}};
-    auto write = table.write(2);
-    for (size_t i = 0; i < 2; ++i) write->column(x)[i] = float(i + 1), write->column(y)[i] = 9.0f;
-    write->column(kind)[1] = 4;
-    write->publish();
-    auto read = view.read(*link.read());
-    REQUIRE(read.rows() == 2 && read.column(x)[1] == 2.0f && read.column(kind)[1] == 4);
-    REQUIRE(rejects([&] { read.column(y); }), "y is not in the projection");
-    REQUIRE(link.stats().copiedBytes == 64 + 4 * 4 * 2, "the header and two columns of the capacity");
-    // The table grows: its columns move, and the Link projects the new layout by the same rule.
-    table.reserve(16);
-    auto grown = table.write(10);
-    grown->column(x)[9] = 42.0f;
-    grown->column(kind)[9] = 7;
-    grown->publish();
-    auto after = view.read(*link.read());
-    REQUIRE(after.rows() == 10 && after.column(x)[9] == 42.0f && after.column(kind)[9] == 7);
-    REQUIRE(read.column(x)[1] == 2.0f, "the reader of the older layout keeps its version");
-    link.close();
+    Transfer::Cpu::Domain host{{1}, executor}, other{{2}, executor};
+    Data::Table atoms{{.parts = 2, .capacity = 100}};
+    atoms.add<Pos>();
+    atoms.add<Mass>();
+    atoms.setRows(1, 10);
+    REQUIRE((atoms.rows(1) == 10 && atoms.rows(0) == 0));
+    auto& pos = atoms.field<Pos>(1);
+    auto write = pos.write(host);
+    const auto columns = Data::Cpu::write<Pos>(*write, atoms.rows(1));
+    REQUIRE((columns.capacity() == 128 && columns.column<Pos::Y>().size() == 10),
+            "capacity in whole blocks of 64 rows");
+    for (size_t i = 0; i < 10; ++i) {
+        columns.column<Pos::X>()[i] = float(i);
+        columns.column<Pos::Y>()[i] = 100.0f + float(i);
+        columns.column<Pos::Z>()[i] = 200.0f + float(i);
+    }
+    const auto version = pos.publish(std::move(*write));
+    const auto there = pos.read(version, other);
+    there.completion().requireReady();
+    const auto read = Data::Cpu::read<Pos>(there.read(), atoms.rows(1));
+    REQUIRE(
+        (read.column<Pos::X>()[3] == 3.0f && read.column<Pos::Y>()[3] == 103.0f && read.column<Pos::Z>()[9] == 209.0f),
+        "every column in its own block");
+    REQUIRE((!atoms.field<Mass>(1).source().latest() && !atoms.field<Pos>(0).source().latest()),
+            "other fields and other parts keep no new version");
+    REQUIRE((throws([&] { atoms.setRows(0, 129); })), "rows within capacity");
+    REQUIRE((throws([&] { atoms.add<Pos>(); }) && throws([&] { atoms.field<int>(0); })));
+    atoms.close();
+    REQUIRE((atoms.idle()));
 }
 
-// The reader names columns once; the table grows and gains a column, the reader goes on.
-TEST(Data_tableInputFollowsLayouts, Lattice::Fixture) {
-    Transfer::Cpu::Provider host{{1}};
-    Data::Table table{{71, 4}, host, 4};
-    const auto x = table.add<X>();
-    const auto y = table.add<Y>();
-    const auto kind = table.add<Kind>();
+// Columns of different types share one field: each in its block, the header after them; a
+// field of columns known only at run time is the same; more capacity keeps the rows.
+TEST(Data_table_fields_of_any_columns_grow_with_their_rows, Lattice::Fixture) {
     Inline executor;
-    Transfer::Cpu::Domain consumer{{2}, executor};
-    Data::TableInput input{table.source(), table.projection(kind, x), consumer};
-    REQUIRE(!input.latest() && !input.read(), "nothing before the first version");
-    auto write = table.write(2);
-    for (size_t i = 0; i < 2; ++i) write->column(x)[i] = float(i + 1), write->column(y)[i] = 9.0f;
-    write->column(kind)[1] = 4;
-    write->publish();
-    consumer.serve();
+    Transfer::Cpu::Domain host{{1}, executor};
+    Data::Table table{{.parts = 1, .capacity = 3}};
+    const auto element = table.add<Element>();
+    const auto runtime = table.add("extra", {{"weight", Lattice::tableType<double>()}});
+    REQUIRE((table.capacity() == 64 && table.schema(element).columns.size() == 4 &&
+             table.schema(element).offset(1) == 8 * 64 && table.schema(element).header() == (8 + 4 + 1 + 4) * 64),
+            "columns in blocks of the capacity, the header after them");
+    REQUIRE((table.find("extra") == runtime && table.name(element) == "Element"));
+    table.setRows(0, 2);
+    auto write = table.field<Element>(0).write(host);
+    const auto view = Data::Cpu::write<Element>(*write, 2);
+    view.column<Mass>()[1] = 7.5f;
+    view.column<Kind>()[1] = 3;
+    const auto old = table.field<Element>(0).publish(std::move(*write)).read();
+    const auto first = table.schema(element);
+    table.reserve(100, host);
+    REQUIRE((table.capacity() == 128 && table.schema(element).capacity == 128));
+    const auto grown = Data::Cpu::latest(table.field<Element>(0));
+    const auto columns = Data::Cpu::columns(*grown, table.schema(element));
+    REQUIRE((columns.rows() == 2 && columns.column<float>(1)[1] == 7.5f && columns.column<uint8_t>(2)[1] == 3),
+            "the rows in the new layout");
+    REQUIRE((Data::Cpu::columns(old, first).column<float>(1)[1] == 7.5f), "the old version in its own layout");
+    REQUIRE((table.schemas(element)->find(first.key()) && table.schemas(element)->find(table.schema(element).key())),
+            "readers find the schema of either layout");
+    REQUIRE((throws([&] { (void)columns.column<int>(1); })), "a column of another type");
+    table.close();
+}
+
+namespace {
+/// A reference table as the CLI and a loader see it.
+struct Elements : Data::Rows {
+    explicit Elements(Transfer::DomainAPI& memory) : Rows(memory, 2) {
+        add<Element>();
+        setKey<Name>();
+    }
+};
+}
+
+// A table of one part is a Lattice::Table: rows by name, cells written through the contract;
+// every write is a new version of its field, a reader of the old one keeps it unchanged.
+TEST(Data_rows_are_a_lattice_table_of_versions, Lattice::Fixture) {
+    Inline executor;
+    Transfer::Cpu::Domain host{{1}, executor};
+    Elements elements{host};
+    REQUIRE((elements.rows() == 0 && elements.columns() == 4 && elements.column(1).name() == "Mass"));
+    const size_t h = elements.addRow("H");
+    const float mass = 1.008f;
+    elements.write(1, h, &mass, Lattice::tableType<float>());
+    auto& versions = elements.table().field<Element>(0);
+    const auto before = Data::Cpu::latest(versions);
+    const size_t he = elements.addRow("He");
+    const float helium = 4.0f;
+    elements.write(1, he, &helium, Lattice::tableType<float>());
+    for (int i = 0; i < 70; ++i) (void)elements.addRow("X" + std::to_string(i));
+    REQUIRE((elements.requireRow("He") == 1 && elements.at<Mass>(elements.requireRow("H")) == 1.008f &&
+             elements.at<Mass>(1) == 4.0f && elements.rows() == 72 && elements.table().capacity() >= 72),
+            "rows by name; growing past the capacity keeps them");
+    const auto oldSchema = elements.table().schemas(0)->find(before->storage().layout().schema);
+    REQUIRE((oldSchema && Data::Cpu::columns(*before, *oldSchema).rows() == 1),
+            "a reader keeps its version and finds its schema");
+    REQUIRE((throws([&] { (void)elements.addRow("H"); }) && throws([&] { (void)elements.requireRow("Li"); })));
+    const auto name = elements.column(0).element(1);
+    REQUIRE((std::string_view(static_cast<const char*>(name)) == "He"));
+    elements.resize(1);
+    REQUIRE((elements.rows() == 1 && !elements.hasRow("He")), "fewer rows forget their names");
+    elements.table().close();
+}
+
+// A reader in another domain gets the latest version of a field and its schema: rows from the
+// header, columns where that version's layout puts them.
+TEST(Data_field_input_reads_the_latest_version_elsewhere, Lattice::Fixture) {
+    Inline executor;
+    Transfer::Cpu::Domain host{{1}, executor}, other{{2}, executor};
+    Elements elements{host};
+    Data::FieldInput input{elements.table(), 0, 0, other};
+    (void)elements.addRow("H");
+    const float mass = 2.0f;
+    elements.write(1, 0, &mass, Lattice::tableType<float>());
+    for (int i = 0; i < 10 && !input.latest(); ++i) other.serve();
     auto version = input.latest();
-    REQUIRE(version && version->capacity() == 4);
-    REQUIRE(version->offset(0) == 64 && version->offset(1) == 64 + 4 * 4, "x, then kind, packed after the header");
-    REQUIRE(input.stats().copiedBytes == 64 + 4 * 4 * 2, "only the view's columns move");
-    auto read = input.read();
-    REQUIRE(read->rows() == 2 && read->column(x)[1] == 2.0f && read->column(kind)[1] == 4);
-    REQUIRE(rejects([&] { read->column(y); }), "y is not in the view");
-
-    table.reserve(16);
-    table.add<Speed>();
-    auto grown = table.write(10);
-    grown->column(x)[9] = 42.0f;
-    grown->column(kind)[9] = 7;
-    grown->publish();
-    consumer.serve();
-    auto after = input.latest();
-    REQUIRE(after->capacity() == 16 && after->offset(1) == 64 + 16 * 4, "the placement of the new layout");
-    REQUIRE(input.read()->column(x)[9] == 42.0f && input.read()->column(kind)[9] == 7);
-    REQUIRE(version->capacity() == 4 && read->column(x)[1] == 2.0f, "an older version keeps its own");
-
-    input.close();
-    REQUIRE(!input.idle(), "versions given out are still held");
+    REQUIRE((version.has_value() && input.schema().columns.size() == 4), "delivered");
+    const auto bytes = Transfer::Cpu::map(*version->lease());
+    uint32_t rows = 0;
+    float delivered = 0;
+    std::memcpy(&rows, bytes.data() + version->header(), 4);
+    std::memcpy(&delivered, bytes.data() + version->offset(1), 4);
+    REQUIRE((rows == 1 && delivered == 2.0f && version->capacity() == elements.table().capacity()),
+            "rows in the header, the column at its offset");
     version.reset();
-    read.reset();
-    after.reset();
-    REQUIRE(input.idle(), "idle once the last one is released");
+    input.close();
+    REQUIRE((input.idle()), "closed once its versions are released");
+    elements.table().close();
 }
+
+// Readers of a publication see the versions of its points, not every working version: one
+// written after publish() reaches them only at the next publish().
+TEST(Data_publication_gives_readers_the_published_versions, Lattice::Fixture) {
+    Inline executor;
+    Transfer::Cpu::Domain host{{1}, executor}, other{{2}, executor};
+    Data::Table atoms{{.parts = 2, .capacity = 4}};
+    const auto pos = atoms.add<Pos>({.buffers = 4});
+    atoms.setRows(1, 2);
+    const auto write = [&](float x) {
+        auto lease = atoms.field<Pos>(1).write(host);
+        Data::Cpu::write<Pos>(*lease, 2).column<Pos::X>()[0] = x;
+        return atoms.field<Pos>(1).publish(std::move(*lease)).stamp();
+    };
+    Data::Publication published{atoms, {pos}, host};
+    Data::FieldInput input{published, pos, 1, other};
+    const auto first = write(1.0f);
+    const auto working = Transfer::Cpu::map(atoms.field<Pos>(1).source().latest()->read()).data();
+    published.publish();
+    write(2.0f); // a working version of the step
+    for (int i = 0; i < 4; ++i) other.serve();
+    REQUIRE((input.latest() && input.latest()->lease()->stamp() == first), "only the published version");
+    const auto x = [&] {
+        float value = 0;
+        std::memcpy(&value, Transfer::Cpu::map(*input.latest()->lease()).data(), 4);
+        return value;
+    };
+    REQUIRE((x() == 1.0f));
+    REQUIRE((Transfer::Cpu::map(published.source(pos, 1).latest()->read()).data() == working),
+            "the published version is the working buffer itself: no copy in the domain of the versions");
+    const auto third = write(3.0f);
+    published.publish();
+    for (int i = 0; i < 4; ++i) other.serve();
+    REQUIRE((input.latest()->lease()->stamp() == third && x() == 3.0f), "the next point");
+    input.close();
+    published.close();
+    REQUIRE((input.idle() && published.idle()));
+    atoms.close();
 }

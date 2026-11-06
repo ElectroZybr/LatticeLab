@@ -23,8 +23,9 @@
 #include <graphics/LightingModel.hpp>
 #include <graphics/RenderLayout.hpp>
 #include <graphics/Attribute.hpp>
-#include <data/Columns.hpp>
-#include <data/SoA.hpp>
+#include <data/FieldInput.hpp>
+#include <data/Publication.hpp>
+#include <data/Rows.hpp>
 #include <data/Table.hpp>
 #include <graphics/RenderPipeline.hpp>
 #include <graphics/objects/Spheres.hpp>
@@ -53,52 +54,12 @@ Transfer::Stamp publish(Transfer::Source& source, Transfer::StorageProviderAPI& 
     return source.publish(std::move(write)).stamp();
 }
 
-/// All 32-bit columns of `table` published as a block, as ParticleSourceAPI publishes them.
-Transfer::Stamp publishBlock(Transfer::Source& source, Transfer::StorageProviderAPI& host, const Data::SoA& table) {
-    const Data::ColumnsBlock block{table};
-    auto write = host.allocate({.bytes = block.bytes(), .alignment = 16, .schema = block.schemaKey()});
-    block.write(Transfer::Cpu::map(write));
-    return source.publish(std::move(write)).stamp();
-}
-
-// clang-format off
-struct PSpeed { using type = float; static constexpr std::string_view name = "speed"; };
-struct PX { using type = float; static constexpr std::string_view name = "x"; };
-struct PY { using type = float; static constexpr std::string_view name = "y"; };
-struct PZ { using type = float; static constexpr std::string_view name = "z"; };
-struct PKind { using type = uint32_t; static constexpr std::string_view name = "kind"; };
-struct KColor { using type = Data::Color; static constexpr std::string_view name = "Color"; };
-struct KRadius { using type = float; static constexpr std::string_view name = "Radius"; };
-// clang-format on
-
 /// Particles: centers and kinds.
-struct Particles : Data::SoA {
-    Particles() {
-        addCol<PX>();
-        addCol<PY>();
-        addCol<PZ>();
-        addCol<PKind>();
-    }
-    void add(glm::vec3 center, uint32_t kind) {
-        resize(size() + 1);
-        span<PX>()[size() - 1] = center.x;
-        span<PY>()[size() - 1] = center.y;
-        span<PZ>()[size() - 1] = center.z;
-        span<PKind>()[size() - 1] = kind;
-    }
-};
-
-/// Kinds: color and radius, as AtomData has them.
-struct Kinds : Data::SoA {
-    Kinds() {
-        addCol<KColor>();
-        addCol<KRadius>();
-    }
-    void add(Data::Color color, float radius) {
-        resize(size() + 1);
-        span<KColor>()[size() - 1] = color;
-        span<KRadius>()[size() - 1] = radius;
-    }
+struct Particles {
+    std::vector<glm::vec3> centers;
+    std::vector<uint32_t> kinds;
+    void add(glm::vec3 center, uint32_t kind) { centers.push_back(center), kinds.push_back(kind); }
+    size_t size() const noexcept { return centers.size(); }
 };
 
 /// Domains of a test served as the Nodes package serves them in maintain: deliveries on
@@ -220,8 +181,8 @@ TEST(Graphics_meshEdgesOfShapes, Lattice::Fixture) {
 }
 
 TEST(Graphics_attributesResolveColumnsByName, Lattice::Fixture) {
-    const std::vector<Data::ColumnInfo> particles{{"x", Data::ColumnType::F32}, {"kind", Data::ColumnType::U32}};
-    const std::vector<Data::ColumnInfo> kinds{{"Color", Data::ColumnType::Color}, {"Radius", Data::ColumnType::F32}};
+    const std::vector<ColumnInfo> particles{{"x", Data::ColumnType::F32, 0}, {"kind", Data::ColumnType::U32, 1}};
+    const std::vector<ColumnInfo> kinds{{"Color", Data::ColumnType::Color, 0}, {"Radius", Data::ColumnType::F32, 1}};
     const AttributeColumns columns{particles, kinds};
     REQUIRE((resolveAttribute("", columns, Data::ColumnType::F32).source == Attribute::None), "none");
     const auto x = resolveAttribute("x", columns, Data::ColumnType::F32);
@@ -501,38 +462,46 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
     const auto errors = Wgpu::errorCount();
     {
         Domains domains{device};
-        Transfer::Cpu::Provider host{{1}};
-        // The particles as a source publishes them: versions of a table, the drawn columns moved
-        // to the GPU as a projection (speed stays behind).
-        Data::Table table{{9, 1}, host, 4};
-        table.add<PSpeed>();
-        const auto px = table.add<PX>();
-        const auto py = table.add<PY>();
-        const auto pz = table.add<PZ>();
-        const auto pkind = table.add<PKind>();
-        const auto view = table.projection(px, py, pz, pkind);
-        Transfer::Source kindSource{{9, 2}};
+        // The particles as a simulation publishes them: two fields of a part — positions (with a
+        // column the spheres do not draw) and kinds — published at the end of its step.
+        const auto f32 = Lattice::tableType<float>();
+        Data::Table table{{.parts = 1, .capacity = 4}};
+        const auto field = table.add("positions", {{"speed", f32}, {"x", f32}, {"y", f32}, {"z", f32}}, {.buffers = 4});
+        const auto kindField = table.add("kinds", {{"kind", Lattice::tableType<uint32_t>()}}, {.buffers = 4});
         Particles particles;
         particles.add({0, 0, 0}, 1);
-        Kinds kinds;
-        kinds.add({255, 0, 0, 255}, 0.8f);
-        kinds.add({0, 255, 0, 255}, 0.8f);
+        // The kinds as AtomData has them: a table of rows, color and radius.
+        Data::Rows kinds{domains.host};
+        kinds.add("kinds", {{"Color", Lattice::tableType<Data::Color>()}, {"Radius", f32}});
+        static_cast<Lattice::Table&>(kinds).addRow(Data::Color{255, 0, 0, 255}, 0.8f);
+        static_cast<Lattice::Table&>(kinds).addRow(Data::Color{0, 255, 0, 255}, 0.8f);
+        Data::Publication published{table, {field, kindField}, domains.host};
+        Transfer::Stamp lastKinds{};
         const auto publishTable = [&] {
-            if (particles.size() > table.capacity()) table.reserve(8);
-            auto write = table.write(particles.size());
-            REQUIRE(write.has_value());
-            std::ranges::copy(particles.span<PX>(), write->column(px).begin());
-            std::ranges::copy(particles.span<PY>(), write->column(py).begin());
-            std::ranges::copy(particles.span<PZ>(), write->column(pz).begin());
-            std::ranges::copy(particles.span<PKind>(), write->column(pkind).begin());
-            write->publish();
+            auto write = table.field(field, 0).write(domains.host);
+            auto kindWrite = table.field(kindField, 0).write(domains.host);
+            REQUIRE((write && kindWrite));
+            const auto view = Data::Cpu::columns(*write, table.schema(field));
+            const auto kindView = Data::Cpu::columns(*kindWrite, table.schema(kindField));
+            view.setRows(particles.size());
+            kindView.setRows(particles.size());
+            for (size_t i = 0; i < particles.size(); ++i) {
+                view.column<float>(1)[i] = particles.centers[i].x;
+                view.column<float>(2)[i] = particles.centers[i].y;
+                view.column<float>(3)[i] = particles.centers[i].z;
+                kindView.column<uint32_t>(0)[i] = particles.kinds[i];
+            }
+            const auto stamp = table.field(field, 0).publish(std::move(*write)).stamp();
+            lastKinds = table.field(kindField, 0).publish(std::move(*kindWrite)).stamp();
+            published.publish();
+            return stamp;
         };
         publishTable();
-        publishBlock(kindSource, host, kinds);
         {
-            Data::TableInput particlesIn{table.source(), view, domains.gpu};
-            Transfer::Input kindsIn{kindSource, domains.gpu};
-            domains.serveUntil([&] { return particlesIn.latest() && kindsIn.latest(); });
+            Data::FieldInput particlesIn{published, field, 0, domains.gpu};
+            Data::FieldInput kindsOf{published, kindField, 0, domains.gpu};
+            Data::FieldInput kindsIn{kinds.table(), 0, 0, domains.gpu};
+            domains.serveUntil([&] { return particlesIn.latest() && kindsOf.latest() && kindsIn.latest(); });
             REQUIRE((particlesIn.latest()->lease()->storage().domain() == Transfer::DomainId{2}),
                     "the particles are on the GPU");
 
@@ -544,7 +513,7 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             Viewport viewport{layout, camera};
             Light light{.direction = {0, 0, -1}};
             viewport.setLights({&light});
-            Spheres spheres{particlesIn, &kindsIn, Data::ColumnsBlock{kinds}.schema()};
+            Spheres spheres{{{&particlesIn, &kindsOf}}, &kindsIn};
             REQUIRE((!spheres.bind(Spheres::Value::Kind, "kind") &&
                      !spheres.bind(Spheres::Value::Color, "table.Color") &&
                      !spheres.bind(Spheres::Value::Radius, "table.Radius")),
@@ -580,18 +549,22 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             REQUIRE((spheres.count() == 0), "without a lighting model nothing is lit or drawn");
             layout.setLighting(&lighting);
 
-            // Five particles: the table grows, its columns move, the projection follows them.
+            // Five particles in a grown table: its columns move, the input follows them.
             const auto before = particlesIn.latest()->capacity();
             particles.add({5, 5, 0}, 0);
             particles.add({-5, 5, 0}, 0);
             particles.add({5, -5, 0}, 0);
             particles.add({-5, -5, 0}, 0);
-            particles.span<PKind>()[0] = 0;
-            publishTable();
-            domains.serveUntil([&] { return particlesIn.latest()->capacity() != before; });
+            particles.kinds[0] = 0;
+            table.reserve(2 * before, domains.host);
+            const auto five = publishTable();
+            domains.serveUntil([&] {
+                return particlesIn.latest()->lease()->stamp() == five &&
+                       kindsOf.latest()->lease()->stamp() == lastKinds;
+            });
             REQUIRE((!particlesIn.error()), "the input follows a new layout");
             pixels = drawFrame(device, layout, viewport);
-            REQUIRE((spheres.count() == 8 && red(pixels)),
+            REQUIRE((spheres.count() == 2 * before && red(pixels)),
                     "the capacity is drawn, rows past five skipped; kind 0 is red");
 
             // An encoded but unsubmitted draw holds the versions it uses.
@@ -611,12 +584,15 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
                 viewport.render(pass, {64, 64});
             }
             particlesIn.close();
+            kindsOf.close();
             kindsIn.close();
             domains.serve();
             REQUIRE((!particlesIn.idle()), "retirement waits for an encoded draw");
             frame.submit();
-            domains.serveUntil([&] { return particlesIn.idle() && kindsIn.idle(); });
+            domains.serveUntil([&] { return particlesIn.idle() && kindsOf.idle() && kindsIn.idle(); });
         }
+        published.close();
+        domains.serveUntil([&] { return published.idle(); });
     }
     REQUIRE((device.pendingCallbacks() == 0 && device.resources().size() == 0), "spheres release their resources");
     REQUIRE((Wgpu::errorCount() == errors), "sphere draws have no validation errors");

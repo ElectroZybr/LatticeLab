@@ -4,27 +4,41 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
-#include <data/Columns.hpp>
+#include <data/Field.hpp>
 
 /// Where a value of an element comes from: nothing (the renderer's default), a column of
 /// the elements, or a column of the table the elements index. WGSL mirrors it as
 /// `Attribute` (shaders/Attributes.wgsl); every renderer reads its values the same way.
-/// `column`: resolved — the position in the schema; in a look sent to the GPU — for a column
-/// of the elements its word offset in the delivered version, for the table its index.
+/// `column`: resolved — the position among the columns of AttributeColumns; in a look sent to
+/// the GPU — the word offset of the column in the delivered version.
 struct Attribute {
     enum Source : uint32_t { None = 0, Element = 1, Table = 2 };
     uint32_t source = None;
     uint32_t column = 0;
-    uint32_t pad0 = 0, pad1 = 0;
+    uint32_t field = 0; // a column of the elements: which field of the part
+    uint32_t pad = 0;
 };
 
 static_assert(sizeof(Attribute) == 16);
 
+/// A column a shader reads: its name, its word type, its number in the field's schema and the
+/// field among those of the elements.
+struct ColumnInfo {
+    std::string name;
+    Data::ColumnType type;
+    size_t index;
+    uint32_t field = 0;
+};
+
+/// The 32-bit columns of a field, which a shader can read.
+std::vector<ColumnInfo> shaderColumns(const Data::FieldSchema& schema, uint32_t field = 0);
+
 /// The columns an attribute may name: of the elements and of the table they index.
 struct AttributeColumns {
-    std::span<const Data::ColumnInfo> elements;
-    std::span<const Data::ColumnInfo> table;
+    std::span<const ColumnInfo> elements;
+    std::span<const ColumnInfo> table;
 };
 
 /// `spec`: "" — none, "name" — a column of the elements, "table.name" — a column of the

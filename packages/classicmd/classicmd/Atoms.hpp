@@ -16,13 +16,15 @@ struct DataId {
 /// Atoms in parts: positions, velocities, forces, inverse masses and elements of every part.
 class Atoms final : public ParticleDynamics::Particles {
 public:
-    explicit Atoms(Data::Parts::Shape shape) : Particles(shape) {
-        parts().add<Pos>();
+    explicit Atoms(Data::Table::Shape shape) : Particles(shape) {
+        // Positions and kinds: the working version, the next one, the published one and one being
+        // delivered to readers.
+        parts().add<Pos>({.buffers = 4});
         parts().add<Vel>();
         // The forces the step began with live to its end (Verlet's previous forces): three versions.
         parts().add<Force>({.buffers = 3});
         parts().add<InvMass>();
-        parts().add<DataId>();
+        parts().add<DataId>({.buffers = 4});
     }
 };
 

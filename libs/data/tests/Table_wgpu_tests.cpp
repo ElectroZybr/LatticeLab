@@ -39,7 +39,7 @@ TEST(Data_parts_field_on_the_gpu, Lattice::Fixture) {
         Inline executor;
         Transfer::Cpu::Domain host{{1}, executor};
         Transfer::Wgpu::Domain gpu{{2}, *device, executor};
-        Data::Parts atoms{{.parts = 1, .capacity = 64}};
+        Data::Table atoms{{.parts = 1, .capacity = 64}};
         atoms.add<Vel>();
         atoms.setRows(0, 64);
         auto& vel = atoms.field<Vel>(0);

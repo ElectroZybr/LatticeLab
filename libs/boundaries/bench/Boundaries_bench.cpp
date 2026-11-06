@@ -44,39 +44,45 @@ struct FY { using type = float; };
 struct FZ { using type = float; };
 // clang-format on
 
-/// Rows [begin, end) of the table for the walls.
-Walls::Columns rows(Data::SoA& t, size_t begin, size_t end) {
+/// Particle columns as a simulation keeps them: the nine columns in one block.
+struct Particles {
+    explicit Particles(size_t n = 0) : rows(n), data(9 * n, 0.0f) {}
+    template<class Tag>
+    std::span<float> span() {
+        return std::span(data).subspan(index<Tag>() * rows, rows);
+    }
+    template<class Tag>
+    std::span<const float> span() const {
+        return std::span(data).subspan(index<Tag>() * rows, rows);
+    }
+    std::span<const float> column(size_t c) const { return std::span(data).subspan(c * rows, rows); }
+    size_t size() const noexcept { return rows; }
+    template<class Tag>
+    static constexpr size_t index() {
+        return []<class... C>(std::tuple<C...>*) {
+            size_t i = 0, f = 0;
+            ((std::is_same_v<Tag, C> ? (f = i, ++i) : ++i), ...);
+            return f;
+        }(static_cast<std::tuple<PX, PY, PZ, VX, VY, VZ, FX, FY, FZ>*>(nullptr));
+    }
+    size_t rows;
+    std::vector<float> data;
+};
+
+/// Rows [begin, end) of the particles for the walls.
+Walls::Columns rows(Particles& t, size_t begin, size_t end) {
     const auto cut = [&](std::span<float> column) { return column.subspan(begin, end - begin); };
     return {cut(t.span<PX>()), cut(t.span<PY>()), cut(t.span<PZ>()),
             cut(t.span<VX>()), cut(t.span<VY>()), cut(t.span<VZ>())};
 }
 
-/// Particle table as a simulation keeps it.
-Data::SoA particleTable(size_t n) {
-    Data::SoA t;
-    t.addCol<PX>(), t.addCol<PY>(), t.addCol<PZ>();
-    t.addCol<VX>(), t.addCol<VY>(), t.addCol<VZ>();
-    t.addCol<FX>(), t.addCol<FY>(), t.addCol<FZ>();
-    t.resize(n);
-    return t;
-}
-
-Data::SoA copyOf(const Data::SoA& from) {
-    Data::SoA to = particleTable(from.size());
-    std::ranges::copy(from.bytes(), const_cast<std::byte*>(to.bytes().data()));
-    return to;
-}
-
 /// Particle table, plus its initial state for prepare().
 struct Table {
-    explicit Table(size_t n) : table(particleTable(n)), initial(particleTable(n)) {}
-    explicit Table(const Data::SoA& from) : table(copyOf(from)), initial(copyOf(from)) {}
+    explicit Table(size_t n) : table(n), initial(n) {}
+    explicit Table(const Particles& from) : table(from), initial(from) {}
     /// Restore the initial state (one block copy).
-    void reset() {
-        auto from = initial.bytes();
-        std::copy(from.begin(), from.end(), const_cast<std::byte*>(table.bytes().data()));
-    }
-    Data::SoA table, initial;
+    void reset() { std::ranges::copy(initial.data, table.data.begin()); }
+    Particles table, initial;
 };
 
 const std::vector<size_t> Sizes = {1'000, 10'000, 100'000, 1'000'000};
@@ -168,10 +174,10 @@ namespace {
 
 /// The particles of the Walls works before a step: inside and around the tube, most in
 /// the region, some in the walls. Also the result of a step, to check an implementation.
-struct TubeInput { Data::SoA table; };
+struct TubeInput { Particles table; };
 
 TubeInput tubeInput(size_t n) {
-    TubeInput input{particleTable(n)};
+    TubeInput input{Particles(n)};
     std::mt19937 random(2);
     std::uniform_real_distribution<float> radial(0, 4.4f), angle(0, 6.2831853f), height(0, 10), speed(-1, 1);
     auto x = input.table.span<PX>(), y = input.table.span<PY>(), z = input.table.span<PZ>();
@@ -189,8 +195,8 @@ bool near(const TubeInput& expected, const TubeInput& actual) {
     const auto& a = expected.table;
     const auto& b = actual.table;
     if (a.size() != b.size()) return false;
-    for (size_t column = 0; column < a.columns(); ++column) {
-        const auto x = a.span<float>(a.column(column).name()), y = b.span<float>(b.column(column).name());
+    for (size_t column = 0; column < 9; ++column) {
+        const auto x = a.column(column), y = b.column(column);
         float largest = 1e-6f, worst = 0;
         for (size_t i = 0; i < x.size(); ++i)
             largest = std::max(largest, std::abs(x[i])), worst = std::max(worst, std::abs(x[i] - y[i]));
@@ -203,7 +209,7 @@ struct TubeParticles : Lattice::Fixture, Table {
     using Input = TubeInput;
     explicit TubeParticles(const TubeInput& input) : Table(input.table) {}
     void prepare() override { reset(); }
-    TubeInput state() const { return {copyOf(table)}; }
+    TubeInput state() const { return {table}; }
 };
 
 ::Wgpu::Device& device() {
@@ -271,7 +277,7 @@ struct GpuTubeFields : TubeParticles {
     /// The new versions on the device, for the check against cpu: what the kernel did not write
     /// stays as it was.
     TubeInput gpuState(bool velocities, bool forces) {
-        TubeInput result{copyOf(table)};
+        TubeInput result{table};
         const auto back = [&]<class X, class Y, class Z>(Transfer::WriteLease& lease) {
             const size_t n = table.size();
             const auto bytes = device().readBuffer(Transfer::Wgpu::buffer(lease), 0, 3 * n * sizeof(float));
@@ -346,7 +352,7 @@ void stepOnGpu(Trace& trace, ::Wgpu::Timer& timer, Record&& record) {
 
 /// A CPU stage over the rows on `workers` threads (Tasks::Workers) of the pool.
 template<class Stage>
-void onCpu(Run& run, Data::SoA& table, Stage&& stage) {
+void onCpu(Run& run, Particles& table, Stage&& stage) {
     auto execute = run.trace().span(Phase::Execute);
     Tasks::benchPool().forPartitions(table.size(), run.value<Tasks::Workers>(),
                                      [&](size_t begin, size_t end) { stage(table, begin, end); });
@@ -368,7 +374,7 @@ BENCH_IMPLEMENTATION(Walls, Constrain, "cpu", TubeParticles) {
     impl.axis<Tasks::Workers>();
     impl.output([](TubeParticles& p) { return p.state(); });
     impl.measure([&](TubeParticles& p, Run& run) {
-        onCpu(run, p.table, [&](Data::SoA& t, size_t begin, size_t end) { walls.constrain(rows(t, begin, end)); });
+        onCpu(run, p.table, [&](Particles& t, size_t begin, size_t end) { walls.constrain(rows(t, begin, end)); });
     });
 }
 
@@ -393,7 +399,7 @@ BENCH_IMPLEMENTATION(Walls, SoftForces, "cpu", TubeParticles) {
     impl.axis<Tasks::Workers>();
     impl.output([](TubeParticles& p) { return p.state(); });
     impl.measure([&](TubeParticles& p, Run& run) {
-        onCpu(run, p.table, [&](Data::SoA& t, size_t begin, size_t end) {
+        onCpu(run, p.table, [&](Particles& t, size_t begin, size_t end) {
             const auto cut = [&](std::span<float> column) { return column.subspan(begin, end - begin); };
             walls.addForces(cut(t.span<PX>()), cut(t.span<PY>()), cut(t.span<PZ>()), cut(t.span<FX>()),
                             cut(t.span<FY>()), cut(t.span<FZ>()));

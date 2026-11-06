@@ -4,7 +4,7 @@
 #include <vector>
 
 #include <Lattice/kernel/PipelineAPI.hpp>
-#include <data/Parts.hpp>
+#include <data/Table.hpp>
 #include <parallel/Program.hpp>
 #include <tasks/Team.hpp>
 
@@ -23,8 +23,8 @@ struct Stage {
 /// строится заново на следующем шаге; читаются последние версии полей.
 class Executor final : public Lattice::PipelineAPI {
 public:
-    Executor(Data::Parts& parts, Transfer::DomainAPI& memory, const Tasks::Team& team)
-        : parts_(parts), memory_(memory), team_(team) {}
+    Executor(Data::Table& table, Transfer::DomainAPI& memory, const Tasks::Team& team)
+        : table_(table), memory_(memory), team_(team) {}
 
     /// Ждёт конца идущего шага.
     void setStages(std::vector<Stage> stages);
@@ -36,7 +36,7 @@ public:
 private:
     Transfer::ReadLease latest(std::type_index field, uint32_t part);
 
-    Data::Parts& parts_;
+    Data::Table& table_;
     Transfer::DomainAPI& memory_;
     const Tasks::Team& team_;
     std::mutex mutex_;

@@ -22,7 +22,8 @@
 #include <machinewgpu/GpuDevice.hpp>
 #include <particledynamics/ParticleSource.hpp>
 #include <shell/WindowAPI.hpp>
-#include <data/TableInput.hpp>
+#include <data/FieldInput.hpp>
+#include <format>
 #include <transfer/Input.hpp>
 
 namespace {
@@ -92,7 +93,7 @@ auto composeShadedMesh(NodeBuild& slot) {
 // The lighting model of a window (the `lighting` slot of Render).
 auto composeBlinnPhong(NodeBuild& slot) { return slot.construct<BlinnPhong, LightingModel>(); }
 
-// A version of a source in a domain (Transfer::Input, Data::TableInput), followed while the
+// A version of a source in a domain (Transfer::Input, Data::FieldInput), followed while the
 // input lives; closed when it retires, destroyed once drained and released by the draws that used it.
 template<class In, class... Args>
 Lattice::ObjectBuild<In> input(NodeBuild& node, std::string_view name, Args&&... args) {
@@ -124,23 +125,28 @@ void bindParam(Lattice::ObjectBuild<Spheres>& spheres, std::string_view name, st
     });
 }
 
-// Spheres of the particles the tree publishes (ParticleSourceAPI): the particles and the
-// kinds they index, as blocks of columns on the GPU. Center, kind, radius and color are
+// Spheres of the particles the tree publishes (ParticleSourceAPI): the published fields of
+// their parts and the kinds they index, on the GPU, drawn part by part. Center, kind, radius and color are
 // columns chosen by name; the surface is the chosen material; how they are drawn — the
 // renderer slot. Without a source of particles there is nothing to build.
 auto composeSpheres(NodeBuild& node) {
     auto source = node.mount<ParticleDynamics::ParticleSourceAPI>().ref();
     auto gpu = node.mount<Machine::GpuDevice>().ref();
-    // Only the columns the source offers move to the GPU.
-    auto particles =
-        input<Data::TableInput>(node, "particles", source->particles(), source->particleColumns(), gpu->memory());
-    Transfer::Input* kinds = nullptr;
-    if (auto* table = source->kinds()) kinds = input<Transfer::Input>(node, "kinds", *table, gpu->memory()).get();
-    const auto kindColumns = source->kindColumns();
+    // A version of every published field of every part, delivered to the GPU.
+    auto& published = source->particles();
+    std::vector<Spheres::Part> parts(published.table().count());
+    for (size_t part = 0; part < parts.size(); ++part)
+        for (const auto field : published.fields())
+            parts[part].push_back(input<Data::FieldInput>(node,
+                                                          std::format("{}.{}", published.table().name(field), part),
+                                                          published, field, part, gpu->memory())
+                                      .get());
+    Data::FieldInput* kinds = nullptr;
+    if (auto* table = source->kinds())
+        kinds = input<Data::FieldInput>(node, "kinds", *table, table->fields().front(), 0, gpu->memory()).get();
     node.focus<Material>();
     node.addSlot<SphereRenderer>("renderer");
-    auto spheres = node.construct<Spheres, SceneObject>(
-        particles, kinds, std::vector<Data::ColumnInfo>(kindColumns.begin(), kindColumns.end()));
+    auto spheres = node.construct<Spheres, SceneObject>(std::move(parts), kinds);
     bindParam(spheres, "x", &Spheres::x, Spheres::Value::X);
     bindParam(spheres, "y", &Spheres::y, Spheres::Value::Y);
     bindParam(spheres, "z", &Spheres::z, Spheres::Value::Z);

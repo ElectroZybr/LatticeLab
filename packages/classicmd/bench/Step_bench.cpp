@@ -8,7 +8,6 @@
 #include <integrators/Stages.hpp>
 #include <lbm-runner/Metrics/MemoryTraffic.hpp>
 #include <parallelcpu/Executor.hpp>
-#include <particledynamics/ParticlePublisher.hpp>
 #include <tasks/Team.hpp>
 #include <tasks/Workers.hpp>
 #include <transfercpu/Domain.hpp>
@@ -61,8 +60,8 @@ struct Program : Lattice::Fixture, Region {
     }
     Boundaries::Cpu::WallLaws laws{domain};
     Tasks::Team team;
-    Integrators::Timestep timestep;
-    Integrators::VerletPredict predict{timestep};
+    float dt = 0.01f;
+    Integrators::VerletPredict predict{dt};
     Integrators::Cpu::VerletPredict predictCpu{predict, atoms};
     Boundaries::Wrap wrap{domain.space()};
     Boundaries::Cpu::Wrap wrapCpu{wrap, atoms};
@@ -70,7 +69,7 @@ struct Program : Lattice::Fixture, Region {
     Boundaries::Cpu::WallConstraint wallsCpu{walls, atoms};
     Boundaries::WallForce wallForce{laws};
     Boundaries::Cpu::WallForce wallForceCpu{wallForce, atoms};
-    Integrators::VerletCorrect correct{timestep};
+    Integrators::VerletCorrect correct{dt};
     Integrators::Cpu::VerletCorrect correctCpu{correct, atoms};
     Parallel::Cpu::Executor program{atoms.parts(), memory, team};
 };
@@ -93,26 +92,4 @@ BENCH_IMPLEMENTATION(Step, Verlet, "program4", Program<4>) {
     impl.axis<Tasks::Workers>();
     impl.measure([](Program<4>& world, Run& run) { world.run(run); });
 }
-namespace {
-/// What a step publishes for readers: x, y, z and the kind of every atom (ParticlePublisher).
-struct Published : Lattice::Fixture, Region {
-    using Input = Atoms;
-    static constexpr bool Reuse = true;
-    explicit Published(const Input& input) : Region(input.n, 1), team(Tasks::benchPool()) {}
-    Tasks::Team team;
-    ParticleDynamics::ParticlePublisher<ClassicMD::DataId> publisher{atoms, memory.provider(), nullptr, &team};
-};
-}
-BENCH_WORK(Step, Publish, Atoms, "publish x, y, z and kind of N atoms after a step") {
-    work.input([](size_t n) { return Atoms{n}; });
-}
-BENCH_IMPLEMENTATION(Step, Publish, "table", Published) {
-    impl.axis<Tasks::Workers>();
-    impl.measure([](Published& data, Run& run) {
-        data.team.workers = uint32_t(run.value<Tasks::Workers>());
-        auto execute = run.trace().span(Phase::Execute);
-        data.publisher.run();
-    });
-}
-
 int main(int argc, char** argv) { return Lattice::Benchmarks::main(argc, argv); }

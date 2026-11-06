@@ -1,5 +1,8 @@
 #include "Attribute.hpp"
 
+#include <algorithm>
+#include <optional>
+
 #include <lattice-tools/Exception.hpp>
 
 namespace {
@@ -14,13 +17,21 @@ std::string_view typeName(Data::ColumnType type) {
     return "?";
 }
 
-std::string names(std::span<const Data::ColumnInfo> columns, Data::ColumnType type, std::string_view prefix) {
+std::string names(std::span<const ColumnInfo> columns, Data::ColumnType type, std::string_view prefix) {
     std::string result;
     for (const auto& column : columns)
         if (column.type == type) result += (result.empty() ? "" : ", ") + std::string(prefix) + column.name;
     return result;
 }
 
+}
+
+std::vector<ColumnInfo> shaderColumns(const Data::FieldSchema& schema, uint32_t field) {
+    std::vector<ColumnInfo> columns;
+    for (size_t i = 0; i < schema.columns.size(); ++i)
+        if (const auto type = Data::columnType(schema.columns[i].type))
+            columns.push_back({schema.columns[i].name, *type, i, field});
+    return columns;
 }
 
 Attribute resolveAttribute(std::string_view spec, const AttributeColumns& columns, Data::ColumnType type) {
@@ -30,7 +41,8 @@ Attribute resolveAttribute(std::string_view spec, const AttributeColumns& column
     const bool table = spec.starts_with(tablePrefix);
     const auto name = table ? spec.substr(tablePrefix.size()) : spec;
     const auto schema = table ? columns.table : columns.elements;
-    const auto index = Data::ColumnsBlock::find(schema, name);
+    const auto found = std::ranges::find(schema, name, &ColumnInfo::name);
+    const auto index = found == schema.end() ? std::nullopt : std::optional(uint32_t(found - schema.begin()));
     if (!index || schema[*index].type != type) {
         auto known = names(columns.elements, type, "");
         const auto inTable = names(columns.table, type, tablePrefix);

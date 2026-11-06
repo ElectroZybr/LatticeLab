@@ -6,7 +6,7 @@
 ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <steps> (работа: run 100 --watch)
 ├── Queue:commands             очередь потока симуляции
 ├── Team:threads               потоки cpu0 для стадий шага: workers (0 — по одному на ядро), grain — строк на поток
-├── AtomData:data              NamedSoA, Table (view/addRow)
+├── AtomData:data              Data::Rows — справочник элементов: одно поле, Table (view/addRow)
 ├── Atoms:atoms                поля частей (4 части): Pos, Vel, Force, InvMass, DataId
 ├── space                      Boundaries::Cpu::Domain: коробка (origin, size) и SDF-форма сосуда (shape)
 │   └── laws                   Boundaries::Cpu::WallLaws: law ∈ {hard, soft, open}; hard — restitution [0..1], soft — stiffness, range, exponent
@@ -20,8 +20,8 @@ ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <st
 └── step                       Pipeline: шаг целиком, по порядку детей
     ├── integrator             слот IntegratorAPI: Integrators::Scheme (dt, по умолчанию 0.002), половины first и second — стадии с ядром cpu
     ├── program                Parallel::Cpu::Executor: программа шага — first, interactions, second над всеми частями
-    └── publish                Pipeline: точка, где читатели получают согласованные данные
-        ├── particles          ParticleDynamics::ParticlePublisher<DataId> (shared ParticleSourceAPI)
+    └── publish                Pipeline: публикация полей частей после завершения шага
+        ├── particles          ParticleDynamics::ParticleSource<DataId> (shared ParticleSourceAPI): поля Pos и DataId частей — читателям, без копии
         └── boundaries         Boundaries::Cpu::BoundaryPublisher (shared BoundarySourceAPI)
 ```
 
@@ -53,6 +53,10 @@ ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <st
 `Boundaries::BoundarySourceAPI`; кто читает и где, симуляция не знает, в её поток читатели не
 заходят. Публиковать после другой стадии — переставить узел.
 
+Публикация исключает рабочие версии середины шага, но поля и части доставляются независимо:
+общего атомарного набора одного шага у читателя пока нет. Согласованные наборы — отдельная
+[задача](../../docs/ru/plans/Execution.md#исполнение-шага-на-устройствах-и-нодах).
+
 ```toml
 [Startup]
 ClassicMD.Universe1 = "on"
@@ -63,13 +67,13 @@ ClassicMD.Universe1 = "on"
 ```cpp
 ClassicMD::Atoms atoms{{.parts = 4, .capacity = 256}};
 ClassicMD::fillRegion(atoms, memory, domain, 1000, 0.05f, 1.0f); // memory — Transfer::Cpu::Domain
-Integrators::Timestep timestep;
-Integrators::VerletPredict predict{timestep};
+float dt = 0.002f;
+Integrators::VerletPredict predict{dt};
 Integrators::Cpu::VerletPredict predictCpu{predict, atoms};
 // … wrap, стенки, силы и вторая половина так же: модель и её ядро
 Parallel::Cpu::Executor program{atoms.parts(), memory, team};
 program.setStages({{&predict, &predictCpu}, /* … */ {&correct, &correctCpu}});
-ParticleDynamics::ParticlePublisher<ClassicMD::DataId> particles{atoms, memory.provider()};
+ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms, memory};
 Lattice::Pipeline publish, step;
 publish.setStages({&particles});
 step.setStages({&program, &publish});

@@ -46,6 +46,10 @@ public:
     /// Версия `version` в домене читателя; без копии, если она там записана.
     Delivery read(const Snapshot& version, DomainAPI& domain);
 
+    /// Новая раскладка следующих версий (ёмкость, колонки); прежние версии живут в своей.
+    void relayout(Layout layout);
+    const Layout& layout() const noexcept { return layout_; }
+
     /// Для читателей последней версии (Input).
     SourceAPI& source() noexcept { return source_; }
     /// Сколько перевезено в другие домены.

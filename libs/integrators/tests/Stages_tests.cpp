@@ -72,8 +72,8 @@ TEST(Integrators_halves_on_threads_match_one_thread, Lattice::Fixture) {
         const auto mass = fields.publish<InvMass>(0, [](size_t row, int) { return 0.5f + float(row % 3); });
         const auto posLease = fields.lease<Pos>(0, pos), velLease = fields.lease<Vel>(0, vel);
         const auto forceLease = fields.lease<Force>(0, force), massLease = fields.lease<InvMass>(0, mass);
-        Integrators::Timestep step{.dt = 0.1f};
-        Integrators::KdkKickDrift model{step};
+        float dt = 0.1f;
+        Integrators::KdkKickDrift model{dt};
         Integrators::Cpu::KdkKickDrift kernel{model, fields.particles};
         Parallel::Cpu::PartIo io{0, 6};
         io.input<Pos>(0, posLease, 6);

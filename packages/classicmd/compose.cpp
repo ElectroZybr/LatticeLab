@@ -12,7 +12,7 @@
 #include <machine/CpuDevice.hpp>
 #include <parallelcpu/Executor.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
-#include <particledynamics/ParticlePublisher.hpp>
+#include <particledynamics/ParticleSource.hpp>
 #include <tasks/Loop.hpp>
 #include <tasks/Queue.hpp>
 #include <tasks/Team.hpp>
@@ -65,17 +65,17 @@ auto composeStage(NodeBuild stage, const Ref<ClassicMD::Atoms>& atoms, const Ref
 
 // The scheme on the slot of the step: its halves are stages below it, the first before the
 // other stages of the step, the second after them.
-template<class First, class Second>
+template<class First, class FirstCpu, class Second, class SecondCpu>
 auto composeIntegrator(NodeBuild& slot) {
     auto scheme = slot.construct<Integrators::Scheme, ParticleDynamics::IntegratorAPI>();
     const auto commands = slot.require<Tasks::Queue>("commands");
     const auto atoms = slot.require<ClassicMD::Atoms>("atoms");
     scheme.executeOn(commands);
     // Lennard-Jones of the step needs a short one.
-    scheme->step.dt = ForceFields::Pairs::StableStep;
-    scheme.param("dt", scheme->step.dt).range(1e-6f, 0.1f);
-    composeStage<First, Integrators::Cpu::Half<First>>(slot.branch("first"), atoms, commands, scheme->step);
-    composeStage<Second, Integrators::Cpu::Half<Second>>(slot.branch("second"), atoms, commands, scheme->step);
+    scheme->dt = ForceFields::Pairs::StableStep;
+    scheme.param("dt", &Integrators::Scheme::dt).range(1e-6f, 0.1f);
+    composeStage<First, FirstCpu>(slot.branch("first"), atoms, commands, scheme->dt);
+    composeStage<Second, SecondCpu>(slot.branch("second"), atoms, commands, scheme->dt);
     return scheme;
 }
 
@@ -137,8 +137,8 @@ auto composeStep(NodeBuild step, Machine::CpuDevice& host, const ObjectBuild<Cla
     auto publish = step.branch("publish");
     auto& memory = host.memory().provider();
     publish
-        .emplaceShared<ParticleDynamics::ParticlePublisher<ClassicMD::DataId>, ParticleDynamics::ParticleSourceAPI,
-                       PipelineAPI>("particles", atoms, memory, data.get())
+        .emplaceShared<ParticleDynamics::ParticleSource<ClassicMD::DataId>, ParticleDynamics::ParticleSourceAPI,
+                       PipelineAPI>("particles", atoms, host.memory(), &data->table())
         .executeOn(commands);
     publish
         .emplaceShared<Boundaries::Cpu::BoundaryPublisher, Boundaries::BoundarySourceAPI, PipelineAPI>("boundaries",
@@ -164,9 +164,11 @@ void composeLoop(NodeBuild& root, const ObjectBuild<Pipeline>& step, const Queue
 
 constinit const Lattice::Implementation implementations[] = {
     Lattice::implementation<ParticleDynamics::IntegratorAPI,
-                            composeIntegrator<Integrators::VerletPredict, Integrators::VerletCorrect>>("Verlet"),
+                            composeIntegrator<Integrators::VerletPredict, Integrators::Cpu::VerletPredict,
+                                              Integrators::VerletCorrect, Integrators::Cpu::VerletCorrect>>("Verlet"),
     Lattice::implementation<ParticleDynamics::IntegratorAPI,
-                            composeIntegrator<Integrators::KdkKickDrift, Integrators::KdkKick>>("KDK"),
+                            composeIntegrator<Integrators::KdkKickDrift, Integrators::Cpu::KdkKickDrift,
+                                              Integrators::KdkKick, Integrators::Cpu::KdkKick>>("KDK"),
 };
 
 extern "C" constinit const Lattice::Package lattice_package{
@@ -182,11 +184,11 @@ extern "C" void compose(NodeBuild root) {
     auto commands = root.emplace<Tasks::Queue>("commands");
     auto host = root.mount<Machine::CpuDevice>().ref();
     auto threads = composeThreads(root, *host, commands);
-    auto data = root.emplace<ClassicMD::AtomData, Data::NamedSoA, Lattice::Table>("data");
+    auto data = root.emplace<ClassicMD::AtomData, Data::Rows, Lattice::Table>("data", host->memory());
     data.executeOn(commands);
     Lattice::exportTable(data);
     auto atoms =
-        root.emplace<ClassicMD::Atoms>("atoms", Data::Parts::Shape{.parts = Parts, .capacity = AtomCount / Parts});
+        root.emplace<ClassicMD::Atoms>("atoms", Data::Table::Shape{.parts = Parts, .capacity = AtomCount / Parts});
     atoms.executeOn(commands);
     auto [space, laws] = composeSpace(root.branch("space"), commands);
     // Временно, до генераторов: атомы не ближе размера атома (σ 0.2) друг к другу.

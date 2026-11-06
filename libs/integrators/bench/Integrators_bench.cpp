@@ -87,9 +87,9 @@ struct VerletParts : Lattice::Fixture {
     Inline executor;
     Transfer::Cpu::Domain host{{1}, executor};
     ParticleDynamics::Particles particles;
-    Integrators::Timestep step{.dt = 0.01f};
-    Integrators::VerletPredict predictModel{step};
-    Integrators::VerletCorrect correctModel{step};
+    float dt = 0.01f;
+    Integrators::VerletPredict predictModel{dt};
+    Integrators::VerletCorrect correctModel{dt};
     Integrators::Cpu::VerletPredict predict{predictModel, particles};
     Integrators::Cpu::VerletCorrect correct{correctModel, particles};
     std::optional<Transfer::ReadLease> pos, vel, force, invMass;

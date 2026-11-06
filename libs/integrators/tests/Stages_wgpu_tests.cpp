@@ -30,7 +30,7 @@ struct Bench {
     std::unique_ptr<Transfer::Wgpu::Domain> gpu;
     Particles particles{{.parts = 1, .capacity = 100}};
     std::deque<Transfer::ReadLease> held;
-    Integrators::Timestep step{.dt = 0.01f};
+    float dt = 0.01f;
 
     Bench() {
         try {
@@ -87,7 +87,7 @@ struct Bench {
 /// the CPU through the versions, equals the CPU one within float rounding.
 template<class Model, class CpuKernel, class GpuKernel, class... Written>
 void compare(Bench& bench, std::function<void(Parallel::Cpu::PartIo&, Parallel::Wgpu::PartIo&)> inputs) {
-    Model model{bench.step};
+    Model model{bench.dt};
     CpuKernel onCpu{model, bench.particles};
     GpuKernel onGpu{model, bench.particles, *bench.device};
     Parallel::Cpu::PartIo cpu{0, 100};

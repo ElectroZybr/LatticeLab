@@ -1,6 +1,5 @@
 #pragma once
 
-#include <memory>
 #include <vector>
 
 #include <integrators/Stages.hpp>
@@ -9,29 +8,57 @@
 
 namespace Integrators::Wgpu {
 
-/// Ядро половины схемы на GPU: одна часть — один запуск; неподвижные строки переписываются.
-template<class Model>
-class Half final : public Parallel::Wgpu::KernelAPI {
+// Ядра половин на GPU: одна часть — один запуск; неподвижные строки переписываются.
+
+class VerletPredict final : public Parallel::Wgpu::KernelAPI {
 public:
-    Half(const Model& model, const ParticleDynamics::Particles& particles, ::Wgpu::Device& device);
-    ~Half() override;
+    VerletPredict(const Integrators::VerletPredict& model, const ParticleDynamics::Particles& particles,
+                  ::Wgpu::Device& device);
     void record(::Wgpu::CommandList& commands, const Parallel::Wgpu::PartIo& io) override;
 
 private:
-    const Model& model_;
+    const Integrators::VerletPredict& model_;
     const ParticleDynamics::Particles& particles_;
     ::Wgpu::Kernel kernel_;
     Parallel::Wgpu::Uniforms params_;
 };
 
-using VerletPredict = Half<Integrators::VerletPredict>;
-using VerletCorrect = Half<Integrators::VerletCorrect>;
-using KdkKickDrift = Half<Integrators::KdkKickDrift>;
-using KdkKick = Half<Integrators::KdkKick>;
+class VerletCorrect final : public Parallel::Wgpu::KernelAPI {
+public:
+    VerletCorrect(const Integrators::VerletCorrect& model, const ParticleDynamics::Particles& particles,
+                  ::Wgpu::Device& device);
+    void record(::Wgpu::CommandList& commands, const Parallel::Wgpu::PartIo& io) override;
 
-extern template class Half<Integrators::VerletPredict>;
-extern template class Half<Integrators::VerletCorrect>;
-extern template class Half<Integrators::KdkKickDrift>;
-extern template class Half<Integrators::KdkKick>;
+private:
+    const Integrators::VerletCorrect& model_;
+    const ParticleDynamics::Particles& particles_;
+    ::Wgpu::Kernel kernel_;
+    Parallel::Wgpu::Uniforms params_;
+};
+
+class KdkKickDrift final : public Parallel::Wgpu::KernelAPI {
+public:
+    KdkKickDrift(const Integrators::KdkKickDrift& model, const ParticleDynamics::Particles& particles,
+                 ::Wgpu::Device& device);
+    void record(::Wgpu::CommandList& commands, const Parallel::Wgpu::PartIo& io) override;
+
+private:
+    const Integrators::KdkKickDrift& model_;
+    const ParticleDynamics::Particles& particles_;
+    ::Wgpu::Kernel kernel_;
+    Parallel::Wgpu::Uniforms params_;
+};
+
+class KdkKick final : public Parallel::Wgpu::KernelAPI {
+public:
+    KdkKick(const Integrators::KdkKick& model, const ParticleDynamics::Particles& particles, ::Wgpu::Device& device);
+    void record(::Wgpu::CommandList& commands, const Parallel::Wgpu::PartIo& io) override;
+
+private:
+    const Integrators::KdkKick& model_;
+    const ParticleDynamics::Particles& particles_;
+    ::Wgpu::Kernel kernel_;
+    Parallel::Wgpu::Uniforms params_;
+};
 
 }

@@ -7,25 +7,25 @@
 
 #include <array>
 
-#include <data/Columns.hpp>
-#include <data/TableInput.hpp>
-#include <transfer/Input.hpp>
+#include <data/FieldInput.hpp>
 
 #include <graphics/Material.hpp>
 #include <graphics/SceneObject.hpp>
 #include <graphics/renderers/SphereRenderer.hpp>
 
-/// Spheres of elements published as versions of a table — a row per sphere, the columns of
-/// the input's view — and optionally a table
-/// the rows index (kinds), a block of columns. Which columns give center, kind, radius and color is set
-/// by name (bind); the material and the renderer are assigned. The object knows columns,
-/// not models, and not how spheres are drawn; without a renderer nothing is drawn.
+/// Spheres of elements published in parts — a row per sphere in one or two fields of each part
+/// (positions and the kind), drawn part by part — and optionally a field of the table the rows
+/// index (kinds). Which columns give center, kind, radius and color is set by name (bind); the
+/// material and the renderer are assigned. The object knows columns, not models, and not how
+/// spheres are drawn; without a renderer nothing is drawn.
 class Spheres final : public SceneObject {
 public:
     enum class Value { X, Y, Z, Kind, Radius, Color };
 
-    Spheres(Data::TableInput& elements, Transfer::Input* table = nullptr,
-            std::vector<Data::ColumnInfo> tableColumns = {});
+    /// The inputs of the fields of a part: the same fields, in the same order, in every part.
+    using Part = std::vector<Data::FieldInput*>;
+
+    explicit Spheres(std::vector<Part> parts, Data::FieldInput* table = nullptr);
 
     /// Where each value comes from, as bound: "" — none, "name" — a column of the elements,
     /// "table.name" — a column of the table, by the row the kind gives.
@@ -47,13 +47,14 @@ public:
     size_t count() const noexcept { return count_; }
 
 private:
-    Data::TableInput& elements_;
-    Transfer::Input* table_;
-    std::vector<Data::ColumnInfo> elementColumns_, tableColumns_;
-    std::array<Attribute, 6> bound_{}; // as resolved: columns of the elements by position in the view
-    SphereLook look_;
+    std::vector<Part> parts_;
+    Data::FieldInput* table_;
+    std::vector<ColumnInfo> elementColumns_, tableColumns_;
+    std::array<Attribute, 6> bound_{}; // as resolved: by position among the columns
+    SphereLook look_;                  // shared by the parts; each draws with its own copy
+    std::vector<SphereLook> looks_;
     const Material* material_ = nullptr;
     SphereRenderer* renderer_ = nullptr;
-    std::unique_ptr<SphereRenderer::Binding> binding_;
+    std::vector<std::unique_ptr<SphereRenderer::Binding>> bindings_;
     size_t count_ = 0;
 };

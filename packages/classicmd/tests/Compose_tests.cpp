@@ -8,7 +8,7 @@
 #include <nodes/Network.hpp>
 #include <parallelcpu/Executor.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
-#include <particledynamics/ParticlePublisher.hpp>
+#include <particledynamics/ParticleSource.hpp>
 #include <tasks/Loop.hpp>
 
 using namespace Lattice;
@@ -41,7 +41,7 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     REQUIRE((nodes.choices.select(slot, "Verlet")), "Verlet is an implementation of the slot");
     nodes.ops.maintain();
     auto* loop = static_cast<Tasks::Loop*>(nodes.factory.resolve(branch, runtime.blueprints.id<Tasks::Loop>()));
-    using Publisher = ParticleDynamics::ParticlePublisher<ClassicMD::DataId>;
+    using Publisher = ParticleDynamics::ParticleSource<ClassicMD::DataId>;
     const auto publish = nodes.registry.find("publish", step);
     const auto particles = nodes.registry.find("particles", publish, runtime.blueprints.id<Publisher>());
     auto* publisher =
@@ -53,12 +53,20 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
             "the slot holds the integrator");
     auto* stages = static_cast<Pipeline*>(nodes.factory.resolve(step, runtime.blueprints.id<Pipeline>()));
     REQUIRE((stages && stages->size() == 2), "configure gave the step the integrator and publication");
-    const auto before = publisher->particles().latest()->stamp();
+    // Published versions reach their replica when the CPU device is served (maintain).
+    const auto published = [&] {
+        auto& publication = publisher->particles();
+        const auto latest = publication.source(publication.fields().front(), 0).latest();
+        return latest ? std::optional(latest->stamp()) : std::nullopt;
+    };
+    nodes.ops.maintain();
+    const auto before = published();
     const auto job = loop->runSteps(3);
     REQUIRE((loop->steps() == 3 && job.progress().done == 3 &&
              job.completion().status() == Async::Completion::Status::Ready),
             "without the service the steps run at once");
-    REQUIRE((publisher->particles().latest()->stamp() != before), "a step publishes the particles");
+    nodes.ops.maintain();
+    REQUIRE((before && published() && published() != before), "a step publishes the particles");
     const auto programNode = nodes.registry.find("program", step, runtime.blueprints.id<Parallel::Cpu::Executor>());
     auto* program = static_cast<Parallel::Cpu::Executor*>(
         nodes.factory.resolve(programNode, runtime.blueprints.id<Parallel::Cpu::Executor>()));

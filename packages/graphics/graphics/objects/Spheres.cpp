@@ -14,12 +14,15 @@ Data::ColumnType typeOf(Spheres::Value value) {
 
 }
 
-Spheres::Spheres(Data::TableInput& elements, Transfer::Input* table, std::vector<Data::ColumnInfo> tableColumns)
-    : elements_(elements), table_(table), tableColumns_(std::move(tableColumns)) {
-    for (const auto& column : elements_.columns().entries()) {
-        const auto type = Data::columnType(column.type);
-        if (!type) throw Lattice::Exception<Spheres>("column '{}' is not a 32-bit word a shader reads", column.name);
-        elementColumns_.push_back({column.name, *type});
+Spheres::Spheres(std::vector<Part> parts, Data::FieldInput* table)
+    : parts_(std::move(parts)), table_(table),
+      tableColumns_(table ? shaderColumns(table->schema()) : std::vector<ColumnInfo>{}), looks_(parts_.size()),
+      bindings_(parts_.size()) {
+    if (parts_.empty() || parts_.front().empty() || parts_.front().size() > 2)
+        throw Lattice::Exception<Spheres>("elements are one or two fields of at least one part");
+    for (uint32_t field = 0; field < parts_.front().size(); ++field) {
+        const auto columns = shaderColumns(parts_.front()[field]->schema(), field);
+        elementColumns_.insert(elementColumns_.end(), columns.begin(), columns.end());
     }
     for (const auto& [value, spec] : {std::pair{Value::X, "x"}, std::pair{Value::Y, "y"}, std::pair{Value::Z, "z"}})
         if (const auto error = bind(value, spec)) throw Lattice::Exception<Spheres>("{}", *error);
@@ -28,7 +31,7 @@ Spheres::Spheres(Data::TableInput& elements, Transfer::Input* table, std::vector
 std::optional<std::string> Spheres::bind(Value value, const std::string& spec) {
     try {
         const auto attribute = resolveAttribute(
-            spec, {elementColumns_, table_ ? std::span(tableColumns_) : std::span<Data::ColumnInfo>()}, typeOf(value));
+            spec, {elementColumns_, table_ ? std::span(tableColumns_) : std::span<ColumnInfo>()}, typeOf(value));
         if (value == Value::Kind && attribute.source == Attribute::Table)
             return "the kind is a column of the elements, not of the table";
         std::string* specs[] = {&x, &y, &z, &kind, &radius, &color};
@@ -41,21 +44,37 @@ std::optional<std::string> Spheres::bind(Value value, const std::string& spec) {
 void Spheres::setRenderer(SphereRenderer* renderer) {
     if (renderer == renderer_) return;
     renderer_ = renderer;
-    binding_.reset();
+    for (auto& binding : bindings_) binding.reset();
 }
 
 void Spheres::render(RenderPass& pass, const ViewState& view) {
     count_ = 0;
-    const auto elements = elements_.latest();
-    const auto table = table_ ? table_->latest() : nullptr;
-    if (!elements || (table_ && !table) || !renderer_) return;
-    // The columns of the elements lie where the layout of this version puts them.
-    Attribute* targets[] = {&look_.x, &look_.y, &look_.z, &look_.kind, &look_.radius, &look_.color};
-    for (size_t i = 0; i < bound_.size(); ++i) {
-        *targets[i] = bound_[i];
-        if (bound_[i].source == Attribute::Element)
-            targets[i]->column = uint32_t(elements->offset(bound_[i].column) / 4);
+    const auto table = table_ ? table_->latest() : std::nullopt;
+    if ((table_ && !table) || !renderer_) return;
+    for (size_t part = 0; part < parts_.size(); ++part) {
+        std::vector<Data::FieldInput::Version> fields;
+        for (auto* input : parts_[part])
+            if (auto version = input->latest()) fields.push_back(std::move(*version));
+        if (fields.size() != parts_[part].size()) continue;
+        // Columns lie where the layout of each version puts them, the rows in its header.
+        auto& look = looks_[part];
+        look = look_;
+        Attribute* targets[] = {&look.x, &look.y, &look.z, &look.kind, &look.radius, &look.color};
+        for (size_t i = 0; i < bound_.size(); ++i) {
+            *targets[i] = bound_[i];
+            if (bound_[i].source == Attribute::Element) {
+                const auto& column = elementColumns_[bound_[i].column];
+                targets[i]->column = uint32_t(fields[column.field].offset(column.index) / 4);
+                targets[i]->field = column.field;
+            }
+            if (bound_[i].source == Attribute::Table)
+                targets[i]->column = uint32_t(table->offset(tableColumns_[bound_[i].column].index) / 4);
+        }
+        look.rows = {uint32_t(fields[0].header() / 4), table ? uint32_t(table->header() / 4) : 0u, 0u, 0u};
+        look.material = material_ ? *material_ : Material{};
+        count_ += renderer_->draw(pass, view,
+                                  {fields[0].lease(), fields.size() > 1 ? fields[1].lease() : nullptr,
+                                   fields[0].capacity(), table ? table->lease() : nullptr, look},
+                                  bindings_[part]);
     }
-    look_.material = material_ ? *material_ : Material{};
-    count_ = renderer_->draw(pass, view, {elements->lease(), elements->capacity(), table, look_}, binding_);
 }

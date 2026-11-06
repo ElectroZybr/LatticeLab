@@ -66,14 +66,14 @@ public:
 };
 
 template<class Tag>
-void fill(Data::Parts& parts, size_t part, Transfer::DomainAPI& domain, std::vector<float> values) {
+void fill(Data::Table& parts, size_t part, Transfer::DomainAPI& domain, std::vector<float> values) {
     auto write = parts.field<Tag>(part).write(domain);
     std::ranges::copy(values, Data::Cpu::write<Tag>(*write, values.size()).template column<typename Tag::X>().begin());
     parts.field<Tag>(part).publish(std::move(*write));
 }
 
 template<class Tag>
-std::vector<float> latest(Data::Parts& parts, size_t part) {
+std::vector<float> latest(Data::Table& parts, size_t part) {
     const auto lease = parts.field<Tag>(part).source().latest()->read();
     const auto column = Data::Cpu::read<Tag>(lease, parts.rows(part)).template column<typename Tag::X>();
     return {column.begin(), column.end()};
@@ -114,7 +114,7 @@ TEST(Parallel_program_links_inputs_to_their_producers, Lattice::Fixture) {
 TEST(Parallel_cpu_executor_steps_by_the_program, Lattice::Fixture) {
     Inline executor;
     Transfer::Cpu::Domain host{{1}, executor};
-    Data::Parts parts{{.parts = 2, .capacity = 4}};
+    Data::Table parts{{.parts = 2, .capacity = 4}};
     parts.add<Pos>({.buffers = 3});
     parts.add<Vel>();
     parts.setRows(0, 2);

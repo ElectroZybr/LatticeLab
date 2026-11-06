@@ -8,7 +8,7 @@
 
 ## About
 
-LatticeLab is a project built around the `LATTICE` molecular dynamics engine for interactive simulation and exploration of atomic behavior.
+LatticeLab is an interactive matter simulation built on the `Lattice` runtime. Molecular dynamics is implemented by LatticeLab libraries and composed by the ClassicMD package.
 
 The idea is simple:
 
@@ -42,7 +42,7 @@ But that is already enough for the system to behave very much like real matter.
 - chemical reactions
 - metals and alloys
 - charged particles and ions
-- [x] electrostatic interaction (Coulomb)
+- electrostatic interaction (Coulomb): implemented in the legacy application; porting to the current ClassicMD package is planned
 - electricity and conductivity
 - simple models of nuclear interactions
 - radioactive decay

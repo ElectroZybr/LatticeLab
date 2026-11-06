@@ -1,281 +1,208 @@
 #pragma once
 
-#include <algorithm>
-#include <array>
-#include <cstdint>
-#include <cstring>
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <span>
 #include <string>
+#include <typeindex>
+#include <utility>
 #include <vector>
 
-#include <lattice-tools/TableAPI.hpp>
 #include <lattice-tools/Exception.hpp>
-#include <transfer/BufferPool.hpp>
-#include <transfer/Projection.hpp>
-#include <transfer/Source.hpp>
-#include <transfercpu/Storage.hpp>
+#include <transfer/Versions.hpp>
 
-#include "SoA.hpp"
-#include "TableView.hpp"
+#include "Field.hpp"
 
 namespace Data {
 
-/// Владеющая таблица: колонки добавляются во время работы, версии в пуле Transfer.
-/// Новая колонка или ёмкость — новая раскладка; версии у читателей остаются в своей.
+/// Схемы, в которых поле записывало версии: читатель доставленной версии находит её схему по
+/// ключу раскладки. Общая с читателями других потоков.
+class Schemas {
+public:
+    void add(const FieldSchema& schema) {
+        std::lock_guard lock(mutex_);
+        if (!locked(schema.key())) known_.push_back(std::make_shared<const FieldSchema>(schema));
+    }
+    std::shared_ptr<const FieldSchema> find(uint64_t key) const {
+        std::lock_guard lock(mutex_);
+        return locked(key);
+    }
+
+private:
+    std::shared_ptr<const FieldSchema> locked(uint64_t key) const {
+        for (const auto& schema : known_)
+            if (schema->key() == key) return schema;
+        return nullptr;
+    }
+
+    mutable std::mutex mutex_;
+    std::vector<std::shared_ptr<const FieldSchema>> known_;
+};
+
+/// Таблица: строки, разрезанные на части, и поля — колонки, которые пишутся вместе. У каждого
+/// поля каждой части свои версии (`Transfer::Versions`) в доменах писателей; справочник — одна
+/// часть. Поле объявляет тег (`add<Pos>()`) или список колонок во время работы. Методы — в
+/// контексте владельца; перед уничтожением — close() и обслуживание доменов до idle().
 class Table {
     using Error = Lattice::Exception<Table>;
 
 public:
-    /// Версия для чтения; живёт, пока жив Read.
-    class Read : public TableView<const std::byte> {
-    public:
-        Transfer::Stamp stamp() const { return lease_.stamp(); }
-        Transfer::Snapshot snapshot() const { return lease_.snapshot(); }
-        void releaseAfter(const Async::Completion& consumed) { lease_.releaseAfter(consumed); }
-
-    private:
-        Read(Transfer::ReadLease lease, std::vector<std::pair<uint8_t, uint64_t>> offsets)
-            : TableView(Transfer::Cpu::map(lease), std::move(offsets)), lease_(std::move(lease)) {}
-        Transfer::ReadLease lease_;
-        friend class Table;
-        friend class Columns;
+    struct Shape {
+        size_t parts = 1;
+        size_t capacity = 0; // строк в части
     };
+    using FieldId = uint32_t;
 
-    /// Следующая версия: старое содержимое не определено, publish() делает её последней.
-    class Write : public TableView<std::byte> {
-    public:
-        Transfer::Snapshot publish(Transfer::Changes changes = Transfer::Changes::full(),
-                                   Async::Completion produced = {}) {
-            auto snapshot = write_.publish(std::move(changes), std::move(produced));
-            table_->rows_ = rows();
-            return snapshot;
-        }
-
-    private:
-        Write(Table& table, Transfer::WriteLease lease, std::vector<std::pair<uint8_t, uint64_t>> offsets, size_t rows)
-            : TableView(Transfer::Cpu::map(lease), std::move(offsets)), table_(&table),
-              write_(table, std::move(lease)) {
-            auto& head = header();
-            head = {};
-            head.rows = uint32_t(rows);
-            head.capacity = uint32_t(table.capacity());
-            head.columns = uint32_t(table.schema_.columns.size());
-            head.schema = table.schema_.key();
-        }
-        TableSchema::Header& header() { return *reinterpret_cast<TableSchema::Header*>(bytes_.data()); }
-        struct Pending {
-            Pending(Table& table, Transfer::WriteLease lease) : table(&table), lease(std::move(lease)) {}
-            Transfer::Snapshot publish(Transfer::Changes changes, Async::Completion produced) {
-                return table->source_.publish(std::move(lease), std::move(changes), std::move(produced));
-            }
-            Table* table;
-            Transfer::WriteLease lease;
-        };
-        Table* table_;
-        Pending write_;
-        friend class Table;
-    };
-
-    /// Все схемы таблицы по ключу: читатель старой версии находит её колонки.
-    struct Schemas {
-        std::mutex mutex;
-        std::vector<TableSchema> known;
-        TableSchema find(uint64_t key) {
-            std::lock_guard lock(mutex);
-            for (const auto& schema : known)
-                if (schema.key() == key) return schema;
-            throw Error("no schema of this table has the key {}", key);
-        }
-    };
-
-    /// Выбор колонок для читателя: Transfer везёт только их и заголовок, в любой раскладке таблицы.
-    class Columns {
-    public:
-        Transfer::Projector transfer() const {
-            return Transfer::Projector::Rule{
-                [state = state_](const Transfer::Layout& source) { return state->project(source); }};
-        }
-        Read read(Transfer::ReadLease lease) const {
-            auto offsets = state_->packed(lease.storage().layout().schema);
-            return Read{std::move(lease), std::move(offsets)};
-        }
-        /// Номера выбранных колонок в порядке таблицы.
-        std::span<const uint8_t> indices() const noexcept { return state_->columns; }
-        std::span<const TableSchema::Entry> entries() const noexcept { return state_->entries; }
-        /// Смещение `position`-й выбранной колонки в доставленной версии раскладки `layout`.
-        uint64_t offset(size_t position, const Transfer::Layout& layout) const {
-            return state_->packed(layout.schema).at(position).second;
-        }
-        /// Ёмкость раскладки `layout` в строках.
-        size_t capacity(const Transfer::Layout& layout) const { return state_->capacity(layout.schema); }
-
-    private:
-        struct State {
-            std::shared_ptr<Schemas> schemas;
-            std::vector<uint8_t> columns; // в порядке таблицы
-            std::vector<TableSchema::Entry> entries;
-            std::mutex mutex;
-            std::vector<std::pair<uint64_t, std::vector<std::pair<uint8_t, uint64_t>>>> placed;
-            std::vector<std::pair<uint64_t, size_t>> capacities; // по раскладкам проекции
-
-            Transfer::Projection project(const Transfer::Layout& source) {
-                const auto schema = schemas->find(source.schema);
-                const auto at = schema.offsets();
-                std::vector<Transfer::ByteRange> parts{{0, sizeof(TableSchema::Header)}};
-                std::vector<std::pair<uint8_t, uint64_t>> offsets;
-                uint64_t packed = sizeof(TableSchema::Header);
-                for (const auto index : columns) {
-                    if (index >= schema.columns.size() || !schema.columns[index].active)
-                        throw Error("no column {} in this layout of the table", index);
-                    const uint64_t bytes = schema.columns[index].type.size * schema.capacity;
-                    parts.push_back({at[index], bytes});
-                    offsets.emplace_back(index, packed);
-                    packed += bytes;
-                }
-                Transfer::Projection projection{std::move(parts)};
-                const auto key = projection.layout(source).schema;
-                std::lock_guard lock(mutex);
-                if (std::ranges::find(placed, key, &decltype(placed)::value_type::first) == placed.end()) {
-                    placed.emplace_back(key, std::move(offsets));
-                    capacities.emplace_back(key, schema.capacity);
-                }
-                return projection;
-            }
-            size_t capacity(uint64_t key) {
-                {
-                    std::lock_guard lock(mutex);
-                    for (const auto& [layout, rows] : capacities)
-                        if (layout == key) return rows;
-                }
-                return schemas->find(key).capacity;
-            }
-            /// Смещения выбранных колонок: в проекции или в целой версии.
-            std::vector<std::pair<uint8_t, uint64_t>> packed(uint64_t key) {
-                {
-                    std::lock_guard lock(mutex);
-                    for (const auto& [layout, offsets] : placed)
-                        if (layout == key) return offsets;
-                }
-                const auto schema = schemas->find(key);
-                const auto at = schema.offsets();
-                std::vector<std::pair<uint8_t, uint64_t>> offsets;
-                for (const auto index : columns) offsets.emplace_back(index, at.at(index));
-                return offsets;
-            }
-        };
-        explicit Columns(std::shared_ptr<State> state) : state_(std::move(state)) {}
-        std::shared_ptr<State> state_;
-        friend class Table;
-    };
-
-    Table(Transfer::DatasetId dataset, Transfer::StorageProviderAPI& provider, size_t capacity,
-          Transfer::PoolLimits limits = {.buffers = 2})
-        : provider_(provider), limits_(limits), source_(dataset) {
-        schema_.capacity = capacity;
-    }
-    ~Table() { source_.close(); }
+    explicit Table(Shape shape)
+        : parts_(shape.parts), capacity_(FieldSchema::round(shape.capacity)), rows_(shape.parts) {}
+    ~Table() { close(); }
     Table(const Table&) = delete;
     Table& operator=(const Table&) = delete;
 
-    template<class Tag>
-    Column<Tag> add() {
-        const auto name = columnName<Tag>();
-        for (const auto& column : schema_.columns)
-            if (column.active && column.name == name) throw Error("column '{}' already exists", name);
-        if (schema_.columns.size() == 255) throw Error("a table has at most 255 columns");
-        schema_.columns.push_back({std::string(name), Lattice::tableType<typename Tag::type>()});
-        pool_.reset();
-        return {uint8_t(schema_.columns.size() - 1)};
+    size_t count() const noexcept { return parts_; }
+    /// Строк в части, кратно 16.
+    size_t capacity() const noexcept { return capacity_; }
+    size_t rows(size_t part) const { return rows_.at(part); }
+    void setRows(size_t part, size_t rows) {
+        if (rows > capacity_) throw Error("part {}: {} rows in capacity {}", part, rows, capacity_);
+        rows_.at(part) = rows;
     }
+
     template<class Tag>
-    void remove(Column<Tag> column) {
-        entry(column).active = false;
-        pool_.reset();
+    FieldId add(Transfer::PoolLimits limits = {.buffers = 2}) {
+        if (find(typeid(Tag))) throw Error("field '{}' already exists", Lattice::typeName<Tag>());
+        return add(std::string(Lattice::typeName<Tag>()), typeid(Tag), Field<Tag>::schema(capacity_).columns, limits);
     }
-    /// Колонка тега, если она есть.
+    /// Поле из колонок, известных только во время работы.
+    FieldId add(std::string name, std::vector<ColumnSchema> columns, Transfer::PoolLimits limits = {.buffers = 2}) {
+        return add(std::move(name), std::nullopt, std::move(columns), limits);
+    }
+    void remove(FieldId field) {
+        auto& entry = at(field);
+        for (auto& versions : entry.parts) versions->close();
+        entry.removed = true;
+    }
+
     template<class Tag>
-    std::optional<Column<Tag>> find() const {
-        const auto name = columnName<Tag>();
-        for (size_t i = 0; i < schema_.columns.size(); ++i) {
-            const auto& column = schema_.columns[i];
-            if (column.active && column.name == name && column.type.template is<typename Tag::type>())
-                return Column<Tag>{uint8_t(i)};
-        }
+    FieldId id() const {
+        if (const auto found = find(typeid(Tag))) return *found;
+        throw Error("no field '{}'", Lattice::typeName<Tag>());
+    }
+    std::optional<FieldId> find(std::type_index tag) const {
+        for (FieldId i = 0; i < fields_.size(); ++i)
+            if (!fields_[i].removed && fields_[i].tag == tag) return i;
         return std::nullopt;
     }
-    void reserve(size_t capacity) {
-        if (capacity < rows_) throw Error("capacity {} below {} rows", capacity, rows_);
-        schema_.capacity = capacity;
-        pool_.reset();
+    std::optional<FieldId> find(std::string_view name) const {
+        for (FieldId i = 0; i < fields_.size(); ++i)
+            if (!fields_[i].removed && fields_[i].name == name) return i;
+        return std::nullopt;
     }
+    /// Поля по порядку объявления.
+    std::vector<FieldId> fields() const {
+        std::vector<FieldId> result;
+        for (FieldId i = 0; i < fields_.size(); ++i)
+            if (!fields_[i].removed) result.push_back(i);
+        return result;
+    }
+    const std::string& name(FieldId field) const { return at(field).name; }
+    const FieldSchema& schema(FieldId field) const { return at(field).schema; }
+    /// Все схемы поля — для читателей доставленных версий.
+    std::shared_ptr<const Schemas> schemas(FieldId field) const { return at(field).schemas; }
 
-    size_t capacity() const noexcept { return schema_.capacity; }
-    size_t rows() const noexcept { return rows_; }
-    const TableSchema& schema() const noexcept { return schema_; }
-    Transfer::Layout layout() const { return schema_.layout(); }
-    Transfer::Source& source() noexcept { return source_; }
-    Transfer::PoolStats poolStats() const { return pool_ ? pool_->stats() : Transfer::PoolStats{}; }
+    template<class Tag>
+    Transfer::Versions& field(size_t part) {
+        return field(id<Tag>(), part);
+    }
+    /// Поле по типу тега: для исполнителя программы, которому тег известен только как тип.
+    Transfer::Versions& field(std::type_index tag, size_t part) {
+        if (const auto found = find(tag)) return field(*found, part);
+        throw Error("no field '{}'", tag.name());
+    }
+    Transfer::Versions& field(FieldId field, size_t part) { return *at(field).parts.at(part); }
 
-    /// Следующая версия из `rows` строк; пусто, пока читатели держат все буферы.
-    std::optional<Write> write(size_t rows) {
-        if (rows > capacity()) throw Error("{} rows in a table of capacity {}", rows, capacity());
-        if (!pool_) {
-            pool_ = std::make_unique<Transfer::BufferPool>(provider_, layout(), limits_);
-            std::lock_guard lock(schemas_->mutex);
-            schemas_->known.push_back(schema_);
+    /// Новая ёмкость: последние версии всех полей переписываются в новую раскладку в памяти
+    /// `memory`, где они должны лежать.
+    void reserve(size_t capacity, Transfer::DomainAPI& memory) {
+        capacity = FieldSchema::round(capacity);
+        if (capacity <= capacity_) return;
+        for (auto& entry : fields_) {
+            if (entry.removed) continue;
+            FieldSchema next{entry.schema.columns, capacity};
+            for (size_t part = 0; part < parts_; ++part) {
+                auto& versions = *entry.parts[part];
+                const auto latest = versions.source().latest();
+                versions.relayout(next.layout());
+                if (!latest) continue;
+                const auto old = latest->read();
+                auto write = versions.write(memory);
+                if (!write) throw Error("no free buffer to grow field '{}'", entry.name);
+                const auto from = Cpu::columns(old, entry.schema);
+                const auto to = Cpu::columns(*write, next);
+                for (size_t c = 0; c < next.columns.size(); ++c)
+                    std::memcpy(to.element(c, 0), from.element(c, 0), from.rows() * next.columns[c].type.size);
+                to.setRows(from.rows());
+                versions.publish(std::move(*write));
+            }
+            entry.schema = std::move(next);
+            entry.schemas->add(entry.schema);
         }
-        auto lease = pool_->acquire();
-        if (!lease) return std::nullopt;
-        return Write{*this, std::move(*lease), all(), rows};
-    }
-    /// Последняя версия; пусто, если её нет или она ещё не готова.
-    std::optional<Read> read() const {
-        auto snapshot = source_.latest();
-        if (!snapshot || snapshot->produced().status() == Async::Completion::Status::Pending) return std::nullopt;
-        return read(snapshot->read());
-    }
-    /// Чтение версии любой раскладки этой таблицы, в том числе доставленной.
-    Read read(Transfer::ReadLease lease) const {
-        const auto key = lease.storage().layout().schema;
-        return Read{std::move(lease), key == schema_.key() ? all() : all(schemas_->find(key))};
+        capacity_ = capacity;
     }
 
-    /// Выбор колонок `columns…` для читателя.
-    template<class... Tags>
-    Columns projection(Column<Tags>... columns) const {
-        auto state = std::make_shared<typename Columns::State>();
-        state->schemas = schemas_;
-        state->columns = {columns.index...};
-        std::ranges::sort(state->columns);
-        for (const auto index : state->columns) state->entries.push_back(schema_.columns.at(index));
-        return Columns{std::move(state)};
+    void close() {
+        for (auto& entry : fields_)
+            for (auto& versions : entry.parts) versions->close();
+    }
+    bool idle() const {
+        for (const auto& entry : fields_)
+            for (const auto& versions : entry.parts)
+                if (!versions->idle()) return false;
+        return true;
     }
 
 private:
-    template<class Tag>
-    TableSchema::Entry& entry(Column<Tag> column) {
-        if (column.index >= schema_.columns.size() || !schema_.columns[column.index].active)
-            throw Error("no column {}", column.index);
-        return schema_.columns[column.index];
+    struct Entry {
+        std::string name;
+        std::optional<std::type_index> tag;
+        FieldSchema schema;
+        std::shared_ptr<Schemas> schemas;
+        std::vector<std::unique_ptr<Transfer::Versions>> parts;
+        bool removed = false;
+    };
+    FieldId add(std::string name, std::optional<std::type_index> tag, std::vector<ColumnSchema> columns,
+                Transfer::PoolLimits limits) {
+        if (find(name)) throw Error("field '{}' already exists", name);
+        if (columns.empty()) throw Error("field '{}' has no columns", name);
+        auto& entry = fields_.emplace_back(Entry{.name = std::move(name),
+                                                 .tag = tag,
+                                                 .schema = {std::move(columns), capacity_},
+                                                 .schemas = std::make_shared<Schemas>()});
+        entry.schemas->add(entry.schema);
+        for (size_t part = 0; part < parts_; ++part)
+            entry.parts.push_back(
+                std::make_unique<Transfer::Versions>(Transfer::uniqueDataset(), entry.schema.layout(), limits));
+        return FieldId(fields_.size() - 1);
     }
-    std::vector<std::pair<uint8_t, uint64_t>> all() const { return all(schema_); }
-    static std::vector<std::pair<uint8_t, uint64_t>> all(const TableSchema& schema) {
-        std::vector<std::pair<uint8_t, uint64_t>> result;
-        const auto at = schema.offsets();
-        for (size_t i = 0; i < schema.columns.size(); ++i)
-            if (schema.columns[i].active) result.emplace_back(uint8_t(i), at[i]);
-        return result;
+    const Entry& at(FieldId field) const {
+        if (field >= fields_.size() || fields_[field].removed) throw Error("no field {}", field);
+        return fields_[field];
     }
-    Transfer::StorageProviderAPI& provider_;
-    Transfer::PoolLimits limits_;
-    TableSchema schema_;
-    size_t rows_ = 0;
-    std::unique_ptr<Transfer::BufferPool> pool_;
-    std::shared_ptr<Schemas> schemas_ = std::make_shared<Schemas>();
-    Transfer::Source source_;
+    Entry& at(FieldId field) { return const_cast<Entry&>(std::as_const(*this).at(field)); }
+
+    size_t parts_;
+    size_t capacity_;
+    std::vector<size_t> rows_;
+    std::vector<Entry> fields_;
 };
+
+namespace Cpu {
+/// Последняя версия поля части в памяти CPU; пусто, если версии ещё нет.
+inline std::optional<Transfer::ReadLease> latest(Transfer::Versions& versions) {
+    const auto version = versions.source().latest();
+    if (!version) return std::nullopt;
+    return version->read();
+}
+}
 
 }

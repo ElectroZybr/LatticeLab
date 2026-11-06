@@ -42,7 +42,7 @@ struct Forces final : Parallel::StageModelAPI, Parallel::Cpu::KernelAPI {
 
 /// Particles of one part, the first `mobile` of them moving; a step is the first half, the
 /// forces, the second half.
-template<class First, class Second>
+template<class First, class FirstCpu, class Second, class SecondCpu>
 struct World {
     World(std::vector<glm::vec3> pos, std::vector<glm::vec3> vel, float invMass, size_t mobile)
         : particles({.parts = 1, .capacity = 4}) {
@@ -89,23 +89,25 @@ struct World {
     // Every row may get a thread of its own: the kernels run split even on a few particles.
     Tasks::Pool pool{4};
     Tasks::Team team{pool, 0, 1};
-    Integrators::Timestep timestep;
-    First first{timestep};
-    Integrators::Cpu::Half<First> firstCpu{first, particles};
+    float dt = 0.01f;
+    First first{dt};
+    FirstCpu firstCpu{first, particles};
     Forces forces;
-    Second second{timestep};
-    Integrators::Cpu::Half<Second> secondCpu{second, particles};
+    Second second{dt};
+    SecondCpu secondCpu{second, particles};
     Parallel::Cpu::Executor program{particles.parts(), memory, team};
 };
 
-using Verlet = World<Integrators::VerletPredict, Integrators::VerletCorrect>;
-using Kdk = World<Integrators::KdkKickDrift, Integrators::KdkKick>;
+using Verlet = World<Integrators::VerletPredict, Integrators::Cpu::VerletPredict, Integrators::VerletCorrect,
+                     Integrators::Cpu::VerletCorrect>;
+using Kdk =
+    World<Integrators::KdkKickDrift, Integrators::Cpu::KdkKickDrift, Integrators::KdkKick, Integrators::Cpu::KdkKick>;
 
 }
 
 TEST(Integrators_verletMovesMobileParticles, Lattice::Fixture) {
     Verlet world{{{0, 0, 0}, {5, 5, 5}}, {{1, 2, 0}, {1, 1, 1}}, 1.0f, 1};
-    world.timestep.dt = 0.5f;
+    world.dt = 0.5f;
     world.program.run();
     const auto position = world.get<Pos>(0);
     REQUIRE((std::abs(position.x - 0.5f) < 1e-6f && std::abs(position.y - 1.0f) < 1e-6f), "mobile particle moved");
@@ -118,7 +120,7 @@ void followsConstantForce() {
     Scheme world{{{0, 0, 0}, {5, 5, 5}}, {{1, 0, 0}, {1, 1, 1}}, 0.5f, 1};
     world.forces.constant = {0, 4, 0};
     world.start();
-    world.timestep.dt = 0.1f;
+    world.dt = 0.1f;
     for (int step = 0; step < 50; ++step) world.program.run();
     const float t = 5.0f;
     const auto position = world.template get<Pos>(0);
@@ -137,7 +139,7 @@ TEST(Integrators_kdkMatchesVerletOnSpring, Lattice::Fixture) {
     const auto run = []<class Scheme>(Scheme&& world) {
         world.forces.spring = 1.0f;
         world.start();
-        world.timestep.dt = 0.05f;
+        world.dt = 0.05f;
         for (int step = 0; step < 400; ++step) world.program.run();
         return std::pair{world.template get<Pos>(0).x, world.template get<Vel>(0).x};
     };

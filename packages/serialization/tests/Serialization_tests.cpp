@@ -11,7 +11,8 @@
 #include <stdio/YamlParser.hpp>
 #include <stdio/LoaderAPI.hpp>
 #include <data/Color.hpp>
-#include <data/NamedSoA.hpp>
+#include <data/Rows.hpp>
+#include <transfercpu/Domain.hpp>
 #include <type_traits>
 
 using namespace Lattice;
@@ -672,17 +673,28 @@ struct Tint {
     static constexpr std::string_view name = "Tint";
 };
 
-struct Elements final : Data::NamedSoA {
-    Elements() {
-        addCol<Element>();
-        addCol<Mass>();
-        addCol<Valence>();
-        addCol<Tint>();
-        setKey<Element>();
-    }
+struct ElementRow { using Columns = std::tuple<Element, Mass, Valence, Tint>; };
+
+/// Host memory of the table, before the table.
+struct Memory {
+    struct Inline final : Transfer::ExecutorAPI {
+        bool post(std::function<void()> task) override {
+            task();
+            return true;
+        }
+    } executor;
+    Transfer::Cpu::Domain domain{{1}, executor};
 };
 
-void composeTableRun(NodeBuild root) { root.emplace<Elements, Data::NamedSoA, Table>("data"); }
+struct Elements final : Memory, Data::Rows {
+    Elements() : Rows(domain) {
+        add<ElementRow>();
+        setKey<Element>();
+    }
+    ~Elements() { table().close(); }
+};
+
+void composeTableRun(NodeBuild root) { root.emplace<Elements, Data::Rows, Table>("data"); }
 }
 
 // `Elements = "file.tsv"`, a list of files, or the rows in place; the user layer keeps the path.
@@ -694,7 +706,7 @@ TEST(Serialization_tableValue, Lattice::Fixture) {
     const auto first = nodes.builder.add(f.root, nodes.blueprints.resolve("TableRun"), "first");
     const auto second = nodes.builder.add(f.root, nodes.blueprints.resolve("TableRun"), "second");
     const auto data = [&](NodeId run) { return NodeBuild{run, nodes}.require<Elements>("data"); };
-    writeFile(f.directory / "config/Data/a.tsv", "[NamedSoA]\n#target\tElements\n\nElement\tMass\nH\t1.008\nHe\t4\n");
+    writeFile(f.directory / "config/Data/a.tsv", "[Rows]\n#target\tElements\n\nElement\tMass\nH\t1.008\nHe\t4\n");
     writeFile(f.directory / "config/Data/b.tsv", "Element\tValence\nH\t1\nLi\t1\n");
     writeFile(f.directory / "config/Data/bad.tsv", "Element\tCharge\nH\t1\n");
     writeFile(f.directory / "config/tables.toml", R"toml(

@@ -17,6 +17,7 @@ struct Look {
     color: Attribute,
     material: Material,
     scale: vec4<f32>,       // x — radius scale
+    rows: vec4<u32>,        // words of the rows: x — of the elements, y — of the table
 };
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(1) var<uniform> look: Look;

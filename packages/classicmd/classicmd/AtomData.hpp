@@ -3,7 +3,7 @@
 #include <array>
 #include <string_view>
 #include <data/Color.hpp>
-#include <data/NamedSoA.hpp>
+#include <data/Rows.hpp>
 
 #include "Atoms.hpp"
 
@@ -28,14 +28,14 @@ struct Radius {
     static constexpr std::string_view name = "Radius";
 };
 
-class AtomData final : public Data::NamedSoA {
+/// The properties of an element: the columns of one field, a row per element.
+struct ElementRow { using Columns = std::tuple<Element, Mass, Valence, Color, Radius>; };
+
+/// The elements, by name (`Element`): a table of one part in the memory of the simulation's CPU.
+class AtomData final : public Data::Rows {
 public:
-    AtomData() {
-        addCol<Element>();
-        addCol<Mass>();
-        addCol<Valence>();
-        addCol<Color>();
-        addCol<Radius>();
+    explicit AtomData(Transfer::DomainAPI& memory) : Rows(memory) {
+        add<ElementRow>();
         setKey<Element>();
     }
 };

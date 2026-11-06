@@ -18,14 +18,16 @@ struct SphereLook {
     Attribute x, y, z, kind, radius, color;
     Material material;
     glm::vec4 scale{0.5f, 0.0f, 0.0f, 0.0f}; // x — radius scale
+    glm::uvec4 rows{0};                      // words of the rows: x — of the elements, y — of the table
 };
 
-static_assert(sizeof(SphereLook) == 160);
+static_assert(sizeof(SphereLook) == 176);
 
 /// What a sphere renderer draws: blocks of columns on the GPU — the elements (a row per
 /// sphere) and the table they may index — and how they look. Owned above the renderer.
 struct SphereData {
-    std::shared_ptr<const Transfer::ReadLease> elements; // a version of the elements' columns
+    std::shared_ptr<const Transfer::ReadLease> elements; // a version of the elements' first field
+    std::shared_ptr<const Transfer::ReadLease> second;   // a version of their second field, or none
     size_t rows; // instances to draw: the capacity of the elements' version; rows past its own are skipped
     std::shared_ptr<const Transfer::ReadLease> table; // a version of the table, or none
     const SphereLook& look;

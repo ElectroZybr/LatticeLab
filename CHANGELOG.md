@@ -4,6 +4,28 @@
 
 ## Не выпущено
 
+- **исправлено** Документация согласована с текущим шагом ClassicMD: схемы интеграторов,
+  поля частей и ограничения публикации, TCP/UCX, прогресс работ и статусы Roadmap;
+  заменённые решения в планах отмечены явно, Кулон отделён от возможностей текущего пакета.
+
+- **сломано** Ядра половин интеграторов — обычные классы `Integrators::Cpu::VerletPredict`,
+  `VerletCorrect`, `KdkKickDrift`, `KdkKick` и те же в `Integrators::Wgpu`, без шаблона `Half` и
+  специализаций; `Integrators::Timestep` удалён — модели половин держат `const float& dt`
+  схемы (`Scheme::dt`).
+- **сломано** `ParticlePublisher` удалён: `ParticleSource<Kind>` публикует поля `Pos` и вида частей
+  читателям без копии (`Data::Publication`), `ParticleSourceAPI::particles()` — публикация.
+  `Spheres` рисуют по частям из одного-двух полей части (`Spheres::Part`); у `Attribute` —
+  номер поля, у шейдера — вторая привязка элементов.
+- **добавлено** `Data::Publication` — поля таблицы для читателей в согласованной точке;
+  `FieldInput` над публикацией.
+- **сломано** Одна таблица вместо трёх: `Data::SoA`, `NamedSoA`, прежние `Data::Table`,
+  `TableInput`, `TableView`, `ColumnsBlock` и `Data::Parts` удалены. `Data::Table` — части и поля
+  из колонок любых типов (по тегу или во время работы), версии на (поле, часть), рост ёмкости
+  (`reserve`); буфер поля — блоки колонок, заголовок со строками в конце. `Data::Rows` — таблица
+  одной части как `Lattice::Table` со строками по ключу; `Data::FieldInput` — поле в домене
+  читателя. `AtomData` — `Rows` с одним полем; `ParticleSourceAPI` отдаёт таблицы частиц и видов,
+  рендер читает поля без копии видов. TSV-справочники — раздел `[Rows]`.
+- **добавлено** `Transfer::Versions::relayout` — новая раскладка следующих версий.
 - **сломано** Удалены шаг над одной таблицей и его стадии: `ParticleDynamics::ParticleStorage`,
   `BoundaryCondition`, `ForceField`; `Boundaries::Cpu::PeriodicWrap`, `HardWalls`, `SoftWalls`,
   `Boundaries::ParticleLayout`; `ForceFields::Cpu::PairForces` (`StableStep` — у

@@ -6,9 +6,8 @@ Header-only библиотека (`libs/`, цель `ParticleDynamics`): обы�
 | Файл | Содержимое |
 |---|---|
 | `Fields.hpp` | теги полей `Pos`, `Vel`, `Force` (колонки x, y, z) и `InvMass` |
-| `Particles.hpp` | `Particles` — части с полями (`Data::Parts`) и подвижными строками каждой части: подвижные первыми |
+| `Particles.hpp` | `Particles` — части с полями (`Data::Table`) и подвижными строками каждой части: подвижные первыми |
 | `IntegratorAPI.hpp` | схема шага: её половины — стадии-дети её узла; первые `before()` идут до остальных стадий шага, прочие — после |
-| `ParticleSource.hpp` | `ParticleSourceAPI` — позиции и виды частиц как Dataset для читателей; `publish` — блок колонок одной версией |
-| `ParticlePublisher.hpp` | `ParticlePublisher<Kind>` — стадия публикации: последние версии `Pos` и поля вида `Kind` всех частей (`Particles`) подряд новой версией таблицы, таблица видов — при её изменении; отдаёт `ParticleSourceAPI` |
+| `ParticleSource.hpp` | `ParticleSourceAPI` — частицы для читателей: поля частей, опубликованные в конце шага (`Data::Publication`), и таблица видов; `ParticleSource<Kind>` — стадия этой точки: последние версии `Pos` и `Kind` всех частей уходят читателям без копии |
 
 Сетка соседей вернётся вместе с `Space` ([границы](../../docs/ru/plans/Simulation.md#границы-симуляции)).

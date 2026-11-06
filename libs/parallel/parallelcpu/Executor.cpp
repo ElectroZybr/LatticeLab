@@ -15,7 +15,7 @@ void Executor::setStages(std::vector<Stage> stages) {
 }
 
 Transfer::ReadLease Executor::latest(std::type_index field, uint32_t part) {
-    auto& versions = parts_.field(field, part);
+    auto& versions = table_.field(field, part);
     const auto version = versions.source().latest();
     if (!version) throw Error("field '{}' of part {} has no version yet", field.name(), part);
     const auto delivery = versions.read(*version, memory_);
@@ -30,7 +30,7 @@ void Executor::run() {
     if (stale_) {
         std::vector<StageAccess> access;
         for (const auto& stage : stages_) access.push_back(stage.model->access());
-        program_ = build(access, parts_.count());
+        program_ = build(access, table_.count());
         stale_ = false;
     }
     std::vector<std::pair<Name, Transfer::ReadLease>> start;
@@ -47,24 +47,24 @@ void Executor::run() {
             stage.model->prepare();
             prepared[instruction.stage] = true;
         }
-        PartIo io{instruction.part, parts_.rows(instruction.part)};
+        PartIo io{instruction.part, table_.rows(instruction.part)};
         reads.clear();
         reads.reserve(instruction.inputs.size());
         for (const auto& input : instruction.inputs) {
             const auto& lease =
                 input.name.stepStart ? start[held++].second : reads.emplace_back(latest(input.name.field, input.part));
-            io.input(input.name.tag, input.part, lease, parts_.rows(input.part));
+            io.input(input.name.tag, input.part, lease, table_.rows(input.part));
         }
         writes.clear();
         writes.reserve(instruction.outputs.size());
         for (const auto& output : instruction.outputs) {
-            auto write = parts_.field(output.field, instruction.part).write(memory_);
+            auto write = table_.field(output.field, instruction.part).write(memory_);
             if (!write) throw Error("no free buffer for field '{}' of part {}", output.text, instruction.part);
             io.output(output.tag, writes.emplace_back(std::move(*write)));
         }
         Cpu::run(team_, *stage.kernel, io);
         for (size_t i = 0; i < writes.size(); ++i)
-            parts_.field(instruction.outputs[i].field, instruction.part).publish(std::move(writes[i]));
+            table_.field(instruction.outputs[i].field, instruction.part).publish(std::move(writes[i]));
     }
 }
 

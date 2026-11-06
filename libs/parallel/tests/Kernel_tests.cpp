@@ -52,7 +52,7 @@ public:
 };
 
 template<class Tag>
-Transfer::Snapshot fill(Data::Parts& parts, size_t part, Transfer::DomainAPI& domain, float value) {
+Transfer::Snapshot fill(Data::Table& parts, size_t part, Transfer::DomainAPI& domain, float value) {
     auto write = parts.field<Tag>(part).write(domain);
     const auto view = Data::Cpu::write<Tag>(*write, parts.rows(part));
     [&]<class... C>(std::tuple<C...>*) {
@@ -68,7 +68,7 @@ Transfer::Snapshot fill(Data::Parts& parts, size_t part, Transfer::DomainAPI& do
 TEST(Parallel_cpu_kernel_over_a_part, Lattice::Fixture) {
     Inline executor;
     Transfer::Cpu::Domain host{{1}, executor};
-    Data::Parts atoms{{.parts = 2, .capacity = 16}};
+    Data::Table atoms{{.parts = 2, .capacity = 16}};
     atoms.add<Pos>();
     atoms.add<Vel>();
     atoms.setRows(0, 3);

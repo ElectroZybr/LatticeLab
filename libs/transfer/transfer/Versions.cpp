@@ -52,6 +52,11 @@ Versions::Reader& Versions::reader(const Snapshot& version, DomainAPI& to) {
     return readers_.emplace_back(from, into, std::move(replica), std::move(link));
 }
 
+void Versions::relayout(Layout layout) {
+    layout_ = layout;
+    writers_.clear();
+}
+
 TransferStats Versions::stats() const {
     TransferStats total;
     for (const auto& reader : readers_) {

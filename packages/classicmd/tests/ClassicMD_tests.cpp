@@ -13,7 +13,7 @@
 #include <forcefieldscpu/Stages.hpp>
 #include <integrators/Stages.hpp>
 #include <parallelcpu/Executor.hpp>
-#include <particledynamics/ParticlePublisher.hpp>
+#include <particledynamics/ParticleSource.hpp>
 #include <tasks/Team.hpp>
 #include <transfercpu/Domain.hpp>
 
@@ -81,8 +81,8 @@ struct World {
     Boundaries::Cpu::WallLaws laws{domain};
     Tasks::Pool pool{4};
     Tasks::Team team{pool, 0, 64};
-    Integrators::Timestep timestep;
-    Integrators::VerletPredict predict{timestep};
+    float dt = 0.01f;
+    Integrators::VerletPredict predict{dt};
     Integrators::Cpu::VerletPredict predictCpu{predict, atoms};
     Boundaries::Wrap wrap{domain.space()};
     Boundaries::Cpu::Wrap wrapCpu{wrap, atoms};
@@ -92,11 +92,11 @@ struct World {
     Boundaries::Cpu::WallForce wallForceCpu{wallForce, atoms};
     ForceFields::Pairs pairs{domain.space()};
     ForceFields::Cpu::Pairs pairsCpu{pairs, atoms};
-    Integrators::VerletCorrect correct{timestep};
+    Integrators::VerletCorrect correct{dt};
     Integrators::Cpu::VerletCorrect correctCpu{correct, atoms};
     Parallel::Cpu::Executor program{atoms.parts(), memory, team};
     Lattice::Pipeline publish, step;
-    ParticleDynamics::ParticlePublisher<ClassicMD::DataId> particles{atoms, memory.provider()};
+    ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms, memory};
     Boundaries::Cpu::BoundaryPublisher boundaries{domain, memory.provider()};
 };
 
@@ -110,17 +110,18 @@ Boundaries::Published publishedBoundaries(Boundaries::BoundarySourceAPI& source)
 TEST(ClassicMD_stepRunsThroughTheProgram, Lattice::Fixture) {
     World world;
     world.place({0, 0, 0}, {1, 10, 0});
-    world.timestep.dt = 0.01f;
+    world.dt = 0.01f;
     world.step.run();
     REQUIRE((world.all<Pos>()[0].y > 0.0f), "the step moved the atom");
     REQUIRE((world.program.program().instructions.size() == 5), "five stages over one part");
-    const auto& columns = world.particles.particleColumns();
-    REQUIRE((columns.indices().size() == 4 && columns.entries()[1].name == "y"), "x, y, z, DataId");
-    const auto lease = world.particles.particles().latest()->read();
-    const auto block = Transfer::Cpu::map(lease);
-    float publishedY = 0.0f;
-    std::memcpy(&publishedY, block.data() + columns.offset(1, lease.storage().layout()), sizeof(publishedY));
-    REQUIRE((block[0] == std::byte{1} && publishedY > 0.0f), "the step is published: one row, y moved");
+    auto& publication = world.particles.particles();
+    const auto pos = world.atoms.parts().id<Pos>();
+    REQUIRE((publication.fields() == std::vector{pos, world.atoms.parts().id<ClassicMD::DataId>()}),
+            "positions and kinds are published");
+    const auto version = publication.source(pos, 0).latest();
+    REQUIRE((version && version->stamp() == world.atoms.parts().field<Pos>(0).source().latest()->stamp() &&
+             Data::Cpu::read<Pos>(version->read(), 1).column<Pos::Y>()[0] > 0.0f),
+            "the step is published: its last positions, without a copy");
     const auto published = publishedBoundaries(world.boundaries);
     REQUIRE((published.space.size() == world.domain.space().size() &&
              published.program.code.size() == world.domain.geometry().program().code.size()),
@@ -131,7 +132,7 @@ TEST(ClassicMD_atomsStayInsideAndKeepTheirEnergy, Lattice::Fixture) {
     World world{3};
     world.fill(500, 0.05f, 2.0f);
     REQUIRE((world.all<Pos>().size() == 500), "the region is filled");
-    world.timestep.dt = 0.005f;
+    world.dt = 0.005f;
     const float before = world.kineticEnergy();
     for (int i = 0; i < 4000; ++i) world.step.run();
     REQUIRE((world.deepest() > -1e-3f), "no atom leaves the region");
@@ -142,7 +143,7 @@ TEST(ClassicMD_atomsStayInsideAndKeepTheirEnergy, Lattice::Fixture) {
 TEST(ClassicMD_wallsFollowTheDomainAndTheirLaws, Lattice::Fixture) {
     World world;
     world.fill(300, 0.05f, 2.0f);
-    world.timestep.dt = 0.005f;
+    world.dt = 0.005f;
     const auto version = world.boundaries.boundaries().latest()->stamp().version;
     world.domain.setShape(Boundaries::Shape::sphere(1.0f));
     world.step.run();
@@ -160,7 +161,7 @@ TEST(ClassicMD_wallsFollowTheDomainAndTheirLaws, Lattice::Fixture) {
 TEST(ClassicMD_hardWallReflectsWithRestitution, Lattice::Fixture) {
     World world;
     world.place({0, 0, 0}, {1, 0, 0});
-    world.timestep.dt = 0.01f;
+    world.dt = 0.01f;
     world.laws.setRestitution(0.5f);
     for (int i = 0; i < 200; ++i) world.step.run();
     const auto position = world.all<Pos>()[0];
@@ -173,7 +174,7 @@ TEST(ClassicMD_hardWallReflectsWithRestitution, Lattice::Fixture) {
 TEST(ClassicMD_softWallTurnsTheAtomBeforeTheSurface, Lattice::Fixture) {
     World world;
     world.place({0, 0, 0}, {1, 0, 0});
-    world.timestep.dt = 0.005f;
+    world.dt = 0.005f;
     REQUIRE((world.laws.setLaw("soft").has_value()));
     world.laws.setRange(0.3f);
     world.laws.setStiffness(200.0f);
@@ -193,7 +194,7 @@ TEST(ClassicMD_pairForcesKeepTheTotalEnergy, Lattice::Fixture) {
     World world{2, true};
     world.fill(300, 0.05f, 1.0f, world.pairs.potential.sigma);
     REQUIRE((world.all<Pos>().size() == 300));
-    world.timestep.dt = ForceFields::Pairs::StableStep;
+    world.dt = ForceFields::Pairs::StableStep;
     const auto total = [&] {
         std::vector<float> x, y, z;
         for (const glm::vec3 p : world.all<Pos>()) x.push_back(p.x), y.push_back(p.y), z.push_back(p.z);
@@ -209,10 +210,13 @@ TEST(ClassicMD_pairForcesKeepTheTotalEnergy, Lattice::Fixture) {
 }
 
 TEST(ClassicMD_atomDataHasNamedRows, Lattice::Fixture) {
-    ClassicMD::AtomData data;
+    Inline executor;
+    Transfer::Cpu::Domain memory{{1}, executor};
+    ClassicMD::AtomData data{memory};
     const size_t h = data.addRow("H");
-    data.at<ClassicMD::Mass>(h) = 1.008f;
-    REQUIRE((data.requireRow("H") == h && data.columns() == 5), "atom data");
+    data.set<ClassicMD::Mass>(h, 1.008f);
+    REQUIRE((data.requireRow("H") == h && data.at<ClassicMD::Mass>(h) == 1.008f && data.columns() == 5), "atom data");
+    data.table().close();
 }
 
 /// Rows of a part split over threads give the same atoms, bit for bit. 4096 rows a part: the
