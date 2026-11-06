@@ -7,7 +7,7 @@ Operation/OperationSource лежат в публичных заголовках;
 поддерживает close/drain. Реализации — CPU и Transfer.wgpu (native completion,
 CPU↔GPU/GPU↔GPU); exact и сеть — в планах. Пользовательский CPU-сценарий и текущее
 состояние — в [README библиотеки](../../../libs/transfer/README.md), задачи — в
-[плане](../plans/Execution.md#передача-данных).
+[плане](../plans/Data.md#передача-данных).
 
 ## Два способа подключения
 

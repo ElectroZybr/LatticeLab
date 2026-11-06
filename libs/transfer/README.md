@@ -4,7 +4,7 @@
 `Lattice::Exception`, `Transfer.cpu` добавляет host-память. Runtime Lattice, пакеты,
 WGPU и фоновые потоки не подключаются. Проект расширения —
 [DataTransfer](../../docs/ru/articles/DataTransfer.md),
-[план](../../docs/ru/plans/Execution.md#передача-данных).
+[план](../../docs/ru/plans/Data.md#передача-данных).
 Публичная граница описана в [контрактах внешних адаптеров](../../docs/ru/articles/DataTransferAdapters.md),
 одинаково используемых напрямую и через compose.cpp пакета Lattice.
 

@@ -88,7 +88,7 @@ auto there = atoms.field<Pos>(part).read(version, gpu);     // именно эт
   не новая эпоха ([ёмкость вместо размера](Placement.md#что-для-этого-нужно)).
 - Пул на (часть, поле, домен): 2 буфера — пишется новая версия, читается прошлая; 3 — если
   читатель держит версию дольше шага (рендер). Бюджет домена —
-  [память под неизменяемость](../plans/Execution.md#передача-данных).
+  [память под неизменяемость](../plans/Data.md#передача-данных).
 - Виды: на CPU — `span` колонок поля, ядра остаются как сейчас; на GPU — привязка буфера и
   смещения колонок.
 - Лимит `maxStorageBuffersPerShaderStage` адаптера должен покрывать поля стадий: Verlet
@@ -102,7 +102,7 @@ auto there = atoms.field<Pos>(part).read(version, gpu);     // именно эт
 | Гало | так же | так же | только строки у границы: Region → Projection | [соседство и halo](Placement.md#соседство-и-halo) |
 | Результат задачи | не копируется | остаётся в домене записи | — | StarPU: запись делает копию единственной (OWNER), [coherency.h:39](https://github.com/starpu-runtime/starpu/blob/5d217c323bb38257c3007eef58bc2f236b257a1d/src/datawizard/coherency.h#L39) |
 | Старые копии | при нехватке бюджета | вытесняются | LRU; закреплённые и единственная копия нужной версии не трогаются | StarPU [`_starpu_memchunk_recently_used`](https://github.com/starpu-runtime/starpu/blob/5d217c323bb38257c3007eef58bc2f236b257a1d/src/datawizard/memalloc.c#L1881), [reclaim](https://github.com/starpu-runtime/starpu/blob/5d217c323bb38257c3007eef58bc2f236b257a1d/src/datawizard/memalloc.c#L1169) |
-| Публикация для читателей | в согласованной точке, обычно конец шага | домены читателей | набор версий всех частей шага N; Link exact или latest | [согласованные наборы](../plans/Execution.md#передача-данных) |
+| Публикация для читателей | в согласованной точке, обычно конец шага | домены читателей | набор версий всех частей шага N; Link exact или latest | [согласованные наборы](../plans/Data.md#передача-данных) |
 | Контрольная точка | раз в K шагов | нода-приятель | все поля частей; держится до следующей точки | Charm++ [`ckmemcheckpoint.C`](https://github.com/charmplusplus/charm/blob/01b5fd7bb858b24bce6f297973ce700b55ca4304/src/ck-core/ckmemcheckpoint.C#L1-L37) |
 | Переезд части | после балансировки | новый дом | обычный довоз входа: следующая задача части читает версию из старого дома | — |
 | Длинная копия | всегда | по маршруту | кусками; куски идут по переходам одновременно | Realm: IB по 64 КБ [transfer.cc:49](https://github.com/StanfordLegion/legion/blob/aea587e157abff12f7d089c81f29cd3a8b993a2b/realm/src/realm/transfer/transfer.cc#L49), учёт кусков [`update_bytes_read`/`write`](https://github.com/StanfordLegion/legion/blob/aea587e157abff12f7d089c81f29cd3a8b993a2b/realm/src/realm/transfer/channel.cc#L1846-L1880) |
@@ -317,7 +317,7 @@ Program build(std::span<const StageAccess> stages, size_t parts);
 - Управление идёт по Control Channel (ZeroMQ), он уже есть. Для данных предусмотрен сетевой
   транспорт Transfer: базовый TCP на всех ОС, UCX — дополнительный бэкенд для Linux там,
   где он даёт выигрыш. Контракт и выбор транспорта — в [Cluster](Cluster.md#передача-данных-между-нодами)
-  и [плане бэкендов](../plans/Execution.md#бэкенды-транспорта).
+  и [плане бэкендов](../plans/Cluster.md#бэкенды-транспорта).
 - Удалённое устройство — цель размещения: сводка ноды уже отдаёт её устройства; память удалённого
   домена — Replica на той ноде.
 - Маршрут GPU A → host A → сеть → host B → GPU B — цепочка переходов с кусками, как в Realm

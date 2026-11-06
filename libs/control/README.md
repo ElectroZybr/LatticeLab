@@ -1,7 +1,7 @@
 # Control
 
 Сеть управления между нодами ([проект](../../docs/ru/articles/Cluster.md#сеть-управления),
-[план](../../docs/ru/plans/Execution.md#несколько-машин)): двоичные сообщения поверх ZeroMQ.
+[план](../../docs/ru/plans/Cluster.md#несколько-машин)): двоичные сообщения поверх ZeroMQ.
 Обычный C++ без runtime. Подключение: `#include <control/Endpoint.hpp>`, в xmake —
 `add_deps("Control")`.
 
