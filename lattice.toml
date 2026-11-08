@@ -4,4 +4,4 @@ Nodes = "on"
 ClassicMD.Universe1 = "on"
 Shell = ["on", "host"]
 CLI = ["on"]
-# Bench = "on"
+Checks = "on"

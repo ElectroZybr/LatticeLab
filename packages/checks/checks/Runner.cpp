@@ -1,4 +1,4 @@
-#include "Benchmarks.hpp"
+#include "Runner.hpp"
 
 #include <algorithm>
 #include <format>
@@ -41,7 +41,7 @@ std::string resultName(std::string_view title, size_t index) {
 
 }
 
-void Benchmarks::run(Lattice::ActionContext& context, std::optional<std::string> name) {
+void Runner::run(Lattice::ActionContext& context, std::optional<std::string> name) {
     const auto progress = [this](const auto& sample) { onProgress(sample); };
     if (!name) {
         auto results = runWithProgress(progress, [] { Lattice::Benchmarks::runAll(); });
@@ -52,16 +52,16 @@ void Benchmarks::run(Lattice::ActionContext& context, std::optional<std::string>
     writeResults(context, *name, results);
 }
 
-void Benchmarks::view(Lattice::ActionContext& context, std::string name) const {
+void Runner::view(Lattice::ActionContext& context, std::string name) const {
     for (const auto& [resultName, table] : results_)
         if (resultName == name) {
             context.present(static_cast<const Lattice::Table&>(table));
             return;
         }
-    throw Lattice::Exception<Benchmarks>("Result '{}' not found", name);
+    throw Lattice::Exception<Runner>("Result '{}' not found", name);
 }
 
-void Benchmarks::list(Lattice::ActionContext& context) {
+void Runner::list(Lattice::ActionContext& context) {
     const auto groups = Lattice::Benchmarks::groups();
     const auto entries = Lattice::Benchmarks::list();
     Lattice::TreeFormatter tree("Benchmarks");
@@ -92,8 +92,8 @@ void Benchmarks::list(Lattice::ActionContext& context) {
     context.emit(Lattice::Value{tree.format().render()});
 }
 
-void Benchmarks::writeResults(Lattice::ActionContext& context, std::string_view title,
-                              std::span<const Lattice::Benchmarks::BenchResult> results) {
+void Runner::writeResults(Lattice::ActionContext& context, std::string_view title,
+                          std::span<const Lattice::Benchmarks::BenchResult> results) {
     if (results.empty()) {
         context.emit(Lattice::Value{std::format("{}: no results", title)});
         return;
@@ -151,7 +151,7 @@ void Benchmarks::writeResults(Lattice::ActionContext& context, std::string_view 
     context.emit(Lattice::Value{output.render()});
 }
 
-void Benchmarks::onProgress(const Lattice::Benchmarks::SampleResult& progress) {
+void Runner::onProgress(const Lattice::Benchmarks::SampleResult& progress) {
     auto line = Lattice::TextFormatter::format("\r<mut><light><b>{:<15}<//> <a2>N</>: {:<8} "
                                                "<a>{:<12}</>: {:>4}",
                                                benchmarkName(progress.group, progress.name), progress.n, progress.stage,

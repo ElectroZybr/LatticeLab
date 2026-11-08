@@ -1,19 +1,19 @@
--- Benchmark runner infrastructure over Lattice BmRunner.
-target("Bench.core")
+-- Runs checks of any kind by name, knowing nothing of what they check.
+target("Checks.core")
     set_kind("static")
-    add_files("latticebench/*.cpp")
+    add_files("checks/*.cpp")
     add_includedirs(".", {public = true})
     add_deps("Lattice", {public = true})
     add_packages("lbm-runner", {public = true})
 
-target("Bench")
+target("Checks")
     set_kind("shared")
     add_files("compose.cpp")
-    add_deps("Bench.core")
+    add_deps("Checks.core")
     -- The run path of lbm-runner does not pass through the static core.
     add_packages("lbm-runner")
 
-target("Bench.tests")
+target("Checks.tests")
     add_rules("lab.test")
     add_files("tests/*.cpp")
-    add_deps("Bench.core")
+    add_deps("Checks.core")

@@ -12,7 +12,7 @@
 
 /// Runs registered Lattice benchmarks and keeps their result tables.
 /// Infrastructure object: actions are exported by composition.
-class Benchmarks final {
+class Runner final {
 public:
     /// Run one benchmark (or group) by name, or all of them.
     void run(Lattice::ActionContext& context, std::optional<std::string> name);

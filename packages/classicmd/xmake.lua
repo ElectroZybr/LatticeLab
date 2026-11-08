@@ -16,7 +16,7 @@ target("ClassicMD.tests")
     add_rules("lab.test")
     add_files("tests/*.cpp", "../nodes/nodes/Network.cpp", "../nodes/nodes/KnownNodes.cpp")
     add_includedirs("../nodes")
-    add_deps("ClassicMD.core", "Lattice", "Control", "StdIo.core", "CLI.core")
+    add_deps("ClassicMD.core", "Lattice", "Control", "Fabric", "Topology", "StdIo.core", "CLI.core")
     -- The real packages, loaded by the composition test.
     add_deps("ClassicMD", "Nodes", "StdIo", {inherit = false})
     add_packages("lattice-logger")

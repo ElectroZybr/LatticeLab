@@ -94,6 +94,19 @@ public:
 
     const std::vector<Device>& devices() const noexcept { return devices_; }
 
+    /// What a bench measured between the host and a device; a device unknown here is ignored.
+    void setMeasured(const std::string& device, const Topology::Measured& toDevice,
+                     const Topology::Measured& fromDevice) {
+        const auto host = graph_.find({node(), hostName_});
+        const auto target = graph_.find({node(), device});
+        if (!host || !target) return;
+        for (const auto edge : graph_.edges()) {
+            const auto& at = graph_.edgeAt(edge);
+            if (at.from == *host && at.to == *target) graph_.setMeasured(edge, toDevice);
+            if (at.from == *target && at.to == *host) graph_.setMeasured(edge, fromDevice);
+        }
+    }
+
     /// The ready nodes now: an edge from this host to each; a node no longer ready loses its edge.
     void setPeers(const std::vector<Peer>& peers) {
         // An edge goes with its node, and with a domain forgotten or replaced under it.

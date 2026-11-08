@@ -10,6 +10,7 @@
 #include <Lattice/Composition.hpp>
 #include <Lattice/Lattice.hpp>
 #include <cli/CLI.hpp>
+#include <bench/EdgeBench.hpp>
 #include <cli/Command.hpp>
 #include <lattice-logger/Logger.hpp>
 #include <lattice-tools/TableFormatter.hpp>
@@ -137,6 +138,23 @@ std::vector<Nodes::Router::Device> devicesOf(Lattice::NodeSystem& runtime, Latti
         }
     }
     return devices;
+}
+
+// `Bench` runs the edge benches on the host and the first GPU of this node.
+void setEdgeBenchTarget(Lattice::NodeSystem& runtime, Lattice::NodeId self) {
+    const auto cpuType = runtime.blueprints.find<Machine::CpuDevice>();
+    const auto gpuType = runtime.blueprints.find<Machine::GpuDevice>();
+    Nodes::EdgeBench::Target target;
+    for (const auto child : runtime.registry.children(self)) {
+        if (cpuType != Lattice::InvalidBlueprintId)
+            if (auto* cpu = static_cast<Machine::CpuDevice*>(runtime.factory.resolve(child, cpuType));
+                cpu && cpu->host())
+                target.host = &cpu->memory();
+        if (gpuType != Lattice::InvalidBlueprintId && !target.gpu)
+            if (auto* gpu = static_cast<Machine::GpuDevice*>(runtime.factory.resolve(child, gpuType)))
+                target.gpu = &gpu->memory();
+    }
+    Nodes::EdgeBench::setTarget(target.host && target.gpu ? std::optional{target} : std::nullopt);
 }
 
 std::string rate(double bytesPerSecond) { return std::format("{:.2f} GB/s", bytesPerSecond / 1e9); }
@@ -632,6 +650,7 @@ extern "C" void compose(NodeBuild root) {
             if (const auto node = selfNode(); node != Lattice::InvalidNodeId) {
                 self.setSummary(describe(*runtime, node).encode());
                 router->setDevices(devicesOf(*runtime, node));
+                setEdgeBenchTarget(*runtime, node);
             }
             // Interfaces come and go while the program runs: the cards are looked up anew now and then.
             if (now >= *nextCards) {
@@ -754,6 +773,40 @@ extern "C" void compose(NodeBuild root) {
     topology.action("topology", [network = network.get()](Nodes::Router& self, Lattice::ActionContext& context) {
         context.emit(Lattice::Value{text(self.graph(), *network)});
     });
+    // The edges between the host and each GPU or one of them, by the benches: they block for seconds, as databench.
+    topology.action<std::optional<std::string>>(
+        "measure",
+        [runtime, selfNode](Nodes::Router& self, Lattice::ActionContext& context, std::optional<std::string> device) {
+            const auto node = selfNode();
+            if (node == Lattice::InvalidNodeId) throw std::runtime_error("this node has no devices yet");
+            const auto cpuType = runtime->blueprints.find<Machine::CpuDevice>();
+            const auto gpuType = runtime->blueprints.find<Machine::GpuDevice>();
+            Transfer::DomainAPI* host = nullptr;
+            for (const auto child : runtime->registry.children(node))
+                if (cpuType != Lattice::InvalidBlueprintId)
+                    if (auto* cpu = static_cast<Machine::CpuDevice*>(runtime->factory.resolve(child, cpuType));
+                        cpu && cpu->host())
+                        host = &cpu->memory();
+            if (!host || gpuType == Lattice::InvalidBlueprintId) throw std::runtime_error("no host and GPU to measure");
+            std::string report;
+            for (const auto child : runtime->registry.children(node)) {
+                auto* gpu = static_cast<Machine::GpuDevice*>(runtime->factory.resolve(child, gpuType));
+                if (!gpu) continue;
+                const auto& name = runtime->registry.require(child).name;
+                if (device && *device != name && *device != self.node() + "." + name) continue;
+                const auto result = Nodes::EdgeBench::measure({host, &gpu->memory()});
+                self.setMeasured(name, result.upload, result.download);
+                const auto show = [](const Topology::Measured& way) {
+                    return std::format("{}  {}", way.bandwidth ? rate(*way.bandwidth) : "—",
+                                       way.latency ? span(*way.latency) : "—");
+                };
+                report += std::format("{}  up {}   down {}\n", name, show(result.upload), show(result.download));
+            }
+            if (report.empty())
+                throw std::runtime_error(device ? std::format("no GPU '{}'", *device) : "no GPU to measure");
+            context.emit(Lattice::Value{report});
+        },
+        {"device"});
     topology.action<std::string, std::string, std::string>(
         "route",
         [](Nodes::Router& self, Lattice::ActionContext& context, std::string from, std::string to, std::string size) {

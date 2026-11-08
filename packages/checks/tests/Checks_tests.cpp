@@ -1,9 +1,9 @@
 #include <lattice-test/Tests.hpp>
-// Benchmarks object without plugin loading.
+// Runner object without plugin loading.
 #include <iostream>
 #include <stdexcept>
 #include <string>
-#include <latticebench/Benchmarks.hpp>
+#include <checks/Runner.hpp>
 
 namespace {
 std::string text(const Lattice::ActionContext& context) {
@@ -14,8 +14,8 @@ std::string text(const Lattice::ActionContext& context) {
 }
 }
 
-TEST(Bench_contracts, Lattice::Fixture) {
-    Benchmarks bench;
+TEST(Checks_contracts, Lattice::Fixture) {
+    Runner bench;
     Lattice::ActionContext listed;
     bench.list(listed);
     REQUIRE((text(listed).find("Benchmarks") != std::string::npos), "list output");
@@ -27,5 +27,5 @@ TEST(Bench_contracts, Lattice::Fixture) {
     } catch (const Lattice::ExceptionBase&) { failed = true; }
     REQUIRE((failed), "unknown result is rejected");
     REQUIRE((bench.resultCount() == 0), "no results yet");
-    std::cout << "Bench: list and result lookup passed\n";
+    std::cout << "Checks: list and result lookup passed\n";
 }

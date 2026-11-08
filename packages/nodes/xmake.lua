@@ -2,9 +2,10 @@
 -- network of nodes (libs/control): other nodes are children connected by address and key.
 target("Nodes")
     set_kind("shared")
-    add_files("compose.cpp", "nodes/*.cpp")
+    add_files("compose.cpp", "nodes/*.cpp", "bench/*.cpp")
     add_includedirs(".")
     add_deps("Lattice", "Machine.wgpu", "Control", "Fabric", "Topology", "Async", "CLI.core", "StdIo.core")
+    add_packages("lbm-runner")
 
 target("Nodes.tests")
     add_rules("lab.test")

@@ -80,7 +80,7 @@ Root
 | [Graphics](../../../packages/graphics/README.md) | Ветка рендера окна: вьюпорты-сцены, камеры, частицы, сетки, свет |
 | [Actions](../../../packages/actions/README.md) | Маршрутизация ввода в действия объектов (модуль ветки Shell) |
 | [CLI](../../../packages/cli/README.md) | Консоль runtime |
-| [LatticeBench](../../../packages/latticebench/README.md) | Запуск бенчмарков из runtime |
+| [Checks](../../../packages/checks/README.md) | Запуск проверок из runtime: сейчас бенчи |
 
 Библиотеки:
 

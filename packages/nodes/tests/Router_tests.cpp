@@ -220,3 +220,17 @@ TEST(Router_realLinks, Lattice::Fixture) {
     CHECK(desk.graph().summary().version > version && Nodes::linksOf(desk.graph())[1].there.transport == "lan 10G",
           "another card replaces the passport");
 }
+
+TEST(Router_measuredByDirection, Lattice::Fixture) {
+    Nodes::Router router{"desk"};
+    router.setDevices({{"cpu0", Kind::Cpu, {}}, {"gpu0", Kind::Gpu, {}}});
+    const auto version = router.graph().summary().version;
+    router.setMeasured("gpu0", {.bandwidth = 8e9}, {.latency = std::chrono::microseconds{60}, .bandwidth = 5e9});
+    const auto links = Nodes::linksOf(router.graph());
+    REQUIRE(links.size() == 1 && links[0].back.has_value());
+    CHECK(links[0].there.measured.bandwidth == 8e9 && links[0].back->measured.bandwidth == 5e9, "each way its own");
+    CHECK(links[0].there.bandwidth == 12e9, "the passport stays");
+    CHECK(router.graph().summary().version > version, "a measure is told to others");
+    router.setMeasured("nothing", {}, {});
+    CHECK(Nodes::linksOf(router.graph())[0].there.measured.bandwidth == 8e9, "an unknown device changes nothing");
+}

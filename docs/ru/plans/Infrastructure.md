@@ -90,7 +90,7 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
   - [ ] Между устройствами — Transfer, без отдельных копий в слоях; локальная проверка двух доменов и завершения работ при переключении choice
   - [ ] Подключить заменяемые WGSL и контракт изображения из [плана интерфейса](Interface.md#рендер-распределённой-симуляции)
 
-- [ ] **Имена папок пакетов по id** — `packages/latticebench` (`Bench`), `packages/wgpu` (`WGPU`)
+- [ ] **Имена папок пакетов по id** — `packages/wgpu` (`WGPU`)
 
 ## Бенчмарки
 
@@ -178,7 +178,7 @@ xmake f -p windows --toolchain=clang-cl -y && xmake build -y && ltest
   - [ ] Windows: ядро и LatticeLab собираются; модули, которым нужна ОС, явно отключены до своих адаптеров
     - [x] LatticeLab целиком собирается clang-cl (пакеты тоже: `add_requireconfs("**", toolchains = clang-cl)` на Windows), 19 наборов тестов проходят; недостающие `#include <array>`, `path` → `string()` в `Runtime.hpp`, имя типа с `(anonymous namespace)` проходит проверку имени ядра (2026-10-31)
     - [x] Две ноды Linux ↔ Windows: handshake с CurveZMQ, `exec` в обе стороны, `message`, `left`; проверено через ssh-туннель (2026-10-31)
-    - [ ] `packages\latticebench\Bench.dll` не загружается на Windows: «не найден указанный модуль» — недостающая DLL зависимости
+    - [ ] `packages\checks\Checks.dll` не загружается на Windows: «не найден указанный модуль» — недостающая DLL зависимости
     - [ ] Связь нод по локальной сети без туннеля: входящие закрыты файрволами обеих машин (`ufw` здесь, Windows Firewall там) — правило для порта нод решает владелец машины
     - [x] `lattice-logger` и `lattice-sysinfo` собираются clang-cl: `thread_local`-логгер потока — локальная переменная функции, DLL не экспортирует его (2026-10-30)
     - [x] Ядро целиком собирается clang-cl, тесты проходят через `ltest` (2026-10-30)
