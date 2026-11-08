@@ -28,11 +28,12 @@ Target require() {
 struct Copy : Lattice::Fixture {
     static constexpr bool Reuse = true;
 
-    explicit Copy(std::size_t bytes, std::size_t slots = 1)
+    explicit Copy(std::size_t bytes, std::size_t slots = 1, std::uint64_t chunk = Transfer::Wgpu::Limits{}.chunkBytes)
         : target(require()), layout{bytes, 64, 1}, source({9, 1}, target.host->provider(), layout),
           gpuPool(target.gpu->provider(), layout), hostPool(target.host->provider(), layout),
-          transport(target.gpu->device(),
-                    {.inFlight = slots, .stagingBytes = std::max<std::uint64_t>(bytes * slots, 1)}) {
+          transport(
+              target.gpu->device(),
+              {.inFlight = slots, .stagingBytes = std::max<std::uint64_t>(bytes * slots, 1), .chunkBytes = chunk}) {
         auto write = source.write();
         if (!write) throw std::runtime_error("edge bench: no memory for the source");
         std::ranges::fill(Transfer::Cpu::map(*write), std::byte{7});
@@ -68,15 +69,21 @@ struct Copy : Lattice::Fixture {
 
 // The copy down needs data on the GPU first.
 struct Downloaded : Copy {
-    explicit Downloaded(std::size_t bytes, std::size_t slots = 1)
-        : Copy(bytes, slots), uploaded(start(*input, gpuPool)) {
+    explicit Downloaded(std::size_t bytes, std::size_t slots = 1,
+                        std::uint64_t chunk = Transfer::Wgpu::Limits{}.chunkBytes)
+        : Copy(bytes, slots, chunk), uploaded(start(*input, gpuPool)) {
         wait(uploaded.completion());
     }
     Transfer::Operation uploaded;
 };
 
+// Stages overlap when the copy goes in chunks: they are told apart only whole.
+struct WholeUpload : Copy {
+    explicit WholeUpload(std::size_t bytes) : Copy(bytes, 1, 0) {}
+};
+
 struct Duplex : Downloaded {
-    explicit Duplex(std::size_t bytes) : Downloaded(bytes, 2) {}
+    explicit Duplex(std::size_t bytes) : Downloaded(bytes, 2, 0) {}
 };
 
 using Clock = std::chrono::steady_clock;
@@ -136,8 +143,9 @@ Result runGroup() {
     disableResultCallback();
     std::optional<double> busUp, busDown, busBoth;
     setCompleteCallback([&](const BenchResult& done) {
-        if (done.name == "EdgeUpload") {
+        if (done.name == "EdgeUpload")
             measured.upload = fitted(done);
+        else if (done.name == "EdgeUploadWhole") {
             measured.uploadStages = stagesOf(done);
             busUp = perByte(done, "Transfer.In:bus");
         } else if (done.name == "EdgeDownload") {
@@ -174,14 +182,23 @@ using Lattice::Benchmarks::Trace;
 using Nodes::EdgeBench::Copy;
 using Nodes::EdgeBench::Downloaded;
 using Nodes::EdgeBench::Duplex;
+using Nodes::EdgeBench::WholeUpload;
 
 BENCH_GROUP(Edges) {
     bench.config.sizes = {4 << 10, 64 << 10, 1 << 20, 16 << 20, 64 << 20};
     bench.config.samples = 5;
 }
 
-BENCH_GROUPED(Edges, EdgeUpload, Copy, "host memory to a GPU; bytes") {
-    bench.measure<Copy>([](Copy& fixture, Trace& trace) {
+BENCH_GROUPED(Edges, EdgeUpload, Copy, "host memory to a GPU as Transfer does it; bytes") {
+    bench.measure<Copy>([](Copy& fixture, Trace&) {
+        auto operation = fixture.start(*fixture.input, fixture.gpuPool);
+        fixture.wait(operation.completion());
+        return fixture.layout.bytes;
+    });
+}
+
+BENCH_GROUPED(Edges, EdgeUploadWhole, WholeUpload, "the same in one piece: its stages, memory and bus; bytes") {
+    bench.measure<WholeUpload>([](WholeUpload& fixture, Trace& trace) {
         const auto started = Nodes::EdgeBench::Clock::now();
         auto operation = fixture.start(*fixture.input, fixture.gpuPool);
         fixture.wait(operation.completion());

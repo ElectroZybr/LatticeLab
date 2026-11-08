@@ -17,7 +17,7 @@ struct Target {
 
 void setTarget(std::optional<Target> target);
 
-/// A copy is two in a row: host memory to staging, then staging over the bus (reversed going down).
+/// A copy in one piece is two in a row: host memory to staging, then staging over the bus (reversed going down).
 struct Stages {
     std::optional<double> memory;
     std::optional<double> bus;
