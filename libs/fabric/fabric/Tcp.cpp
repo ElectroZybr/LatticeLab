@@ -1,3 +1,4 @@
+#include <array>
 #include <algorithm>
 #include <chrono>
 #include <deque>

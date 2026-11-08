@@ -2,6 +2,7 @@
 #include <boundaries/Shape.hpp>
 #include <boundariescpu/Domain.hpp>
 #include <boundarieswgpu/Stages.hpp>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <deque>

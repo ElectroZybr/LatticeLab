@@ -2,6 +2,7 @@
 #include <boundaries/Shape.hpp>
 #include <boundariescpu/Domain.hpp>
 #include <boundariescpu/Stages.hpp>
+#include <array>
 #include <cstring>
 #include <deque>
 #include <transfercpu/Domain.hpp>

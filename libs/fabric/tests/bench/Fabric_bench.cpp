@@ -1,5 +1,6 @@
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
+#include <array>
 #include <atomic>
 #include <asio.hpp>
 #include <fabric/Endpoint.hpp>

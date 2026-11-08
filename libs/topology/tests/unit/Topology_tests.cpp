@@ -57,6 +57,11 @@ TEST(Topology_domainsAndEdgesChange, Lattice::Fixture) {
     CHECK(fails([&] { graph.edge(a, 99, {.bandwidth = GB}); }), "an edge to no domain");
     graph.setCost(edge, {.latency = 2us, .bandwidth = 2 * GB});
     CHECK(near(graph.route(a, b, 2'000'000).time, 2us + 1ms), "a new cost without a new graph");
+    graph.setMeasured(edge, {.bandwidth = 4 * GB});
+    CHECK(near(graph.route(a, b, 2'000'000).time, 2us + 500us), "a measured bandwidth over the passport one");
+    CHECK(graph.edgeAt(edge).cost.bandwidth == 2 * GB, "the passport stays");
+    CHECK(fails([&] { graph.setMeasured(edge, {.bandwidth = 0.0}); }), "a measured bandwidth of zero");
+    graph.setMeasured(edge, {});
     graph.remove(b);
     CHECK(graph.edges().empty() && !graph.find({"self", "gpu0"}), "a removed domain takes its edges");
     CHECK(fails([&] { graph.name(b); }), "and is no domain any more");
@@ -161,9 +166,10 @@ TEST(Topology_nodesBySummary, Lattice::Fixture) {
     const auto before = b.summary().version;
     b.setCost(inside, {.latency = 10us, .bandwidth = 24 * GB});
     REQUIRE(b.summary().version > before, "a change of the own piece is a new version");
+    b.setMeasured(inside, {.latency = Seconds{20e-6}});
     REQUIRE(a.apply(b.summary()));
-    CHECK(near(a.route(aGpu, target, bytes).time, expected - Seconds{double(bytes) / (24 * GB)}),
-          "the new cost is used");
+    CHECK(near(a.route(aGpu, target, bytes).time, expected - Seconds{double(bytes) / (24 * GB)} + 10us),
+          "the new cost and the measured latency are used");
     CHECK(a.edges().size() == 4, "a new piece replaces, not adds");
 
     // a taking b's piece is no change of a's own piece.

@@ -181,6 +181,25 @@ public:
     /// peer when its connection becomes ready.
     void setSummary(Control::Bytes summary);
 
+    /// A node's piece of the topology as bytes (the composition encodes it): this node's own, or one
+    /// told by a peer — newer versions go on to the other ready peers, never back where they came from.
+    struct Piece {
+        std::string node;
+        uint64_t version = 0;
+        Control::Bytes bytes;
+        /// The peer it came from; 0 — this node's own.
+        Control::PeerId from = 0;
+        std::chrono::steady_clock::time_point received;
+    };
+    /// This node's piece; a new version goes to every ready peer, and to each when it becomes ready.
+    void setPiece(uint64_t version, Control::Bytes bytes);
+    /// Pieces of other nodes that came newer since the last call.
+    std::vector<Piece> pieces() { return std::exchange(freshPieces_, {}); }
+    /// Pieces known now, by node.
+    const std::unordered_map<std::string, Piece>& knownPieces() const noexcept { return pieces_; }
+    /// The node's piece is forgotten here: the node is lost or gone.
+    void dropPiece(const std::string& node) { pieces_.erase(node); }
+
     /// Shows `text` on `peer` (its log); false when the peer is not ready.
     bool message(Control::PeerId peer, const std::string& text);
     /// Where a peer's message goes: this node's log by default.
@@ -245,6 +264,8 @@ private:
     std::unordered_map<std::string, Answer> answered_;
     std::vector<SessionMessage> sessions_;
     Control::Bytes summary_;
+    std::unordered_map<std::string, Piece> pieces_;
+    std::vector<Piece> freshPieces_;
     std::vector<Neighbor> arrivals_;
 };
 

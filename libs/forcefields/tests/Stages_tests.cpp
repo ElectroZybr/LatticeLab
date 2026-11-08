@@ -1,4 +1,5 @@
 #include <lattice-test/Tests.hpp>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <deque>

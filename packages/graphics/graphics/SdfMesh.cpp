@@ -1,5 +1,6 @@
 #include "SdfMesh.hpp"
 
+#include <array>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>

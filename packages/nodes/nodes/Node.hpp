@@ -189,20 +189,47 @@ public:
         }
     }
 
-    std::string describe() {
-        if (machine_) return std::format("self {} {}, key {}", network_.name, network_.address(), network_.publicKey());
+    /// What `status` tells: this node, or another as its connection is.
+    struct Description {
+        enum class Absent { NoKey, Waiting, NotConnected, Failed };
+        bool self = false;
+        std::string name;
+        std::string address;
+        std::string key;
+        /// Another node without a connection: why; `detail` — the failure.
+        std::optional<Absent> absent;
+        std::optional<Network::State> state;
+        bool incoming = false;
+        uint64_t instance = 0;
+        std::optional<std::chrono::microseconds> latency;
+        /// A failure or a refusal, as the other side or this one said it.
+        std::string detail;
+    };
+
+    Description describe() {
+        if (machine_)
+            return {.self = true, .name = network_.name, .address = network_.address(), .key = network_.publicKey()};
+        Description result{.address = address, .key = key};
         const auto* peer = this->peer();
         if (!peer) {
-            if (const auto shown = status.read(); shown.state == Lattice::Status::State::Failed) return shown.detail;
-            return key.empty() ? "no key" : address.empty() ? "waiting for it to connect" : "not connected";
+            if (const auto shown = status.read(); shown.state == Lattice::Status::State::Failed) {
+                result.absent = Description::Absent::Failed;
+                result.detail = shown.detail;
+            } else
+                result.absent = key.empty()       ? Description::Absent::NoKey
+                                : address.empty() ? Description::Absent::Waiting
+                                                  : Description::Absent::NotConnected;
+            return result;
         }
-        auto text =
-            std::format("{} {}", Network::stateName(peer->state), peer->incoming ? "(it connected here)" : address);
-        if (peer->state == Network::State::Ready)
-            text += std::format(", {} (instance {:x})", peer->handshake.name, peer->handshake.instance);
-        if (peer->latency) text += std::format(", round trip {} µs", peer->latency->count());
-        if (!peer->refusal.empty()) text += ": " + peer->refusal;
-        return text;
+        result.state = peer->state;
+        result.incoming = peer->incoming;
+        if (peer->state == Network::State::Ready) {
+            result.name = peer->handshake.name;
+            result.instance = peer->handshake.instance;
+        }
+        result.latency = peer->latency;
+        result.detail = peer->refusal;
+        return result;
     }
 
     /// Shows `text` in the log of that node; does not wait.
@@ -227,9 +254,21 @@ public:
         return result.get();
     }
 
+    /// Round trips of a message over the data connection, as databench measured them.
+    struct DataBench {
+        uint64_t size = 0;
+        uint32_t rounds = 0;
+        std::chrono::duration<double> roundTrip{};
+        /// Bytes per second each way.
+        double bandwidth = 0;
+    };
+
+    /// The last databench to that node: its bandwidth prices the network edge of the topology.
+    std::optional<DataBench> lastBench;
+
     /// Round trips of `size` bytes over the data connection as that node echoes them: the median and
     /// the bandwidth each way. Waits, serving the network; past the timeout the data connection closes.
-    std::string databench(uint64_t size) {
+    DataBench databench(uint64_t size) {
         if (machine_) throw std::runtime_error("this node: data goes to another one");
         serve();
         const auto id = link();
@@ -265,8 +304,8 @@ public:
         if (back != out) throw std::runtime_error("the echo came back changed");
         std::ranges::sort(times);
         const auto median = times[times.size() / 2];
-        return std::format("{} bytes, {} rounds: round trip {:.1f} us, {:.2f} GB/s each way", size, rounds,
-                           median * 1e6, 2.0 * double(size) / median / 1e9);
+        lastBench = DataBench{size, rounds, std::chrono::duration<double>{median}, 2.0 * double(size) / median};
+        return *lastBench;
     }
 
     /// What that node said about itself last; `current` — said over a ready connection, not from before.

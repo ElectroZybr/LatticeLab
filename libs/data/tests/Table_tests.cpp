@@ -4,6 +4,7 @@
 #include <data/Rows.hpp>
 #include <data/Table.hpp>
 #include <transfercpu/Domain.hpp>
+#include <array>
 
 namespace {
 

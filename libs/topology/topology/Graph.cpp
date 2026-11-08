@@ -118,6 +118,14 @@ void Graph::setCost(EdgeId edge, Cost cost) {
     touch(edges_[edge].edge.from);
 }
 
+void Graph::setMeasured(EdgeId edge, Measured measured) {
+    requireEdge(edge);
+    if (measured.bandwidth && !(*measured.bandwidth > 0)) throw Error("a measured bandwidth must be above zero");
+    if (edges_[edge].edge.measured == measured) return;
+    edges_[edge].edge.measured = measured;
+    touch(edges_[edge].edge.from);
+}
+
 void Graph::setUsable(EdgeId edge, bool usable) {
     requireEdge(edge);
     edges_[edge].edge.usable = usable;
@@ -168,7 +176,7 @@ Route Graph::route(DomainId from, DomainId to, uint64_t bytes, const Segments& o
         for (const auto id : outgoing_[domain]) {
             const auto& state = edges_[id];
             if (!state.alive || !state.edge.usable || !domains_[state.edge.to].alive) continue;
-            const auto next = at + state.edge.cost.time(bytes).count();
+            const auto next = at + state.edge.time(bytes).count();
             if (next >= time[state.edge.to]) continue;
             time[state.edge.to] = next;
             via[state.edge.to] = id;
@@ -204,7 +212,7 @@ Route Graph::route(DomainId from, DomainId to, uint64_t bytes, const Segments& o
     Route result{{}, Seconds{best}, true};
     for (auto domain = end; via[domain];) {
         const auto& edge = edges_[*via[domain]].edge;
-        result.hops.push_back({domains_[edge.from].name, domains_[edge.to].name, *via[domain], edge.cost.time(bytes)});
+        result.hops.push_back({domains_[edge.from].name, domains_[edge.to].name, *via[domain], edge.time(bytes)});
         domain = edge.from;
         if (!via[domain] && entered[domain])
             result.hops.insert(result.hops.end(), entered[domain]->hops.rbegin(), entered[domain]->hops.rend());
@@ -237,7 +245,7 @@ Estimate Graph::estimate(std::span<const Movement> movements) const {
         const auto& hop = route.hops[state.hop];
         state = {.hop = state.hop};
         if (!hop.edge) return void(state.fixed = hop.time.count());
-        state.latency = edgeAt(*hop.edge).cost.latency.count();
+        state.latency = edgeAt(*hop.edge).latency().count();
         state.bytes = double(movements[index].bytes);
         state.data = state.latency <= 0;
     };
@@ -279,7 +287,7 @@ Estimate Graph::estimate(std::span<const Movement> movements) const {
                 continue;
             }
             const auto& edge = edges_[edgeOf(index)].edge;
-            rate[index] = edge.cost.bandwidth / onEdge[edgeOf(index)];
+            rate[index] = edge.bandwidth() / onEdge[edgeOf(index)];
             for (const auto resource : edge.cost.resources)
                 if (resources_[resource].bandwidth > 0)
                     rate[index] = std::min(rate[index], resources_[resource].bandwidth / onResource[resource]);
@@ -323,7 +331,7 @@ Summary Graph::summary() const {
         const auto& from = domains_[state.edge.from].name;
         const auto& to = domains_[state.edge.to].name;
         if (from.node != self_) continue;
-        Summary::Link link{from.device, to, state.edge.cost, {}};
+        Summary::Link link{from.device, to, state.edge.cost, state.edge.measured, {}};
         link.cost.resources.clear();
         for (const auto resource : state.edge.cost.resources) {
             link.resources.push_back(resources_[resource].name);
@@ -360,7 +368,7 @@ bool Graph::apply(const Summary& summary) {
                     if (known.name == name) return known.bandwidth;
                 return 0.0;
             }()));
-        edge(domain({summary.node, link.from}), domain(link.to), std::move(cost));
+        setMeasured(edge(domain({summary.node, link.from}), domain(link.to), std::move(cost)), link.measured);
     }
     return true;
 }

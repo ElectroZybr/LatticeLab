@@ -25,16 +25,24 @@ struct Cost {
     double bandwidth;                                // байт/с одной передачи на ребре, больше нуля
     std::vector<ResourceId> resources;               // делит их полосу с другими рёбрами
     bool alias;                                      // получатель может читать источник на месте
+    std::string transport;                           // чем идут данные, для людей: pcie, numa, lan
     Seconds time(uint64_t bytes) const;              // latency + bytes / bandwidth
 };
-struct Edge { DomainId from, to; Cost cost; bool usable; }; // один транспорт в одну сторону
+struct Measured { std::optional<Seconds> latency; std::optional<double> bandwidth; }; // пусто — не мерили
+struct Edge {                                        // один транспорт в одну сторону
+    DomainId from, to;
+    Cost cost;                                       // паспорт
+    Measured measured;                               // замер бенча; маршрут берёт его, где он есть
+    bool usable;
+    Seconds latency() const; double bandwidth() const; Seconds time(uint64_t bytes) const;
+};
 
 struct Hop { DomainName from, to; std::optional<EdgeId> edge; Seconds time; }; // edge пуст — отрезок чужой ноды
 struct Route { std::vector<Hop> hops; Seconds time; bool found; };
 using Segments = std::function<std::optional<Route>(const DomainName& from, const DomainName& to, uint64_t bytes)>;
 
 struct Summary {                                     // кусок ноды целиком, как она его рассказывает
-    struct Link { std::string from; DomainName to; Cost cost; std::vector<std::string> resources; };
+    struct Link { std::string from; DomainName to; Cost cost; Measured measured; std::vector<std::string> resources; };
     struct Resource { std::string name; double bandwidth; };
     std::string node;
     uint64_t version;                                // более новая заменяет прежнюю
@@ -54,7 +62,8 @@ public:
     void remove(DomainId);                           // уходит со своими рёбрами; id остальных прежние
     ResourceId resource(const std::string& name, double bandwidth = 0); // то же имя — тот же ресурс; 0 — без предела
     EdgeId edge(DomainId from, DomainId to, Cost);
-    void setCost(EdgeId, Cost);
+    void setCost(EdgeId, Cost);                      // паспорт
+    void setMeasured(EdgeId, Measured);              // замер; новая версия куска, если изменился
     void setUsable(EdgeId, bool);                    // транспорт отказал: ребро есть, маршрут через него не идёт
     void removeEdge(EdgeId);
     Route route(DomainId from, DomainId to, uint64_t bytes, const Segments& owner = {}) const;
@@ -82,6 +91,9 @@ auto route = graph.route(host, gpu, 64 << 20);       // рёбра по поря
   времени путь для данного `n`: маленькие данные идут прямым медленным ребром с малой
   задержкой, большие — через промежуточный домен (staging), если так быстрее. Перенос по
   маршруту — звено за звеном: следующее начинается, когда кончилось предыдущее.
+* **Паспорт и замер.** `cost` — что транспорт обещает, `measured` — что намерил бенч ребра;
+  задержка и полоса берутся из замера по отдельности, где он есть, иначе из паспорта. Кусок
+  везёт оба, так что у чужой ноды тоже видно, мерили ли её рёбра.
 * **Одновременные передачи.** `estimate` двигает их от нуля вместе: звено сначала ждёт свою
   задержку, потом везёт байты со скоростью, поделённой поровну между передачами на том же
   ребре и на каждом его ресурсе (меньшая из долей). Две передачи по одной шине идут вдвое

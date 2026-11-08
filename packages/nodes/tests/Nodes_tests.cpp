@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <nodes/KnownNodes.hpp>
 #include <nodes/Network.hpp>
+#include <nodes/Piece.hpp>
 #include <nodes/Session.hpp>
 #include <nodes/Summary.hpp>
 #include <chrono>
@@ -43,9 +44,9 @@ struct Workdir : Lattice::Fixture {
     }
 };
 
-Nodes::Network network(std::string listen) {
+Nodes::Network network(std::string listen, std::string name = "test") {
     Nodes::Network result{
-        "test", {}, [](std::string_view) { return std::string{}; }, [] { return Control::Keys::generate(); }};
+        std::move(name), {}, [](std::string_view) { return std::string{}; }, [] { return Control::Keys::generate(); }};
     result.listen = std::move(listen);
     result.beacon = false;
     return result;
@@ -232,4 +233,66 @@ TEST(Nodes_dataConnectionFollowsTheNode, Lattice::Fixture) {
     REQUIRE(settle(host, guest, [&] { return resolved(waiting); }), "the node leaving ends what waits");
     CHECK(waiting.status() == Status::Failed, "it fails");
     CHECK(guest.data(link).status() == Status::Failed, "no data connection to a node that left");
+}
+
+// Pieces of the topology go to trusted nodes and on to theirs; a version comes once.
+TEST(Nodes_topologyPiecesGoRound, Lattice::Fixture) {
+    auto hub = network("tcp://127.0.0.1:*", "hub");
+    auto left = network("tcp://127.0.0.1:*", "left");
+    auto right = network("tcp://127.0.0.1:*", "right");
+    hub.pingPeriod = left.pingPeriod = right.pingPeriod = std::chrono::milliseconds{20};
+    hub.start();
+    const auto pump = [&](const std::function<bool()>& done) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while (!done() && std::chrono::steady_clock::now() < until) {
+            hub.serve();
+            left.serve();
+            right.serve();
+            std::this_thread::sleep_for(std::chrono::milliseconds{2});
+        }
+        return done();
+    };
+    for (auto* guest : {&left, &right}) {
+        const auto link = guest->connect(hub.address(), hub.publicKey());
+        REQUIRE(pump([&] { return hub.requests().size() == 1; }));
+        hub.answer(hub.requests().front().key, Nodes::Network::Answer::Once);
+        REQUIRE(pump([&] { return guest->peer(link)->state == Nodes::Network::State::Ready; }));
+    }
+    Topology::Summary piece{.node = "left", .version = 3, .devices = {"cpu0", "gpu0"}};
+    piece.links.push_back({.from = "cpu0",
+                           .to = {"left", "gpu0"},
+                           .cost = {.latency = std::chrono::microseconds{10}, .bandwidth = 12e9, .transport = "pcie"}});
+    left.setPiece(piece.version, Nodes::PieceWire::encode(piece));
+    std::vector<Nodes::Network::Piece> got;
+    REQUIRE(pump([&] {
+                for (auto& arrived : right.pieces()) got.push_back(std::move(arrived));
+                return !got.empty();
+            }),
+            "left's piece reaches right through the hub");
+    const auto decoded = Nodes::PieceWire::decode(got.front().bytes);
+    CHECK(decoded.node == "left" && decoded.version == 3 && decoded.devices.size() == 2 && decoded.links.size() == 1,
+          "the piece arrives whole");
+    CHECK(decoded.links.front().cost.bandwidth == 12e9 && decoded.links.front().to.device == "gpu0" &&
+              decoded.links.front().cost.transport == "pcie",
+          "with its costs");
+    CHECK(hub.knownPieces().contains("left") && !hub.pieces().empty(), "the hub holds it too");
+
+    left.setPiece(piece.version, Nodes::PieceWire::encode(piece));
+    pump([] { return false; });
+    CHECK(right.pieces().empty(), "the same version does not come again");
+    piece.version = 4;
+    left.setPiece(piece.version, Nodes::PieceWire::encode(piece));
+    std::vector<Nodes::Network::Piece> newer;
+    CHECK(pump([&] {
+              for (auto& arrived : right.pieces()) newer.push_back(std::move(arrived));
+              return !newer.empty();
+          }),
+          "a newer one does");
+    auto broken = Nodes::PieceWire::encode(piece);
+    broken.pop_back();
+    bool refused = false;
+    try {
+        Nodes::PieceWire::decode(broken);
+    } catch (const std::exception&) { refused = true; }
+    CHECK(refused, "a broken piece is refused");
 }

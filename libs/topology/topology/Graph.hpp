@@ -42,17 +42,33 @@ struct Cost {
     std::vector<ResourceId> resources;
     /// The target may read the source in place.
     bool alias = false;
+    /// What carries the data, for people: `pcie`, `numa`, `lan`. Routes do not read it.
+    std::string transport;
 
     /// Time of `bytes` alone: latency + bytes / bandwidth.
     Seconds time(uint64_t bytes) const { return latency + Seconds{double(bytes) / bandwidth}; }
 };
 
+/// What a bench measured on an edge; an empty value — not measured, the passport in `Cost` stands.
+struct Measured {
+    std::optional<Seconds> latency;
+    std::optional<double> bandwidth;
+    bool operator==(const Measured&) const = default;
+};
+
 struct Edge {
     DomainId from = 0;
     DomainId to = 0;
+    /// The passport: what the transport is said to give.
     Cost cost;
+    Measured measured;
     /// An unusable edge stays in the graph and is not routed through (a transport refused it).
     bool usable = true;
+
+    /// What routes count with: the measured value where there is one, else the passport.
+    Seconds latency() const { return measured.latency.value_or(cost.latency); }
+    double bandwidth() const { return measured.bandwidth.value_or(cost.bandwidth); }
+    Seconds time(uint64_t bytes) const { return latency() + Seconds{double(bytes) / bandwidth()}; }
 };
 
 /// One step of a route; `edge` is empty for a step inside another node, given by its owner.
@@ -80,6 +96,7 @@ struct Summary {
         std::string from;
         DomainName to;
         Cost cost; // without resources: they are named in `resources`
+        Measured measured;
         std::vector<std::string> resources;
     };
     struct Resource {
@@ -125,6 +142,8 @@ public:
     EdgeId edge(DomainId from, DomainId to, Cost cost);
     const Edge& edgeAt(EdgeId edge) const;
     void setCost(EdgeId edge, Cost cost);
+    /// A measured bandwidth must be above zero.
+    void setMeasured(EdgeId edge, Measured measured);
     void setUsable(EdgeId edge, bool usable);
     void removeEdge(EdgeId edge);
     std::vector<EdgeId> edges() const;

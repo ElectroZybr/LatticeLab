@@ -16,6 +16,7 @@ std::unique_ptr<Backend> ucxBackend(const std::string& listen, const Limits&) {
 }
 
 #include <arpa/inet.h>
+#include <array>
 #include <chrono>
 #include <deque>
 #include <map>

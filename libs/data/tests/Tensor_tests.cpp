@@ -1,5 +1,6 @@
 #include <lattice-test/Tests.hpp>
 #include <data/Tensor.hpp>
+#include <array>
 #include <numeric>
 #include <vector>
 

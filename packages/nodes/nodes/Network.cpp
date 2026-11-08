@@ -13,7 +13,17 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 // Messages after the channel's own types; Exec is a request.
-enum Type : uint16_t { Refuse = 16, Ping = 17, Pong = 18, Note = 19, Bye = 20, Wait = 21, Session = 22, Summary = 23 };
+enum Type : uint16_t {
+    Refuse = 16,
+    Ping = 17,
+    Pong = 18,
+    Note = 19,
+    Bye = 20,
+    Wait = 21,
+    Session = 22,
+    Summary = 23,
+    PieceType = 24
+};
 enum Kind : uint16_t { Exec = 1, Data = 2, DataEcho = 3 };
 constexpr uint64_t MaxEcho = uint64_t{1} << 30;
 constexpr std::chrono::seconds DataTimeout{5};
@@ -283,6 +293,26 @@ void Network::setSummary(Control::Bytes summary) {
             channel_->send(id, Control::message(Summary, [&](Control::Writer& writer) { writer.bytes(summary_); }));
 }
 
+namespace {
+Control::Bytes pieceMessage(const Network::Piece& piece) {
+    return Control::message(PieceType, [&](Control::Writer& writer) {
+        writer.string(piece.node);
+        writer.u64(piece.version);
+        writer.bytes(piece.bytes);
+    });
+}
+}
+
+void Network::setPiece(uint64_t version, Control::Bytes bytes) {
+    auto& own = pieces_[name];
+    if (own.version == version && own.bytes == bytes && !own.node.empty()) return;
+    own = {name, version, std::move(bytes), 0, std::chrono::steady_clock::now()};
+    if (!channel_) return;
+    const auto message = pieceMessage(own);
+    for (const auto& [id, peer] : peers_)
+        if (peer.state == State::Ready) channel_->send(id, message);
+}
+
 bool Network::message(Control::PeerId peer, const std::string& text) {
     const auto* state = this->peer(peer);
     if (!state || state->state != State::Ready) return false;
@@ -344,6 +374,9 @@ void Network::accept(Control::PeerId id, Peer& peer) {
     setState(id, peer, State::Ready);
     if (!summary_.empty())
         channel_->send(id, Control::message(Summary, [&](Control::Writer& writer) { writer.bytes(summary_); }));
+    // Every piece known here, but not back to where it came from.
+    for (const auto& [node, piece] : pieces_)
+        if (piece.from != id) channel_->send(id, pieceMessage(piece));
 }
 
 std::vector<Network::Request> Network::requests() const {
@@ -432,6 +465,23 @@ void Network::handle(Control::Channel& channel) {
         if (peer.state != State::Ready) return;
         const auto body = reader.bytes();
         peer.summary.assign(body.begin(), body.end());
+    });
+    channel.on(PieceType, [this](Control::PeerId id, Control::Reader& reader) {
+        if (peers_.at(id).state != State::Ready) return;
+        Piece piece{.node = reader.string(), .version = reader.u64()};
+        const auto body = reader.bytes();
+        piece.bytes.assign(body.begin(), body.end());
+        if (piece.node == name || piece.node.empty()) return;
+        if (auto known = pieces_.find(piece.node); known != pieces_.end() && piece.version <= known->second.version)
+            return;
+        piece.from = id;
+        piece.received = std::chrono::steady_clock::now();
+        // Newer only: a piece goes round once and stops.
+        const auto message = pieceMessage(piece);
+        for (const auto& [other, peer] : peers_)
+            if (other != id && peer.state == State::Ready) channel_->send(other, message);
+        freshPieces_.push_back(piece);
+        pieces_[piece.node] = std::move(piece);
     });
     channel.on(Session, [this](Control::PeerId id, Control::Reader& reader) {
         if (peers_.at(id).state != State::Ready) return;

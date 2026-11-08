@@ -1,19 +1,27 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <format>
+#include <map>
+#include <set>
 #include <memory>
 
 #include <Lattice/Composition.hpp>
+#include <Lattice/Lattice.hpp>
 #include <cli/CLI.hpp>
 #include <cli/Command.hpp>
 #include <lattice-logger/Logger.hpp>
+#include <lattice-tools/TableFormatter.hpp>
 #include <lattice-tools/TreeFormatter.hpp>
 #include <machine/CpuDevice.hpp>
 #include <machine/Node.hpp>
 #include <machinewgpu/GpuDevice.hpp>
 #include <nodes/KnownNodes.hpp>
+#include <nodes/Links.hpp>
 #include <nodes/Network.hpp>
+#include <nodes/Piece.hpp>
+#include <nodes/Router.hpp>
 #include <nodes/Node.hpp>
 #include <nodes/Session.hpp>
 #include <nodes/Sessions.hpp>
@@ -57,12 +65,38 @@ uint64_t bytesOf(std::string_view text) {
     return value << shift;
 }
 
+// A node as `status` shows it.
+std::string text(const Nodes::Node::Description& node) {
+    using Absent = Nodes::Node::Description::Absent;
+    if (node.self) return std::format("self {} {}, key {}", node.name, node.address, node.key);
+    if (node.absent) {
+        switch (*node.absent) {
+        case Absent::Failed: return node.detail;
+        case Absent::NoKey: return "no key";
+        case Absent::Waiting: return "waiting for it to connect";
+        case Absent::NotConnected: return "not connected";
+        }
+    }
+    auto line = std::format("{} {}", Nodes::Network::stateName(*node.state),
+                            node.incoming ? "(it connected here)" : node.address);
+    if (*node.state == Nodes::Network::State::Ready)
+        line += std::format(", {} (instance {:x})", node.name, node.instance);
+    if (node.latency) line += std::format(", round trip {} µs", node.latency->count());
+    if (!node.detail.empty()) line += ": " + node.detail;
+    return line;
+}
+
+std::string text(const Nodes::Node::DataBench& bench) {
+    return std::format("{} bytes, {} rounds: round trip {:.1f} us, {:.2f} GB/s each way", bench.size, bench.rounds,
+                       bench.roundTrip.count() * 1e6, bench.bandwidth / 1e9);
+}
+
 // What every node shows, this one or another: its status, a message to its log, a command line run there.
 void exportNode(Lattice::ObjectBuild<Nodes::Node>& node) {
     node.onMaintain([](Nodes::Node& self) { self.serve(); });
     node.status(node->status);
     node.action("status", [](Nodes::Node& self, Lattice::ActionContext& context) {
-        context.emit(Lattice::Value{self.describe()});
+        context.emit(Lattice::Value{text(self.describe())});
     });
     node.action<std::string>(
         "message", [](Nodes::Node& self, Lattice::ActionContext&, std::string text) { self.message(text); }, {"text"});
@@ -73,12 +107,135 @@ void exportNode(Lattice::ObjectBuild<Nodes::Node>& node) {
                              {"command"});
     node.action<std::string>("databench",
                              [](Nodes::Node& self, Lattice::ActionContext& context, std::string size) {
-                                 context.emit(Lattice::Value{self.databench(bytesOf(size))});
+                                 context.emit(Lattice::Value{text(self.databench(bytesOf(size)))});
                              },
                              {"size"});
 }
 
 // What this node says about itself: its devices as they are now.
+// The devices of this node as domains of its topology.
+std::vector<Nodes::Router::Device> devicesOf(Lattice::NodeSystem& runtime, Lattice::NodeId self) {
+    std::vector<Nodes::Router::Device> devices;
+    const auto cpuType = runtime.blueprints.find<Machine::CpuDevice>();
+    const auto gpuType = runtime.blueprints.find<Machine::GpuDevice>();
+    for (const auto child : runtime.registry.children(self)) {
+        const auto& name = runtime.registry.require(child).name;
+        if (cpuType != Lattice::InvalidBlueprintId && runtime.factory.resolve(child, cpuType))
+            devices.push_back({name, Nodes::Router::Device::Kind::Cpu});
+        else if (gpuType != Lattice::InvalidBlueprintId && runtime.factory.resolve(child, gpuType))
+            devices.push_back({name, Nodes::Router::Device::Kind::Gpu});
+    }
+    return devices;
+}
+
+std::string rate(double bytesPerSecond) { return std::format("{:.2f} GB/s", bytesPerSecond / 1e9); }
+
+std::string span(Topology::Seconds time) {
+    const auto seconds = time.count();
+    if (seconds < 1e-3) return std::format("{:.0f} us", seconds * 1e6);
+    if (seconds < 1) return std::format("{:.1f} ms", seconds * 1e3);
+    return std::format("{:.2f} s", seconds);
+}
+
+// One value when the two ways agree within the jitter, else both; a dash when nobody measured.
+std::string ways(std::optional<double> there, std::optional<double> back, auto show) {
+    if (!there && !back) return "—";
+    if (!there || !back) return show(there ? *there : *back);
+    if (std::abs(*there - *back) <= 0.2 * std::max(*there, *back)) return show(*there);
+    return show(*there) + " / " + show(*back);
+}
+
+// Latency is half a round trip: one value for both ways.
+std::string latency(std::optional<double> there, std::optional<double> back) {
+    if (!there && !back) return "—";
+    return span(Topology::Seconds{there && back ? (*there + *back) / 2 : there ? *there : *back});
+}
+
+std::optional<double> seconds(std::optional<Topology::Seconds> time) {
+    return time.transform([](Topology::Seconds value) { return value.count(); });
+}
+
+// The graph as `topology` shows it: a table of links, then the nodes and the age of their pieces.
+std::string text(const Topology::Graph& graph, const Nodes::Network& network) {
+    const auto links = Nodes::linksOf(graph);
+    const bool broken = std::ranges::any_of(
+        links, [](const Nodes::Link& link) { return !link.there.usable || (link.back && !link.back->usable); });
+    Lattice::BasicTable table;
+    for (const auto* column : {"link", "transport", "spec bw", "spec lat", "bench bw", "bench lat"})
+        table.addColumn<std::string>(column);
+    if (broken) table.addColumn<std::string>("state");
+    for (const auto& link : links) {
+        const auto& there = link.there;
+        const auto& back = link.back;
+        auto name = std::format("{}.{} {} {}.{}", link.from.node, link.from.device, back ? "↔" : "→", link.to.node,
+                                link.to.device);
+        auto transport = there.transport;
+        if (back && back->transport != there.transport) transport += " / " + back->transport;
+        auto specRate = ways(there.bandwidth, back ? std::optional{back->bandwidth} : std::nullopt, rate);
+        auto specLatency = latency(there.latency.count(), back ? std::optional{back->latency.count()} : std::nullopt);
+        auto benchRate = ways(there.measured.bandwidth, back ? back->measured.bandwidth : std::nullopt, rate);
+        auto benchLatency =
+            latency(seconds(there.measured.latency), back ? seconds(back->measured.latency) : std::nullopt);
+        if (broken)
+            table.addRow(std::move(name), std::move(transport), std::move(specRate), std::move(specLatency),
+                         std::move(benchRate), std::move(benchLatency),
+                         std::string{there.usable && (!back || back->usable) ? "" : "unusable"});
+        else
+            table.addRow(std::move(name), std::move(transport), std::move(specRate), std::move(specLatency),
+                         std::move(benchRate), std::move(benchLatency));
+    }
+
+    Lattice::TableFormatter formatter;
+    Lattice::TableFormatter::Desc description;
+    description.maxRows = Lattice::TableFormatter::Desc::Unlimited;
+    description.maxColumnWidth = Lattice::TableFormatter::Desc::Unlimited;
+    auto output = Lattice::TextFormatter::format("<a2>{}</>", "topology");
+    for (const auto line : formatter.view(table, description)) {
+        output.append("\n");
+        output.append(line);
+    }
+
+    std::set<std::string> others;
+    for (const auto domain : graph.domains())
+        if (graph.name(domain).node != graph.self()) others.insert(graph.name(domain).node);
+    output.append("\n");
+    output.append(Lattice::TextFormatter::format("{}  <a2>self</>", graph.self()));
+    const auto now = std::chrono::steady_clock::now();
+    for (const auto& node : others) {
+        output.append("\n");
+        const auto piece = network.knownPieces().find(node);
+        if (piece == network.knownPieces().end()) {
+            output.append(Lattice::TextFormatter::format("{}  <mut>not told</>", node));
+            continue;
+        }
+        output.append(Lattice::TextFormatter::format(
+            "{}  <mut>version {}, {} s ago</>", node, piece->second.version,
+            std::chrono::duration_cast<std::chrono::seconds>(now - piece->second.received).count()));
+    }
+    return output.render();
+}
+
+std::string text(const Topology::Route& route) {
+    if (!route.found) return "no route";
+    if (route.hops.empty()) return "already there";
+    auto out = route.hops.front().from.node + "." + route.hops.front().from.device;
+    for (const auto& hop : route.hops) out += " → " + hop.to.node + "." + hop.to.device;
+    out += std::format("   {}\n", span(route.time));
+    for (const auto& hop : route.hops)
+        out += std::format("  {}.{} → {}.{}  {}{}\n", hop.from.node, hop.from.device, hop.to.node, hop.to.device,
+                           span(hop.time), hop.edge ? "" : "  (its owner's segment)");
+    return out;
+}
+
+// `desk.gpu0` → a domain of the graph.
+Topology::DomainId domainOf(const Topology::Graph& graph, std::string_view text) {
+    const auto dot = text.find('.');
+    if (dot == std::string_view::npos) throw std::runtime_error(std::format("'{}' is not node.device", text));
+    const auto found = graph.find({std::string{text.substr(0, dot)}, std::string{text.substr(dot + 1)}});
+    if (!found) throw std::runtime_error(std::format("no domain {}", text));
+    return *found;
+}
+
 Nodes::Summary describe(Lattice::NodeSystem& runtime, Lattice::NodeId self) {
     Nodes::Summary summary;
     const auto cpuType = runtime.blueprints.find<Machine::CpuDevice>();
@@ -247,8 +404,17 @@ extern "C" void compose(NodeBuild root) {
     network->onMessage = [](const Nodes::Network::Peer& peer, const std::string& text) {
         Logger::info("Nodes", "{}: {}", peer.handshake.name, text);
     };
-    network->onState = [](const Nodes::Network::Peer& peer, Nodes::Network::State state) {
+    // This node's topology: its piece from its devices, the pieces other nodes tell.
+    auto topology = root.emplace<Nodes::Router>("topology", name);
+    network->onState = [router = topology.ref(), network = network.get()](const Nodes::Network::Peer& peer,
+                                                                          Nodes::Network::State state) {
         const auto who = peer.handshake.name.empty() ? peer.address : peer.handshake.name;
+        // A node no longer ready leaves the topology here; it tells its piece again when it comes back.
+        if (state != Nodes::Network::State::Ready && !peer.handshake.name.empty() &&
+            peer.handshake.name != network->name) {
+            router->graph().forget(peer.handshake.name);
+            network->dropPiece(peer.handshake.name);
+        }
         if (state == Nodes::Network::State::Refused)
             Logger::warning("Nodes", "{} refused: {}", who, peer.refusal);
         else
@@ -417,7 +583,7 @@ extern "C" void compose(NodeBuild root) {
     };
     // Known nodes come once the configuration has set the directory: at the first maintain.
     network.onMaintain([known = known.ref(), apply, addRemote, others, serveSessions, selfNode, runtime,
-                        branch = root.id(), loaded = std::make_shared<bool>(false),
+                        router = topology.ref(), branch = root.id(), loaded = std::make_shared<bool>(false),
                         nextSummary = std::make_shared<std::chrono::steady_clock::time_point>()](Nodes::Network& self) {
         if (!*loaded) {
             *loaded = true;
@@ -437,11 +603,40 @@ extern "C" void compose(NodeBuild root) {
         }
         self.serve();
         serveSessions(self);
+        for (const auto& piece : self.pieces()) try {
+                router->graph().apply(Nodes::PieceWire::decode(piece.bytes));
+            } catch (const std::exception& failure) {
+                Logger::warning("Nodes", "the topology of {}: {}", piece.node, failure.what());
+            }
         // What this node is goes to those who trust it; a change reaches them within half a second.
         if (const auto now = std::chrono::steady_clock::now(); now >= *nextSummary) {
             *nextSummary = now + std::chrono::milliseconds{500};
-            if (const auto node = selfNode(); node != Lattice::InvalidNodeId)
+            if (const auto node = selfNode(); node != Lattice::InvalidNodeId) {
                 self.setSummary(describe(*runtime, node).encode());
+                router->setDevices(devicesOf(*runtime, node));
+            }
+            // Measured edges to the ready nodes: half the round trip, the bandwidth of the last databench.
+            std::map<std::string, double> measured;
+            for (const auto& [id, node] : others())
+                if (node->lastBench)
+                    if (const auto described = node->describe(); !described.name.empty())
+                        measured[described.name] = node->lastBench->bandwidth;
+            std::map<std::string, Nodes::Router::Peer> peers;
+            for (const auto& [id, peer] : self.peers()) {
+                if (peer.state != Nodes::Network::State::Ready || peer.handshake.name.empty()) continue;
+                auto& entry = peers.try_emplace(peer.handshake.name, peer.handshake.name).first->second;
+                if (peer.latency) {
+                    const auto latency = Topology::Seconds{*peer.latency} / 2;
+                    entry.latency = entry.latency ? std::min(*entry.latency, latency) : latency;
+                }
+                if (const auto bench = measured.find(peer.handshake.name); bench != measured.end())
+                    entry.bandwidth = bench->second;
+            }
+            std::vector<Nodes::Router::Peer> ready;
+            for (auto& [_, peer] : peers) ready.push_back(peer);
+            router->setPeers(ready);
+            const auto piece = router->graph().summary();
+            self.setPiece(piece.version, Nodes::PieceWire::encode(piece));
         }
         // A known node heard somewhere new keeps that address after a restart.
         std::vector<std::string> failures;
@@ -525,6 +720,16 @@ extern "C" void compose(NodeBuild root) {
         }
         context.emit(Lattice::Value{output.format().render()});
     });
+    topology.action("topology", [network = network.get()](Nodes::Router& self, Lattice::ActionContext& context) {
+        context.emit(Lattice::Value{text(self.graph(), *network)});
+    });
+    topology.action<std::string, std::string, std::string>(
+        "route",
+        [](Nodes::Router& self, Lattice::ActionContext& context, std::string from, std::string to, std::string size) {
+            const auto& graph = self.graph();
+            context.emit(Lattice::Value{text(graph.route(domainOf(graph, from), domainOf(graph, to), bytesOf(size)))});
+        },
+        {"from", "to", "size"});
     network.action("nearby", [](Nodes::Network& self, Lattice::ActionContext& context) {
         std::string text;
         for (const auto& neighbor : self.nearby()) {

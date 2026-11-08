@@ -1,5 +1,6 @@
 #include "Stages.hpp"
 
+#include <array>
 #include <filesystem>
 
 namespace ForceFields::Wgpu {
