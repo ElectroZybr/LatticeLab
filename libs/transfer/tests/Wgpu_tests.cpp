@@ -105,6 +105,32 @@ TEST(Transfer_gpu_roundtrip_padding_and_copy, Lattice::Fixture) {
     REQUIRE(device.resources().size() == 0);
     REQUIRE(::Wgpu::errorCount() == errors && !device.callbackError());
 }
+TEST(Transfer_gpu_upload_in_chunks, Lattice::Fixture) {
+    Device environment;
+    auto& device = *environment.device;
+    const auto errors = ::Wgpu::errorCount();
+    {
+        Cpu::Provider host{Host}, receiver{OtherHost};
+        Gpu::Provider gpu{GpuDomain, device};
+        // No pieces, a size not of whole words, a piece of one word, across and beyond the data.
+        for (std::uint64_t chunk : {0, 3, 4, 7, 16, 67, 1024})
+            for (std::size_t bytes : {1, 4, 16, 67, 68, 1025}) {
+                Gpu::Transport transport{device, {.chunkBytes = chunk}};
+                Source source{Dataset};
+                auto write = host.allocate({bytes, 1, 1});
+                for (std::size_t i = 0; i != bytes; ++i) Cpu::map(write)[i] = std::byte(i * 3 % 251);
+                auto input = source.publish(std::move(write));
+                auto read = send(transport, send(transport, input, gpu), receiver).read();
+                auto reference = input.read();
+                REQUIRE(std::ranges::equal(Cpu::map(read), Cpu::map(reference)), "the bytes survive the pieces");
+                transport.close();
+                done(transport, transport.drain());
+            }
+        REQUIRE(device.pendingCallbacks() == 0);
+    }
+    REQUIRE(::Wgpu::errorCount() == errors, "no validation errors");
+}
+
 TEST(Transfer_gpu_projection_upload_copy_and_readback, Lattice::Fixture) {
     Device environment;
     auto& device = *environment.device;

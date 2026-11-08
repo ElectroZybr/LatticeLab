@@ -283,17 +283,32 @@ Operation Transport::start(TransferJob job) {
             auto read = transfer.source().read();
             const auto bytes = Cpu::map(read);
             const auto started = std::chrono::steady_clock::now();
+            const auto chunk = state->limits.chunkBytes & ~std::uint64_t{3};
+            std::uint64_t unsubmitted = 0;
+            const auto write = [&](std::uint64_t at, std::span<const std::byte> data) {
+                while (!data.empty()) {
+                    const auto count = chunk ? std::min<std::uint64_t>(chunk - unsubmitted, data.size()) : data.size();
+                    state->device.writeBuffer(toGpu->buffer(), at, data.first(count));
+                    at += count;
+                    data = data.subspan(count);
+                    unsubmitted += count;
+                    if (unsubmitted == chunk) {
+                        state->device.submitWrites();
+                        submitted = true;
+                        unsubmitted = 0;
+                    }
+                }
+            };
             for (auto range : flight->ranges.ranges()) {
                 const auto end = range.offset + range.size;
                 const auto whole = std::min(end, logical & ~std::uint64_t{3});
                 const auto at = transfer.place(range);
-                if (whole > range.offset)
-                    state->device.writeBuffer(toGpu->buffer(), at, bytes.subspan(range.offset, whole - range.offset));
+                if (whole > range.offset) write(at, bytes.subspan(range.offset, whole - range.offset));
                 if (end > logical) {
                     std::array<std::byte, 4> tail{};
                     const auto begin = end - 4;
                     std::copy(bytes.begin() + begin, bytes.end(), tail.begin());
-                    state->device.writeBuffer(toGpu->buffer(), at + (begin - range.offset), tail);
+                    write(at + (begin - range.offset), tail);
                 }
             }
             flight->stats.hostCopyNanoseconds = Detail::elapsedNanoseconds(started);

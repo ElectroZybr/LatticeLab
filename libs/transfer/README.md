@@ -331,7 +331,7 @@ xmake run Transfer.bench --filter 'TransferGpu/*' --tsv /tmp/transfer-gpu.tsv
 Transfer::Cpu::Provider cpu{{1}};
 Transfer::Wgpu::Provider gpu{{2}, device};
 Transfer::Wgpu::Transport transport{device,
-    {.inFlight = 2, .stagingBytes = 64ull << 20}};
+    {.inFlight = 2, .stagingBytes = 64ull << 20, .chunkBytes = 4ull << 20}};
 Transfer::Source positions{{1, 42}, cpu, {1024, 64, 1}, {.buffers = 2}};
 Transfer::Link upload{positions, gpu, transport, executor};
 
@@ -359,6 +359,8 @@ upload дополняется нулями. D2H упаковывает толь�
 CPU→GPU delta использует отдельную отправку копии GPU-базы перед queue writes patches;
 ожидания на CPU между ними нет. При alias не требуются CopySource/CopyDestination, если
 доступы потребителя уже совместимы.
+
+Загрузка идёт кусками по chunkBytes (0 — целиком): кусок отправляется сразу, и шина работает, пока хост копирует следующий. Кусок стоит ~15 мкс на хосте.
 
 Лимит inFlight ограничивает принятую работу. stagingBytes учитывает все удерживаемые
 readback allocations (включая idle) плюс округлённый payload ожидающих queue uploads.

@@ -8,6 +8,9 @@ namespace Transfer::Wgpu {
 struct Limits {
     std::size_t inFlight{2};
     std::uint64_t stagingBytes{64ull << 20};
+    // An upload goes in pieces of this size, each submitted at once: the bus works while the host
+    // copies the next. Whole 4-byte words; 0 — in one piece.
+    std::uint64_t chunkBytes{4ull << 20};
 };
 
 struct Stats {
