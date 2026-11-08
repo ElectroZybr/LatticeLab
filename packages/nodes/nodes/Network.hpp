@@ -209,7 +209,7 @@ private:
     struct DataLink {
         std::unique_ptr<Fabric::Peer> peer;
         std::string host;
-        std::optional<Async::Result<std::pair<uint16_t, Fabric::Token>>> asking;
+        std::optional<Async::Result<std::pair<std::string, Fabric::Token>>> asking;
         std::shared_ptr<Async::ResultSource<Fabric::Peer*>> waiting;
         std::optional<Async::Result<Fabric::Peer*>> pending;
     };

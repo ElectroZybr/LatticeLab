@@ -4,6 +4,12 @@
 
 ## Не выпущено
 
+- **сломано** API Fabric зафиксирован: `Endpoint(listen)` и `connect(address, token)` с адресом `tcp://host:port`
+  вместо хоста и порта, `address()` вместо `port()`; отказы — `Fabric::Error` с кодом (`Closed`, `Refused`,
+  `TooLarge`, `DoesNotFit`, `Cancelled`, `Unsupported`, `Address`). Протокол 2: сообщения идут кадрами по
+  1 МиБ, большое сообщение не задерживает другие теги.
+- **добавлено** Fabric: `Peer::cancel(tag)`, `receive(tag)` в собственный буфер, `stats()`, `Endpoint::serve(wait)`.
+
 - **добавлено** Ноды обмениваются данными через Fabric: порт `data` (по умолчанию `listen` + 1), соединение
   поднимается запросом по каналу команд и закрывается с нодой; `databench <размер>` — круг и полоса до
   другой ноды. Данные не шифруются.

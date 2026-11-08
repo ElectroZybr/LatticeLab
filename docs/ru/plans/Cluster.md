@@ -122,7 +122,7 @@ Transfer::Link link{positions, gpu, transport, executor}; // тот же Link
   ```
   - [x] `libs/fabric`: host-память по TCP на standalone asio, порядок внутри тега, лимит неразобранных сообщений, отказ при обрыве; тесты через loopback и бенч круга против Control (2026-11-07)
   - [ ] **Снято:** `fabricwgpu` — staging GPU↔host и сеть связывает маршрут Transfer (`GPU → CPU → сеть → CPU → GPU`), второй механизм завершений и владения буферами в Fabric не нужен (2026-11-08)
-  - [ ] Зафиксировать API: адрес со схемой (`tcp://…`), `Fabric::Error` с кодом (`Closed`, `Refused`, `TooLarge`, `DoesNotFit`, `Cancelled`, `Unsupported`), `cancel(tag)`, `receive(tag)` без буфера, `stats()`, `serve(wait)`; дробление больших сообщений — протокол 2
+  - [x] API зафиксирован: адрес со схемой (`tcp://…`), `Fabric::Error` с кодом, `cancel(tag)`, `receive(tag)` без буфера, `stats()`, `serve(wait)`; кадры по 1 МиБ, теги по очереди — протокол 2 (2026-11-08)
   - [x] Nodes: порт данных `data` (по умолчанию `listen` + 1), запрос по Control — порт и токен, соединение на пару нод закрывается с нодой; `databench` (2026-11-07)
   - [x] Полоса: сообщение запрашивается у ядра целиком, а не кусками asio по 64 КиБ; буферы сокета — автонастройка ОС (2026-11-07)
   - [ ] Быстрый бэкенд под тем же API — libfabric или UCX, Soft-RoCE для проверки без железа

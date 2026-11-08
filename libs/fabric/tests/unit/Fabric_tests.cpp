@@ -8,6 +8,7 @@
 namespace {
 
 using Status = Async::Completion::Status;
+using Code = Fabric::Error::Code;
 
 std::vector<std::byte> pattern(size_t size, unsigned seed) {
     std::vector<std::byte> bytes(size);
@@ -29,14 +30,23 @@ bool pump(Fabric::Endpoint& a, Fabric::Endpoint& b, auto&& done,
 
 bool resolved(const auto& result) { return result.status() != Status::Pending; }
 
+// The code a failed result carries; nullopt when it did not fail with Fabric::Error.
+std::optional<Code> codeOf(const auto& result) {
+    try {
+        result.get();
+    } catch (const Fabric::Error& error) { return error.code; } catch (...) {
+    }
+    return std::nullopt;
+}
+
 struct Pair {
     Fabric::Endpoint listener;
     Fabric::Endpoint dialer;
     Fabric::Token token = Fabric::Token::random();
     Fabric::Peer in = listener.expect(token);
-    Fabric::Peer out = dialer.connect("127.0.0.1", listener.port(), token);
+    Fabric::Peer out = dialer.connect(listener.address(), token);
 
-    explicit Pair(Fabric::Limits limits = {}) : listener("127.0.0.1", 0, limits) {}
+    explicit Pair(Fabric::Limits limits = {}) : listener("tcp://127.0.0.1:0", limits) {}
     bool connected() {
         return pump(listener, dialer, [&] {
             return in.status() == Fabric::Peer::Status::Ready && out.status() == Fabric::Peer::Status::Ready;
@@ -65,6 +75,9 @@ TEST(Fabric_tagsKeepTheirOrder, Lattice::Fixture) {
     CHECK(r1.get() == first.size() && std::equal(first.begin(), first.end(), a.begin()), "first of tag 7");
     CHECK(r2.get() == second.size() && std::equal(second.begin(), second.end(), b.begin()), "second of tag 7");
     CHECK(r3.get() == other.size() && std::equal(other.begin(), other.end(), c.begin()), "tag 9 on its own");
+    const auto stats = pair.out.stats();
+    CHECK(stats.messagesSent == 3 && stats.bytesSent == 4010, "the sender counts what went");
+    CHECK(pair.in.stats().messagesReceived == 3 && pair.in.stats().held == 0, "the receiver holds nothing left");
 }
 
 TEST(Fabric_largeMessageIntoCallerMemory, Lattice::Fixture) {
@@ -77,11 +90,43 @@ TEST(Fabric_largeMessageIntoCallerMemory, Lattice::Fixture) {
     CHECK(sent.status() == Status::Ready && received.get() == data.size() && into == data, "the bytes are intact");
 }
 
+TEST(Fabric_largeMessageDoesNotHoldOtherTags, Lattice::Fixture) {
+    Pair pair;
+    REQUIRE(pair.connected());
+    const auto large = pattern(64 << 20, 1), small = pattern(64, 2);
+    std::vector<std::byte> intoLarge(large.size()), intoSmall(small.size());
+    auto bigReceived = pair.in.receive(1, intoLarge);
+    auto smallReceived = pair.in.receive(2, intoSmall);
+    auto bigSent = pair.out.send(1, large);
+    auto smallSent = pair.out.send(2, small);
+    REQUIRE(pump(pair.listener, pair.dialer, [&] { return resolved(smallReceived); }), "the small one arrives");
+    CHECK(!resolved(bigReceived), "while the large one still goes");
+    REQUIRE(pump(pair.listener, pair.dialer, [&] { return resolved(bigReceived) && resolved(bigSent); }));
+    CHECK(intoLarge == large && intoSmall == small, "both intact");
+}
+
+TEST(Fabric_receiveOfUnknownSize, Lattice::Fixture) {
+    Pair pair;
+    const auto early = pattern(5000, 1), late = pattern(3 << 20, 2), empty = std::vector<std::byte>{};
+    auto s1 = pair.out.send(4, early);
+    REQUIRE(pair.connected());
+    REQUIRE(pump(pair.listener, pair.dialer, [&] { return resolved(s1); }));
+    auto heldOne = pair.in.receive(4);
+    auto waiting = pair.in.receive(4);
+    auto none = pair.in.receive(4);
+    auto s2 = pair.out.send(4, late);
+    auto s3 = pair.out.send(4, empty);
+    REQUIRE(pump(pair.listener, pair.dialer, [&] { return resolved(waiting) && resolved(none); }));
+    CHECK(heldOne.get() == early, "a held message moves into the result");
+    CHECK(waiting.get() == late, "a posted one is read into its own buffer");
+    CHECK(none.status() == Status::Ready && none.get().empty(), "an empty message is a message");
+}
+
 TEST(Fabric_strangerIsRefused, Lattice::Fixture) {
     Pair pair;
     REQUIRE(pair.connected(), "the expected peer connects");
-    auto stranger = pair.dialer.connect("127.0.0.1", pair.listener.port(), Fabric::Token::random());
-    auto again = pair.dialer.connect("127.0.0.1", pair.listener.port(), pair.token);
+    auto stranger = pair.dialer.connect(pair.listener.address(), Fabric::Token::random());
+    auto again = pair.dialer.connect(pair.listener.address(), pair.token);
     REQUIRE(pump(pair.listener, pair.dialer,
                  [&] {
                      return stranger.status() == Fabric::Peer::Status::Closed &&
@@ -89,12 +134,27 @@ TEST(Fabric_strangerIsRefused, Lattice::Fixture) {
                  }),
             "an unknown and a used token are refused");
     CHECK(stranger.reason().find("refused") != std::string::npos, "the reason says so");
-    auto sent = stranger.send(1, pattern(4, 0));
-    CHECK(sent.status() == Status::Failed, "a closed peer fails at once");
+    CHECK(codeOf(stranger.send(1, pattern(4, 0))) == Code::Closed, "a closed peer fails at once");
+}
+
+TEST(Fabric_addressesAreChecked, Lattice::Fixture) {
+    const auto codeOfAddress = [](const std::string& address) -> std::optional<Code> {
+        try {
+            Fabric::Endpoint endpoint{address};
+        } catch (const Fabric::Error& error) { return error.code; }
+        return std::nullopt;
+    };
+    CHECK(codeOfAddress("ucx://somewhere") == Code::Unsupported, "a scheme not carried");
+    CHECK(codeOfAddress("127.0.0.1:7402") == Code::Address, "no scheme");
+    CHECK(codeOfAddress("tcp://127.0.0.1") == Code::Address, "no port");
+    Fabric::Endpoint taken;
+    CHECK(codeOfAddress(taken.address()) == Code::Address, "a port taken");
+    CHECK(taken.address().starts_with("tcp://127.0.0.1:") && !taken.address().ends_with(":0"),
+          "the port taken is told");
 }
 
 TEST(Fabric_tooLargeForTheBufferFailsOnlyThatReceive, Lattice::Fixture) {
-    Pair pair;
+    Pair pair{{.message = 1 << 20}};
     const auto big = pattern(200 << 10, 1), small = pattern(100, 2);
     std::vector<std::byte> tiny(10), enough(100);
     auto r1 = pair.in.receive(3, tiny);
@@ -102,9 +162,30 @@ TEST(Fabric_tooLargeForTheBufferFailsOnlyThatReceive, Lattice::Fixture) {
     auto s1 = pair.out.send(3, big);
     auto s2 = pair.out.send(3, small);
     REQUIRE(pump(pair.listener, pair.dialer, [&] { return resolved(r1) && resolved(r2); }), "both receives resolve");
-    CHECK(r1.status() == Status::Failed, "the large message does not fit");
+    CHECK(codeOf(r1) == Code::DoesNotFit, "the large message does not fit");
     CHECK(r2.get() == small.size() && enough == small, "the next one arrives intact");
     CHECK(pair.in.status() == Fabric::Peer::Status::Ready, "the connection stays");
+    Fabric::Endpoint local{"tcp://127.0.0.1:0", {.message = 16}};
+    auto refused = local.connect(pair.listener.address(), Fabric::Token::random()).send(1, pattern(17, 0));
+    CHECK(codeOf(refused) == Code::TooLarge, "a message over the limit is not sent");
+}
+
+TEST(Fabric_cancelEndsWaitingReceives, Lattice::Fixture) {
+    Pair pair;
+    REQUIRE(pair.connected());
+    std::vector<std::byte> a(16), b(16);
+    auto first = pair.in.receive(6, a);
+    auto second = pair.in.receive(6);
+    auto otherTag = pair.in.receive(7, b);
+    pair.in.cancel(6);
+    CHECK(codeOf(first) == Code::Cancelled && codeOf(second) == Code::Cancelled, "receives of the tag end");
+    CHECK(!resolved(otherTag), "another tag still waits");
+    const auto data = pattern(16, 4);
+    auto sent = pair.out.send(6, data);
+    std::vector<std::byte> later(16);
+    auto again = pair.in.receive(6, later);
+    REQUIRE(pump(pair.listener, pair.dialer, [&] { return resolved(again); }), "the tag works after cancel");
+    CHECK(later == data);
 }
 
 TEST(Fabric_unexpectedLimitStopsReading, Lattice::Fixture) {
@@ -117,7 +198,7 @@ TEST(Fabric_unexpectedLimitStopsReading, Lattice::Fixture) {
     }
     REQUIRE(pair.connected(), "connected");
     pump(pair.listener, pair.dialer, [] { return false; }, std::chrono::milliseconds{200});
-    // 2 MiB sent, 64 KiB may be held: the rest waits in the sockets.
+    CHECK(pair.in.stats().held <= 64 << 10, "no more is held than the limit");
     std::vector<std::vector<std::byte>> got(64, std::vector<std::byte>(32 << 10));
     std::vector<Async::Result<size_t>> receives;
     for (unsigned i = 0; i < 64; ++i) receives.push_back(pair.in.receive(i % 4, got[i]));
@@ -140,7 +221,7 @@ TEST(Fabric_lossMidTransferFailsBothSides, Lattice::Fixture) {
     Fabric::Endpoint dialer;
     const auto token = Fabric::Token::random();
     auto in = listener->expect(token);
-    auto out = dialer.connect("127.0.0.1", listener->port(), token);
+    auto out = dialer.connect(listener->address(), token);
     auto received = in.receive(1, into);
     auto sent = out.send(1, data);
     for (int i = 0; i < 20; ++i) {
@@ -149,10 +230,10 @@ TEST(Fabric_lossMidTransferFailsBothSides, Lattice::Fixture) {
     }
     REQUIRE(!resolved(sent), "the transfer is still going");
     listener.reset();
-    CHECK(received.status() == Status::Failed, "the receiver's result fails with its endpoint");
+    CHECK(codeOf(received) == Code::Closed, "the receiver's result fails with its endpoint");
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds{5};
-    while (!resolved(sent) && std::chrono::steady_clock::now() < until) dialer.serve();
-    CHECK(sent.status() == Status::Failed && out.status() == Fabric::Peer::Status::Closed,
+    while (!resolved(sent) && std::chrono::steady_clock::now() < until) dialer.serve(std::chrono::milliseconds{10});
+    CHECK(codeOf(sent) == Code::Closed && out.status() == Fabric::Peer::Status::Closed,
           "the sender sees the loss instead of hanging");
     CHECK(in.status() == Fabric::Peer::Status::Closed && in.send(1, data).status() == Status::Failed,
           "a peer outliving its endpoint is closed");

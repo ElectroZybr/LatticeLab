@@ -27,6 +27,11 @@ std::pair<std::string, std::string> hostAndPort(std::string_view address) {
     return {std::string{host == "*" ? "0.0.0.0" : host}, std::string{address.substr(colon + 1)}};
 }
 
+std::string tcp(std::string_view host, std::string_view port) {
+    return host.find(':') == std::string_view::npos ? std::format("tcp://{}:{}", host, port)
+                                                    : std::format("tcp://[{}]:{}", host, port);
+}
+
 uint64_t ticks(Clock::time_point time) {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count());
 }
@@ -69,7 +74,7 @@ Control::Endpoint& Network::endpoint() {
             throw Lattice::Exception<Network>("data port {} is not a port (data in user/nodes/self.toml)", dataPort);
         const auto data = dataPort ? uint16_t(dataPort) : listen.ends_with(":*") ? uint16_t(0) : uint16_t(port + 1);
         try {
-            fabric_ = std::make_unique<Fabric::Endpoint>(hostAndPort(address).first, data);
+            fabric_ = std::make_unique<Fabric::Endpoint>(tcp(hostAndPort(address).first, std::to_string(data)));
         } catch (const std::exception& failure) {
             throw Lattice::Exception<Network>("{} (data in user/nodes/self.toml)", failure.what());
         }
@@ -170,7 +175,7 @@ Async::Result<std::string> Network::exec(Control::PeerId peer, std::string line,
 
 std::string Network::dataAddress() {
     endpoint();
-    return std::format("{}:{}", hostAndPort(self_.address).first, fabric_->port());
+    return fabric_->address();
 }
 
 Async::Result<Fabric::Peer*> Network::data(Control::PeerId id) {
@@ -187,15 +192,15 @@ Async::Result<Fabric::Peer*> Network::data(Control::PeerId id) {
     link.host = hostAndPort(state->address).first;
     link.waiting = std::make_shared<Async::ResultSource<Fabric::Peer*>>();
     link.pending = link.waiting->result();
-    link.asking =
-        channel_->request<std::pair<uint16_t, Fabric::Token>>(id, Data, {}, DataTimeout, [](Control::Reader& reader) {
-            const auto port = reader.u16();
+    link.asking = channel_->request<std::pair<std::string, Fabric::Token>>(
+        id, Data, {}, DataTimeout, [](Control::Reader& reader) {
+            auto address = reader.string();
             const auto bytes = reader.bytes();
             Fabric::Token token;
             if (bytes.size() != token.bytes.size())
                 throw Lattice::Exception<Network>("a data token of {} bytes", bytes.size());
             std::memcpy(token.bytes.data(), bytes.data(), bytes.size());
-            return std::pair{port, token};
+            return std::pair{std::move(address), token};
         });
     return *link.pending;
 }
@@ -226,8 +231,11 @@ void Network::serveData() {
         // Asked from both sides at once: the other side's asking made the connection already.
         if (!link.waiting) continue;
         try {
-            const auto [port, token] = answer.get();
-            link.peer = std::make_unique<Fabric::Peer>(fabric_->connect(link.host, port, token));
+            const auto& [address, token] = answer.get();
+            // A data endpoint bound to every interface names none: it is where the commands go.
+            auto [host, port] = hostAndPort(address);
+            if (host == "0.0.0.0" || host == "::") host = link.host;
+            link.peer = std::make_unique<Fabric::Peer>(fabric_->connect(tcp(host, port), token));
             link.waiting->set(link.peer.get());
         } catch (...) { link.waiting->fail(std::current_exception()); }
         link.waiting.reset();
@@ -459,7 +467,7 @@ void Network::handle(Control::Channel& channel) {
         const auto token = Fabric::Token::random();
         link.peer = std::make_unique<Fabric::Peer>(fabric_->expect(token));
         request.reply([&](Control::Writer& writer) {
-            writer.u16(fabric_->port());
+            writer.string(fabric_->address());
             writer.bytes(token.bytes);
         });
         if (link.waiting) {

@@ -40,12 +40,12 @@ struct Echo : Lattice::Fixture {
 
     explicit Echo(const Input& input) : in(input), out{std::vector<std::byte>(input.bytes.size())} {
         const auto token = Fabric::Token::random();
-        std::promise<uint16_t> bound;
+        std::promise<std::string> bound;
         auto port = bound.get_future();
         echo = std::jthread([this, token, size = input.bytes.size(), bound = std::move(bound)]() mutable {
             Fabric::Endpoint node;
             auto back = node.expect(token);
-            bound.set_value(node.port());
+            bound.set_value(node.address());
             std::vector<std::byte> buffer(size);
             while (!stop) {
                 auto received = back.receive(0, buffer);
@@ -55,7 +55,7 @@ struct Echo : Lattice::Fixture {
                 while (sent.status() == Async::Completion::Status::Pending && !stop) node.serve();
             }
         });
-        peer.emplace(self.connect("127.0.0.1", port.get(), token));
+        peer.emplace(self.connect(port.get(), token));
     }
     ~Echo() {
         stop = true;
