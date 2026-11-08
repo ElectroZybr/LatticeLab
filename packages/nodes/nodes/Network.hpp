@@ -14,6 +14,7 @@
 #include <control/Channel.hpp>
 #include <control/Endpoint.hpp>
 #include <control/Handshake.hpp>
+#include <fabric/Endpoint.hpp>
 
 namespace Nodes {
 
@@ -22,8 +23,9 @@ namespace Nodes {
 
  Every connection starts with a handshake both ways; an incompatible peer is refused with the
  reasons. Ready peers are pinged for latency; silence beyond the timeout marks a peer lost.
- `exec` runs a command line on a peer and resolves with its output or fails on timeout. Only
- the owner thread uses it: `serve` from its maintain.
+ `exec` runs a command line on a peer and resolves with its output or fails on timeout. Bulk
+ data goes by its own connection (Fabric), asked for over the commands' one. Only the owner
+ thread uses it: `serve` from its maintain.
 */
 class Network {
 public:
@@ -78,6 +80,9 @@ public:
     bool encrypt = true;
     /// Announces this node to the local network and hears the others; read when the network starts.
     bool beacon = true;
+    /// The port of data connections; 0 — the port of `listen` plus one, any free one when `listen`
+    /// takes any. Read when the network starts.
+    int dataPort = 0;
     /// A node not trusted here may connect and ask (requests); off — it is refused at once. Read
     /// when the network starts.
     bool ask = true;
@@ -138,6 +143,19 @@ public:
     std::optional<Control::PeerId> incoming(const std::string& key) const;
     const std::unordered_map<Control::PeerId, Peer>& peers() const noexcept { return peers_; }
 
+    /// Where data connections are accepted: host and the port actually taken.
+    std::string dataAddress();
+    /// The data connection to the node of a ready `peer`: asked for over the commands' connection
+    /// the first time, then one per node, shared by every caller — tags tell them apart, Nodes
+    /// keeps 0–15. It closes when the node is ready no more. Not encrypted.
+    Async::Result<Fabric::Peer*> data(Control::PeerId peer);
+    /// That node echoes `rounds` messages of `size` bytes back over the data connection (tag
+    /// EchoTag); resolves once it waits for the first.
+    Async::Result<void> echo(Control::PeerId peer, uint64_t size, uint32_t rounds);
+    /// The data connection to the node with `key` closes; its results in flight fail on the next serve.
+    void closeData(const std::string& key, const std::string& why);
+    static constexpr Fabric::Tag EchoTag = 1;
+
     /// Output of `line` run here, as a peer's command line runs.
     std::string run(std::string_view line) { return run_(line); }
 
@@ -185,6 +203,24 @@ private:
     void accept(Control::PeerId id, Peer& peer);
     void setState(Control::PeerId id, Peer& peer, State state);
     void listenBeacon(std::chrono::steady_clock::time_point now);
+    void serveData();
+
+    /// The data connection to one node; `waiting` — callers of `data` until it is made.
+    struct DataLink {
+        std::unique_ptr<Fabric::Peer> peer;
+        std::string host;
+        std::optional<Async::Result<std::pair<uint16_t, Fabric::Token>>> asking;
+        std::shared_ptr<Async::ResultSource<Fabric::Peer*>> waiting;
+        std::optional<Async::Result<Fabric::Peer*>> pending;
+    };
+    /// Messages echoed back to a node; its buffer lives until no operation holds it.
+    struct Echo {
+        std::string key;
+        std::vector<std::byte> buffer;
+        uint32_t left = 0;
+        std::optional<Async::Result<size_t>> receiving;
+        std::optional<Async::Result<void>> sending;
+    };
 
     KeysSource keysSource_;
     Control::Keys keys_;
@@ -192,6 +228,10 @@ private:
     Run run_;
     std::unique_ptr<Control::Endpoint> endpoint_;
     std::unique_ptr<Control::Channel> channel_;
+    // Destroyed first: the endpoint closes and finishes every operation before buffers go.
+    std::vector<Echo> echoes_;
+    std::unordered_map<std::string, DataLink> data_;
+    std::unique_ptr<Fabric::Endpoint> fabric_;
     std::unordered_map<Control::PeerId, Peer> peers_;
     std::unordered_map<std::string, size_t> claims_;
     std::unordered_map<std::string, State> nodeStates_;

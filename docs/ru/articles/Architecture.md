@@ -93,6 +93,7 @@ Root
 | [Async](../../../libs/async/README.md) | Completion, подписки и ленивый прогресс `ProgressAPI`: ниже Tasks и Transfer |
 | [Tasks](../../../libs/tasks/README.md) | Очередь команд потока-владельца; CPU-пул на арене oneTBB — работы из разных потоков и вложенные идут одновременно; `Team` — доля пула одной задачи |
 | [Control](../../../libs/control/README.md) | Сеть управления между нодами: двоичные сообщения поверх ZeroMQ, ключи CurveZMQ и список разрешённых, `Handshake` с версиями протокола и пакетов |
+| [Fabric](../../../libs/fabric/README.md) | Объёмные данные между нодами: сообщения с тегом из памяти вызывающего и в неё поверх TCP, соединение по одноразовому токену |
 | [Transfer](../../../libs/transfer/README.md) | Версии, пулы, Link и CPU/WGPU-транспорт; базовая цель без GPU, адаптеры без runtime |
 | [ParticleDynamics](../../../libs/particledynamics/README.md) | Хранилище частиц и контракты симуляции |
 | [Integrators](../../../libs/integrators/README.md) | Интеграторы |

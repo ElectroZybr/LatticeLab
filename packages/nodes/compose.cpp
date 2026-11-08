@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <format>
 #include <memory>
@@ -45,6 +46,17 @@ void serveMemory(Lattice::ObjectBuild<Device>& device) {
     });
 }
 
+// `1048576`, `64K`, `1M`, `1G` (binary) → bytes.
+uint64_t bytesOf(std::string_view text) {
+    uint64_t value = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    std::string_view suffix{end, text.data() + text.size()};
+    const auto shift = suffix.empty() ? 0 : suffix == "K" ? 10 : suffix == "M" ? 20 : suffix == "G" ? 30 : -1;
+    if (error != std::errc{} || shift < 0)
+        throw std::runtime_error(std::format("'{}' is not a size: 1048576, 64K, 1M", text));
+    return value << shift;
+}
+
 // What every node shows, this one or another: its status, a message to its log, a command line run there.
 void exportNode(Lattice::ObjectBuild<Nodes::Node>& node) {
     node.onMaintain([](Nodes::Node& self) { self.serve(); });
@@ -59,6 +71,11 @@ void exportNode(Lattice::ObjectBuild<Nodes::Node>& node) {
                                  context.emit(Lattice::Value{self.exec(std::move(command))});
                              },
                              {"command"});
+    node.action<std::string>("databench",
+                             [](Nodes::Node& self, Lattice::ActionContext& context, std::string size) {
+                                 context.emit(Lattice::Value{self.databench(bytesOf(size))});
+                             },
+                             {"size"});
 }
 
 // What this node says about itself: its devices as they are now.
@@ -240,6 +257,7 @@ extern "C" void compose(NodeBuild root) {
     network.param("listen", network->listen);
     network.param("encrypt", network->encrypt);
     network.param("beacon", network->beacon);
+    network.param("data", network->dataPort);
 
     // A file of the directory is the configuration of one node: its keys are the node's exports.
     const auto apply = [exports, branch = root.id()](Lattice::NodeId node, const Lattice::Object& values,
@@ -526,7 +544,8 @@ extern "C" void compose(NodeBuild root) {
         context.emit(Lattice::Value{text});
     });
     network.action("address", [](Nodes::Network& self, Lattice::ActionContext& context) {
-        context.emit(Lattice::Value{std::format("{}  key {}", self.address(), self.publicKey())});
+        context.emit(
+            Lattice::Value{std::format("{}  key {}  data {}", self.address(), self.publicKey(), self.dataAddress())});
     });
     network.action<std::string>(
         "allow", [](Nodes::Network& self, Lattice::ActionContext&, std::string key) { self.allow(key); }, {"key"});

@@ -227,6 +227,48 @@ public:
         return result.get();
     }
 
+    /// Round trips of `size` bytes over the data connection as that node echoes them: the median and
+    /// the bandwidth each way. Waits, serving the network; past the timeout the data connection closes.
+    std::string databench(uint64_t size) {
+        if (machine_) throw std::runtime_error("this node: data goes to another one");
+        serve();
+        const auto id = link();
+        if (!id) throw std::runtime_error("the node is not connected");
+        // Every operation ends before its buffer goes, also when the connection fails.
+        const auto settle = [&](const auto&... results) {
+            const auto deadline = std::chrono::steady_clock::now() + timeout;
+            while (((results.status() == Async::Completion::Status::Pending) || ...)) {
+                network_.serve();
+                if (std::chrono::steady_clock::now() > deadline) network_.closeData(key, "timed out");
+            }
+        };
+        auto connected = network_.data(*id);
+        settle(connected);
+        auto* peer = connected.get();
+        const auto rounds =
+            uint32_t(std::clamp<uint64_t>((uint64_t{256} << 20) / std::max<uint64_t>(size, 1), 5, 1000));
+        auto echoing = network_.echo(*id, size, rounds);
+        settle(echoing);
+        echoing.get();
+        std::vector<std::byte> out(size), back(size);
+        for (size_t i = 0; i < size; ++i) out[i] = std::byte(i * 31 + 7);
+        std::vector<double> times;
+        for (uint32_t round = 0; round < rounds; ++round) {
+            const auto start = std::chrono::steady_clock::now();
+            auto received = peer->receive(Network::EchoTag, back);
+            auto sent = peer->send(Network::EchoTag, out);
+            settle(sent, received);
+            sent.get();
+            received.get();
+            times.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        }
+        if (back != out) throw std::runtime_error("the echo came back changed");
+        std::ranges::sort(times);
+        const auto median = times[times.size() / 2];
+        return std::format("{} bytes, {} rounds: round trip {:.1f} us, {:.2f} GB/s each way", size, rounds,
+                           median * 1e6, 2.0 * double(size) / median / 1e9);
+    }
+
     /// What that node said about itself last; `current` — said over a ready connection, not from before.
     std::optional<Summary> summary(bool& current) {
         current = false;

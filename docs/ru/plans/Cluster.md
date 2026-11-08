@@ -115,13 +115,24 @@ Transfer::Link link{positions, gpu, transport, executor}; // тот же Link
   - [ ] Peer-копия GPU↔GPU и CUDA IPC между процессами
   - [ ] NVLink (и xGMI у AMD): обнаружение связей через NVML, рёбра GPU↔GPU в топологии отдельно от PCIe, peer-копия и alias по NVLink, бенч ребра
 - [ ] **Interop между API** — общий буфер WGPU/Vulkan и CUDA через внешнюю память вместо копии через host
+- [ ] **Fabric — данные между нодами** — `send`/`receive` с тегом из памяти вызывающего и в неё, как в MPI; соединение по одноразовому токену из Control, без шифрования ([README](../../../libs/fabric/README.md)).
+  ```cpp
+  Fabric::Peer peer = data.connect(host, port, token);
+  auto sent = peer.send(halo, std::span{positions});
+  ```
+  - [x] `libs/fabric`: host-память по TCP на standalone asio, порядок внутри тега, лимит неразобранных сообщений, отказ при обрыве; тесты через loopback и бенч круга против Control (2026-11-07)
+  - [ ] **Снято:** `fabricwgpu` — staging GPU↔host и сеть связывает маршрут Transfer (`GPU → CPU → сеть → CPU → GPU`), второй механизм завершений и владения буферами в Fabric не нужен (2026-11-08)
+  - [ ] Зафиксировать API: адрес со схемой (`tcp://…`), `Fabric::Error` с кодом (`Closed`, `Refused`, `TooLarge`, `DoesNotFit`, `Cancelled`, `Unsupported`), `cancel(tag)`, `receive(tag)` без буфера, `stats()`, `serve(wait)`; дробление больших сообщений — протокол 2
+  - [x] Nodes: порт данных `data` (по умолчанию `listen` + 1), запрос по Control — порт и токен, соединение на пару нод закрывается с нодой; `databench` (2026-11-07)
+  - [x] Полоса: сообщение запрашивается у ядра целиком, а не кусками asio по 64 КиБ; буферы сокета — автонастройка ОС (2026-11-07)
+  - [ ] Быстрый бэкенд под тем же API — libfabric или UCX, Soft-RoCE для проверки без железа
 - [ ] **Сетевой Transfer** — тот же Link между нодами, другой транспорт; базовый — TCP на всех ОС, быстрые выбираются по ребру.
   - [ ] Wire format: лимиты, checksum, endianness/schema negotiation и владение удалённым источником
   - [ ] Net transport: повтор/дубликаты/перестановка, reconnect с новой идентичностью, потеря базы → resync, подтверждение готовой версии
-  - [ ] TCP-транспорт `transfertcp` на standalone asio (epoll, IOCP, kqueue — без своего кода под ОС): Linux, Windows и macOS
+  - [ ] TCP-транспорт Transfer поверх [Fabric](#бэкенды-транспорта): Linux, Windows и macOS
   - [ ] CPU→CPU между нодами и бенч ребра между ними
 - [ ] **UCX** — только Linux: RDMA (InfiniBand/RoCE) и общая память между Linux-нодами; там, где UCX нет, ребро идёт по TCP-транспорту
-- [ ] **GPU напрямую по сети** — GPUDirect RDMA как отдельная capability после staging-маршрута
+- [ ] **GPU напрямую по сети** — GPUDirect RDMA только у CUDA/HIP на Linux с RDMA-картой: память устройства — dma-buf, перегрузка `Fabric::Peer::send(Tag, DeviceMemory)`; бэкенд без этого — `Unsupported`, и маршрут идёт транзитом. WGPU — транзитом: экспорт его памяти возможен лишь своим выделением через Vulkan в обход wgpu
 
 ## Планирование кластера
 

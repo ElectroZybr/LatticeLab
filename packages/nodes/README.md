@@ -6,12 +6,12 @@
 [Transfer](../../libs/transfer/README.md) с провайдером, транспортом и обслуживанием.
 
 ```text
-Nodes                      Nodes::Network — связь нод (libs/control): listen, encrypt, address, allow, connect, forget, peers
+Nodes                      Nodes::Network — связь нод (libs/control, libs/fabric): listen, encrypt, data, address, allow, connect, forget, peers
 ├── known                  Nodes::KnownNodes — user/nodes: свой ключ и файлы известных нод
 ├── Node:first  self       Nodes::Node, реализация Self — эта машина: status, message, exec; описание (Machine::Node)
 │   ├── cpu0  host         Machine::CpuDevice [shared] — узел NUMA 0, host: домен host-памяти и пул потоков
 │   └── gpu0  ● up         Machine::GpuDevice [shared] — устройство WGPU и его память; actions adapter, resources
-└── Node:second ● up 16 ms Nodes::Node, реализация Remote — другая нода: address, key, status, message, exec
+└── Node:second ● up 16 ms Nodes::Node, реализация Remote — другая нода: address, key, status, message, exec, databench
 ```
 
 * **Одна нода — один тип.** Своя и чужая — `Nodes::Node`, разница в реализации каталога:
@@ -50,6 +50,14 @@ Nodes                      Nodes::Network — связь нод (libs/control): 
   подсказка про файрвол: UDP 7400 и порт ноды открывает владелец машины. Известная нода,
   не отвечающая по старому адресу, переподключается по адресу из маяка, и он пишется в её
   файл. Доверия маяк не даёт: подключиться может только нода с разрешённым ключом.
+* **Данные — своим соединением** ([Fabric](../../libs/fabric/README.md)). Порт данных — `data`
+  в `self.toml`; по умолчанию порт `listen` плюс один (7402), у ноды на свободном порту — тоже
+  свободный. Соединение с готовой нодой поднимается при первой надобности: запрос по каналу
+  команд отдаёт порт и одноразовый токен, спросившая нода подключается. Одно на пару нод, общее
+  для всех потребителей — их различают теги, 0–15 у Nodes. Нода перестала быть готовой —
+  соединение закрывается. **Данные не шифруются**, даже при `encrypt`. `address` показывает и
+  порт данных; `databench <размер>` у другой ноды (`64K`, `1M`) — круг сообщения туда и обратно
+  и полоса в каждую сторону.
 * **Шифрование команд — `encrypt`** (по умолчанию `true`), читается при старте сети, как
   `listen`; задаётся в `self.toml`. С CurveZMQ ключ пира доказан соединением. Без него круг
   1 МиБ в 4 раза короче, но ключ только называется в handshake: подключиться и назваться

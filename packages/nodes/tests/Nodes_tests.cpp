@@ -188,3 +188,48 @@ TEST(Nodes_summaryReachesWhoTrustsIt, Lattice::Fixture) {
     } catch (const std::exception&) { refused = true; }
     REQUIRE(refused, "a broken summary is refused");
 }
+
+// Data goes by its own connection, asked for over the commands' one; it ends with the node.
+TEST(Nodes_dataConnectionFollowsTheNode, Lattice::Fixture) {
+    using Status = Async::Completion::Status;
+    auto host = network("tcp://127.0.0.1:*");
+    auto guest = network("tcp://127.0.0.1:*");
+    host.pingPeriod = guest.pingPeriod = std::chrono::milliseconds{20};
+    host.start();
+    const auto link = guest.connect(host.address(), host.publicKey());
+    REQUIRE(settle(host, guest, [&] { return host.requests().size() == 1; }));
+    host.answer(host.requests().front().key, Nodes::Network::Answer::Once);
+    REQUIRE(settle(host, guest, [&] { return guest.peer(link)->state == Nodes::Network::State::Ready; }));
+    const auto resolved = [](const auto& result) { return result.status() != Status::Pending; };
+
+    auto asked = guest.data(link);
+    REQUIRE(settle(host, guest, [&] { return resolved(asked); }) && asked.status() == Status::Ready,
+            "the data connection is made");
+    auto shared = guest.data(link);
+    REQUIRE((shared.status() == Status::Ready && shared.get() == asked.get()), "one connection per node");
+    auto there = host.data(*host.incoming(guest.publicKey()));
+    REQUIRE(there.status() == Status::Ready, "the other side holds it too");
+
+    std::vector<std::byte> bytes(8 << 20), into(bytes.size());
+    for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = std::byte(i * 13);
+    auto received = there.get()->receive(5, into);
+    auto sent = asked.get()->send(5, bytes);
+    REQUIRE(settle(host, guest, [&] { return resolved(sent) && resolved(received); }), "8 MiB arrive");
+    CHECK(received.status() == Status::Ready && into == bytes, "intact");
+
+    auto echoing = guest.echo(link, 1024, 2);
+    REQUIRE(settle(host, guest, [&] { return resolved(echoing); }) && echoing.status() == Status::Ready);
+    std::vector<std::byte> back(1024);
+    for (int round = 0; round < 2; ++round) {
+        auto echoed = asked.get()->receive(Nodes::Network::EchoTag, back);
+        auto out = asked.get()->send(Nodes::Network::EchoTag, std::span{bytes}.first(1024));
+        REQUIRE(settle(host, guest, [&] { return resolved(out) && resolved(echoed); }));
+        CHECK(echoed.status() == Status::Ready && std::equal(back.begin(), back.end(), bytes.begin()), "echoed");
+    }
+
+    auto waiting = asked.get()->receive(9, into);
+    host.leave();
+    REQUIRE(settle(host, guest, [&] { return resolved(waiting); }), "the node leaving ends what waits");
+    CHECK(waiting.status() == Status::Failed, "it fails");
+    CHECK(guest.data(link).status() == Status::Failed, "no data connection to a node that left");
+}

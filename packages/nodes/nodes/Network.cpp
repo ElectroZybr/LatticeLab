@@ -1,5 +1,6 @@
 #include "Network.hpp"
 
+#include <cstring>
 #include <format>
 #include <random>
 
@@ -13,7 +14,18 @@ using Clock = std::chrono::steady_clock;
 
 // Messages after the channel's own types; Exec is a request.
 enum Type : uint16_t { Refuse = 16, Ping = 17, Pong = 18, Note = 19, Bye = 20, Wait = 21, Session = 22, Summary = 23 };
-enum Kind : uint16_t { Exec = 1 };
+enum Kind : uint16_t { Exec = 1, Data = 2, DataEcho = 3 };
+constexpr uint64_t MaxEcho = uint64_t{1} << 30;
+constexpr std::chrono::seconds DataTimeout{5};
+
+// `tcp://host:port` → host and port; `*` stays, brackets of IPv6 go.
+std::pair<std::string, std::string> hostAndPort(std::string_view address) {
+    if (address.starts_with("tcp://")) address.remove_prefix(6);
+    const auto colon = address.rfind(':');
+    auto host = address.substr(0, colon);
+    if (host.size() > 1 && host.front() == '[') host = host.substr(1, host.size() - 2);
+    return {std::string{host == "*" ? "0.0.0.0" : host}, std::string{address.substr(colon + 1)}};
+}
 
 uint64_t ticks(Clock::time_point time) {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count());
@@ -22,6 +34,13 @@ uint64_t ticks(Clock::time_point time) {
 template<class Error>
 std::exception_ptr error(std::string text) {
     return std::make_exception_ptr(Error(std::move(text)));
+}
+
+template<class T>
+Async::Result<T> failed(std::string text) {
+    Async::ResultSource<T> source;
+    source.fail(error<std::runtime_error>(std::move(text)));
+    return source.result();
 }
 
 }
@@ -37,19 +56,31 @@ void Network::start() { endpoint(); }
 Control::Endpoint& Network::endpoint() {
     if (!endpoint_) {
         keys_ = keysSource_();
+        std::unique_ptr<Control::Endpoint> endpoint;
         try {
-            endpoint_ = std::make_unique<Control::Endpoint>(keys_, listen, encrypt);
+            endpoint = std::make_unique<Control::Endpoint>(keys_, listen, encrypt);
         } catch (const std::exception& failure) {
             // The endpoint names the address and why; where to change it is ours to say.
             throw Lattice::Exception<Network>("{} (listen in user/nodes/self.toml)", failure.what());
         }
+        const auto address = endpoint->address();
+        const auto port = uint16_t(std::stoul(hostAndPort(address).second));
+        if (dataPort < 0 || dataPort > 65535)
+            throw Lattice::Exception<Network>("data port {} is not a port (data in user/nodes/self.toml)", dataPort);
+        const auto data = dataPort ? uint16_t(dataPort) : listen.ends_with(":*") ? uint16_t(0) : uint16_t(port + 1);
+        try {
+            fabric_ = std::make_unique<Fabric::Endpoint>(hostAndPort(address).first, data);
+        } catch (const std::exception& failure) {
+            throw Lattice::Exception<Network>("{} (data in user/nodes/self.toml)", failure.what());
+        }
+        endpoint_ = std::move(endpoint);
         endpoint_->admitStrangers(ask);
         channel_ = std::make_unique<Control::Channel>(*endpoint_);
         handle(*channel_);
         self_.name = name;
         self_.key = keys_.publicKey;
-        self_.address = endpoint_->address();
-        port_ = uint16_t(std::stoul(self_.address.substr(self_.address.rfind(':') + 1)));
+        self_.address = address;
+        port_ = port;
         // Without a beacon the node still works: others reach it by address.
         if (beacon) try {
                 beacon_ = std::make_unique<Control::Beacon>();
@@ -135,6 +166,94 @@ Async::Result<std::string> Network::exec(Control::PeerId peer, std::string line,
     Control::Writer{payload}.string(line);
     return channel_->request<std::string>(peer, Exec, std::move(payload), timeout,
                                           [](Control::Reader& reader) { return reader.string(); });
+}
+
+std::string Network::dataAddress() {
+    endpoint();
+    return std::format("{}:{}", hostAndPort(self_.address).first, fabric_->port());
+}
+
+Async::Result<Fabric::Peer*> Network::data(Control::PeerId id) {
+    const auto* state = peer(id);
+    if (!state || state->state != State::Ready) return failed<Fabric::Peer*>("the node is not ready");
+    auto& link = data_[state->key];
+    if (link.peer && link.peer->status() != Fabric::Peer::Status::Closed) {
+        Async::ResultSource<Fabric::Peer*> source;
+        source.set(link.peer.get());
+        return source.result();
+    }
+    if (link.pending) return *link.pending;
+    link.peer.reset();
+    link.host = hostAndPort(state->address).first;
+    link.waiting = std::make_shared<Async::ResultSource<Fabric::Peer*>>();
+    link.pending = link.waiting->result();
+    link.asking =
+        channel_->request<std::pair<uint16_t, Fabric::Token>>(id, Data, {}, DataTimeout, [](Control::Reader& reader) {
+            const auto port = reader.u16();
+            const auto bytes = reader.bytes();
+            Fabric::Token token;
+            if (bytes.size() != token.bytes.size())
+                throw Lattice::Exception<Network>("a data token of {} bytes", bytes.size());
+            std::memcpy(token.bytes.data(), bytes.data(), bytes.size());
+            return std::pair{port, token};
+        });
+    return *link.pending;
+}
+
+Async::Result<void> Network::echo(Control::PeerId id, uint64_t size, uint32_t rounds) {
+    const auto* state = peer(id);
+    if (!state || state->state != State::Ready) return failed<void>("the node is not ready");
+    Control::Bytes payload;
+    Control::Writer writer{payload};
+    writer.u64(size);
+    writer.u32(rounds);
+    return channel_->request<void>(id, DataEcho, std::move(payload), DataTimeout, [](Control::Reader&) {});
+}
+
+void Network::closeData(const std::string& key, const std::string& why) {
+    auto found = data_.find(key);
+    if (found == data_.end()) return;
+    if (found->second.waiting) found->second.waiting->fail(error<std::runtime_error>(why));
+    data_.erase(found);
+}
+
+// Answers to our asking become connections; echoes go on, and end once nothing holds their buffers.
+void Network::serveData() {
+    for (auto& [key, link] : data_) {
+        if (!link.asking || link.asking->status() == Async::Completion::Status::Pending) continue;
+        auto answer = std::move(*link.asking);
+        link.asking.reset();
+        // Asked from both sides at once: the other side's asking made the connection already.
+        if (!link.waiting) continue;
+        try {
+            const auto [port, token] = answer.get();
+            link.peer = std::make_unique<Fabric::Peer>(fabric_->connect(link.host, port, token));
+            link.waiting->set(link.peer.get());
+        } catch (...) { link.waiting->fail(std::current_exception()); }
+        link.waiting.reset();
+        link.pending.reset();
+    }
+    const auto done = [](const auto& result) {
+        return result && result->status() != Async::Completion::Status::Pending;
+    };
+    for (auto& echo : echoes_) {
+        auto found = data_.find(echo.key);
+        auto* peer = found != data_.end() ? found->second.peer.get() : nullptr;
+        if (!peer || peer->status() == Fabric::Peer::Status::Closed) echo.left = 0;
+        if (done(echo.receiving)) {
+            if (echo.receiving->status() == Async::Completion::Status::Ready && echo.left && peer)
+                echo.sending = peer->send(EchoTag, std::span{echo.buffer}.first(echo.receiving->get()));
+            else
+                echo.left = 0;
+            echo.receiving.reset();
+        }
+        if (done(echo.sending)) {
+            if (echo.sending->status() != Async::Completion::Status::Ready || --echo.left == 0) echo.left = 0;
+            echo.sending.reset();
+            if (echo.left && peer) echo.receiving = peer->receive(EchoTag, echo.buffer);
+        }
+    }
+    std::erase_if(echoes_, [](const Echo& echo) { return !echo.left && !echo.receiving && !echo.sending; });
 }
 
 bool Network::sendSession(Control::PeerId peer, uint64_t session, SessionPart part, std::span<const std::byte> body) {
@@ -329,6 +448,41 @@ void Network::handle(Control::Channel& channel) {
         const auto output = run_(line);
         request.reply([&](Control::Writer& writer) { writer.string(output); });
     });
+    // The asking node connects to the data port with a token given here, once.
+    channel.onRequest(Data, [this](Control::Channel::Request& request) {
+        const auto& peer = peers_.at(request.peer());
+        if (peer.state != State::Ready) return request.refuse("handshake first");
+        auto& link = data_[peer.key];
+        const bool live = link.peer && link.peer->status() != Fabric::Peer::Status::Closed;
+        // Both asked at once: the node with the smaller key keeps its own connection.
+        if ((live || link.asking) && keys_.publicKey < peer.key) return request.refuse("crossed: this node connects");
+        const auto token = Fabric::Token::random();
+        link.peer = std::make_unique<Fabric::Peer>(fabric_->expect(token));
+        request.reply([&](Control::Writer& writer) {
+            writer.u16(fabric_->port());
+            writer.bytes(token.bytes);
+        });
+        if (link.waiting) {
+            link.waiting->set(link.peer.get());
+            link.waiting.reset();
+            link.pending.reset();
+        }
+    });
+    channel.onRequest(DataEcho, [this](Control::Channel::Request& request) {
+        const auto& peer = peers_.at(request.peer());
+        if (peer.state != State::Ready) return request.refuse("handshake first");
+        auto reader = request.read();
+        const auto size = reader.u64();
+        const auto rounds = reader.u32();
+        reader.finish();
+        const auto found = data_.find(peer.key);
+        if (found == data_.end() || !found->second.peer || found->second.peer->status() == Fabric::Peer::Status::Closed)
+            return request.refuse("no data connection");
+        if (size > MaxEcho) return request.refuse(std::format("{} bytes is over the echo limit of {}", size, MaxEcho));
+        auto& echo = echoes_.emplace_back(Echo{peer.key, std::vector<std::byte>(size), rounds});
+        if (echo.left) echo.receiving = found->second.peer->receive(EchoTag, echo.buffer);
+        request.reply([](Control::Writer&) {});
+    });
 }
 
 void Network::setState(Control::PeerId id, Peer& peer, State state) {
@@ -342,6 +496,7 @@ void Network::setState(Control::PeerId id, Peer& peer, State state) {
     auto best = state;
     for (const auto& [other, link] : peers_)
         if (link.key == peer.key && rank[size_t(link.state)] > rank[size_t(best)]) best = link.state;
+    if (best != State::Ready) closeData(peer.key, std::format("the node is {}", stateName(best)));
     auto [last, added] = nodeStates_.try_emplace(peer.key, best);
     if (!added && last->second == best) return;
     last->second = best;
@@ -360,6 +515,8 @@ void Network::serve() {
     if (!endpoint_) return;
     auto& network = *endpoint_;
     channel_->serve();
+    fabric_->serve();
+    serveData();
 
     const auto now = Clock::now();
     listenBeacon(now);
