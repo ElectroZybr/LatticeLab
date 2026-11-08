@@ -5,7 +5,11 @@
 #include <atomic>
 
 namespace Transfer {
-struct TransferStats { std::uint64_t logicalBytes{}, copiedBytes{}, preparedBytes{}; };
+struct TransferStats {
+    std::uint64_t logicalBytes{}, copiedBytes{}, preparedBytes{};
+    // Host time copying between its memory and a backend's staging; 0 when none or not told.
+    std::uint64_t hostCopyNanoseconds{};
+};
 namespace Detail {
 struct OperationState;
 }

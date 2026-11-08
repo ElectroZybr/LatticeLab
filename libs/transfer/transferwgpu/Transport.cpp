@@ -1,5 +1,6 @@
 #include "Transport.hpp"
 #include "Storage.hpp"
+#include <chrono>
 #include <transfercpu/Storage.hpp>
 #include <wgpu/CommandList.hpp>
 #include <lattice-tools/Exception.hpp>
@@ -62,6 +63,11 @@ public:
 private:
     Serial& serial_;
 };
+
+inline std::uint64_t elapsedNanoseconds(std::chrono::steady_clock::time_point started) {
+    return std::uint64_t(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
+}
 
 struct TransportState : std::enable_shared_from_this<TransportState> {
     TransportState(::Wgpu::Device& device, Limits limits) : device(device), limits(limits) {
@@ -156,6 +162,7 @@ struct TransportState : std::enable_shared_from_this<TransportState> {
                 device.mapReadAsync(
                     *flight->stage, flight->ranges.bytes(),
                     [flight](std::span<const std::byte> mapped) {
+                        const auto started = std::chrono::steady_clock::now();
                         auto destination = Cpu::map(flight->work.job().destination());
                         const auto logical = flight->work.job().source().layout().bytes;
                         std::uint64_t packed = 0;
@@ -165,6 +172,7 @@ struct TransportState : std::enable_shared_from_this<TransportState> {
                                         destination.begin() + flight->work.job().place(range));
                             packed += range.size;
                         }
+                        flight->stats.hostCopyNanoseconds = elapsedNanoseconds(started);
                     },
                     [self, flight](std::exception_ptr error) { self->finish(flight, error); });
             } else
@@ -274,6 +282,7 @@ Operation Transport::start(TransferJob job) {
             }
             auto read = transfer.source().read();
             const auto bytes = Cpu::map(read);
+            const auto started = std::chrono::steady_clock::now();
             for (auto range : flight->ranges.ranges()) {
                 const auto end = range.offset + range.size;
                 const auto whole = std::min(end, logical & ~std::uint64_t{3});
@@ -287,6 +296,7 @@ Operation Transport::start(TransferJob job) {
                     state->device.writeBuffer(toGpu->buffer(), at + (begin - range.offset), tail);
                 }
             }
+            flight->stats.hostCopyNanoseconds = Detail::elapsedNanoseconds(started);
             state->device.submitWrites();
             submitted = true;
         } else {
