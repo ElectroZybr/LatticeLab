@@ -53,6 +53,8 @@ struct Cost {
 struct Measured {
     std::optional<Seconds> latency;
     std::optional<double> bandwidth;
+    /// Flows both ways at once: 1 — neither slows the other, 0 — one waits for the other.
+    std::optional<double> independence;
     bool operator==(const Measured&) const = default;
 };
 

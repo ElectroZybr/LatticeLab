@@ -28,7 +28,7 @@ struct Cost {
     std::string transport;                           // чем идут данные, для людей: pcie, numa, lan
     Seconds time(uint64_t bytes) const;              // latency + bytes / bandwidth
 };
-struct Measured { std::optional<Seconds> latency; std::optional<double> bandwidth; }; // пусто — не мерили
+struct Measured { std::optional<Seconds> latency; std::optional<double> bandwidth, independence; }; // пусто — не мерили
 struct Edge {                                        // один транспорт в одну сторону
     DomainId from, to;
     Cost cost;                                       // паспорт
