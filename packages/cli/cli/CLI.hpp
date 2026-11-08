@@ -63,6 +63,8 @@ public:
     /// pattern: exports whose name matches it, or all exports of a node whose label does.
     void showExports(Lattice::ActionContext& context, std::optional<std::string> pattern) const;
     void showLogo(Lattice::ActionContext& context) const;
+    /// The summary of the machine, as at startup: collected anew.
+    void showSystemInfo(Lattice::ActionContext& context) const;
     /// Choices that pending branches wait for: `renderer ∈ {Software, Hardware} #12`.
     void changeDirectory(Lattice::ActionContext& context, std::string path) const;
     /// Host, from a command of the terminal: it goes to the CLI of `node` among `remotes` until `exit`.

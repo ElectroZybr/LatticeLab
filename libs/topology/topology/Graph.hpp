@@ -135,7 +135,8 @@ public:
     void remove(DomainId domain);
     std::vector<DomainId> domains() const;
 
-    /// The resource with this name; `bandwidth` — bytes per second shared by its transfers, 0 — no limit.
+    /// The resource with this name; `bandwidth` — bytes per second shared by its transfers. 0 leaves
+    /// a known one as it is and makes a new one without a limit (setBandwidth removes a limit).
     ResourceId resource(const std::string& name, double bandwidth = 0);
     void setBandwidth(ResourceId resource, double bandwidth);
 

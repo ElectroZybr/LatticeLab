@@ -21,11 +21,28 @@ namespace Nodes {
 */
 class Router {
 public:
+    /// What is known of a real link: replaces the default label and bandwidth.
+    struct Link {
+        std::string transport;
+        /// Bytes per second each way; 0 — not known.
+        double bandwidth = 0;
+        bool operator==(const Link&) const = default;
+    };
+
     struct Device {
         enum class Kind { Cpu, Gpu };
         std::string name;
         Kind kind = Kind::Cpu;
+        std::optional<Link> link;
         bool operator==(const Device&) const = default;
+    };
+
+    /// The network card a node is reached through.
+    struct Card {
+        std::string name;
+        Link link;
+        /// One medium for both ways, as Wi-Fi: sending and receiving share it.
+        bool shared = false;
     };
 
     /// Costs before measurements.
@@ -48,6 +65,7 @@ public:
         std::optional<Topology::Seconds> latency;
         /// Bytes per second each way.
         std::optional<double> bandwidth;
+        std::optional<Card> card;
     };
 
     Router(std::string node, Defaults defaults) : graph_(std::move(node)), defaults_(defaults) {}
@@ -91,14 +109,24 @@ public:
         }
         if (hostName_.empty()) return;
         const auto host = graph_.domain({node(), hostName_});
-        const auto card = [&](const std::string& name) { return graph_.resource(name, defaults_.network.bandwidth); };
+        // The receiving side is told by its node; here another node's is only named.
+        const auto receiving = node() + "/net:rx";
+        double fastest = 0;
+        for (const auto& peer : peers) fastest = std::max(fastest, costOf(peer).bandwidth);
+        if (fastest > 0) graph_.resource(receiving, fastest);
         for (const auto& peer : peers) {
+            auto cost = costOf(peer);
+            const auto sending = peer.card && peer.card->shared ? receiving
+                                 : peer.card                    ? node() + "/net:" + peer.card->name + ":tx"
+                                                                : node() + "/net:tx";
+            cost.resources = {graph_.resource(sending, cost.bandwidth), graph_.resource(peer.node + "/net:rx")};
             auto known = network_.find(peer.node);
-            if (known == network_.end()) {
-                auto cost = defaults_.network;
-                cost.resources = {card(node() + "/net:tx"), card(peer.node + "/net:rx")};
+            if (known == network_.end())
                 known = network_.emplace(peer.node, graph_.edge(host, graph_.domain({peer.node, "cpu0"}), cost)).first;
-            }
+            const auto& passport = graph_.edgeAt(known->second).cost;
+            if (passport.transport != cost.transport || passport.resources != cost.resources ||
+                changed(passport.bandwidth, cost.bandwidth))
+                graph_.setCost(known->second, cost);
             const auto& old = graph_.edgeAt(known->second).measured;
             const auto latency = [](auto value) {
                 return value.transform([](auto seconds) { return seconds.count(); });
@@ -109,6 +137,17 @@ public:
     }
 
 private:
+    Topology::Cost costOf(const Peer& peer) const {
+        auto cost = defaults_.network;
+        if (peer.card) apply(cost, peer.card->link);
+        return cost;
+    }
+
+    static void apply(Topology::Cost& cost, const Link& link) {
+        if (!link.transport.empty()) cost.transport = link.transport;
+        if (link.bandwidth > 0) cost.bandwidth = link.bandwidth;
+    }
+
     // A device enters the graph with the edges to its host or to the other NUMA nodes.
     void connect(const Device& device, const Device* host, const std::vector<Device>& devices) {
         const auto domain = graph_.domain({node(), device.name});
@@ -116,8 +155,10 @@ private:
             if (!host) return;
             const auto hostDomain = graph_.domain({node(), host->name});
             if (linked(hostDomain, domain)) return;
-            graph_.edge(hostDomain, domain, defaults_.gpu);
-            graph_.edge(domain, hostDomain, defaults_.gpu);
+            auto cost = defaults_.gpu;
+            if (device.link) apply(cost, *device.link);
+            graph_.edge(hostDomain, domain, cost);
+            graph_.edge(domain, hostDomain, cost);
             return;
         }
         for (const auto& other : devices) {

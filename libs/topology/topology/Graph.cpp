@@ -75,7 +75,7 @@ std::vector<DomainId> Graph::domains() const {
 ResourceId Graph::resource(const std::string& name, double bandwidth) {
     for (ResourceId id = 0; id < resources_.size(); ++id)
         if (resources_[id].name == name) {
-            setBandwidth(id, bandwidth);
+            if (bandwidth > 0) setBandwidth(id, bandwidth);
             return id;
         }
     resources_.push_back({name, bandwidth});
@@ -86,7 +86,8 @@ void Graph::setBandwidth(ResourceId resource, double bandwidth) {
     requireResource(resource);
     if (resources_[resource].bandwidth == bandwidth) return;
     resources_[resource].bandwidth = bandwidth;
-    // The own piece tells the bandwidth of the resources its edges use.
+    // The own piece tells the bandwidth of the resources its edges use and of its own by name.
+    if (resources_[resource].name.starts_with(self_ + "/")) return void(++version_);
     for (const auto& state : edges_)
         if (state.alive && domains_[state.edge.from].name.node == self_ &&
             std::ranges::contains(state.edge.cost.resources, resource))
@@ -341,6 +342,9 @@ Summary Graph::summary() const {
         }
         result.links.push_back(std::move(link));
     }
+    for (size_t resource = 0; resource < resources_.size(); ++resource)
+        if (!named[resource] && resources_[resource].name.starts_with(self_ + "/"))
+            result.resources.push_back({resources_[resource].name, resources_[resource].bandwidth});
     return result;
 }
 
@@ -357,7 +361,13 @@ bool Graph::apply(const Summary& summary) {
         // Its edges are replaced; edges into it from other nodes stay.
         for (const auto edge : std::vector{outgoing_[id]}) removeEdge(edge);
     }
-    for (const auto& resource : summary.resources) this->resource(resource.name, resource.bandwidth);
+    // `node/name` is that node's to tell: the others only name it.
+    const auto told = [&](const Summary::Resource& resource) {
+        const auto slash = resource.name.find('/');
+        return slash == std::string::npos || resource.name.compare(0, slash, summary.node) == 0 ? resource.bandwidth
+                                                                                                : 0.0;
+    };
+    for (const auto& resource : summary.resources) this->resource(resource.name, told(resource));
     for (const auto& device : summary.devices) domain({summary.node, device});
     for (const auto& link : summary.links) {
         auto cost = link.cost;
@@ -365,7 +375,7 @@ bool Graph::apply(const Summary& summary) {
         for (const auto& name : link.resources)
             cost.resources.push_back(resource(name, [&] {
                 for (const auto& known : summary.resources)
-                    if (known.name == name) return known.bandwidth;
+                    if (known.name == name) return told(known);
                 return 0.0;
             }()));
         setMeasured(edge(domain({summary.node, link.from}), domain(link.to), std::move(cost)), link.measured);

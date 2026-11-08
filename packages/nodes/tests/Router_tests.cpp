@@ -3,6 +3,7 @@
 #include <cmath>
 #include <nodes/Links.hpp>
 #include <nodes/Router.hpp>
+#include <nodes/Transports.hpp>
 
 namespace {
 
@@ -21,7 +22,7 @@ Topology::DomainId at(const Nodes::Router& router, const std::string& device) {
 
 TEST(Router_ownPieceFromDevices, Lattice::Fixture) {
     Nodes::Router router{"desk"};
-    router.setDevices({{"cpu0", Kind::Cpu}, {"gpu0", Kind::Gpu}});
+    router.setDevices({{"cpu0", Kind::Cpu, {}}, {"gpu0", Kind::Gpu, {}}});
     const auto& graph = router.graph();
     REQUIRE(graph.domains().size() == 2 && graph.edges().size() == 2, "host and GPU, an edge each way");
     const uint64_t bytes = 64 << 20;
@@ -33,7 +34,7 @@ TEST(Router_ownPieceFromDevices, Lattice::Fixture) {
           "the two ways of a bus are independent");
 
     // Two GPUs: separate buses, side by side.
-    router.setDevices({{"cpu0", Kind::Cpu}, {"gpu0", Kind::Gpu}, {"gpu1", Kind::Gpu}});
+    router.setDevices({{"cpu0", Kind::Cpu, {}}, {"gpu0", Kind::Gpu, {}}, {"gpu1", Kind::Gpu, {}}});
     const Topology::Movement both[] = {{graph.route(at(router, "cpu0"), at(router, "gpu0"), bytes), bytes},
                                        {graph.route(at(router, "cpu0"), at(router, "gpu1"), bytes), bytes}};
     CHECK(near(router.graph().estimate(both).total,
@@ -43,7 +44,7 @@ TEST(Router_ownPieceFromDevices, Lattice::Fixture) {
 
 TEST(Router_devicesChangeOnlyWhatChanged, Lattice::Fixture) {
     Nodes::Router router{"desk"};
-    router.setDevices({{"cpu0", Kind::Cpu}, {"gpu0", Kind::Gpu}});
+    router.setDevices({{"cpu0", Kind::Cpu, {}}, {"gpu0", Kind::Gpu, {}}});
     // Another node told a link into this host.
     Topology::Graph laptop{"laptop"};
     laptop.edge(laptop.domain({"laptop", "cpu0"}), laptop.domain({"desk", "cpu0"}),
@@ -52,11 +53,11 @@ TEST(Router_devicesChangeOnlyWhatChanged, Lattice::Fixture) {
     REQUIRE(router.graph().edges().size() == 3);
 
     const auto version = router.graph().summary().version;
-    router.setDevices({{"cpu0", Kind::Cpu}, {"gpu0", Kind::Gpu}});
+    router.setDevices({{"cpu0", Kind::Cpu, {}}, {"gpu0", Kind::Gpu, {}}});
     CHECK(router.graph().summary().version == version, "the same devices: no new version");
-    router.setDevices({{"cpu0", Kind::Cpu}, {"gpu0", Kind::Gpu}, {"gpu1", Kind::Gpu}});
+    router.setDevices({{"cpu0", Kind::Cpu, {}}, {"gpu0", Kind::Gpu, {}}, {"gpu1", Kind::Gpu, {}}});
     CHECK(router.graph().edges().size() == 5 && router.graph().summary().version > version, "a new GPU and its edges");
-    router.setDevices({{"cpu0", Kind::Cpu}, {"gpu1", Kind::Gpu}});
+    router.setDevices({{"cpu0", Kind::Cpu, {}}, {"gpu1", Kind::Gpu, {}}});
     CHECK(!router.graph().find({"desk", "gpu0"}) && router.graph().edges().size() == 3, "a GPU gone takes its edges");
     CHECK(router.graph().route(*router.graph().find({"laptop", "cpu0"}), at(router, "gpu1"), 1).found,
           "the link of the other node into this host stays");
@@ -64,7 +65,7 @@ TEST(Router_devicesChangeOnlyWhatChanged, Lattice::Fixture) {
 
 TEST(Router_numaNodes, Lattice::Fixture) {
     Nodes::Router router{"server"};
-    router.setDevices({{"cpu0", Kind::Cpu}, {"cpu1", Kind::Cpu}, {"gpu0", Kind::Gpu}});
+    router.setDevices({{"cpu0", Kind::Cpu, {}}, {"cpu1", Kind::Cpu, {}}, {"gpu0", Kind::Gpu, {}}});
     const auto& graph = router.graph();
     CHECK(graph.edges().size() == 4, "cpu0 and cpu1 each way, the GPU on cpu0");
     const auto route = graph.route(at(router, "cpu1"), at(router, "gpu0"), 1 << 20);
@@ -74,7 +75,7 @@ TEST(Router_numaNodes, Lattice::Fixture) {
 
 TEST(Router_edgesToReadyNodes, Lattice::Fixture) {
     Nodes::Router router{"desk"};
-    router.setDevices({{"cpu0", Kind::Cpu}, {"gpu0", Kind::Gpu}});
+    router.setDevices({{"cpu0", Kind::Cpu, {}}, {"gpu0", Kind::Gpu, {}}});
     router.setPeers({{"laptop", std::chrono::microseconds{400}, {}}});
     auto& graph = router.graph();
     const auto laptop = graph.find({"laptop", "cpu0"});
@@ -106,12 +107,12 @@ TEST(Router_edgesToReadyNodes, Lattice::Fixture) {
 
 TEST(Router_linksGoBothWays, Lattice::Fixture) {
     Nodes::Router desk{"desk"};
-    desk.setDevices({{"cpu0", Kind::Cpu}, {"gpu0", Kind::Gpu}});
+    desk.setDevices({{"cpu0", Kind::Cpu, {}}, {"gpu0", Kind::Gpu, {}}});
     desk.setPeers({{"laptop", std::chrono::microseconds{400}, {}}});
     Nodes::Router::Defaults wireless;
     wireless.network.transport = "wifi";
     Nodes::Router laptop{"laptop", wireless};
-    laptop.setDevices({{"cpu0", Kind::Cpu}});
+    laptop.setDevices({{"cpu0", Kind::Cpu, {}}});
     laptop.setPeers({{"desk", std::chrono::microseconds{500}, 9e7}});
     desk.graph().apply(laptop.graph().summary());
 
@@ -146,7 +147,7 @@ TEST(Router_linksGoBothWays, Lattice::Fixture) {
 
 TEST(Router_cardsLimitBothEnds, Lattice::Fixture) {
     Nodes::Router left{"left"}, right{"right"}, hub{"hub"};
-    for (auto* router : {&left, &right, &hub}) router->setDevices({{"cpu0", Kind::Cpu}});
+    for (auto* router : {&left, &right, &hub}) router->setDevices({{"cpu0", Kind::Cpu, {}}});
     left.setPeers({{"hub", {}, {}}});
     right.setPeers({{"hub", {}, {}}});
     hub.setPeers({{"left", {}, {}}, {"right", {}, {}}});
@@ -165,4 +166,57 @@ TEST(Router_cardsLimitBothEnds, Lattice::Fixture) {
     CHECK(near(graph.estimate(fromOne).total, alone + std::chrono::seconds{1}), "two receivers share the sending card");
     const Topology::Movement opposite[] = {{route("left", "hub"), bytes}, {route("hub", "left"), bytes}};
     CHECK(near(graph.estimate(opposite).total, alone), "the two ways of a card do not meet");
+}
+
+TEST(Router_realLinks, Lattice::Fixture) {
+    using Lattice::SystemInfo::NetworkInfo;
+    using Lattice::SystemInfo::NetworkKind;
+    using Lattice::SystemInfo::PcieLink;
+
+    const auto bus = Nodes::linkOf(PcieLink{3, 16});
+    CHECK(bus.transport == "pcie 3.0 x16" && std::abs(bus.bandwidth - 15.7538e9) < 1e6, "128b/130b on 16 lanes");
+    CHECK(std::abs(PcieLink{2, 8}.bytesPerSecond() - 4e9) < 1, "8b/10b before the third generation");
+    CHECK(PcieLink{}.bytesPerSecond() == 0, "no link, no bandwidth");
+
+    CHECK(Nodes::hostOf("tcp://192.168.1.139:7401") == "192.168.1.139", "the host of an address");
+    CHECK(Nodes::hostOf("tcp://[fe80::1]:7401") == "fe80::1", "and of an IPv6 one");
+    CHECK(Nodes::speedLabel(1000) == "1G" && Nodes::speedLabel(2500) == "2.5G" && Nodes::speedLabel(100) == "100M",
+          "nominal speeds");
+
+    const std::vector<NetworkInfo> networks{
+        {.name = "tun", .kind = NetworkKind::Virtual, .up = true, .addresses = {"172.19.0.1"}},
+        {.name = "eth", .kind = NetworkKind::Ethernet, .up = true, .megabits = 1000, .addresses = {"192.168.1.111"}},
+        {.name = "air", .kind = NetworkKind::Wireless, .up = true, .megabits = 300, .addresses = {"192.168.1.139"}}};
+    const auto wired = Nodes::cardFor(networks, "192.168.1.111", "192.168.1.139");
+    REQUIRE(wired.has_value(), "the card by its local address");
+    CHECK(wired->link.transport == "lan 1G" && wired->link.bandwidth == 1.25e8 && !wired->shared, "a wired card");
+    const auto air = Nodes::cardFor(networks, "192.168.1.139", "192.168.1.111");
+    REQUIRE(air.has_value());
+    CHECK(air->link.transport == "wifi" && air->shared, "Wi-Fi is one medium");
+    CHECK(Nodes::cardFor(networks, "172.19.0.1", "8.8.8.8")->link.transport == "virtual", "a tunnel says so");
+    CHECK(Nodes::cardFor(networks, "192.168.1.111", "192.168.1.111")->link.transport == "loopback", "its own address");
+    CHECK(!Nodes::cardFor(networks, "10.0.0.1", "10.0.0.2"), "no card with that address");
+
+    Nodes::Router desk{"desk"};
+    desk.setDevices({{"cpu0", Kind::Cpu, {}}, {"gpu0", Kind::Gpu, bus}});
+    desk.setPeers({{"laptop", {}, {}, *wired}});
+    Nodes::Router laptop{"laptop"};
+    laptop.setDevices({{"cpu0", Kind::Cpu, {}}});
+    laptop.setPeers({{"desk", {}, {}, *air}});
+    desk.graph().apply(laptop.graph().summary());
+    const auto links = Nodes::linksOf(desk.graph());
+    REQUIRE(links.size() == 2 && links[1].back.has_value());
+    CHECK(links[0].there.transport == "pcie 3.0 x16" && links[0].there.bandwidth == bus.bandwidth, "the bus as read");
+    CHECK(links[1].there.transport == "lan 1G" && links[1].back->transport == "wifi", "each side's own card");
+    CHECK(links[1].duplex == Nodes::Duplex::Dependent, "a wireless end makes the link dependent");
+
+    // A version stays until something really changes.
+    const auto version = desk.graph().summary().version;
+    desk.setPeers({{"laptop", {}, {}, *wired}});
+    CHECK(desk.graph().summary().version == version, "the same card: no new version");
+    auto faster = *wired;
+    faster.link = {"lan 10G", 1.25e9};
+    desk.setPeers({{"laptop", {}, {}, faster}});
+    CHECK(desk.graph().summary().version > version && Nodes::linksOf(desk.graph())[1].there.transport == "lan 10G",
+          "another card replaces the passport");
 }

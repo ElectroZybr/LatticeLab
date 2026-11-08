@@ -1,6 +1,8 @@
 #include <Lattice/kernel/Runtime.hpp>
+#include <lattice-sysinfo/SystemInfo.hpp>
 
 int runApplication(int argc, char** argv) {
+    Lattice::SystemInfo::setProgramVersion(BUILD_VERSION);
     Lattice::Runtime runtime;
     return runtime.run(argc, argv);
 }

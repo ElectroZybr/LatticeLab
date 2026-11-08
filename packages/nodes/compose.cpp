@@ -26,6 +26,7 @@
 #include <nodes/Session.hpp>
 #include <nodes/Sessions.hpp>
 #include <nodes/Summary.hpp>
+#include <nodes/Transports.hpp>
 
 namespace {
 
@@ -118,12 +119,22 @@ std::vector<Nodes::Router::Device> devicesOf(Lattice::NodeSystem& runtime, Latti
     std::vector<Nodes::Router::Device> devices;
     const auto cpuType = runtime.blueprints.find<Machine::CpuDevice>();
     const auto gpuType = runtime.blueprints.find<Machine::GpuDevice>();
+    auto* node = static_cast<Nodes::Node*>(runtime.factory.resolve(self, runtime.blueprints.id<Nodes::Node>()));
     for (const auto child : runtime.registry.children(self)) {
         const auto& name = runtime.registry.require(child).name;
         if (cpuType != Lattice::InvalidBlueprintId && runtime.factory.resolve(child, cpuType))
-            devices.push_back({name, Nodes::Router::Device::Kind::Cpu});
-        else if (gpuType != Lattice::InvalidBlueprintId && runtime.factory.resolve(child, gpuType))
-            devices.push_back({name, Nodes::Router::Device::Kind::Gpu});
+            devices.push_back({name, Nodes::Router::Device::Kind::Cpu, {}});
+        else if (gpuType != Lattice::InvalidBlueprintId) {
+            auto* gpu = static_cast<Machine::GpuDevice*>(runtime.factory.resolve(child, gpuType));
+            if (!gpu) continue;
+            Nodes::Router::Device device{name, Nodes::Router::Device::Kind::Gpu, {}};
+            // The adapter's PCI ids find what the system says of its link.
+            for (const auto& known : node->machine()->info().gpus)
+                if (known.pcie && known.vendorId == gpu->adapterInfo().vendor &&
+                    known.deviceId == gpu->adapterInfo().device)
+                    device.link = Nodes::linkOf(*known.pcie);
+            devices.push_back(std::move(device));
+        }
     }
     return devices;
 }
@@ -587,7 +598,11 @@ extern "C" void compose(NodeBuild root) {
     // Known nodes come once the configuration has set the directory: at the first maintain.
     network.onMaintain([known = known.ref(), apply, addRemote, others, serveSessions, selfNode, runtime,
                         router = topology.ref(), branch = root.id(), loaded = std::make_shared<bool>(false),
-                        nextSummary = std::make_shared<std::chrono::steady_clock::time_point>()](Nodes::Network& self) {
+                        nextSummary = std::make_shared<std::chrono::steady_clock::time_point>(),
+                        nextCards = std::make_shared<std::chrono::steady_clock::time_point>(),
+                        networks = std::make_shared<std::vector<Lattice::SystemInfo::NetworkInfo>>(),
+                        cards = std::make_shared<std::map<std::string, std::optional<Nodes::Router::Card>>>()](
+                           Nodes::Network& self) {
         if (!*loaded) {
             *loaded = true;
             std::vector<std::string> failures;
@@ -618,6 +633,12 @@ extern "C" void compose(NodeBuild root) {
                 self.setSummary(describe(*runtime, node).encode());
                 router->setDevices(devicesOf(*runtime, node));
             }
+            // Interfaces come and go while the program runs: the cards are looked up anew now and then.
+            if (now >= *nextCards) {
+                *nextCards = now + std::chrono::seconds{10};
+                *networks = Lattice::SystemInfo::collectNetworks();
+                cards->clear();
+            }
             // Measured edges to the ready nodes: half the round trip, the bandwidth of the last databench.
             std::map<std::string, double> measured;
             for (const auto& [id, node] : others())
@@ -628,6 +649,13 @@ extern "C" void compose(NodeBuild root) {
             for (const auto& [id, peer] : self.peers()) {
                 if (peer.state != Nodes::Network::State::Ready || peer.handshake.name.empty()) continue;
                 auto& entry = peers.try_emplace(peer.handshake.name, peer.handshake.name).first->second;
+                const auto host = Nodes::hostOf(peer.address);
+                auto card = cards->find(host);
+                if (card == cards->end()) {
+                    const auto local = Lattice::SystemInfo::localAddressTo(host);
+                    card = cards->emplace(host, local ? Nodes::cardFor(*networks, *local, host) : std::nullopt).first;
+                }
+                if (!entry.card) entry.card = card->second;
                 if (peer.latency) {
                     const auto latency = Topology::Seconds{*peer.latency} / 2;
                     entry.latency = entry.latency ? std::min(*entry.latency, latency) : latency;

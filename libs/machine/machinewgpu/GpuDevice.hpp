@@ -17,7 +17,7 @@ namespace Machine {
 class GpuDevice final : public DeviceAPI {
 public:
     GpuDevice(std::shared_ptr<Wgpu::Instance> gpuInstance, Transfer::DomainId id, std::shared_ptr<Events> events)
-        : gpuInstance_(std::move(gpuInstance)), adapter_(gpuInstance_->adapterName()), events_(std::move(events)),
+        : gpuInstance_(std::move(gpuInstance)), adapter_(gpuInstance_->adapterInfo()), events_(std::move(events)),
           device_(*gpuInstance_), memory_(id, device_, *events_, events_.get()) {
         device_.onLost([this](const std::string& reason) { status.set(Lattice::Status::State::Lost, reason); });
     }
@@ -27,11 +27,12 @@ public:
 
     Transfer::Wgpu::Domain& memory() override { return memory_; }
     Wgpu::Device& device() noexcept { return device_; }
-    const std::string& adapter() const noexcept { return adapter_; }
+    const std::string& adapter() const noexcept { return adapter_.name; }
+    const Wgpu::AdapterInfo& adapterInfo() const noexcept { return adapter_; }
 
 private:
     std::shared_ptr<Wgpu::Instance> gpuInstance_;
-    std::string adapter_;
+    Wgpu::AdapterInfo adapter_;
     std::shared_ptr<Events> events_;
     Wgpu::Device device_;
     Transfer::Wgpu::Domain memory_;

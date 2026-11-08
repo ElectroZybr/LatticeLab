@@ -34,6 +34,7 @@ extern "C" void compose(NodeBuild root) {
     cli.globalAction("tree", &Console::CLI::showTree, {"pattern"});
     cli.globalAction("exports", &Console::CLI::showExports, {"pattern"});
     cli.globalAction("logo", &Console::CLI::showLogo);
+    cli.globalAction("sysinfo", &Console::CLI::showSystemInfo);
     cli.onMaintain(&Console::CLI::processCommands);
     cli.service(&Console::CLI::run, &Console::CLI::requestStop);
 }

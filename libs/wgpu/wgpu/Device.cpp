@@ -119,17 +119,20 @@ std::vector<WGPUAdapter> Instance::enumerateAdapters() {
     return adapters;
 }
 
-std::string Instance::adapterName() {
+AdapterInfo Instance::adapterInfo() {
     auto adapters = enumerateAdapters();
     if (adapters.empty()) throw Lattice::Exception<Instance>("no GPU adapters found");
-    WGPUAdapterInfo info{};
-    std::string name;
-    if (wgpuAdapterGetInfo(adapters.front(), &info) == WGPUStatus_Success) {
-        name.assign(info.device.data, info.device.length);
-        wgpuAdapterInfoFreeMembers(info);
+    WGPUAdapterInfo native{};
+    AdapterInfo info;
+    if (wgpuAdapterGetInfo(adapters.front(), &native) == WGPUStatus_Success) {
+        info.name.assign(native.device.data, native.device.length);
+        info.vendor = native.vendorID;
+        info.device = native.deviceID;
+        wgpuAdapterInfoFreeMembers(native);
     }
     for (auto adapter : adapters) wgpuAdapterRelease(adapter);
-    return name.empty() ? std::string{"device"} : name;
+    if (info.name.empty()) info.name = "device";
+    return info;
 }
 
 namespace Detail {

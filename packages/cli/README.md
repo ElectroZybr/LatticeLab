@@ -10,7 +10,7 @@ CLI ● up                       сервис: точка — его стату�
 └── LocalTerminal:local        Terminal → keys; params prompt, prompt_color, path_color
 ```
 
-Глобальные команды (`ls`, `help`, `cd`, `tree`, `logo`) принадлежат корневому объекту `CLI`
+Глобальные команды (`ls`, `help`, `cd`, `tree`, `logo`, `sysinfo`) принадлежат корневому объекту `CLI`
 и снимаются при его удалении. `CLI` получает `ExportsView` и `TreeView` через конструктор,
 терминалы — через `configure`. `run(idle)` обслуживает ввод и вывод на worker-потоке;
 `onMaintain(&CLI::processCommands)` исполняет команды на host.

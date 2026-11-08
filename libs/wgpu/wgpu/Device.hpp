@@ -20,6 +20,13 @@ struct AsyncState;
 struct LostState;
 }
 
+/// A GPU adapter: its name and the PCI ids of the device, 0 when the backend does not say.
+struct AdapterInfo {
+    std::string name;
+    uint32_t vendor = 0;
+    uint32_t device = 0;
+};
+
 /// Owns the native instance and selects adapters.
 class Instance final {
 public:
@@ -32,7 +39,9 @@ public:
     /// `lost` receives the device's loss (Detail::LostState of its Device), or nothing.
     WGPUDevice createDevice(WGPUAdapter& adapter, Detail::LostState* lost = nullptr);
     /// Name of the adapter createDevice selects, e.g. "NVIDIA GeForce RTX 3060".
-    std::string adapterName();
+    std::string adapterName() { return adapterInfo().name; }
+    /// The adapter createDevice selects.
+    AdapterInfo adapterInfo();
     WGPUInstance native() const noexcept { return instance_; }
 
 private:

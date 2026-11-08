@@ -1,5 +1,6 @@
 #include <lattice-test/Tests.hpp>
 // Topology on synthetic machines: routes by size, shared resources, nodes told by summaries.
+#include <algorithm>
 #include <cmath>
 #include <lattice-tools/Exception.hpp>
 #include <topology/Graph.hpp>
@@ -179,9 +180,22 @@ TEST(Topology_nodesBySummary, Lattice::Fixture) {
     a.apply(told);
     CHECK(a.summary().version == own, "a's version stays when only b's piece changes");
 
-    // b drops its GPU: the domain leaves a's graph; b lost: its piece goes.
+    // A resource named after a node is that node's to tell: naming it changes nothing.
+    b.resource("b/rx", 3 * GB);
+    CHECK(std::ranges::any_of(b.summary().resources, [](const auto& r) { return r.name == "b/rx"; }),
+          "told even with no edge of its own");
     told = b.summary();
     told.version += 2;
+    told.resources.push_back({"a/rx", 1 * GB});
+    a.resource("a/rx", 5 * GB);
+    a.apply(told);
+    const auto mine = a.summary();
+    CHECK(std::ranges::any_of(mine.resources, [](const auto& r) { return r.name == "a/rx" && r.bandwidth == 5 * GB; }),
+          "another node does not overwrite this one's");
+
+    // b drops its GPU: the domain leaves a's graph; b lost: its piece goes.
+    told = b.summary();
+    told.version += 3;
     told.devices.pop_back();
     std::erase_if(told.links, [](const auto& link) { return link.to.device == "gpu0"; });
     a.apply(told);

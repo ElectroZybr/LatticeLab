@@ -10,6 +10,7 @@
 
 #include <lattice-tools/TreeFormatter.hpp>
 #include <lattice-logger/Logger.hpp>
+#include <lattice-sysinfo/Output.hpp>
 
 #include "Filter.hpp"
 #include "Progress.hpp"
@@ -201,6 +202,11 @@ void CLI::forget(Remotes& remotes) {
                                        .path = tree_.path(session.current),
                                        .status = std::string{}});
         }
+}
+
+void CLI::showSystemInfo(Lattice::ActionContext& context) const {
+    namespace SystemInfo = Lattice::SystemInfo;
+    context.emit(Lattice::Value{SystemInfo::Output::format(SystemInfo::collectMachineInfo(), theme_).render()});
 }
 
 void CLI::showLogo(Lattice::ActionContext& context) const {

@@ -60,7 +60,7 @@ public:
     DomainId domain(const DomainName&);              // есть — тот же, нет — новый
     std::optional<DomainId> find(const DomainName&) const;
     void remove(DomainId);                           // уходит со своими рёбрами; id остальных прежние
-    ResourceId resource(const std::string& name, double bandwidth = 0); // то же имя — тот же ресурс; 0 — без предела
+    ResourceId resource(const std::string& name, double bandwidth = 0); // то же имя — тот же ресурс; 0 — известная полоса не меняется, новый без предела
     EdgeId edge(DomainId from, DomainId to, Cost);
     void setCost(EdgeId, Cost);                      // паспорт
     void setMeasured(EdgeId, Measured);              // замер; новая версия куска, если изменился
