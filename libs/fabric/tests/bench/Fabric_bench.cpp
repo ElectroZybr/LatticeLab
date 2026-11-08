@@ -3,6 +3,7 @@
 #include <atomic>
 #include <asio.hpp>
 #include <fabric/Endpoint.hpp>
+#include <cstdlib>
 #include <future>
 #include <limits>
 #include <thread>
@@ -29,21 +30,28 @@ void await(Fabric::Endpoint& endpoint, const auto& result) {
     while (result.status() == Async::Completion::Status::Pending) endpoint.serve();
 }
 
-struct Echo : Lattice::Fixture {
+template<int Backend>
+struct EchoOf : Lattice::Fixture {
     using Input = Payload;
     static constexpr bool Reuse = true;
-    Fabric::Endpoint self;
+    // FABRIC_BENCH_HOST — another host of this machine: RDMA-CM finds an RDMA device (Soft-RoCE) by its IP.
+    static std::string listen() {
+        const char* host = std::getenv("FABRIC_BENCH_HOST");
+        return std::string{Backend == 0 ? "tcp" : "ucx"} + "://" + (host ? host : "127.0.0.1") + ":0";
+    }
+    const std::string Listen = listen();
+    Fabric::Endpoint self{Listen};
     std::atomic<bool> stop{false};
     std::jthread echo;
     std::optional<Fabric::Peer> peer;
     Payload in, out;
 
-    explicit Echo(const Input& input) : in(input), out{std::vector<std::byte>(input.bytes.size())} {
+    explicit EchoOf(const Input& input) : in(input), out{std::vector<std::byte>(input.bytes.size())} {
         const auto token = Fabric::Token::random();
         std::promise<std::string> bound;
         auto port = bound.get_future();
         echo = std::jthread([this, token, size = input.bytes.size(), bound = std::move(bound)]() mutable {
-            Fabric::Endpoint node;
+            Fabric::Endpoint node{Listen};
             auto back = node.expect(token);
             bound.set_value(node.address());
             std::vector<std::byte> buffer(size);
@@ -57,11 +65,13 @@ struct Echo : Lattice::Fixture {
         });
         peer.emplace(self.connect(port.get(), token));
     }
-    ~Echo() {
+    ~EchoOf() {
         stop = true;
         echo = {};
     }
 };
+using Echo = EchoOf<0>;
+using UcxEcho = EchoOf<1>;
 
 // asio's transfer_all reads and writes by 64 KiB: the floor asks the kernel for everything at once.
 size_t whole(const asio::error_code& error, size_t) { return error ? 0 : std::numeric_limits<size_t>::max(); }
@@ -124,4 +134,16 @@ BENCH_IMPLEMENTATION(Fabric, RoundTrip, "socket", Socket) {
         asio::read(d.socket, asio::buffer(d.out.bytes), whole);
     });
 }
+#ifdef FABRIC_UCX
+BENCH_IMPLEMENTATION(Fabric, RoundTrip, "ucx", UcxEcho) {
+    impl.output([](UcxEcho& d) { return d.out; });
+    impl.measure([](UcxEcho& d, Run& run) {
+        auto execute = run.trace().span(Phase::Execute);
+        auto received = d.peer->receive(0, d.out.bytes);
+        auto sent = d.peer->send(0, d.in.bytes);
+        await(d.self, sent);
+        await(d.self, received);
+    });
+}
+#endif
 int main(int argc, char** argv) { return Lattice::Benchmarks::main(argc, argv); }

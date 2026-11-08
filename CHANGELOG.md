@@ -4,6 +4,9 @@
 
 ## Не выпущено
 
+- **добавлено** Бэкенд Fabric `ucx://` (Linux, системный UCX, `--fabric_ucx=n` — без него): active messages,
+  rendezvous прямо в буфер получателя; тесты Fabric идут для каждой собранной схемы.
+
 - **сломано** API Fabric зафиксирован: `Endpoint(listen)` и `connect(address, token)` с адресом `tcp://host:port`
   вместо хоста и порта, `address()` вместо `port()`; отказы — `Fabric::Error` с кодом (`Closed`, `Refused`,
   `TooLarge`, `DoesNotFit`, `Cancelled`, `Unsupported`, `Address`). Протокол 2: сообщения идут кадрами по

@@ -6,6 +6,9 @@
 - ядро Lattice xmake скачивает сам с [GitHub](https://github.com/ElectroZybr/Lattice): релиз или
   коммит `main`, заданный в `xmake/dependencies.lua` (`xmake lattice-update`,
   [Версии](Versioning.md)). Сторонние зависимости (glm, wgpu-native, yaml-cpp, toml++) — тоже.
+- необязательно, Linux: системный UCX (`pkg-config ucx`) — бэкенд `ucx://` в
+  [Fabric](../../libs/fabric/README.md); без него собирается только `tcp://`. По RDMA процессу
+  нужен `memlock unlimited`.
 
 ## Сборка
 
@@ -20,6 +23,7 @@ xmake build -y Graphics                     # одна цель
   `lbm run` собирают нужные цели сами.
 - `--lab_packages=stdio,cli` — собрать только перечисленные пакеты (библиотеки собираются всегда).
 - `--lattice_source=../Lattice` — собрать ядро из рабочей копии вместо релиза (для правок ядра).
+- `--fabric_ucx=n` — не собирать бэкенд `ucx://`, даже если системный UCX найден.
 - Всегда передавай `-y`: без него xmake может молча ждать ответа на вопрос о конфигурации.
 - Сборка всего проекта занимает около 30 секунд, инкрементальная — секунды. Дольше — значит
   что-то не так в окружении, а не в коде.
