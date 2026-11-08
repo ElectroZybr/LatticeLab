@@ -131,6 +131,50 @@ TEST(Transfer_gpu_upload_in_chunks, Lattice::Fixture) {
     REQUIRE(::Wgpu::errorCount() == errors, "no validation errors");
 }
 
+TEST(Transfer_gpu_readback_in_pieces, Lattice::Fixture) {
+    Device environment;
+    auto& device = *environment.device;
+    const auto errors = ::Wgpu::errorCount();
+    {
+        Cpu::Provider host{Host}, receiver{OtherHost};
+        Gpu::Provider gpu{GpuDomain, device};
+        Source source{Dataset};
+        auto write = host.allocate({48, 1, 1});
+        for (std::size_t i = 0; i != 48; ++i) Cpu::map(write)[i] = std::byte(i);
+        auto input = source.publish(std::move(write));
+        for (std::uint64_t chunk : {4, 8, 12, 20}) {
+            Gpu::Transport transport{device, {.chunkBytes = chunk}};
+            auto resident = send(transport, input, gpu);
+            // Parts of the data, packed: pieces cross them.
+            const Projection ends{{{0, 16}, {32, 16}}};
+            auto operation = transport.start(
+                {resident, Candidate{resident, ends, receiver.allocate(ends.layout(resident.layout()))},
+                 TransferMode::Full, RangeSet{resident.layout().bytes, ends.parts()}, std::nullopt, ends});
+            done(transport, operation.completion());
+            auto read = operation.result().read();
+            const auto bytes = Cpu::map(read);
+            for (std::size_t i = 0; i != 32; ++i)
+                REQUIRE(bytes[i] == std::byte(i < 16 ? i : i + 16), "every part where it belongs");
+            transport.close();
+            done(transport, transport.drain());
+            REQUIRE(transport.stats().stagingBytes == 0, "the pieces give their staging back");
+        }
+
+        // Cancelled between pieces: stops, and leaves nothing behind.
+        Gpu::Transport transport{device, {.chunkBytes = 16}};
+        auto resident = send(transport, input, gpu);
+        auto operation = transport.start(full(resident, receiver.allocate(resident.layout())));
+        operation.requestCancel();
+        until([&] { transport.serve(); },
+              [&] { return operation.completion().status() != Completion::Status::Pending; });
+        REQUIRE(operation.completion().status() == Completion::Status::Failed, "a cancelled readback fails");
+        transport.close();
+        done(transport, transport.drain());
+        REQUIRE(transport.stats().stagingBytes == 0);
+    }
+    REQUIRE(::Wgpu::errorCount() == errors, "no validation errors");
+}
+
 TEST(Transfer_gpu_projection_upload_copy_and_readback, Lattice::Fixture) {
     Device environment;
     auto& device = *environment.device;

@@ -36,6 +36,11 @@ struct Flight {
     std::uint64_t upload{};
     bool armed{}, readback{};
     std::exception_ptr error;
+    // A readback in pieces: each goes over the bus while the host copies the one before.
+    bool pieces{}, ended{};
+    std::uint64_t issued{};
+    std::size_t reading{};
+    std::vector<std::unique_ptr<::Wgpu::Buffer>> idle, busy;
 };
 
 // Detects calls from two threads at once: the device owner context must serialize them.
@@ -124,16 +129,19 @@ struct TransportState : std::enable_shared_from_this<TransportState> {
         ++allocations;
         return result;
     }
+    void release(std::unique_ptr<::Wgpu::Buffer> stage) {
+        if (closed) {
+            allocated -= stage->size();
+            --buffers;
+        } else
+            free.push_back(std::move(stage));
+    }
     void finish(const std::shared_ptr<Flight>& flight, std::exception_ptr error) {
+        flight->ended = true;
         if (flight->error) error = flight->error;
-        if (flight->stage) {
-            if (closed) {
-                allocated -= flight->stage->size();
-                --buffers;
-                flight->stage.reset();
-            } else
-                free.push_back(std::move(flight->stage));
-        }
+        if (flight->stage) release(std::move(flight->stage));
+        for (auto& stage : flight->idle) release(std::move(stage));
+        flight->idle.clear();
         uploads -= flight->upload;
         flight->upload = 0;
         std::erase(active, flight);
@@ -154,11 +162,88 @@ struct TransportState : std::enable_shared_from_this<TransportState> {
         if (!freed) freed = std::make_shared<CompletionSource>();
         return freed->completion();
     }
+    std::uint64_t chunkBytes() const { return limits.chunkBytes & ~std::uint64_t{3}; }
+    // Another staging buffer for a piece, when the budget has room for it; none is no error.
+    std::unique_ptr<::Wgpu::Buffer> spareStage(std::uint64_t bytes) {
+        const bool room = std::ranges::any_of(free, [=](const auto& b) { return b->size() >= bytes; }) ||
+                          (bytes <= limits.stagingBytes && bytes <= limits.stagingBytes - allocated - uploads);
+        return room ? acquireStage(bytes) : nullptr;
+    }
+    // The ranges cut to [begin, begin + size) of their packed bytes: where each part starts in
+    // the range, in the pieces, and how long it is.
+    template<class Part>
+    static void partsOf(const RangeSet& ranges, std::uint64_t begin, std::uint64_t size, Part part) {
+        std::uint64_t packed = 0;
+        for (auto range : ranges.ranges()) {
+            const auto from = std::max(packed, begin);
+            const auto to = std::min(packed + range.size, begin + size);
+            if (from < to) part(range, from - packed, from - begin, to - from);
+            packed += range.size;
+        }
+    }
+    void issuePiece(const std::shared_ptr<Flight>& flight, std::unique_ptr<::Wgpu::Buffer> stage) {
+        const auto begin = flight->issued;
+        const auto size = std::min(chunkBytes(), flight->ranges.bytes() - begin);
+        auto* raw = stage.get();
+        flight->busy.push_back(std::move(stage));
+        ::Wgpu::CommandList commands{device};
+        const auto& source = dynamic_cast<const Storage&>(flight->work.job().source().storage());
+        partsOf(flight->ranges, begin, size, [&](ByteRange range, auto inRange, auto inPiece, auto count) {
+            commands.copyBuffer(source.buffer(), range.offset + inRange, *raw, inPiece, count);
+        });
+        commands.submit();
+        flight->issued += size;
+        ++flight->reading;
+        device.mapReadAsync(
+            *raw, size,
+            [flight, begin, size](std::span<const std::byte> mapped) {
+                const auto started = std::chrono::steady_clock::now();
+                auto destination = Cpu::map(flight->work.job().destination());
+                const auto logical = flight->work.job().source().layout().bytes;
+                partsOf(flight->ranges, begin, size, [&](ByteRange range, auto inRange, auto inPiece, auto count) {
+                    const auto end = range.offset + inRange + count;
+                    const auto kept = end > logical ? count - std::min(count, end - logical) : count;
+                    std::copy_n(mapped.begin() + inPiece, kept,
+                                destination.begin() + flight->work.job().place(range) + inRange);
+                });
+                flight->stats.hostCopyNanoseconds += elapsedNanoseconds(started);
+            },
+            [self = shared_from_this(), flight, raw](std::exception_ptr error) {
+                if (error && !flight->error) flight->error = error;
+                --flight->reading;
+                const auto at = std::ranges::find_if(flight->busy, [=](const auto& b) { return b.get() == raw; });
+                flight->idle.push_back(std::move(*at));
+                flight->busy.erase(at);
+                self->pump(flight);
+            });
+    }
+    void pump(const std::shared_ptr<Flight>& flight) {
+        constexpr std::size_t Window = 4;
+        if (flight->ended) return;
+        try {
+            while (!flight->error && !flight->work.cancelRequested() && flight->issued < flight->ranges.bytes() &&
+                   flight->reading < Window) {
+                std::unique_ptr<::Wgpu::Buffer> stage;
+                if (!flight->idle.empty()) {
+                    stage = std::move(flight->idle.back());
+                    flight->idle.pop_back();
+                } else
+                    stage = spareStage(chunkBytes());
+                if (!stage) break;
+                issuePiece(flight, std::move(stage));
+            }
+        } catch (...) { flight->error = std::current_exception(); }
+        if (flight->reading) return;
+        if (flight->error || flight->work.cancelRequested() || flight->issued == flight->ranges.bytes())
+            finish(flight, {});
+    }
     void arm(const std::shared_ptr<Flight>& flight) {
         flight->armed = true;
         try {
             auto self = shared_from_this();
-            if (flight->readback && !flight->error) {
+            if (flight->pieces && !flight->error)
+                pump(flight);
+            else if (flight->readback && !flight->error) {
                 device.mapReadAsync(
                     *flight->stage, flight->ranges.bytes(),
                     [flight](std::span<const std::byte> mapped) {
@@ -251,7 +336,11 @@ Operation Transport::start(TransferJob job) {
     flight->stats.logicalBytes = transfer.ranges().bytes();
     flight->stats.copiedBytes = flight->ranges.bytes();
     flight->readback = fromGpu && toCpu && flight->ranges.bytes();
-    if (flight->readback) flight->stage = state->acquireStage(flight->ranges.bytes());
+    flight->pieces = flight->readback && state->chunkBytes() && flight->ranges.bytes() > state->chunkBytes();
+    if (flight->pieces)
+        flight->idle.push_back(state->acquireStage(state->chunkBytes()));
+    else if (flight->readback)
+        flight->stage = state->acquireStage(flight->ranges.bytes());
     if (fromCpu) {
         state->makeRoom(flight->ranges.bytes());
         flight->upload = flight->ranges.bytes();
@@ -314,7 +403,7 @@ Operation Transport::start(TransferJob job) {
             flight->stats.hostCopyNanoseconds = Detail::elapsedNanoseconds(started);
             state->device.submitWrites();
             submitted = true;
-        } else {
+        } else if (!flight->pieces) {
             ::Wgpu::CommandList commands{state->device};
             if (baseGpu) {
                 commands.copyBuffer(baseGpu->buffer(), 0, toGpu->buffer(), 0, physical);
