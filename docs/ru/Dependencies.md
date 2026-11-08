@@ -14,7 +14,7 @@
 | Симуляция | оранжевый | ClassicMD |
 | Инфраструктурные пакеты | фиолетовый | Graphics, Nodes, Shell, Serialization, StdIo, Actions, CLI, LatticeBench |
 | Библиотеки симуляции | зелёный | Integrators, ForceFields, ParticleDynamics, Boundaries |
-| Инфраструктура | голубой | Algorithms, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Fabric, Tasks, Async |
+| Инфраструктура | голубой | Algorithms, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async |
 | Ядро Lattice | серый пунктир | Lattice — внешний, runtime |
 
 ## Граф
@@ -78,7 +78,7 @@ flowchart TD
     class ClassicMD simulation
     class Graphics,Nodes,Shell,Serialization,StdIo,Actions,CLI,LatticeBench infrapackage
     class Integrators,ForceFields,ParticleDynamics,Boundaries simlib
-    class Algorithms,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Fabric,Tasks,Async infra
+    class Algorithms,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async infra
     class Lattice core
 ```
 

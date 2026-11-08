@@ -1,0 +1,102 @@
+# Topology
+
+Модель устройств, транспортов между их памятью и маршрутов данных — только данные. Ею
+пользуются выбор маршрута, планировщик размещения и прогноз кластера, которого нет
+([проект](../../docs/ru/articles/Placement.md#модель-topology),
+[план](../../docs/ru/plans/Execution.md#ресурсы-и-маршруты)).
+
+## Граница
+
+- **Слой:** инфраструктура.
+- **Зависит от:** заголовков ядра — `Lattice::Exception` в ошибках.
+- **Подключение:** `add_deps("Topology")`, `#include <topology/Graph.hpp>`.
+- **Не делает:** не перевозит байты и не знает транспортов — маршрут исполняет цепочка `Link`
+  в Transfer; не ходит в сеть — отрезок внутри чужой ноды даёт переданная функция, сводку
+  возит Nodes; не меряет рёбра — цены ставят бенчи рёбер или паспорт.
+
+```cpp
+namespace Topology {
+
+using Seconds = std::chrono::duration<double>;
+struct DomainName { std::string node, device; };     // память одного устройства одной ноды
+
+struct Cost {
+    Seconds latency;
+    double bandwidth;                                // байт/с одной передачи на ребре, больше нуля
+    std::vector<ResourceId> resources;               // делит их полосу с другими рёбрами
+    bool alias;                                      // получатель может читать источник на месте
+    Seconds time(uint64_t bytes) const;              // latency + bytes / bandwidth
+};
+struct Edge { DomainId from, to; Cost cost; bool usable; }; // один транспорт в одну сторону
+
+struct Hop { DomainName from, to; std::optional<EdgeId> edge; Seconds time; }; // edge пуст — отрезок чужой ноды
+struct Route { std::vector<Hop> hops; Seconds time; bool found; };
+using Segments = std::function<std::optional<Route>(const DomainName& from, const DomainName& to, uint64_t bytes)>;
+
+struct Summary {                                     // кусок ноды целиком, как она его рассказывает
+    struct Link { std::string from; DomainName to; Cost cost; std::vector<std::string> resources; };
+    struct Resource { std::string name; double bandwidth; };
+    std::string node;
+    uint64_t version;                                // более новая заменяет прежнюю
+    std::vector<std::string> devices;
+    std::vector<Link> links;                         // все рёбра из её доменов: внутри ноды и наружу
+    std::vector<Resource> resources;                 // по имени: id — у каждого графа свои
+};
+
+struct Movement { Route route; uint64_t bytes; };
+struct Estimate { std::vector<Seconds> finish; Seconds total; };
+
+class Graph {
+public:
+    explicit Graph(std::string self = "self");      // нода, чьё нутро граф знает
+    DomainId domain(const DomainName&);              // есть — тот же, нет — новый
+    std::optional<DomainId> find(const DomainName&) const;
+    void remove(DomainId);                           // уходит со своими рёбрами; id остальных прежние
+    ResourceId resource(const std::string& name, double bandwidth = 0); // то же имя — тот же ресурс; 0 — без предела
+    EdgeId edge(DomainId from, DomainId to, Cost);
+    void setCost(EdgeId, Cost);
+    void setUsable(EdgeId, bool);                    // транспорт отказал: ребро есть, маршрут через него не идёт
+    void removeEdge(EdgeId);
+    Route route(DomainId from, DomainId to, uint64_t bytes, const Segments& owner = {}) const;
+    Estimate estimate(std::span<const Movement>) const; // передачи вместе, с делением полосы
+    Summary summary() const;                         // свой кусок; версия растёт с каждым его изменением
+    bool apply(const Summary&);                      // более новый кусок ноды заменяет известный; false — не новее
+    void forget(const std::string& node);            // нода потеряна или ушла: её кусок уходит
+};
+
+}
+```
+
+## Использование
+
+```cpp
+Topology::Graph graph;
+auto host = graph.domain({"self", "cpu0"});
+auto gpu = graph.domain({"self", "gpu0"});
+auto pcie = graph.resource("pcie0", 12e9);
+graph.edge(host, gpu, {.latency = 10us, .bandwidth = 12e9, .resources = {pcie}});
+auto route = graph.route(host, gpu, 64 << 20);       // рёбра по порядку и ожидаемое время
+```
+
+* **Маршрут зависит от размера.** Цена ребра — `задержка + n / полоса`, поиск — кратчайший по
+  времени путь для данного `n`: маленькие данные идут прямым медленным ребром с малой
+  задержкой, большие — через промежуточный домен (staging), если так быстрее. Перенос по
+  маршруту — звено за звеном: следующее начинается, когда кончилось предыдущее.
+* **Одновременные передачи.** `estimate` двигает их от нуля вместе: звено сначала ждёт свою
+  задержку, потом везёт байты со скоростью, поделённой поровну между передачами на том же
+  ребре и на каждом его ресурсе (меньшая из долей). Две передачи по одной шине идут вдвое
+  дольше, по разным — рядом; закончившаяся отдаёт свою долю остальным.
+* **Каждая нода — свой кусок целиком.** `summary` рассказывает о своих доменах и всех рёбрах
+  из них — внутри ноды и наружу; версия растёт, когда меняется сам кусок (новый домен, ребро,
+  цена, полоса ресурса своих рёбер), но не когда граф узнаёт о чужих. `apply` берёт только более
+  новую версию и заменяет кусок той ноды целиком: домены, которых больше нет, уходят, её рёбра
+  заменяются, рёбра других нод в неё остаются. Так хост, собрав куски всех нод, держит полный
+  граф для планировщика, CLI и GUI; правда о куске — у его ноды.
+* **Неизвестный кусок — у владельца.** Если кусок ноды не рассказан, отрезок внутри неё даёт
+  `owner` — роутер той ноды: в начале, когда `from` у неё, и в конце, когда там `to`; лучший
+  выход и вход выбирает поиск. id рёбер отрезка принадлежат чужому графу, поэтому у его
+  звеньев `edge` пуст.
+* **Виртуальный кластер** — тот же граф, где нутро каждой ноды записано целиком: маршрут
+  ищется без `owner`.
+* **Цена пересчёта** — `Topology.bench`, кластер из узлов по хосту и три GPU с шиной и
+  сетевой картой (Ryzen 7 5700X): маршрут на 1024 доменах — ~32 мкс, оценка 16 передач — ~47 мкс.

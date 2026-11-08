@@ -1,0 +1,375 @@
+#include "Graph.hpp"
+
+#include <algorithm>
+#include <limits>
+#include <queue>
+
+#include <lattice-tools/Exception.hpp>
+
+namespace Topology {
+
+namespace {
+
+using Error = Lattice::Exception<Graph>;
+constexpr double Infinity = std::numeric_limits<double>::infinity();
+
+}
+
+Graph::Graph(std::string self) : self_(std::move(self)) {}
+
+void Graph::requireDomain(DomainId domain) const {
+    if (domain >= domains_.size() || !domains_[domain].alive) throw Error("no domain {}", domain);
+}
+void Graph::requireEdge(EdgeId edge) const {
+    if (edge >= edges_.size() || !edges_[edge].alive) throw Error("no edge {}", edge);
+}
+void Graph::requireResource(ResourceId resource) const {
+    if (resource >= resources_.size()) throw Error("no resource {}", resource);
+}
+
+void Graph::touch(DomainId domain) {
+    if (domains_[domain].name.node == self_) ++version_;
+}
+
+DomainId Graph::domain(const DomainName& name) {
+    if (auto found = byName_.find(key(name)); found != byName_.end()) return found->second;
+    const auto id = DomainId(domains_.size());
+    domains_.push_back({name});
+    outgoing_.emplace_back();
+    byName_.emplace(key(name), id);
+    touch(id);
+    return id;
+}
+
+std::optional<DomainId> Graph::find(const DomainName& name) const {
+    const auto found = byName_.find(key(name));
+    return found == byName_.end() ? std::nullopt : std::optional{found->second};
+}
+
+const DomainName& Graph::name(DomainId domain) const {
+    requireDomain(domain);
+    return domains_[domain].name;
+}
+
+void Graph::remove(DomainId domain) {
+    requireDomain(domain);
+    touch(domain);
+    domains_[domain].alive = false;
+    byName_.erase(key(domains_[domain].name));
+    for (EdgeId id = 0; id < edges_.size(); ++id) {
+        auto& state = edges_[id];
+        if (!state.alive || (state.edge.from != domain && state.edge.to != domain)) continue;
+        state.alive = false;
+        touch(state.edge.from);
+        std::erase(outgoing_[state.edge.from], id);
+    }
+}
+
+std::vector<DomainId> Graph::domains() const {
+    std::vector<DomainId> result;
+    for (DomainId id = 0; id < domains_.size(); ++id)
+        if (domains_[id].alive) result.push_back(id);
+    return result;
+}
+
+ResourceId Graph::resource(const std::string& name, double bandwidth) {
+    for (ResourceId id = 0; id < resources_.size(); ++id)
+        if (resources_[id].name == name) {
+            setBandwidth(id, bandwidth);
+            return id;
+        }
+    resources_.push_back({name, bandwidth});
+    return ResourceId(resources_.size() - 1);
+}
+
+void Graph::setBandwidth(ResourceId resource, double bandwidth) {
+    requireResource(resource);
+    if (resources_[resource].bandwidth == bandwidth) return;
+    resources_[resource].bandwidth = bandwidth;
+    // The own piece tells the bandwidth of the resources its edges use.
+    for (const auto& state : edges_)
+        if (state.alive && domains_[state.edge.from].name.node == self_ &&
+            std::ranges::contains(state.edge.cost.resources, resource))
+            return void(++version_);
+}
+
+EdgeId Graph::edge(DomainId from, DomainId to, Cost cost) {
+    requireDomain(from);
+    requireDomain(to);
+    if (!(cost.bandwidth > 0)) throw Error("an edge needs a bandwidth above zero");
+    for (const auto resource : cost.resources) requireResource(resource);
+    const auto id = EdgeId(edges_.size());
+    edges_.push_back({{from, to, std::move(cost)}});
+    outgoing_[from].push_back(id);
+    touch(from);
+    return id;
+}
+
+const Edge& Graph::edgeAt(EdgeId edge) const {
+    requireEdge(edge);
+    return edges_[edge].edge;
+}
+
+void Graph::setCost(EdgeId edge, Cost cost) {
+    requireEdge(edge);
+    if (!(cost.bandwidth > 0)) throw Error("an edge needs a bandwidth above zero");
+    for (const auto resource : cost.resources) requireResource(resource);
+    edges_[edge].edge.cost = std::move(cost);
+    touch(edges_[edge].edge.from);
+}
+
+void Graph::setUsable(EdgeId edge, bool usable) {
+    requireEdge(edge);
+    edges_[edge].edge.usable = usable;
+    touch(edges_[edge].edge.from);
+}
+
+void Graph::removeEdge(EdgeId edge) {
+    requireEdge(edge);
+    edges_[edge].alive = false;
+    std::erase(outgoing_[edges_[edge].edge.from], edge);
+    touch(edges_[edge].edge.from);
+}
+
+std::vector<EdgeId> Graph::edges() const {
+    std::vector<EdgeId> result;
+    for (EdgeId id = 0; id < edges_.size(); ++id)
+        if (edges_[id].alive) result.push_back(id);
+    return result;
+}
+
+Route Graph::route(DomainId from, DomainId to, uint64_t bytes, const Segments& owner) const {
+    requireDomain(from);
+    requireDomain(to);
+    if (from == to) return {{}, {}, true};
+    const auto count = domains_.size();
+    std::vector<double> time(count, Infinity);
+    std::vector<std::optional<EdgeId>> via(count);
+    // A domain of another node reached through its owner's segment, not through an edge here.
+    std::vector<std::optional<Route>> entered(count);
+    using Item = std::pair<double, DomainId>;
+    std::priority_queue<Item, std::vector<Item>, std::greater<>> queue;
+    time[from] = 0;
+    queue.push({0, from});
+    const auto& source = domains_[from].name;
+    if (owner && source.node != self_)
+        for (DomainId exit = 0; exit < count; ++exit) {
+            if (exit == from || !domains_[exit].alive || domains_[exit].name.node != source.node) continue;
+            auto segment = owner(source, domains_[exit].name, bytes);
+            if (!segment || !segment->found || segment->time.count() >= time[exit]) continue;
+            time[exit] = segment->time.count();
+            entered[exit] = std::move(segment);
+            queue.push({time[exit], exit});
+        }
+    while (!queue.empty()) {
+        const auto [at, domain] = queue.top();
+        queue.pop();
+        if (at > time[domain]) continue;
+        for (const auto id : outgoing_[domain]) {
+            const auto& state = edges_[id];
+            if (!state.alive || !state.edge.usable || !domains_[state.edge.to].alive) continue;
+            const auto next = at + state.edge.cost.time(bytes).count();
+            if (next >= time[state.edge.to]) continue;
+            time[state.edge.to] = next;
+            via[state.edge.to] = id;
+            entered[state.edge.to].reset();
+            queue.push({next, state.edge.to});
+        }
+    }
+
+    double best = time[to];
+    DomainId end = to;
+    std::optional<Route> tail;
+    const auto& target = domains_[to].name;
+    if (owner && target.node != self_)
+        for (DomainId entry = 0; entry < count; ++entry) {
+            if (entry == to || !domains_[entry].alive || domains_[entry].name.node != target.node ||
+                time[entry] == Infinity)
+                continue;
+            auto segment = owner(domains_[entry].name, target, bytes);
+            if (!segment || !segment->found || time[entry] + segment->time.count() >= best) continue;
+            best = time[entry] + segment->time.count();
+            end = entry;
+            tail = std::move(segment);
+        }
+    if (best == Infinity) return {};
+    // Edge ids of an owner's segment belong to its graph, not to this one.
+    for (auto* segment : {&tail})
+        if (*segment)
+            for (auto& hop : (*segment)->hops) hop.edge.reset();
+    for (auto& segment : entered)
+        if (segment)
+            for (auto& hop : segment->hops) hop.edge.reset();
+
+    Route result{{}, Seconds{best}, true};
+    for (auto domain = end; via[domain];) {
+        const auto& edge = edges_[*via[domain]].edge;
+        result.hops.push_back({domains_[edge.from].name, domains_[edge.to].name, *via[domain], edge.cost.time(bytes)});
+        domain = edge.from;
+        if (!via[domain] && entered[domain])
+            result.hops.insert(result.hops.end(), entered[domain]->hops.rbegin(), entered[domain]->hops.rend());
+    }
+    if (!via[end] && entered[end])
+        result.hops.insert(result.hops.end(), entered[end]->hops.rbegin(), entered[end]->hops.rend());
+    std::ranges::reverse(result.hops);
+    if (tail) result.hops.insert(result.hops.end(), tail->hops.begin(), tail->hops.end());
+    return result;
+}
+
+// Transfers move hop after hop; a hop first waits its latency, then moves its bytes at a rate shared
+// with the transfers on the same edge and on each resource of it.
+Estimate Graph::estimate(std::span<const Movement> movements) const {
+    struct State {
+        size_t hop = 0;
+        double latency = 0;
+        double bytes = 0;
+        double fixed = 0;
+        bool data = false;
+        bool done = false;
+    };
+    Estimate result;
+    result.finish.assign(movements.size(), Seconds{});
+    std::vector<State> states(movements.size());
+    const auto begin = [&](size_t index) {
+        auto& state = states[index];
+        const auto& route = movements[index].route;
+        if (state.hop >= route.hops.size()) return void(state.done = true);
+        const auto& hop = route.hops[state.hop];
+        state = {.hop = state.hop};
+        if (!hop.edge) return void(state.fixed = hop.time.count());
+        state.latency = edgeAt(*hop.edge).cost.latency.count();
+        state.bytes = double(movements[index].bytes);
+        state.data = state.latency <= 0;
+    };
+    for (size_t index = 0; index < movements.size(); ++index) {
+        if (!movements[index].route.found) {
+            states[index].done = true;
+            result.finish[index] = Seconds{Infinity};
+            continue;
+        }
+        begin(index);
+    }
+
+    double now = 0;
+    std::vector<int> onEdge(edges_.size()), onResource(resources_.size());
+    std::vector<double> rate(movements.size());
+    while (std::ranges::any_of(states, [](const State& state) { return !state.done; })) {
+        std::ranges::fill(onEdge, 0);
+        std::ranges::fill(onResource, 0);
+        const auto edgeOf = [&](size_t index) { return *movements[index].route.hops[states[index].hop].edge; };
+        const auto moving = [&](size_t index) {
+            return !states[index].done && states[index].fixed == 0 && states[index].data;
+        };
+        for (size_t index = 0; index < states.size(); ++index) {
+            if (!moving(index)) continue;
+            const auto& edge = edges_[edgeOf(index)].edge;
+            ++onEdge[edgeOf(index)];
+            for (const auto resource : edge.cost.resources) ++onResource[resource];
+        }
+        double step = Infinity;
+        for (size_t index = 0; index < states.size(); ++index) {
+            auto& state = states[index];
+            if (state.done) continue;
+            if (state.fixed > 0) {
+                step = std::min(step, state.fixed);
+                continue;
+            }
+            if (!state.data) {
+                step = std::min(step, state.latency);
+                continue;
+            }
+            const auto& edge = edges_[edgeOf(index)].edge;
+            rate[index] = edge.cost.bandwidth / onEdge[edgeOf(index)];
+            for (const auto resource : edge.cost.resources)
+                if (resources_[resource].bandwidth > 0)
+                    rate[index] = std::min(rate[index], resources_[resource].bandwidth / onResource[resource]);
+            step = std::min(step, state.bytes / rate[index]);
+        }
+        now += step;
+        const auto tolerance = std::max(step, now) * 1e-12;
+        for (size_t index = 0; index < states.size(); ++index) {
+            auto& state = states[index];
+            if (state.done) continue;
+            bool next = false;
+            if (state.fixed > 0) {
+                state.fixed -= step;
+                next = state.fixed <= tolerance;
+            } else if (!state.data) {
+                state.latency -= step;
+                if (state.latency <= tolerance) state.data = true;
+                next = state.data && state.bytes <= 0;
+            } else {
+                state.bytes -= rate[index] * step;
+                next = state.bytes <= rate[index] * tolerance;
+            }
+            if (!next) continue;
+            ++state.hop;
+            begin(index);
+            if (state.done) result.finish[index] = Seconds{now};
+        }
+    }
+    for (const auto finish : result.finish)
+        if (finish.count() != Infinity) result.total = std::max(result.total, finish);
+    return result;
+}
+
+Summary Graph::summary() const {
+    Summary result{.node = self_, .version = version_};
+    std::vector<bool> named(resources_.size());
+    for (const auto& state : domains_)
+        if (state.alive && state.name.node == self_) result.devices.push_back(state.name.device);
+    for (const auto& state : edges_) {
+        if (!state.alive) continue;
+        const auto& from = domains_[state.edge.from].name;
+        const auto& to = domains_[state.edge.to].name;
+        if (from.node != self_) continue;
+        Summary::Link link{from.device, to, state.edge.cost, {}};
+        link.cost.resources.clear();
+        for (const auto resource : state.edge.cost.resources) {
+            link.resources.push_back(resources_[resource].name);
+            if (!named[resource])
+                result.resources.push_back({resources_[resource].name, resources_[resource].bandwidth});
+            named[resource] = true;
+        }
+        result.links.push_back(std::move(link));
+    }
+    return result;
+}
+
+bool Graph::apply(const Summary& summary) {
+    if (summary.node == self_) throw Error("this graph's own node '{}' is not told by a summary", self_);
+    if (auto known = told_.find(summary.node); known != told_.end() && summary.version <= known->second) return false;
+    told_[summary.node] = summary.version;
+    for (DomainId id = 0; id < domains_.size(); ++id) {
+        if (!domains_[id].alive || domains_[id].name.node != summary.node) continue;
+        if (!std::ranges::contains(summary.devices, domains_[id].name.device)) {
+            remove(id);
+            continue;
+        }
+        // Its edges are replaced; edges into it from other nodes stay.
+        for (const auto edge : std::vector{outgoing_[id]}) removeEdge(edge);
+    }
+    for (const auto& resource : summary.resources) this->resource(resource.name, resource.bandwidth);
+    for (const auto& device : summary.devices) domain({summary.node, device});
+    for (const auto& link : summary.links) {
+        auto cost = link.cost;
+        cost.resources.clear();
+        for (const auto& name : link.resources)
+            cost.resources.push_back(resource(name, [&] {
+                for (const auto& known : summary.resources)
+                    if (known.name == name) return known.bandwidth;
+                return 0.0;
+            }()));
+        edge(domain({summary.node, link.from}), domain(link.to), std::move(cost));
+    }
+    return true;
+}
+
+void Graph::forget(const std::string& node) {
+    if (node == self_) throw Error("this graph's own node '{}' is not forgotten", self_);
+    told_.erase(node);
+    for (DomainId id = 0; id < domains_.size(); ++id)
+        if (domains_[id].alive && domains_[id].name.node == node) remove(id);
+}
+
+}
