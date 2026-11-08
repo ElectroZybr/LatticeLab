@@ -166,6 +166,9 @@ std::string span(Topology::Seconds time) {
     return std::format("{:.2f} s", seconds);
 }
 
+constexpr const char* ContradictedIndependent = "⇏";
+constexpr const char* ContradictedDependent = "↮";
+
 // One value when the two ways agree within the jitter, else both; a dash when nobody measured.
 std::string ways(std::optional<double> there, std::optional<double> back, auto show) {
     if (!there && !back) return "—";
@@ -196,9 +199,12 @@ std::string text(const Topology::Graph& graph, const Nodes::Network& network) {
     for (const auto& link : links) {
         const auto& there = link.there;
         const auto& back = link.back;
-        const auto arrow = link.duplex == Nodes::Duplex::Independent ? "⇄"
-                           : link.duplex == Nodes::Duplex::Dependent ? "↔"
-                                                                     : "→";
+        // A measure that contradicts the graph shows what it found, marked for the colour below.
+        const auto shown = link.observed.value_or(link.duplex);
+        const bool contradicted = link.observed && *link.observed != link.duplex;
+        const auto arrow = shown == Nodes::Duplex::OneWay        ? "→"
+                           : shown == Nodes::Duplex::Independent ? (contradicted ? ContradictedIndependent : "⇄")
+                                                                 : (contradicted ? ContradictedDependent : "↔");
         auto name =
             std::format("{}.{} {} {}.{}", link.from.node, link.from.device, arrow, link.to.node, link.to.device);
         auto transport = there.transport;
@@ -244,7 +250,13 @@ std::string text(const Topology::Graph& graph, const Nodes::Network& network) {
             "{}  <mut>version {}, {} s ago</>", node, piece->second.version,
             std::chrono::duration_cast<std::chrono::seconds>(now - piece->second.received).count()));
     }
-    return output.render();
+    auto rendered = output.render();
+    // A table cell has one style: the arrows are marked by other glyphs of the same width and painted here.
+    for (const auto& [mark, arrow] : {std::pair{std::string_view{ContradictedIndependent}, "⇄"},
+                                      std::pair{std::string_view{ContradictedDependent}, "↔"}})
+        for (auto at = rendered.find(mark); at != std::string::npos; at = rendered.find(mark, at))
+            rendered.replace(at, mark.size(), Lattice::TextFormatter::format("<err>{}</>", arrow).render());
+    return rendered;
 }
 
 std::string text(const Topology::Route& route) {
@@ -795,12 +807,20 @@ extern "C" void compose(NodeBuild root) {
                 const auto& name = runtime->registry.require(child).name;
                 if (device && *device != name && *device != self.node() + "." + name) continue;
                 const auto result = Nodes::EdgeBench::measure({host, &gpu->memory()});
-                self.setMeasured(name, result.upload, result.download);
-                const auto show = [](const Topology::Measured& way) {
-                    return std::format("{}  {}", way.bandwidth ? rate(*way.bandwidth) : "—",
-                                       way.latency ? span(*way.latency) : "—");
+                auto up = result.upload;
+                auto down = result.download;
+                up.independence = down.independence = result.independence;
+                self.setMeasured(name, up, down);
+                const auto maybe = [](std::optional<double> value) { return value ? rate(*value) : std::string{"—"}; };
+                const auto show = [&](const Topology::Measured& way, const Nodes::EdgeBench::Stages& stages) {
+                    return std::format("{}  {}  (memory {}, bus {})", maybe(way.bandwidth),
+                                       way.latency ? span(*way.latency) : "—", maybe(stages.memory), maybe(stages.bus));
                 };
-                report += std::format("{}  up {}   down {}\n", name, show(result.upload), show(result.download));
+                report += std::format("{}  up   {}\n      down {}\n", name, show(result.upload, result.uploadStages),
+                                      show(result.download, result.downloadStages));
+                if (result.independence)
+                    report += std::format("      both ways at once: {:.2f}  (1 independent, 0 one after another)\n",
+                                          *result.independence);
             }
             if (report.empty())
                 throw std::runtime_error(device ? std::format("no GPU '{}'", *device) : "no GPU to measure");

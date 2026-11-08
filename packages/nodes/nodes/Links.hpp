@@ -30,7 +30,10 @@ struct Link {
     Topology::DomainName to;
     LinkWay there;
     std::optional<LinkWay> back;
+    /// What the graph expects of the two ways.
     Duplex duplex = Duplex::OneWay;
+    /// What a measure found, when one did.
+    std::optional<Duplex> observed;
 };
 
 /**
@@ -78,6 +81,9 @@ inline std::vector<Link> linksOf(const Topology::Graph& graph) {
             const bool shared = std::ranges::any_of(
                 edge.cost.resources, [&](Topology::ResourceId id) { return std::ranges::contains(resources, id); });
             link.duplex = shared ? Duplex::Dependent : Duplex::Independent;
+            const auto independence =
+                link.there.measured.independence ? link.there.measured.independence : link.back->measured.independence;
+            if (independence) link.observed = *independence >= 0.5 ? Duplex::Independent : Duplex::Dependent;
         }
         links.push_back(std::move(link));
     }

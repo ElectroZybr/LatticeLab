@@ -234,3 +234,15 @@ TEST(Router_measuredByDirection, Lattice::Fixture) {
     router.setMeasured("nothing", {}, {});
     CHECK(Nodes::linksOf(router.graph())[0].there.measured.bandwidth == 8e9, "an unknown device changes nothing");
 }
+
+TEST(Router_measureContradictsTheGraph, Lattice::Fixture) {
+    Nodes::Router router{"desk"};
+    router.setDevices({{"cpu0", Kind::Cpu, {}}, {"gpu0", Kind::Gpu, {}}});
+    CHECK(!Nodes::linksOf(router.graph())[0].observed, "nothing measured, nothing observed");
+    router.setMeasured("gpu0", {.independence = 0.08}, {.independence = 0.08});
+    auto link = Nodes::linksOf(router.graph())[0];
+    CHECK(link.duplex == Nodes::Duplex::Independent, "the graph still expects independent ways");
+    CHECK(link.observed == Nodes::Duplex::Dependent, "the measure found otherwise");
+    router.setMeasured("gpu0", {.independence = 0.9}, {.independence = 0.9});
+    CHECK(Nodes::linksOf(router.graph())[0].observed == Nodes::Duplex::Independent, "and agrees when it is so");
+}

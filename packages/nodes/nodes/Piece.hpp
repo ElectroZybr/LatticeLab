@@ -30,6 +30,7 @@ struct PieceWire {
             writer.string(link.cost.transport);
             measured(writer, link.measured.latency.transform([](auto latency) { return latency.count(); }));
             measured(writer, link.measured.bandwidth);
+            measured(writer, link.measured.independence);
             writer.u32(uint32_t(link.resources.size()));
             for (const auto& resource : link.resources) writer.string(resource);
         }
@@ -45,7 +46,7 @@ struct PieceWire {
             auto name = reader.string();
             piece.resources.push_back({std::move(name), reader.f64()});
         }
-        for (auto count = reader.count(36); count > 0; --count) {
+        for (auto count = reader.count(37); count > 0; --count) {
             Topology::Summary::Link link{.from = reader.string()};
             link.to.node = reader.string();
             link.to.device = reader.string();
@@ -55,6 +56,7 @@ struct PieceWire {
             link.cost.transport = reader.string();
             if (auto latency = measured(reader)) link.measured.latency = Topology::Seconds{*latency};
             link.measured.bandwidth = measured(reader);
+            link.measured.independence = measured(reader);
             for (auto names = reader.count(4); names > 0; --names) link.resources.push_back(reader.string());
             piece.links.push_back(std::move(link));
         }

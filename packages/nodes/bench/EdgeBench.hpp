@@ -17,9 +17,19 @@ struct Target {
 
 void setTarget(std::optional<Target> target);
 
+/// A copy is two in a row: host memory to staging, then staging over the bus (reversed going down).
+struct Stages {
+    std::optional<double> memory;
+    std::optional<double> bus;
+};
+
 struct Result {
     Topology::Measured upload;
     Topology::Measured download;
+    Stages uploadStages;
+    Stages downloadStages;
+    /// Copies both ways at once: 1 — the bus time of each is independent of the other, 0 — one after another.
+    std::optional<double> independence;
 };
 
 /// Runs both benches on `target` in the owner's context of its domains and fits their times to

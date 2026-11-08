@@ -261,7 +261,8 @@ TEST(Nodes_topologyPiecesGoRound, Lattice::Fixture) {
     Topology::Summary piece{.node = "left", .version = 3, .devices = {"cpu0", "gpu0"}};
     piece.links.push_back({.from = "cpu0",
                            .to = {"left", "gpu0"},
-                           .cost = {.latency = std::chrono::microseconds{10}, .bandwidth = 12e9, .transport = "pcie"}});
+                           .cost = {.latency = std::chrono::microseconds{10}, .bandwidth = 12e9, .transport = "pcie"},
+                           .measured = {.independence = 0.25}});
     left.setPiece(piece.version, Nodes::PieceWire::encode(piece));
     std::vector<Nodes::Network::Piece> got;
     REQUIRE(pump([&] {
@@ -273,7 +274,7 @@ TEST(Nodes_topologyPiecesGoRound, Lattice::Fixture) {
     CHECK(decoded.node == "left" && decoded.version == 3 && decoded.devices.size() == 2 && decoded.links.size() == 1,
           "the piece arrives whole");
     CHECK(decoded.links.front().cost.bandwidth == 12e9 && decoded.links.front().to.device == "gpu0" &&
-              decoded.links.front().cost.transport == "pcie",
+              decoded.links.front().cost.transport == "pcie" && decoded.links.front().measured.independence == 0.25,
           "with its costs");
     CHECK(hub.knownPieces().contains("left") && !hub.pieces().empty(), "the hub holds it too");
 

@@ -28,10 +28,11 @@ Target require() {
 struct Copy : Lattice::Fixture {
     static constexpr bool Reuse = true;
 
-    explicit Copy(std::size_t bytes)
+    explicit Copy(std::size_t bytes, std::size_t slots = 1)
         : target(require()), layout{bytes, 64, 1}, source({9, 1}, target.host->provider(), layout),
           gpuPool(target.gpu->provider(), layout), hostPool(target.host->provider(), layout),
-          transport(target.gpu->device(), {.inFlight = 1, .stagingBytes = std::max<std::uint64_t>(bytes, 1)}) {
+          transport(target.gpu->device(),
+                    {.inFlight = slots, .stagingBytes = std::max<std::uint64_t>(bytes * slots, 1)}) {
         auto write = source.write();
         if (!write) throw std::runtime_error("edge bench: no memory for the source");
         std::ranges::fill(Transfer::Cpu::map(*write), std::byte{7});
@@ -67,11 +68,28 @@ struct Copy : Lattice::Fixture {
 
 // The copy down needs data on the GPU first.
 struct Downloaded : Copy {
-    explicit Downloaded(std::size_t bytes) : Copy(bytes), uploaded(start(*input, gpuPool)) {
+    explicit Downloaded(std::size_t bytes, std::size_t slots = 1)
+        : Copy(bytes, slots), uploaded(start(*input, gpuPool)) {
         wait(uploaded.completion());
     }
     Transfer::Operation uploaded;
 };
+
+struct Duplex : Downloaded {
+    explicit Duplex(std::size_t bytes) : Downloaded(bytes, 2) {}
+};
+
+using Clock = std::chrono::steady_clock;
+
+// The wall of a copy split in what the host copied and what was left: the bus.
+void split(Lattice::Benchmarks::Trace& trace, Clock::time_point started, std::uint64_t hostNanoseconds,
+           std::uint64_t bytes) {
+    using Lattice::Benchmarks::Phase;
+    using Lattice::Benchmarks::TimeSource;
+    const double wall = std::chrono::duration<double, std::nano>(Clock::now() - started).count();
+    trace.duration(Phase::Prepare, double(hostNanoseconds), "memory", bytes, TimeSource::Host);
+    trace.duration(Phase::TransferIn, std::max(wall - double(hostNanoseconds), 0.0), "bus", bytes, TimeSource::Host);
+}
 
 void setTarget(std::optional<Target> target) { current() = target; }
 
@@ -79,17 +97,21 @@ namespace {
 
 using namespace Lattice::Benchmarks;
 
-Topology::Measured fitted(const BenchResult& result) {
-    std::vector<ComplexityPoint> points;
+std::vector<ComplexityPoint> points(const BenchResult& result, std::string_view capability, std::string_view metric) {
+    std::vector<ComplexityPoint> found;
     for (const PointResult& point : result.points)
         for (const StageResult& stage : point.stages)
-            for (const CapabilityMetrics& capability : stage.capabilities) {
-                if (capability.capability != Time::capabilityName()) continue;
-                const auto& metrics = capability.metrics;
+            for (const CapabilityMetrics& at : stage.capabilities) {
+                if (at.capability != capability) continue;
+                const auto& metrics = at.metrics;
                 for (std::size_t i = 0; i < metrics.schema.size() && i < metrics.values.size(); ++i)
-                    if (metrics.schema[i].name == "median") points.push_back({double(point.n), metrics.values[i]});
+                    if (metrics.schema[i].name == metric) found.push_back({double(point.n), metrics.values[i]});
             }
-    const auto fit = fitAffine(points);
+    return found;
+}
+
+Topology::Measured fitted(const BenchResult& result) {
+    const auto fit = fitAffine(points(result, Time::capabilityName(), "median"));
     Topology::Measured measured;
     if (!fit.valid) return measured;
     if (fit.fixed >= 0) measured.latency = Topology::Seconds{fit.fixed * 1e-9};
@@ -97,17 +119,40 @@ Topology::Measured fitted(const BenchResult& result) {
     return measured;
 }
 
+// Nanoseconds per byte of a stage of the copy.
+std::optional<double> perByte(const BenchResult& result, std::string_view metric) {
+    const auto fit = fitAffine(points(result, "Phases", metric));
+    return fit.valid && fit.per > 0 ? std::optional{fit.per} : std::nullopt;
+}
+
+Stages stagesOf(const BenchResult& result) {
+    const auto rate = [](std::optional<double> per) { return per.transform([](double value) { return 1e9 / value; }); };
+    return {rate(perByte(result, "Prepare:memory")), rate(perByte(result, "Transfer.In:bus"))};
+}
+
 // One session for both benches of the group, whatever it prints at its start.
 Result runGroup() {
     Result measured;
     disableResultCallback();
-    setCompleteCallback([&measured](const BenchResult& done) {
-        (done.name == "EdgeUpload" ? measured.upload : measured.download) = fitted(done);
+    std::optional<double> busUp, busDown, busBoth;
+    setCompleteCallback([&](const BenchResult& done) {
+        if (done.name == "EdgeUpload") {
+            measured.upload = fitted(done);
+            measured.uploadStages = stagesOf(done);
+            busUp = perByte(done, "Transfer.In:bus");
+        } else if (done.name == "EdgeDownload") {
+            measured.download = fitted(done);
+            measured.downloadStages = stagesOf(done);
+            busDown = perByte(done, "Transfer.In:bus");
+        } else
+            busBoth = perByte(done, "Transfer.In:bus");
     });
     struct Reset {
         ~Reset() { resetCallbacks(); }
     } reset;
     runFiltered("Edges");
+    if (busUp && busDown && busBoth)
+        measured.independence = (*busUp + *busDown - *busBoth) / std::min(*busUp, *busDown);
     return measured;
 }
 
@@ -128,6 +173,7 @@ Result measure(Target target) {
 using Lattice::Benchmarks::Trace;
 using Nodes::EdgeBench::Copy;
 using Nodes::EdgeBench::Downloaded;
+using Nodes::EdgeBench::Duplex;
 
 BENCH_GROUP(Edges) {
     bench.config.sizes = {4 << 10, 64 << 10, 1 << 20, 16 << 20, 64 << 20};
@@ -135,17 +181,34 @@ BENCH_GROUP(Edges) {
 }
 
 BENCH_GROUPED(Edges, EdgeUpload, Copy, "host memory to a GPU; bytes") {
-    bench.measure<Copy>([](Copy& fixture, Trace&) {
+    bench.measure<Copy>([](Copy& fixture, Trace& trace) {
+        const auto started = Nodes::EdgeBench::Clock::now();
         auto operation = fixture.start(*fixture.input, fixture.gpuPool);
         fixture.wait(operation.completion());
+        Nodes::EdgeBench::split(trace, started, operation.stats().hostCopyNanoseconds, fixture.layout.bytes);
         return fixture.layout.bytes;
     });
 }
 
 BENCH_GROUPED(Edges, EdgeDownload, Downloaded, "a GPU to host memory; bytes") {
-    bench.measure<Downloaded>([](Downloaded& fixture, Trace&) {
+    bench.measure<Downloaded>([](Downloaded& fixture, Trace& trace) {
+        const auto started = Nodes::EdgeBench::Clock::now();
         auto operation = fixture.start(fixture.uploaded.result(), fixture.hostPool);
         fixture.wait(operation.completion());
+        Nodes::EdgeBench::split(trace, started, operation.stats().hostCopyNanoseconds, fixture.layout.bytes);
+        return fixture.layout.bytes;
+    });
+}
+
+BENCH_GROUPED(Edges, EdgeBothWays, Duplex, "both ways at once, bytes each") {
+    bench.measure<Duplex>([](Duplex& fixture, Trace& trace) {
+        const auto started = Nodes::EdgeBench::Clock::now();
+        auto up = fixture.start(*fixture.input, fixture.gpuPool);
+        auto down = fixture.start(fixture.uploaded.result(), fixture.hostPool);
+        fixture.wait(up.completion());
+        fixture.wait(down.completion());
+        Nodes::EdgeBench::split(trace, started, up.stats().hostCopyNanoseconds + down.stats().hostCopyNanoseconds,
+                                fixture.layout.bytes);
         return fixture.layout.bytes;
     });
 }
