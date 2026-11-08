@@ -30,11 +30,12 @@ public:
 
     /// Costs before measurements.
     struct Defaults {
-        /// Host memory and a GPU, each way; each GPU on a bus of its own.
+        /// Host memory and a GPU; each GPU on a bus of its own, the two ways independent.
         Topology::Cost gpu{.latency = std::chrono::microseconds{10}, .bandwidth = 12e9, .transport = "pcie"};
-        /// Between NUMA nodes, each way, sharing one interconnect.
+        /// Between NUMA nodes, the two ways independent.
         Topology::Cost numa{.latency = std::chrono::microseconds{1}, .bandwidth = 20e9, .transport = "numa"};
-        /// To another node, each way; all of them share the network card. Ping and databench measure it.
+        /// To another node: everything leaving a card shares its sending side, everything reaching
+        /// it the receiving one. Ping and databench measure it.
         Topology::Cost network{.latency = std::chrono::microseconds{100}, .bandwidth = 1.25e8, .transport = "lan"};
         /// A new measured latency or bandwidth of a network edge counts from this share of the old
         /// one: ping jitter makes no new version.
@@ -90,12 +91,14 @@ public:
         }
         if (hostName_.empty()) return;
         const auto host = graph_.domain({node(), hostName_});
-        auto cost = defaults_.network;
-        cost.resources = {graph_.resource(node() + "/net", defaults_.network.bandwidth)};
+        const auto card = [&](const std::string& name) { return graph_.resource(name, defaults_.network.bandwidth); };
         for (const auto& peer : peers) {
             auto known = network_.find(peer.node);
-            if (known == network_.end())
+            if (known == network_.end()) {
+                auto cost = defaults_.network;
+                cost.resources = {card(node() + "/net:tx"), card(peer.node + "/net:rx")};
                 known = network_.emplace(peer.node, graph_.edge(host, graph_.domain({peer.node, "cpu0"}), cost)).first;
+            }
             const auto& old = graph_.edgeAt(known->second).measured;
             const auto latency = [](auto value) {
                 return value.transform([](auto seconds) { return seconds.count(); });
@@ -113,20 +116,16 @@ private:
             if (!host) return;
             const auto hostDomain = graph_.domain({node(), host->name});
             if (linked(hostDomain, domain)) return;
-            auto cost = defaults_.gpu;
-            cost.resources = {graph_.resource(node() + "/pcie:" + device.name, defaults_.gpu.bandwidth)};
-            graph_.edge(hostDomain, domain, cost);
-            graph_.edge(domain, hostDomain, cost);
+            graph_.edge(hostDomain, domain, defaults_.gpu);
+            graph_.edge(domain, hostDomain, defaults_.gpu);
             return;
         }
-        auto cost = defaults_.numa;
-        cost.resources = {graph_.resource(node() + "/numa", defaults_.numa.bandwidth)};
         for (const auto& other : devices) {
             if (other.kind != Device::Kind::Cpu || other.name == device.name) continue;
             const auto otherDomain = graph_.domain({node(), other.name});
             if (linked(domain, otherDomain)) continue;
-            graph_.edge(domain, otherDomain, cost);
-            graph_.edge(otherDomain, domain, cost);
+            graph_.edge(domain, otherDomain, defaults_.numa);
+            graph_.edge(otherDomain, domain, defaults_.numa);
         }
         if (host && host->name == device.name)
             for (const auto& gpu : devices)

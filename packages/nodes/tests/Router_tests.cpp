@@ -29,8 +29,8 @@ TEST(Router_ownPieceFromDevices, Lattice::Fixture) {
                std::chrono::microseconds{10} + Topology::Seconds{double(bytes) / 12e9}),
           "the default cost until a measurement");
     const auto summary = graph.summary();
-    CHECK(summary.links.size() == 2 && summary.links.front().resources == std::vector<std::string>{"desk/pcie:gpu0"},
-          "each GPU on a bus of its own");
+    CHECK(summary.links.size() == 2 && summary.links.front().resources.empty(),
+          "the two ways of a bus are independent");
 
     // Two GPUs: separate buses, side by side.
     router.setDevices({{"cpu0", Kind::Cpu}, {"gpu0", Kind::Gpu}, {"gpu1", Kind::Gpu}});
@@ -117,9 +117,12 @@ TEST(Router_linksGoBothWays, Lattice::Fixture) {
 
     const auto links = Nodes::linksOf(desk.graph());
     REQUIRE(links.size() == 2, "the bus and the network: a line for each pair");
-    CHECK(links[0].to.device == "gpu0" && links[0].back && links[0].there.transport == "pcie", "the inside goes first");
+    CHECK(links[0].to.device == "gpu0" && links[0].duplex == Nodes::Duplex::Independent &&
+              links[0].there.transport == "pcie",
+          "the inside goes first");
     REQUIRE(links[1].to.node == "laptop" && links[1].back.has_value(), "two nodes, one link");
     CHECK(links[1].there.transport == "lan" && links[1].back->transport == "wifi", "each side names its own card");
+    CHECK(links[1].duplex == Nodes::Duplex::Independent, "sending and receiving are separate sides of a card");
     CHECK(!links[1].there.measured.bandwidth && links[1].back->measured.bandwidth == 9e7, "and has its own measure");
 
     Topology::Graph one{"one"};
@@ -127,6 +130,39 @@ TEST(Router_linksGoBothWays, Lattice::Fixture) {
     const auto b = one.domain({"one", "b"});
     one.edge(a, b, {.bandwidth = 1e9, .transport = "pcie"});
     one.edge(b, a, {.bandwidth = 1e9, .transport = "nvlink"});
-    CHECK(Nodes::linksOf(one).size() == 2 && !Nodes::linksOf(one).front().back,
+    const auto apart = Nodes::linksOf(one);
+    CHECK(apart.size() == 2 && !apart.front().back && apart.front().duplex == Nodes::Duplex::OneWay,
           "two transports inside a node stay apart");
+
+    Topology::Graph air{"air"};
+    const auto x = air.domain({"air", "x"});
+    const auto y = air.domain({"air", "y"});
+    const auto medium = air.resource("air/wifi", 1e8);
+    air.edge(x, y, {.bandwidth = 1e8, .resources = {medium}, .transport = "wifi"});
+    air.edge(y, x, {.bandwidth = 1e8, .resources = {medium}, .transport = "wifi"});
+    CHECK(Nodes::linksOf(air).front().duplex == Nodes::Duplex::Dependent,
+          "a shared medium makes the two ways dependent");
+}
+
+TEST(Router_cardsLimitBothEnds, Lattice::Fixture) {
+    Nodes::Router left{"left"}, right{"right"}, hub{"hub"};
+    for (auto* router : {&left, &right, &hub}) router->setDevices({{"cpu0", Kind::Cpu}});
+    left.setPeers({{"hub", {}, {}}});
+    right.setPeers({{"hub", {}, {}}});
+    hub.setPeers({{"left", {}, {}}, {"right", {}, {}}});
+    auto& graph = hub.graph();
+    graph.apply(left.graph().summary());
+    graph.apply(right.graph().summary());
+
+    const uint64_t bytes = 125'000'000;
+    const Topology::Seconds alone = std::chrono::microseconds{100} + std::chrono::seconds{1};
+    const auto route = [&](const std::string& from, const std::string& to) {
+        return graph.route(*graph.find({from, "cpu0"}), *graph.find({to, "cpu0"}), bytes);
+    };
+    const Topology::Movement intoOne[] = {{route("left", "hub"), bytes}, {route("right", "hub"), bytes}};
+    CHECK(near(graph.estimate(intoOne).total, alone + std::chrono::seconds{1}), "two senders share the receiving card");
+    const Topology::Movement fromOne[] = {{route("hub", "left"), bytes}, {route("hub", "right"), bytes}};
+    CHECK(near(graph.estimate(fromOne).total, alone + std::chrono::seconds{1}), "two receivers share the sending card");
+    const Topology::Movement opposite[] = {{route("left", "hub"), bytes}, {route("hub", "left"), bytes}};
+    CHECK(near(graph.estimate(opposite).total, alone), "the two ways of a card do not meet");
 }

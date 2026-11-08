@@ -167,8 +167,11 @@ std::string text(const Topology::Graph& graph, const Nodes::Network& network) {
     for (const auto& link : links) {
         const auto& there = link.there;
         const auto& back = link.back;
-        auto name = std::format("{}.{} {} {}.{}", link.from.node, link.from.device, back ? "↔" : "→", link.to.node,
-                                link.to.device);
+        const auto arrow = link.duplex == Nodes::Duplex::Independent ? "⇄"
+                           : link.duplex == Nodes::Duplex::Dependent ? "↔"
+                                                                     : "→";
+        auto name =
+            std::format("{}.{} {} {}.{}", link.from.node, link.from.device, arrow, link.to.node, link.to.device);
         auto transport = there.transport;
         if (back && back->transport != there.transport) transport += " / " + back->transport;
         auto specRate = ways(there.bandwidth, back ? std::optional{back->bandwidth} : std::nullopt, rate);

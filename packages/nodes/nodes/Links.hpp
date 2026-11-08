@@ -20,19 +20,24 @@ struct LinkWay {
     bool usable = true;
 };
 
+/// Independent: each way has its whole bandwidth. Dependent: the ways share one resource, flows
+/// both ways split it.
+enum class Duplex { Independent, Dependent, OneWay };
+
 /// Two domains joined by a transport; `back` is there when it goes both ways.
 struct Link {
     Topology::DomainName from;
     Topology::DomainName to;
     LinkWay there;
     std::optional<LinkWay> back;
+    Duplex duplex = Duplex::OneWay;
 };
 
 /**
  @brief The edges of a graph as links: this node first, the inside of a node before what leaves it.
 
- Opposite edges of one transport make one link. Between nodes they make one link whatever they
- are called: each side knows only its own card.
+ Opposite edges of one transport make one link; a resource they share makes it dependent. Between nodes they make one
+ link whatever they are called: each side knows only its own card.
 */
 inline std::vector<Link> linksOf(const Topology::Graph& graph) {
     auto edges = graph.edges();
@@ -69,6 +74,10 @@ inline std::vector<Link> linksOf(const Topology::Graph& graph) {
         if (opposite) {
             used.insert(*opposite);
             link.back = way(*opposite);
+            const auto& resources = graph.edgeAt(*opposite).cost.resources;
+            const bool shared = std::ranges::any_of(
+                edge.cost.resources, [&](Topology::ResourceId id) { return std::ranges::contains(resources, id); });
+            link.duplex = shared ? Duplex::Dependent : Duplex::Independent;
         }
         links.push_back(std::move(link));
     }
