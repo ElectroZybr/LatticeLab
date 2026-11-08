@@ -6,7 +6,7 @@
 | Цель | Что внутри |
 |---|---|
 | `Machine` | `Node` — описание машины, как его собирает `lattice-sysinfo` (`info()`: процессоры, память по узлам NUMA, GPU), и события доставок; `DeviceAPI` — устройство и его память; `CpuDevice` — узел NUMA как домен host-памяти; `Events` — очередь доставок на host |
-| `Machine.wgpu` | `GpuDevice` — устройство WGPU из общего `Wgpu::Instance` и его память как домен |
+| `Machine.wgpu` | `GpuDevice` — устройство WGPU из общего `Wgpu::Instance` (`adapterInfo()`: имя и PCI-идентификаторы) и его память как домен |
 
 ```cpp
 Machine::Node node;
