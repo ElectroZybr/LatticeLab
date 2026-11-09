@@ -18,6 +18,7 @@
 #include <machine/CpuDevice.hpp>
 #include <machine/Node.hpp>
 #include <machinewgpu/GpuDevice.hpp>
+#include <nodes/Carry.hpp>
 #include <nodes/KnownNodes.hpp>
 #include <nodes/Links.hpp>
 #include <nodes/Network.hpp>
@@ -847,6 +848,74 @@ extern "C" void compose(NodeBuild root) {
             context.emit(Lattice::Value{report});
         },
         {"device"});
+    const auto domainOfDevice = [runtime, selfNode](std::string_view name) -> std::optional<Transfer::DomainAPI*> {
+        const auto node = selfNode();
+        if (node == Lattice::InvalidNodeId) return std::nullopt;
+        const auto cpuType = runtime->blueprints.find<Machine::CpuDevice>();
+        const auto gpuType = runtime->blueprints.find<Machine::GpuDevice>();
+        for (const auto child : runtime->registry.children(node)) {
+            if (runtime->registry.require(child).name != name) continue;
+            if (cpuType != Lattice::InvalidBlueprintId)
+                if (auto* cpu = static_cast<Machine::CpuDevice*>(runtime->factory.resolve(child, cpuType)))
+                    return cpu->host() ? nullptr : static_cast<Transfer::DomainAPI*>(&cpu->memory());
+            if (gpuType != Lattice::InvalidBlueprintId)
+                if (auto* gpu = static_cast<Machine::GpuDevice*>(runtime->factory.resolve(child, gpuType)))
+                    return static_cast<Transfer::DomainAPI*>(&gpu->memory());
+        }
+        return std::nullopt;
+    };
+    network->findDevice = domainOfDevice;
+    // A generated dataset from a device here to a device of another node, by a Route on each side.
+    topology.action<std::string, std::string, std::string>(
+        "carry",
+        [network = network.get(), domainOfDevice](Nodes::Router& self, Lattice::ActionContext& context,
+                                                  std::string from, std::string to, std::string size) {
+            const auto start = from.starts_with(self.node() + ".") ? from.substr(self.node().size() + 1) : from;
+            const auto device = domainOfDevice(start);
+            if (!device) throw std::runtime_error(std::format("no device '{}' here", from));
+            const auto dot = to.find('.');
+            if (dot == std::string::npos) throw std::runtime_error(std::format("'{}' is not node.device", to));
+            const auto node = to.substr(0, dot);
+            std::optional<Control::PeerId> id;
+            for (const auto& [peerId, peer] : network->peers())
+                if (peer.state == Nodes::Network::State::Ready && peer.handshake.name == node) id = peerId;
+            if (!id) throw std::runtime_error(std::format("node '{}' is not ready", node));
+            const auto wait = [&](const auto& ended, auto&& serve) {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
+                while (!ended()) {
+                    network->serve();
+                    serve();
+                    if (std::chrono::steady_clock::now() > deadline) throw std::runtime_error("carry: timed out");
+                }
+            };
+            const auto pending = [](const auto& result) {
+                return result.status() != Async::Completion::Status::Pending;
+            };
+            auto connected = network->data(*id);
+            wait([&] { return pending(connected); }, [] {});
+            connected.get();
+            const auto channel = network->nextChannel();
+            auto listening = network->pull(*id, channel, to.substr(dot + 1));
+            wait([&] { return pending(listening); }, [] {});
+            listening.get();
+            struct Stop {
+                Nodes::Network* network;
+                Control::PeerId id;
+                uint32_t channel;
+                ~Stop() { network->stopPull(id, channel); }
+            } stop{network, *id, channel};
+            Nodes::Carry carry{network->dataPeer(*id), channel, bytesOf(size), *device};
+            std::vector<double> times;
+            for (int round = 0; round < 5; ++round) {
+                carry.send([round](std::size_t index) { return std::byte(index * 31 + round); });
+                wait([&] { return carry.arrived(); }, [&] { carry.serve(); });
+                times.push_back(carry.finish());
+            }
+            std::ranges::sort(times);
+            context.emit(Lattice::Value{
+                std::format("{} → {}  {}  {}", from, to, size, span(Topology::Seconds{times[times.size() / 2]}))});
+        },
+        {"from", "to", "size"});
     topology.action<std::string, std::string, std::string>(
         "route",
         [](Nodes::Router& self, Lattice::ActionContext& context, std::string from, std::string to, std::string size) {

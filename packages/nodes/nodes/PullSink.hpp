@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -15,18 +16,30 @@
 
 namespace Nodes {
 
-/// Takes the versions another node publishes on a channel of the data connection and says of each
-/// that it arrived whole: the far end of a one-way measure of the network edge. Runs in Network::serve.
+class InlineExecutor final : public Transfer::ExecutorAPI {
+public:
+    bool post(std::function<void()> work) override {
+        work();
+        return true;
+    }
+};
+
+/// The consumer's half of a Route between nodes: takes the versions another node publishes on a
+/// channel of the data connection, carries them on to `device` when there is one, and says of each
+/// that it arrived whole at the end. Runs in Network::serve, in the owner's context of the device.
 class PullSink {
 public:
     /// The message on the data connection saying that a version arrived.
     static constexpr Fabric::Tag Tag = 2;
 
-    PullSink(std::string key, std::shared_ptr<Fabric::Peer> peer, std::uint32_t channel)
-        : key_(std::move(key)), channel_(channel), peer_(std::move(peer)), receiver_(Dataset, Remote, *peer_, channel),
-          link_(receiver_.source(), memory_, receiver_.transport(), executor_) {
-        arrived_ =
-            link_.followLatest([this](Transfer::ReadLease) { said_.push_back(peer_->send(Tag, std::span{&Word, 1})); });
+    /// `device` — the last domain of the way, null — host memory; it outlives the sink.
+    PullSink(std::string key, std::shared_ptr<Fabric::Peer> peer, std::uint32_t channel,
+             Transfer::DomainAPI* device = nullptr)
+        : key_(std::move(key)), channel_(channel), device_(device), peer_(std::move(peer)),
+          receiver_(Dataset, Remote, *peer_, channel),
+          route_(receiver_.source(), hops(memory_, receiver_.transport(), device), executor_) {
+        arrived_ = route_.followLatest(
+            [this](Transfer::ReadLease) { said_.push_back(peer_->send(Tag, std::span{&Word, 1})); });
     }
 
     ~PullSink() {
@@ -42,30 +55,33 @@ public:
     void serve() {
         if (peer_->status() == Fabric::Peer::Status::Closed) stop();
         if (!closed_) receiver_.serve();
+        if (device_) device_->serve();
         std::erase_if(said_, [](const auto& sent) { return sent.status() != Async::Completion::Status::Pending; });
-        if (stopped_ && !closed_ && link_.drain().status() != Async::Completion::Status::Pending) {
+        if (stopped_ && !closed_ && route_.drain().status() != Async::Completion::Status::Pending) {
             receiver_.close();
             closed_ = true;
         }
     }
 
     void stop() {
-        if (!stopped_) link_.close();
+        if (!stopped_) route_.close();
         stopped_ = true;
     }
+
+    /// The version at the end of the way.
+    std::optional<Transfer::ReadLease> read() const { return route_.read(); }
 
     bool finished() {
         return closed_ && said_.empty() && receiver_.transport().drain().status() != Async::Completion::Status::Pending;
     }
 
 private:
-    class Inline final : public Transfer::ExecutorAPI {
-    public:
-        bool post(std::function<void()> work) override {
-            work();
-            return true;
-        }
-    };
+    static std::vector<Transfer::RouteHop> hops(Transfer::StorageProviderAPI& memory, Transfer::TransportAPI& network,
+                                                Transfer::DomainAPI* device) {
+        std::vector<Transfer::RouteHop> way{{memory, network}};
+        if (device) way.push_back({device->provider(), device->transport()});
+        return way;
+    }
 
     static constexpr Transfer::DatasetId Dataset{9, 2};
     static constexpr Transfer::DomainId Remote{0xFFFF'FF01}, Local{0xFFFF'FF02};
@@ -73,11 +89,12 @@ private:
 
     std::string key_;
     std::uint32_t channel_;
+    Transfer::DomainAPI* device_;
     std::shared_ptr<Fabric::Peer> peer_;
     Transfer::Cpu::Provider memory_{Local};
-    Inline executor_;
+    InlineExecutor executor_;
     Transfer::Fabric::Receiver receiver_;
-    Transfer::Link link_;
+    Transfer::Route route_;
     Transfer::Subscription arrived_;
     std::vector<Async::Result<void>> said_;
     bool stopped_ = false;

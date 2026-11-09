@@ -122,7 +122,7 @@ struct Sent : Lattice::Fixture {
     static constexpr std::size_t Buffers = 4;
 
     explicit Sent(std::size_t bytes)
-        : target(requireNet()), peer(connect(target)), channel(++lastChannel()), layout{bytes, 64, 1},
+        : target(requireNet()), peer(connect(target)), channel(target.network->nextChannel()), layout{bytes, 64, 1},
           source({9, 2}, memory, layout, {.buffers = Buffers}), publisher(source, *peer, channel, 1) {
         // Filled once: what is measured is the network, not writing the data.
         std::vector<Transfer::Source::Write> writes;
@@ -160,11 +160,6 @@ struct Sent : Lattice::Fixture {
             publisher.serve();
             if (Clock::now() >= deadline) throw std::runtime_error("edge bench: timed out");
         }
-    }
-
-    static std::uint32_t& lastChannel() {
-        static std::uint32_t channel = 0;
-        return channel;
     }
 
     static std::shared_ptr<::Fabric::Peer> connect(const NetTarget& target) {

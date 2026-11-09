@@ -237,12 +237,13 @@ std::shared_ptr<Fabric::Peer> Network::dataPeer(Control::PeerId id) const {
     return found != data_.end() ? found->second.peer : nullptr;
 }
 
-Async::Result<void> Network::pull(Control::PeerId id, uint32_t channel) {
+Async::Result<void> Network::pull(Control::PeerId id, uint32_t channel, const std::string& device) {
     const auto* state = peer(id);
     if (!state || state->state != State::Ready) return failed<void>("the node is not ready");
     Control::Bytes payload;
     Control::Writer writer{payload};
     writer.u32(channel);
+    writer.string(device);
     return channel_->request<void>(id, DataPull, std::move(payload), DataTimeout, [](Control::Reader&) {});
 }
 
@@ -567,11 +568,18 @@ void Network::handle(Control::Channel& channel) {
         if (peer.state != State::Ready) return request.refuse("handshake first");
         auto reader = request.read();
         const auto channelId = reader.u32();
+        const auto device = reader.string();
         reader.finish();
+        Transfer::DomainAPI* domain = nullptr;
+        if (!device.empty()) {
+            const auto known = findDevice ? findDevice(device) : std::nullopt;
+            if (!known) return request.refuse(std::format("no device '{}' here", device));
+            domain = *known;
+        }
         const auto found = data_.find(peer.key);
         if (found == data_.end() || !found->second.peer || found->second.peer->status() == Fabric::Peer::Status::Closed)
             return request.refuse("no data connection");
-        sinks_.push_back(std::make_unique<PullSink>(peer.key, found->second.peer, channelId));
+        sinks_.push_back(std::make_unique<PullSink>(peer.key, found->second.peer, channelId, domain));
         request.reply([](Control::Writer&) {});
     });
     channel.onRequest(DataEcho, [this](Control::Channel::Request& request) {

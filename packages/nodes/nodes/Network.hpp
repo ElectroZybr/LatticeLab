@@ -16,6 +16,10 @@
 #include <control/Handshake.hpp>
 #include <fabric/Endpoint.hpp>
 
+namespace Transfer {
+class DomainAPI;
+}
+
 namespace Nodes {
 
 class PullSink;
@@ -159,8 +163,13 @@ public:
     /// The data connection as `data` made it, for whoever keeps it longer than one operation; empty — none.
     std::shared_ptr<Fabric::Peer> dataPeer(Control::PeerId peer) const;
     /// That node takes the versions published on `channel` of the data connection and says of each with
-    /// a message of tag PullSink::Tag; resolves once it waits for them.
-    Async::Result<void> pull(Control::PeerId peer, uint32_t channel);
+    /// a message of tag PullSink::Tag; resolves once it waits for them. `device` — where on that node
+    /// they go on to; empty — its host memory.
+    Async::Result<void> pull(Control::PeerId peer, uint32_t channel, const std::string& device = {});
+    /// A channel of the data connection no other measure or carry of this node uses.
+    uint32_t nextChannel() noexcept { return ++lastChannel_; }
+    /// The domain of a device here: null — host memory, nullopt — no such device. Empty — no devices.
+    std::function<std::optional<Transfer::DomainAPI*>(std::string_view)> findDevice;
     void stopPull(Control::PeerId peer, uint32_t channel);
     /// The data connection to the node with `key` closes; its results in flight fail on the next serve.
     void closeData(const std::string& key, const std::string& why);
@@ -260,6 +269,7 @@ private:
     // Destroyed first: the endpoint closes and finishes every operation before buffers go.
     std::vector<Echo> echoes_;
     std::vector<std::unique_ptr<PullSink>> sinks_;
+    uint32_t lastChannel_ = 0;
     std::unordered_map<std::string, DataLink> data_;
     std::unique_ptr<Fabric::Endpoint> fabric_;
     std::unordered_map<Control::PeerId, Peer> peers_;

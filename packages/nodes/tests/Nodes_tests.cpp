@@ -252,6 +252,9 @@ TEST(Nodes_dataConnectionFollowsTheNode, Lattice::Fixture) {
         publisher.close();
     }
     guest.stopPull(link, 3);
+    auto unknown = guest.pull(link, 4, "gpu7");
+    REQUIRE(settle(host, guest, [&] { return resolved(unknown); }));
+    CHECK(unknown.status() == Status::Failed, "a device that node does not have");
 
     auto waiting = asked.get()->receive(9, into);
     host.leave();
