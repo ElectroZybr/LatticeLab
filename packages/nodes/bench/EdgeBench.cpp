@@ -82,6 +82,10 @@ struct WholeUpload : Copy {
     explicit WholeUpload(std::size_t bytes) : Copy(bytes, 1, 0) {}
 };
 
+struct WholeDownload : Downloaded {
+    explicit WholeDownload(std::size_t bytes) : Downloaded(bytes, 1, 0) {}
+};
+
 struct Duplex : Downloaded {
     explicit Duplex(std::size_t bytes) : Downloaded(bytes, 2, 0) {}
 };
@@ -148,8 +152,9 @@ Result runGroup() {
         else if (done.name == "EdgeUploadWhole") {
             measured.uploadStages = stagesOf(done);
             busUp = perByte(done, "Transfer.In:bus");
-        } else if (done.name == "EdgeDownload") {
+        } else if (done.name == "EdgeDownload")
             measured.download = fitted(done);
+        else if (done.name == "EdgeDownloadWhole") {
             measured.downloadStages = stagesOf(done);
             busDown = perByte(done, "Transfer.In:bus");
         } else
@@ -182,6 +187,7 @@ using Lattice::Benchmarks::Trace;
 using Nodes::EdgeBench::Copy;
 using Nodes::EdgeBench::Downloaded;
 using Nodes::EdgeBench::Duplex;
+using Nodes::EdgeBench::WholeDownload;
 using Nodes::EdgeBench::WholeUpload;
 
 BENCH_GROUP(Edges) {
@@ -207,8 +213,16 @@ BENCH_GROUPED(Edges, EdgeUploadWhole, WholeUpload, "the same in one piece: its s
     });
 }
 
-BENCH_GROUPED(Edges, EdgeDownload, Downloaded, "a GPU to host memory; bytes") {
-    bench.measure<Downloaded>([](Downloaded& fixture, Trace& trace) {
+BENCH_GROUPED(Edges, EdgeDownload, Downloaded, "a GPU to host memory as Transfer does it; bytes") {
+    bench.measure<Downloaded>([](Downloaded& fixture, Trace&) {
+        auto operation = fixture.start(fixture.uploaded.result(), fixture.hostPool);
+        fixture.wait(operation.completion());
+        return fixture.layout.bytes;
+    });
+}
+
+BENCH_GROUPED(Edges, EdgeDownloadWhole, WholeDownload, "the same in one piece: its stages, memory and bus; bytes") {
+    bench.measure<WholeDownload>([](WholeDownload& fixture, Trace& trace) {
         const auto started = Nodes::EdgeBench::Clock::now();
         auto operation = fixture.start(fixture.uploaded.result(), fixture.hostPool);
         fixture.wait(operation.completion());
