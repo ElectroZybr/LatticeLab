@@ -19,7 +19,6 @@ auto composeWindow(NodeBuild& node) {
     window.param("height", &Window::height);
     window.param("state", &Window::state).choices({"normal", "maximized", "fullscreen"});
     window.param("grid", &Window::grid);
-    window.param("background", &Window::background);
     window.param("reference", &Window::reference);
     window.param("floating", &Window::floating);
     return window;

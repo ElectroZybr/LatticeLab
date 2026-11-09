@@ -8,4 +8,7 @@ export const panels = Object.fromEntries(
     .map((module) => [module.panel.kind, { ...module.panel, view: module.default }]),
 );
 
+// The panel that shows through the empty places of a window.
+export const underlay = Object.values(panels).find((panel) => panel.underlay);
+
 export const PanelMinimum = { width: 160, height: 100 };

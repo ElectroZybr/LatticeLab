@@ -1,20 +1,27 @@
 // The arrangement of a window as one line: "1200x769 v[h[tree-1@rail:320 hole:520] inspector-2:385]".
 //   h[...] v[...]   a split into columns or rows    a+*b  a group of tabs, * marks the active one
-//   :385            its size along the parent       @rail its tab style (rail, rail-right, segments, title, none)
+//   :385            its size along the parent       @icons/right its tabs: standard, segments, title, icons, none and the edge they lie on
 //   ~1              the place an outside group returns to
-//   :30!320,title   a collapsed group: the size of its strip, the one to return to, the tab style to return to if it changed
-export const HoleId = "background-hole";
+//   :38!320,title   a collapsed group: the size of its strip, the one to return to, the tab style to return to if it changed
+const HoleId = "background-hole";
+export const holeIdOf = (windowName) => `${HoleId}-${windowName}`;
+export const isHole = (id) => id === HoleId || id.startsWith(`${HoleId}-`);
+export const defaultEdge = (tabs) => (tabs === "icons" ? "left" : "top");
 const HoleText = "hole";
 const orientations = { h: "HORIZONTAL", v: "VERTICAL" };
 const letters = { HORIZONTAL: "h", VERTICAL: "v" };
 const perpendicular = { h: "v", v: "h" };
 
-const styleText = ({ tabs = "standard", side } = {}) =>
-  tabs === "standard" ? "" : `@${tabs === "rail" && side === "right" ? "rail-right" : tabs}`;
+function styleText({ tabs = "standard", edge = defaultEdge(tabs) } = {}) {
+  const placed = edge === defaultEdge(tabs) ? "" : `/${edge}`;
+  return tabs === "standard" && !placed ? "" : `@${tabs}${placed}`;
+}
 
 function styleFrom(text) {
-  if (text === "rail-right") return { tabs: "rail", side: "right" };
-  return { tabs: text, side: text === "rail" ? "left" : undefined };
+  if (text === "rail") return { tabs: "icons", edge: "left" };
+  if (text === "rail-right") return { tabs: "icons", edge: "right" };
+  const [tabs, edge = defaultEdge(tabs)] = text.split("/");
+  return { tabs, edge };
 }
 
 function collapsedText({ collapsed } = {}) {
@@ -26,7 +33,7 @@ function collapsedText({ collapsed } = {}) {
 function groupText(data, styles) {
   if (!data.views.length) return `~${data.id}`;
   const names = data.views.map((view) => {
-    const name = view === HoleId ? HoleText : view;
+    const name = isHole(view) ? HoleText : view;
     return data.views.length > 1 && view === data.activeView ? `*${name}` : name;
   });
   return names.join("+") + styleText(styles[data.id]);
@@ -39,7 +46,7 @@ function nodeText(node, letter, styles) {
   return `${letter}[${inner}]${size}`;
 }
 
-// `grid` is Dockview's own { root, width, height, orientation }; `styles` maps a group id to { tabs, side }.
+// `grid` is Dockview's own { root, width, height, orientation }; `styles` maps a group id to { tabs, edge }.
 export function encodeGrid(grid, styles) {
   const letter = letters[grid.orientation];
   const inner = grid.root.data.map((child) => nodeText(child, perpendicular[letter], styles)).join(" ");
@@ -65,7 +72,7 @@ function parseGroup(text, context) {
   const views = namesText.split("+").map((name) => {
     const active = name.startsWith("*");
     const plain = active ? name.slice(1) : name;
-    const view = plain === HoleText ? HoleId : plain;
+    const view = plain === HoleText ? (context.holeId ? `${context.holeId}-${(context.holes = (context.holes ?? 0) + 1)}` : HoleId) : plain;
     if (active) activeView = view;
     return view;
   });
@@ -137,6 +144,22 @@ export function placeOf(grid, id) {
     return undefined;
   };
   return search(grid.root, letters[grid.orientation]) ?? null;
+}
+
+// Where a new child goes to lie between two neighbouring parts of the tree that hold these groups.
+export function placeBetween(grid, before, after) {
+  const holds = (node, id) => (node.type === "leaf" ? node.data.id === id : node.data.some((child) => holds(child, id)));
+  const search = (branch, path) => {
+    const first = branch.data.findIndex((child) => holds(child, before));
+    const next = branch.data.findIndex((child, index) => index > first && child.visible !== false);
+    if (first >= 0 && next >= 0 && holds(branch.data[next], after)) return [...path, next];
+    for (const [index, child] of branch.data.entries()) {
+      const found = child.type === "branch" ? search(child, [...path, index]) : null;
+      if (found) return found;
+    }
+    return null;
+  };
+  return search(grid.root, []);
 }
 
 // A single group stands alone, several need a grid of their own.

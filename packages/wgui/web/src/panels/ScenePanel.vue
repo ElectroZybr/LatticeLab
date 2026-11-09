@@ -1,7 +1,7 @@
 <script>
 import { Box } from "lucide-vue-next";
 
-export const panel = { kind: "scene", title: "Сцена", icon: Box };
+export const panel = { kind: "scene", title: "Сцена", icon: Box, underlay: true };
 </script>
 
 <script setup>

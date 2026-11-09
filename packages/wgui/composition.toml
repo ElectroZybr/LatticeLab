@@ -1,15 +1,13 @@
 # Панели окна при запуске: одна сетка, которую потом можно делить как угодно.
-# background — панель на слое под сеткой; в сетке для неё остаётся прозрачное место. Без него сцена — обычная группа.
-background = "scene"
-
+# Группы ложатся вокруг пустого места, через которое видна сцена.
 # side: left, right, above, below — от края окна или от группы beside (её id).
 # size: ширина для left/right, высота для above/below.
-# tabs: standard, rail (колонка иконок), segments, title (только заголовок), none.
+# tabs: standard, icons (только иконки), segments, title (только заголовок), none. edge: край закладок top, bottom, left, right; у icons по умолчанию — сторона группы.
 [[group]]
 id = "tree"
 side = "left"
 size = 320
-tabs = "rail"
+tabs = "icons"
 panels = ["tree"]
 
 [[group]]

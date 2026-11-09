@@ -1,12 +1,12 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref, watch, watchEffect } from "vue";
 import { DockviewVue, getPanelData, themeAbyss } from "dockview-vue";
 import { panels, PanelMinimum } from "./panels/registry.js";
-import WindowControls from "./WindowControls.vue";
+import WindowFrame from "./WindowFrame.vue";
 import PanelTab from "./PanelTab.vue";
 import { client } from "./client.js";
 import { createCollapse } from "./collapse.js";
-import { decodeGrid, decodeWindow, encodeGrid, encodeWindow, HoleId } from "./gridText.js";
+import { decodeGrid, decodeWindow, defaultEdge, encodeGrid, encodeWindow, holeIdOf, isHole } from "./gridText.js";
 import { useClient } from "./useClient.js";
 
 // Colors live in style.css as overrides of this theme's variables, so they follow a panel into its own window.
@@ -14,7 +14,6 @@ const theme = { ...themeAbyss, name: "lattice", dndOverlayBorder: "2px solid var
 
 const state = useClient();
 const api = ref(null);
-const background = ref(null);
 const dragging = ref(false);
 const mainWindow = window;
 const MinimumWindowWidth = 420;
@@ -24,13 +23,18 @@ let nextId = 1;
 let composed = false;
 let arranging = false;
 let tabStyles = {};
-const popoutNames = new Map();
+// The opened windows by name and how many empty places every window has, the main one too.
+const popouts = reactive(new Map());
+const gaps = reactive(new Map());
+const windowOfGap = new Map();
+let nextGap = 1;
 const savedPopouts = new Map();
 const MainWindow = "main";
 const FloatingBorder = 2;
 let saveTimer = 0;
 const SaveDelayMs = 400;
 const ResizeWaitMs = 500;
+const HoleMinimum = 40;
 
 const connection = computed(() => {
   if (state.value.error) return { online: false, text: state.value.error };
@@ -39,15 +43,16 @@ const connection = computed(() => {
 });
 
 // A panel is a node of the runtime tree; the view opens at once and leaves if the node is refused.
-function open(component, position) {
+function open(component, position, target) {
   const name = `${component}-${nextId++}`;
+  const place = target && groupIn(target);
   const panel = api.value.addPanel({
     id: name,
     title: panels[component].title,
     component,
     minimumWidth: PanelMinimum.width,
     minimumHeight: PanelMinimum.height,
-    ...(position ? { position } : {}),
+    ...(position ? { position } : place ? { position: { referenceGroup: place } } : {}),
   });
   client.request("addPanel", { name, kind: component }).catch((failure) => {
     console.warn("panel was not created", failure.message);
@@ -56,43 +61,110 @@ function open(component, position) {
   return panel;
 }
 
-const collapse = createCollapse({ dock: () => api.value, styles: () => tabStyles, restyle: styleTabs });
+const collapse = createCollapse({ dock: () => api.value, styles: () => tabStyles, restyle: styleTabs, removeGap, addGap: addGapBeside, insertGap });
 
-function styleTabs(group, tabs, side) {
-  group.element.classList.remove(`tabs-${tabStyles[group.id]?.tabs}`);
-  tabStyles[group.id] = { tabs, side };
-  group.element.classList.add(`tabs-${tabs}`);
-  group.element.classList.toggle("tabs-at-right", side === "right");
-  group.api.setHeaderPosition(tabs === "rail" ? (side === "right" ? "right" : "left") : "top");
-  if (tabs === "none") group.header.hidden = true;
+function styleTabs(group, tabs, edge = defaultEdge(tabs)) {
+  const previous = tabStyles[group.id];
+  if (previous) group.element.classList.remove(`tabs-${previous.tabs}`, `tabs-edge-${previous.edge}`);
+  tabStyles[group.id] = { tabs, edge };
+  group.element.classList.add(`tabs-${tabs}`, `tabs-edge-${edge}`);
+  group.api.setHeaderPosition(edge);
+  group.header.hidden = tabs === "none";
 }
 
-// The transparent place of the grid where the background shows: it can be split, but takes no tabs.
-function addBackgroundHole() {
-  dressHole(api.value.addPanel({ id: HoleId, title: "", component: "hole" }).group);
+// The first group of a window that can take a panel.
+function groupIn(target) {
+  return api.value.groups.find((group) => !isHole(group.panels[0]?.id ?? "") && windowOfGroup(group) === target);
+}
+
+function windowOfGroup(group) {
+  const { location } = group.api;
+  return location.type === "popout" ? location.getWindow() : location.type === "grid" ? window : null;
+}
+
+function nameOfWindow(target) {
+  return target === window ? MainWindow : [...popouts].find(([, opened]) => opened === target)?.[0];
+}
+
+function countGap(id, name) {
+  windowOfGap.set(id, name);
+  gaps.set(name, (gaps.get(name) ?? 0) + 1);
+}
+
+// An empty place of the grid: it shows what lies under the window, can be split, but takes no tabs.
+function addGap(name, position) {
+  const id = `${holeIdOf(name)}-n${nextGap++}`;
+  countGap(id, name);
+  const { group } = api.value.addPanel({ id, title: "", component: "hole", ...(position ? { position } : {}) });
+  dressHole(group);
+  return group;
+}
+
+function addGapBeside(group, direction) {
+  const name = nameOfWindow(windowOfGroup(group));
+  if (!name) return null;
+  const gap = addGap(name, { referenceGroup: group, direction });
+  scheduleSave();
+  return gap;
+}
+
+// Between two columns the public api has no place to put a group: it can only split one of them. Popouts keep their own tree.
+function insertGap(path, neighbour) {
+  if (neighbour.api.location.type !== "grid") return null;
+  const place = api.value.component.createGroupAtLocation(path, HoleMinimum);
+  const gap = addGap(MainWindow, { referenceGroup: place });
+  scheduleSave();
+  return gap;
+}
+
+function removeGap(group) {
+  const panel = group.panels.find((candidate) => isHole(candidate.id));
+  if (!panel) return;
+  forgetGap(panel.id);
+  panel.api.close();
+  scheduleSave();
+}
+
+function forgetGap(id) {
+  const name = windowOfGap.get(id);
+  windowOfGap.delete(id);
+  const count = (gaps.get(name) ?? 1) - 1;
+  if (count > 0) gaps.set(name, count);
+  else gaps.delete(name);
+}
+
+function restoreGaps(name, views) {
+  for (const view of views) if (isHole(view)) countGap(view, name);
 }
 
 function dressHole(group) {
+  group.api.setConstraints({ minimumWidth: HoleMinimum, minimumHeight: HoleMinimum });
   group.element.classList.add("background-hole");
   group.header.hidden = true;
   group.locked = true;
 }
 
 function composeGroup(description, placed) {
-  const { id, side, beside, size, tabs = "standard", panels: names = [] } = description;
+  const { id, side, beside, size, tabs = "standard", edge, panels: names = [] } = description;
   const known = names.filter((name) => panels[name]);
   if (!known.length) return null;
   const first = open(known[0], side ? { direction: side, ...(placed[beside] ? { referenceGroup: placed[beside] } : {}) } : undefined);
   for (const name of known.slice(1)) open(name, { referenceGroup: first.group });
   if (id) placed[id] = first.group;
-  styleTabs(first.group, tabs, side);
+  const fromSide = tabs === "icons" && (side === "left" || side === "right") ? side : undefined;
+  styleTabs(first.group, tabs, edge ?? fromSide);
   // The size is applied once every neighbour exists: the grid redistributes space on each split.
   return size ? () => first.api.setSize(side === "above" || side === "below" ? { height: size } : { width: size }) : null;
 }
 
+function clearGaps() {
+  gaps.clear();
+  windowOfGap.clear();
+}
+
 function compose(composition) {
-  background.value = panels[composition.background] ? composition.background : null;
-  if (background.value) addBackgroundHole();
+  clearGaps();
+  addGap(MainWindow);
   const placed = {};
   const resizes = (composition.group ?? []).map((group) => composeGroup(group, placed));
   resizes.forEach((resize) => resize?.());
@@ -104,7 +176,7 @@ function kindOf(name) {
 
 function panelStates(names) {
   const entries = names.map((name) => {
-    if (name === HoleId) return [name, { id: name, contentComponent: "hole", title: "" }];
+    if (isHole(name)) return [name, { id: name, contentComponent: "hole", title: "" }];
     const kind = kindOf(name);
     return [name, { id: name, contentComponent: kind, title: panels[kind]?.title ?? kind, minimumWidth: PanelMinimum.width, minimumHeight: PanelMinimum.height }];
   });
@@ -138,7 +210,9 @@ function placement(window) {
 }
 
 function decodePopout(window, context, names) {
+  context.holeId = holeIdOf(window.name);
   const decoded = decodeWindow(window.grid, context);
+  restoreGaps(window.name, decoded.views);
   names.push(...decoded.views);
   for (const view of decoded.views) savedPopouts.set(view, window);
   return {
@@ -150,9 +224,10 @@ function decodePopout(window, context, names) {
 }
 
 function restore(main) {
-  background.value = panels[main.background] ? main.background : null;
-  const context = { next: 0, styles: {} };
+  clearGaps();
+  const context = { next: 0, styles: {}, holeId: holeIdOf(MainWindow) };
   const decoded = decodeGrid(main.grid, context);
+  restoreGaps(MainWindow, decoded.views);
   const names = [...decoded.views];
   const floatingGroups = main.floating.map((text) => decodeFloating(text, context, names));
   const popoutGroups = state.value.windows
@@ -164,13 +239,12 @@ function restore(main) {
   for (const group of api.value.groups) {
     const style = tabStyles[group.id];
     if (!style) continue;
-    styleTabs(group, style.tabs, style.side);
+    styleTabs(group, style.tabs, style.edge);
     collapse.adopt(group, style.collapsed);
   }
-  const hole = api.value.panels.find((panel) => panel.id === HoleId);
-  if (hole) dressHole(hole.group);
+  for (const hole of api.value.panels.filter((panel) => isHole(panel.id))) dressHole(hole.group);
   const alive = new Set(state.value.panels.map((panel) => panel.name));
-  for (const panel of [...api.value.panels]) if (panel.id !== HoleId && !alive.has(panel.id)) panel.api.close();
+  for (const panel of [...api.value.panels]) if (!isHole(panel.id) && !alive.has(panel.id)) panel.api.close();
   const shown = new Set(api.value.panels.map((panel) => panel.id));
   for (const name of alive) if (!shown.has(name)) client.request("removePanel", { name }).catch(() => {});
   const numbers = api.value.panels.map((panel) => Number(panel.id.split("-").at(-1))).filter(Number.isFinite);
@@ -219,17 +293,21 @@ function setWindow(name, windowState) {
   client.request("setWindow", { name, state: windowState }).catch((failure) => console.warn("window was not saved", failure.message));
 }
 
+function nameOfPopout(entry) {
+  const target = windowOfGroup(api.value.getGroup(firstGroupId(entry)));
+  return [...popouts].find(([, opened]) => opened === target)?.[0];
+}
+
 function saveLayout() {
-  collapse.expandMoved(api.value.toJSON().grid);
+  collapse.expandMoved();
   const layout = api.value.toJSON();
   setWindow(MainWindow, {
     grid: encodeGrid(layout.grid, tabStyles),
-    background: background.value ?? "",
     floating: (layout.floatingGroups ?? []).map(encodeFloating),
   });
   const written = new Set([MainWindow]);
   for (const entry of layout.popoutGroups ?? []) {
-    const name = popoutNames.get(firstGroupId(entry));
+    const name = nameOfPopout(entry);
     if (!name) continue;
     written.add(name);
     setWindow(name, { grid: encodeWindow(entry, tabStyles), reference: entry.gridReferenceGroup ?? "" });
@@ -248,7 +326,7 @@ function resetLayout() {
   arranging = true;
   for (const { name } of state.value.panels) client.request("removePanel", { name }).catch(() => {});
   for (const { name } of state.value.windows) if (name !== MainWindow) client.request("removeWindow", { name }).catch(() => {});
-  setWindow(MainWindow, { grid: "", background: "", floating: [] });
+  setWindow(MainWindow, { grid: "", floating: [] });
   api.value.clear();
   tabStyles = {};
   compose(state.value.composition);
@@ -264,23 +342,41 @@ watch(
     ready.onWillShowOverlay((event) => {
       if (event.kind === "edge" && overTabStrip(event.nativeEvent)) event.preventDefault();
     });
+    // Only the panels return to the main window: the empty places go with the window.
+    ready.onWillClosePopoutWindow(({ window: closing }) => {
+      const name = [...popouts].find(([, opened]) => opened === closing)?.[0];
+      if (!name) return;
+      for (const [id, owner] of [...windowOfGap]) {
+        if (owner !== name) continue;
+        forgetGap(id);
+        api.value.panels.find((panel) => panel.id === id)?.api.close();
+      }
+      popouts.delete(name);
+    });
     ready.onDidAddPopoutGroup(({ group, window: opened }) => {
       // The name outlives the run, unlike the group id: it is what the saved position is found by.
       const saved = savedPopouts.get(group.panels[0]?.id);
       const name = saved?.name ?? `popout-${crypto.randomUUID().slice(0, 8)}`;
-      popoutNames.set(group.id, name);
+      popouts.set(name, opened);
       opened.wguiWindow?.setName(name);
       if (saved) opened.wguiWindow?.restore({ state: saved.state });
       watchDrags(opened.document);
+      collapse.watchSashes(opened.document);
       trackWindow(name, opened);
     });
     restoreMainWindow(state.value.windows.find((candidate) => candidate.name === MainWindow)).then(() => {
       arrange();
       ready.onDidLayoutChange(scheduleSave);
       ready.onDidRemovePanel((panel) => {
-        if (!arranging && panel.id !== HoleId) client.request("removePanel", { name: panel.id }).catch(() => {});
+        if (!arranging && !isHole(panel.id)) client.request("removePanel", { name: panel.id }).catch(() => {});
       });
       trackWindow(MainWindow, window);
+      watchEffect(() => {
+        for (const [name, opened] of popouts) {
+          opened.document.body.classList.toggle("layered", gaps.has(name));
+          opened.document.body.classList.toggle("dragging", dragging.value);
+        }
+      });
       window.wguiWindow?.show();
     });
   },
@@ -300,24 +396,41 @@ function unwatchDrags(target) {
 // The window takes the size of the panel. Drags start in every window, so each one reports them.
 function popOut(item) {
   const bounds = (item.element ?? item.group.element).getBoundingClientRect();
+  const titlebar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--titlebar-height"));
   const position = {
     left: window.screenX + bounds.left,
     top: window.screenY + bounds.top,
     width: Math.max(bounds.width, MinimumWindowWidth),
-    height: Math.max(bounds.height, MinimumWindowHeight),
+    height: Math.max(bounds.height + titlebar, MinimumWindowHeight),
   };
   api.value.addPopoutGroup(item, { popoutUrl, position });
-}
-
-// Closing a window returns its panels to where they were in the grid.
-function returnToGrid(group) {
-  group.api.location.getWindow().close();
 }
 
 // A window-wide drop target wide enough to hit, not the library's 10 pixels.
 const rootDropZone = { activationSize: { type: "pixels", value: 28 }, size: { type: "percentage", value: 25 } };
 
-const tabMenu = () => ["float", "popout", "maximize", "separator", "close", "closeOthers"];
+const tabKinds = { standard: "Обычные", segments: "Сегменты", title: "Заголовок", icons: "Иконки" };
+const tabEdges = { top: "Сверху", bottom: "Снизу", left: "Слева", right: "Справа" };
+
+// A collapsed group keeps the tabs its strip needs until it opens again.
+function tabMenu({ group }) {
+  const standard = ["float", "popout", "maximize", "separator", "close", "closeOthers"];
+  const current = tabStyles[group.id] ?? { tabs: "standard", edge: "top" };
+  if (current.collapsed) return standard;
+  const item = (label, chosen, tabs, edge) => ({ label: `${chosen ? "✓ " : "\u2003"}${label}`, action: () => applyTabs(group, tabs, edge) });
+  return [
+    ...standard,
+    "separator",
+    ...Object.entries(tabKinds).map(([tabs, label]) => item(label, tabs === current.tabs, tabs, current.edge)),
+    "separator",
+    ...Object.entries(tabEdges).map(([edge, label]) => item(label, edge === current.edge, current.tabs, edge)),
+  ];
+}
+
+function applyTabs(group, tabs, edge) {
+  styleTabs(group, tabs, edge);
+  scheduleSave();
+}
 
 // The empty center passes the pointer to the background, except while a panel is dragged there.
 // Dockview has no gesture for leaving the window: a tab released outside it becomes a window.
@@ -337,18 +450,19 @@ function startDrag() {
 }
 
 const windowOf = (event) => event.target?.ownerDocument?.defaultView ?? window;
+const heightOf = (view) => view.document.documentElement.clientHeight;
 
 function trackPosition(event) {
   const view = windowOf(event);
   const { clientX: x, clientY: y } = event;
-  nearEdge = x < EdgeMargin || y < EdgeMargin || x > view.innerWidth - EdgeMargin || y > view.innerHeight - EdgeMargin;
+  nearEdge = x < EdgeMargin || y < EdgeMargin || x > view.innerWidth - EdgeMargin || y > heightOf(view) - EdgeMargin;
   outside = false;
 }
 
 function endDrag(event) {
   dragging.value = false;
   const view = windowOf(event);
-  const beyond = event.clientX < 0 || event.clientY < 0 || event.clientX > view.innerWidth || event.clientY > view.innerHeight;
+  const beyond = event.clientX < 0 || event.clientY < 0 || event.clientX > view.innerWidth || event.clientY > heightOf(view);
   const released = !dropped && (outside || nearEdge || beyond);
   const panel = released && draggedPanel ? api.value.panels.find((candidate) => candidate.id === draggedPanel) : null;
   draggedPanel = null;
@@ -374,19 +488,17 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <main class="workspace" :class="{ layered: background, dragging }">
-    <header class="titlebar">
-      <div class="brand">Lattice<span>Lab</span></div>
-      <nav class="menu">
-        <button v-for="(panel, name) in panels" :key="name" :disabled="!api" @click="open(name)">{{ panel.title }}</button>
-      </nav>
-      <nav class="menu"><button :disabled="!api" title="Вернуть раскладку из composition.toml" @click="resetLayout">Сбросить</button></nav>
-      <div class="drag-space" />
-      <span class="connection" :class="connection.online ? 'online' : 'offline'">{{ connection.text }}</span>
-      <WindowControls :target="mainWindow" />
-    </header>
+  <main class="workspace" :class="{ layered: gaps.has(MainWindow), dragging }">
+    <WindowFrame
+      :target="mainWindow"
+      main
+      :ready="Boolean(api)"
+      :show-underlay="gaps.has(MainWindow)"
+      :connection="connection"
+      @open="open($event, undefined, mainWindow)"
+      @reset="resetLayout"
+    />
     <section class="stage">
-      <div v-if="background" class="background-layer"><component :is="panels[background].view" /></div>
       <DockviewVue class="dock" :theme="theme" dnd-strategy="html5" :dnd-edges="rootDropZone" :popout-url="popoutUrl" :get-tab-context-menu-items="tabMenu" @ready="api = $event.api">
         <template v-for="(panel, kind) in panels" #[`panel-${kind}`]><component :is="panel.view" /></template>
         <template #panel-hole><div /></template>
@@ -395,21 +507,18 @@ onUnmounted(() => {
           <PanelTab :api="tab" :icon="panels[tab.component]?.icon" @toggle="collapse.toggle(tab.group, $event)" />
         </template>
         <template #rightHeaderActions="{ group }">
-          <div v-if="group.api.location.type === 'popout'" class="popout-actions">
-            <button class="header-action" title="Вернуть в раскладку" aria-label="Вернуть в раскладку" @click="returnToGrid(group)">⤓</button>
-            <WindowControls :target="group.api.location.getWindow()" />
-          </div>
-          <button
-            v-if="group.api.location.type !== 'popout'"
-            class="header-action"
-            title="В отдельное окно"
-            aria-label="Открыть группу в отдельном окне"
-            @click="popOut(group)"
-          >
-            ⧉
-          </button>
+          <button v-if="group.api.location.type !== 'popout'" class="header-action" title="В отдельное окно" aria-label="Открыть группу в отдельном окне" @click="popOut(group)">⧉</button>
         </template>
       </DockviewVue>
     </section>
+    <Teleport v-for="[name, target] in popouts" :key="name" :to="target.document.body">
+      <WindowFrame
+        :target="target"
+        ready
+        :show-underlay="gaps.has(name)"
+        @open="open($event, undefined, target)"
+        @return="target.close()"
+      />
+    </Teleport>
   </main>
 </template>

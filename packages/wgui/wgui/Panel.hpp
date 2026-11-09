@@ -18,7 +18,6 @@ struct Window {
     double height = 0;
     std::string state = "normal";
     std::string grid;        // the panels of the window, see web/src/gridText.js
-    std::string background;  // the panel on the layer under the grid
     std::string reference;   // the group of the main window this one returns to
     Lattice::Array floating; // floating groups: "left top width height grid"
 };
