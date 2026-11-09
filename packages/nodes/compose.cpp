@@ -450,6 +450,8 @@ extern "C" void compose(NodeBuild root) {
     };
     // This node's topology: its piece from its devices, the pieces other nodes tell.
     auto topology = root.emplace<Nodes::Router>("topology", name);
+    // What `measure` found to each node, one way: outlives the edge when the node goes for a moment.
+    const auto sent = std::make_shared<std::map<std::string, Topology::Measured>>();
     network->onState = [router = topology.ref(), network = network.get()](const Nodes::Network::Peer& peer,
                                                                           Nodes::Network::State state) {
         const auto who = peer.handshake.name.empty() ? peer.address : peer.handshake.name;
@@ -626,7 +628,7 @@ extern "C" void compose(NodeBuild root) {
         return Lattice::InvalidNodeId;
     };
     // Known nodes come once the configuration has set the directory: at the first maintain.
-    network.onMaintain([known = known.ref(), apply, addRemote, others, serveSessions, selfNode, runtime,
+    network.onMaintain([known = known.ref(), apply, addRemote, others, serveSessions, selfNode, runtime, sent,
                         router = topology.ref(), branch = root.id(), loaded = std::make_shared<bool>(false),
                         nextSummary = std::make_shared<std::chrono::steady_clock::time_point>(),
                         nextCards = std::make_shared<std::chrono::steady_clock::time_point>(),
@@ -670,12 +672,8 @@ extern "C" void compose(NodeBuild root) {
                 *networks = Lattice::SystemInfo::collectNetworks();
                 cards->clear();
             }
-            // Measured edges to the ready nodes: half the round trip, the bandwidth of the last databench.
-            std::map<std::string, double> measured;
-            for (const auto& [id, node] : others())
-                if (node->lastBench)
-                    if (const auto described = node->describe(); !described.name.empty())
-                        measured[described.name] = node->lastBench->bandwidth;
+            // Measured edges to the ready nodes: the last `measure`; until it, half the round trip of a ping,
+            // which waits for the maintain of both nodes.
             std::map<std::string, Nodes::Router::Peer> peers;
             for (const auto& [id, peer] : self.peers()) {
                 if (peer.state != Nodes::Network::State::Ready || peer.handshake.name.empty()) continue;
@@ -691,8 +689,10 @@ extern "C" void compose(NodeBuild root) {
                     const auto latency = Topology::Seconds{*peer.latency} / 2;
                     entry.latency = entry.latency ? std::min(*entry.latency, latency) : latency;
                 }
-                if (const auto bench = measured.find(peer.handshake.name); bench != measured.end())
-                    entry.bandwidth = bench->second;
+                if (const auto bench = sent->find(peer.handshake.name); bench != sent->end()) {
+                    entry.bandwidth = bench->second.bandwidth;
+                    if (bench->second.latency) entry.latency = bench->second.latency;
+                }
             }
             std::vector<Nodes::Router::Peer> ready;
             for (auto& [_, peer] : peers) ready.push_back(peer);
@@ -785,10 +785,27 @@ extern "C" void compose(NodeBuild root) {
     topology.action("topology", [network = network.get()](Nodes::Router& self, Lattice::ActionContext& context) {
         context.emit(Lattice::Value{text(self.graph(), *network)});
     });
-    // The edges between the host and each GPU or one of them, by the benches: they block for seconds, as databench.
+    // The edges to other nodes, to each GPU, or to one of them, by the benches: they block for seconds, as databench.
+    // An edge is measured by the node it leaves: the way back is the `measure` of that node.
     topology.action<std::optional<std::string>>(
         "measure",
-        [runtime, selfNode](Nodes::Router& self, Lattice::ActionContext& context, std::optional<std::string> device) {
+        [runtime, selfNode, sent, network = network.get()](Nodes::Router& self, Lattice::ActionContext& context,
+                                                           std::optional<std::string> device) {
+            std::string nodesReport;
+            std::map<std::string, Control::PeerId> ready;
+            for (const auto& [id, peer] : network->peers())
+                if (peer.state == Nodes::Network::State::Ready && !peer.handshake.name.empty())
+                    ready.try_emplace(peer.handshake.name, id);
+            const bool toNode = device && ready.contains(*device);
+            for (const auto& [name, id] : ready) {
+                if (device && *device != name) continue;
+                const auto found = Nodes::EdgeBench::measure(Nodes::EdgeBench::NetTarget{network, id});
+                (*sent)[name] = found;
+                nodesReport +=
+                    std::format("{}  send {}  {}\n", name, found.bandwidth ? rate(*found.bandwidth) : std::string{"—"},
+                                found.latency ? span(*found.latency) : std::string{"—"});
+            }
+            if (toNode) return context.emit(Lattice::Value{nodesReport});
             const auto node = selfNode();
             if (node == Lattice::InvalidNodeId) throw std::runtime_error("this node has no devices yet");
             const auto cpuType = runtime->blueprints.find<Machine::CpuDevice>();
@@ -799,8 +816,11 @@ extern "C" void compose(NodeBuild root) {
                     if (auto* cpu = static_cast<Machine::CpuDevice*>(runtime->factory.resolve(child, cpuType));
                         cpu && cpu->host())
                         host = &cpu->memory();
-            if (!host || gpuType == Lattice::InvalidBlueprintId) throw std::runtime_error("no host and GPU to measure");
-            std::string report;
+            if (!host || gpuType == Lattice::InvalidBlueprintId) {
+                if (nodesReport.empty()) throw std::runtime_error("no host and GPU to measure");
+                return context.emit(Lattice::Value{nodesReport});
+            }
+            std::string report = nodesReport;
             for (const auto child : runtime->registry.children(node)) {
                 auto* gpu = static_cast<Machine::GpuDevice*>(runtime->factory.resolve(child, gpuType));
                 if (!gpu) continue;

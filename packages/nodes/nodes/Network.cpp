@@ -22,11 +22,13 @@ enum Type : uint16_t {
     Wait = 21,
     Session = 22,
     Summary = 23,
-    PieceType = 24
+    PieceType = 24,
+    PullStop = 25
 };
-enum Kind : uint16_t { Exec = 1, Data = 2, DataEcho = 3 };
+enum Kind : uint16_t { Exec = 1, Data = 2, DataEcho = 3, DataPull = 4 };
 constexpr uint64_t MaxEcho = uint64_t{1} << 30;
 constexpr std::chrono::seconds DataTimeout{5};
+constexpr std::chrono::milliseconds MeasureServe{50};
 
 // `tcp://host:port` → host and port; `*` stays, brackets of IPv6 go.
 std::pair<std::string, std::string> hostAndPort(std::string_view address) {
@@ -225,9 +227,32 @@ Async::Result<void> Network::echo(Control::PeerId id, uint64_t size, uint32_t ro
     return channel_->request<void>(id, DataEcho, std::move(payload), DataTimeout, [](Control::Reader&) {});
 }
 
+std::shared_ptr<Fabric::Peer> Network::dataPeer(Control::PeerId id) const {
+    const auto* state = peer(id);
+    const auto found = state ? data_.find(state->key) : data_.end();
+    return found != data_.end() ? found->second.peer : nullptr;
+}
+
+Async::Result<void> Network::pull(Control::PeerId id, uint32_t channel) {
+    const auto* state = peer(id);
+    if (!state || state->state != State::Ready) return failed<void>("the node is not ready");
+    Control::Bytes payload;
+    Control::Writer writer{payload};
+    writer.u32(channel);
+    return channel_->request<void>(id, DataPull, std::move(payload), DataTimeout, [](Control::Reader&) {});
+}
+
+void Network::stopPull(Control::PeerId id, uint32_t channel) {
+    const auto* state = peer(id);
+    if (!state || state->state != State::Ready) return;
+    channel_->send(id, Control::message(PullStop, [&](Control::Writer& writer) { writer.u32(channel); }));
+}
+
 void Network::closeData(const std::string& key, const std::string& why) {
     auto found = data_.find(key);
     if (found == data_.end()) return;
+    // Those who keep it see it closed.
+    if (found->second.peer) found->second.peer->close();
     if (found->second.waiting) found->second.waiting->fail(error<std::runtime_error>(why));
     data_.erase(found);
 }
@@ -245,7 +270,7 @@ void Network::serveData() {
             // A data endpoint bound to every interface names none: it is where the commands go.
             auto [host, port] = hostAndPort(address);
             if (host == "0.0.0.0" || host == "::") host = link.host;
-            link.peer = std::make_unique<Fabric::Peer>(fabric_->connect(tcp(host, port), token));
+            link.peer = std::make_shared<Fabric::Peer>(fabric_->connect(tcp(host, port), token));
             link.waiting->set(link.peer.get());
         } catch (...) { link.waiting->fail(std::current_exception()); }
         link.waiting.reset();
@@ -272,6 +297,8 @@ void Network::serveData() {
         }
     }
     std::erase_if(echoes_, [](const Echo& echo) { return !echo.left && !echo.receiving && !echo.sending; });
+    for (auto& sink : sinks_) sink->serve();
+    std::erase_if(sinks_, [](const auto& sink) { return sink->finished(); });
 }
 
 bool Network::sendSession(Control::PeerId peer, uint64_t session, SessionPart part, std::span<const std::byte> body) {
@@ -515,7 +542,7 @@ void Network::handle(Control::Channel& channel) {
         // Both asked at once: the node with the smaller key keeps its own connection.
         if ((live || link.asking) && keys_.publicKey < peer.key) return request.refuse("crossed: this node connects");
         const auto token = Fabric::Token::random();
-        link.peer = std::make_unique<Fabric::Peer>(fabric_->expect(token));
+        link.peer = std::make_shared<Fabric::Peer>(fabric_->expect(token));
         request.reply([&](Control::Writer& writer) {
             writer.string(fabric_->address());
             writer.bytes(token.bytes);
@@ -525,6 +552,23 @@ void Network::handle(Control::Channel& channel) {
             link.waiting.reset();
             link.pending.reset();
         }
+    });
+    channel.on(PullStop, [this](Control::PeerId id, Control::Reader& reader) {
+        const auto channelId = reader.u32();
+        for (auto& sink : sinks_)
+            if (sink->key() == peers_.at(id).key && sink->channel() == channelId) sink->stop();
+    });
+    channel.onRequest(DataPull, [this](Control::Channel::Request& request) {
+        const auto& peer = peers_.at(request.peer());
+        if (peer.state != State::Ready) return request.refuse("handshake first");
+        auto reader = request.read();
+        const auto channelId = reader.u32();
+        reader.finish();
+        const auto found = data_.find(peer.key);
+        if (found == data_.end() || !found->second.peer || found->second.peer->status() == Fabric::Peer::Status::Closed)
+            return request.refuse("no data connection");
+        sinks_.push_back(std::make_unique<PullSink>(peer.key, found->second.peer, channelId));
+        request.reply([](Control::Writer&) {});
     });
     channel.onRequest(DataEcho, [this](Control::Channel::Request& request) {
         const auto& peer = peers_.at(request.peer());
@@ -575,6 +619,13 @@ void Network::serve() {
     channel_->serve();
     fabric_->serve();
     serveData();
+    // A measure in progress: its rounds wait for this side, one maintain per step would be what it measures.
+    const auto until = std::chrono::steady_clock::now() + MeasureServe;
+    while (!sinks_.empty() && std::chrono::steady_clock::now() < until) {
+        channel_->serve();
+        fabric_->serve();
+        serveData();
+    }
 
     const auto now = Clock::now();
     listenBeacon(now);

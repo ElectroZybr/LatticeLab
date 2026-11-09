@@ -10,7 +10,10 @@
 #include <lbm-runner/Benchmarks.hpp>
 #include <transfer/Transfer.hpp>
 #include <transfercpu/Storage.hpp>
+#include <transferfabric/Fabric.hpp>
 #include <transferwgpu/Transport.hpp>
+
+#include "../nodes/Network.hpp"
 
 namespace Nodes::EdgeBench {
 
@@ -102,6 +105,88 @@ void split(Lattice::Benchmarks::Trace& trace, Clock::time_point started, std::ui
     trace.duration(Phase::TransferIn, std::max(wall - double(hostNanoseconds), 0.0), "bus", bytes, TimeSource::Host);
 }
 
+std::optional<NetTarget>& currentNet() {
+    static std::optional<NetTarget> target;
+    return target;
+}
+
+NetTarget requireNet() {
+    if (!currentNet()) throw std::runtime_error("no node to measure the edge to");
+    return *currentNet();
+}
+
+// One version after another to the node on the other end: it says when each has arrived whole.
+struct Sent : Lattice::Fixture {
+    static constexpr bool Reuse = true;
+    static constexpr std::size_t Buffers = 4;
+
+    explicit Sent(std::size_t bytes)
+        : target(requireNet()), peer(connect(target)), channel(++lastChannel()), layout{bytes, 64, 1},
+          source({9, 2}, memory, layout, {.buffers = Buffers}), publisher(source, *peer, channel, 1) {
+        // Filled once: what is measured is the network, not writing the data.
+        std::vector<Transfer::Source::Write> writes;
+        for (std::size_t i = 0; i < Buffers; ++i) {
+            auto write = source.write();
+            if (!write) throw std::runtime_error("edge bench: no memory for the source");
+            std::ranges::fill(Transfer::Cpu::map(write->lease()), std::byte{7});
+            writes.push_back(std::move(*write));
+        }
+        writes.clear();
+        auto listening = target.network->pull(target.peer, channel);
+        wait(listening);
+        listening.get();
+    }
+
+    ~Sent() {
+        publisher.close();
+        target.network->stopPull(target.peer, channel);
+    }
+
+    void send() {
+        auto arrived = peer->receive(PullSink::Tag);
+        auto write = source.write();
+        if (!write) throw std::runtime_error("edge bench: the source is busy");
+        latest = write->publish(Transfer::Changes::full());
+        wait(arrived);
+        arrived.get();
+    }
+
+    template<typename Result>
+    void wait(const Result& result) {
+        const auto deadline = Clock::now() + std::chrono::seconds(30);
+        while (result.status() == Async::Completion::Status::Pending) {
+            target.network->serve();
+            publisher.serve();
+            if (Clock::now() >= deadline) throw std::runtime_error("edge bench: timed out");
+        }
+    }
+
+    static std::uint32_t& lastChannel() {
+        static std::uint32_t channel = 0;
+        return channel;
+    }
+
+    static std::shared_ptr<::Fabric::Peer> connect(const NetTarget& target) {
+        auto connected = target.network->data(target.peer);
+        const auto deadline = Clock::now() + std::chrono::seconds(10);
+        while (connected.status() == Async::Completion::Status::Pending) {
+            target.network->serve();
+            if (Clock::now() >= deadline) throw std::runtime_error("edge bench: no data connection");
+        }
+        connected.get();
+        return target.network->dataPeer(target.peer);
+    }
+
+    NetTarget target;
+    std::shared_ptr<::Fabric::Peer> peer;
+    std::uint32_t channel;
+    Transfer::Layout layout;
+    Transfer::Cpu::Provider memory{Transfer::DomainId{0xFFFF'FF03}};
+    Transfer::Source source;
+    Transfer::Fabric::Publisher publisher;
+    std::optional<Transfer::Snapshot> latest;
+};
+
 void setTarget(std::optional<Target> target) { current() = target; }
 
 namespace {
@@ -171,6 +256,26 @@ Result runGroup() {
 
 }
 
+Topology::Measured measure(NetTarget target) {
+    using namespace Lattice::Benchmarks;
+    const auto previous = currentNet();
+    struct Restore {
+        std::optional<NetTarget> target;
+        ~Restore() {
+            currentNet() = target;
+            resetCallbacks();
+        }
+    } restore{previous};
+    currentNet() = target;
+    Topology::Measured measured;
+    disableResultCallback();
+    setCompleteCallback([&](const BenchResult& done) {
+        if (done.name == "NetLinkSend") measured = fitted(done);
+    });
+    runFiltered("NetLink");
+    return measured;
+}
+
 Result measure(Target target) {
     const auto previous = current();
     struct Restore {
@@ -187,6 +292,7 @@ using Lattice::Benchmarks::Trace;
 using Nodes::EdgeBench::Copy;
 using Nodes::EdgeBench::Downloaded;
 using Nodes::EdgeBench::Duplex;
+using Nodes::EdgeBench::Sent;
 using Nodes::EdgeBench::WholeDownload;
 using Nodes::EdgeBench::WholeUpload;
 
@@ -240,6 +346,18 @@ BENCH_GROUPED(Edges, EdgeBothWays, Duplex, "both ways at once, bytes each") {
         fixture.wait(down.completion());
         Nodes::EdgeBench::split(trace, started, up.stats().hostCopyNanoseconds + down.stats().hostCopyNanoseconds,
                                 fixture.layout.bytes);
+        return fixture.layout.bytes;
+    });
+}
+
+BENCH_GROUP(NetLink) {
+    bench.config.sizes = {64 << 10, 1 << 20, 8 << 20, 32 << 20};
+    bench.config.samples = 5;
+}
+
+BENCH_GROUPED(NetLink, NetLinkSend, Sent, "host memory to another node as Transfer does it; bytes") {
+    bench.measure<Sent>([](Sent& fixture, Trace&) {
+        fixture.send();
         return fixture.layout.bytes;
     });
 }

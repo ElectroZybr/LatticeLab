@@ -228,6 +228,30 @@ TEST(Nodes_dataConnectionFollowsTheNode, Lattice::Fixture) {
         CHECK(echoed.status() == Status::Ready && std::equal(back.begin(), back.end(), bytes.begin()), "echoed");
     }
 
+    // A version published here arrives there whole, and that node says so.
+    auto channel = guest.pull(link, 3);
+    REQUIRE(settle(host, guest, [&] { return resolved(channel); }) && channel.status() == Status::Ready);
+    {
+        Transfer::Cpu::Provider memory{Transfer::DomainId{1}};
+        Transfer::Source source{Transfer::DatasetId{9, 2}, memory, {1 << 20, 1, 1}, {.buffers = 2}};
+        Transfer::Fabric::Publisher publisher{source, *guest.dataPeer(link), 3, 1};
+        for (int version = 0; version < 2; ++version) {
+            auto arrived = asked.get()->receive(Nodes::PullSink::Tag);
+            auto write = source.write();
+            REQUIRE(write.has_value());
+            write->publish(Transfer::Changes::full());
+            REQUIRE(settle(host, guest,
+                           [&] {
+                               publisher.serve();
+                               return resolved(arrived);
+                           }),
+                    "the version arrives");
+            CHECK(arrived.status() == Status::Ready, "and that node says so");
+        }
+        publisher.close();
+    }
+    guest.stopPull(link, 3);
+
     auto waiting = asked.get()->receive(9, into);
     host.leave();
     REQUIRE(settle(host, guest, [&] { return resolved(waiting); }), "the node leaving ends what waits");

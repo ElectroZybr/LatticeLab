@@ -45,7 +45,7 @@ flowchart TD
     Graphics --> Shell & Machine
     Graphics -. слой .-> Boundaries
     Graphics -. слой .-> ParticleDynamics
-    Nodes --> Machine & Control & Fabric & Topology & CLI & StdIo
+    Nodes --> Machine & Transfer & Control & Fabric & Topology & CLI & StdIo
     Serialization --> StdIo & Data
     Serialization -. цикл .- StdIo
     Shell --> StdIo & Actions

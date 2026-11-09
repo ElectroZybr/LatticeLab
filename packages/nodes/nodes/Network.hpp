@@ -16,6 +16,8 @@
 #include <control/Handshake.hpp>
 #include <fabric/Endpoint.hpp>
 
+#include "PullSink.hpp"
+
 namespace Nodes {
 
 /**
@@ -152,6 +154,12 @@ public:
     /// That node echoes `rounds` messages of `size` bytes back over the data connection (tag
     /// EchoTag); resolves once it waits for the first.
     Async::Result<void> echo(Control::PeerId peer, uint64_t size, uint32_t rounds);
+    /// The data connection as `data` made it, for whoever keeps it longer than one operation; empty — none.
+    std::shared_ptr<Fabric::Peer> dataPeer(Control::PeerId peer) const;
+    /// That node takes the versions published on `channel` of the data connection and says of each with
+    /// a message of tag PullSink::Tag; resolves once it waits for them.
+    Async::Result<void> pull(Control::PeerId peer, uint32_t channel);
+    void stopPull(Control::PeerId peer, uint32_t channel);
     /// The data connection to the node with `key` closes; its results in flight fail on the next serve.
     void closeData(const std::string& key, const std::string& why);
     static constexpr Fabric::Tag EchoTag = 1;
@@ -226,7 +234,7 @@ private:
 
     /// The data connection to one node; `waiting` — callers of `data` until it is made.
     struct DataLink {
-        std::unique_ptr<Fabric::Peer> peer;
+        std::shared_ptr<Fabric::Peer> peer;
         std::string host;
         std::optional<Async::Result<std::pair<std::string, Fabric::Token>>> asking;
         std::shared_ptr<Async::ResultSource<Fabric::Peer*>> waiting;
@@ -249,6 +257,7 @@ private:
     std::unique_ptr<Control::Channel> channel_;
     // Destroyed first: the endpoint closes and finishes every operation before buffers go.
     std::vector<Echo> echoes_;
+    std::vector<std::unique_ptr<PullSink>> sinks_;
     std::unordered_map<std::string, DataLink> data_;
     std::unique_ptr<Fabric::Endpoint> fabric_;
     std::unordered_map<Control::PeerId, Peer> peers_;

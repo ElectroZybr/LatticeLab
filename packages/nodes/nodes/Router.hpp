@@ -52,7 +52,7 @@ public:
         /// Between NUMA nodes, the two ways independent.
         Topology::Cost numa{.latency = std::chrono::microseconds{1}, .bandwidth = 20e9, .transport = "numa"};
         /// To another node: everything leaving a card shares its sending side, everything reaching
-        /// it the receiving one. Ping and databench measure it.
+        /// it the receiving one. Ping and `measure` measure it.
         Topology::Cost network{.latency = std::chrono::microseconds{100}, .bandwidth = 1.25e8, .transport = "lan"};
         /// A new measured latency or bandwidth of a network edge counts from this share of the old
         /// one: ping jitter makes no new version.

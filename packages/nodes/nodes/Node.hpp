@@ -263,9 +263,6 @@ public:
         double bandwidth = 0;
     };
 
-    /// The last databench to that node: its bandwidth prices the network edge of the topology.
-    std::optional<DataBench> lastBench;
-
     /// Round trips of `size` bytes over the data connection as that node echoes them: the median and
     /// the bandwidth each way. Waits, serving the network; past the timeout the data connection closes.
     DataBench databench(uint64_t size) {
@@ -304,8 +301,7 @@ public:
         if (back != out) throw std::runtime_error("the echo came back changed");
         std::ranges::sort(times);
         const auto median = times[times.size() / 2];
-        lastBench = DataBench{size, rounds, std::chrono::duration<double>{median}, 2.0 * double(size) / median};
-        return *lastBench;
+        return DataBench{size, rounds, std::chrono::duration<double>{median}, 2.0 * double(size) / median};
     }
 
     /// What that node said about itself last; `current` — said over a ready connection, not from before.

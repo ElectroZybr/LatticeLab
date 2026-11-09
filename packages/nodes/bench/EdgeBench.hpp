@@ -2,9 +2,14 @@
 
 #include <optional>
 
+#include <control/Channel.hpp>
 #include <topology/Graph.hpp>
 #include <transfer/Domain.hpp>
 #include <transferwgpu/Domain.hpp>
+
+namespace Nodes {
+class Network;
+}
 
 namespace Nodes::EdgeBench {
 
@@ -35,5 +40,15 @@ struct Result {
 /// Runs both benches on `target` in the owner's context of its domains and fits their times to
 /// `latency + n / bandwidth`. A fit that makes no sense leaves its value empty.
 Result measure(Target target);
+
+/// The network edge to a node: that node takes what this one publishes through Transfer.
+struct NetTarget {
+    Network* network = nullptr;
+    Control::PeerId peer{};
+};
+
+/// The edge to that node, one way, by the bench `NetLinkSend`; waits, serving the network. A value
+/// the fit makes no sense of stays empty; the latency has the rounds of asking for a version in it.
+Topology::Measured measure(NetTarget target);
 
 }
