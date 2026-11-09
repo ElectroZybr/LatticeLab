@@ -440,3 +440,24 @@ shared pointer. Поэтому `releaseAfter(done)` удерживает так�
 [Parallel](../parallel/README.md) использует её для проверки декларации выхода операции;
 Region и режимы вычислительного доступа остаются вне Transfer. Существующие Replica,
 Snapshot, версии, пулы и leases используются напрямую.
+
+## Между нодами
+
+`Transfer.fabric` (`add_deps("Transfer.fabric")`, зависит от Fabric): тот же Link, другой транспорт. CPU-память с обеих сторон; GPU другой ноды — цепочка Link.
+
+```cpp
+#include <transferfabric/Fabric.hpp>
+
+// нода-владелец
+Transfer::Fabric::Publisher publisher{positions, peer, channel};
+// нода-потребитель
+Transfer::Fabric::Receiver receiver{dataset, remoteDomain, peer, channel};
+Transfer::Link link{receiver.source(), hostProvider, receiver.transport(), executor};
+
+// В цикле владельца соединения, после Endpoint::serve:
+publisher.serve();
+receiver.serve();
+```
+
+Владелец объявляет каждую новую версию, потребитель запрашивает нужные диапазоны и принимает байты сразу в буфер назначения, поэтому получает не больше, чем готов взять, а `followLatest` схлопывает лишние версии. Версия, которую владелец уже не держит (`kept` последних), завершает запрос ошибкой, следующая идёт как обычно. Обрыв соединения завершает передачи ошибкой. Версии `receiver.source()` нумеруются на стороне потребителя: `Stamp` не совпадает со `Stamp` владельца. Один `channel` — один набор данных на соединении.
+

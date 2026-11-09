@@ -22,7 +22,7 @@ target("Transfer.cpu")
 target("Transfer.tests")
     add_rules("lab.test")
     add_files("tests/*.cpp")
-    add_deps("Transfer.cpu", "Transfer.tasks")
+    add_deps("Transfer.cpu", "Transfer.tasks", "Transfer.fabric")
     if has_config("transfer_gpu") then
         add_deps("Transfer.wgpu")
         add_defines("TRANSFER_GPU")
@@ -42,6 +42,13 @@ target("Transfer.tasks")
     add_headerfiles("(transfertasks/*.hpp)")
     add_includedirs(".", {public = true})
     add_deps("Transfer", "Tasks", {public = true})
+
+-- A dataset between nodes over Fabric: pulled by the consumer into CPU memory.
+target("Transfer.fabric")
+    set_kind("static")
+    add_files("transferfabric/*.cpp")
+    add_headerfiles("(transferfabric/*.hpp)")
+    add_deps("Transfer.cpu", "Fabric", {public = true})
 
 target("Transfer.wgpu")
     set_kind("static")

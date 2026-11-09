@@ -130,6 +130,8 @@ Transfer::Link link{positions, gpu, transport, executor}; // тот же Link
   - [ ] Замер `ucx://` на настоящем InfiniBand или RoCE — когда появится машина с такой картой
   - [ ] `ofi://` (libfabric) — когда появится машина со Slingshot, EFA или Omni-Path
 - [ ] **Сетевой Transfer** — тот же Link между нодами, другой транспорт; базовый — TCP на всех ОС, быстрые выбираются по ребру.
+  - [x] `Transfer.fabric`: `Publisher` у владельца, `Receiver` у потребителя, запрос диапазонов от потребителя, CPU → CPU, delta, отказ по потерянной версии и по обрыву; тест на двух `Endpoint` (2026-11-09)
+  - [ ] Подключение в Nodes и замер сетевого ребра через `measure`
   - [ ] Wire format: лимиты, checksum, endianness/schema negotiation и владение удалённым источником
   - [ ] Net transport: повтор/дубликаты/перестановка, reconnect с новой идентичностью, потеря базы → resync, подтверждение готовой версии
   - [ ] TCP-транспорт Transfer поверх [Fabric](#бэкенды-транспорта): Linux, Windows и macOS

@@ -66,7 +66,7 @@ flowchart TD
     Parallel --> Data
     Machine --> Transfer
     Data --> Transfer
-    Transfer --> Wgpu
+    Transfer --> Wgpu & Fabric
     Wgpu --> Tasks
     Control --> Async
     Fabric --> Async
