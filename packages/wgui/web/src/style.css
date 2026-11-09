@@ -51,9 +51,13 @@ input[type="text"], input:not([type]), select {
 input:focus, select:focus { border-color: var(--accent); }
 input[type="range"], input[type="checkbox"] { accent-color: var(--accent); }
 code { font-family: var(--font-mono); }
-::-webkit-scrollbar { width: 9px; height: 9px; }
-::-webkit-scrollbar-thumb { background: var(--border); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
-::-webkit-scrollbar-thumb:hover { background: var(--text-muted); border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+/* The thumb follows a variable: Chromium does not repaint it for a :hover on the scrolling element itself. */
+@property --scroll-thumb { syntax: "<color>"; inherits: true; initial-value: transparent; }
+* { --scroll-thumb: transparent; transition: --scroll-thumb 0.8s ease-out; }
+*:hover { --scroll-thumb: rgba(235, 235, 245, 0.2); transition-duration: 0.3s; }
+::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 4px; }
 
 .workspace { display: flex; flex-direction: column; height: 100%; }
 .titlebar {
@@ -97,30 +101,41 @@ code { font-family: var(--font-mono); }
   --dv-separator-border: var(--border);
   --dv-paneview-header-border-color: var(--border);
   --dv-sash-color: transparent;
-  --dv-active-sash-color: var(--accent);
+  --dv-active-sash-color: transparent;
   --dv-drag-over-background-color: var(--accent-drop);
   --dv-drag-over-border-color: var(--accent);
   --dv-icon-hover-background-color: var(--accent-dim);
   --dv-floating-border: 1px solid var(--border);
 }
 .workspace:not(.layered) .dock { background: var(--bg-secondary); }
-.layered .dock, .layered .dock .dv-dockview, .layered .dock .dv-split-view-container { background: transparent; }
+.layered .dock, .layered .dock .dv-dockview, .layered .dock .dv-split-view-container, .layered .dock .dv-view, .layered .dock .dv-grid-view { background: transparent; }
 .layered:not(.dragging) .dock, .layered:not(.dragging) .dock * { pointer-events: none; }
 .layered:not(.dragging) .dock .dv-groupview, .layered:not(.dragging) .dock .dv-groupview *,
 .layered:not(.dragging) .dock .dv-sash, .layered:not(.dragging) .dock .dv-resize-container,
 .layered:not(.dragging) .dock .dv-resize-container * { pointer-events: auto; }
 
+/* The sash stays easy to grab; only a thin line in its middle lights up. */
+.dv-sash:not(.dv-disabled)::after { content: ""; position: absolute; background: transparent; transition: background 0.1s; }
+.dv-horizontal > .dv-sash-container > .dv-sash:not(.dv-disabled)::after { top: 0; bottom: 0; left: 1px; width: 2px; }
+.dv-vertical > .dv-sash-container > .dv-sash:not(.dv-disabled)::after { left: 0; right: 0; top: 1px; height: 2px; }
+.dv-sash:not(.dv-disabled):hover::after { background: var(--accent); transition-delay: 0.25s; }
+.dv-sash:not(.dv-disabled):active::after { background: var(--accent); transition-delay: 0s; }
+
 .dv-groupview { box-shadow: 0 0 0 1px var(--border); }
+.dv-groupview.background-hole { box-shadow: none; --dv-group-view-background-color: transparent; background: transparent; }
+.dv-groupview.background-hole .dv-content-container, .dv-groupview.background-hole .dv-vue-part { background: transparent; }
+.layered:not(.dragging) .dock .background-hole, .layered:not(.dragging) .dock .background-hole * { pointer-events: none; }
 .dv-tab { position: relative; padding-inline: 10px; transition: color 0.12s; }
 .dv-tab:hover { color: var(--text); }
 .dv-tab.dv-active-tab::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--text-muted); }
 .dv-active-group .dv-tab.dv-active-tab::before { background: var(--accent); }
 .header-action { all: unset; display: grid; place-items: center; width: 26px; height: 100%; color: var(--text-muted); cursor: pointer; font-size: 13px; }
 .header-action:hover { color: var(--accent); }
+.popout-actions { display: flex; align-items: stretch; height: 100%; }
 
 /* A frameless window moves by the free part of its tab strip. */
 .dv-popout-window .dv-tabs-and-actions-container { -webkit-app-region: drag; }
-.dv-popout-window .dv-tab, .dv-popout-window .header-action, .dv-popout-window .window-controls { -webkit-app-region: no-drag; }
+.dv-popout-window .dv-tab, .dv-popout-window .header-action, .dv-popout-window .popout-actions { -webkit-app-region: no-drag; }
 
 .tabs-segments .dv-tabs-and-actions-container { padding: 3px 4px; box-sizing: border-box; }
 .tabs-segments .dv-tab { border-radius: var(--radius-sm); margin-right: 2px; }

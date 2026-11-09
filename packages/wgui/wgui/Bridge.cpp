@@ -1,5 +1,6 @@
 #include "Bridge.hpp"
 #include "Inspector.hpp"
+#include "LayoutStore.hpp"
 #include "Transport.hpp"
 
 #include <stdio/Json.hpp>
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
+#include <optional>
 #include <random>
 #include <unordered_map>
 
@@ -46,6 +48,7 @@ struct Bridge::State {
     std::string structure;
     json snapshot = json::object();
     json composition = json::object();
+    std::optional<LayoutStore> layouts;
     Clock::time_point nextStructure{};
     Clock::time_point peakStart = Clock::now();
 
@@ -61,9 +64,17 @@ struct Bridge::State {
             if (request.value("protocol", 0) != ProtocolVersion)
                 throw Failure(
                     json{{"code", "Protocol"}, {"message", std::format("Server speaks protocol {}", ProtocolVersion)}});
-            return json{{"protocol", ProtocolVersion}, {"snapshot", snapshot}, {"composition", composition}};
+            return json{{"protocol", ProtocolVersion},
+                        {"snapshot", snapshot},
+                        {"composition", composition},
+                        {"layout", savedLayout()}};
         }
         if (op == "tree") return snapshot;
+        if (op == "saveLayout") return saveLayout(request.at("layout"));
+        if (op == "clearLayout") {
+            if (layouts) layouts->clear();
+            return nullptr;
+        }
         if (op == "node") return inspector.node(request.at("id").get<Lattice::NodeId>());
         if (op == "watch") return watch(client, request);
         if (op == "unwatch") {
@@ -81,6 +92,23 @@ struct Bridge::State {
         if (op == "invoke")
             return inspector.invoke(request.at("id").get<Lattice::ExportId>(), request.value("args", json::array()));
         throw Failure(json{{"code", "Protocol"}, {"message", std::format("Unknown op '{}'", op)}});
+    }
+
+    // A file that cannot be read is the same as none: the client falls back to the composition.
+    json savedLayout() const {
+        if (!layouts) return nullptr;
+        try {
+            const auto layout = layouts->load();
+            return layout ? StdIo::toJson(Lattice::Value(*layout)) : json();
+        } catch (const std::exception&) { return nullptr; }
+    }
+
+    json saveLayout(const json& layout) {
+        const auto value = StdIo::valueFromJson(layout);
+        if (!layouts || !value || !value->is<Lattice::Object>())
+            throw Failure(json{{"code", "Invalid"}, {"message", "The layout cannot be stored"}});
+        layouts->save(value->get<Lattice::Object>());
+        return nullptr;
     }
 
     json watch(Client& client, const json& request) {
@@ -160,6 +188,8 @@ const std::string& Bridge::token() const noexcept { return state_->token; }
 void Bridge::setComposition(const Lattice::Object& composition) {
     state_->composition = StdIo::toJson(Lattice::Value(composition));
 }
+
+void Bridge::setLayoutStore(LayoutStore store) { state_->layouts.emplace(std::move(store)); }
 
 void Bridge::tick() {
     const auto start = Clock::now();

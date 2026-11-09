@@ -1,5 +1,6 @@
 #include "Workspace.hpp"
 #include "Bridge.hpp"
+#include "LayoutStore.hpp"
 #include "platform/Platform.hpp"
 
 #include <array>
@@ -37,6 +38,7 @@ fs::path findElectron() {
 
 Workspace::Workspace(Bridge& bridge, IOSubsystem& io) : bridge_(bridge) {
     bridge_.setComposition(io.read(moduleRoot() / "composition.toml").root());
+    bridge_.setLayoutStore(LayoutStore(io, fs::path("user") / "workspace.toml"));
 }
 
 void Workspace::run(const std::function<void()>& idle) {

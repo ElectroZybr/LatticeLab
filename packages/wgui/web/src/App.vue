@@ -5,6 +5,7 @@ import TreePanel from "./panels/TreePanel.vue";
 import InspectorPanel from "./panels/InspectorPanel.vue";
 import ScenePanel from "./panels/ScenePanel.vue";
 import WindowControls from "./WindowControls.vue";
+import { client } from "./client.js";
 import { useClient } from "./useClient.js";
 
 // Colors live in style.css as overrides of this theme's variables, so they follow a panel into its own window.
@@ -20,6 +21,12 @@ const MinimumWindowWidth = 420;
 const MinimumWindowHeight = 320;
 let nextId = 1;
 let composed = false;
+let arranging = false;
+let tabStyles = {};
+let saveTimer = 0;
+const HoleId = "background-hole";
+const LayoutVersion = 1;
+const SaveDelayMs = 400;
 
 const connection = computed(() => {
   if (state.value.error) return { online: false, text: state.value.error };
@@ -38,37 +45,99 @@ function open(component, position) {
   });
 }
 
-function styleTabs(group, tabs, edge) {
+function styleTabs(group, tabs, side) {
+  tabStyles[group.id] = { tabs, side };
   group.element.classList.add(`tabs-${tabs}`);
-  group.api.setHeaderPosition(tabs === "rail" ? (edge === "right" ? "right" : "left") : "top");
+  group.api.setHeaderPosition(tabs === "rail" ? (side === "right" ? "right" : "left") : "top");
   if (tabs === "none") group.header.hidden = true;
 }
 
-function composeGroup(description, center) {
-  const { edge, size = 320, tabs = "standard", panels: names = [] } = description;
-  let position;
-  if (edge) {
-    const id = `edge-${edge}`;
-    api.value.addEdgeGroup(edge, { id, initialSize: size, minimumSize: 120, autoReveal: true });
-    position = { referenceGroup: id };
-  } else if (center.last) {
-    position = { referenceGroup: center.last, direction: "right" };
-  }
-  let first = null;
-  for (const name of names) {
-    if (!panels[name]) continue;
-    const panel = open(name, first ? { referenceGroup: first.group } : position);
-    first = first ?? panel;
-  }
-  if (!first) return;
-  if (!edge) center.last = first.group;
-  styleTabs(first.group, tabs, edge);
+// The transparent place of the grid where the background shows: it can be split, but takes no tabs.
+function addBackgroundHole() {
+  dressHole(api.value.addPanel({ id: HoleId, title: "", component: "hole" }).group);
+}
+
+function dressHole(group) {
+  group.element.classList.add("background-hole");
+  group.header.hidden = true;
+  group.locked = true;
+}
+
+function composeGroup(description, placed) {
+  const { id, side, beside, size, tabs = "standard", panels: names = [] } = description;
+  const known = names.filter((name) => panels[name]);
+  if (!known.length) return null;
+  const first = open(known[0], side ? { direction: side, ...(placed[beside] ? { referenceGroup: placed[beside] } : {}) } : undefined);
+  for (const name of known.slice(1)) open(name, { referenceGroup: first.group });
+  if (id) placed[id] = first.group;
+  styleTabs(first.group, tabs, side);
+  // The size is applied once every neighbour exists: the grid redistributes space on each split.
+  return size ? () => first.api.setSize(side === "above" || side === "below" ? { height: size } : { width: size }) : null;
 }
 
 function compose(composition) {
   background.value = panels[composition.background] ? composition.background : null;
-  const center = {};
-  for (const group of composition.group ?? []) composeGroup(group, center);
+  if (background.value) addBackgroundHole();
+  const placed = {};
+  const resizes = (composition.group ?? []).map((group) => composeGroup(group, placed));
+  resizes.forEach((resize) => resize?.());
+}
+
+// Group styles are ours, Dockview does not store them with the grid.
+function restore(saved) {
+  background.value = panels[saved.background] ? saved.background : null;
+  api.value.fromJSON(saved.dockview);
+  tabStyles = { ...saved.tabs };
+  for (const group of api.value.groups) {
+    const style = tabStyles[group.id];
+    if (style) styleTabs(group, style.tabs, style.side);
+  }
+  const hole = api.value.panels.find((panel) => panel.id === HoleId);
+  if (hole) dressHole(hole.group);
+  const numbers = api.value.panels.map((panel) => Number(panel.id.split("-").at(-1))).filter(Number.isFinite);
+  nextId = Math.max(0, ...numbers) + 1;
+}
+
+function arrange() {
+  arranging = true;
+  const { layout, composition } = state.value;
+  try {
+    if (layout?.version === LayoutVersion) restore(layout);
+    else compose(composition);
+  } catch (failure) {
+    console.warn("saved layout was not restored", failure);
+    api.value.clear();
+    tabStyles = {};
+    compose(composition);
+  }
+  finishArranging();
+}
+
+// Dockview reports layout changes a little later, and arranging is not the user's edit.
+function finishArranging() {
+  setTimeout(() => (arranging = false), SaveDelayMs);
+}
+
+function saveLayout() {
+  const groups = new Set(api.value.groups.map((group) => group.id));
+  const tabs = Object.fromEntries(Object.entries(tabStyles).filter(([id]) => groups.has(id)));
+  client.request("saveLayout", { layout: { version: LayoutVersion, background: background.value ?? "", dockview: api.value.toJSON(), tabs } }).catch((failure) => console.warn("layout was not saved", failure.message));
+}
+
+function scheduleSave() {
+  if (arranging) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveLayout, SaveDelayMs);
+}
+
+function resetLayout() {
+  clearTimeout(saveTimer);
+  arranging = true;
+  client.request("clearLayout").catch(() => {});
+  api.value.clear();
+  tabStyles = {};
+  compose(state.value.composition);
+  finishArranging();
 }
 
 watch(
@@ -76,24 +145,24 @@ watch(
   ([ready, composition]) => {
     if (!ready || !composition || composed) return;
     composed = true;
-    compose(composition);
+    arrange();
+    ready.onDidLayoutChange(scheduleSave);
+    ready.onDidAddPopoutGroup(({ window: opened }) => watchDrags(opened.document));
   },
   { immediate: true },
 );
 
 const popoutUrl = new URL("popout.html", location.href).href;
 
-// Dockview refuses to pop out an edge group: its panels leave through a floating group first.
-function detachFromEdge(item) {
-  const panels = item.panels ?? [item];
-  if (panels[0].group.api.location.type !== "edge") return item;
-  api.value.addFloatingGroup(panels[0]);
-  const floating = panels[0].group;
-  for (const panel of panels.slice(1)) panel.api.moveTo({ group: floating });
-  return floating;
+function watchDrags(target) {
+  Object.entries(listeners).forEach(([name, listener]) => target.addEventListener(name, listener, true));
 }
 
-// The window takes the size of the panel, measured before an edge group is detached.
+function unwatchDrags(target) {
+  Object.entries(listeners).forEach(([name, listener]) => target.removeEventListener(name, listener, true));
+}
+
+// The window takes the size of the panel. Drags start in every window, so each one reports them.
 function popOut(item) {
   const bounds = (item.element ?? item.group.element).getBoundingClientRect();
   const position = {
@@ -102,8 +171,16 @@ function popOut(item) {
     width: Math.max(bounds.width, MinimumWindowWidth),
     height: Math.max(bounds.height, MinimumWindowHeight),
   };
-  api.value.addPopoutGroup(detachFromEdge(item), { popoutUrl, position });
+  api.value.addPopoutGroup(item, { popoutUrl, position });
 }
+
+// Closing a window returns its panels to where they were in the grid.
+function returnToGrid(group) {
+  group.api.location.getWindow().close();
+}
+
+// A window-wide drop target wide enough to hit, not the library's 10 pixels.
+const rootDropZone = { activationSize: { type: "pixels", value: 28 }, size: { type: "percentage", value: 25 } };
 
 const tabMenu = () => ["float", "popout", "maximize", "separator", "close", "closeOthers"];
 
@@ -123,19 +200,24 @@ function startDrag() {
   setTimeout(() => (draggedPanel = getPanelData()?.panelId ?? null));
 }
 
+const windowOf = (event) => event.target?.ownerDocument?.defaultView ?? window;
+
 function trackPosition(event) {
+  const view = windowOf(event);
   const { clientX: x, clientY: y } = event;
-  nearEdge = x < EdgeMargin || y < EdgeMargin || x > innerWidth - EdgeMargin || y > innerHeight - EdgeMargin;
+  nearEdge = x < EdgeMargin || y < EdgeMargin || x > view.innerWidth - EdgeMargin || y > view.innerHeight - EdgeMargin;
   outside = false;
 }
 
 function endDrag(event) {
   dragging.value = false;
-  const beyond = event.clientX < 0 || event.clientY < 0 || event.clientX > innerWidth || event.clientY > innerHeight;
+  const view = windowOf(event);
+  const beyond = event.clientX < 0 || event.clientY < 0 || event.clientX > view.innerWidth || event.clientY > view.innerHeight;
   const released = !dropped && (outside || nearEdge || beyond);
   const panel = released && draggedPanel ? api.value.panels.find((candidate) => candidate.id === draggedPanel) : null;
   draggedPanel = null;
-  if (panel) popOut(panel);
+  const aloneInWindow = panel?.group.api.location.type === "popout" && panel.group.size === 1;
+  if (panel && !aloneInWindow) popOut(panel);
 }
 
 const leaveWindow = (event) => {
@@ -144,8 +226,8 @@ const leaveWindow = (event) => {
 const markDropped = () => (dropped = true);
 
 const listeners = { dragstart: startDrag, dragover: trackPosition, dragleave: leaveWindow, drop: markDropped, dragend: endDrag };
-onMounted(() => Object.entries(listeners).forEach(([name, listener]) => document.addEventListener(name, listener, true)));
-onUnmounted(() => Object.entries(listeners).forEach(([name, listener]) => document.removeEventListener(name, listener, true)));
+onMounted(() => watchDrags(document));
+onUnmounted(() => unwatchDrags(document));
 </script>
 
 <template>
@@ -155,19 +237,24 @@ onUnmounted(() => Object.entries(listeners).forEach(([name, listener]) => docume
       <nav class="menu">
         <button v-for="(panel, name) in panels" :key="name" :disabled="!api" @click="open(name)">{{ panel.title }}</button>
       </nav>
+      <nav class="menu"><button :disabled="!api" title="Вернуть раскладку из composition.toml" @click="resetLayout">Сбросить</button></nav>
       <div class="drag-space" />
       <span class="connection" :class="connection.online ? 'online' : 'offline'">{{ connection.text }}</span>
       <WindowControls :target="mainWindow" />
     </header>
     <section class="stage">
       <div v-if="background" class="background-layer"><component :is="panels[background].view" /></div>
-      <DockviewVue class="dock" :theme="theme" dnd-strategy="html5" :popout-url="popoutUrl" :get-tab-context-menu-items="tabMenu" @ready="api = $event.api">
+      <DockviewVue class="dock" :theme="theme" dnd-strategy="html5" :dnd-edges="rootDropZone" :popout-url="popoutUrl" :get-tab-context-menu-items="tabMenu" @ready="api = $event.api">
         <template #panel-tree><TreePanel /></template>
         <template #panel-inspector><InspectorPanel /></template>
         <template #panel-scene><ScenePanel /></template>
+        <template #panel-hole><div /></template>
         <template #watermark><span /></template>
         <template #rightHeaderActions="{ group }">
-          <WindowControls v-if="group.api.location.type === 'popout'" :target="group.api.location.getWindow()" />
+          <div v-if="group.api.location.type === 'popout'" class="popout-actions">
+            <button class="header-action" title="Вернуть в раскладку" aria-label="Вернуть в раскладку" @click="returnToGrid(group)">⤓</button>
+            <WindowControls :target="group.api.location.getWindow()" />
+          </div>
           <button
             v-if="group.api.location.type !== 'popout'"
             class="header-action"

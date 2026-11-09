@@ -9,6 +9,8 @@
 
 namespace Wgui {
 
+class LayoutStore;
+
 // Serves the GUI clients: requests and subscriptions run on the host thread, in tick().
 class Bridge final {
 public:
@@ -23,6 +25,7 @@ public:
 
     // The windows and panels at startup; host thread, before the first client.
     void setComposition(const Lattice::Object& composition);
+    void setLayoutStore(LayoutStore store);
 
     void tick();
 
