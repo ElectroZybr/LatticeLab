@@ -5,6 +5,8 @@ import { panels, PanelMinimum } from "./panels/registry.js";
 import WindowFrame from "./WindowFrame.vue";
 import PanelTab from "./PanelTab.vue";
 import { client } from "./client.js";
+import { createAreaDock } from "./areaDock.js";
+import { isAreaText } from "./areas.js";
 import { createCollapse } from "./collapse.js";
 import { decodeGrid, decodeWindow, defaultEdge, encodeGrid, encodeWindow, holeIdOf, isHole } from "./gridText.js";
 import { useClient } from "./useClient.js";
@@ -15,6 +17,8 @@ const theme = { ...themeAbyss, name: "lattice", dndOverlayBorder: "2px solid var
 const state = useClient();
 const api = ref(null);
 const dragging = ref(false);
+const areaMode = ref(false);
+const stage = ref(null);
 const mainWindow = window;
 const MinimumWindowWidth = 420;
 const MinimumWindowHeight = 320;
@@ -44,6 +48,12 @@ const connection = computed(() => {
 
 // A panel is a node of the runtime tree; the view opens at once and leaves if the node is refused.
 function open(component, position, target) {
+  if (areaMode.value && (target ?? window) === window && !position) {
+    const empty = areaDock.freePlace();
+    if (empty) return areaDock.openIn(empty, component);
+    const active = api.value.activeGroup;
+    if (active && !isHole(active.panels[0]?.id ?? "")) position = { referenceGroup: active };
+  }
   const name = `${component}-${nextId++}`;
   const place = target && groupIn(target);
   const panel = api.value.addPanel({
@@ -60,6 +70,31 @@ function open(component, position, target) {
   });
   return panel;
 }
+
+function panelOptions(name, kind, options) {
+  return { id: name, title: panels[kind]?.title ?? kind, component: kind, minimumWidth: PanelMinimum.width, minimumHeight: PanelMinimum.height, ...options };
+}
+
+function createAreaPanel(kind, options) {
+  const name = `${kind}-${nextId++}`;
+  const panel = api.value.addPanel(panelOptions(name, kind, options));
+  client.request("addPanel", { name, kind }).catch((failure) => {
+    console.warn("panel was not created", failure.message);
+    panel.api.close();
+  });
+  return panel;
+}
+
+const areaDock = createAreaDock({
+  dock: () => api.value,
+  stage: () => stage.value,
+  styles: () => tabStyles,
+  restyle: styleTabs,
+  createPanel: createAreaPanel,
+  showPanel: (name, options) => api.value.addPanel(panelOptions(name, kindOf(name), options)),
+  onChange: () => scheduleSave(),
+  onGaps: (count) => (count ? gaps.set(MainWindow, count) : gaps.delete(MainWindow)),
+});
 
 const collapse = createCollapse({ dock: () => api.value, styles: () => tabStyles, restyle: styleTabs, removeGap, addGap: addGapBeside, insertGap });
 
@@ -79,6 +114,7 @@ function groupIn(target) {
 
 function windowOfGroup(group) {
   const { location } = group.api;
+  if (location.type === "floating" && areaMode.value) return window;
   return location.type === "popout" ? location.getWindow() : location.type === "grid" ? window : null;
 }
 
@@ -251,10 +287,52 @@ function restore(main) {
   nextId = Math.max(0, ...numbers) + 1;
 }
 
+// Opened windows keep their grids; the main window starts empty and gets its areas after them.
+function restoreAreaPopouts() {
+  const context = { next: 0, styles: {} };
+  const names = [];
+  const popoutGroups = state.value.windows.filter((window) => window.name !== MainWindow && window.grid).map((window) => decodePopout(window, context, names));
+  if (!popoutGroups.length) return;
+  const { clientWidth: width, clientHeight: height } = stage.value;
+  api.value.fromJSON({ grid: { root: { type: "branch", data: [], size: height }, width, height, orientation: "HORIZONTAL" }, panels: panelStates(names), floatingGroups: [], popoutGroups });
+  tabStyles = { ...context.styles };
+  for (const group of api.value.groups) if (tabStyles[group.id]) styleTabs(group, tabStyles[group.id].tabs, tabStyles[group.id].edge);
+  for (const hole of api.value.panels.filter((panel) => isHole(panel.id))) dressHole(hole.group);
+}
+
+function arrangeAreas(composition, main) {
+  clearGaps();
+  const alive = new Set(state.value.panels.map((panel) => panel.name));
+  if (main?.grid && isAreaText(main.grid)) {
+    restoreAreaPopouts();
+    areaDock.restore(main.grid, alive);
+    const shown = new Set(api.value.panels.map((panel) => panel.id));
+    for (const name of alive) if (!shown.has(name)) client.request("removePanel", { name }).catch(() => {});
+    const numbers = api.value.panels.map((panel) => Number(panel.id.split("-").at(-1))).filter(Number.isFinite);
+    nextId = Math.max(0, ...numbers) + 1;
+    return;
+  }
+  for (const name of alive) client.request("removePanel", { name }).catch(() => {});
+  areaDock.compose(composition, panels);
+}
+
 function arrange() {
   arranging = true;
   const { composition, windows } = state.value;
   const main = windows.find((window) => window.name === MainWindow);
+  areaMode.value = Boolean(composition.areas);
+  if (areaMode.value) {
+    try {
+      arrangeAreas(composition, main);
+    } catch (failure) {
+      console.warn("saved areas were not restored", failure);
+      api.value.clear();
+      tabStyles = {};
+      areaDock.compose(composition, panels);
+    }
+    finishArranging();
+    return;
+  }
   try {
     if (main?.grid) restore(main);
     else compose(composition);
@@ -299,12 +377,10 @@ function nameOfPopout(entry) {
 }
 
 function saveLayout() {
-  collapse.expandMoved();
+  if (!areaMode.value) collapse.expandMoved();
   const layout = api.value.toJSON();
-  setWindow(MainWindow, {
-    grid: encodeGrid(layout.grid, tabStyles),
-    floating: (layout.floatingGroups ?? []).map(encodeFloating),
-  });
+  if (areaMode.value) setWindow(MainWindow, { grid: areaDock.text(), floating: [] });
+  else setWindow(MainWindow, { grid: encodeGrid(layout.grid, tabStyles), floating: (layout.floatingGroups ?? []).map(encodeFloating) });
   const written = new Set([MainWindow]);
   for (const entry of layout.popoutGroups ?? []) {
     const name = nameOfPopout(entry);
@@ -329,7 +405,8 @@ function resetLayout() {
   setWindow(MainWindow, { grid: "", floating: [] });
   api.value.clear();
   tabStyles = {};
-  compose(state.value.composition);
+  if (areaMode.value) areaDock.compose(state.value.composition, panels);
+  else compose(state.value.composition);
   finishArranging();
 }
 
@@ -341,6 +418,7 @@ watch(
     // The zones along the window border would take a tab that its own strip does not accept.
     ready.onWillShowOverlay((event) => {
       if (event.kind === "edge" && overTabStrip(event.nativeEvent)) event.preventDefault();
+      markTabStripEnd(event);
     });
     // Only the panels return to the main window: the empty places go with the window.
     ready.onWillClosePopoutWindow(({ window: closing }) => {
@@ -352,9 +430,11 @@ watch(
         api.value.panels.find((panel) => panel.id === id)?.api.close();
       }
       popouts.delete(name);
+      if (areaMode.value) setTimeout(() => areaDock.adoptStrays());
     });
     ready.onDidAddPopoutGroup(({ group, window: opened }) => {
       // The name outlives the run, unlike the group id: it is what the saved position is found by.
+      if (areaMode.value) areaDock.poppedOut(group);
       const saved = savedPopouts.get(group.panels[0]?.id);
       const name = saved?.name ?? `popout-${crypto.randomUUID().slice(0, 8)}`;
       popouts.set(name, opened);
@@ -367,6 +447,12 @@ watch(
     restoreMainWindow(state.value.windows.find((candidate) => candidate.name === MainWindow)).then(() => {
       arrange();
       ready.onDidLayoutChange(scheduleSave);
+      if (areaMode.value) {
+        ready.onWillDrop((event) => areaDock.willDrop(event));
+        ready.onDidRemoveGroup((group) => areaDock.groupRemoved(group));
+        stageObserver = new ResizeObserver(() => areaDock.resized());
+        stageObserver.observe(stage.value);
+      }
       ready.onDidRemovePanel((panel) => {
         if (!arranging && !isHole(panel.id)) client.request("removePanel", { name: panel.id }).catch(() => {});
       });
@@ -414,7 +500,9 @@ const tabEdges = { top: "Сверху", bottom: "Снизу", left: "Слева"
 
 // A collapsed group keeps the tabs its strip needs until it opens again.
 function tabMenu({ group }) {
-  const standard = ["float", "popout", "maximize", "separator", "close", "closeOthers"];
+  const standard = areaMode.value
+    ? ["popout", "separator", "close", "closeOthers", "separator", ...Object.entries({ left: "слева", right: "справа", top: "сверху", bottom: "снизу" }).map(([side, label]) => ({ label: `Пустое место ${label}`, action: () => areaDock.splitEmpty(group, side) }))]
+    : ["float", "popout", "maximize", "separator", "close", "closeOthers"];
   const current = tabStyles[group.id] ?? { tabs: "standard", edge: "top" };
   if (current.collapsed) return standard;
   const item = (label, chosen, tabs, edge) => ({ label: `${chosen ? "✓ " : "\u2003"}${label}`, action: () => applyTabs(group, tabs, edge) });
@@ -436,6 +524,14 @@ function applyTabs(group, tabs, edge) {
 // Dockview has no gesture for leaving the window: a tab released outside it becomes a window.
 // Wayland may not report the pointer leaving, so the last position at the very border counts too.
 const EdgeMargin = 2;
+// The free part of a tab strip takes a tab at its end, so it shows the same line as between two tabs.
+function markTabStripEnd(event) {
+  const { body } = event.nativeEvent.target.ownerDocument;
+  const edge = event.kind === "header_space" ? tabStyles[event.group?.id]?.edge : null;
+  body.classList.toggle("strip-end-across", event.kind === "header_space" && (edge === "left" || edge === "right"));
+  body.classList.toggle("strip-end-along", event.kind === "header_space" && !(edge === "left" || edge === "right"));
+}
+
 const overTabStrip = (event) => Boolean(event.target?.closest?.(".dv-tabs-and-actions-container"));
 let draggedPanel = null;
 let outside = false;
@@ -459,8 +555,14 @@ function trackPosition(event) {
   outside = false;
 }
 
-function endDrag(event) {
+function stopDragging() {
   dragging.value = false;
+  areaDock.hovered.value = null;
+  for (const view of [window, ...popouts.values()]) view.document.body.classList.remove("strip-end-across", "strip-end-along");
+}
+
+function endDrag(event) {
+  stopDragging();
   const view = windowOf(event);
   const beyond = event.clientX < 0 || event.clientY < 0 || event.clientX > view.innerWidth || event.clientY > heightOf(view);
   const released = !dropped && (outside || nearEdge || beyond);
@@ -473,22 +575,38 @@ function endDrag(event) {
 const leaveWindow = (event) => {
   if (!event.relatedTarget) outside = true;
 };
-const markDropped = () => (dropped = true);
+// A tab that moved has lost its element, and the dragend of a removed element never reaches the document.
+const markDropped = () => {
+  dropped = true;
+  setTimeout(stopDragging);
+};
+// Pointer events do not arrive during a drag, so one arriving means the drag is over.
+const clearStaleDrag = () => dragging.value && stopDragging();
 
-const listeners = { dragstart: startDrag, dragover: trackPosition, dragleave: leaveWindow, drop: markDropped, dragend: endDrag };
+const listeners = { dragstart: startDrag, dragover: trackPosition, dragleave: leaveWindow, drop: markDropped, dragend: endDrag, pointermove: clearStaleDrag };
 let unwatchSashes = null;
+let stageObserver = null;
+const followCtrl = (event) => (areaDock.tearing.value = event.ctrlKey);
+const releaseCtrl = () => (areaDock.tearing.value = false);
 onMounted(() => {
+  window.addEventListener("keydown", followCtrl, true);
+  window.addEventListener("keyup", followCtrl, true);
+  window.addEventListener("blur", releaseCtrl);
   watchDrags(document);
   unwatchSashes = collapse.watchSashes(document);
 });
 onUnmounted(() => {
+  window.removeEventListener("keydown", followCtrl, true);
+  window.removeEventListener("keyup", followCtrl, true);
+  window.removeEventListener("blur", releaseCtrl);
   unwatchDrags(document);
   unwatchSashes?.();
+  stageObserver?.disconnect();
 });
 </script>
 
 <template>
-  <main class="workspace" :class="{ layered: gaps.has(MainWindow), dragging }">
+  <main class="workspace" :class="{ layered: gaps.has(MainWindow), dragging, 'areas-mode': areaMode }">
     <WindowFrame
       :target="mainWindow"
       main
@@ -498,18 +616,55 @@ onUnmounted(() => {
       @open="open($event, undefined, mainWindow)"
       @reset="resetLayout"
     />
-    <section class="stage">
-      <DockviewVue class="dock" :theme="theme" dnd-strategy="html5" :dnd-edges="rootDropZone" :popout-url="popoutUrl" :get-tab-context-menu-items="tabMenu" @ready="api = $event.api">
+    <section ref="stage" class="stage" @pointerdown.capture="areaMode && areaDock.holdGroups($event)">
+      <DockviewVue class="dock" :theme="theme" dnd-strategy="html5" :dnd-edges="areaMode ? false : rootDropZone" :popout-url="popoutUrl" :get-tab-context-menu-items="tabMenu" @ready="api = $event.api">
         <template v-for="(panel, kind) in panels" #[`panel-${kind}`]><component :is="panel.view" /></template>
         <template #panel-hole><div /></template>
         <template #watermark><span /></template>
         <template #defaultTab="{ api: tab }">
-          <PanelTab :api="tab" :icon="panels[tab.component]?.icon" @toggle="collapse.toggle(tab.group, $event)" />
+          <PanelTab :api="tab" :icon="panels[tab.component]?.icon" @toggle="areaMode ? areaDock.toggle(tab.group, $event) : collapse.toggle(tab.group, $event)" />
         </template>
         <template #rightHeaderActions="{ group }">
           <button v-if="group.api.location.type !== 'popout'" class="header-action" title="В отдельное окно" aria-label="Открыть группу в отдельном окне" @click="popOut(group)">⧉</button>
         </template>
       </DockviewVue>
+      <div v-if="areaMode" class="area-layer" :class="{ resizing: areaDock.held.value }">
+        <div
+          v-for="empty in areaDock.empties.value"
+          :key="empty.id"
+          class="area-empty"
+          :class="{ over: areaDock.hovered.value === empty.id }"
+          :style="{ left: `${empty.x}px`, top: `${empty.y}px`, width: `${empty.w}px`, height: `${empty.h}px` }"
+          @dragover.prevent="areaDock.hovered.value = empty.id"
+          @dragleave="areaDock.hovered.value = null"
+          @drop.prevent="areaDock.dropInto(empty)"
+        />
+        <div
+          v-for="line in areaDock.dividers.value"
+          :key="`${line.axis}|${line.pos}|${line.start}`"
+          class="area-divider"
+          :class="line.axis"
+          :style="line.axis === 'x' ? { left: `${line.pos}px`, top: `${line.start}px`, height: `${line.end - line.start}px` } : { top: `${line.pos}px`, left: `${line.start}px`, width: `${line.end - line.start}px` }"
+        />
+        <div
+          v-for="chain in areaDock.sashes.value"
+          :key="areaDock.sashKey(chain)"
+          class="area-sash"
+          :class="[chain.axis, { held: areaDock.isHeld(chain) }]"
+          :style="chain.axis === 'x' ? { left: `${chain.pos - 2}px`, top: `${chain.start}px`, height: `${chain.end - chain.start}px` } : { top: `${chain.pos - 2}px`, left: `${chain.start}px`, width: `${chain.end - chain.start}px` }"
+          title="Тянуть — двигать линию · Ctrl — оторвать подсвеченный участок · Shift — через стыки · двойной клик — развести"
+          @pointerdown="areaDock.startSash(chain, $event)"
+          @dblclick="areaDock.partSash(chain, $event)"
+        />
+        <div
+          v-for="corner in areaDock.corners.value"
+          :key="`${corner.x.pos},${corner.y.pos}`"
+          class="area-corner"
+          title="Тянуть — двигать обе линии"
+          :style="{ left: `${corner.x.pos - 5}px`, top: `${corner.y.pos - 5}px` }"
+          @pointerdown="areaDock.startCorner(corner, $event)"
+        />
+      </div>
     </section>
     <Teleport v-for="[name, target] in popouts" :key="name" :to="target.document.body">
       <WindowFrame

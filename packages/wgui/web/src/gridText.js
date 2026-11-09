@@ -12,12 +12,12 @@ const orientations = { h: "HORIZONTAL", v: "VERTICAL" };
 const letters = { HORIZONTAL: "h", VERTICAL: "v" };
 const perpendicular = { h: "v", v: "h" };
 
-function styleText({ tabs = "standard", edge = defaultEdge(tabs) } = {}) {
+export function tabStyleText({ tabs = "standard", edge = defaultEdge(tabs) } = {}) {
   const placed = edge === defaultEdge(tabs) ? "" : `/${edge}`;
   return tabs === "standard" && !placed ? "" : `@${tabs}${placed}`;
 }
 
-function styleFrom(text) {
+export function parseTabStyle(text) {
   if (text === "rail") return { tabs: "icons", edge: "left" };
   if (text === "rail-right") return { tabs: "icons", edge: "right" };
   const [tabs, edge = defaultEdge(tabs)] = text.split("/");
@@ -26,7 +26,7 @@ function styleFrom(text) {
 
 function collapsedText({ collapsed } = {}) {
   if (!collapsed) return "";
-  const before = collapsed.before ? `,${styleText(collapsed.before).slice(1) || "standard"}` : "";
+  const before = collapsed.before ? `,${tabStyleText(collapsed.before).slice(1) || "standard"}` : "";
   return `!${Math.round(collapsed.size)}${before}`;
 }
 
@@ -36,7 +36,7 @@ function groupText(data, styles) {
     const name = isHole(view) ? HoleText : view;
     return data.views.length > 1 && view === data.activeView ? `*${name}` : name;
   });
-  return names.join("+") + styleText(styles[data.id]);
+  return names.join("+") + tabStyleText(styles[data.id]);
 }
 
 function nodeText(node, letter, styles) {
@@ -77,10 +77,10 @@ function parseGroup(text, context) {
     return view;
   });
   if (!views.length || views.some((view) => !view)) throw new Error(`Bad group '${text}'`);
-  if (style || collapsed) context.styles[id] = styleFrom(style ?? "standard");
+  if (style || collapsed) context.styles[id] = parseTabStyle(style ?? "standard");
   if (collapsed) {
     const [expanded, before] = collapsed.split(",");
-    context.styles[id].collapsed = { size: Number(expanded), before: before ? styleFrom(before) : undefined };
+    context.styles[id].collapsed = { size: Number(expanded), before: before ? parseTabStyle(before) : undefined };
   }
   return { type: "leaf", size, data: { id, views, activeView: activeView ?? views[0] } };
 }

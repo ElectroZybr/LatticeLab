@@ -1,13 +1,12 @@
 // Collapsing a group of the grid to the strip of its tabs, by a click on a tab or by dragging a sash past the minimum.
 import { isHole, placeBetween, placeOf } from "./gridText.js";
+import { pinContent, tween as moveLayout, unpinContent } from "./motion.js";
 import { PanelMinimum } from "./panels/registry.js";
 
 const StripVariable = "--dv-tabs-and-actions-container-height";
 const SashReach = 6;
-const SlideMs = 200;
 const CompactFactor = 1.5;
 const GapSize = 200;
-const easeOut = (progress) => 1 - (1 - progress) ** 3;
 const axes = {
   h: { size: "width", minimum: "minimumWidth", maximum: "maximumWidth", floor: PanelMinimum.width, client: "clientX", start: "left", end: "right", across: ["top", "bottom", "clientY"] },
   v: { size: "height", minimum: "minimumHeight", maximum: "maximumHeight", floor: PanelMinimum.height, client: "clientY", start: "top", end: "bottom", across: ["left", "right", "clientX"] },
@@ -39,43 +38,20 @@ export function createCollapse({ dock, styles, restyle, removeGap, addGap, inser
   }
 
   // The content keeps its size and slides with the moving edge, behind the strip of tabs.
-  function pinContent(group, letter, last, amount) {
-    const { style } = group.element.querySelector(".dv-content-container");
-    group.element.classList.add("sliding");
-    if (letter === "h") {
-      style.setProperty("width", `${amount}px`, "important");
-      style.top = style.bottom = "0";
-      style[styles()[group.id]?.edge === "right" ? "left" : "right"] = "0";
-    } else {
-      style.height = `${amount}px`;
-      style.left = style.right = "0";
-      const strip = `${stripSize(group)}px`;
-      const below = styles()[group.id]?.edge === "bottom";
-      if (last) style.top = below ? "0" : strip;
-      else style.bottom = below ? strip : "0";
-    }
+  function pin(group, letter, last, amount) {
+    const edge = styles()[group.id]?.edge;
+    if (letter === "h") return pinContent(group, { width: `${amount}px`, top: "0", bottom: "0", [edge === "right" ? "left" : "right"]: "0" });
+    const strip = `${stripSize(group)}px`;
+    const below = edge === "bottom";
+    pinContent(group, { height: `${amount}px`, left: "0", right: "0", ...(last ? { top: below ? "0" : strip } : { bottom: below ? strip : "0" }) });
   }
 
-  function unpinContent(group) {
-    const { style } = group.element.querySelector(".dv-content-container");
-    group.element.classList.remove("sliding");
-    for (const property of ["width", "height", "top", "bottom", "left", "right"]) style.removeProperty(property);
-  }
-
-  // Its own window: a timer of the main one stops while that window is minimized.
   function tween(group, frame, done) {
-    const view = group.element.ownerDocument.defaultView;
-    const duration = view.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : SlideMs;
-    const started = view.performance.now();
     sliding.add(group);
-    const step = () => {
-      const progress = duration ? Math.min((view.performance.now() - started) / duration, 1) : 1;
-      frame(easeOut(progress));
-      if (progress < 1) return view.requestAnimationFrame(step);
+    moveLayout(group.element.ownerDocument.defaultView, frame, () => {
       sliding.delete(group);
       done?.();
-    };
-    view.requestAnimationFrame(step);
+    });
   }
 
   // The empty place takes or gives the difference when it shares the split, or the group would squeeze another panel.
@@ -104,7 +80,7 @@ export function createCollapse({ dock, styles, restyle, removeGap, addGap, inser
     styles()[group.id] = { ...(styles()[group.id] ?? style), collapsed: { size: expanded, before: across ? undefined : style, letter: place.letter } };
     const { size, minimum } = axes[place.letter];
     const strip = stripSize(group);
-    pinContent(group, place.letter, place.last, group.api[size] - strip);
+    pin(group, place.letter, place.last, group.api[size] - strip);
     group.api.setConstraints({ [minimum]: strip });
     slide(group, place.letter, strip, () => {
       holdStrip(group, place.letter);
@@ -117,7 +93,7 @@ export function createCollapse({ dock, styles, restyle, removeGap, addGap, inser
     const { minimum, maximum, floor } = axes[collapsed.letter];
     const strip = stripSize(group);
     group.element.classList.remove("collapsed");
-    pinContent(group, collapsed.letter, placeIn(group)?.last, collapsed.size - strip);
+    pin(group, collapsed.letter, placeIn(group)?.last, collapsed.size - strip);
     group.api.setConstraints({ [maximum]: Number.MAX_SAFE_INTEGER });
     slide(group, collapsed.letter, collapsed.size, () => {
       group.api.setConstraints({ [minimum]: floor });

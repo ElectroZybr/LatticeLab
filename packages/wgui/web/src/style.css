@@ -151,6 +151,31 @@ code { font-family: var(--font-mono); }
 .header-action { all: unset; display: grid; place-items: center; width: 26px; height: 100%; color: var(--text-muted); cursor: pointer; font-size: 13px; }
 .header-action:hover { color: var(--accent); }
 
+.areas-mode .dv-resize-container { border: none; border-radius: 0; box-shadow: none; }
+.areas-mode [class^="dv-resize-handle-"], .areas-mode .dv-floating-titlebar { display: none; }
+.area-layer { position: absolute; inset: 0; z-index: 5000; pointer-events: none; }
+.area-empty { position: absolute; }
+.dragging .area-empty { pointer-events: auto; }
+.area-empty.over { background: var(--accent-drop); box-shadow: inset 0 0 0 2px var(--accent); }
+.dragging .area-sash, .dragging .area-corner { pointer-events: none; }
+.area-corner { position: absolute; width: 10px; height: 10px; pointer-events: auto; cursor: move; }
+.strip-end-across .dv-drop-target-anchor, .strip-end-along .dv-drop-target-anchor { border: none !important; background: var(--accent) !important; }
+.strip-end-across .dv-drop-target-anchor { height: 2px !important; }
+.strip-end-along .dv-drop-target-anchor { width: 2px !important; }
+.areas-mode .dv-groupview { box-shadow: none; }
+.area-divider { position: absolute; background: var(--border); }
+.area-divider.x { width: 1px; }
+.area-divider.y { height: 1px; }
+.area-sash { position: absolute; pointer-events: auto; }
+.area-sash.x { width: 4px; cursor: ew-resize; }
+.area-sash.y { height: 4px; cursor: ns-resize; }
+.area-sash::after { content: ""; position: absolute; background: transparent; transition: background 0.1s; }
+.area-sash.x::after { top: 0; bottom: 0; left: 1px; width: 2px; }
+.area-sash.y::after { left: 0; right: 0; top: 1px; height: 2px; }
+.area-layer:not(.resizing) .area-sash:hover::after { background: var(--accent); transition-delay: 0.25s; }
+.area-sash.held::after { background: var(--accent); transition-delay: 0s; }
+.dragging .area-sash::after { background: transparent !important; }
+
 .tabs-segments .dv-tabs-and-actions-container { padding: 3px 4px; box-sizing: border-box; }
 .tabs-segments .dv-tab { border-radius: var(--radius-sm); margin-right: 2px; }
 .tabs-segments .dv-tab.dv-active-tab { background: var(--bg-tertiary); }
