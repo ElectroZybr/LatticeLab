@@ -1,18 +1,47 @@
 #include <Lattice/Composition.hpp>
 #include <stdio/IOSubsystem.hpp>
 #include <wgui/Bridge.hpp>
+#include <wgui/Panel.hpp>
 #include <wgui/Workspace.hpp>
+
+namespace {
+auto composePanel(NodeBuild& node) {
+    auto panel = node.construct<Panel>();
+    panel.param("kind", &Panel::kind);
+    return panel;
+}
+
+auto composeWindow(NodeBuild& node) {
+    auto window = node.construct<Window>();
+    window.param("x", &Window::x);
+    window.param("y", &Window::y);
+    window.param("width", &Window::width);
+    window.param("height", &Window::height);
+    window.param("state", &Window::state).choices({"normal", "maximized", "fullscreen"});
+    window.param("grid", &Window::grid);
+    window.param("background", &Window::background);
+    window.param("reference", &Window::reference);
+    window.param("floating", &Window::floating);
+    return window;
+}
+
+constinit const Lattice::Implementation implementations[] = {
+    Lattice::implementation<Panel, composePanel>("Panel"),
+    Lattice::implementation<Window, composeWindow>("Window"),
+};
+}
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "Wgui",
     .name = "Web GUI",
     .version = {0, 1, 0},
     .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}},
+    .implementations = implementations,
 };
 
 extern "C" void compose(NodeBuild root) {
     auto io = root.mount<IOSubsystem>();
-    auto bridge = root.emplace<Wgui::Bridge>("bridge", root.exports(), root.tree(), root.statuses(), root.id());
+    auto bridge = root.emplace<Wgui::Bridge>("bridge", *io.ref().runtime(), root.id());
     bridge.param("tick_ms", bridge->tickMs);
     bridge.param("peak_ms", bridge->peakMs);
     bridge.onMaintain(&Wgui::Bridge::tick);

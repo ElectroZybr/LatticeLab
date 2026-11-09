@@ -6,6 +6,7 @@ import InspectorPanel from "./panels/InspectorPanel.vue";
 import ScenePanel from "./panels/ScenePanel.vue";
 import WindowControls from "./WindowControls.vue";
 import { client } from "./client.js";
+import { decodeGrid, decodeWindow, encodeGrid, encodeWindow, HoleId } from "./gridText.js";
 import { useClient } from "./useClient.js";
 
 // Colors live in style.css as overrides of this theme's variables, so they follow a panel into its own window.
@@ -19,14 +20,18 @@ const dragging = ref(false);
 const mainWindow = window;
 const MinimumWindowWidth = 420;
 const MinimumWindowHeight = 320;
+const Unplaced = -1e9;
 let nextId = 1;
 let composed = false;
 let arranging = false;
 let tabStyles = {};
+const popoutNames = new Map();
+const savedPopouts = new Map();
+const MainWindow = "main";
+const FloatingBorder = 2;
 let saveTimer = 0;
-const HoleId = "background-hole";
-const LayoutVersion = 1;
 const SaveDelayMs = 400;
+const ResizeWaitMs = 500;
 
 const connection = computed(() => {
   if (state.value.error) return { online: false, text: state.value.error };
@@ -34,15 +39,22 @@ const connection = computed(() => {
   return { online: true, text: `Runtime · ${state.value.nodes.length}` };
 });
 
+// A panel is a node of the runtime tree; the view opens at once and leaves if the node is refused.
 function open(component, position) {
-  return api.value.addPanel({
-    id: `${component}-${nextId++}`,
+  const name = `${component}-${nextId++}`;
+  const panel = api.value.addPanel({
+    id: name,
     title: panels[component].title,
     component,
     minimumWidth: 160,
     minimumHeight: 100,
     ...(position ? { position } : {}),
   });
+  client.request("addPanel", { name, kind: component }).catch((failure) => {
+    console.warn("panel was not created", failure.message);
+    panel.api.close();
+  });
+  return panel;
 }
 
 function styleTabs(group, tabs, side) {
@@ -83,26 +95,89 @@ function compose(composition) {
   resizes.forEach((resize) => resize?.());
 }
 
-// Group styles are ours, Dockview does not store them with the grid.
-function restore(saved) {
-  background.value = panels[saved.background] ? saved.background : null;
-  api.value.fromJSON(saved.dockview);
-  tabStyles = { ...saved.tabs };
+function kindOf(name) {
+  return state.value.panels.find((panel) => panel.name === name)?.kind ?? name.replace(/-\d+$/, "");
+}
+
+function panelStates(names) {
+  const entries = names.map((name) => {
+    if (name === HoleId) return [name, { id: name, contentComponent: "hole", title: "" }];
+    const kind = kindOf(name);
+    return [name, { id: name, contentComponent: kind, title: panels[kind]?.title ?? kind }];
+  });
+  return Object.fromEntries(entries);
+}
+
+function firstGroupId(entry) {
+  if (entry.data) return entry.data.id;
+  let node = entry.grid.root;
+  while (node.type === "branch") node = node.data[0];
+  return node.data.id;
+}
+
+// A floating group is "left top width height <grid text>".
+function encodeFloating(entry) {
+  const { left = 0, top = 0, width, height } = entry.position;
+  // Dockview reports the box with its border and takes back the size without it.
+  const inner = (size) => Math.round(size) - FloatingBorder;
+  return `${Math.round(left)} ${Math.round(top)} ${inner(width)} ${inner(height)} ${encodeWindow(entry, tabStyles)}`;
+}
+
+function decodeFloating(text, context, names) {
+  const [left, top, width, height, ...rest] = text.split(" ");
+  const decoded = decodeWindow(rest.join(" "), context);
+  names.push(...decoded.views);
+  return { ...(decoded.data ? { data: decoded.data } : { grid: decoded.grid }), position: { left: +left, top: +top, width: +width, height: +height } };
+}
+
+function placement(window) {
+  return window.x === Unplaced ? { left: 0, top: 0 } : { left: window.x, top: window.y };
+}
+
+function decodePopout(window, context, names) {
+  const decoded = decodeWindow(window.grid, context);
+  names.push(...decoded.views);
+  for (const view of decoded.views) savedPopouts.set(view, window);
+  return {
+    ...(decoded.data ? { data: decoded.data } : { grid: decoded.grid }),
+    url: popoutUrl,
+    gridReferenceGroup: window.reference || undefined,
+    position: { ...placement(window), width: window.width || MinimumWindowWidth, height: window.height || MinimumWindowHeight },
+  };
+}
+
+function restore(main) {
+  background.value = panels[main.background] ? main.background : null;
+  const context = { next: 0, styles: {} };
+  const decoded = decodeGrid(main.grid, context);
+  const names = [...decoded.views];
+  const floatingGroups = main.floating.map((text) => decodeFloating(text, context, names));
+  const popoutGroups = state.value.windows
+    .filter((window) => window.name !== MainWindow && window.grid)
+    .map((window) => decodePopout(window, context, names));
+  api.value.fromJSON({ grid: decoded.grid, panels: panelStates(names), floatingGroups, popoutGroups });
+
+  tabStyles = { ...context.styles };
   for (const group of api.value.groups) {
     const style = tabStyles[group.id];
     if (style) styleTabs(group, style.tabs, style.side);
   }
   const hole = api.value.panels.find((panel) => panel.id === HoleId);
   if (hole) dressHole(hole.group);
+  const alive = new Set(state.value.panels.map((panel) => panel.name));
+  for (const panel of [...api.value.panels]) if (panel.id !== HoleId && !alive.has(panel.id)) panel.api.close();
+  const shown = new Set(api.value.panels.map((panel) => panel.id));
+  for (const name of alive) if (!shown.has(name)) client.request("removePanel", { name }).catch(() => {});
   const numbers = api.value.panels.map((panel) => Number(panel.id.split("-").at(-1))).filter(Number.isFinite);
   nextId = Math.max(0, ...numbers) + 1;
 }
 
 function arrange() {
   arranging = true;
-  const { layout, composition } = state.value;
+  const { composition, windows } = state.value;
+  const main = windows.find((window) => window.name === MainWindow);
   try {
-    if (layout?.version === LayoutVersion) restore(layout);
+    if (main?.grid) restore(main);
     else compose(composition);
   } catch (failure) {
     console.warn("saved layout was not restored", failure);
@@ -113,15 +188,47 @@ function arrange() {
   finishArranging();
 }
 
-// Dockview reports layout changes a little later, and arranging is not the user's edit.
+// Dockview reports layout changes a little later, and arranging is not the user's edit; windows open one after another.
 function finishArranging() {
-  setTimeout(() => (arranging = false), SaveDelayMs);
+  api.value.popoutRestorationPromise.finally(() => setTimeout(() => (arranging = false), SaveDelayMs));
+}
+
+// The grid shrinks by proportions and minimums, so it is built at the size it was saved for.
+function restoreMainWindow(saved) {
+  const size = saved?.width && saved?.height ? { width: saved.width, height: saved.height } : {};
+  const position = saved && saved.x !== Unplaced ? { x: saved.x, y: saved.y } : {};
+  window.wguiWindow?.restore({ ...position, ...size, state: saved?.state });
+  const resized = size.width && (size.width !== window.innerWidth || size.height !== window.innerHeight);
+  if (!window.wguiWindow || !(resized || (saved && saved.state !== "normal"))) return Promise.resolve();
+  return new Promise((resolve) => {
+    window.addEventListener("resize", resolve, { once: true });
+    setTimeout(resolve, ResizeWaitMs);
+  });
+}
+
+function trackWindow(name, target) {
+  target.wguiWindow?.onState((windowState) => client.request("setWindow", { name, state: windowState }).catch(() => {}));
+}
+
+function setWindow(name, windowState) {
+  client.request("setWindow", { name, state: windowState }).catch((failure) => console.warn("window was not saved", failure.message));
 }
 
 function saveLayout() {
-  const groups = new Set(api.value.groups.map((group) => group.id));
-  const tabs = Object.fromEntries(Object.entries(tabStyles).filter(([id]) => groups.has(id)));
-  client.request("saveLayout", { layout: { version: LayoutVersion, background: background.value ?? "", dockview: api.value.toJSON(), tabs } }).catch((failure) => console.warn("layout was not saved", failure.message));
+  const layout = api.value.toJSON();
+  setWindow(MainWindow, {
+    grid: encodeGrid(layout.grid, tabStyles),
+    background: background.value ?? "",
+    floating: (layout.floatingGroups ?? []).map(encodeFloating),
+  });
+  const written = new Set([MainWindow]);
+  for (const entry of layout.popoutGroups ?? []) {
+    const name = popoutNames.get(firstGroupId(entry));
+    if (!name) continue;
+    written.add(name);
+    setWindow(name, { grid: encodeWindow(entry, tabStyles), reference: entry.gridReferenceGroup ?? "" });
+  }
+  for (const { name } of state.value.windows) if (!written.has(name)) client.request("removeWindow", { name }).catch(() => {});
 }
 
 function scheduleSave() {
@@ -133,7 +240,9 @@ function scheduleSave() {
 function resetLayout() {
   clearTimeout(saveTimer);
   arranging = true;
-  client.request("clearLayout").catch(() => {});
+  for (const { name } of state.value.panels) client.request("removePanel", { name }).catch(() => {});
+  for (const { name } of state.value.windows) if (name !== MainWindow) client.request("removeWindow", { name }).catch(() => {});
+  setWindow(MainWindow, { grid: "", background: "", floating: [] });
   api.value.clear();
   tabStyles = {};
   compose(state.value.composition);
@@ -145,9 +254,25 @@ watch(
   ([ready, composition]) => {
     if (!ready || !composition || composed) return;
     composed = true;
-    arrange();
-    ready.onDidLayoutChange(scheduleSave);
-    ready.onDidAddPopoutGroup(({ window: opened }) => watchDrags(opened.document));
+    ready.onDidAddPopoutGroup(({ group, window: opened }) => {
+      // The name outlives the run, unlike the group id: it is what the saved position is found by.
+      const saved = savedPopouts.get(group.panels[0]?.id);
+      const name = saved?.name ?? `popout-${crypto.randomUUID().slice(0, 8)}`;
+      popoutNames.set(group.id, name);
+      opened.wguiWindow?.setName(name);
+      if (saved) opened.wguiWindow?.restore({ state: saved.state });
+      watchDrags(opened.document);
+      trackWindow(name, opened);
+    });
+    restoreMainWindow(state.value.windows.find((candidate) => candidate.name === MainWindow)).then(() => {
+      arrange();
+      ready.onDidLayoutChange(scheduleSave);
+      ready.onDidRemovePanel((panel) => {
+        if (!arranging && panel.id !== HoleId) client.request("removePanel", { name: panel.id }).catch(() => {});
+      });
+      trackWindow("main", window);
+      window.wguiWindow?.show();
+    });
   },
   { immediate: true },
 );

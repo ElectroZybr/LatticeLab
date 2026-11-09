@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 4174 --strictPort",
     "build": "vite build",
+    "test": "node --test tests/",
     "preview": "vite preview --host 127.0.0.1 --port 4174 --strictPort"
   },
   "devDependencies": {

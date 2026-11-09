@@ -16,7 +16,7 @@ class Client {
   #listeners = new Set();
   #connection = connectionFromLocation();
 
-  state = { connected: false, nodes: [], pending: [], revision: 0, selected: null, error: null, composition: null, layout: null };
+  state = { connected: false, nodes: [], pending: [], revision: 0, selected: null, error: null, composition: null, panels: [], windows: [] };
 
   constructor() {
     if (this.#connection.url && this.#connection.token) this.#open();
@@ -80,7 +80,7 @@ class Client {
   async #hello() {
     try {
       const reply = await this.#send("hello", { protocol: Protocol });
-      this.#update({ connected: true, error: null, composition: reply.composition, layout: reply.layout ?? null });
+      this.#update({ connected: true, error: null, composition: reply.composition });
       this.#applySnapshot(reply.snapshot);
       const ids = [...this.#watchers.keys()];
       if (ids.length) await this.#send("watch", { ids, hz: WatchHz });
@@ -97,7 +97,7 @@ class Client {
   }
 
   #applySnapshot(snapshot) {
-    if (snapshot?.nodes) this.#update({ nodes: snapshot.nodes, pending: snapshot.pending, revision: snapshot.revision });
+    if (snapshot?.nodes) this.#update({ nodes: snapshot.nodes, pending: snapshot.pending, panels: snapshot.panels, windows: snapshot.windows, revision: snapshot.revision });
   }
 
   #receive(message) {

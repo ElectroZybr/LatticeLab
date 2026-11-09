@@ -1,6 +1,5 @@
 #include "Workspace.hpp"
 #include "Bridge.hpp"
-#include "LayoutStore.hpp"
 #include "platform/Platform.hpp"
 
 #include <array>
@@ -38,7 +37,6 @@ fs::path findElectron() {
 
 Workspace::Workspace(Bridge& bridge, IOSubsystem& io) : bridge_(bridge) {
     bridge_.setComposition(io.read(moduleRoot() / "composition.toml").root());
-    bridge_.setLayoutStore(LayoutStore(io, fs::path("user") / "workspace.toml"));
 }
 
 void Workspace::run(const std::function<void()>& idle) {
@@ -50,8 +48,13 @@ void Workspace::run(const std::function<void()>& idle) {
 
     Platform::Process electron(findElectron(), {(root / "electron" / "main.cjs").string()},
                                {{"WGUI_URL", bridge_.url()}, {"WGUI_TOKEN", bridge_.token()}});
+    const auto placement = Platform::startPlacement(
+        root / "wgui" / "platform" / "kwin-placement.js", electron.pid(),
+        {[this](const std::string& window) { return bridge_.windowBox(window); },
+         [this](const std::string& window, double x, double y) { bridge_.moveWindow(window, x, y); }});
     while (electron.running() && !stopping_) {
         idle();
+        if (placement) placement->poll();
         std::this_thread::sleep_for(Poll);
     }
     if (!stopping_) {

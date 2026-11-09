@@ -1,5 +1,5 @@
 // Electron main process of Wgui: the local workspace pages under their own origin, no remote content.
-const { app, BrowserWindow, ipcMain, Menu, net, protocol } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, net, protocol, screen } = require("electron");
 const path = require("path");
 const { pathToFileURL } = require("url");
 
@@ -7,6 +7,11 @@ const dist = path.join(__dirname, "..", "web", "dist");
 const origin = "wgui://app";
 const popout = `${origin}/popout.html`;
 const background = "#161618";
+const reportDelayMs = 200;
+const showTimeoutMs = 3000;
+const title = "LatticeLab";
+// Wayland gives an application no position; on KDE the runtime keeps it through KWin.
+const positioned = process.env.XDG_SESSION_TYPE !== "wayland";
 
 // A tab released outside the window opens one after the click has expired; setWindowOpenHandler still limits the address.
 app.commandLine.appendSwitch("disable-popup-blocking");
@@ -24,10 +29,47 @@ const webPreferences = {
 ipcMain.on("wgui-window", (event, command) => {
   const target = BrowserWindow.fromWebContents(event.sender);
   if (!target) return;
-  if (command === "minimize") target.minimize();
+  if (command === "report") reportState(target);
+  else if (command === "show") target.show();
+  else if (command === "minimize") target.minimize();
   else if (command === "close") target.close();
   else if (target.isMaximized()) target.unmaximize();
   else target.maximize();
+});
+
+// KWin tells the windows by this title.
+ipcMain.on("wgui-window-name", (event, name) => BrowserWindow.fromWebContents(event.sender)?.setTitle(`${title} · ${name}`));
+
+function onScreen(x, y, width) {
+  return screen.getAllDisplays().some(({ workArea: area }) => x < area.x + area.width && x + width > area.x && y >= area.y && y < area.y + area.height);
+}
+
+ipcMain.on("wgui-window-restore", (event, { x, y, width, height, state }) => {
+  const target = BrowserWindow.fromWebContents(event.sender);
+  if (!target) return;
+  if (width && height) target.setSize(Math.round(width), Math.round(height));
+  if (positioned && x !== undefined && onScreen(x, y, target.getSize()[0])) target.setPosition(Math.round(x), Math.round(y));
+  if (state === "maximized") target.maximize();
+  else if (state === "fullscreen") target.setFullScreen(true);
+});
+
+// The size to return to: a maximized window still remembers its normal one.
+function reportState(window) {
+  if (window.isDestroyed()) return;
+  const { x, y, width, height } = window.getNormalBounds();
+  const state = window.isFullScreen() ? "fullscreen" : window.isMaximized() ? "maximized" : "normal";
+  window.webContents.send("wgui-window-state", { ...(positioned ? { x, y } : {}), width, height, state });
+}
+
+// Every window, the opened ones too; events come in bursts while a window is being resized.
+app.on("browser-window-created", (_, window) => {
+  window.on("page-title-updated", (event) => event.preventDefault());
+  let timer = 0;
+  const report = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => reportState(window), reportDelayMs);
+  };
+  for (const event of ["resize", "maximize", "unmaximize", "enter-full-screen", "leave-full-screen"]) window.on(event, report);
 });
 
 function serveFile(request) {
@@ -44,19 +86,22 @@ app.whenReady().then(() => {
     height: 800,
     minWidth: 480,
     minHeight: 320,
-    title: "LatticeLab",
+    title,
+    show: false,
     frame: false,
     backgroundColor: background,
     webPreferences,
   });
   window.webContents.setWindowOpenHandler(({ url }) =>
     url === popout
-      ? { action: "allow", overrideBrowserWindowOptions: { frame: false, backgroundColor: background, webPreferences } }
+      ? { action: "allow", overrideBrowserWindowOptions: { title: `${title} — окно`, frame: false, backgroundColor: background, webPreferences } }
       : { action: "deny" },
   );
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   const hash = `url=${encodeURIComponent(process.env.WGUI_URL ?? "")}&token=${encodeURIComponent(process.env.WGUI_TOKEN ?? "")}`;
   window.loadURL(`${origin}/index.html#${hash}`);
+  // The page shows the window once the layout is built; without the runtime it never gets that far.
+  setTimeout(() => window.isDestroyed() || window.show(), showTimeoutMs);
 });
 
 app.on("window-all-closed", () => app.quit());

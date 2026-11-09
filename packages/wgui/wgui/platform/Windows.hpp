@@ -70,6 +70,8 @@ public:
     Process(const Process&) = delete;
     Process& operator=(const Process&) = delete;
 
+    int pid() const noexcept { return static_cast<int>(GetProcessId(process_)); }
+
     bool running() {
         if (WaitForSingleObject(process_, 0) != WAIT_OBJECT_0) return true;
         DWORD code = 0;

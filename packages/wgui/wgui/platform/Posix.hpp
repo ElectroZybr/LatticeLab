@@ -93,6 +93,8 @@ public:
     Process(const Process&) = delete;
     Process& operator=(const Process&) = delete;
 
+    int pid() const noexcept { return pid_; }
+
     bool running() {
         if (finished_) return false;
         int status = 0;

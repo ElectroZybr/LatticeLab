@@ -1,6 +1,7 @@
 #include "Bridge.hpp"
 #include "Inspector.hpp"
-#include "LayoutStore.hpp"
+#include "Instances.hpp"
+#include "Panel.hpp"
 #include "Transport.hpp"
 
 #include <stdio/Json.hpp>
@@ -8,7 +9,6 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
-#include <optional>
 #include <random>
 #include <unordered_map>
 
@@ -43,16 +43,16 @@ struct Bridge::State {
     std::string token = randomToken();
     Transport transport{token};
     Inspector inspector;
+    Instances instances;
     std::unordered_map<uint64_t, Client> clients;
     uint64_t revision = 0;
     std::string structure;
     json snapshot = json::object();
     json composition = json::object();
-    std::optional<LayoutStore> layouts;
     Clock::time_point nextStructure{};
     Clock::time_point peakStart = Clock::now();
 
-    explicit State(Inspector view) : inspector(std::move(view)) {}
+    State(Inspector view, Instances children) : inspector(std::move(view)), instances(std::move(children)) {}
 
     void send(uint64_t client, const json& message) {
         transport.send(client, message.dump(-1, ' ', false, json::error_handler_t::replace));
@@ -64,15 +64,27 @@ struct Bridge::State {
             if (request.value("protocol", 0) != ProtocolVersion)
                 throw Failure(
                     json{{"code", "Protocol"}, {"message", std::format("Server speaks protocol {}", ProtocolVersion)}});
-            return json{{"protocol", ProtocolVersion},
-                        {"snapshot", snapshot},
-                        {"composition", composition},
-                        {"layout", savedLayout()}};
+            return json{{"protocol", ProtocolVersion}, {"snapshot", snapshot}, {"composition", composition}};
         }
         if (op == "tree") return snapshot;
-        if (op == "saveLayout") return saveLayout(request.at("layout"));
-        if (op == "clearLayout") {
-            if (layouts) layouts->clear();
+        if (op == "addPanel") {
+            const auto name = request.at("name").get<std::string>();
+            instances.add("Panel", name);
+            instances.set("Panel", name, json{{"kind", request.at("kind")}});
+            return nullptr;
+        }
+        if (op == "removePanel") {
+            instances.remove("Panel", request.at("name").get<std::string>());
+            return nullptr;
+        }
+        if (op == "setWindow") {
+            const auto name = request.at("name").get<std::string>();
+            if (!instances.has("Window", name)) instances.add("Window", name);
+            instances.set("Window", name, request.at("state"));
+            return nullptr;
+        }
+        if (op == "removeWindow") {
+            instances.remove("Window", request.at("name").get<std::string>());
             return nullptr;
         }
         if (op == "node") return inspector.node(request.at("id").get<Lattice::NodeId>());
@@ -92,23 +104,6 @@ struct Bridge::State {
         if (op == "invoke")
             return inspector.invoke(request.at("id").get<Lattice::ExportId>(), request.value("args", json::array()));
         throw Failure(json{{"code", "Protocol"}, {"message", std::format("Unknown op '{}'", op)}});
-    }
-
-    // A file that cannot be read is the same as none: the client falls back to the composition.
-    json savedLayout() const {
-        if (!layouts) return nullptr;
-        try {
-            const auto layout = layouts->load();
-            return layout ? StdIo::toJson(Lattice::Value(*layout)) : json();
-        } catch (const std::exception&) { return nullptr; }
-    }
-
-    json saveLayout(const json& layout) {
-        const auto value = StdIo::valueFromJson(layout);
-        if (!layouts || !value || !value->is<Lattice::Object>())
-            throw Failure(json{{"code", "Invalid"}, {"message", "The layout cannot be stored"}});
-        layouts->save(value->get<Lattice::Object>());
-        return nullptr;
     }
 
     json watch(Client& client, const json& request) {
@@ -139,7 +134,10 @@ struct Bridge::State {
     void publishStructure(Clock::time_point now) {
         if (now < nextStructure) return;
         nextStructure = now + StructurePeriod;
-        json next{{"nodes", inspector.tree()}, {"pending", inspector.pending()}};
+        json next{{"nodes", inspector.tree()},
+                  {"pending", inspector.pending()},
+                  {"panels", instances.list("Panel")},
+                  {"windows", instances.list("Window")}};
         std::string text = next.dump(-1, ' ', false, json::error_handler_t::replace);
         if (text == structure) return;
         structure = std::move(text);
@@ -176,8 +174,10 @@ struct Bridge::State {
     }
 };
 
-Bridge::Bridge(ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId root)
-    : state_(std::make_unique<State>(Inspector(exports, tree, statuses, root))) {}
+Bridge::Bridge(Lattice::NodeSystem& nodes, Lattice::NodeId root)
+    : state_(std::make_unique<State>(
+          Inspector(ExportsView(nodes), Lattice::TreeView(nodes), Lattice::StatusView(nodes), root),
+          Instances(nodes, root))) {}
 
 Bridge::~Bridge() = default;
 
@@ -189,7 +189,18 @@ void Bridge::setComposition(const Lattice::Object& composition) {
     state_->composition = StdIo::toJson(Lattice::Value(composition));
 }
 
-void Bridge::setLayoutStore(LayoutStore store) { state_->layouts.emplace(std::move(store)); }
+std::optional<Platform::WindowBox> Bridge::windowBox(const std::string& name) const {
+    for (const auto& window : state_->instances.list("Window")) {
+        if (window.at("name") != name || window.value("x", Window::Unplaced) == Window::Unplaced) continue;
+        return Platform::WindowBox{window.at("x"), window.at("y"), window.at("width"), window.at("height")};
+    }
+    return std::nullopt;
+}
+
+void Bridge::moveWindow(const std::string& name, double x, double y) {
+    if (!state_->instances.has("Window", name)) state_->instances.add("Window", name);
+    state_->instances.set("Window", name, json{{"x", x}, {"y", y}});
+}
 
 void Bridge::tick() {
     const auto start = Clock::now();

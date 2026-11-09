@@ -6,21 +6,25 @@
 ## Граница
 
 Слой — инфраструктурные пакеты. Зависит от **StdIo** (формат JSON, чтение `composition.toml`) и Lattice; Shell, Graphics и
-симуляцию не знает. Композиция — в `compose.cpp`, реализация — обычный C++. Сторонние библиотеки: IXWebSocket
-и nlohmann/json. Экспорты `bridge`: параметры `tick_ms` и `peak_ms` — длительность обслуживания
+симуляцию не знает. Композиция — в `compose.cpp`, реализация — обычный C++. Сторонние библиотеки: IXWebSocket,
+nlohmann/json и на Linux `libdbus-1`. Экспорты `bridge`: параметры `tick_ms` и `peak_ms` — длительность обслуживания
 клиентов на host-потоке, последнего тика и самого долгого за секунду.
 
 ```cpp
 void Workspace::run(const std::function<void()>& idle); // Запускает Electron и ждёт его; завершается с закрытием окна.
 void Workspace::requestStop() noexcept;                 // Любой поток: закрыть окно и выйти из run.
 void Bridge::tick();                                    // Host-поток, в maintain: запросы и подписки клиентов.
+std::optional<Platform::WindowBox> Bridge::windowBox(const std::string& name) const; // Host-поток: сохранённые позиция и размер окна.
+void Bridge::moveWindow(const std::string& name, double x, double y);                // Host-поток: записать позицию окна.
 ```
 
 ## Устройство
 
 ```text
 Wgui [service]        Workspace: процесс Electron
-└── Bridge:bridge     запросы и подписки на host-потоке; params tick_ms, peak_ms
+├── Bridge:bridge     запросы и подписки на host-потоке; params tick_ms, peak_ms
+├── Panel:<имя>       открытая панель: param kind и настройки; из каталога, Wgui::Panel
+└── Window:<имя>      окно: params x, y, width, height, state, grid, floating, background, reference; из каталога, Wgui::Window
 electron/main.cjs     главный процесс Electron: страницы по схеме wgui://, только свои файлы
 web/                  Vue и Dockview: client.js — связь, panels/ — дерево и инспектор, style.css — тема
 wgui/platform/        запуск процесса и поиск файлов на каждой ОС
@@ -43,8 +47,21 @@ Electron берётся из `PATH` по именам `electron43` и `electron4
 к фону. `[[group]]` — группа: `side` от края окна или от группы `beside`, `size`, тип закладок `tabs`. Без `background` сцена
 задаётся обычной группой.
 
-Раскладка, собранная пользователем, сохраняется в `user/workspace.toml` через стандартный IO и при запуске заменяет
-`composition.toml`; кнопка «Сбросить» возвращает конфигурацию.
+Раскладка, собранная пользователем, хранится в узлах окон короткой строкой и при запуске заменяет `composition.toml`; кнопка «Сбросить» возвращает конфигурацию:
+
+```yaml
+Window:
+  main:
+    grid: "1200x769 v[h[tree-1@rail:320 hole:880]:384 inspector-2:385]"
+```
+
+`h[...]` и `v[...]` — разрез на колонки или строки, `a+*b` — вкладки группы со звёздочкой у активной, `:385` — размер, `@rail` — тип закладок, `~g1` — место, куда вернётся вынесенная группа. Формат — в `web/src/gridText.js`, проверка — `npm test` в `web`
+
+Панель и окно — узлы дерева: открытие и закрытие панели создают и удаляют узел, настройки сохраняются как обычные параметры, а при запуске `Serializer` пересоздаёт их из каталога. Положение панелей на экране описывает сетка окна, а не дерево.
+
+Окно открывается скрытым, получает сохранённые размер и состояние, и только затем в нём строится сетка: при меньшем размере её пропорции исказились бы минимумами панелей. Для развёрнутого окна хранится обычный размер.
+
+Позиция хранится в `x` и `y` узла окна. На X11, Windows и macOS её читает и задаёт Electron. На Wayland приложение своей позиции не знает, поэтому на KDE это делает скрипт KWin `wgui/platform/kwin-placement.js`: он отличает окна по заголовку и через D-Bus (`wgui/platform/KWin.cpp`, `libdbus-1`) запрашивает сохранённую позицию и сообщает новую. В других сессиях Wayland окна открываются там, где их поставит композитор; окно с позицией вне всех экранов — тоже.
 
 ## Протокол
 
@@ -63,6 +80,8 @@ WebSocket на `127.0.0.1` на случайном порту. Подключе�
 | `node` | `id` | экспорты узла: значения, типы, правила, аргументы |
 | `watch` / `unwatch` | `ids`, `hz` | — |
 | `set` / `reset` | `id`, `value` | — или отказ с кодом параметра (`Type`, `Range`, `Choice`, `Length`, `Invalid`) |
+| `addPanel` / `removePanel` | `name`, `kind` | узел панели создан или удалён |
+| `setWindow` / `removeWindow` | `name`, `state` | узел окна создан при необходимости и обновлён |
 | `invoke` | `id`, `args` | вывод действия: значения; типизированный вид — как `{"view": тип}` |
 
 События без `req`: `{"event": "tree", "snapshot"}` при изменении дерева, статусов и `pending`;

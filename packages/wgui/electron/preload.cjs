@@ -5,4 +5,11 @@ contextBridge.exposeInMainWorld("wguiWindow", {
   minimize: () => ipcRenderer.send("wgui-window", "minimize"),
   maximize: () => ipcRenderer.send("wgui-window", "maximize"),
   close: () => ipcRenderer.send("wgui-window", "close"),
+  show: () => ipcRenderer.send("wgui-window", "show"),
+  restore: (state) => ipcRenderer.send("wgui-window-restore", state),
+  setName: (name) => ipcRenderer.send("wgui-window-name", name),
+  onState: (callback) => {
+    ipcRenderer.on("wgui-window-state", (_, state) => callback(state));
+    ipcRenderer.send("wgui-window", "report");
+  },
 });

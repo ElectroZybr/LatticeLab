@@ -1,4 +1,7 @@
 add_requires("ixwebsocket v12.1.0", {configs = {use_tls = false}})
+if is_plat("linux") then
+    add_requires("pkgconfig::dbus-1", {alias = "dbus-1"})
+end
 
 target("Wgui.core")
     set_kind("static")
@@ -6,6 +9,10 @@ target("Wgui.core")
     add_includedirs(".", {public = true})
     add_defines('WGUI_MODULE_ROOT="' .. os.scriptdir():gsub("\\", "/") .. '"')
     add_packages("ixwebsocket")
+    if is_plat("linux") then
+        add_files("wgui/platform/KWin.cpp")
+        add_packages("dbus-1", {public = true})
+    end
     add_deps("Lattice", "StdIo.core", {public = true})
 
 target("Wgui.web")

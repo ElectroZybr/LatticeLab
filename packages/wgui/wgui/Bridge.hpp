@@ -1,20 +1,21 @@
 #pragma once
 
+#include <Lattice/kernel/NodeSystem.hpp>
 #include <Lattice/kernel/NodeViews.hpp>
 #include <Lattice/kernel/StatusView.hpp>
 #include <Lattice/kernel/TreeView.hpp>
 #include <lattice-tools/Value.hpp>
 #include <memory>
+#include <optional>
 #include <string>
+#include <wgui/platform/Placement.hpp>
 
 namespace Wgui {
-
-class LayoutStore;
 
 // Serves the GUI clients: requests and subscriptions run on the host thread, in tick().
 class Bridge final {
 public:
-    Bridge(ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId root);
+    Bridge(Lattice::NodeSystem& nodes, Lattice::NodeId root);
     ~Bridge();
 
     Bridge(const Bridge&) = delete;
@@ -25,7 +26,10 @@ public:
 
     // The windows and panels at startup; host thread, before the first client.
     void setComposition(const Lattice::Object& composition);
-    void setLayoutStore(LayoutStore store);
+
+    // Positions the windows cannot report themselves; host thread.
+    std::optional<Platform::WindowBox> windowBox(const std::string& name) const;
+    void moveWindow(const std::string& name, double x, double y);
 
     void tick();
 
