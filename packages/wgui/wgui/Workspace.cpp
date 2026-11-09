@@ -1,0 +1,59 @@
+#include "Workspace.hpp"
+#include "platform/Platform.hpp"
+
+#include <array>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <lattice-tools/Exception.hpp>
+#include <string_view>
+#include <thread>
+
+namespace Wgui {
+namespace {
+using Error = Lattice::Exception<Workspace>;
+namespace fs = std::filesystem;
+
+// Majors verified with the workspace; a new one is added after it is checked.
+constexpr std::array SupportedElectron = {std::string_view{"electron43"}, std::string_view{"electron42"}};
+
+constexpr auto Poll = std::chrono::milliseconds(16);
+constexpr auto StopTimeout = std::chrono::seconds(2);
+
+fs::path moduleRoot() {
+    const auto installed = Platform::applicationDirectory() / "packages" / "wgui";
+    return fs::is_regular_file(installed / "electron" / "main.cjs") ? installed : fs::path(WGUI_MODULE_ROOT);
+}
+
+fs::path findElectron() {
+    if (const char* chosen = std::getenv("WGUI_ELECTRON")) return chosen;
+    for (const auto name : SupportedElectron)
+        if (auto found = Platform::findExecutable(std::string(name))) return *found;
+    throw Error("Electron 42 or 43 not found: install electron43 or set WGUI_ELECTRON to its executable");
+}
+}
+
+void Workspace::run(const std::function<void()>& idle) {
+    if (stopping_) return;
+    const auto root = moduleRoot();
+    const auto page = root / "web" / "dist" / "index.html";
+    if (!fs::is_regular_file(page))
+        throw Error("Wgui web resources not found: {}. Run xmake build -y Wgui.web", page.string());
+
+    Platform::Process electron(findElectron(), {(root / "electron" / "main.cjs").string()});
+    while (electron.running() && !stopping_) {
+        idle();
+        std::this_thread::sleep_for(Poll);
+    }
+    if (!stopping_) {
+        if (electron.exitCode() != 0) throw Error("Electron exited with code {}", electron.exitCode());
+        return;
+    }
+
+    // The destructor kills what has not stopped by itself.
+    electron.terminate();
+    const auto deadline = std::chrono::steady_clock::now() + StopTimeout;
+    while (electron.running() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(Poll);
+}
+
+}

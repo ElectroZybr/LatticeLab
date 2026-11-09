@@ -112,6 +112,14 @@ function main(version, output)
     for _, directory in ipairs({"assets", "config"}) do os.cp(directory, path.join(root, directory)) end
     for _, directory in ipairs(os.dirs("libs/*/shaders")) do os.cp(directory, path.join(root, directory)) end
     for _, directory in ipairs(os.dirs("packages/*/shaders")) do os.cp(directory, path.join(root, directory)) end
+    if project.target("Wgui") then
+        local web = "packages/wgui/web/dist"
+        assert(os.isfile(path.join(web, "index.html")), "build Wgui web assets: xmake build -y Wgui.web")
+        os.cp(web, path.join(root, web))
+        os.cp("packages/wgui/electron", path.join(root, "packages/wgui/electron"))
+        os.cp("packages/wgui/THIRD_PARTY_NOTICES.txt", path.join(root, "packages/wgui/THIRD_PARTY_NOTICES.txt"))
+        os.cp("packages/wgui/lattice.toml", path.join(root, "packages/wgui/lattice.toml"))
+    end
     os.cp("lattice.toml", path.join(root, "lattice.toml"))
     os.cp("LICENSE", path.join(root, "LICENSE"))
     io.writefile(path.join(root, "README.txt"), "Run LatticeLab from this directory. User settings are stored in user/.\n")

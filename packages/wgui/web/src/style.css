@@ -1,0 +1,73 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #dfdfeb;
+  background: #15151c;
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+.workspace {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px;
+}
+.brand {
+  font-weight: 650;
+  font-size: 20px;
+}
+.brand span {
+  margin-left: 10px;
+  color: #9292a8;
+  font-size: 13px;
+  font-weight: 400;
+}
+button {
+  border: 1px solid #615584;
+  border-radius: 6px;
+  padding: 8px 12px;
+  background: #383047;
+  color: #f1eaff;
+  cursor: pointer;
+}
+button:hover {
+  background: #4a3d60;
+}
+button:focus-visible {
+  outline: 2px solid #c6a5ff;
+  outline-offset: 3px;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.dock-area {
+  flex: 1;
+  min-height: 0;
+  margin: 0 12px;
+  border: 1px solid #32323f;
+}
+.empty-panel {
+  height: 100%;
+  background: #1c1c25;
+}
+.watermark {
+  color: #9292a8;
+  padding: 20px;
+  text-align: center;
+}
+footer {
+  padding: 10px 16px;
+  color: #9292a8;
+  font-size: 12px;
+}
