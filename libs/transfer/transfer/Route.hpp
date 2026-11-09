@@ -29,7 +29,7 @@ public:
     // The failure of the hop nearest to the source; a later version may still go through.
     std::exception_ptr error() const;
     std::size_t hops() const noexcept { return links_.size(); }
-    const Link& hop(std::size_t index) const;
+    Link& hop(std::size_t index) const;
 
     void close();
     Completion drain() const; // every hop is over

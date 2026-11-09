@@ -1,6 +1,7 @@
 #include <lattice-test/Tests.hpp>
 // A Route between two nodes: both halves on two Endpoints in one thread, a device on each end.
 #include <chrono>
+#include <cmath>
 #include <nodes/Carry.hpp>
 #include <transfercpu/Domain.hpp>
 
@@ -38,7 +39,9 @@ TEST(Nodes_carryReachesTheDeviceOfTheOtherNode, Ends) {
         for (int version = 1; version <= 2; ++version) {
             carry.send([&](std::size_t index) { return pattern(index, version); });
             fixture.serve(carry, sink, [&] { return carry.arrived(); });
-            CHECK(carry.finish() > 0, "version arrives");
+            const auto legs = carry.finish();
+            CHECK(legs.total > 0 && std::abs(legs.down + legs.network + legs.up - legs.total) < 1e-9,
+                  "the legs add up to the whole way");
             const auto read = sink.read();
             REQUIRE(read.has_value() && read->storage().domain() == Transfer::DomainId{11}, "on that device");
             const auto bytes = Transfer::Cpu::map(*read);

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -279,6 +280,33 @@ Topology::DomainId domainOf(const Topology::Graph& graph, std::string_view text)
     const auto found = graph.find({std::string{text.substr(0, dot)}, std::string{text.substr(dot + 1)}});
     if (!found) throw std::runtime_error(std::format("no domain {}", text));
     return *found;
+}
+
+// A real transfer next to what the graph expected of it, leg by leg.
+struct CarryReport {
+    struct Leg {
+        std::string name;
+        Topology::Seconds expected{};
+        Topology::Seconds actual{};
+    };
+    std::string from, to, size;
+    bool found = false;
+    std::vector<Leg> legs;
+    Leg total;
+};
+
+std::string text(const CarryReport& report) {
+    auto out = std::format("{} → {}  {}\n{:<16}{:>12}{:>12}{:>9}\n", report.from, report.to, report.size, "", "route",
+                           "carry", "ratio");
+    const auto line = [&](const CarryReport::Leg& leg) {
+        const bool known = report.found && leg.expected.count() > 0;
+        out += std::format("{:<16}{:>12}{:>12}{:>9}\n", leg.name, known ? span(leg.expected) : "—", span(leg.actual),
+                           known ? std::format("×{:.2f}", leg.actual / leg.expected) : "—");
+    };
+    for (const auto& leg : report.legs)
+        if (leg.expected.count() > 0 || leg.actual.count() > 0) line(leg);
+    line(report.total);
+    return out;
 }
 
 Nodes::Summary describe(Lattice::NodeSystem& runtime, Lattice::NodeId self) {
@@ -904,16 +932,32 @@ extern "C" void compose(NodeBuild root) {
                 uint32_t channel;
                 ~Stop() { network->stopPull(id, channel); }
             } stop{network, *id, channel};
-            Nodes::Carry carry{network->dataPeer(*id), channel, bytesOf(size), *device};
-            std::vector<double> times;
+            const auto bytes = bytesOf(size);
+            Nodes::Carry carry{network->dataPeer(*id), channel, bytes, *device};
+            std::vector<Nodes::Carry::Legs> rounds;
             for (int round = 0; round < 5; ++round) {
                 carry.send([round](std::size_t index) { return std::byte(index * 31 + round); });
                 wait([&] { return carry.arrived(); }, [&] { carry.serve(); });
-                times.push_back(carry.finish());
+                rounds.push_back(carry.finish());
             }
-            std::ranges::sort(times);
-            context.emit(Lattice::Value{
-                std::format("{} → {}  {}  {}", from, to, size, span(Topology::Seconds{times[times.size() / 2]}))});
+            const auto median = [&](double Nodes::Carry::Legs::* leg) {
+                std::vector<double> times;
+                for (const auto& round : rounds) times.push_back(round.*leg);
+                std::ranges::sort(times);
+                return Topology::Seconds{times[times.size() / 2]};
+            };
+            // What the graph expects of the same way, leg by leg.
+            const auto& graph = self.graph();
+            const auto route = graph.route(domainOf(graph, self.node() + "." + start), domainOf(graph, to), bytes);
+            CarryReport report{.from = from, .to = to, .size = size, .found = route.found};
+            std::array<Topology::Seconds, 3> expected{};
+            for (const auto& hop : route.hops)
+                expected[hop.from.node != hop.to.node ? 1 : hop.from.node == self.node() ? 0 : 2] += hop.time;
+            report.legs = {{"device → host", expected[0], median(&Nodes::Carry::Legs::down)},
+                           {"network", expected[1], median(&Nodes::Carry::Legs::network)},
+                           {"host → device", expected[2], median(&Nodes::Carry::Legs::up)}};
+            report.total = {"total", route.time, median(&Nodes::Carry::Legs::total)};
+            context.emit(Lattice::Value{text(report)});
         },
         {"from", "to", "size"});
     topology.action<std::string, std::string, std::string>(

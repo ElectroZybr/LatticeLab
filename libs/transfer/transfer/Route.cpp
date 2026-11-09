@@ -46,7 +46,7 @@ std::exception_ptr Route::error() const {
     return nullptr;
 }
 
-const Link& Route::hop(std::size_t index) const {
+Link& Route::hop(std::size_t index) const {
     if (index >= links_.size()) throw Error("A Route of {} hops has no hop {}", links_.size(), index);
     return *links_[index];
 }
