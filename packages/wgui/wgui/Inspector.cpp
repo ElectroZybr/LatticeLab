@@ -1,0 +1,156 @@
+#include "Inspector.hpp"
+#include "Json.hpp"
+
+#include <stdio/Json.hpp>
+
+#include <array>
+#include <format>
+
+namespace Wgui {
+namespace {
+using nlohmann::json;
+
+constexpr std::array StateNames = {"ready", "connecting", "stalled", "lost", "failed", "left", "offline"};
+constexpr std::array ErrorCodes = {"Type", "Range", "Choice", "Length", "Invalid"};
+
+Failure failure(std::string_view code, std::string message) {
+    return Failure(json{{"code", code}, {"message", std::move(message)}});
+}
+
+json rulesToJson(const Lattice::ParamRules& rules) {
+    json result = json::object();
+    if (rules.min) result["min"] = *rules.min;
+    if (rules.max) result["max"] = *rules.max;
+    if (rules.maxLength) result["maxLength"] = *rules.maxLength;
+    if (!rules.choices.empty()) {
+        result["choices"] = json::array();
+        for (const auto& choice : rules.choices) result["choices"].push_back(StdIo::toJson(choice));
+    }
+    return result;
+}
+}
+
+Inspector::Inspector(ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId root)
+    : exports_(exports), tree_(tree), statuses_(statuses), root_(tree.root(root)) {}
+
+json Inspector::tree() const {
+    json nodes = json::array();
+    for (const auto& entry : tree_.subtree(root_)) {
+        const auto info = tree_.info(entry.id);
+        json node{{"id", info.id},
+                  {"parent", info.parent},
+                  {"depth", entry.depth},
+                  {"name", info.name},
+                  {"type", info.type},
+                  {"implementation", info.implementation},
+                  {"retiring", info.state == Lattice::NodeState::Retiring}};
+        if (const auto status = statuses_.status(entry.id))
+            node["status"] =
+                json{{"state", StateNames[static_cast<size_t>(status->state)]}, {"detail", status->detail}};
+        nodes.push_back(std::move(node));
+    }
+    return nodes;
+}
+
+json Inspector::pending() const {
+    json choices = json::array();
+    for (const auto& choice : exports_.pending())
+        choices.push_back(json{
+            {"branch", choice.branch}, {"param", choice.param}, {"name", choice.name}, {"options", choice.options}});
+    return choices;
+}
+
+json Inspector::describe(Lattice::ExportId id) const {
+    json result{{"id", id}, {"name", exports_.name(id)}};
+    if (exports_.kind(id) == Lattice::ExportKind::Param) {
+        result["kind"] = "param";
+        const auto current = exports_.value(id);
+        result["value"] = current ? StdIo::toJson(*current) : json();
+        result["type"] = current ? json(typeName(*current)) : json();
+        result["rules"] = rulesToJson(exports_.rules(id));
+        return result;
+    }
+    result["kind"] = "action";
+    result["required"] = exports_.requiredArguments(id);
+    json arguments = json::array();
+    const auto types = exports_.argumentTypes(id);
+    const auto names = exports_.argumentNames(id);
+    for (size_t i = 0; i < types.size(); ++i)
+        arguments.push_back(json{{"name", i < names.size() ? names[i] : ""}, {"type", typeName(types[i])}});
+    result["arguments"] = std::move(arguments);
+    return result;
+}
+
+json Inspector::node(Lattice::NodeId id) const {
+    if (!tree_.contains(id)) throw failure("NotFound", std::format("No node #{}", id));
+    const auto info = tree_.info(id);
+    json exports = json::array();
+    for (const auto exportId : exports_.owned(id)) exports.push_back(describe(exportId));
+    return json{{"id", id},
+                {"path", tree_.path(id)},
+                {"name", info.name},
+                {"type", info.type},
+                {"implementation", info.implementation},
+                {"exports", std::move(exports)}};
+}
+
+json Inspector::value(Lattice::ExportId id) const {
+    const auto current = exports_.value(id);
+    return current ? StdIo::toJson(*current) : json();
+}
+
+Lattice::ResolvedExport Inspector::resolve(Lattice::ExportId id) const {
+    const auto resolved = exports_.resolveExport(id);
+    if (!resolved) throw failure("NotFound", std::format("No export #{}", id));
+    return resolved;
+}
+
+void Inspector::set(Lattice::ExportId id, const json& value) const {
+    const auto resolved = resolve(id);
+    if (!resolved.set) throw failure("Type", "Not a param");
+    const auto shape = exports_.value(id);
+    const auto converted = shape ? fromJson(value, *shape) : std::nullopt;
+    if (!converted) throw failure("Type", std::format("Expected {}", shape ? typeName(*shape) : "a value"));
+    const auto result = exports_.set(resolved, *converted);
+    if (result) return;
+    const auto& rejection = result.rejection();
+    throw Failure(json{{"code", ErrorCodes[static_cast<size_t>(rejection.code)]},
+                       {"message", rejection.message},
+                       {"begin", rejection.begin},
+                       {"end", rejection.end},
+                       {"expected", rejection.expected}});
+}
+
+void Inspector::reset(Lattice::ExportId id) const {
+    const auto resolved = resolve(id);
+    if (!resolved.set) throw failure("Type", "Not a param");
+    exports_.reset(resolved);
+}
+
+json Inspector::invoke(Lattice::ExportId id, const json& arguments) const {
+    const auto resolved = resolve(id);
+    if (!resolved.invoke) throw failure("Type", "Not an action");
+    if (!arguments.is_array() || arguments.size() < resolved.requiredArguments ||
+        arguments.size() > resolved.argumentTypes.size())
+        throw failure("Type", std::format("Expected {} to {} arguments", resolved.requiredArguments,
+                                          resolved.argumentTypes.size()));
+    std::vector<Lattice::Value> values;
+    for (size_t i = 0; i < arguments.size(); ++i) {
+        auto converted = fromJson(arguments[i], resolved.argumentTypes[i]);
+        if (!converted)
+            throw failure("Type", std::format("Argument {}: expected {}", i + 1, typeName(resolved.argumentTypes[i])));
+        values.push_back(std::move(*converted));
+    }
+    Lattice::ActionContext context;
+    resolved.invoke(resolved.object, context, values);
+    json output = json::array();
+    for (const auto& item : context.output()) {
+        if (const auto* value = std::get_if<Lattice::Value>(&item))
+            output.push_back(StdIo::toJson(*value));
+        else
+            output.push_back(json{{"view", std::get<Lattice::ActionView>(item).type()}});
+    }
+    return output;
+}
+
+}

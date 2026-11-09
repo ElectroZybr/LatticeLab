@@ -1,0 +1,16 @@
+# Панели окна при запуске. background — панель на слое под остальными; без него сцена может быть обычной группой.
+background = "scene"
+
+# edge: left, right, top, bottom; без него — группа в центре.
+# tabs: standard, rail (вертикальные у края), segments, title (только заголовок), none.
+[[group]]
+edge = "left"
+size = 320
+tabs = "rail"
+panels = ["tree"]
+
+[[group]]
+edge = "right"
+size = 360
+tabs = "title"
+panels = ["inspector"]

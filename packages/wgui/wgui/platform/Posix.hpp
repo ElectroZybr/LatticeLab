@@ -13,6 +13,7 @@
 #include <spawn.h>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -54,7 +55,15 @@ inline std::optional<std::filesystem::path> findExecutable(const std::string& na
 
 class Process final {
 public:
-    Process(const std::filesystem::path& program, const std::vector<std::string>& arguments) {
+    Process(const std::filesystem::path& program, const std::vector<std::string>& arguments,
+            const std::vector<std::pair<std::string, std::string>>& environment) {
+        std::vector<std::string> added;
+        for (const auto& [key, value] : environment) added.push_back(key + "=" + value);
+        std::vector<char*> envp;
+        for (char** entry = environ; *entry; ++entry) envp.push_back(*entry);
+        for (auto& entry : added) envp.push_back(entry.data());
+        envp.push_back(nullptr);
+
         std::string name = program.string();
         std::vector<char*> argv{name.data()};
         std::vector<std::string> copies = arguments;
@@ -69,7 +78,7 @@ public:
             posix_spawn_file_actions_addopen(&actions, stream, "/dev/null", O_RDWR, 0);
         posix_spawnattr_setpgroup(&attributes, 0);
         posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
-        const int error = posix_spawn(&pid_, name.c_str(), &actions, &attributes, argv.data(), environ);
+        const int error = posix_spawn(&pid_, name.c_str(), &actions, &attributes, argv.data(), envp.data());
         posix_spawn_file_actions_destroy(&actions);
         posix_spawnattr_destroy(&attributes);
         if (error) throw Lattice::Exception<Process>("Could not start {}: error {}", name, error);

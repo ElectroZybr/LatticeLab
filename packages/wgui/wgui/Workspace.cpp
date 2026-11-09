@@ -1,4 +1,5 @@
 #include "Workspace.hpp"
+#include "Bridge.hpp"
 #include "platform/Platform.hpp"
 
 #include <array>
@@ -6,6 +7,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <lattice-tools/Exception.hpp>
+#include <stdio/IOSubsystem.hpp>
 #include <string_view>
 #include <thread>
 
@@ -33,6 +35,10 @@ fs::path findElectron() {
 }
 }
 
+Workspace::Workspace(Bridge& bridge, IOSubsystem& io) : bridge_(bridge) {
+    bridge_.setComposition(io.read(moduleRoot() / "composition.toml").root());
+}
+
 void Workspace::run(const std::function<void()>& idle) {
     if (stopping_) return;
     const auto root = moduleRoot();
@@ -40,7 +46,8 @@ void Workspace::run(const std::function<void()>& idle) {
     if (!fs::is_regular_file(page))
         throw Error("Wgui web resources not found: {}. Run xmake build -y Wgui.web", page.string());
 
-    Platform::Process electron(findElectron(), {(root / "electron" / "main.cjs").string()});
+    Platform::Process electron(findElectron(), {(root / "electron" / "main.cjs").string()},
+                               {{"WGUI_URL", bridge_.url()}, {"WGUI_TOKEN", bridge_.token()}});
     while (electron.running() && !stopping_) {
         idle();
         std::this_thread::sleep_for(Poll);

@@ -49,7 +49,8 @@ flowchart TD
     Serialization --> StdIo & Data
     Serialization -. цикл .- StdIo
     Shell --> StdIo & Actions
-    StdIo & Actions & CLI & Checks & Wgui --> Lattice
+    StdIo & Actions & CLI & Checks --> Lattice
+    Wgui --> StdIo
     CLI --> Async
 
     %% симуляция над пакетами, инфраструктурные пакеты над библиотеками

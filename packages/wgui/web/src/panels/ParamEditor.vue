@@ -1,0 +1,45 @@
+<script setup>
+import { computed } from "vue";
+import ValueInput from "./ValueInput.vue";
+import { isNumeric, vectorSize } from "./format.js";
+
+const props = defineProps({ type: String, rules: Object, value: null });
+const emit = defineEmits(["commit", "invalid"]);
+
+const size = computed(() => vectorSize(props.type));
+const hasRange = computed(() => isNumeric(props.type) && props.rules.min !== undefined && props.rules.max !== undefined);
+const step = computed(() => (props.type === "int" ? 1 : (props.rules.max - props.rules.min) / 1000));
+
+function commitComponent(index, component) {
+  const current = props.value ?? Array(size.value).fill(0);
+  emit("commit", current.map((old, i) => (i === index ? component : old)));
+}
+
+function commitChoice(text) {
+  emit("commit", isNumeric(props.type) ? Number(text) : text);
+}
+</script>
+
+<template>
+  <select v-if="rules.choices" :value="String(value ?? '')" @change="commitChoice($event.target.value)">
+    <option v-for="choice in rules.choices" :key="String(choice)">{{ choice }}</option>
+  </select>
+  <input v-else-if="type === 'bool'" type="checkbox" :checked="!!value" @change="emit('commit', $event.target.checked)" />
+  <div v-else-if="size" class="vector">
+    <ValueInput
+      v-for="index in size"
+      :key="index"
+      type="float"
+      :value="value?.[index - 1]"
+      :width="64"
+      @commit="commitComponent(index - 1, $event)"
+      @invalid="emit('invalid', $event)"
+    />
+  </div>
+  <div v-else-if="hasRange" class="range">
+    <input type="range" :min="rules.min" :max="rules.max" :step="step" :value="value ?? rules.min" @change="emit('commit', Number($event.target.value))" />
+    <ValueInput :type="type" :value="value" :width="88" @commit="emit('commit', $event)" @invalid="emit('invalid', $event)" />
+  </div>
+  <code v-else-if="type === 'array' || type === 'object'" class="readonly">{{ JSON.stringify(value) }}</code>
+  <ValueInput v-else :type="type" :value="value" @commit="emit('commit', $event)" @invalid="emit('invalid', $event)" />
+</template>

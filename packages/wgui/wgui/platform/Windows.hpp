@@ -10,6 +10,7 @@
 #include <lattice-tools/Exception.hpp>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Wgui::Platform {
@@ -37,14 +38,22 @@ inline std::optional<std::filesystem::path> findExecutable(const std::string& na
 
 class Process final {
 public:
-    Process(const std::filesystem::path& program, const std::vector<std::string>& arguments) {
+    Process(const std::filesystem::path& program, const std::vector<std::string>& arguments,
+            const std::vector<std::pair<std::string, std::string>>& environment) {
+        std::wstring block;
+        const LPWCH current = GetEnvironmentStringsW();
+        for (LPCWSTR entry = current; *entry; entry += wcslen(entry) + 1) block.append(entry).push_back(L'\0');
+        FreeEnvironmentStringsW(current);
+        for (const auto& [key, value] : environment) block.append(widen(key + "=" + value)).push_back(L'\0');
+        block.push_back(L'\0');
         std::wstring command = L"\"" + program.wstring() + L"\"";
         for (const auto& argument : arguments) command += L" \"" + widen(argument) + L"\"";
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         PROCESS_INFORMATION information{};
-        if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
-                            nullptr, &startup, &information))
+        if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE,
+                            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, block.data(), nullptr, &startup,
+                            &information))
             throw Lattice::Exception<Process>("Could not start {}: error {}", program.string(), GetLastError());
         CloseHandle(information.hThread);
         process_ = information.hProcess;

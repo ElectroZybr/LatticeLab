@@ -119,6 +119,7 @@ function main(version, output)
         os.cp("packages/wgui/electron", path.join(root, "packages/wgui/electron"))
         os.cp("packages/wgui/THIRD_PARTY_NOTICES.txt", path.join(root, "packages/wgui/THIRD_PARTY_NOTICES.txt"))
         os.cp("packages/wgui/lattice.toml", path.join(root, "packages/wgui/lattice.toml"))
+        os.cp("packages/wgui/composition.toml", path.join(root, "packages/wgui/composition.toml"))
     end
     os.cp("lattice.toml", path.join(root, "lattice.toml"))
     os.cp("LICENSE", path.join(root, "LICENSE"))

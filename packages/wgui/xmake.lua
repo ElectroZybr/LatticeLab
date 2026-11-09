@@ -1,9 +1,12 @@
+add_requires("ixwebsocket v12.1.0", {configs = {use_tls = false}})
+
 target("Wgui.core")
     set_kind("static")
     add_files("wgui/*.cpp")
     add_includedirs(".", {public = true})
     add_defines('WGUI_MODULE_ROOT="' .. os.scriptdir():gsub("\\", "/") .. '"')
-    add_deps("Lattice") -- header-only Exception; the implementation does not use runtime
+    add_packages("ixwebsocket")
+    add_deps("Lattice", "StdIo.core", {public = true})
 
 target("Wgui.web")
     set_kind("phony")
@@ -13,7 +16,7 @@ target("Wgui.web")
         local web = path.join(target:scriptdir(), "web")
         local files = table.join(os.files(path.join(web, "src/**")), {
             path.join(web, "package.json"), path.join(web, "package-lock.json"),
-            path.join(web, "index.html"), path.join(web, "vite.config.js")
+            path.join(web, "index.html"), path.join(web, "popout.html"), path.join(web, "vite.config.js")
         })
         depend.on_changed(function ()
             local npm = assert(find_tool("npm"), "Wgui web assets require Node.js 22.12+ and npm")
@@ -27,3 +30,9 @@ target("Wgui")
     set_kind("shared")
     add_files("compose.cpp")
     add_deps("Wgui.core", "Wgui.web")
+
+target("Wgui.tests")
+    add_rules("lab.test")
+    add_files("tests/*.cpp")
+    add_packages("ixwebsocket")
+    add_deps("Wgui.core")
