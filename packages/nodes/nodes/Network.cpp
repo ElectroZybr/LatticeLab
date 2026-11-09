@@ -1,4 +1,5 @@
 #include "Network.hpp"
+#include "PullSink.hpp"
 
 #include <cstring>
 #include <format>
@@ -61,6 +62,9 @@ Async::Result<T> failed(std::string text) {
 }
 
 }
+
+Network::Network(Network&&) = default;
+Network::~Network() = default;
 
 Network::Network(std::string name, std::vector<Control::PackageVersion> packages, Run run, KeysSource keys)
     : name(std::move(name)), keysSource_(std::move(keys)), run_(std::move(run)) {

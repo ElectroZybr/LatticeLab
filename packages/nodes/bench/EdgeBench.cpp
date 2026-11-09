@@ -14,6 +14,7 @@
 #include <transferwgpu/Transport.hpp>
 
 #include "../nodes/Network.hpp"
+#include "../nodes/PullSink.hpp"
 
 namespace Nodes::EdgeBench {
 

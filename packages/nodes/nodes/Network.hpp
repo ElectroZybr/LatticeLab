@@ -16,9 +16,9 @@
 #include <control/Handshake.hpp>
 #include <fabric/Endpoint.hpp>
 
-#include "PullSink.hpp"
-
 namespace Nodes {
+
+class PullSink;
 
 /**
  @brief This node in the network of nodes: listens, connects, answers and asks.
@@ -72,6 +72,8 @@ public:
     using KeysSource = std::function<Control::Keys()>;
 
     Network(std::string name, std::vector<Control::PackageVersion> packages, Run run, KeysSource keys);
+    Network(Network&&);
+    ~Network();
 
     /// This node for its peers and in the tree: fixed when the node is built.
     const std::string name;

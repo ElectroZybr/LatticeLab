@@ -4,6 +4,7 @@
 #include <nodes/KnownNodes.hpp>
 #include <nodes/Network.hpp>
 #include <nodes/Piece.hpp>
+#include <nodes/PullSink.hpp>
 #include <nodes/Session.hpp>
 #include <nodes/Summary.hpp>
 #include <chrono>
