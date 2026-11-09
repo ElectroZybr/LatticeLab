@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { test } from "node:test";
-import { encodeGrid, decodeGrid, encodeWindow, decodeWindow } from "../src/gridText.js";
+import { encodeGrid, decodeGrid, encodeWindow, decodeWindow, placeOf } from "../src/gridText.js";
 test("the grid text survives a round trip", () => {
 const leaf = (id, views, activeView, size) => ({ type: "leaf", size, data: { id, views, activeView } });
 const grid = { width: 1200, height: 769, orientation: "VERTICAL", root: { type: "branch", size: 1200, data: [
@@ -27,4 +27,23 @@ test("a new group does not take the id of a return place", () => {
   const ids = grid.root.data.map((node) => node.data.id);
   assert.equal(new Set(ids).size, 3);
   assert.equal(ids[1], "g0");
+});
+
+test("a collapsed group keeps the size and the tabs to return to", () => {
+  const text = "1000x700 h[a-1@rail:30!320 b-2@rail-right:30!280,title hole:940]";
+  const { grid, styles } = decodeGrid(text);
+  assert.equal(encodeGrid(grid, styles), text);
+  const [a, b] = grid.root.data;
+  assert.equal(a.size, 30);
+  assert.deepEqual(styles[a.data.id].collapsed, { size: 320, before: undefined });
+  assert.equal(styles[b.data.id].collapsed.before.tabs, "title");
+});
+
+test("a group is placed by the split that holds it", () => {
+  const { grid } = decodeGrid("100x100 h[v[a-1:50 b-2:50]:50 c-3:50]");
+  const [column, c] = grid.root.data;
+  assert.deepEqual(placeOf(grid, column.data[0].data.id), { letter: "v", last: false, hasSplit: false, neighbours: [column.data[1].data.id] });
+  assert.deepEqual(placeOf(grid, column.data[1].data.id), { letter: "v", last: true, hasSplit: false, neighbours: [column.data[0].data.id] });
+  assert.deepEqual(placeOf(grid, c.data.id), { letter: "h", last: true, hasSplit: true, neighbours: [] });
+  assert.equal(placeOf(decodeGrid("100x100 h[a-1]").grid, "g0"), null);
 });

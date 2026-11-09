@@ -1,3 +1,9 @@
+<script>
+import { FolderTree } from "lucide-vue-next";
+
+export const panel = { kind: "tree", title: "Дерево", icon: FolderTree };
+</script>
+
 <script setup>
 import { computed, ref } from "vue";
 import { client } from "../client.js";

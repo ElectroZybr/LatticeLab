@@ -1,17 +1,16 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { DockviewVue, getPanelData, themeAbyss } from "dockview-vue";
-import TreePanel from "./panels/TreePanel.vue";
-import InspectorPanel from "./panels/InspectorPanel.vue";
-import ScenePanel from "./panels/ScenePanel.vue";
+import { panels, PanelMinimum } from "./panels/registry.js";
 import WindowControls from "./WindowControls.vue";
+import PanelTab from "./PanelTab.vue";
 import { client } from "./client.js";
+import { createCollapse } from "./collapse.js";
 import { decodeGrid, decodeWindow, encodeGrid, encodeWindow, HoleId } from "./gridText.js";
 import { useClient } from "./useClient.js";
 
 // Colors live in style.css as overrides of this theme's variables, so they follow a panel into its own window.
-const theme = { ...themeAbyss, name: "lattice", dndOverlayBorder: "2px solid var(--accent)" };
-const panels = { tree: { title: "Дерево", view: TreePanel }, inspector: { title: "Инспектор", view: InspectorPanel }, scene: { title: "Сцена", view: ScenePanel } };
+const theme = { ...themeAbyss, name: "lattice", dndOverlayBorder: "2px solid var(--accent)", dndTabIndicator: "line" };
 
 const state = useClient();
 const api = ref(null);
@@ -46,8 +45,8 @@ function open(component, position) {
     id: name,
     title: panels[component].title,
     component,
-    minimumWidth: 160,
-    minimumHeight: 100,
+    minimumWidth: PanelMinimum.width,
+    minimumHeight: PanelMinimum.height,
     ...(position ? { position } : {}),
   });
   client.request("addPanel", { name, kind: component }).catch((failure) => {
@@ -57,9 +56,13 @@ function open(component, position) {
   return panel;
 }
 
+const collapse = createCollapse({ dock: () => api.value, styles: () => tabStyles, restyle: styleTabs });
+
 function styleTabs(group, tabs, side) {
+  group.element.classList.remove(`tabs-${tabStyles[group.id]?.tabs}`);
   tabStyles[group.id] = { tabs, side };
   group.element.classList.add(`tabs-${tabs}`);
+  group.element.classList.toggle("tabs-at-right", side === "right");
   group.api.setHeaderPosition(tabs === "rail" ? (side === "right" ? "right" : "left") : "top");
   if (tabs === "none") group.header.hidden = true;
 }
@@ -103,7 +106,7 @@ function panelStates(names) {
   const entries = names.map((name) => {
     if (name === HoleId) return [name, { id: name, contentComponent: "hole", title: "" }];
     const kind = kindOf(name);
-    return [name, { id: name, contentComponent: kind, title: panels[kind]?.title ?? kind }];
+    return [name, { id: name, contentComponent: kind, title: panels[kind]?.title ?? kind, minimumWidth: PanelMinimum.width, minimumHeight: PanelMinimum.height }];
   });
   return Object.fromEntries(entries);
 }
@@ -160,7 +163,9 @@ function restore(main) {
   tabStyles = { ...context.styles };
   for (const group of api.value.groups) {
     const style = tabStyles[group.id];
-    if (style) styleTabs(group, style.tabs, style.side);
+    if (!style) continue;
+    styleTabs(group, style.tabs, style.side);
+    collapse.adopt(group, style.collapsed);
   }
   const hole = api.value.panels.find((panel) => panel.id === HoleId);
   if (hole) dressHole(hole.group);
@@ -215,6 +220,7 @@ function setWindow(name, windowState) {
 }
 
 function saveLayout() {
+  collapse.expandMoved(api.value.toJSON().grid);
   const layout = api.value.toJSON();
   setWindow(MainWindow, {
     grid: encodeGrid(layout.grid, tabStyles),
@@ -254,6 +260,10 @@ watch(
   ([ready, composition]) => {
     if (!ready || !composition || composed) return;
     composed = true;
+    // The zones along the window border would take a tab that its own strip does not accept.
+    ready.onWillShowOverlay((event) => {
+      if (event.kind === "edge" && overTabStrip(event.nativeEvent)) event.preventDefault();
+    });
     ready.onDidAddPopoutGroup(({ group, window: opened }) => {
       // The name outlives the run, unlike the group id: it is what the saved position is found by.
       const saved = savedPopouts.get(group.panels[0]?.id);
@@ -270,7 +280,7 @@ watch(
       ready.onDidRemovePanel((panel) => {
         if (!arranging && panel.id !== HoleId) client.request("removePanel", { name: panel.id }).catch(() => {});
       });
-      trackWindow("main", window);
+      trackWindow(MainWindow, window);
       window.wguiWindow?.show();
     });
   },
@@ -311,8 +321,9 @@ const tabMenu = () => ["float", "popout", "maximize", "separator", "close", "clo
 
 // The empty center passes the pointer to the background, except while a panel is dragged there.
 // Dockview has no gesture for leaving the window: a tab released outside it becomes a window.
-// Wayland may not report the pointer leaving, so the last position near the border counts too.
-const EdgeMargin = 24;
+// Wayland may not report the pointer leaving, so the last position at the very border counts too.
+const EdgeMargin = 2;
+const overTabStrip = (event) => Boolean(event.target?.closest?.(".dv-tabs-and-actions-container"));
 let draggedPanel = null;
 let outside = false;
 let dropped = false;
@@ -351,8 +362,15 @@ const leaveWindow = (event) => {
 const markDropped = () => (dropped = true);
 
 const listeners = { dragstart: startDrag, dragover: trackPosition, dragleave: leaveWindow, drop: markDropped, dragend: endDrag };
-onMounted(() => watchDrags(document));
-onUnmounted(() => unwatchDrags(document));
+let unwatchSashes = null;
+onMounted(() => {
+  watchDrags(document);
+  unwatchSashes = collapse.watchSashes(document);
+});
+onUnmounted(() => {
+  unwatchDrags(document);
+  unwatchSashes?.();
+});
 </script>
 
 <template>
@@ -370,11 +388,12 @@ onUnmounted(() => unwatchDrags(document));
     <section class="stage">
       <div v-if="background" class="background-layer"><component :is="panels[background].view" /></div>
       <DockviewVue class="dock" :theme="theme" dnd-strategy="html5" :dnd-edges="rootDropZone" :popout-url="popoutUrl" :get-tab-context-menu-items="tabMenu" @ready="api = $event.api">
-        <template #panel-tree><TreePanel /></template>
-        <template #panel-inspector><InspectorPanel /></template>
-        <template #panel-scene><ScenePanel /></template>
+        <template v-for="(panel, kind) in panels" #[`panel-${kind}`]><component :is="panel.view" /></template>
         <template #panel-hole><div /></template>
         <template #watermark><span /></template>
+        <template #defaultTab="{ api: tab }">
+          <PanelTab :api="tab" :icon="panels[tab.component]?.icon" @toggle="collapse.toggle(tab.group, $event)" />
+        </template>
         <template #rightHeaderActions="{ group }">
           <div v-if="group.api.location.type === 'popout'" class="popout-actions">
             <button class="header-action" title="Вернуть в раскладку" aria-label="Вернуть в раскладку" @click="returnToGrid(group)">⤓</button>

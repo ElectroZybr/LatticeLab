@@ -2,6 +2,7 @@
 //   h[...] v[...]   a split into columns or rows    a+*b  a group of tabs, * marks the active one
 //   :385            its size along the parent       @rail its tab style (rail, rail-right, segments, title, none)
 //   ~1              the place an outside group returns to
+//   :30!320,title   a collapsed group: the size of its strip, the one to return to, the tab style to return to if it changed
 export const HoleId = "background-hole";
 const HoleText = "hole";
 const orientations = { h: "HORIZONTAL", v: "VERTICAL" };
@@ -16,6 +17,12 @@ function styleFrom(text) {
   return { tabs: text, side: text === "rail" ? "left" : undefined };
 }
 
+function collapsedText({ collapsed } = {}) {
+  if (!collapsed) return "";
+  const before = collapsed.before ? `,${styleText(collapsed.before).slice(1) || "standard"}` : "";
+  return `!${Math.round(collapsed.size)}${before}`;
+}
+
 function groupText(data, styles) {
   if (!data.views.length) return `~${data.id}`;
   const names = data.views.map((view) => {
@@ -27,7 +34,7 @@ function groupText(data, styles) {
 
 function nodeText(node, letter, styles) {
   const size = node.size === undefined ? "" : `:${Math.round(node.size)}`;
-  if (node.type === "leaf") return groupText(node.data, styles) + size;
+  if (node.type === "leaf") return groupText(node.data, styles) + size + collapsedText(styles[node.data.id]);
   const inner = node.data.map((child) => nodeText(child, perpendicular[letter], styles)).join(" ");
   return `${letter}[${inner}]${size}`;
 }
@@ -47,7 +54,8 @@ export function encodeWindow(entry, styles) {
 
 function parseGroup(text, context) {
   const [body, sizeText] = text.split(":");
-  const size = sizeText === undefined ? undefined : Number(sizeText);
+  const [strip, collapsed] = sizeText === undefined ? [] : sizeText.split("!");
+  const size = strip === undefined ? undefined : Number(strip);
   if (body.startsWith("~")) return { type: "leaf", size: size ?? 0, visible: false, data: { id: body.slice(1), views: [] } };
   const [namesText, style] = body.split("@");
   let id;
@@ -62,7 +70,11 @@ function parseGroup(text, context) {
     return view;
   });
   if (!views.length || views.some((view) => !view)) throw new Error(`Bad group '${text}'`);
-  if (style) context.styles[id] = styleFrom(style);
+  if (style || collapsed) context.styles[id] = styleFrom(style ?? "standard");
+  if (collapsed) {
+    const [expanded, before] = collapsed.split(",");
+    context.styles[id].collapsed = { size: Number(expanded), before: before ? styleFrom(before) : undefined };
+  }
   return { type: "leaf", size, data: { id, views, activeView: activeView ?? views[0] } };
 }
 
@@ -111,6 +123,20 @@ export function decodeGrid(text, context = { next: 0, styles: {} }) {
 
 function collectViews(node) {
   return node.type === "leaf" ? node.data.views : node.data.flatMap(collectViews);
+}
+
+// The split holding a group, whether the group closes it and the groups beside it; null when the group has no neighbour to give its place to.
+export function placeOf(grid, id) {
+  const search = (branch, letter) => {
+    const shown = branch.data.filter((child) => child.visible !== false);
+    for (const child of branch.data) {
+      if (child.type === "leaf" && child.data.id === id) return shown.length > 1 ? { letter, last: child === shown.at(-1), hasSplit: shown.some((other) => other.type === "branch"), neighbours: shown.filter((other) => other.type === "leaf" && other !== child).map((other) => other.data.id) } : null;
+      const found = child.type === "branch" ? search(child, perpendicular[letter]) : undefined;
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+  return search(grid.root, letters[grid.orientation]) ?? null;
 }
 
 // A single group stands alone, several need a grid of their own.

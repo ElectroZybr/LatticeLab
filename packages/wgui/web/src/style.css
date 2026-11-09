@@ -125,7 +125,19 @@ code { font-family: var(--font-mono); }
 .dv-groupview.background-hole { box-shadow: none; --dv-group-view-background-color: transparent; background: transparent; }
 .dv-groupview.background-hole .dv-content-container, .dv-groupview.background-hole .dv-vue-part { background: transparent; }
 .layered:not(.dragging) .dock .background-hole, .layered:not(.dragging) .dock .background-hole * { pointer-events: none; }
-.dv-tab { position: relative; padding-inline: 10px; transition: color 0.12s; }
+.dv-tab { position: relative; padding: 0; transition: color 0.12s; }
+/* Dockview pads a tab by its header position; the padding belongs to .panel-tab. */
+.dv-groupview .dv-tabs-container .dv-tab { padding: 0; }
+.panel-tab { display: flex; align-items: center; gap: 6px; height: 100%; padding-inline: 10px; box-sizing: border-box; white-space: nowrap; }
+.panel-tab-icon { flex: none; }
+.panel-tab-close { all: unset; display: grid; place-items: center; width: 16px; height: 16px; border-radius: var(--radius-sm); color: var(--text-muted); visibility: hidden; }
+.dv-tab:hover .panel-tab-close, .dv-active-tab .panel-tab-close { visibility: visible; }
+.panel-tab-close:hover { background: var(--accent-dim); color: var(--text); }
+.tabs-title .panel-tab-close, .tabs-rail .panel-tab-close { display: none; }
+.collapsed .dv-content-container { display: none; }
+.sliding { position: relative; overflow: hidden; }
+.sliding .dv-content-container { position: absolute; }
+.sliding .dv-tabs-and-actions-container { position: relative; z-index: 1; background: var(--bg-secondary); }
 .dv-tab:hover { color: var(--text); }
 .dv-tab.dv-active-tab::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--text-muted); }
 .dv-active-group .dv-tab.dv-active-tab::before { background: var(--accent); }
@@ -143,11 +155,23 @@ code { font-family: var(--font-mono); }
 .tabs-segments .dv-tab.dv-active-tab::before { display: none; }
 
 .tabs-title .dv-tab { font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; color: var(--text-secondary); background: transparent; }
-.tabs-title .dv-tab.dv-active-tab::before, .dv-groupview.tabs-title .dv-default-tab .dv-default-tab-action { display: none; }
+.tabs-title .dv-tab.dv-active-tab::before { display: none; }
 
-.tabs-rail .dv-tab { writing-mode: vertical-rl; padding: 10px 0; }
+.tabs-rail {
+  --dv-tabs-and-actions-container-height: 38px;
+  --dv-activegroup-visiblepanel-tab-background-color: transparent;
+  --dv-inactivegroup-visiblepanel-tab-background-color: transparent;
+}
+.tabs-rail .dv-tabs-and-actions-container { box-shadow: inset -1px 0 0 var(--border); }
+.tabs-rail.tabs-at-right .dv-tabs-and-actions-container { box-shadow: inset 1px 0 0 var(--border); }
+.tabs-rail .panel-tab { writing-mode: horizontal-tb; justify-content: center; width: 38px; height: 38px; padding: 0; color: var(--text-muted); transition: color 0.12s; }
+.tabs-rail .dv-tab:hover .panel-tab { color: var(--text-secondary); }
+.tabs-rail .dv-active-tab .panel-tab { color: var(--text); }
+.tabs-rail .panel-tab-title { display: none; }
+.tabs-rail .panel-tab-icon { width: 18px; height: 18px; }
+.tabs-rail .header-action { width: 100%; height: 32px; }
+.tabs-rail.tabs-at-right .dv-tab.dv-active-tab::before { left: auto; right: 0; }
 .tabs-rail .dv-tab.dv-active-tab::before { left: 0; top: 0; bottom: 0; right: auto; width: 2px; height: auto; }
-.dv-groupview.tabs-rail .dv-default-tab .dv-default-tab-action { display: none; }
 .tabs-rail .dv-content-container { flex: 1; width: auto !important; min-width: 0; }
 
 .tree-panel, .inspector { height: 100%; overflow: auto; color: var(--text); box-sizing: border-box; }

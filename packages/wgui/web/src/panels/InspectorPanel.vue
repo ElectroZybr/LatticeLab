@@ -1,3 +1,9 @@
+<script>
+import { SlidersHorizontal } from "lucide-vue-next";
+
+export const panel = { kind: "inspector", title: "Инспектор", icon: SlidersHorizontal };
+</script>
+
 <script setup>
 import { computed, ref, watch } from "vue";
 import { client } from "../client.js";

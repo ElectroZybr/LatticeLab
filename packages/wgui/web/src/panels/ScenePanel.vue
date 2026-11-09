@@ -1,3 +1,9 @@
+<script>
+import { Box } from "lucide-vue-next";
+
+export const panel = { kind: "scene", title: "Сцена", icon: Box };
+</script>
+
 <script setup>
 import { onMounted, onUnmounted, ref } from "vue";
 

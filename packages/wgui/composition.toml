@@ -4,7 +4,7 @@ background = "scene"
 
 # side: left, right, above, below — от края окна или от группы beside (её id).
 # size: ширина для left/right, высота для above/below.
-# tabs: standard, rail (вертикальные), segments, title (только заголовок), none.
+# tabs: standard, rail (колонка иконок), segments, title (только заголовок), none.
 [[group]]
 id = "tree"
 side = "left"
