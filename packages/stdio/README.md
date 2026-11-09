@@ -9,7 +9,8 @@ StdIo
 ├── YamlParser:yaml        предоставляет ParserAPI
 ├── TomlParser:toml        предоставляет ParserAPI
 ├── TsvParser:tsv          предоставляет ParserAPI
-├── IOSubsystem:io         использует три парсера; общий кандидат Context
+├── JsonParser:json        предоставляет ParserAPI
+├── IOSubsystem:io         использует парсеры; общий кандидат Context
 └── Serializer:config      конфигурация runtime поверх IO (модуль Serialization); load/save на корне ветки
 ```
 
@@ -18,6 +19,7 @@ extern "C" void compose(NodeBuild root) {
     root.emplace<YamlParser, ParserAPI>("yaml");
     root.emplace<TomlParser, ParserAPI>("toml");
     root.emplace<TsvParser, ParserAPI>("tsv");
+    root.emplace<JsonParser, ParserAPI>("json");
     root.emplaceShared<IOSubsystem>("io", root.children<ParserAPI>());
 }
 ```
@@ -78,3 +80,5 @@ xmake run Serialization.tests
 YAML (`.yaml`, `.yml`) — стандартный формат Serialization; TOML также читает и
 записывает документы. TSV — только чтение. Формат данных и правила сохранения —
 в [документации Serialization](../serialization/README.md).
+
+`stdio/Json.hpp` — преобразование `Lattice::Value` в JSON и обратно: `toJson`, `valueFromJson`; им пользуются `JsonParser` и другие модули, которые работают с JSON в памяти. В `Value` нет `null`: ключ объекта с `null` отбрасывается, `null` внутри массива — отказ.

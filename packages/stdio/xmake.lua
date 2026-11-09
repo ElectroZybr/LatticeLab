@@ -6,7 +6,7 @@ target("StdIo.core")
     set_kind("static")
     add_files("stdio/*.cpp")
     add_includedirs(".", {public = true})
-    add_packages("toml++", "yaml-cpp", {public = true})
+    add_packages("toml++", "yaml-cpp", "nlohmann_json", {public = true})
     -- Only Value headers are used; ordinary IO does not link the runtime.
     add_packages("lattice", {links = {}, syslinks = {}})
 

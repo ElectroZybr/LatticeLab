@@ -1,6 +1,8 @@
 #include <lattice-test/Tests.hpp>
 // No NodeSystem, builders, package loader or runtime registration in this executable.
 #include <stdio/IOSubsystem.hpp>
+#include <stdio/Json.hpp>
+#include <stdio/JsonParser.hpp>
 #include <stdio/LoaderAPI.hpp>
 #include <stdio/YamlParser.hpp>
 #include <stdio/TomlParser.hpp>
@@ -72,4 +74,36 @@ TEST(StdIo_contracts, Lattice::Fixture) {
         REQUIRE((owned->supportsExtension(".yml")), "Standalone parser interface failed");
         std::cout << "StdIo: standalone parsers, explicit loaders and ambiguity checks passed\n";
     }
+}
+
+TEST(StdIo_jsonRoundTripAndRefusals, Lattice::Fixture) {
+    const auto directory =
+        std::filesystem::temp_directory_path() /
+        ("stdio-json-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directory(directory);
+    struct Cleanup {
+        std::filesystem::path directory;
+        ~Cleanup() {
+            std::error_code ignored;
+            std::filesystem::remove_all(directory, ignored);
+        }
+    } cleanup{directory};
+    JsonParser parser;
+
+    Lattice::Object nested{{"count", int64_t{3}}, {"on", true}};
+    Lattice::Object root{{"name", std::string("сцена")}, {"nested", nested}, {"list", Lattice::Array{1.5, int64_t{2}}}};
+    parser.writeFile(directory / "a.json", Document(root));
+    const Document loaded = parser.parseFile(directory / "a.json");
+    REQUIRE(loaded.get("name")->get<std::string>() == "сцена");
+    CHECK(loaded.get("nested")->get<Lattice::Object>().at("count").get<int64_t>() == 3);
+    CHECK(loaded.get("list")->get<Lattice::Array>().at(0).get<double>() == 1.5);
+
+    const auto write = [&](const char* name, const char* text) {
+        std::ofstream(directory / name) << text;
+        return directory / name;
+    };
+    CHECK(parser.parseFile(write("key.json", R"({"a": null, "b": 1})")).get("a") == nullptr);
+    rejects([&] { parser.parseFile(write("array.json", R"({"a": [null]})")); });
+    rejects([&] { parser.parseFile(write("root.json", "[1]")); });
+    rejects([&] { parser.parseFile(write("broken.json", "{")); });
 }

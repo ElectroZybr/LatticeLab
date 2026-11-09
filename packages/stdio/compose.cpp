@@ -4,6 +4,7 @@
 #include <Lattice/Composition.hpp>
 #include <serialization/Serializer.hpp>
 #include <stdio/IOSubsystem.hpp>
+#include <stdio/JsonParser.hpp>
 #include <stdio/YamlParser.hpp>
 #include <stdio/TomlParser.hpp>
 #include <stdio/TsvParser.hpp>
@@ -19,6 +20,7 @@ extern "C" void compose(NodeBuild root) {
     root.emplace<YamlParser, ParserAPI>("yaml");
     root.emplace<TomlParser, ParserAPI>("toml");
     root.emplace<TsvParser, ParserAPI>("tsv");
+    root.emplace<JsonParser, ParserAPI>("json");
     // Parsers are assigned by configure: they follow the children of the branch.
     auto io = root.constructShared<IOSubsystem>();
 
