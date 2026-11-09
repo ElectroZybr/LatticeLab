@@ -11,7 +11,8 @@ StdIo
 ├── TsvParser:tsv          предоставляет ParserAPI
 ├── JsonParser:json        предоставляет ParserAPI
 ├── IOSubsystem:io         использует парсеры; общий кандидат Context
-└── Serializer:config      конфигурация runtime поверх IO (модуль Serialization); load/save на корне ветки
+├── Serializer:config      конфигурация runtime поверх IO (модуль Serialization); load/save на корне ветки
+└── Autosave:autosave      запись слоя пользователя по таймеру и при выходе; param interval
 ```
 
 ```cpp

@@ -6,6 +6,7 @@
 #include <Lattice/Composition.hpp>
 #include <Lattice/kernel/Context.hpp>
 #include <Lattice/kernel/PackageManager.hpp>
+#include <serialization/Autosave.hpp>
 #include <serialization/Serializer.hpp>
 #include <stdio/IOSubsystem.hpp>
 #include <stdio/YamlParser.hpp>
@@ -794,4 +795,40 @@ speed = 9
              nodes.exports.find(scene, "backend") == InvalidExportId),
             "Parts of a scene are not a choice");
     REQUIRE((warned(f, "Scene.scene.Slow")), "A type with no implementation of that name is reported");
+}
+
+TEST(Serialization_autosaveWritesOnlyChanges, Lattice::Fixture) {
+    SerializerFixture f(std::filesystem::current_path());
+    f.load(configuration(Object{{"dt", 0.125}}));
+    const auto file = f.directory / "config.yaml";
+    auto* serializer =
+        static_cast<Serialization::Serializer*>(f.runtime.nodes.registry.require(f.serializer).object.ptr);
+    Serialization::Autosave autosave(*serializer);
+    autosave.interval = 0.0;
+    const auto dt = f.runtime.nodes.exports.find(f.settings().id(), "dt");
+
+    std::filesystem::remove(file);
+    autosave.tick();
+    CHECK((!std::filesystem::exists(file)), "Loading a file is not a change");
+
+    REQUIRE((f.runtime.nodes.exports.set(dt, Value{0.5}).ok()), "dt write");
+    autosave.tick();
+    REQUIRE((std::filesystem::exists(file)), "A change was not saved");
+    auto first = f.io->read(file);
+    CHECK((params(first).at("dt").get<double>() == 0.5), "The saved value is stale");
+
+    std::filesystem::remove(file);
+    autosave.tick();
+    CHECK((!std::filesystem::exists(file)), "Nothing changed, nothing to write");
+
+    REQUIRE((f.runtime.nodes.exports.set(dt, Value{0.25}).ok()), "dt write");
+    autosave.interval = 3600.0;
+    std::filesystem::remove(file);
+    REQUIRE((f.runtime.nodes.exports.set(dt, Value{0.75}).ok()), "dt write");
+    autosave.tick();
+    CHECK((!std::filesystem::exists(file)), "Written before the interval");
+    autosave.requestStop();
+    REQUIRE((std::filesystem::exists(file)), "A clean exit did not save");
+    auto last = f.io->read(file);
+    CHECK((params(last).at("dt").get<double>() == 0.75), "The exit saved a stale value");
 }

@@ -2,6 +2,7 @@
 #include <string>
 
 #include <Lattice/Composition.hpp>
+#include <serialization/Autosave.hpp>
 #include <serialization/Serializer.hpp>
 #include <stdio/IOSubsystem.hpp>
 #include <stdio/JsonParser.hpp>
@@ -26,6 +27,11 @@ extern "C" void compose(NodeBuild root) {
 
     auto& nodes = *io.ref().runtime();
     auto serializer = root.emplace<Serialization::Serializer>("config", nodes, nodes.ops.root(root.id()), io);
+
+    auto autosave = root.emplace<Serialization::Autosave>("autosave", serializer);
+    autosave.param("interval", &Serialization::Autosave::interval).range(1.0, 3600.0);
+    autosave.onMaintain(&Serialization::Autosave::tick);
+    autosave.service(&Serialization::Autosave::run, &Serialization::Autosave::requestStop);
 
     // Startup calls load on the composition root. Forward through Exports so a
     // retired serializer rejects the call instead of using a stale pointer.

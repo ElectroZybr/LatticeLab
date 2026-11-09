@@ -38,6 +38,8 @@ public:
     void load(std::optional<std::string> path);
     void save(std::optional<std::string> path);
     std::string status() const;
+    /// Grows with every change of the user layer; loading a file is not a change.
+    uint64_t revision() const noexcept { return revision_; }
     /// What loading skipped: values that were refused, keys that name nothing.
     const std::vector<std::string>& warnings() const { return warnings_; }
 
@@ -65,6 +67,7 @@ private:
 
     Layer project_, user_;
     bool loaded_ = false;
+    uint64_t revision_ = 0;
     bool applyingProject_ = false;
     bool applying_ = false; // builds made while applying are visited by that application
     Since seen_;

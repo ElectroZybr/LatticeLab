@@ -258,7 +258,7 @@ Serializer::~Serializer() {
 
 void Serializer::changed(ExportId id, ParamChange change) {
     if (change != ParamChange::Set) {
-        overrides_.erase(id);
+        if (overrides_.erase(id)) ++revision_;
         return;
     }
     // A value of the project layer is not the user's: it is not saved.
@@ -269,7 +269,9 @@ void Serializer::changed(ExportId id, ParamChange change) {
     if (!entry || entry->owner == InvalidNodeId) return;
     auto owner = entry->owner;
     while (owner != InvalidNodeId && owner != root_) owner = nodes_.registry.require(owner).parent;
-    if (owner == root_) overrides_.insert_or_assign(id, copy(nodes_.exports.value(id)));
+    if (owner != root_) return;
+    overrides_.insert_or_assign(id, copy(nodes_.exports.value(id)));
+    if (!applying_) ++revision_;
 }
 
 void Serializer::built() {
@@ -334,7 +336,7 @@ bool Serializer::declared(NodeId owner) const {
 std::string Serializer::typeName(BlueprintId type) const {
     const auto& blueprint = nodes_.blueprints.require(type);
     const auto shortName = blueprint.shortName();
-    return nodes_.blueprints.resolve(shortName) == type ? shortName : blueprint.name;
+    return this->type(shortName) == type ? shortName : blueprint.name;
 }
 
 std::pair<std::string, std::string> Serializer::key(NodeId owner) const {
@@ -345,6 +347,11 @@ std::pair<std::string, std::string> Serializer::key(NodeId owner) const {
     const std::string label = blueprint ? typeName(source) : "";
     // A composition boundary carries its type so a missing branch can be rebuilt.
     if (blueprint && blueprint->meta.compose) return {label, node.name};
+    // Built from the catalog at runtime: under the name that finds its implementation again.
+    if (node.kind == NodeKind::Object && node.choice != InvalidBlueprintId) {
+        const auto api = typeName(node.bp);
+        return {buildable(node.bp, api) == node.choice ? api : label, node.name};
+    }
     if (!node.name.empty() && nodes_.exports.find(node.parent, node.name) == InvalidExportId) {
         size_t matches = 0;
         for (auto id : nodes_.registry.children(node.parent))
@@ -519,6 +526,8 @@ bool Serializer::member(const std::vector<NodeId>& instances, std::string_view k
         if (keyType != InvalidBlueprintId)
             for (auto child : nodes_.registry.children(instance))
                 if (isType(child, keyType)) return true;
+        // A catalog type names children to build, even before the first of them exists.
+        if (keyType != InvalidBlueprintId && buildable(keyType, key) != InvalidBlueprintId) return true;
     }
     return false;
 }
