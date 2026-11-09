@@ -681,6 +681,57 @@ TEST(Transfer_link_chain_delta_on_second_hop, Lattice::Fixture) {
     REQUIRE(second.drain().status() == Completion::Status::Ready, "closing a created replica closes its followers");
     first.drain().requireReady();
 }
+TEST(Transfer_route_carries_a_version_through_its_hops, Lattice::Fixture) {
+    Cpu::Provider host{Host}, middle{Other}, far{DomainId{3}};
+    Source source{Dataset, host, Layout16};
+    Cpu::Transport transport;
+    Inline executor;
+    Route route{source, {{middle, transport}, {far, transport}}, executor};
+    int seen = 0;
+    auto following = route.followLatest([&](ReadLease) { ++seen; });
+    const auto stamp = publish(source, 5);
+    auto read = route.read();
+    REQUIRE(read && read->stamp() == stamp && read->storage().domain() == DomainId{3}, "the end of the chain");
+    CHECK(Cpu::map(*read)[9] == std::byte{5} && seen == 1, "with its bytes, once");
+    CHECK(route.hops() == 2 && route.hop(0).stats().copiedBytes == 16 && route.hop(1).stats().copiedBytes == 16,
+          "each hop carried the whole version");
+    CHECK(!route.error(), "no failure");
+    read.reset();
+    route.close();
+    REQUIRE(route.drain().status() == Completion::Status::Ready, "every hop is over");
+}
+
+TEST(Transfer_route_drains_only_after_all_hops, Lattice::Fixture) {
+    Cpu::Provider host{Host}, middle{Other}, far{DomainId{3}};
+    Source source{Dataset, host, Layout16};
+    Cpu::Transport transport;
+    Queued executor;
+    Route route{source, {{middle, transport}, {far, transport}}, executor};
+    route.close();
+    CHECK(route.drain().status() == Completion::Status::Pending, "the executor has not run yet");
+    executor.run();
+    CHECK(route.drain().status() == Completion::Status::Ready, "every hop is over");
+}
+
+TEST(Transfer_route_shows_the_failure_of_a_hop, Lattice::Fixture) {
+    Cpu::Provider host{Host}, middle{Other}, far{DomainId{3}};
+    Source source{Dataset, host, Layout16};
+    Cpu::Transport transport;
+    Refusing refusing;
+    Inline executor;
+    Route route{source, {{middle, transport}, {far, refusing}}, executor};
+    publish(source, 1);
+    CHECK(route.hop(0).read().has_value(), "the first hop delivered");
+    CHECK(!route.read().has_value() && route.error(), "the second did not, and the Route says so");
+    route.close();
+    REQUIRE(route.drain().status() == Completion::Status::Ready);
+    bool empty = false;
+    try {
+        Route none{source, {}, executor};
+    } catch (const Lattice::ExceptionBase&) { empty = true; }
+    CHECK(empty, "a Route of no hops");
+}
+
 TEST(Transfer_projection_moves_only_its_parts, Lattice::Fixture) {
     // Three "columns" of 16 bytes; the reader takes the first and the last.
     constexpr Layout Columns{48, 16, 3};
