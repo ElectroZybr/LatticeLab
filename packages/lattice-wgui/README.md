@@ -13,4 +13,4 @@ PanelSet:Lattice-wgui   в ветке Wgui; param web
 web/panels.js           панели tree и inspector
 ```
 
-Сборка — `xmake build -y Lattice-wgui`, модуль собирает `Wgui.web` в `build/wgui/` ([Wgui](../wgui/README.md#панели-пакетов)).
+Сборка — `xmake build -y Lattice-wgui`, модуль собирает `Wgui.web` в `packages/lattice-wgui/web` корня приложения ([Wgui](../wgui/README.md#панели-пакетов)).

@@ -168,6 +168,8 @@ xmake f -p windows --toolchain=clang-cl -y && xmake build -y && ltest
   - [x] Релиз на xmake: сборка с `--native=n`, архив с пакетами/данными/шейдерами/библиотеками и относительными путями, проверка распаковки и запуска, черновик после успеха трёх платформ. На Linux проверены тесты и старт архива без окружения xmake; Windows/macOS — первый прогон workflow (2026-10-31)
   - [x] Упаковка сама устанавливает отсутствующий patchelf через xmake до подготовки файлов; проверка без архива объясняет причину без traceback. Проверены установка инструмента, создание архива и его изолированный старт (2026-10-31)
   - [x] Проверка архива переведена с Python на `xmake/smoke.lua`: распаковка, изоляция окружения, запуск с таймаутом и очистка временных файлов; workflow и команды обновлены (2026-10-31)
+  - [x] Сборка в корень приложения `build/<mode>/<plat>/LatticeLab/` с раскладкой поставки: пакеты, шейдеры, `config/`, `lab.files` модулей, собранный веб; на Linux и macOS ресурсы — ссылки на исходники, на Windows копии; упаковка копирует корень. Проверены тесты с настоящими пакетами, запуск Wgui из корня и старт копии; Windows и полный `bundle.lua` не прогонялись (2026-11-10)
+  - [ ] Прогнать сборку и упаковку на Windows: копирование ресурсов вместо ссылок
   - [x] CI на xmake вместо CMake/MinGW: Linux/GCC 14, Windows/clang-cl, macOS Intel/Clang (2026-10-31)
   - [x] Пакеты ядра без вложенных установок: зависимости во вложенной сборке — phony-цели из установленных пакетов (`packages/stubs.lua`); вложенность превышала MAX_PATH на Windows (2026-10-30)
   - [ ] Эталонный компилятор и флаги на каждой ОС; решение — в [Build.md](../Build.md)
@@ -187,6 +189,13 @@ xmake f -p windows --toolchain=clang-cl -y && xmake build -y && ltest
   - [ ] Атрибуты и intrinsics компилятора в ядре и LatticeLab — стандартные или через один заголовок макросов
     - [x] Заголовок `kernel/Compiler.hpp` (бывший `Restrict.hpp`): `RESTRICT`, `LATTICE_NO_UNIQUE_ADDRESS` — ABI MSVC игнорирует стандартный атрибут (2026-10-30)
     - [ ] `[[gnu::cold/noinline/no_stack_protector]]` в `Exports.hpp`, пауза цикла в `Tasks::Pool`
+- [ ] **Одна копия библиотек в процессе** — библиотека с общим состоянием загружается один раз, а не вшивается в каждый пакет. Сейчас 14 статических целей лежат в нескольких пакетах (Async и StdIo.core — в 5, Transfer — в 4), wgpu-native — целиком в Nodes и Graphics (14 и 12 МБ). На Linux копии сливаются из-за `RTLD_GLOBAL` ядра, на Windows у каждой DLL своё состояние: устройство из Nodes попадает в чужую копию wgpu-native в Graphics.
+  - [ ] Разделяемая сборка библиотек с общим состоянием — Tasks, Async, Transfer, Wgpu, wgpu-native — в `lib/` корня приложения; rpath пакетов `$ORIGIN/../../lib`, на Windows экспорт символов (`utils.symbols.export_all` или макросы); библиотеки без состояния (Algorithms, Geometry, модели) остаются статическими
+  - [ ] Проверка на Windows: GPU-устройство Nodes в Graphics, общий пул Tasks
+  - [ ] Версии библиотек по общепринятым правилам вместо «`libs/` без номеров» ([Versioning](../Versioning.md)): SemVer, SONAME на Linux (`set_version(..., {soname = true})`), `compatibility_version` на macOS, ресурс версии DLL на Windows; `abidiff` против прошлого релиза в CI
+  - [ ] Библиотеки для внешних потребителей: рецепт xmake-repo (позже conan/vcpkg), `pkg-config` и CMake config
+  - [ ] Версия базы библиотек в метаданных пакета и проверка при загрузке — вместе с отдельной поставкой пакетов
+
 - [ ] **Описание машины на всех ОС** — `MachineInfo` одинаковой формы: процессоры, ядра, кеши, узлы памяти, GPU.
   - [x] Windows: `GetLogicalProcessorInformationEx` (группы процессоров, NUMA, кеши), `GlobalMemoryStatusEx`, GPU через DXGI; проверено на Windows 11 с clang-cl (2026-10-30)
   - [ ] macOS: `sysctl` (P- и E-ядра, кеши), память, GPU через IOKit; один узел памяти — адаптер написан, сборка и вывод на macOS не проверены

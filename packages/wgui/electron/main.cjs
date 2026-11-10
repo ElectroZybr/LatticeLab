@@ -3,7 +3,8 @@ const { app, BrowserWindow, ipcMain, Menu, net, protocol, screen } = require("el
 const path = require("path");
 const { pathToFileURL } = require("url");
 
-const dist = path.join(__dirname, "..", "web", "dist");
+// The built page in the application root; electron/ itself may be a link to the sources.
+const dist = path.resolve(process.env.WGUI_WEB ?? path.join(__dirname, "..", "web", "dist"));
 const origin = "wgui://app";
 const popout = `${origin}/popout.html`;
 const background = "#161618";
@@ -17,7 +18,8 @@ const positioned = process.env.XDG_SESSION_TYPE !== "wayland";
 app.commandLine.appendSwitch("disable-popup-blocking");
 
 // A real origin: Dockview moves panels only between windows of one origin, and file:// has none.
-protocol.registerSchemesAsPrivileged([{ scheme: "wgui", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+// codeCache: V8 keeps the compiled modules between runs and rebuilds them after an Electron update.
+protocol.registerSchemesAsPrivileged([{ scheme: "wgui", privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } }]);
 
 const webPreferences = {
   contextIsolation: true,
@@ -72,12 +74,13 @@ app.on("browser-window-created", (_, window) => {
   for (const event of ["resize", "maximize", "unmaximize", "enter-full-screen", "leave-full-screen"]) window.on(event, report);
 });
 
-// Built modules of the packages with panels, by package name; the runtime reports them to the main page.
+// Built modules of the packages with panels, by package name; the runtime reports them to the main page,
+// relative to the application root.
 const panelRoots = new Map();
 
 ipcMain.handle("wgui-panels", (event, roots) => {
   if (event.senderFrame?.url.split("#")[0] !== `${origin}/index.html`) return;
-  for (const [name, folder] of Object.entries(roots)) panelRoots.set(name, path.resolve(folder));
+  for (const [name, folder] of Object.entries(roots)) panelRoots.set(name, path.resolve(process.env.WGUI_ROOT ?? ".", folder));
 });
 
 function fileOf(pathname) {

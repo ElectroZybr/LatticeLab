@@ -6,6 +6,7 @@ import("lib.detect.find_tool")
 import("utils.binary.deplibs", {alias = "dependencies"})
 import("utils.binary.rpath")
 import("utils.archive.archive")
+import("lab.layout")
 
 local function shared(filename)
     return filename:endswith(".dll") or filename:endswith(".dylib") or filename:match("%.so[%d%.]*$")
@@ -57,13 +58,22 @@ function main(version, output)
         table.insert(binaries, destination)
     end
 
-    copy_binary(application:targetfile(), path.join(root, application:filename()))
-    for _, target in ipairs(project.ordertargets()) do
-        if target:is_shared() then
-            local directory = path.relative(target:scriptdir(), os.projectdir())
-            assert(directory:startswith("packages" .. path.sep()), "shared target outside packages: " .. target:name())
-            copy_binary(target:targetfile(), path.join(root, directory, target:filename()))
+    -- The application root is the release already: links to the sources become files, the user's state stays behind.
+    local built = layout.root()
+    assert(os.isfile(application:targetfile()), "build the application first: xmake build -y")
+    layout.copy_resolved(built, root, {user = true})
+    local function module_binary(filename)
+        return shared(filename) and path.filename(path.directory(path.directory(filename))) == "packages"
+    end
+    table.insert(binaries, path.join(root, application:filename()))
+    for _, filename in ipairs(os.files(path.join(root, "packages", "*", "*"))) do
+        if module_binary(filename) then
+            table.insert(binaries, filename)
+            copied[filename] = filename
         end
+    end
+    copied[path.join(root, application:filename())] = application:targetfile()
+    for _, target in ipairs(project.ordertargets()) do
         if target:is_shared() or target:name() == "LatticeLab" then
             for _, owner in ipairs(table.join({target}, target:orderdeps())) do
                 for _, package in ipairs(owner:orderpkgs()) do
@@ -109,21 +119,6 @@ function main(version, output)
     end
     for source in pairs(libraries) do copy_binary(source, path.join(libdir, path.filename(source))) end
 
-    for _, directory in ipairs({"assets", "config"}) do os.cp(directory, path.join(root, directory)) end
-    for _, directory in ipairs(os.dirs("libs/*/shaders")) do os.cp(directory, path.join(root, directory)) end
-    for _, directory in ipairs(os.dirs("packages/*/shaders")) do os.cp(directory, path.join(root, directory)) end
-    if project.target("Wgui") then
-        local web = "packages/wgui/web/dist"
-        assert(os.isfile(path.join(web, "index.html")), "build Wgui web assets: xmake build -y Wgui.web")
-        os.cp(web, path.join(root, web))
-        os.cp("packages/wgui/electron", path.join(root, "packages/wgui/electron"))
-        os.cp("packages/wgui/wgui/platform/kwin-placement.js", path.join(root, "packages/wgui/wgui/platform/kwin-placement.js"))
-        os.cp("packages/wgui/THIRD_PARTY_NOTICES.txt", path.join(root, "packages/wgui/THIRD_PARTY_NOTICES.txt"))
-        os.cp("packages/wgui/lattice.toml", path.join(root, "packages/wgui/lattice.toml"))
-        os.cp("packages/wgui/composition.toml", path.join(root, "packages/wgui/composition.toml"))
-    end
-    os.cp("lattice.toml", path.join(root, "lattice.toml"))
-    os.cp("LICENSE", path.join(root, "LICENSE"))
     io.writefile(path.join(root, "README.txt"), "Run LatticeLab from this directory. User settings are stored in user/.\n")
 
     if application:is_plat("linux") then

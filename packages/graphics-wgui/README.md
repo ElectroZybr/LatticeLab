@@ -13,4 +13,4 @@ PanelSet:Graphics-wgui  в ветке Wgui; param web
 web/panels.js           панель scene (underlay)
 ```
 
-Сборка — `xmake build -y Graphics-wgui`, модуль собирает `Wgui.web` в `build/wgui/` ([Wgui](../wgui/README.md#панели-пакетов)).
+Сборка — `xmake build -y Graphics-wgui`, модуль собирает `Wgui.web` в `packages/graphics-wgui/web` корня приложения ([Wgui](../wgui/README.md#панели-пакетов)).

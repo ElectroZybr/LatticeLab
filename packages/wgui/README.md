@@ -35,7 +35,7 @@ wgui/platform/        запуск процесса и поиск файлов �
 
 Как сервис работает Wgui, задаёт конфигурация: `Wgui = ["on", "host"]` завершает приложение с
 закрытием окна (`packages/wgui/lattice.toml`), а `Wgui = "on"` оставляет runtime работать без
-окна. Ресурсы ищутся рядом с исполняемым файлом, затем в исходном каталоге.
+окна. Ресурсы лежат в корне приложения рядом с исполняемым файлом: `packages/wgui/` с собранной страницей `web/`.
 
 Electron берётся из `PATH` по именам `electron43` и `electron42`, это проверенные версии.
 Другой исполняемый файл задаётся переменной `WGUI_ELECTRON`. Без подходящего Electron сервис
@@ -83,12 +83,12 @@ auto composePanels(NodeBuild& node) {
 target("Lattice-wgui")
     set_kind("shared")
     add_files("compose.cpp")
-    add_rules("wgui.panels")    -- задаёт WGUI_PANELS = build/wgui/<цель>
+    add_rules("wgui.panels")    -- задаёт WGUI_PANELS = packages/<модуль>/web от корня приложения
     add_deps("Lattice", "Wgui.api", "Wgui.web")
 ```
 
-`Wgui.web` собирает страницу и затем модули всех целей с правилом `wgui.panels` в `build/wgui/<цель>`, по очереди: у них
-общий `node_modules`. Модуль импортирует `vue` и `wgui` (`client`, `useClient`) — import map страницы отдаёт ему те же
+`Wgui.web` собирает страницу и затем модули всех целей с правилом `wgui.panels` в `packages/<модуль>/web` корня
+приложения, по очереди: у них общий `node_modules`. Модуль импортирует `vue` и `wgui` (`client`, `useClient`) — import map страницы отдаёт ему те же
 экземпляры, что и оболочке; остальные импорты берутся из `node_modules` Wgui и попадают в модуль.
 
 Bridge держит по узлу `PanelSet:<пакет>` на каждую реализацию, а интерфейс ждёт, пока появятся все, и только тогда
@@ -136,12 +136,12 @@ WebSocket на `127.0.0.1` на случайном порту. Подключе�
 xmake f -y --lab_packages=stdio,wgui,lattice-wgui
 xmake build -y Wgui Lattice-wgui
 xmake build -y LatticeLab
-./LatticeLab -c packages/wgui/lattice.toml
+xmake run LatticeLab -c packages/wgui/lattice.toml
 xmake build -y Wgui.tests && xmake run Wgui.tests
 ```
 
-`Wgui.core` — реализация, `Wgui` — композиция, `Wgui.web` — сборка веб-части (`npm ci`,
-`npm run build` при изменении исходников). Для работы над вёрсткой — `npm run dev` (без панелей пакетов) в
+`Wgui.core` — реализация, `Wgui` — композиция, `Wgui.web` — сборка веб-части в корень приложения (`npm ci` при
+изменении `package-lock.json`, `npm run build` при изменении исходников). Для работы над вёрсткой — `npm run dev` (без панелей пакетов) в
 `packages/wgui/web`, адрес <http://127.0.0.1:4174>.
 
 Запуск, панели, запись параметров, закрытие окна и остановка проверены на Linux (KDE Wayland, NVIDIA).

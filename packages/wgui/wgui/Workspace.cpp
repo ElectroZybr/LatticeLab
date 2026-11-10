@@ -22,10 +22,8 @@ constexpr std::array SupportedElectron = {std::string_view{"electron43"}, std::s
 constexpr auto Poll = std::chrono::milliseconds(16);
 constexpr auto StopTimeout = std::chrono::seconds(2);
 
-fs::path moduleRoot() {
-    const auto installed = Platform::applicationDirectory() / "packages" / "wgui";
-    return fs::is_regular_file(installed / "electron" / "main.cjs") ? installed : fs::path(WGUI_MODULE_ROOT);
-}
+// Wgui in the application root, laid out as the release: a build is run from there too.
+fs::path moduleRoot() { return Platform::applicationDirectory() / "packages" / "wgui"; }
 
 fs::path findElectron() {
     if (const char* chosen = std::getenv("WGUI_ELECTRON")) return chosen;
@@ -42,12 +40,15 @@ Workspace::Workspace(Bridge& bridge, IOSubsystem& io) : bridge_(bridge) {
 void Workspace::run(const std::function<void()>& idle) {
     if (stopping_) return;
     const auto root = moduleRoot();
-    const auto page = root / "web" / "dist" / "index.html";
+    const auto page = root / "web" / "index.html";
     if (!fs::is_regular_file(page))
         throw Error("Wgui web resources not found: {}. Run xmake build -y Wgui.web", page.string());
 
     Platform::Process electron(findElectron(), {(root / "electron" / "main.cjs").string()},
-                               {{"WGUI_URL", bridge_.url()}, {"WGUI_TOKEN", bridge_.token()}});
+                               {{"WGUI_URL", bridge_.url()},
+                                {"WGUI_TOKEN", bridge_.token()},
+                                {"WGUI_WEB", (root / "web").string()},
+                                {"WGUI_ROOT", Platform::applicationDirectory().string()}});
     const auto placement = Platform::startPlacement(
         root / "wgui" / "platform" / "kwin-placement.js", electron.pid(),
         {[this](const std::string& window) { return bridge_.windowBox(window); },

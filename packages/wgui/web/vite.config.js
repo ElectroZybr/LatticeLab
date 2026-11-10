@@ -9,6 +9,9 @@ export default defineConfig({
   plugins: [vue()],
   build: {
     target: "es2022",
+    // xmake builds into the application root; by hand the page lands in dist.
+    outDir: process.env.WGUI_WEB_OUT ?? "dist",
+    emptyOutDir: true,
     rollupOptions: {
       input: { index: "index.html", popout: "popout.html", ...shared },
       preserveEntrySignatures: "strict",

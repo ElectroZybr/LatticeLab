@@ -16,7 +16,7 @@ using namespace Lattice;
 // The branch as the runtime builds it: its object is the loop over `step`, whose stages are the
 // chosen integrator and the publishers; steps of the loop move the atoms and publish them.
 TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     DLLoader libraries;
     Context runtime;
     PackageManager packages{runtime.blueprints, libraries};

@@ -8,20 +8,18 @@ target("Wgui.api")
     set_kind("headeronly")
     add_includedirs(".", {public = true})
 
--- A package with panels keeps only web/*.vue and web/panels.js; Wgui.web builds the module into build/wgui/<target>,
--- and WGUI_PANELS tells its compose.cpp where. The package also needs add_deps("Wgui.web").
+-- A package with panels keeps only web/*.vue and web/panels.js; Wgui.web builds the module into web/ of the package
+-- in the application root, and WGUI_PANELS tells its compose.cpp that path. The package also needs add_deps("Wgui.web").
 rule("wgui.panels")
     on_load(function (target)
-        import("core.project.config")
-        local out = path.join(path.absolute(config.builddir(), os.projectdir()), "wgui", target:name())
-        target:add("defines", 'WGUI_PANELS="' .. out:gsub("\\", "/") .. '"')
+        local web = path.join(path.relative(target:scriptdir(), os.projectdir()), "web")
+        target:add("defines", 'WGUI_PANELS="' .. web:gsub("\\", "/") .. '"')
     end)
 
 target("Wgui.core")
     set_kind("static")
     add_files("wgui/*.cpp")
     add_includedirs(".", {public = true})
-    add_defines('WGUI_MODULE_ROOT="' .. os.scriptdir():gsub("\\", "/") .. '"')
     add_packages("ixwebsocket")
     if is_plat("linux") then
         add_files("wgui/platform/KWin.cpp")
@@ -29,31 +27,33 @@ target("Wgui.core")
     end
     add_deps("Lattice", "StdIo.core", "Wgui.api", {public = true})
 
--- The page, then the modules of every package with the rule wgui.panels: one after another, as they share node_modules.
+-- The page, then the modules of every package with the rule wgui.panels, into the application root: one after
+-- another, as they share node_modules.
 target("Wgui.web")
     set_kind("phony")
     on_build(function (target)
-        import("core.project.config")
         import("core.project.depend")
         import("core.project.project")
         import("lib.detect.find_tool")
+        import("lab.layout")
         local web = path.join(target:scriptdir(), "web")
         local npm = function (args, envs)
             local found = assert(find_tool("npm"), "Wgui web assets require Node.js 22.12+ and npm")
             os.vrunv(found.program, args, {curdir = web, envs = envs})
         end
+        local page = path.join(layout.root(), "packages", "wgui", "web")
         depend.on_changed(function () npm({"ci"}) end, {dependfile = target:dependfile("modules"),
             files = {path.join(web, "package-lock.json")}, changed = not os.isdir(path.join(web, "node_modules"))})
         local files = table.join(os.files(path.join(web, "src/**")), {
             path.join(web, "package.json"), path.join(web, "index.html"), path.join(web, "popout.html"),
             path.join(web, "vite.config.js")
         })
-        depend.on_changed(function () npm({"run", "build"}) end, {dependfile = target:dependfile("web"), files = files,
-            changed = not os.isfile(path.join(web, "dist/index.html"))})
+        depend.on_changed(function () npm({"run", "build"}, {WGUI_WEB_OUT = page}) end, {
+            dependfile = target:dependfile("web"), files = files, changed = not os.isfile(path.join(page, "index.html"))})
         for _, panels in pairs(project.targets()) do
             if panels:rule("wgui.panels") then
                 local source = path.join(panels:scriptdir(), "web")
-                local out = path.join(path.absolute(config.builddir(), os.projectdir()), "wgui", panels:name())
+                local out = path.join(layout.root(), path.relative(source, os.projectdir()))
                 depend.on_changed(function () npm({"run", "panels"}, {WGUI_PANELS = source, WGUI_PANELS_OUT = out}) end, {
                     dependfile = target:dependfile("panels-" .. panels:name()),
                     files = table.join(os.files(path.join(source, "**")), {path.join(web, "panels.vite.js")}),
@@ -65,6 +65,8 @@ target("Wgui.web")
 target("Wgui")
     set_kind("shared")
     add_files("compose.cpp")
+    set_values("lab.files", "electron", "composition.toml", "lattice.toml", "THIRD_PARTY_NOTICES.txt",
+               "wgui/platform/kwin-placement.js")
     add_deps("Wgui.core", "Wgui.web")
 
 target("Wgui.tests")

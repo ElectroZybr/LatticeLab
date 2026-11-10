@@ -162,7 +162,7 @@ struct SerializerFixture {
 };
 
 TEST(Serialization_roundTrip, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     const auto before = constructions;
     auto document = configuration(Object{{"dt", 0.125},
@@ -196,7 +196,7 @@ TEST(Serialization_roundTrip, Lattice::Fixture) {
 }
 
 TEST(Serialization_explicitLayer, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     f.load(tree({}));
     auto& nodes = f.runtime.nodes;
@@ -243,7 +243,7 @@ TEST(Serialization_explicitLayer, Lattice::Fixture) {
 }
 
 TEST(Serialization_unnamedBranches, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     nodes.blueprints.addComposition("OtherRun", composeRun);
@@ -268,7 +268,7 @@ TEST(Serialization_unnamedBranches, Lattice::Fixture) {
 }
 
 TEST(Serialization_compactNamesAndAmbiguity, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     f.load(configuration({}));
     auto& nodes = f.runtime.nodes;
@@ -318,7 +318,7 @@ TEST(Serialization_compactNamesAndAmbiguity, Lattice::Fixture) {
 }
 
 TEST(Serialization_existingAndTypes, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     f.load(configuration(Object{{"dt", 1.0}}));
     f.load(configuration(Object{{"dt", int64_t(2)}, {"iterations", 8.0}}, false));
@@ -339,7 +339,7 @@ TEST(Serialization_existingAndTypes, Lattice::Fixture) {
 }
 
 TEST(Serialization_treeErrors, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     f.load(configuration({}, false));
     REQUIRE((f.warnings().size() == 1), "A plain key for a missing branch is skipped: it cannot be built");
@@ -361,7 +361,7 @@ TEST(Serialization_treeErrors, Lattice::Fixture) {
 }
 
 TEST(Serialization_saveErrorsAndSaveAs, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     f.action("save", (f.directory / "empty.yaml").string());
     REQUIRE((f.io->read(f.directory / "empty.yaml").get("Lattice")->require<Object>().empty()),
@@ -381,7 +381,7 @@ TEST(Serialization_saveErrorsAndSaveAs, Lattice::Fixture) {
 }
 
 TEST(Serialization_userDirectory, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     std::filesystem::create_directory(f.directory / "config");
     const auto staticFile = f.directory / "config/runtime.yaml";
@@ -404,7 +404,7 @@ TEST(Serialization_userDirectory, Lattice::Fixture) {
 }
 
 TEST(Serialization_ioErrors, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     const auto malformed = f.directory / "bad.yaml";
     {
@@ -421,7 +421,7 @@ TEST(Serialization_ioErrors, Lattice::Fixture) {
     REQUIRE((f.io->read(output).get("keep")->get<bool>()), "Writer failure damaged an existing file");
 }
 TEST(Serialization_yamlIO, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     // Test the default relative path without reading or changing user settings.
     std::filesystem::create_directory(f.directory / "user");
@@ -501,7 +501,7 @@ Extra:
 }
 
 TEST(Serialization_compositionLifetime, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     f.load(configuration(Object{{"dt", .125}}));
     auto& nodes = f.runtime.nodes;
@@ -530,7 +530,7 @@ TEST(Serialization_compositionLifetime, Lattice::Fixture) {
 }
 
 TEST(Serialization_separateIOBranches, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     const auto first = detail::reference<IOSubsystem>(nodes, f.ioBranch);
@@ -545,7 +545,7 @@ TEST(Serialization_separateIOBranches, Lattice::Fixture) {
 
 // A branch that needs a choice waits; the configuration makes it, maintain builds the branch.
 TEST(Serialization_pendingChoice, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     nodes.blueprints.addImplementation(implementation<Backend, composeSlow>("Slow"), "Test");
@@ -589,7 +589,7 @@ bool warned(SerializerFixture& f, std::string_view text) {
 
 // Type and instance: `[TestRun]` for every run, `[TestRun.second]` builds one and overrides.
 TEST(Serialization_projectLayer, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "first");
@@ -643,7 +643,7 @@ settings.iterations = 9
 
 // `slot.Implementation.param`: the choice now, the params when the implementation is built.
 TEST(Serialization_projectSlot, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     nodes.blueprints.addImplementation(implementation<Backend, composeSlow>("Slow"), "Test");
@@ -700,7 +700,7 @@ void composeTableRun(NodeBuild root) { root.emplace<Elements, Data::Rows, Table>
 
 // `Elements = "file.tsv"`, a list of files, or the rows in place; the user layer keeps the path.
 TEST(Serialization_tableValue, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     nodes.blueprints.addComposition("TableRun", composeTableRun);
@@ -769,7 +769,7 @@ rows = [["Li", 6.94, "#FF8000"], ["Na", 23.0, [0.0, 0.5, 1.0]]]
 
 // `Type.name` with an implementation from the catalog: a child, the same object a slot would hold.
 TEST(Serialization_childFromImplementation, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     nodes.blueprints.addImplementation(implementation<Backend, composeFast>("Fast"), "Test");
