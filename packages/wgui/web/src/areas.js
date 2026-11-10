@@ -1,188 +1,203 @@
-// A window as rectangles covering it without gaps or overlaps; unlike a tree of splits this can hold a pinwheel.
-// An area is { id, x, y, w, h, group }: `group` names what shows there, null is an empty place.
-// `minimum(area, axis)` gives the smallest size of an area along x or y.
+// A window as panels; what they leave free are empty places, rebuilt from them after every change (`withEmpties`).
+// An area is { id, x, y, w, h, group }: a panel shows `group`, an empty place has none (null). Empty places have no
+// edges, no minimum and no memory: only panels move, push and stop. `minimum(panel, axis)` is a panel's smallest size.
 const fieldsOf = (axis) => (axis === "x" ? { place: "x", size: "w", along: "y", length: "h" } : { place: "y", size: "h", along: "x", length: "w" });
 const copy = (areas) => areas.map((area) => ({ ...area }));
 const overlap = (a, b, { along, length }) => Math.min(a[along] + a[length], b[along] + b[length]) - Math.max(a[along], b[along]);
+const extentOf = (axis, size) => (axis === "x" ? size.width : size.height);
 
-// The lines area borders lie on. A line ends at a cross; `through` joins the pieces that meet there.
-export function chainsOf(areas, { through = false } = {}) {
-  const chains = [];
-  for (const axis of ["x", "y"]) {
-    const fields = fieldsOf(axis);
-    const positions = new Set(areas.map((area) => area[fields.place]));
-    for (const pos of positions) {
-      const before = areas.filter((area) => area[fields.place] + area[fields.size] === pos);
-      const after = areas.filter((area) => area[fields.place] === pos);
-      if (before.length && after.length) chains.push(...connect(before, after, axis, pos, fields, through));
+export const panelsOf = (areas) => areas.filter((area) => area.group !== null);
+
+// The panels and the free rest of the window as empty places: bands across y, each joined with the next while the
+// same stretch is free in both.
+export function withEmpties(areas, size, newId) {
+  const panels = panelsOf(areas);
+  const ys = [...new Set([0, size.height, ...panels.flatMap((panel) => [panel.y, panel.y + panel.h])])].filter((y) => y >= 0 && y <= size.height).sort((a, b) => a - b);
+  let open = [];
+  const done = [];
+  for (let i = 0; i + 1 < ys.length; i++) {
+    const [top, bottom] = [ys[i], ys[i + 1]];
+    const busy = panels.filter((panel) => panel.y < bottom && panel.y + panel.h > top).map((panel) => [panel.x, panel.x + panel.w]).sort((a, b) => a[0] - b[0]);
+    const free = [];
+    let x = 0;
+    for (const [from, to] of busy) {
+      if (from > x) free.push([x, from]);
+      x = Math.max(x, to);
     }
+    if (x < size.width) free.push([x, size.width]);
+    const still = free.map(([from, to]) => {
+      const same = open.find((rect) => rect.x === from && rect.x + rect.w === to);
+      if (!same) return { x: from, w: to - from, y: top, h: bottom - top };
+      same.h = bottom - same.y;
+      return same;
+    });
+    done.push(...open.filter((rect) => !still.includes(rect)));
+    open = still;
   }
-  return chains;
+  done.push(...open);
+  return [...copy(panels), ...done.filter((rect) => rect.w > 0 && rect.h > 0).map((rect) => ({ id: newId(), group: null, ...rect }))];
 }
 
-function connect(before, after, axis, pos, fields, through) {
-  const { along, length } = fields;
-  const parts = [];
-  for (const area of before) {
-    const touching = after.filter((other) => overlap(area, other, fields) > 0);
-    if (!touching.length) continue;
-    const joined = parts.filter((part) => part.after.some((other) => touching.includes(other)));
-    const part = { before: [area, ...joined.flatMap((old) => old.before)], after: [...new Set([...touching, ...joined.flatMap((old) => old.after)])] };
-    for (const old of joined) parts.splice(parts.indexOf(old), 1);
-    parts.push(part);
-  }
-  const spans = parts.map((part) => {
-    const all = [...part.before, ...part.after];
-    return { ...part, axis, pos, start: Math.min(...all.map((area) => area[along])), end: Math.max(...all.map((area) => area[along] + area[length])) };
-  }).sort((a, b) => a.start - b.start);
-  if (!through) return spans;
-  const merged = [];
-  for (const span of spans) {
-    const last = merged.at(-1);
-    if (last && last.end === span.start) Object.assign(last, { before: [...last.before, ...span.before], after: [...last.after, ...span.after], end: span.end });
-    else merged.push(span);
-  }
-  return merged;
-}
-
-export function chainAt(areas, axis, pos, at, options) {
-  return chainsOf(areas, options).find((chain) => chain.axis === axis && chain.pos === pos && at >= chain.start && at <= chain.end) ?? null;
-}
-
-// Moves a line as far as the minimums let it; `applied` is how far it went. A `rigid` area holds its line in place.
-export function moveChain(areas, axis, pos, at, delta, minimum, { through = false, rigid = () => false } = {}) {
-  const next = copy(areas);
-  const chain = chainAt(next, axis, pos, at, { through });
-  if (!chain) return null;
-  if ([...chain.before, ...chain.after].some((area) => rigid(area, axis))) return { areas: next, applied: 0 };
-  const { place, size } = fieldsOf(axis);
-  const lowest = Math.max(...chain.before.map((area) => minimum(area, axis) - area[size]));
-  const highest = Math.min(...chain.after.map((area) => area[size] - minimum(area, axis)));
-  const applied = Math.min(Math.max(delta, lowest), highest);
-  for (const area of chain.before) area[size] += applied;
-  for (const area of chain.after) {
-    area[place] += applied;
-    area[size] -= applied;
-  }
-  return { areas: next, applied };
-}
-
-// The edge of an area that can move alone: on its side of the line this area is the only one.
-export function freeEdge(areas, id, axis, trailing) {
+// The edges of panels on the line `pos` across `axis`: a trailing edge ends its panel there, a leading one begins it.
+function edgesAt(panels, axis, pos) {
   const { place, size, along, length } = fieldsOf(axis);
-  const area = areas.find((candidate) => candidate.id === id);
-  const pos = trailing ? area[place] + area[size] : area[place];
-  const at = area[along] + area[length] / 2;
-  const chain = chainAt(areas, axis, pos, at);
-  if (!chain) return null;
-  const side = trailing ? chain.before : chain.after;
-  return side.length === 1 && side[0].id === id ? { pos, at } : null;
-}
-
-// Moves the two lines that meet at a corner; the second is looked up beside where the first has just gone.
-// `y.side` says which side of the vertical line the horizontal one lies on. Each line stops at its own minimums.
-export function moveCorner(areas, x, y, dx, dy, minimum, rigid) {
-  const options = { through: true, rigid };
-  const first = moveChain(areas, "x", x.pos, x.at, dx, minimum, options);
-  if (!first) return null;
-  const second = moveChain(first.areas, "y", y.pos, x.pos + first.applied + y.side, dy, minimum, options);
-  return (second ?? first).areas;
-}
-
-// How far a line has to go to stand exactly in line with a piece it meets end to end.
-export function alignment(areas, chain, reach) {
-  const others = chainsOf(areas).filter((other) => other.axis === chain.axis && other.pos !== chain.pos);
-  const near = others.filter((other) => Math.abs(other.pos - chain.pos) <= reach && (other.end === chain.start || other.start === chain.end));
-  return near.length ? near[0].pos - chain.pos : 0;
-}
-
-// Tears one area's border off the line. The area behind the movement grows over its own length, the areas it pushes
-// shrink whole, and what they leave uncovered becomes empty places. When the area in front is the shorter one
-// it just recedes: what lies behind cannot grow over part of its side, so the strip it leaves stays empty.
-export function peel(areas, axis, pos, at, delta, minimum, newId, rigid = () => false) {
-  const next = copy(areas);
-  const fields = fieldsOf(axis);
-  const { place, size, along, length } = fields;
-  const forward = delta > 0;
-  const rear = next.filter((area) => (forward ? area[place] + area[size] === pos : area[place] === pos));
-  const front = next.filter((area) => (forward ? area[place] === pos : area[place] + area[size] === pos));
-  const growing = rear.find((area) => at >= area[along] && at <= area[along] + area[length]);
-  if (!growing) return null;
-  const facing = front.find((area) => at >= area[along] && at <= area[along] + area[length]);
-  // A shorter panel in front is pushed off alone; an empty place gives way like any other.
-  const shorter = facing && facing.group !== null && facing[along] >= growing[along] && facing[along] + facing[length] <= growing[along] + growing[length] && facing[length] < growing[length];
-  if (shorter) {
-    const distance = Math.min(Math.abs(delta), facing[size] - minimum(facing, axis));
-    if (distance <= 0 || rigid(facing, axis)) return null;
-    next.push({ id: newId(), group: null, [place]: forward ? pos : pos - distance, [size]: distance, [along]: facing[along], [length]: facing[length] });
-    facing[size] -= distance;
-    if (forward) facing[place] += distance;
-    return { areas: next, applied: forward ? distance : -distance };
+  const edges = [];
+  for (const panel of panels) {
+    const span = { start: panel[along], end: panel[along] + panel[length] };
+    if (panel[place] + panel[size] === pos) edges.push({ id: panel.id, trailing: true, ...span });
+    if (panel[place] === pos) edges.push({ id: panel.id, trailing: false, ...span });
   }
-  const pushed = front.filter((area) => overlap(area, growing, fields) > 0);
-  if (!pushed.length || [growing, ...pushed].some((area) => rigid(area, axis))) return null;
-  const distance = Math.min(Math.abs(delta), ...pushed.map((area) => area[size] - minimum(area, axis)));
-  if (distance <= 0) return null;
-  const from = growing[along];
-  const to = from + growing[length];
-  const stripStart = forward ? pos : pos - distance;
-  growing[size] += distance;
-  if (!forward) growing[place] -= distance;
-  for (const area of pushed) {
-    for (const [start, stop] of [[area[along], Math.min(from, area[along] + area[length])], [Math.max(to, area[along]), area[along] + area[length]]]) {
-      if (stop > start) next.push({ id: newId(), group: null, [place]: stripStart, [size]: distance, [along]: start, [length]: stop - start });
-    }
-    area[size] -= distance;
-    if (forward) area[place] += distance;
-  }
-  return { areas: next, applied: forward ? distance : -distance };
+  return edges;
 }
 
-// The single stretches of a line between the places where another border meets it.
-export function piecesOf(chain) {
-  const { along, length } = fieldsOf(chain.axis);
-  const marks = new Set([chain.start, chain.end]);
-  for (const area of [...chain.before, ...chain.after]) {
-    for (const mark of [area[along], area[along] + area[length]]) if (mark > chain.start && mark < chain.end) marks.add(mark);
-  }
-  const sorted = [...marks].sort((a, b) => a - b);
-  return sorted.slice(1).map((end, index) => ({ ...chain, start: sorted[index], end }));
-}
+const positionsOf = (panels, axis, size) => {
+  const { place, size: length } = fieldsOf(axis);
+  const extent = extentOf(axis, size);
+  return [...new Set(panels.flatMap((panel) => [panel[place], panel[place] + panel[length]]))].filter((pos) => pos > 0 && pos < extent);
+};
 
-// What tears off where the cursor is: the common edge of the panels on both sides there. An empty place bounds
-// nothing — beside it the whole edge of the panel goes. Shorter stretches come last, so they lie on top.
-export function tearPiecesOf(chain) {
-  const { along, length } = fieldsOf(chain.axis);
-  const spans = new Map();
-  for (const piece of piecesOf(chain)) {
-    const panels = [...chain.before, ...chain.after].filter((area) => area.group !== null && area[along] < piece.end && area[along] + area[length] > piece.start);
-    if (!panels.length) continue;
-    const start = Math.max(chain.start, ...panels.map((area) => area[along]));
-    const end = Math.min(chain.end, ...panels.map((area) => area[along] + area[length]));
-    spans.set(`${start}|${end}`, { ...chain, start, end });
-  }
-  return [...spans.values()].sort((a, b) => b.end - b.start - (a.end - a.start));
-}
+const grabOf = (axis, pos, edges) => ({ axis, pos, start: Math.min(...edges.map((edge) => edge.start)), end: Math.max(...edges.map((edge) => edge.end)), edges: edges.map(({ id, trailing }) => ({ id, trailing })) });
 
-// Joins empty places that share a whole side, so tearing does not leave a mosaic of them.
-export function mergeEmpties(areas) {
-  const next = copy(areas);
-  for (let merged = true; merged; ) {
-    merged = false;
-    for (const a of next.filter((area) => area.group === null)) {
-      for (const axis of ["x", "y"]) {
-        const { place, size, along, length } = fieldsOf(axis);
-        const b = next.find((area) => area !== a && area.group === null && area[place] === a[place] + a[size] && area[along] === a[along] && area[length] === a[length]);
-        if (!b) continue;
-        a[size] += b[size];
-        next.splice(next.indexOf(b), 1);
-        merged = true;
-        break;
+// What a plain drag takes: edges glued across the line (a panel's edge with the ones it faces), and the edges glued
+// to those. Edges of one side meeting end to end are one line too, unless the other side has an end there as well —
+// a cross; `through` joins those as well.
+export function linesOf(areas, size, { through = false, rigid = () => false } = {}) {
+  const panels = panelsOf(areas);
+  const lines = [];
+  for (const axis of ["x", "y"]) {
+    for (const pos of positionsOf(panels, axis, size)) {
+      const edges = edgesAt(panels, axis, pos);
+      const root = edges.map((_, index) => index);
+      const find = (index) => (root[index] === index ? index : (root[index] = find(root[index])));
+      for (let i = 0; i < edges.length; i++) {
+        for (let j = i + 1; j < edges.length; j++) {
+          const shared = Math.min(edges[i].end, edges[j].end) - Math.max(edges[i].start, edges[j].start);
+          const [a, b] = [edges[i], edges[j]];
+          const point = shared === 0 ? (a.end === b.start ? a.end : a.start) : null;
+          const cross = point !== null && edges.some((edge) => edge.trailing !== a.trailing && (edge.start === point || edge.end === point));
+          if ((a.trailing !== b.trailing && shared > 0) || (through && shared >= 0) || (a.trailing === b.trailing && point !== null && !cross)) root[find(i)] = find(j);
+        }
       }
-      if (merged) break;
+      const groups = new Map();
+      edges.forEach((edge, index) => groups.set(find(index), [...(groups.get(find(index)) ?? []), edge]));
+      for (const group of groups.values()) {
+        if (group.some((edge) => rigid(panels.find((panel) => panel.id === edge.id), axis))) continue;
+        lines.push(grabOf(axis, pos, group));
+      }
     }
   }
-  return next;
+  return lines;
+}
+
+// What Ctrl takes: only the panels at the cursor — the one beside free space, or the two meeting there, which then
+// part: of the two only the one going back moves. The stretch shown is where both are; shorter ones lie on top.
+export function tearsOf(areas, size, { rigid = () => false } = {}) {
+  const panels = panelsOf(areas);
+  const tears = new Map();
+  for (const axis of ["x", "y"]) {
+    for (const pos of positionsOf(panels, axis, size)) {
+      const edges = edgesAt(panels, axis, pos);
+      const marks = [...new Set(edges.flatMap((edge) => [edge.start, edge.end]))].sort((a, b) => a - b);
+      for (let i = 0; i + 1 < marks.length; i++) {
+        const here = edges.filter((edge) => edge.start <= marks[i] && edge.end >= marks[i + 1]);
+        if (!here.length || here.some((edge) => rigid(panels.find((panel) => panel.id === edge.id), axis))) continue;
+        const tear = { axis, pos, start: Math.max(...here.map((edge) => edge.start)), end: Math.min(...here.map((edge) => edge.end)), edges: here.map(({ id, trailing }) => ({ id, trailing })), part: here.length === 2 };
+        tears.set(`${axis}|${pos}|${tear.start}|${tear.end}`, tear);
+      }
+    }
+  }
+  return [...tears.values()].sort((a, b) => b.end - b.start - (a.end - a.start));
+}
+
+// The grab at a point of a line: `tear` the panels there, `through` the line across crosses, otherwise the glued edges.
+export function grabAt(areas, size, axis, pos, at, mode = "line", rigid) {
+  const found = (mode === "tear" ? tearsOf(areas, size, { rigid }) : linesOf(areas, size, { through: mode === "through", rigid })).filter((grab) => grab.axis === axis && grab.pos === pos && at >= grab.start && at <= grab.end);
+  return found.sort((a, b) => a.end - a.start - (b.end - b.start))[0] ?? null;
+}
+
+// A panel's own edge with the panels it faces there that lie within its side: they follow it, nothing else does.
+// Null on the border of the window.
+export function edgeGrab(areas, size, id, axis, trailing) {
+  const { place, size: length, along, length: across } = fieldsOf(axis);
+  const panels = panelsOf(areas);
+  const panel = panels.find((candidate) => candidate.id === id);
+  const pos = trailing ? panel[place] + panel[length] : panel[place];
+  if (pos <= 0 || pos >= extentOf(axis, size)) return null;
+  const [start, end] = [panel[along], panel[along] + panel[across]];
+  const followers = edgesAt(panels, axis, pos).filter((edge) => edge.trailing !== trailing && edge.start >= start && edge.end <= end);
+  return grabOf(axis, pos, [{ id, trailing, start, end }, ...followers]);
+}
+
+// Moves the grabbed edges by `delta` from `areas`, the state the drag began with, so the direction may change at any
+// time. An edge going into free space goes freely; a growing panel pushes the panels in its way, and they give way
+// down to their minimum. The walls are minimums, the window and rigid panels. `blocker` is the panel whose minimum
+// stopped the move, `applied` how far it went. Returns the panels; `withEmpties` gives the empty places.
+export function drag(areas, grab, delta, minimum, { size, rigid = () => false }) {
+  const fields = fieldsOf(grab.axis);
+  const { place, size: length } = fields;
+  const panels = copy(panelsOf(areas));
+  const byId = new Map(panels.map((panel) => [panel.id, panel]));
+  const direction = Math.sign(delta);
+  // Two panels parting: the one going back moves, the other stays where it was.
+  const moving = grab.edges.map((edge) => ({ ...edge, panel: byId.get(edge.id) })).filter((edge) => edge.panel && !(grab.part && edge.trailing === direction > 0));
+  if (!direction || !moving.length || moving.some((edge) => rigid(edge.panel, grab.axis))) return { panels, applied: 0, blocker: null };
+  const grabbed = new Set(moving.map((edge) => edge.id));
+  let room = Math.abs(delta);
+  let blocker = null;
+  const cap = (value, panel) => {
+    if (value >= room) return;
+    room = Math.max(0, value);
+    blocker = panel;
+  };
+  const ahead = [];
+  for (const edge of moving) {
+    const { panel } = edge;
+    if (edge.trailing !== direction > 0) {
+      cap(panel[length] - minimum(panel, grab.axis), panel);
+      continue;
+    }
+    cap(direction > 0 ? extentOf(grab.axis, size) - grab.pos : grab.pos, null);
+    for (const other of panels) {
+      if (grabbed.has(other.id) || overlap(other, panel, fields) <= 0) continue;
+      const gap = direction > 0 ? other[place] - grab.pos : grab.pos - (other[place] + other[length]);
+      if (gap < 0) continue;
+      ahead.push({ panel: other, gap });
+      cap(gap + (rigid(other, grab.axis) ? 0 : other[length] - minimum(other, grab.axis)), other);
+    }
+  }
+  const applied = direction * room;
+  for (const { panel, trailing } of moving) {
+    if (trailing) panel[length] += applied;
+    else {
+      panel[place] += applied;
+      panel[length] -= applied;
+    }
+  }
+  const pushes = new Map();
+  for (const { panel, gap } of ahead) if (room > gap) pushes.set(panel, Math.max(pushes.get(panel) ?? 0, room - gap));
+  for (const [panel, push] of pushes) {
+    panel[length] -= push;
+    if (direction > 0) panel[place] += push;
+  }
+  return { panels, applied, blocker };
+}
+
+// How much further the moved edges have to go to meet a panel or stand in line with an edge within `reach`; `from`
+// is a line not to go back to (the one a piece was torn from).
+export function snap(areas, grab, applied, reach, from = null) {
+  const { place, size: length, along, length: across } = fieldsOf(grab.axis);
+  const grabbed = new Set(grab.edges.map((edge) => edge.id));
+  const pos = grab.pos + applied;
+  let best = 0;
+  for (const panel of panelsOf(areas)) {
+    if (grabbed.has(panel.id) || panel[along] > grab.end || panel[along] + panel[across] < grab.start) continue;
+    for (const edge of [panel[place], panel[place] + panel[length]]) {
+      const off = edge - pos;
+      if (edge === from || Math.abs(off) > reach || !off) continue;
+      if (!best || Math.abs(off) < Math.abs(best)) best = off;
+    }
+  }
+  return best;
 }
 
 // Gives an area's place to neighbours that cover one of its sides exactly; a pinwheel's centre has none.
@@ -223,29 +238,8 @@ export function splitArea(areas, id, side, amount, created) {
   return next;
 }
 
-// Opens an empty place along a whole line, each side giving half of it while it can.
-export function openGap(areas, axis, pos, at, wanted, minimum, newId) {
-  const next = copy(areas);
-  const chain = chainAt(next, axis, pos, at);
-  if (!chain) return null;
-  const { place, size, along, length } = fieldsOf(axis);
-  const room = (side) => Math.min(...side.map((area) => area[size] - minimum(area, axis)));
-  const [roomBefore, roomAfter] = [room(chain.before), room(chain.after)];
-  const total = Math.min(wanted, roomBefore + roomAfter);
-  if (total <= 0) return null;
-  const fromBefore = Math.max(Math.min(Math.floor(total / 2), roomBefore), total - roomAfter);
-  const fromAfter = total - fromBefore;
-  for (const area of chain.before) area[size] -= fromBefore;
-  for (const area of chain.after) {
-    area[place] += fromAfter;
-    area[size] -= fromAfter;
-  }
-  next.push({ id: newId(), group: null, [place]: pos - fromBefore, [size]: total, [along]: chain.start, [length]: chain.end - chain.start });
-  return next;
-}
-
 // Follows a new window size from a remembered layout, so shrinking and growing back returns to it exactly.
-// Folded strips keep their size, the rest shares what is left; then areas pressed below their minimum push their lines out.
+// Folded strips keep their size, the rest shares what is left; then panels pressed below their minimum push out.
 export function fitAreas(areas, from, to, minimum, rigid) {
   const mapped = (axis, oldSize, newSize) => {
     const { place, size } = fieldsOf(axis);
@@ -263,24 +257,24 @@ export function fitAreas(areas, from, to, minimum, rigid) {
   };
   const xs = mapped("x", from.width, to.width);
   const ys = mapped("y", from.height, to.height);
-  let next = areas.map((area) => {
+  let next = panelsOf(areas).map((area) => {
     const x = xs.get(area.x);
     const y = ys.get(area.y);
     return { ...area, x, y, w: xs.get(area.x + area.w) - x, h: ys.get(area.y + area.h) - y };
   });
-  for (let pass = 0; pass < areas.length * 2; pass++) {
+  for (let pass = 0; pass < next.length * 2; pass++) {
     let changed = false;
     for (const axis of ["x", "y"]) {
-      const { place, size, along, length } = fieldsOf(axis);
+      const { size } = fieldsOf(axis);
       for (const { id } of next) {
-        const area = next.find((candidate) => candidate.id === id);
-        const lack = minimum(area, axis) - area[size];
-        if (lack <= 0 || rigid(area, axis)) continue;
-        const at = area[along] + area[length] / 2;
-        for (const [pos, delta] of [[area[place] + area[size], lack], [area[place], -lack]]) {
-          const moved = moveChain(next, axis, pos, at, delta, minimum, { rigid });
+        const panel = next.find((candidate) => candidate.id === id);
+        const lack = minimum(panel, axis) - panel[size];
+        if (lack <= 0 || rigid(panel, axis)) continue;
+        for (const [trailing, delta] of [[true, lack], [false, -lack]]) {
+          const grab = edgeGrab(next, to, id, axis, trailing);
+          const moved = grab && drag(next, { ...grab, edges: [{ id, trailing }] }, delta, minimum, { size: to, rigid });
           if (moved?.applied) {
-            next = moved.areas;
+            next = moved.panels;
             changed = true;
             break;
           }

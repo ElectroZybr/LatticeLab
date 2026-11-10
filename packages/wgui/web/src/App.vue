@@ -665,9 +665,8 @@ onUnmounted(() => {
           class="area-sash"
           :class="[chain.axis, { held: areaDock.isHeld(chain) }]"
           :style="chain.axis === 'x' ? { left: `${chain.pos - 2}px`, top: `${chain.start}px`, height: `${chain.end - chain.start}px` } : { top: `${chain.pos - 2}px`, left: `${chain.start}px`, width: `${chain.end - chain.start}px` }"
-          title="Тянуть — двигать линию · Ctrl — оторвать подсвеченный участок · Shift — через стыки · двойной клик — развести"
+          title="Тянуть — двигать край · Ctrl — оторвать подсвеченные панели · Shift — через стыки"
           @pointerdown="areaDock.startSash(chain, $event)"
-          @dblclick="areaDock.partSash(chain, $event)"
         />
         <div
           v-for="corner in areaDock.corners.value"

@@ -1,79 +1,143 @@
 import assert from "node:assert";
 import { test } from "node:test";
-import { alignment, chainAt, chainsOf, decodeAreas, encodeAreas, fitAreas, freeEdge, mergeEmpties, moveChain, moveCorner, openGap, peel, piecesOf, tearPiecesOf, removeArea, scaleAreas, splitArea } from "../src/areas.js";
+import { decodeAreas, drag, edgeGrab, encodeAreas, fitAreas, grabAt, linesOf, removeArea, scaleAreas, snap, splitArea, tearsOf, withEmpties } from "../src/areas.js";
 
-const minimum = (area) => (area.group === null ? 40 : 100);
+const minimum = (area) => (area.group === null ? 0 : 100);
+const size = { width: 1000, height: 800 };
+let next = 0;
+const newId = () => `n${++next}`;
+const byId = (areas, id) => areas.find((area) => area.id === id);
+const box = ({ x, y, w, h }) => [x, y, w, h];
+// Panels and empty places cover the window without gaps or overlaps.
 const tiles = (areas, width, height) => {
   assert.equal(areas.reduce((sum, a) => sum + a.w * a.h, 0), width * height);
   for (const a of areas) for (const b of areas) if (a !== b) assert.ok(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, `${a.id} overlaps ${b.id}`);
 };
+const settle = (panels, at = size) => withEmpties(panels, at, newId);
+const move = (areas, grab, delta, options = {}) => drag(areas, grab, delta, minimum, { size, ...options });
+
 const cross = () => [
   { id: "A", x: 0, y: 0, w: 500, h: 400, group: "A" },
   { id: "D", x: 500, y: 0, w: 500, h: 400, group: "D" },
   { id: "B", x: 0, y: 400, w: 500, h: 400, group: "B" },
   { id: "C", x: 500, y: 400, w: 500, h: 400, group: "C" },
 ];
-const byId = (areas, id) => areas.find((area) => area.id === id);
-const box = ({ x, y, w, h }) => [x, y, w, h];
-let next = 0;
-const newId = () => `n${++next}`;
+// A panel along the whole left; on the right an empty place above a panel.
+const besideEmpty = () => [
+  { id: "L", x: 0, y: 0, w: 300, h: 800, group: "L" },
+  { id: "R", x: 300, y: 500, w: 700, h: 300, group: "R" },
+];
 
-test("the halves of a line at a cross move apart", () => {
-  const { areas } = moveChain(cross(), "x", 500, 100, 60, minimum);
-  assert.equal(byId(areas, "A").w, 560);
-  assert.equal(byId(areas, "B").w, 500);
+test("empty places fill what the panels leave free", () => {
+  const areas = settle(besideEmpty());
   tiles(areas, 1000, 800);
+  assert.deepEqual(areas.filter((area) => area.group === null).map(box), [[300, 0, 700, 500]]);
 });
 
-test("a rigid area holds its line", () => {
-  assert.equal(moveChain(cross(), "x", 500, 100, 60, minimum, { rigid: (area) => area.id === "D" }).applied, 0);
+test("a plain drag moves the glued edges, a cross ends the line", () => {
+  const grab = grabAt(cross(), size, "x", 500, 100);
+  assert.deepEqual(grab.edges.map((edge) => edge.id).sort(), ["A", "D"]);
+  const { panels, applied } = move(cross(), grab, 60);
+  assert.equal(applied, 60);
+  assert.equal(byId(panels, "A").w, 560);
+  assert.equal(byId(panels, "B").w, 500);
+  tiles(settle(panels), 1000, 800);
 });
 
-test("an edge is free only when its area is alone on that side", () => {
-  const areas = moveChain(cross(), "y", 400, 100, 40, minimum).areas;
-  assert.deepEqual(freeEdge(areas, "A", "y", true), { pos: 440, at: 250 });
-  assert.equal(freeEdge([{ id: "w", x: 0, y: 0, w: 100, h: 100, group: null }], "w", "x", true), null);
+test("edges brought in line are one line, unless it is a cross", () => {
+  const stacked = [
+    { id: "T", x: 0, y: 0, w: 300, h: 400, group: "T" },
+    { id: "B", x: 0, y: 400, w: 300, h: 400, group: "B" },
+  ];
+  const line = grabAt(stacked, size, "x", 300, 100);
+  assert.deepEqual([line.start, line.end, line.edges.length], [0, 800, 2]);
+  assert.equal(grabAt(cross(), size, "x", 500, 100).end, 400);
 });
 
-test("a line through a cross moves whole when asked", () => {
-  const { areas } = moveChain(cross(), "x", 500, 100, 60, minimum, { through: true });
-  assert.equal(byId(areas, "A").w, 560);
-  assert.equal(byId(areas, "C").x, 560);
-  tiles(areas, 1000, 800);
+test("Shift takes the line through the cross", () => {
+  const { panels } = move(cross(), grabAt(cross(), size, "x", 500, 100, "through"), 60);
+  assert.equal(byId(panels, "B").w, 560);
 });
 
-test("moving stops at the minimum", () => {
-  const { areas, applied } = moveChain(cross(), "x", 500, 100, 900, minimum);
+test("the drag stops at a minimum and names it", () => {
+  const { applied, blocker } = move(cross(), grabAt(cross(), size, "x", 500, 100), 450);
   assert.equal(applied, 400);
-  assert.equal(byId(areas, "D").w, 100);
+  assert.equal(blocker.id, "D");
 });
 
-test("three peels make a pinwheel with an empty centre", () => {
-  let areas = peel(cross(), "x", 500, 100, 100, minimum, newId).areas;
-  areas = peel(areas, "x", 500, 600, -100, minimum, newId).areas;
-  tiles(areas, 1000, 800);
-  areas = peel(areas, "y", 400, 800, 100, minimum, newId).areas;
-  tiles(areas, 1000, 800);
-  assert.deepEqual(box(byId(areas, "A")), [0, 0, 600, 400]);
-  assert.deepEqual(box(byId(areas, "D")), [600, 0, 400, 500]);
-  assert.deepEqual(box(byId(areas, "C")), [400, 500, 600, 300]);
-  assert.deepEqual(box(byId(areas, "B")), [0, 400, 400, 400]);
-  const centre = areas.find((area) => area.group === null);
-  assert.deepEqual(box(centre), [400, 400, 200, 100]);
-  assert.equal(removeArea(areas, centre.id), null);
+test("Ctrl takes only the panels at the cursor: beside free space the whole edge, between two their joint", () => {
+  const [joint, edge] = tearsOf(besideEmpty(), size).filter((tear) => tear.axis === "x").reverse();
+  assert.deepEqual([joint.start, joint.end, joint.edges.length], [500, 800, 2]);
+  assert.deepEqual([edge.start, edge.end, edge.edges.length], [0, 800, 1]);
 });
 
-test("a peel keeps tiling in the other direction", () => {
-  const { areas, applied } = peel(cross(), "y", 400, 200, -80, minimum, newId);
-  assert.equal(applied, -80);
-  tiles(areas, 1000, 800);
+test("two panels part either way from the same press: the one going back moves", () => {
+  const grab = grabAt(besideEmpty(), size, "x", 300, 650, "tear");
+  const right = move(besideEmpty(), grab, 50);
+  assert.deepEqual([byId(right.panels, "L").w, byId(right.panels, "R").x], [300, 350]);
+  const left = move(besideEmpty(), grab, -50);
+  assert.deepEqual([byId(left.panels, "L").w, byId(left.panels, "R").x], [250, 300]);
+  tiles(settle(left.panels), 1000, 800);
 });
 
-test("pieces that are nearly in line align", () => {
-  const areas = peel(cross(), "x", 500, 100, 30, minimum, newId).areas;
-  const chain = chainAt(areas, "x", 530, 100);
-  assert.equal(alignment(areas, chain, 40), -30);
-  assert.equal(alignment(areas, chain, 10), 0);
+test("a panel beside free space tears both ways", () => {
+  const grab = grabAt(besideEmpty(), size, "x", 300, 100, "tear");
+  assert.equal(move(besideEmpty(), grab, 80).applied, 80);
+  assert.equal(move(besideEmpty(), grab, -80).applied, -80);
+});
+
+test("free space never stops an edge: it shrinks a panel past its neighbour", () => {
+  // The upper panel is wider than the lower one; a thin empty strip lies under its edge.
+  const panels = [
+    { id: "T", x: 0, y: 0, w: 308, h: 392, group: "T" },
+    { id: "B", x: 0, y: 392, w: 268, h: 408, group: "B" },
+  ];
+  const { panels: moved, applied } = move(panels, grabAt(panels, size, "x", 308, 100), -200);
+  assert.equal(applied, -200);
+  assert.equal(byId(moved, "T").w, 108);
+  tiles(settle(moved), 1000, 800);
+});
+
+test("a growing panel crosses free space, then pushes the panel in its way down to its minimum", () => {
+  const panels = [
+    { id: "L", x: 0, y: 0, w: 300, h: 800, group: "L" },
+    { id: "R", x: 600, y: 0, w: 400, h: 800, group: "R" },
+  ];
+  const grab = grabAt(panels, size, "x", 300, 100);
+  assert.equal(grab.edges.length, 1, "an edge facing free space stands alone");
+  const near = move(panels, grab, 200);
+  assert.equal(byId(near.panels, "R").x, 600);
+  const far = move(panels, grab, 500);
+  assert.deepEqual([byId(far.panels, "L").w, byId(far.panels, "R").x, byId(far.panels, "R").w], [800, 800, 200]);
+  const wall = move(panels, grab, 900);
+  assert.deepEqual([wall.applied, wall.blocker.id], [600, "R"]);
+});
+
+test("a rigid panel holds its edge", () => {
+  const rigid = (area) => area.id === "D";
+  assert.equal(move(cross(), grabAt(cross(), size, "x", 500, 100), 60, { rigid }).applied, 0);
+});
+
+test("letting go near a panel joins it; a torn piece does not go back", () => {
+  const panels = [
+    { id: "L", x: 0, y: 0, w: 300, h: 800, group: "L" },
+    { id: "R", x: 306, y: 0, w: 694, h: 800, group: "R" },
+  ];
+  const grab = grabAt(panels, size, "x", 300, 100);
+  assert.equal(snap(panels, grab, 0, 8), 6);
+  const torn = grabAt(cross(), size, "x", 500, 100, "tear");
+  const pulled = move(cross(), torn, 5);
+  assert.equal(snap(pulled.panels, torn, 5, 8, torn.pos), 0);
+});
+
+test("an edge with what it faces within its side: they follow it", () => {
+  const grab = edgeGrab(besideEmpty(), size, "L", "x", true);
+  assert.deepEqual(grab.edges.map((edge) => edge.id).sort(), ["L", "R"]);
+  assert.equal(edgeGrab(besideEmpty(), size, "L", "x", false), null, "the border of the window");
+});
+
+test("only panel edges are handles, not the window border", () => {
+  assert.deepEqual(linesOf(besideEmpty(), size).map(({ axis, pos, start, end }) => [axis, pos, start, end]).sort(), [["x", 300, 0, 800], ["y", 500, 300, 1000]]);
 });
 
 test("an area goes to the neighbours covering its side", () => {
@@ -82,18 +146,14 @@ test("an area goes to the neighbours covering its side", () => {
   tiles(areas, 1000, 800);
 });
 
-test("a split and a gap keep tiling", () => {
-  let areas = splitArea([{ id: "w", x: 0, y: 0, w: 1000, h: 800, group: null }], "w", "left", 300, { id: "t", group: "t" });
+test("a split keeps tiling", () => {
+  const areas = splitArea([{ id: "w", x: 0, y: 0, w: 1000, h: 800, group: null }], "w", "left", 300, { id: "t", group: "t" });
   assert.deepEqual(box(byId(areas, "t")), [0, 0, 300, 800]);
   assert.deepEqual(box(byId(areas, "w")), [300, 0, 700, 800]);
-  areas = openGap(cross(), "x", 500, 100, 200, minimum, newId);
-  tiles(areas, 1000, 800);
-  assert.equal(byId(areas, "A").w, 400);
-  assert.equal(chainsOf(areas).filter((chain) => chain.axis === "x").length, 3);
 });
 
 test("scaling keeps areas meeting", () => {
-  const areas = scaleAreas(peel(cross(), "x", 500, 100, 33, minimum, newId).areas, { width: 1000, height: 800 }, { width: 777, height: 613 });
+  const areas = scaleAreas(settle(besideEmpty()), size, { width: 777, height: 613 });
   tiles(areas, 777, 613);
 });
 
@@ -107,97 +167,35 @@ test("the text survives a round trip", () => {
   assert.throws(() => decodeAreas("areas 0x0|a"));
 });
 
-const column = () => [
-  { id: "t", x: 0, y: 0, w: 400, h: 800, group: "t" },
-  { id: "e", x: 400, y: 0, w: 400, h: 800, group: null },
-  { id: "i", x: 800, y: 0, w: 400, h: 400, group: "i" },
-  { id: "d", x: 800, y: 400, w: 400, h: 400, group: "d" },
-];
-
-test("a piece of a line tears off in both directions, again and again", () => {
-  let result = peel(column(), "x", 800, 100, 100, minimum, newId);
-  assert.deepEqual(box(byId(result.areas, "i")), [900, 0, 300, 400]);
-  assert.deepEqual(box(byId(result.areas, "d")), [800, 400, 400, 400]);
-  tiles(result.areas, 1200, 800);
-  result = peel(result.areas, "x", 800, 600, -150, minimum, newId);
-  assert.deepEqual(box(byId(result.areas, "d")), [650, 400, 550, 400]);
-  tiles(result.areas, 1200, 800);
-  result = peel(result.areas, "x", 900, 100, 50, minimum, newId);
-  assert.deepEqual(box(byId(result.areas, "i")), [950, 0, 250, 400]);
-  tiles(result.areas, 1200, 800);
-});
-
-test("empty places that share a side become one", () => {
-  const areas = mergeEmpties([
-    { id: "a", x: 0, y: 0, w: 100, h: 50, group: null },
-    { id: "b", x: 100, y: 0, w: 60, h: 50, group: null },
-    { id: "c", x: 160, y: 0, w: 40, h: 50, group: "c" },
-  ]);
-  assert.equal(areas.length, 2);
-  assert.equal(byId(areas, "a").w, 160);
-});
-
-test("a line is cut into pieces where borders meet it", () => {
-  const chain = chainAt(column(), "x", 800, 100);
-  assert.deepEqual(piecesOf(chain).map((piece) => [piece.start, piece.end]), [[0, 400], [400, 800]]);
-});
-
-test("the side being dragged takes the place first", () => {
-  const areas = [
-    { id: "l", x: 0, y: 0, w: 100, h: 100, group: "l" },
-    { id: "e", x: 100, y: 0, w: 40, h: 100, group: null },
-    { id: "r", x: 140, y: 0, w: 100, h: 100, group: "r" },
-  ];
-  assert.equal(byId(removeArea(areas, "e", { axis: "x", forward: true }), "r").x, 100);
-  assert.equal(byId(removeArea(areas, "e", { axis: "x", forward: false }), "l").w, 140);
-});
-
 test("a window size change keeps folded strips, minimums and comes back exactly", () => {
   const rigid = (area, axis) => area.id === "t" && axis === "x";
-  const areas = [
+  const panels = [
     { id: "t", x: 0, y: 0, w: 38, h: 800, group: "t" },
-    { id: "m", x: 38, y: 0, w: 762, h: 800, group: null },
     { id: "r", x: 800, y: 0, w: 400, h: 800, group: "r" },
   ];
-  const small = fitAreas(areas, { width: 1200, height: 800 }, { width: 500, height: 500 }, minimum, rigid);
-  tiles(small, 500, 500);
+  const from = { width: 1200, height: 800 };
+  const small = fitAreas(panels, from, { width: 500, height: 500 }, minimum, rigid);
+  tiles(settle(small, { width: 500, height: 500 }), 500, 500);
   assert.equal(byId(small, "t").w, 38);
   assert.ok(byId(small, "r").w >= 100);
-  const back = fitAreas(areas, { width: 1200, height: 800 }, { width: 1200, height: 800 }, minimum, rigid);
-  assert.deepEqual(back.map(box), areas.map(box));
+  assert.deepEqual(fitAreas(panels, from, from, minimum, rigid).map(box), panels.map(box));
   const pressed = fitAreas([{ id: "a", x: 0, y: 0, w: 50, h: 100, group: "a" }, { id: "b", x: 50, y: 0, w: 950, h: 100, group: "b" }], { width: 1000, height: 100 }, { width: 400, height: 100 }, minimum, () => false);
   assert.equal(byId(pressed, "a").w, 100);
   tiles(pressed, 400, 100);
 });
 
-test("a corner keeps both lines when the first moves past the second's old end", () => {
-  const areas = [
+test("a corner moves both lines", () => {
+  const panels = [
     { id: "l", x: 0, y: 0, w: 400, h: 800, group: "l" },
     { id: "t", x: 400, y: 0, w: 600, h: 400, group: "t" },
     { id: "b", x: 400, y: 400, w: 600, h: 400, group: "b" },
   ];
-  const next = moveCorner(areas, { pos: 400, at: 399 }, { pos: 400, side: 1 }, 100, 50, minimum, () => false);
-  assert.deepEqual(box(byId(next, "l")), [0, 0, 500, 800]);
-  assert.deepEqual(box(byId(next, "t")), [500, 0, 500, 450]);
-  tiles(next, 1000, 800);
-});
-
-// A panel along the whole left; on the right an empty place above a panel.
-const besideEmpty = () => [
-  { id: "L", x: 0, y: 0, w: 300, h: 800, group: "L" },
-  { id: "E", x: 300, y: 0, w: 700, h: 500, group: null },
-  { id: "R", x: 300, y: 500, w: 700, h: 300, group: "R" },
-];
-
-test("an empty place does not cut the piece that tears off", () => {
-  const [chain] = chainsOf(besideEmpty()).filter((line) => line.axis === "x");
-  const pieces = tearPiecesOf(chain).map(({ start, end }) => [start, end]);
-  assert.deepEqual(pieces, [[0, 800], [500, 800]], "beside the empty place the whole edge, between two panels their joint");
-});
-
-test("a panel tears into an empty place, not only away from it", () => {
-  const { areas, applied } = peel(besideEmpty(), "x", 300, 200, 50, minimum, newId);
-  assert.equal(applied, 50);
-  assert.equal(byId(areas, "L").w, 350);
-  tiles(areas, 1000, 800);
+  const lines = linesOf(panels, size);
+  const x = lines.find((line) => line.axis === "x");
+  const y = lines.find((line) => line.axis === "y");
+  const first = move(panels, x, 100);
+  const second = move(first.panels, y, 50);
+  assert.deepEqual(box(byId(second.panels, "l")), [0, 0, 500, 800]);
+  assert.deepEqual(box(byId(second.panels, "t")), [500, 0, 500, 450]);
+  tiles(settle(second.panels), 1000, 800);
 });

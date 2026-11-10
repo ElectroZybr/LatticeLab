@@ -141,6 +141,8 @@ code { font-family: var(--font-mono); }
 .panel-tab-close:hover { background: var(--accent-dim); color: var(--text); }
 .tabs-title .panel-tab-close, .tabs-icons .panel-tab-close { display: none; }
 .collapsed .dv-content-container { display: none; }
+/* Dockview lays a group out no narrower than its panels' minimum: a folded strip on the right would push its tabs out. */
+.dv-view:has(> .dv-groupview.collapsed) { width: 100% !important; height: 100% !important; }
 .sliding { position: relative; overflow: hidden; }
 .sliding .dv-content-container { position: absolute; }
 .sliding .dv-tabs-and-actions-container { position: relative; z-index: 1; background: var(--bg-secondary); }

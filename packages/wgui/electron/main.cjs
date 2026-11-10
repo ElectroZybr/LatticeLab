@@ -1,5 +1,5 @@
 // Electron main process of Wgui: the local workspace pages under their own origin, no remote content.
-const { app, BrowserWindow, ipcMain, Menu, net, protocol, screen } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, net, protocol, screen, session } = require("electron");
 const path = require("path");
 const { pathToFileURL } = require("url");
 
@@ -97,13 +97,20 @@ function fileOf(pathname) {
   return file.startsWith(root + path.sep) ? file : null;
 }
 
-function serveFile(request) {
+// No HTTP cache: after a build or an update a cached index.html would load assets that are gone. V8 still keeps
+// compiled code (codeCache), checked against the source.
+async function serveFile(request) {
   const file = fileOf(decodeURIComponent(new URL(request.url).pathname));
   if (!file) return new Response("Not found", { status: 404 });
-  return net.fetch(pathToFileURL(file).toString());
+  const response = await net.fetch(pathToFileURL(file).toString());
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "no-store");
+  return new Response(response.body, { status: response.status, headers });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  // Pages cached before no-store would still load assets of an older build.
+  await session.defaultSession.clearCache();
   protocol.handle("wgui", serveFile);
   Menu.setApplicationMenu(null);
   const window = new BrowserWindow({
