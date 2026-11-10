@@ -36,6 +36,7 @@ Lattice::ObjectBuild<T> exportControls(Lattice::ObjectBuild<T> controller) {
     controller.param("zoom", &TransformController::zoom);
     controller.param("pan", &TransformController::pan);
     controller.param("move", &TransformController::move);
+    controller.param("rotationSpeed", &TransformController::rotationSpeed).range(0.05f, 20.0f);
     controller.action("forward", [](TransformController& self) { self.move.z += 1; });
     controller.action("backward", [](TransformController& self) { self.move.z -= 1; });
     controller.action("left", [](TransformController& self) { self.move.x -= 1; });
@@ -210,7 +211,8 @@ auto composeWindow(NodeBuild& node) {
 
     auto render =
         node.construct<Render, FrameAPI>(gpu->device(), std::make_unique<SurfaceTarget>(gpu->device(), *window.get()));
-    render.param("cursor", render->cursor());
+    // Global: binds resolve from the controller of the scene, which is not under the window.
+    node.globalParam("cursor", render->cursor());
     render->setViewports({viewport});
     render.onRetire([runtime, sceneNode, viewportNode](Render&) {
         if (runtime->registry.require(sceneNode).state == Lattice::NodeState::Active &&

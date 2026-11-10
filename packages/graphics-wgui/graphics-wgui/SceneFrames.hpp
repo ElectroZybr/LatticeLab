@@ -1,0 +1,45 @@
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include <graphics/Render.hpp>
+#include <wgpu/Device.hpp>
+#include <wgui/FrameSource.hpp>
+
+/// Frames of a viewport for a page, one per tick of the frame loop: drawn into a texture and read back without
+/// waiting for the GPU, so a frame drawn on one tick is handed out on a later one. One frame is in flight at a time.
+/// Host thread only.
+class SceneFrames final : public FrameSourceAPI {
+public:
+    SceneFrames(Wgpu::Device& device, Viewport& viewport);
+
+    void resize(uint32_t width, uint32_t height) override;
+    void pointer(float x, float y) override;
+    Frame tick(bool draw) override;
+
+    /// No readback in flight: the GPU no longer writes into this object.
+    bool idle() const;
+
+    int64_t drawn = 0;  // frames read back
+    double frameMs = 0; // the last one: from drawing to its pixels on the host
+    double fps = 0;     // frames handed out in the last second
+
+private:
+    using Clock = std::chrono::steady_clock;
+
+    void draw(Clock::time_point now);
+
+    Wgpu::Device& device_;
+    Render render_;
+    TextureTarget* target_;
+    std::unique_ptr<Wgpu::Buffer> staging_;
+    std::vector<std::byte> pixels_;
+    glm::uvec2 size_{};
+    bool inFlight_ = false;
+    bool ready_ = false;
+    Clock::time_point second_{};
+    int handed_ = 0;
+};

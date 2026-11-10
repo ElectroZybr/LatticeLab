@@ -26,7 +26,7 @@ Graphics:main                           объект Scene (общий): объ�
 ├── Light:sun, Light:fill               из конфигурации
 └── Viewport:window                     строит Graphics::WindowFrame окна; камера — фокус среди камер сцены
 Shell
-└── Render:render                       Graphics::WindowFrame: Render с SurfaceTarget окна; param cursor
+└── Render:render                       Graphics::WindowFrame: Render с SurfaceTarget окна; глобальный param cursor
 ```
 
 * **Сцена отдельно от кадров.** Сцена не знает, кто её показывает. Вьюпорт — камера сцены и
@@ -40,7 +40,10 @@ Shell
 * **Контроллер один на сцену.** Слот `controller` у сцены необязателен: без него камеры двигает
   только код. `Render` отдаёт контроллеру камеру и область вьюпорта под курсором
   (`TransformController::attach`) и делает его целью ввода окна; накопленный ввод
-  расходуется в `update`, поэтому повторный вызов в том же кадре камеру не сдвигает.
+  расходуется в `update`, поэтому повторный вызов в том же кадре камеру не сдвигает. Курсор
+  контроллер меряет по настоящему размеру вьюпорта в цели (`ViewportArea::extent`, его ставит
+  `Render` каждый кадр). `cursor` окна — глобальный параметр: бинды ищут экспорты от контроллера,
+  а окно ему не предок. `rotationSpeed` контроллера — множитель вращения мышью (1,5 по умолчанию).
 * **Graphics не знает о симуляции.** Данные приходят через контракты библиотек
   (`ParticleDynamics::ParticleSourceAPI`, `Boundaries::BoundarySourceAPI`), найденные через
   Context, и `Transfer::Input` в нужном домене. Без источника объект не собирается:

@@ -52,9 +52,11 @@ function key(event, down) {
 
 function moved(event) {
   if (!overScene(event) && !mouseButtons.some((name) => held.has(name))) return;
+  // Device pixels, as the frames of the scene: a drag moves what is under the cursor pixel for pixel on any screen.
+  const scale = event.view?.devicePixelRatio || 1;
   const next = change();
   const [dx, dy] = next.move ?? [0, 0];
-  next.move = [dx + event.movementX, dy + event.movementY, event.clientX, event.clientY];
+  next.move = [dx + event.movementX * scale, dy + event.movementY * scale, event.clientX * scale, event.clientY * scale];
 }
 
 function releaseAll() {

@@ -7,7 +7,7 @@
 
 namespace Wgui {
 
-// Loopback WebSocket server. Network threads only move text; the owner reads events and sends from its own thread.
+// Loopback WebSocket server. Network threads only move messages; the owner reads events and sends from its own thread.
 class Transport final {
 public:
     struct Event {
@@ -30,8 +30,11 @@ public:
 
     // Never waits for the network: a client that stops reading is disconnected.
     void send(uint64_t client, std::string text);
+    void sendBinary(uint64_t client, std::string bytes);
 
 private:
+    void enqueue(uint64_t client, std::string text, bool binary);
+
     struct State;
     std::unique_ptr<State> state_;
 };

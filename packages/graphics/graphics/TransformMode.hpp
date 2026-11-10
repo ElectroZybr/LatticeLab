@@ -15,7 +15,7 @@ inline glm::vec3 cameraRight(const Camera& c) { return c.transform().rotation * 
 inline glm::vec3 cameraUp(const Camera& c) { return c.transform().rotation * glm::vec3{0, 1, 0}; }
 
 inline glm::vec3 panDelta(Camera& camera, ViewportArea& viewport, glm::vec2 delta, glm::vec3 planePoint) {
-    return camera.screenDeltaToPlane(viewport.cursor(), delta, glm::vec2(viewport.size()), planePoint,
+    return camera.screenDeltaToPlane(viewport.cursor(), delta, glm::vec2(viewport.extent()), planePoint,
                                      cameraForward(camera));
 }
 
@@ -60,7 +60,8 @@ public:
         if (!camera_) return;
         if (look != glm::vec2{}) {
             auto& r = camera_->transform().rotation;
-            const float yaw = -look.x * lookSensitivity_, pitch = -look.y * lookSensitivity_;
+            const float yaw = -look.x * lookSensitivity_ * rotationSpeed,
+                        pitch = -look.y * lookSensitivity_ * rotationSpeed;
             r = glm::normalize(glm::angleAxis(yaw, glm::vec3{0, 1, 0}) * r);
             r = glm::normalize(glm::angleAxis(pitch, glm::normalize(cameraRight(*camera_))) * r);
             look = {};
@@ -112,11 +113,11 @@ private:
         auto& t = camera_->transform();
         glm::vec3 offset = t.position - pivot_;
         const float distance = glm::length(offset);
-        const glm::vec2 size = glm::vec2(area_->size());
+        const glm::vec2 size = glm::vec2(area_->extent());
         if (distance <= 1e-6f || size.x <= 0 || size.y <= 0) return;
 
-        const float yaw = -delta.x / size.x * glm::two_pi<float>() * orbitSpeed_;
-        const float pitch = -delta.y / size.y * glm::pi<float>() * orbitSpeed_;
+        const float yaw = -delta.x / size.x * glm::two_pi<float>() * orbitSpeed_ * rotationSpeed;
+        const float pitch = -delta.y / size.y * glm::pi<float>() * orbitSpeed_ * rotationSpeed;
         constexpr glm::vec3 worldUp{0, 1, 0};
 
         offset = glm::angleAxis(yaw, worldUp) * offset;
@@ -180,11 +181,11 @@ private:
         auto& t = camera_->transform();
         glm::vec3 offset = t.position - pivot_;
         const float distance = glm::length(offset);
-        const glm::vec2 size = glm::vec2(area_->size());
+        const glm::vec2 size = glm::vec2(area_->extent());
         if (distance <= 1e-6f || size.x <= 0 || size.y <= 0) return;
 
-        const float yaw = -delta.x / size.x * glm::two_pi<float>() * orbitSpeed_;
-        const float pitch = -delta.y / size.y * glm::pi<float>() * orbitSpeed_;
+        const float yaw = -delta.x / size.x * glm::two_pi<float>() * orbitSpeed_ * rotationSpeed;
+        const float pitch = -delta.y / size.y * glm::pi<float>() * orbitSpeed_ * rotationSpeed;
 
         offset = rotateAroundAxis(offset, orbitUp_, yaw);
 

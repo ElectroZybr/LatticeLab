@@ -24,6 +24,7 @@ public:
 
     virtual void update() {}
 
+    float rotationSpeed = 1.5f; // multiplier of turning by the mouse
     glm::vec3 move{};
     glm::vec2 look{}, pan{};
     float zoom = 0.0f;

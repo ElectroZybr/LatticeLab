@@ -45,6 +45,7 @@ struct Transport::State {
     struct Outgoing {
         uint64_t client;
         std::string text;
+        bool binary = false;
     };
 
     std::string expectedUri;
@@ -101,7 +102,10 @@ struct Transport::State {
             const auto found = clients.find(next.client);
             const auto socket = found == clients.end() ? nullptr : found->second.lock();
             lock.unlock();
-            if (socket) socket->sendUtf8Text(next.text);
+            if (socket && next.binary)
+                socket->sendBinary(next.text);
+            else if (socket)
+                socket->sendUtf8Text(next.text);
             lock.lock();
         }
     }
@@ -156,7 +160,11 @@ std::vector<Transport::Event> Transport::receive() {
     return std::exchange(state_->incoming, {});
 }
 
-void Transport::send(uint64_t client, std::string text) {
+void Transport::send(uint64_t client, std::string text) { enqueue(client, std::move(text), false); }
+
+void Transport::sendBinary(uint64_t client, std::string bytes) { enqueue(client, std::move(bytes), true); }
+
+void Transport::enqueue(uint64_t client, std::string text, bool binary) {
     std::shared_ptr<ix::WebSocket> overloaded;
     {
         std::lock_guard lock(state_->mutex);
@@ -166,7 +174,7 @@ void Transport::send(uint64_t client, std::string text) {
             overloaded = found->second.lock();
         } else {
             state_->queued += text.size();
-            state_->outgoing.push_back({client, std::move(text)});
+            state_->outgoing.push_back({client, std::move(text), binary});
         }
     }
     if (overloaded)

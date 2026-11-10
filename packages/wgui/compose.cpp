@@ -1,5 +1,6 @@
 #include <Lattice/Composition.hpp>
 #include <actions/BindsLoader.hpp>
+#include <actions/InputTargetAPI.hpp>
 #include <optional>
 #include <stdio/IOSubsystem.hpp>
 #include <wgui/Bridge.hpp>
@@ -68,4 +69,14 @@ extern "C" void compose(NodeBuild root) {
 
     auto workspace = root.construct<Wgui::Workspace>(bridge, io.ref());
     workspace.service(&Wgui::Workspace::run, &Wgui::Workspace::requestStop);
+}
+
+// Binds resolve from the input target (the camera controller of a scene shown here), or from this node while there
+// is none or the choice is not made.
+extern "C" void configure(NodeConfigure root) {
+    Lattice::NodeId target = Lattice::InvalidNodeId;
+    try {
+        target = root.focusId<InputTargetAPI>();
+    } catch (const std::exception&) {}
+    root.require<ActionRouter>("router").setTarget(target == Lattice::InvalidNodeId ? root.id() : target);
 }

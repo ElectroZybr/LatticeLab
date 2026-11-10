@@ -20,6 +20,7 @@ void Render::setViewports(std::vector<Viewport*> viewports) {
 }
 
 void Render::routeCursor(glm::uvec2 size) {
+    for (Viewport* viewport : viewports_) viewport->place(size);
     Viewport* target = nullptr;
     for (auto it = viewports_.rbegin(); it != viewports_.rend() && !target; ++it)
         if ((*it)->contains(cursor_, size)) target = *it;

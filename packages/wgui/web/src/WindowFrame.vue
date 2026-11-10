@@ -3,9 +3,11 @@ import { Undo2 } from "lucide-vue-next";
 import { panels, underlay } from "./registry.js";
 import WindowControls from "./WindowControls.vue";
 
-// What every window has around its grid: the title bar and, while there is an empty place to see it through, the layer under the grid.
+// What every window has around its grid: the title bar and, while there is an empty place to see it through, the layer
+// under the grid; the layer's panel gets the name of the window.
 defineProps({
   target: { type: Object, required: true },
+  name: { type: String, required: true },
   showUnderlay: Boolean,
   main: Boolean,
   ready: Boolean,
@@ -32,5 +34,5 @@ defineEmits(["open", "reset", "return"]);
     <span v-if="connection" class="connection" :class="connection.online ? 'online' : 'offline'">{{ connection.text }}</span>
     <WindowControls :target="target" />
   </header>
-  <div v-if="showUnderlay && underlay" class="background-layer"><component :is="underlay.view" /></div>
+  <div v-if="showUnderlay && underlay" class="background-layer"><component :is="underlay.view" :window="name" /></div>
 </template>

@@ -115,6 +115,8 @@ code { font-family: var(--font-mono); }
 }
 .workspace:not(.layered) .dock { background: var(--bg-secondary); }
 .layered :is(.dock, .dv-popout-window), .layered :is(.dock, .dv-popout-window) :is(.dv-dockview, .dv-split-view-container, .dv-view, .dv-grid-view) { background: transparent; }
+/* The scene under the grid gets the pointer through the empty places: only panels, sashes and menus take it. */
+.layered:not(.dragging) .stage,
 .layered:not(.dragging) :is(.dock, .dv-popout-window), .layered:not(.dragging) :is(.dock, .dv-popout-window) * { pointer-events: none; }
 .layered:not(.dragging) :is(.dock, .dv-popout-window) :is(.dv-groupview, .dv-groupview *, .dv-sash, .dv-resize-container, .dv-resize-container *, .dv-context-menu, .dv-context-menu *) { pointer-events: auto; }
 .dv-context-menu { border-color: var(--border); }

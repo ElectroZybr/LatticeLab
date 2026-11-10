@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Lattice/kernel/NodeSystem.hpp>
+#include <chrono>
 #include <Lattice/kernel/NodeViews.hpp>
 #include <Lattice/kernel/StatusView.hpp>
 #include <Lattice/kernel/TreeView.hpp>
@@ -37,6 +38,11 @@ public:
     void moveWindow(const std::string& name, double x, double y);
 
     void tick();
+    // Host thread, once per tick of the frame loop after tick(): the binds read the input, frame sources draw, frames
+    // go to the pages.
+    void frame();
+    // The tick of the frame loop: the fastest screen among the open streams of frames.
+    std::chrono::steady_clock::duration period() const;
 
     double tickMs = 0; // the last tick
     double peakMs = 0; // the longest tick of the last second

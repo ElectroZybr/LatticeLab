@@ -3,6 +3,7 @@
 #include "platform/Platform.hpp"
 
 #include <array>
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -53,10 +54,14 @@ void Workspace::run(const std::function<void()>& idle) {
         root / "wgui" / "platform" / "kwin-placement.js", electron.pid(),
         {[this](const std::string& window) { return bridge_.windowBox(window); },
          [this](const std::string& window, double x, double y) { bridge_.moveWindow(window, x, y); }});
+    // One tick per frame of the fastest open screen, as the window loop of Shell: the runtime, then input and frames.
+    auto next = std::chrono::steady_clock::now();
     while (electron.running() && !stopping_) {
         idle();
+        bridge_.frame();
         if (placement) placement->poll();
-        std::this_thread::sleep_for(Poll);
+        next = std::max(next + bridge_.period(), std::chrono::steady_clock::now());
+        std::this_thread::sleep_until(next);
     }
     if (!stopping_) {
         if (electron.exitCode() != 0) throw Error("Electron exited with code {}", electron.exitCode());

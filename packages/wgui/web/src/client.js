@@ -14,6 +14,8 @@ class Client {
   #requests = new Map();
   #watchers = new Map();
   #listeners = new Set();
+  #streams = new Map(); // window → { window, width, height, hz, onFrame, id }
+  #streamIds = new Map();
   #connection = connectionFromLocation();
 
   state = { connected: false, nodes: [], pending: [], revision: 0, selected: null, error: null, composition: null, panels: [], panelSets: null, windows: [] };
@@ -57,6 +59,53 @@ class Client {
     };
   }
 
+  // Frames of a window, pushed by the runtime every tick of its frame loop: rows of BGRA8 to
+  // `onFrame({ width, height, number, pixels })`. `shown()` after each one drawn on the screen: a page two frames behind
+  // gets none until it catches up. `hz` — the rate of the screen, the tick of the loop.
+  frames(window, onFrame) {
+    const stream = { window, width: 0, height: 0, hz: 60, onFrame, id: 0 };
+    this.#streams.set(window, stream);
+    const send = (op, fields = {}) => stream.id && this.state.connected && this.#send(op, { window, ...fields }).catch(() => {});
+    return {
+      open: (width, height, hz) => {
+        Object.assign(stream, { width, height, hz });
+        this.#openFrames(stream);
+      },
+      pointer: (x, y) => send("pointer", { x, y }),
+      shown: () => send("shown"),
+      close: () => {
+        send("stopFrames");
+        this.#streams.delete(window);
+        this.#streamIds.delete(stream.id);
+      },
+    };
+  }
+
+  #openFrames(stream) {
+    if (!this.state.connected || !stream.width || !stream.height) return;
+    const { window, width, height, hz } = stream;
+    this.#send("frames", { window, width, height, hz })
+      .then(({ stream: id }) => {
+        if (this.#streams.get(window) !== stream) return;
+        this.#streamIds.delete(stream.id);
+        stream.id = id;
+        this.#streamIds.set(id, stream);
+      })
+      .catch(() => {});
+  }
+
+  // u32 stream, width, height, 0; u64 number; then the pixels.
+  #receiveFrame(buffer) {
+    const header = new DataView(buffer, 0, 24);
+    const stream = this.#streamIds.get(header.getUint32(0, true));
+    stream?.onFrame({
+      width: header.getUint32(4, true),
+      height: header.getUint32(8, true),
+      number: Number(header.getBigUint64(16, true)),
+      pixels: new Uint8Array(buffer, 24),
+    });
+  }
+
   #update(fields) {
     this.state = { ...this.state, ...fields };
     for (const listener of this.#listeners) listener();
@@ -72,8 +121,10 @@ class Client {
     const { url, token } = this.#connection;
     const socket = new WebSocket(`${url}/?token=${encodeURIComponent(token)}`);
     this.#socket = socket;
+    socket.binaryType = "arraybuffer";
     socket.onopen = () => this.#hello();
-    socket.onmessage = (event) => this.#receive(JSON.parse(event.data));
+    socket.onmessage = (event) =>
+      typeof event.data === "string" ? this.#receive(JSON.parse(event.data)) : this.#receiveFrame(event.data);
     socket.onclose = () => this.#closed();
   }
 
@@ -84,6 +135,11 @@ class Client {
       this.#applySnapshot(reply.snapshot);
       const ids = [...this.#watchers.keys()];
       if (ids.length) await this.#send("watch", { ids, hz: WatchHz });
+      this.#streamIds.clear();
+      for (const stream of this.#streams.values()) {
+        stream.id = 0;
+        this.#openFrames(stream);
+      }
     } catch (error) {
       this.#update({ error: error.message });
     }

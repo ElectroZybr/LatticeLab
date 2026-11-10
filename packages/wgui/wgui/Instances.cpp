@@ -61,6 +61,19 @@ bool Instances::hasEach(std::string_view type, Lattice::BlueprintId api) const {
     });
 }
 
+bool Instances::addImplementation(Lattice::BlueprintId api, const std::string& name) const {
+    if (api == Lattice::InvalidBlueprintId) return false;
+    const auto implementations = nodes_.blueprints.implementations(api);
+    if (implementations.empty()) return false;
+    nodes_.builder.add(owner_, *implementations.begin(), name);
+    return true;
+}
+
+void* Instances::object(std::string_view type, const std::string& name, Lattice::BlueprintId api) const {
+    const auto node = child(type, name);
+    return node && api != Lattice::InvalidBlueprintId ? nodes_.factory.resolve(*node, api) : nullptr;
+}
+
 void Instances::remove(std::string_view type, const std::string& name) const {
     if (const auto node = child(type, name)) nodes_.builder.del(owner_, *node);
 }

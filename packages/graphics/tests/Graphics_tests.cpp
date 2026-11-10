@@ -109,6 +109,7 @@ TEST(Graphics_cameraProjectsCenterRayForward, Lattice::Fixture) {
 TEST(Graphics_freeControllerConsumesInput, Lattice::Fixture) {
     Camera camera;
     ViewportArea viewport;
+    viewport.place({1280, 720});
     FreeCameraController controller;
     controller.attach(&camera, &viewport);
     controller.move = {0, 0, 1};
@@ -127,6 +128,21 @@ TEST(Graphics_freeControllerConsumesInput, Lattice::Fixture) {
             "attached to another camera, it moves that one only");
 }
 
+TEST(Graphics_panFollowsTheCursor, Lattice::Fixture) {
+    Camera camera;
+    camera.setPosition({0, 0, 5});
+    ViewportArea viewport;
+    viewport.place({800, 600}); // not the default size: the pan measures the real one
+    viewport.hover(glm::vec2{400, 300});
+    Camera2DController controller;
+    controller.attach(&camera, &viewport);
+    const glm::vec3 grabbed = camera.screenToPlane({400, 300}, {800, 600});
+    controller.pan = {100, -40};
+    controller.update();
+    const glm::vec3 under = camera.screenToPlane({500, 260}, {800, 600});
+    REQUIRE((glm::length(under - grabbed) < 1e-3f), "the grabbed point stays under the cursor, pixel for pixel");
+}
+
 TEST(Graphics_viewportHitTestAndLocalCursor, Lattice::Fixture) {
     ViewportArea panel;
     panel.setPosition({100, 50});
@@ -143,6 +159,7 @@ TEST(Graphics_orbitControllerKeepsDistance, Lattice::Fixture) {
     Camera camera;
     camera.setPosition({0, 0, 5});
     ViewportArea viewport;
+    viewport.place({1280, 720});
     OrbitCameraController controller;
     controller.attach(&camera, &viewport);
     controller.look = {100, 0};

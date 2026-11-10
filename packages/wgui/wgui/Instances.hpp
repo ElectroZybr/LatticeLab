@@ -22,6 +22,10 @@ public:
     void addEach(std::string_view type, Lattice::BlueprintId api) const;
     // Whether every catalog implementation of `api` has its child.
     bool hasEach(std::string_view type, Lattice::BlueprintId api) const;
+    // A child built from the first catalog implementation of `api`; false when no package implements it.
+    bool addImplementation(Lattice::BlueprintId api, const std::string& name) const;
+    // The object of a child as `api`; null while it is not built.
+    void* object(std::string_view type, const std::string& name, Lattice::BlueprintId api) const;
     void remove(std::string_view type, const std::string& name) const;
     void set(std::string_view type, const std::string& name, const nlohmann::json& params) const;
     bool has(std::string_view type, const std::string& name) const { return child(type, name).has_value(); }

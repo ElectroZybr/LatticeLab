@@ -1,4 +1,5 @@
 #include "Bridge.hpp"
+#include "FrameSource.hpp"
 #include "Inspector.hpp"
 #include "Instances.hpp"
 #include "Panel.hpp"
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <format>
 #include <random>
 #include <unordered_map>
@@ -40,6 +42,24 @@ struct Watch {
 };
 
 struct Client { std::unordered_map<Lattice::ExportId, Watch> watches; };
+
+// Frames of a window for the client that opened it, pushed every tick of the frame loop while the page keeps up.
+struct Stream {
+    uint64_t client = 0;
+    uint32_t id = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    double hz = 60;
+    bool sized = false;
+    int unshown = 0; // sent, not yet shown by the page
+};
+
+constexpr std::string_view SourceType = "FrameSourceAPI";
+// Frames the page may be behind by: one on the way, one waiting for its screen.
+constexpr int MaxUnshown = 2;
+constexpr auto IdlePeriod = std::chrono::milliseconds(16);
+// A frame message: u32 stream, width, height, 0; u64 number; then the pixels (little-endian).
+constexpr size_t FrameHeader = 24;
 }
 
 struct Bridge::State {
@@ -48,6 +68,8 @@ struct Bridge::State {
     Inspector inspector;
     Instances instances;
     std::unordered_map<uint64_t, Client> clients;
+    std::unordered_map<std::string, Stream> streams;
+    uint32_t nextStream = 1;
     uint64_t revision = 0;
     std::string structure;
     json snapshot = json::object();
@@ -70,7 +92,7 @@ struct Bridge::State {
         transport.send(client, message.dump(-1, ' ', false, json::error_handler_t::replace));
     }
 
-    json dispatch(Client& client, const json& request) {
+    json dispatch(uint64_t id, Client& client, const json& request) {
         const std::string op = request.value("op", "");
         if (op == "hello") {
             if (request.value("protocol", 0) != ProtocolVersion)
@@ -100,6 +122,21 @@ struct Bridge::State {
             return nullptr;
         }
         if (op == "input") return applyInput(request);
+        if (op == "frames") return openFrames(id, request);
+        if (op == "shown") {
+            if (const auto found = streams.find(request.at("window").get<std::string>()); found != streams.end())
+                found->second.unshown = std::max(0, found->second.unshown - 1);
+            return nullptr;
+        }
+        if (op == "pointer") {
+            if (auto* source = frameSource(request.at("window").get<std::string>()))
+                source->pointer(request.at("x").get<float>(), request.at("y").get<float>());
+            return nullptr;
+        }
+        if (op == "stopFrames") {
+            closeFrames(request.at("window").get<std::string>());
+            return nullptr;
+        }
         if (op == "node") return inspector.node(request.at("id").get<Lattice::NodeId>());
         if (op == "watch") return watch(client, request);
         if (op == "unwatch") {
@@ -130,6 +167,66 @@ struct Bridge::State {
         return nullptr;
     }
 
+    // {"window", "width", "height", "hz"}: opens the stream of a window or changes it; the source is built on the
+    // first.
+    json openFrames(uint64_t client, const json& request) {
+        const auto name = request.at("window").get<std::string>();
+        auto [found, opened] = streams.try_emplace(name);
+        auto& stream = found->second;
+        if (opened) {
+            stream.id = nextStream++;
+            if (!instances.has(SourceType, name) &&
+                !instances.addImplementation(nodes.blueprints.find<FrameSourceAPI>(), name)) {
+                streams.erase(found);
+                throw Failure(json{{"code", "NotFound"}, {"message", "No package draws frames"}});
+            }
+        }
+        stream.client = client;
+        stream.width = request.at("width").get<uint32_t>();
+        stream.height = request.at("height").get<uint32_t>();
+        stream.hz = std::clamp(request.value("hz", 60.0), 10.0, 500.0);
+        stream.sized = false;
+        return json{{"stream", stream.id}};
+    }
+
+    FrameSourceAPI* frameSource(const std::string& name) const {
+        return static_cast<FrameSourceAPI*>(
+            instances.object(SourceType, name, nodes.blueprints.find<FrameSourceAPI>()));
+    }
+
+    void closeFrames(const std::string& name) {
+        streams.erase(name);
+        instances.remove(SourceType, name);
+    }
+
+    // Sources left by an earlier run (the configuration rebuilds them): only open streams keep theirs.
+    void dropStaleSources() {
+        for (const auto& entry : instances.list(SourceType))
+            if (const auto name = entry.at("name").get<std::string>(); !streams.contains(name))
+                instances.remove(SourceType, name);
+    }
+
+    void pushFrames() {
+        for (auto& [name, stream] : streams) {
+            auto* source = frameSource(name);
+            if (!source) continue;
+            if (!stream.sized) {
+                source->resize(stream.width, stream.height);
+                stream.sized = true;
+            }
+            // A page behind by two frames gets no new one: nothing piles up in the socket.
+            const auto frame = source->tick(stream.unshown < MaxUnshown);
+            if (frame.pixels.empty()) continue;
+            std::string message(FrameHeader + frame.pixels.size(), '\0');
+            const uint32_t header[4]{stream.id, frame.width, frame.height, 0};
+            std::memcpy(message.data(), header, sizeof(header));
+            std::memcpy(message.data() + sizeof(header), &frame.number, sizeof(frame.number));
+            std::memcpy(message.data() + FrameHeader, frame.pixels.data(), frame.pixels.size());
+            transport.sendBinary(stream.client, std::move(message));
+            ++stream.unshown;
+        }
+    }
+
     json watch(Client& client, const json& request) {
         const double hz = std::clamp(request.value("hz", DefaultHz), 0.1, MaxHz);
         const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / hz));
@@ -143,7 +240,7 @@ struct Bridge::State {
         json reply{{"req", request.is_object() ? request.value("req", json()) : json()}};
         try {
             if (!request.is_object()) throw Failure(json{{"code", "Protocol"}, {"message", "Expected a JSON object"}});
-            reply["result"] = dispatch(client, request);
+            reply["result"] = dispatch(id, client, request);
             reply["ok"] = true;
         } catch (const Failure& failure) {
             reply["ok"] = false;
@@ -235,22 +332,39 @@ void Bridge::moveWindow(const std::string& name, double x, double y) {
     state_->instances.set("Window", name, json{{"x", x}, {"y", y}});
 }
 
+void Bridge::frame() {
+    state_->router.tick();
+    state_->input.beginFrame();
+    state_->pushFrames();
+}
+
+std::chrono::steady_clock::duration Bridge::period() const {
+    double hz = 0;
+    for (const auto& [name, stream] : state_->streams) hz = std::max(hz, stream.hz);
+    return hz > 0 ? std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / hz))
+                  : Clock::duration(IdlePeriod);
+}
+
 void Bridge::tick() {
     const auto start = Clock::now();
     for (auto& event : state_->transport.receive()) {
         if (event.kind == Transport::Event::Kind::Connected) {
+            if (state_->clients.empty()) state_->dropStaleSources();
             state_->clients.try_emplace(event.client);
             state_->nextStructure = {};
         } else if (event.kind == Transport::Event::Kind::Closed) {
             state_->clients.erase(event.client);
+            std::erase_if(state_->streams, [&](const auto& entry) {
+                if (entry.second.client != event.client) return false;
+                state_->instances.remove(SourceType, entry.first);
+                return true;
+            });
             if (state_->clients.empty()) state_->input.releaseAll();
         } else if (const auto client = state_->clients.find(event.client); client != state_->clients.end()) {
             if (state_->snapshot.empty()) state_->publishStructure(start);
             state_->handle(event.client, client->second, event.text);
         }
     }
-    state_->router.tick();
-    state_->input.beginFrame();
     if (!state_->clients.empty()) {
         state_->publishStructure(start);
         state_->publishValues(start);

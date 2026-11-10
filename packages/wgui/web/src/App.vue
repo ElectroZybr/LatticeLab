@@ -622,6 +622,7 @@ onUnmounted(() => {
   <main class="workspace" :class="{ layered: gaps.has(MainWindow), dragging, 'areas-mode': areaMode }">
     <WindowFrame
       :target="mainWindow"
+      :name="MainWindow"
       main
       :ready="Boolean(api)"
       :show-underlay="gaps.has(MainWindow)"
@@ -681,6 +682,7 @@ onUnmounted(() => {
     <Teleport v-for="[name, target] in popouts" :key="name" :to="target.document.body">
       <WindowFrame
         :target="target"
+        :name="name"
         ready
         :show-underlay="gaps.has(name)"
         @open="open($event, undefined, target)"

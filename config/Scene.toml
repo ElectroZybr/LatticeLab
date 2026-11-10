@@ -1,7 +1,10 @@
 # The scene: materials, the camera controller, then what it shows; windows and panels draw it.
 [Graphics.main]
 material = "plastic"                    # the material of objects that choose none
-controller = "TrackballCamera"          # FreeCamera, OrbitCamera, TrackballCamera, Camera2D
+
+# The camera controller and its settings: FreeCamera, OrbitCamera, TrackballCamera, Camera2D.
+[Graphics.main.controller.TrackballCamera]
+rotationSpeed = 1.5                     # how fast the mouse turns the camera
 
 [Graphics.main.Material.plastic]
 color = [1.0, 1.0, 1.0]

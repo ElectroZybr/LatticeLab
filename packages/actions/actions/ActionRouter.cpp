@@ -181,6 +181,9 @@ void ActionRouter::tick() {
         setFlag(*binding, Pressed, false);
         setFlag(*binding, Released, false);
 
+        // Resolved at every tick, not kept: a resolved export points into the object and the tables of exports, which a
+        // replaced implementation (the same node) or new exports anywhere move.
+        resolve(*binding);
         auto& target = binding->resolved;
         if (!target) continue;
 
