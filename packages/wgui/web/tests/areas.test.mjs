@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { test } from "node:test";
-import { alignment, chainAt, chainsOf, decodeAreas, encodeAreas, fitAreas, freeEdge, mergeEmpties, moveChain, moveCorner, openGap, peel, piecesOf, removeArea, scaleAreas, splitArea } from "../src/areas.js";
+import { alignment, chainAt, chainsOf, decodeAreas, encodeAreas, fitAreas, freeEdge, mergeEmpties, moveChain, moveCorner, openGap, peel, piecesOf, tearPiecesOf, removeArea, scaleAreas, splitArea } from "../src/areas.js";
 
 const minimum = (area) => (area.group === null ? 40 : 100);
 const tiles = (areas, width, height) => {
@@ -180,4 +180,24 @@ test("a corner keeps both lines when the first moves past the second's old end",
   assert.deepEqual(box(byId(next, "l")), [0, 0, 500, 800]);
   assert.deepEqual(box(byId(next, "t")), [500, 0, 500, 450]);
   tiles(next, 1000, 800);
+});
+
+// A panel along the whole left; on the right an empty place above a panel.
+const besideEmpty = () => [
+  { id: "L", x: 0, y: 0, w: 300, h: 800, group: "L" },
+  { id: "E", x: 300, y: 0, w: 700, h: 500, group: null },
+  { id: "R", x: 300, y: 500, w: 700, h: 300, group: "R" },
+];
+
+test("an empty place does not cut the piece that tears off", () => {
+  const [chain] = chainsOf(besideEmpty()).filter((line) => line.axis === "x");
+  const pieces = tearPiecesOf(chain).map(({ start, end }) => [start, end]);
+  assert.deepEqual(pieces, [[0, 800], [500, 800]], "beside the empty place the whole edge, between two panels their joint");
+});
+
+test("a panel tears into an empty place, not only away from it", () => {
+  const { areas, applied } = peel(besideEmpty(), "x", 300, 200, 50, minimum, newId);
+  assert.equal(applied, 50);
+  assert.equal(byId(areas, "L").w, 350);
+  tiles(areas, 1000, 800);
 });

@@ -1,7 +1,7 @@
 // Puts the groups of Dockview where the areas say: every group floats at the exact rectangle of its area.
 import { computed, ref, shallowRef } from "vue";
 import { getPanelData } from "dockview-vue";
-import { alignment, chainAt, chainsOf, decodeAreas, encodeAreas, fitAreas, freeEdge, mergeEmpties, moveChain, moveCorner, openGap, peel, piecesOf, removeArea, scaleAreas, splitArea } from "./areas.js";
+import { alignment, chainAt, chainsOf, tearPiecesOf, decodeAreas, encodeAreas, fitAreas, freeEdge, mergeEmpties, moveChain, moveCorner, openGap, peel, piecesOf, removeArea, scaleAreas, splitArea } from "./areas.js";
 import { isHole, parseTabStyle, tabStyleText } from "./gridText.js";
 import { pinContent, tween, unpinContent } from "./motion.js";
 import { PanelMinimum } from "./registry.js";
@@ -25,13 +25,15 @@ export function createAreaDock({ dock, stage, styles, restyle, createPanel, show
   // With Ctrl held every stretch of a line is its own handle, so the one that will tear off shows on hover.
   const tearing = ref(false);
   const held = ref(null);
-  const sashKey = (chain) => `${chain.axis}|${chain.pos === undefined ? "" : [...chain.before, ...chain.after].map((area) => area.id).sort().join()}|${chain.start}`;
-  const isHeld = (sash) => held.value?.axis === sash.axis && held.value.pos === sash.pos && held.value.at >= sash.start && held.value.at <= sash.end;
+  const sashKey = (chain) => `${chain.axis}|${chain.pos === undefined ? "" : [...chain.before, ...chain.after].map((area) => area.id).sort().join()}|${chain.start}|${chain.end}`;
+  // Torn pieces overlap: the held one is the shortest under the cursor, the one that was grabbed.
+  const holds = (sash) => held.value?.axis === sash.axis && held.value.pos === sash.pos && held.value.at >= sash.start && held.value.at <= sash.end;
+  const isHeld = (sash) => holds(sash) && !sashes.value.some((other) => other !== sash && holds(other) && other.end - other.start < sash.end - sash.start);
   // Only what borders a panel is a handle: between two empty places there is nothing to grab or to light up.
   function handles(chain, split = tearing.value) {
     const [along, length] = chain.axis === "x" ? ["y", "h"] : ["x", "w"];
+    if (split) return tearPiecesOf(chain);
     const pieces = piecesOf(chain).filter((piece) => [...chain.before, ...chain.after].some((area) => area.group !== null && area[along] < piece.end && area[along] + area[length] > piece.start));
-    if (split) return pieces;
     const runs = [];
     for (const piece of pieces) {
       const last = runs.at(-1);

@@ -109,7 +109,8 @@ export function peel(areas, axis, pos, at, delta, minimum, newId, rigid = () => 
   const growing = rear.find((area) => at >= area[along] && at <= area[along] + area[length]);
   if (!growing) return null;
   const facing = front.find((area) => at >= area[along] && at <= area[along] + area[length]);
-  const shorter = facing && facing[along] >= growing[along] && facing[along] + facing[length] <= growing[along] + growing[length] && facing[length] < growing[length];
+  // A shorter panel in front is pushed off alone; an empty place gives way like any other.
+  const shorter = facing && facing.group !== null && facing[along] >= growing[along] && facing[along] + facing[length] <= growing[along] + growing[length] && facing[length] < growing[length];
   if (shorter) {
     const distance = Math.min(Math.abs(delta), facing[size] - minimum(facing, axis));
     if (distance <= 0 || rigid(facing, axis)) return null;
@@ -146,6 +147,21 @@ export function piecesOf(chain) {
   }
   const sorted = [...marks].sort((a, b) => a - b);
   return sorted.slice(1).map((end, index) => ({ ...chain, start: sorted[index], end }));
+}
+
+// What tears off where the cursor is: the common edge of the panels on both sides there. An empty place bounds
+// nothing — beside it the whole edge of the panel goes. Shorter stretches come last, so they lie on top.
+export function tearPiecesOf(chain) {
+  const { along, length } = fieldsOf(chain.axis);
+  const spans = new Map();
+  for (const piece of piecesOf(chain)) {
+    const panels = [...chain.before, ...chain.after].filter((area) => area.group !== null && area[along] < piece.end && area[along] + area[length] > piece.start);
+    if (!panels.length) continue;
+    const start = Math.max(chain.start, ...panels.map((area) => area[along]));
+    const end = Math.min(chain.end, ...panels.map((area) => area[along] + area[length]));
+    spans.set(`${start}|${end}`, { ...chain, start, end });
+  }
+  return [...spans.values()].sort((a, b) => b.end - b.start - (a.end - a.start));
 }
 
 // Joins empty places that share a whole side, so tearing does not leave a mosaic of them.
