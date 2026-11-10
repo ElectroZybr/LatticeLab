@@ -72,9 +72,25 @@ app.on("browser-window-created", (_, window) => {
   for (const event of ["resize", "maximize", "unmaximize", "enter-full-screen", "leave-full-screen"]) window.on(event, report);
 });
 
+// Built modules of the packages with panels, by package name; the runtime reports them to the main page.
+const panelRoots = new Map();
+
+ipcMain.handle("wgui-panels", (event, roots) => {
+  if (event.senderFrame?.url.split("#")[0] !== `${origin}/index.html`) return;
+  for (const [name, folder] of Object.entries(roots)) panelRoots.set(name, path.resolve(folder));
+});
+
+function fileOf(pathname) {
+  const [, top, name, ...rest] = pathname.split("/");
+  const root = top === "panels" ? panelRoots.get(name) : dist;
+  if (!root) return null;
+  const file = path.normalize(path.join(root, ...(top === "panels" ? rest : [top, name, ...rest].filter(Boolean))));
+  return file.startsWith(root + path.sep) ? file : null;
+}
+
 function serveFile(request) {
-  const file = path.normalize(path.join(dist, decodeURIComponent(new URL(request.url).pathname)));
-  if (!file.startsWith(dist + path.sep)) return new Response("Not found", { status: 404 });
+  const file = fileOf(decodeURIComponent(new URL(request.url).pathname));
+  if (!file) return new Response("Not found", { status: 404 });
   return net.fetch(pathToFileURL(file).toString());
 }
 

@@ -5,9 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; connect-src ws://127.0.0.1:*; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+      content="default-src 'self'; script-src 'self' 'sha256-umatt+pCj6/vWgjIRGakZCQBdFZjlJ6dgAbu5eivOqo='; connect-src ws://127.0.0.1:*; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
     />
     <title>Wgui — LatticeLab</title>
+    <!-- Modules of panel packages import "vue" and "wgui" and get the ones of this page; the hash in the policy is of this map. -->
+    <script type="importmap">{ "imports": { "vue": "./shared/vue.js", "wgui": "./shared/wgui.js" } }</script>
   </head>
   <body>
     <div id="root"></div>

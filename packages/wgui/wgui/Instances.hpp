@@ -18,6 +18,10 @@ public:
 
     nlohmann::json list(std::string_view type) const; // [{name, params...}]
     void add(std::string_view type, const std::string& name) const;
+    // One child of every catalog implementation of `api` that has none yet, named after its package.
+    void addEach(std::string_view type, Lattice::BlueprintId api) const;
+    // Whether every catalog implementation of `api` has its child.
+    bool hasEach(std::string_view type, Lattice::BlueprintId api) const;
     void remove(std::string_view type, const std::string& name) const;
     void set(std::string_view type, const std::string& name, const nlohmann::json& params) const;
     bool has(std::string_view type, const std::string& name) const { return child(type, name).has_value(); }

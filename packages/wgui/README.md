@@ -6,11 +6,12 @@
 ## Граница
 
 Слой — инфраструктурные пакеты. Зависит от **StdIo** (формат JSON, чтение `composition.toml`) и Lattice; Shell, Graphics и
-симуляцию не знает. Композиция — в `compose.cpp`, реализация — обычный C++. Сторонние библиотеки: IXWebSocket,
+симуляцию не знает. Своих панелей нет: их приносят пакеты (`Lattice-wgui`, `Graphics-wgui` и другие адаптеры). Композиция — в `compose.cpp`, реализация — обычный C++. Сторонние библиотеки: IXWebSocket,
 nlohmann/json и на Linux `libdbus-1`. Экспорты `bridge`: параметры `tick_ms` и `peak_ms` — длительность обслуживания
 клиентов на host-потоке, последнего тика и самого долгого за секунду.
 
 ```cpp
+struct PanelSet { std::string web; };                   // wgui/PanelSet.hpp, цель Wgui.api: папка собранного модуля панелей пакета
 void Workspace::run(const std::function<void()>& idle); // Запускает Electron и ждёт его; завершается с закрытием окна.
 void Workspace::requestStop() noexcept;                 // Любой поток: закрыть окно и выйти из run.
 void Bridge::tick();                                    // Host-поток, в maintain: запросы и подписки клиентов.
@@ -23,10 +24,12 @@ void Bridge::moveWindow(const std::string& name, double x, double y);           
 ```text
 Wgui [service]        Workspace: процесс Electron
 ├── Bridge:bridge     запросы и подписки на host-потоке; params tick_ms, peak_ms
+├── PanelSet:<пакет>  панели пакета: param web; по узлу на реализацию PanelSet в каталогах, создаёт Bridge
 ├── Panel:<имя>       открытая панель: param kind и настройки; из каталога, Wgui::Panel
 └── Window:<имя>      окно: params x, y, width, height, state, grid, floating, reference; из каталога, Wgui::Window
 electron/main.cjs     главный процесс Electron: страницы по схеме wgui://, только свои файлы
-web/                  Vue и Dockview: client.js — связь, panels/ — панели (каждая описывает себя экспортом `panel`, сборку делает registry.js), collapse.js — сворачивание групп, style.css — тема
+web/                  Vue и Dockview: client.js — связь, registry.js — загрузка панелей пакетов, shared/ — модули vue и wgui для них, collapse.js — сворачивание групп, style.css — тема
+web/panels.vite.js    сборка модуля пакета с панелями
 wgui/platform/        запуск процесса и поиск файлов на каждой ОС
 ```
 
@@ -61,6 +64,36 @@ Window:
 Фона как настройки нет: окно — это сцена под сеткой панелей, а видна она только через пустые места. Разделитель, протянутый за минимум пустого места, убирает его, и панели смыкаются; двойной клик по разделителю между панелями снова разводит их. Пока пустых мест нет, сцена не создаётся.
 
 С ключом `areas = true` в `composition.toml` главное окно раскладывается областями (`web/src/areas.js`) вместо дерева разрезов: окно — набор прямоугольников без дыр, поэтому возможны раскладки без сквозного разреза («вертушки»). Группы Dockview плавают в рассчитанных местах (`web/src/areaDock.js`), вынесенные окна пока на ступенчатой сетке. Линия двигается целиком, Ctrl отрывает подсвеченный участок, Shift проводит через стыки, за точку стыка можно тянуть обе линии, двойной клик разводит панели. В `Window.grid` такая раскладка хранится строкой `areas ШxВ|x,y,w,h,панели|...`.
+
+## Панели пакетов
+
+В пакете с панелями только `compose.cpp` и `web/`: файлы `.vue` и `panels.js`, который экспортирует `panels` — массив
+`{ kind, title, icon, view, underlay }`. Стилей и сборочных файлов в пакете нет, классы оформления — темы Wgui.
+`compose.cpp` объявляет в каталоге реализацию `PanelSet` с папкой модуля `WGUI_PANELS`:
+
+```cpp
+auto composePanels(NodeBuild& node) {
+    auto panels = node.construct<PanelSet>(PanelSet{WGUI_PANELS});
+    panels.param("web", &PanelSet::web);
+    return panels;
+}
+```
+
+```lua
+target("Lattice-wgui")
+    set_kind("shared")
+    add_files("compose.cpp")
+    add_rules("wgui.panels")    -- задаёт WGUI_PANELS = build/wgui/<цель>
+    add_deps("Lattice", "Wgui.api", "Wgui.web")
+```
+
+`Wgui.web` собирает страницу и затем модули всех целей с правилом `wgui.panels` в `build/wgui/<цель>`, по очереди: у них
+общий `node_modules`. Модуль импортирует `vue` и `wgui` (`client`, `useClient`) — import map страницы отдаёт ему те же
+экземпляры, что и оболочке; остальные импорты берутся из `node_modules` Wgui и попадают в модуль.
+
+Bridge держит по узлу `PanelSet:<пакет>` на каждую реализацию, а интерфейс ждёт, пока появятся все, и только тогда
+строит раскладку. Electron отдаёт папку модуля по адресу `wgui://app/panels/<пакет>/`, и только папки, которые главная
+страница получила от runtime. Одинаковый `kind` у двух пакетов — предупреждение в консоли, панель первого остаётся.
 
 Панель и окно — узлы дерева: открытие и закрытие панели создают и удаляют узел, настройки сохраняются как обычные параметры, а при запуске `Serializer` пересоздаёт их из каталога. Положение панелей на экране описывает сетка окна, а не дерево.
 
@@ -100,15 +133,15 @@ WebSocket на `127.0.0.1` на случайном порту. Подключе�
 Нужны Node.js 22.12+ и npm (только для сборки) и Electron: на Arch и CachyOS — `sudo pacman -S electron43`.
 
 ```sh
-xmake f -y --lab_packages=stdio,wgui
-xmake build -y Wgui
+xmake f -y --lab_packages=stdio,wgui,lattice-wgui
+xmake build -y Wgui Lattice-wgui
 xmake build -y LatticeLab
 ./LatticeLab -c packages/wgui/lattice.toml
 xmake build -y Wgui.tests && xmake run Wgui.tests
 ```
 
 `Wgui.core` — реализация, `Wgui` — композиция, `Wgui.web` — сборка веб-части (`npm ci`,
-`npm run build` при изменении исходников). Для работы над вёрсткой — `npm run dev` в
+`npm run build` при изменении исходников). Для работы над вёрсткой — `npm run dev` (без панелей пакетов) в
 `packages/wgui/web`, адрес <http://127.0.0.1:4174>.
 
 Запуск, панели, запись параметров, закрытие окна и остановка проверены на Linux (KDE Wayland, NVIDIA).

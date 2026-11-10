@@ -12,7 +12,7 @@
 | Слой | Цвет | Модули |
 | --- | --- | --- |
 | Симуляция | оранжевый | ClassicMD |
-| Инфраструктурные пакеты | фиолетовый | Graphics, Nodes, Shell, Serialization, StdIo, Actions, CLI, Checks, Wgui |
+| Инфраструктурные пакеты | фиолетовый | Graphics, Nodes, Shell, Serialization, StdIo, Actions, CLI, Checks, Wgui, Lattice-wgui, Graphics-wgui |
 | Библиотеки симуляции | зелёный | Integrators, ForceFields, ParticleDynamics, Boundaries |
 | Инфраструктура | голубой | Algorithms, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async |
 | Ядро Lattice | серый пунктир | Lattice — внешний, runtime |
@@ -29,6 +29,8 @@
   (`lattice-logger`, `lattice-sysinfo`, `lattice-test`, `lbm-runner`) не рисуются.
 - Пунктир — нарушение (ниже). «слой» — ребро, запрещённое слоями. «цикл» — нижний модуль
   подключает верхний; модуль стоит там, где должен быть после исправления.
+- Адаптер `<пакет>-wgui` без своего кода зависит от базового пакета только метаданными
+  `lattice_package`, а не `add_deps`; такое ребро тоже рисуется: без базового пакета адаптер не загружается.
 - Строки `~~~` только раскладывают: симуляция — над пакетами, инфраструктурные пакеты — над
   библиотеками, ядро — внизу.
 
@@ -51,6 +53,8 @@ flowchart TD
     Shell --> StdIo & Actions
     StdIo & Actions & CLI & Checks --> Lattice
     Wgui --> StdIo
+    Lattice-wgui --> Wgui
+    Graphics-wgui --> Wgui & Graphics
     CLI --> Async
 
     %% симуляция над пакетами, инфраструктурные пакеты над библиотеками
@@ -77,7 +81,7 @@ flowchart TD
     Tasks ~~~ Lattice
 
     class ClassicMD simulation
-    class Graphics,Nodes,Shell,Serialization,StdIo,Actions,CLI,Checks,Wgui infrapackage
+    class Graphics,Nodes,Shell,Serialization,StdIo,Actions,CLI,Checks,Wgui,Lattice-wgui,Graphics-wgui infrapackage
     class Integrators,ForceFields,ParticleDynamics,Boundaries simlib
     class Algorithms,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async infra
     class Lattice core

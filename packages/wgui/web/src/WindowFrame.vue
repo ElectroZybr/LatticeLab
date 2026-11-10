@@ -1,6 +1,6 @@
 <script setup>
 import { Undo2 } from "lucide-vue-next";
-import { panels, underlay } from "./panels/registry.js";
+import { panels, underlay } from "./registry.js";
 import WindowControls from "./WindowControls.vue";
 
 // What every window has around its grid: the title bar and, while there is an empty place to see it through, the layer under the grid.

@@ -13,3 +13,6 @@ contextBridge.exposeInMainWorld("wguiWindow", {
     ipcRenderer.send("wgui-window", "report");
   },
 });
+
+// Folders of the packages with panels that the page may load modules from.
+contextBridge.exposeInMainWorld("wguiPanels", { allow: (roots) => ipcRenderer.invoke("wgui-panels", roots) });

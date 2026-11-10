@@ -1,0 +1,5 @@
+target("Graphics-wgui")
+    set_kind("shared")
+    add_files("compose.cpp")
+    add_rules("wgui.panels")
+    add_deps("Lattice", "Wgui.api", "Wgui.web")

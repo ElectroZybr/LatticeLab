@@ -1,8 +1,18 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 
+// The shared modules keep fixed names and every export: the import map of index.html points panel packages at them.
+const shared = { vue: "src/shared/vue.js", wgui: "src/shared/wgui.js" };
+
 export default defineConfig({
   base: "./",
   plugins: [vue()],
-  build: { target: "es2022", rollupOptions: { input: ["index.html", "popout.html"] } },
+  build: {
+    target: "es2022",
+    rollupOptions: {
+      input: { index: "index.html", popout: "popout.html", ...shared },
+      preserveEntrySignatures: "strict",
+      output: { entryFileNames: (chunk) => (chunk.name in shared ? "shared/[name].js" : "assets/[name]-[hash].js") },
+    },
+  },
 });

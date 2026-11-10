@@ -2,6 +2,7 @@
 #include "Inspector.hpp"
 #include "Instances.hpp"
 #include "Panel.hpp"
+#include "PanelSet.hpp"
 #include "Transport.hpp"
 
 #include <stdio/Json.hpp>
@@ -52,7 +53,11 @@ struct Bridge::State {
     Clock::time_point nextStructure{};
     Clock::time_point peakStart = Clock::now();
 
-    State(Inspector view, Instances children) : inspector(std::move(view)), instances(std::move(children)) {}
+    Lattice::NodeSystem& nodes;
+    bool panelSetsAdded = false;
+
+    State(Lattice::NodeSystem& system, Inspector view, Instances children)
+        : inspector(std::move(view)), instances(std::move(children)), nodes(system) {}
 
     void send(uint64_t client, const json& message) {
         transport.send(client, message.dump(-1, ' ', false, json::error_handler_t::replace));
@@ -137,6 +142,7 @@ struct Bridge::State {
         json next{{"nodes", inspector.tree()},
                   {"pending", inspector.pending()},
                   {"panels", instances.list("Panel")},
+                  {"panelSets", panelSets()},
                   {"windows", instances.list("Window")}};
         std::string text = next.dump(-1, ' ', false, json::error_handler_t::replace);
         if (text == structure) return;
@@ -144,6 +150,14 @@ struct Bridge::State {
         snapshot = std::move(next);
         snapshot["revision"] = ++revision;
         for (const auto& [id, client] : clients) send(id, json{{"event", "tree"}, {"snapshot", snapshot}});
+    }
+
+    // Null until every package with panels has its child: the interface waits for all of them before the layout.
+    json panelSets() {
+        const auto api = nodes.blueprints.find<PanelSet>();
+        if (!panelSetsAdded) instances.addEach("PanelSet", api);
+        panelSetsAdded = true;
+        return instances.hasEach("PanelSet", api) ? instances.list("PanelSet") : json(nullptr);
     }
 
     json readValue(Lattice::ExportId id, std::unordered_map<Lattice::ExportId, json>& cache) {
@@ -176,7 +190,7 @@ struct Bridge::State {
 
 Bridge::Bridge(Lattice::NodeSystem& nodes, Lattice::NodeId root)
     : state_(std::make_unique<State>(
-          Inspector(ExportsView(nodes), Lattice::TreeView(nodes), Lattice::StatusView(nodes), root),
+          nodes, Inspector(ExportsView(nodes), Lattice::TreeView(nodes), Lattice::StatusView(nodes), root),
           Instances(nodes, root))) {}
 
 Bridge::~Bridge() = default;

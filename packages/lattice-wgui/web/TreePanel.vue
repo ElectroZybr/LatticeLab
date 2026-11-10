@@ -6,8 +6,7 @@ export const panel = { kind: "tree", title: "Дерево", icon: FolderTree };
 
 <script setup>
 import { computed, ref } from "vue";
-import { client } from "../client.js";
-import { useClient } from "../useClient.js";
+import { client, useClient } from "wgui";
 
 const state = useClient();
 const collapsed = ref(new Set());

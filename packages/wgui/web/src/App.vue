@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch, watchEffect } from "vue";
 import { DockviewVue, getPanelData, themeAbyss } from "dockview-vue";
-import { panels, PanelMinimum } from "./panels/registry.js";
+import { loadPanels, panels, panelsLoaded, PanelMinimum } from "./registry.js";
 import WindowFrame from "./WindowFrame.vue";
 import PanelTab from "./PanelTab.vue";
 import { client } from "./client.js";
@@ -25,6 +25,7 @@ const MinimumWindowHeight = 320;
 const Unplaced = -1e9;
 let nextId = 1;
 let composed = false;
+let loadingPanels = null;
 let arranging = false;
 let tabStyles = {};
 // The opened windows by name and how many empty places every window has, the main one too.
@@ -410,10 +411,19 @@ function resetLayout() {
   finishArranging();
 }
 
+// The layout names panels by kind, so it waits until every package's panels are known.
 watch(
-  [api, () => state.value.composition],
-  ([ready, composition]) => {
-    if (!ready || !composition || composed) return;
+  () => state.value.panelSets,
+  (sets) => {
+    if (sets && !loadingPanels) loadingPanels = loadPanels(sets);
+  },
+  { immediate: true },
+);
+
+watch(
+  [api, () => state.value.composition, panelsLoaded],
+  ([ready, composition, loaded]) => {
+    if (!ready || !composition || !loaded || composed) return;
     composed = true;
     // The zones along the window border would take a tab that its own strip does not accept.
     ready.onWillShowOverlay((event) => {

@@ -6,8 +6,7 @@ export const panel = { kind: "inspector", title: "Инспектор", icon: Sli
 
 <script setup>
 import { computed, ref, watch } from "vue";
-import { client } from "../client.js";
-import { useClient } from "../useClient.js";
+import { client, useClient } from "wgui";
 import ActionRow from "./ActionRow.vue";
 import ParamRow from "./ParamRow.vue";
 

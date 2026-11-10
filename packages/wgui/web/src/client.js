@@ -16,7 +16,7 @@ class Client {
   #listeners = new Set();
   #connection = connectionFromLocation();
 
-  state = { connected: false, nodes: [], pending: [], revision: 0, selected: null, error: null, composition: null, panels: [], windows: [] };
+  state = { connected: false, nodes: [], pending: [], revision: 0, selected: null, error: null, composition: null, panels: [], panelSets: null, windows: [] };
 
   constructor() {
     if (this.#connection.url && this.#connection.token) this.#open();
@@ -97,7 +97,7 @@ class Client {
   }
 
   #applySnapshot(snapshot) {
-    if (snapshot?.nodes) this.#update({ nodes: snapshot.nodes, pending: snapshot.pending, panels: snapshot.panels, windows: snapshot.windows, revision: snapshot.revision });
+    if (snapshot?.nodes) this.#update({ nodes: snapshot.nodes, pending: snapshot.pending, panels: snapshot.panels, panelSets: snapshot.panelSets, windows: snapshot.windows, revision: snapshot.revision });
   }
 
   #receive(message) {

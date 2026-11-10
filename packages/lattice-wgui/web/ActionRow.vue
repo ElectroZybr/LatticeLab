@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from "vue";
-import { client } from "../client.js";
+import { client } from "wgui";
 import { parseInput } from "./format.js";
 
 const props = defineProps({ entry: Object });

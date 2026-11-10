@@ -2,6 +2,7 @@
 #include "Inspector.hpp"
 #include "Json.hpp"
 
+#include <algorithm>
 #include <format>
 #include <stdio/Json.hpp>
 
@@ -43,6 +44,21 @@ void Instances::add(std::string_view type, const std::string& name) const {
     if (implementation == Lattice::InvalidBlueprintId)
         throw Failure(json{{"code", "Invalid"}, {"message", std::format("No implementation of {}", type)}});
     nodes_.builder.add(owner_, implementation, name);
+}
+
+void Instances::addEach(std::string_view type, Lattice::BlueprintId api) const {
+    if (api == Lattice::InvalidBlueprintId) return;
+    for (const auto implementation : nodes_.blueprints.implementations(api)) {
+        const std::string name(nodes_.blueprints.get(implementation)->namespaceName());
+        if (!has(type, name)) nodes_.builder.add(owner_, implementation, name);
+    }
+}
+
+bool Instances::hasEach(std::string_view type, Lattice::BlueprintId api) const {
+    if (api == Lattice::InvalidBlueprintId) return true;
+    return std::ranges::all_of(nodes_.blueprints.implementations(api), [&](auto implementation) {
+        return has(type, std::string(nodes_.blueprints.get(implementation)->namespaceName()));
+    });
 }
 
 void Instances::remove(std::string_view type, const std::string& name) const {

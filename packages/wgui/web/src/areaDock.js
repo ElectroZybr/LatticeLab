@@ -4,7 +4,7 @@ import { getPanelData } from "dockview-vue";
 import { alignment, chainAt, chainsOf, decodeAreas, encodeAreas, fitAreas, freeEdge, mergeEmpties, moveChain, moveCorner, openGap, peel, piecesOf, removeArea, scaleAreas, splitArea } from "./areas.js";
 import { isHole, parseTabStyle, tabStyleText } from "./gridText.js";
 import { pinContent, tween, unpinContent } from "./motion.js";
-import { PanelMinimum } from "./panels/registry.js";
+import { PanelMinimum } from "./registry.js";
 
 const GapMinimum = 40;
 const GapSize = 200;
