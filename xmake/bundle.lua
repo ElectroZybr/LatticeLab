@@ -72,6 +72,15 @@ function main(version, output)
             copied[filename] = filename
         end
     end
+    -- Shared libraries of libs/ and the packages they carry, one copy each in lib/.
+    if not application:is_plat("windows") then
+        for _, filename in ipairs(os.files(path.join(libdir, "*"))) do
+            if shared(filename) then
+                table.insert(binaries, filename)
+                copied[filename] = filename
+            end
+        end
+    end
     copied[path.join(root, application:filename())] = application:targetfile()
     for _, target in ipairs(project.ordertargets()) do
         if target:is_shared() or target:name() == "LatticeLab" then

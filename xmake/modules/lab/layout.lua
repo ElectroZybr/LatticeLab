@@ -6,6 +6,15 @@ function root()
     return path.join(path.absolute(config.builddir(), os.projectdir()), config.mode(), config.plat(), "LatticeLab")
 end
 
+-- Shared libraries of libs/: lib/ of the root; on Windows next to the application, where DLLs are found.
+function libdir()
+    return (config.plat() == "windows" or config.plat() == "mingw") and root() or path.join(root(), "lib")
+end
+
+function is_library(target)
+    return path.relative(target:scriptdir(), os.projectdir()):startswith("libs")
+end
+
 -- A file or folder of the sources in the root: a link where the system allows it, so edits show without a build.
 function place(source)
     local destination = path.join(root(), path.relative(source, os.projectdir()))
