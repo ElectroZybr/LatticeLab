@@ -14,6 +14,12 @@ const title = "LatticeLab";
 // Wayland gives an application no position; on KDE the runtime keeps it through KWin.
 const positioned = process.env.XDG_SESSION_TYPE !== "wayland";
 
+// The windows belong to LatticeLab, not to Electron: the app id and class match LatticeLab.desktop (StartupWMClass),
+// so the task bar shows one entry with its icon.
+app.setName(title);
+app.setDesktopName?.(`${title}.desktop`);
+app.commandLine.appendSwitch("class", title);
+
 // A tab released outside the window opens one after the click has expired; setWindowOpenHandler still limits the address.
 app.commandLine.appendSwitch("disable-popup-blocking");
 
