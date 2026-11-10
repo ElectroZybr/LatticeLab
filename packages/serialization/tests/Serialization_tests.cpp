@@ -1,4 +1,5 @@
 #include <lattice-test/Tests.hpp>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <fstream>
@@ -401,6 +402,28 @@ TEST(Serialization_userDirectory, Lattice::Fixture) {
         throw;
     }
     std::filesystem::current_path(project);
+}
+
+// A branch of a package comes from [Startup]: the project layer configures every instance and builds none, not even
+// one to try whether a key names an instance (that built a whole Shell with its window).
+TEST(Serialization_projectBuildsNoPackageBranch, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
+    SerializerFixture f(project);
+    std::filesystem::create_directory(f.directory / "config");
+    std::ofstream(f.directory / "config/Run.toml") << "[TestRun.settings]\ndt = 1.5\n";
+    const auto before = constructions;
+    std::filesystem::current_path(f.directory);
+    try {
+        f.action("load");
+    } catch (...) {
+        std::filesystem::current_path(project);
+        throw;
+    }
+    std::filesystem::current_path(project);
+    REQUIRE((constructions == before), "The project layer built a branch of a package");
+    REQUIRE((std::ranges::any_of(
+                f.warnings(), [](const std::string& w) { return w.find("no instance exists") != std::string::npos; })),
+            "A key for an instance that does not exist is reported");
 }
 
 TEST(Serialization_ioErrors, Lattice::Fixture) {

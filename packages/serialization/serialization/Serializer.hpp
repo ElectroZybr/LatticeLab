@@ -118,6 +118,8 @@ private:
     /// What builds an instance of `key`: the type when it composes, or the one implementation
     /// from the catalog of that name (`Light` → `Graphics::Light`).
     Lattice::BlueprintId buildable(Lattice::BlueprintId type, std::string_view key) const;
+    bool
+    branchOfPackage(Lattice::BlueprintId id) const; // composed by a package: started by [Startup], not by configuration
     void assign(Lattice::ExportId id, const Lattice::Value& value, const std::string& keys, const Scope& scope);
     Lattice::NodeId named(Lattice::NodeId parent, std::string_view name) const;
     Lattice::BlueprintId type(std::string_view name) const;

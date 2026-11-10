@@ -519,6 +519,11 @@ BlueprintId Serializer::buildable(BlueprintId type, std::string_view key) const 
     return found;
 }
 
+bool Serializer::branchOfPackage(BlueprintId id) const {
+    const auto* blueprint = nodes_.blueprints.get(id);
+    return blueprint && blueprint->meta.compose && !blueprint->meta.composeSlot;
+}
+
 bool Serializer::member(const std::vector<NodeId>& instances, std::string_view key) const {
     const auto keyType = type(key);
     for (auto instance : instances) {
@@ -740,6 +745,14 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
             common.emplace(key, value);
     }
     std::ranges::sort(names);
+    // A branch of a package comes from [Startup]: with none started, the project layer has nothing to configure and
+    // builds nothing, not even one to try whether a key names an instance.
+    if (all.empty() && scope.layer.project && branchOfPackage(build)) {
+        if (!names.empty())
+            warn(std::format("'{}' is a key of every {} and no instance exists to take it{}: skipped",
+                             join(keys, names.front()), key, where(scope, join(keys, names.front()))));
+        return;
+    }
     if (all.empty() && names.empty() && !common.empty() && unnamed()) return;
     for (auto instance : all)
         if (!common.empty() && !value(instance, Value{config}, keys, scope)) visit(instance, common, keys, scope);
