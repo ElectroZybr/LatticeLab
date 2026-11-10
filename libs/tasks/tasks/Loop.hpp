@@ -52,18 +52,25 @@ public:
     }
 
     /// Сервис: шагает до `requestStop`.
+    /// Исключение шага кончает сервис, но не очередь: дальше команды идут у вызывающих, а не ждут
+    /// ушедший поток.
     void run() {
         commands_.beginServing();
-        auto next = std::chrono::steady_clock::now();
-        while (!stop_) {
-            settle();
-            if (running())
-                commands_.runUntil(std::chrono::steady_clock::now(), [this] { return stop_.load(); });
-            else
-                commands_.runUntil(next, [this] { return stop_ || running(); });
-            if (stop_) break;
-            step();
-            next = std::chrono::steady_clock::now() + period_;
+        try {
+            auto next = std::chrono::steady_clock::now();
+            while (!stop_) {
+                settle();
+                if (running())
+                    commands_.runUntil(std::chrono::steady_clock::now(), [this] { return stop_.load(); });
+                else
+                    commands_.runUntil(next, [this] { return stop_ || running(); });
+                if (stop_) break;
+                step();
+                next = std::chrono::steady_clock::now() + period_;
+            }
+        } catch (...) {
+            commands_.endServing();
+            throw;
         }
         finish("loop stopped");
         commands_.endServing();
