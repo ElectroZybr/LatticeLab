@@ -2,6 +2,7 @@
 StdIo = "on"
 Nodes = "on"
 ClassicMD.Universe1 = "on"
+Graphics.main = "on"
 # Shell = ["on", "host"]
 Wgui = ["on", "host"]
 CLI = ["on"]

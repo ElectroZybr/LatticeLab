@@ -54,8 +54,8 @@ extern "C" void compose(NodeBuild root) {
         },
         {"path"});
 
-    root.addSlot<WindowAPI>("window"); // filled from the implementations of WindowAPI
-    root.compose("Graphics", "render");
+    root.addSlot<WindowAPI>("window");          // filled from the implementations of WindowAPI
+    root.compose("Graphics::WindowFrame", "render"); // the frame of the window: a viewport of the scene
 
     auto loop = root.construct<WindowSystem>(router);
     loop.service(&WindowSystem::run, &WindowSystem::requestStop);

@@ -1,6 +1,6 @@
 # Shell: окно приложения
 
-Пакет приложения: бинды, окно с устройствами ввода, вложенная ветка рендера (Graphics) и цикл окна как host-сервис. Окно, ввод и цикл — обычные классы (`Shell.core`).
+Пакет приложения: бинды, окно с устройствами ввода, кадр окна (Graphics) и цикл окна как host-сервис. Окно, ввод и цикл — обычные классы (`Shell.core`).
 
 ```text
 Shell [service]               WindowSystem
@@ -9,7 +9,7 @@ Shell [service]               WindowSystem
 ├── Slot<WindowAPI>:window      choice Shell::Glfw: GlfwWindow на самом слоте
 │   ├── GlfwKeyboard:keyboard   клавиши — имена `code` W3C UI Events (KeyW, ControlLeft), модификаторы — `key` (Control)
 │   └── GlfwMouse:mouse
-└── Graphics:render             ветка пакета Graphics: Render, GPU-данные, вьюпорты-сцены
+└── Render:render               Graphics::WindowFrame: кадр окна — вьюпорт сцены Graphics, построенный под ней
 ```
 
 Окна, устройства ввода и кадры `WindowSystem` получает в `configure` Shell (весь

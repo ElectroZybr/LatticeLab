@@ -23,6 +23,7 @@
 #include <graphics/LightingModel.hpp>
 #include <graphics/RenderLayout.hpp>
 #include <graphics/RenderPass.hpp>
+#include <graphics/Scene.hpp>
 #include <graphics/Viewport.hpp>
 #include <wgpu/CommandList.hpp>
 #include <wgpu/Device.hpp>
@@ -54,7 +55,7 @@ Boundaries::Program container() {
 /// recorded, submitted and waited for, the pass time comes from the timer.
 struct Target {
     explicit Target(glm::uvec2 size)
-        : size(size), layout(device(), Wgpu::TextureFormat::RGBA8Unorm),
+        : size(size), scene(device(), Wgpu::TextureFormat::RGBA8Unorm), layout(scene.layout()),
           color(device(), {.width = size.x,
                            .height = size.y,
                            .format = Wgpu::TextureFormat::RGBA8Unorm,
@@ -65,9 +66,10 @@ struct Target {
                            .format = Wgpu::TextureFormat::Depth32Float,
                            .usage = Wgpu::TextureUsage::RenderAttachment,
                            .label = "bench/depth"}),
-          viewport(layout, camera), timer(device(), 1024, "bench/frame") {
+          viewport(scene), timer(device(), 1024, "bench/frame") {
         layout.setLighting(&lighting);
-        viewport.setLights({&sun, &fill});
+        scene.setLights({&sun, &fill});
+        viewport.setCamera(&camera);
     }
 
     void draw(Trace& trace) {
@@ -90,7 +92,8 @@ struct Target {
 
     glm::uvec2 size;
     BlinnPhong lighting;
-    RenderLayout layout;
+    Scene scene;
+    RenderLayout& layout;
     Wgpu::Texture color, depth;
     Camera camera;
     Light sun{.direction = {-0.4f, -1.0f, -0.6f}};
@@ -111,7 +114,7 @@ struct MeshFrame : Lattice::Fixture {
         object.setMaterial(&material);
         object.setRenderer(&renderer);
         target.camera.setPosition({0.0f, 0.6f, 2.4f});
-        target.viewport.setObjects({&object});
+        target.scene.setObjects({&object});
     }
 
     static MeshData torus(size_t triangles) {
@@ -165,7 +168,7 @@ struct ContainerMesh : Lattice::Fixture {
         object.setRenderer(&renderer);
         mesh.set(Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), container());
         mesh.build();
-        target.viewport.setObjects({&object});
+        target.scene.setObjects({&object});
     }
 
     Target target;

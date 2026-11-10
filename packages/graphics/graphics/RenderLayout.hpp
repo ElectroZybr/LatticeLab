@@ -26,7 +26,7 @@ public:
 
     /// Group 0 of every scene pipeline, owned by each viewport: binding 0 — the camera
     /// uniform (CameraUniform), binding 1 — the lights of the scene (LightsHeader and
-    /// LightRecord, Viewport.hpp). Pipelines that do not light ignore binding 1.
+    /// LightRecord, Scene.hpp). Pipelines that do not light ignore binding 1.
     Wgpu::BindingLayout& camera() noexcept { return camera_; }
 
     /// The lighting model of the window (the `lighting` slot); null: lit programs draw

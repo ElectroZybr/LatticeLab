@@ -13,6 +13,7 @@
 #include <graphics/LightingModel.hpp>
 #include <graphics/Material.hpp>
 #include <graphics/Render.hpp>
+#include <graphics/Scene.hpp>
 #include <graphics/renderers/ImpostorSpheres.hpp>
 #include <graphics/renderers/ShadedMesh.hpp>
 #include <graphics/SdfMesh.hpp>
@@ -44,12 +45,12 @@ Lattice::ObjectBuild<T> exportControls(Lattice::ObjectBuild<T> controller) {
     return controller;
 }
 
-// Every controller variant is built the same way, on the slot node itself; the controller
-// belongs to the viewport that owns the slot.
+// Every controller variant is built the same way, on the slot node itself; the scene that
+// owns the slot gives it the camera of the viewport under the cursor. Shared: a frame of the
+// scene, in another branch, makes it its input target.
 template<class Controller>
 auto composeController(NodeBuild& slot) {
-    return exportControls(slot.construct<Controller, TransformController, InputTargetAPI>(
-        slot.require<Camera>("camera"), slot.owner<Viewport>()));
+    return exportControls(slot.constructShared<Controller, TransformController, InputTargetAPI>());
 }
 
 /// A variant of the `controller` slot, named after its type: FreeCameraController → FreeCamera.
@@ -80,17 +81,17 @@ void exportMesh(Lattice::ObjectBuild<MeshObject>& mesh) {
     mesh.param("triangleWidth", style.triangleWidth).range(0.1f, 16.0f);
 }
 
-// Renderers on the slot of a scene object: built on the layout of the render that owns
-// it; their programs are built on the first draw.
+// Renderers on the slot of a scene object: built on the layout of its scene; their programs
+// are built on the first draw.
 auto composeImpostorSpheres(NodeBuild& slot) {
-    return slot.construct<ImpostorSpheres, SphereRenderer>(slot.owner<Render>()->layout());
+    return slot.construct<ImpostorSpheres, SphereRenderer>(slot.owner<Scene>()->layout());
 }
 
 auto composeShadedMesh(NodeBuild& slot) {
-    return slot.construct<ShadedMesh, MeshRenderer>(slot.owner<Render>()->layout());
+    return slot.construct<ShadedMesh, MeshRenderer>(slot.owner<Scene>()->layout());
 }
 
-// The lighting model of a window (the `lighting` slot of Render).
+// The lighting model of a scene (its `lighting` slot).
 auto composeBlinnPhong(NodeBuild& slot) { return slot.construct<BlinnPhong, LightingModel>(); }
 
 // A version of a source in a domain (Transfer::Input, Data::FieldInput), followed while the
@@ -103,8 +104,8 @@ Lattice::ObjectBuild<In> input(NodeBuild& node, std::string_view name, Args&&...
     return in;
 }
 
-// A material of the scenes of a window: a candidate every object chooses from by its
-// `material` parameter (the render's choice is the default). Edits show at once.
+// A material of the scenes: a candidate every object chooses from by its `material`
+// parameter (the scene's choice is the default). Edits show at once.
 auto composeMaterial(NodeBuild& node) {
     auto material = node.constructShared<Material>();
     material.param("color", &Material::color);
@@ -174,7 +175,7 @@ auto composeWalls(NodeBuild& node) {
     return walls;
 }
 
-// A light of a scene: built here or by the configuration (`[Shell.render.main.Light.sun]`).
+// A light of a scene: built here or by the configuration (`[Graphics.main.Light.sun]`).
 auto composeLight(NodeBuild& node) {
     auto light = node.construct<Light>();
     light.param("color", &Light::color);
@@ -186,11 +187,49 @@ auto composeLight(NodeBuild& node) {
     return light;
 }
 
+// A view of the scene that owns it: its camera is its focus among the cameras of the scene
+// (the only one when there is no choice).
+auto composeViewport(NodeBuild& node) {
+    auto viewport = node.construct<Viewport>(node.owner<Scene>());
+    node.focus<Camera>();
+    return viewport;
 }
 
-// Render branch of one window: the frame (surface, depth, layout inside) and one empty
-// viewport. The window and its input belong to the shell; what a scene shows — spheres,
-// walls, lights — are children from the catalog, put there by the configuration.
+// The frame of a window (the shell's `window`): a viewport of the scene the window shows,
+// built under that scene and removed with the window.
+auto composeWindow(NodeBuild& node) {
+    auto gpu = node.mount<Machine::GpuDevice>().ref();
+    auto scene = node.mount<Scene>().ref();
+    auto window = node.require<WindowAPI>("window");
+    auto* runtime = scene.runtime();
+    const auto sceneNode = scene.id();
+    const auto viewportNode =
+        runtime->builder.add(sceneNode, runtime->blueprints.resolve("Graphics::Viewport"), "window");
+    runtime->dependencies.retain(node.id(), viewportNode);
+    auto* viewport = static_cast<Viewport*>(runtime->factory.resolve(viewportNode, runtime->blueprints.id<Viewport>()));
+
+    auto render =
+        node.construct<Render, FrameAPI>(gpu->device(), std::make_unique<SurfaceTarget>(gpu->device(), *window.get()));
+    render.param("cursor", render->cursor());
+    render->setViewports({viewport});
+    render.onRetire([runtime, sceneNode, viewportNode](Render&) {
+        if (runtime->registry.require(sceneNode).state == Lattice::NodeState::Active &&
+            runtime->registry.get(viewportNode))
+            runtime->builder.del(sceneNode, viewportNode);
+    });
+    // Input target of this window: the controller of the scene under the cursor. It stays
+    // on the last one when the cursor leaves every viewport.
+    render->onHover([active = node.focus<InputTargetAPI>()](Viewport* viewport) mutable {
+        if (viewport && viewport->scene().controller) active.set(viewport->scene().controller);
+    });
+    return render;
+}
+
+}
+
+// A scene: its objects, lights and cameras are children, put there by code or by the
+// configuration (`config/Scene.toml`). Frames of it are drawn by whoever asks for them —
+// a window (`Graphics::WindowFrame`) or a panel — through viewports built under it.
 constinit const Lattice::Implementation implementations[] = {
     controller<FreeCameraController>(),
     controller<OrbitCameraController>(),
@@ -203,6 +242,8 @@ constinit const Lattice::Implementation implementations[] = {
     Lattice::implementation<SphereRenderer, composeImpostorSpheres>("Impostor"),
     Lattice::implementation<MeshRenderer, composeShadedMesh>("Shaded"),
     Lattice::implementation<LightingModel, composeBlinnPhong>("BlinnPhong"),
+    Lattice::implementation<Viewport, composeViewport>("Viewport"),
+    Lattice::implementation<Render, composeWindow>("WindowFrame"),
 };
 
 extern "C" constinit const Lattice::Package lattice_package{
@@ -214,42 +255,32 @@ extern "C" constinit const Lattice::Package lattice_package{
 
 extern "C" void compose(NodeBuild root) {
     auto gpu = root.mount<Machine::GpuDevice>().ref();
-    auto render = root.construct<Render, FrameAPI>(gpu->device(), root.require<WindowAPI>("window"));
-    render.param("cursor", render->cursor());
+    auto scene = root.constructShared<Scene>(gpu->device());
+    scene.param("ambient", &Scene::ambient);
     root.addSlot<LightingModel>("lighting");
+    root.addSlot<TransformController>("controller");
     // The material objects use unless they choose their own.
     root.focus<Material>();
 
-    auto main = root.branch("main");
-    auto camera = main.emplace<Camera>("camera");
+    auto camera = root.emplace<Camera>("camera");
     camera->setPosition({0.0f, 0.0f, 5.0f});
     camera.param("position", camera->transform().position);
-    auto view = main.construct<Viewport>(render->layout(), camera);
-    view.param("ambient", &Viewport::ambient);
-    main.addSlot<TransformController>("controller");
-
-    // Input target of this window: the controller of the viewport under the cursor.
-    // It stays on the last one when the cursor leaves every viewport.
-    render->onHover([active = root.focus<InputTargetAPI>()](Viewport* viewport) mutable {
-        if (viewport && viewport->controller) active.set(viewport->controller);
-    });
 }
 
-// Live wiring with the tree: Render draws the current viewports with the lighting model
-// on its slot; each viewport draws its scene objects under its lights and is driven by
-// the controller below it; each object draws its chosen material with the renderer on
-// its slot.
+// Live wiring with the tree: the scene draws its objects under its lights with the lighting
+// model on its slot, and its controller moves cameras; each viewport looks through its
+// camera; each object draws its chosen material with the renderer on its slot.
 extern "C" void configure(NodeConfigure root) {
-    auto* render = root.self<Render>();
-    render->layout().setLighting(root.find<LightingModel>("lighting"));
-    render->setViewports(root.collect<Viewport>());
-    for (auto [viewport, node] : root.collectNodes<Viewport>()) {
-        viewport->setObjects(node.children<SceneObject>());
-        viewport->setLights(node.children<Light>());
-        const auto controllers = node.children<TransformController>();
-        if (controllers.size() > 1)
-            throw Lattice::Exception<Viewport>("Viewport #{} has {} controllers", node.id(), controllers.size());
-        viewport->controller = controllers.empty() ? nullptr : controllers.front();
+    auto* scene = root.self<Scene>();
+    scene->layout().setLighting(root.find<LightingModel>("lighting"));
+    scene->setObjects(root.children<SceneObject>());
+    scene->setLights(root.children<Light>());
+    const auto controllers = root.children<TransformController>();
+    scene->controller = controllers.empty() ? nullptr : controllers.front();
+    const auto cameras = root.children<Camera>();
+    for (auto [viewport, node] : root.childNodes<Viewport>()) {
+        Camera* camera = node.focus<Camera>();
+        viewport->setCamera(camera ? camera : cameras.size() == 1 ? cameras.front() : nullptr);
     }
     for (auto [spheres, node] : root.collectNodes<Spheres>()) {
         spheres->setMaterial(node.focus<Material>());

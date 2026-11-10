@@ -40,6 +40,7 @@
 #include <transferwgpu/Storage.hpp>
 #include <wgpu/ShaderFile.hpp>
 #include "TestObject.hpp"
+#include <graphics/Scene.hpp>
 #include <graphics/Viewport.hpp>
 #include <graphics/TransformMode.hpp>
 #include <lattice-tools/Exception.hpp>
@@ -108,12 +109,22 @@ TEST(Graphics_cameraProjectsCenterRayForward, Lattice::Fixture) {
 TEST(Graphics_freeControllerConsumesInput, Lattice::Fixture) {
     Camera camera;
     ViewportArea viewport;
-    FreeCameraController controller{camera, viewport};
+    FreeCameraController controller;
+    controller.attach(&camera, &viewport);
     controller.move = {0, 0, 1};
     TransformController& generic = controller;
     generic.update();
     REQUIRE((camera.transform().position.z < 0.0f), "moved forward along -Z");
     REQUIRE((controller.move == glm::vec3{}), "input is consumed per frame");
+    generic.update();
+    const float moved = camera.transform().position.z;
+    REQUIRE((moved > -0.2f), "a second update in the same frame does not move it again");
+    Camera other;
+    controller.attach(&other, &viewport);
+    controller.move = {0, 0, 1};
+    generic.update();
+    REQUIRE((other.transform().position.z < 0.0f && camera.transform().position.z == moved),
+            "attached to another camera, it moves that one only");
 }
 
 TEST(Graphics_viewportHitTestAndLocalCursor, Lattice::Fixture) {
@@ -132,7 +143,8 @@ TEST(Graphics_orbitControllerKeepsDistance, Lattice::Fixture) {
     Camera camera;
     camera.setPosition({0, 0, 5});
     ViewportArea viewport;
-    OrbitCameraController controller{camera, viewport};
+    OrbitCameraController controller;
+    controller.attach(&camera, &viewport);
     controller.look = {100, 0};
     controller.update();
     REQUIRE((std::abs(glm::length(camera.transform().position) - 5.0f) < 1e-3f),
@@ -231,7 +243,7 @@ TEST(Graphics_surfaceNetsOfSphereAndPlane, Lattice::Fixture) {
 }
 
 /// A frame of 64×64 into a texture, read back as RGBA8.
-std::vector<uint8_t> drawFrame(Wgpu::Device& device, RenderLayout& layout, Viewport& viewport) {
+std::vector<uint8_t> drawFrame(Wgpu::Device& device, Viewport& viewport) {
     constexpr uint32_t size = 64, row = Wgpu::CommandList::RowAlignment;
     Wgpu::Texture color{device,
                         {.width = size,
@@ -242,7 +254,7 @@ std::vector<uint8_t> drawFrame(Wgpu::Device& device, RenderLayout& layout, Viewp
     Wgpu::Texture depth{device,
                         {.width = size,
                          .height = size,
-                         .format = layout.depthFormat(),
+                         .format = viewport.scene().layout().depthFormat(),
                          .usage = Wgpu::TextureUsage::RenderAttachment,
                          .label = "test/depth"}};
     Wgpu::Buffer staging{device,
@@ -267,12 +279,14 @@ std::vector<uint8_t> drawFrame(Wgpu::Device& device, RenderLayout& layout, Viewp
 void meshIsDrawnAndLit(Wgpu::Device& device) {
     const auto errors = Wgpu::errorCount();
     {
-        RenderLayout layout{device, Wgpu::TextureFormat::RGBA8Unorm};
+        Scene scene{device, Wgpu::TextureFormat::RGBA8Unorm};
+        auto& layout = scene.layout();
         BlinnPhong lighting;
         layout.setLighting(&lighting);
         Camera camera;
         camera.setPosition({0, 0, 3});
-        Viewport viewport{layout, camera};
+        Viewport viewport{scene};
+        viewport.setCamera(&camera);
         GpuMesh mesh{device, MeshShapes::sphere(1.0f, 32, 16), "sphere"};
         ShadedMesh renderer{layout};
         Material material;
@@ -280,30 +294,30 @@ void meshIsDrawnAndLit(Wgpu::Device& device) {
         object.setMaterial(&material);
         object.setRenderer(&renderer);
         Light light{.direction = {0, 0, -1}};
-        viewport.setObjects({&object});
-        viewport.setLights({&light});
+        scene.setObjects({&object});
+        scene.setLights({&light});
 
-        auto pixels = drawFrame(device, layout, viewport);
+        auto pixels = drawFrame(device, viewport);
         const auto at = [&](uint32_t x, uint32_t y) { return pixels[(y * 64 + x) * 4]; };
         REQUIRE((at(32, 32) > 100), "the lit sphere covers the center");
         REQUIRE((at(1, 1) == 0), "corners stay clear");
-        viewport.setLights({});
-        pixels = drawFrame(device, layout, viewport);
+        scene.setLights({});
+        pixels = drawFrame(device, viewport);
         REQUIRE((at(32, 32) < 50), "without lights only the ambient light is left");
 
         object.style.triangles = true;
         material.opacity = 0.5f;
         object.style.cullBack = false;
-        drawFrame(device, layout, viewport);
+        drawFrame(device, viewport);
         object.style.triangles = false;
         material.opacity = 1.0f;
         for (const char* display : {"shaded-edges", "hidden-removed", "hidden-visible", "wireframe"}) {
             object.style.display = display;
-            pixels = drawFrame(device, layout, viewport);
+            pixels = drawFrame(device, viewport);
         }
         REQUIRE((at(32, 32) == 0 && at(32 + 31, 32) == 0), "a sphere in wireframe: no faces, no creases inside");
         object.style.display = "hidden-removed";
-        pixels = drawFrame(device, layout, viewport);
+        pixels = drawFrame(device, viewport);
         REQUIRE((at(32, 32) > 200), "hidden lines removed: faces are filled");
     }
     REQUIRE((device.resources().size() == 0), "mesh resources are released");
@@ -415,13 +429,12 @@ bool sceneResourcesOnDevice() {
         Wgpu::Device device{instance};
         const auto errors = Wgpu::errorCount();
         {
-            RenderLayout layout{device, Wgpu::TextureFormat::BGRA8Unorm};
-            Camera camera;
-            Viewport viewport{layout, camera};
-            TestObject marker{layout, TEST_SHADERS "/circle.wgsl"};
-            viewport.setObjects({&marker});
-            REQUIRE((viewport.objects().size() == 1), "viewport draws its objects");
-            // layout (camera group) + viewport (camera, lights, group) + object (layout,
+            Scene scene{device};
+            Viewport viewport{scene};
+            TestObject marker{scene.layout(), TEST_SHADERS "/circle.wgsl"};
+            scene.setObjects({&marker});
+            REQUIRE((scene.objects().size() == 1), "scene draws its objects");
+            // scene (camera group, lights) + viewport (camera, group) + object (layout,
             // uniform, group, shader, pipeline)
             REQUIRE((device.resources().size() == 9), "scene owns its GPU resources");
         }
@@ -505,14 +518,16 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             REQUIRE((particlesIn.latest()->lease()->storage().domain() == Transfer::DomainId{2}),
                     "the particles are on the GPU");
 
-            RenderLayout layout{device, Wgpu::TextureFormat::RGBA8Unorm};
+            Scene scene{device, Wgpu::TextureFormat::RGBA8Unorm};
+            auto& layout = scene.layout();
             BlinnPhong lighting;
             layout.setLighting(&lighting);
             Camera camera;
             camera.setPosition({0, 0, 3});
-            Viewport viewport{layout, camera};
+            Viewport viewport{scene};
+            viewport.setCamera(&camera);
             Light light{.direction = {0, 0, -1}};
-            viewport.setLights({&light});
+            scene.setLights({&light});
             Spheres spheres{{{&particlesIn, &kindsOf}}, &kindsIn};
             REQUIRE((!spheres.bind(Spheres::Value::Kind, "kind") &&
                      !spheres.bind(Spheres::Value::Color, "table.Color") &&
@@ -521,31 +536,31 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             REQUIRE((spheres.bind(Spheres::Value::Color, "table.Radius").has_value() && spheres.color == "table.Color"),
                     "a column of another type is refused, the binding stays");
             spheres.radiusScale() = 1.0f;
-            viewport.setObjects({&spheres});
-            drawFrame(device, layout, viewport);
+            scene.setObjects({&spheres});
+            drawFrame(device, viewport);
             REQUIRE((spheres.count() == 0), "no renderer, nothing drawn");
 
             ImpostorSpheres renderer{layout};
             spheres.setRenderer(&renderer);
-            auto pixels = drawFrame(device, layout, viewport);
+            auto pixels = drawFrame(device, viewport);
             REQUIRE((spheres.count() > 0 && green(pixels)), "kind 1 picks the second row of the table");
 
             // The material tints every sphere: green × red is dark, a red material on white is red.
             Material redMaterial{.color = {1, 0, 0}, .params = {0.0f, 32.0f, 0.0f, 0.0f}}; // no highlight
             spheres.setMaterial(&redMaterial);
-            pixels = drawFrame(device, layout, viewport);
+            pixels = drawFrame(device, viewport);
             REQUIRE((pixels[Center] < 20 && pixels[Center + 1] < 20), "the color of the kind × the material");
             REQUIRE((!spheres.bind(Spheres::Value::Color, "")), "no color attribute");
-            REQUIRE(red(drawFrame(device, layout, viewport)), "the material alone");
+            REQUIRE(red(drawFrame(device, viewport)), "the material alone");
             spheres.setMaterial(nullptr);
             REQUIRE((!spheres.bind(Spheres::Value::Color, "table.Color")), "color by kind again");
 
             // Another lighting model: the program is rebuilt, the object and its inputs stay.
             BlinnPhong other;
             layout.setLighting(&other);
-            REQUIRE(green(drawFrame(device, layout, viewport)), "a new lighting model draws the same spheres");
+            REQUIRE(green(drawFrame(device, viewport)), "a new lighting model draws the same spheres");
             layout.setLighting(nullptr);
-            drawFrame(device, layout, viewport);
+            drawFrame(device, viewport);
             REQUIRE((spheres.count() == 0), "without a lighting model nothing is lit or drawn");
             layout.setLighting(&lighting);
 
@@ -563,7 +578,7 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
                        kindsOf.latest()->lease()->stamp() == lastKinds;
             });
             REQUIRE((!particlesIn.error()), "the input follows a new layout");
-            pixels = drawFrame(device, layout, viewport);
+            pixels = drawFrame(device, viewport);
             REQUIRE((spheres.count() == 2 * before && red(pixels)),
                     "the capacity is drawn, rows past five skipped; kind 0 is red");
 

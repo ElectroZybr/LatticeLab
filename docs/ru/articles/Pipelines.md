@@ -390,16 +390,17 @@ auto composeSpheres(NodeBuild& node) {
 ### Минимальная ветка
 
 ```cpp
-// всё, что собирает compose Graphics
+// compose Graphics — сцена; кадр окна — реализация Graphics::WindowFrame, её вкладывает Shell
 extern "C" void compose(NodeBuild root) {
     auto gpu = root.mount<Machine::GpuDevice>().ref();
-    auto render = root.construct<Render, FrameAPI>(gpu->device(), root.require<WindowAPI>("window"));
-    render.param("cursor", render->cursor());
-    auto main = root.branch("main");
-    auto camera = main.emplace<Camera>("camera");
-    main.construct<Viewport>(render->layout(), camera);
-    main.addSlot<TransformController>("controller");
-    render->onHover(/* цель ввода — контроллер вьюпорта под курсором */);
+    auto scene = root.constructShared<Scene>(gpu->device());
+    root.addSlot<LightingModel>("lighting");
+    root.addSlot<TransformController>("controller");
+    root.emplace<Camera>("camera");
+}
+auto composeWindow(NodeBuild& node) {
+    // вьюпорт Graphics::Viewport — под сценой; Render рисует его в поверхность окна
+    return node.construct<Render, FrameAPI>(gpu->device(), std::make_unique<SurfaceTarget>(gpu->device(), window));
 }
 ```
 
@@ -407,10 +408,10 @@ extern "C" void compose(NodeBuild root) {
 
 ```toml
 # config/Scene.toml
-[Shell.render.main.Spheres.atoms]            # позиции и виды симуляции
-[Shell.render.main.Walls.vessel]             # SdfMesh по геометрии симуляции + MeshObject
+[Graphics.main.Spheres.atoms]                # позиции и виды симуляции
+[Graphics.main.Walls.vessel]                 # SdfMesh по геометрии симуляции + MeshObject
 color = [0.55, 0.65, 0.75]
-[Shell.render.main.Light.sun]
+[Graphics.main.Light.sun]
 direction = [-0.4, -1.0, -0.6]
 ```
 

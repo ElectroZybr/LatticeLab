@@ -1,35 +1,33 @@
-# The scene of the main window: materials, then what the main viewport shows.
-[Shell.render]
+# The scene: materials, the camera controller, then what it shows; windows and panels draw it.
+[Graphics.main]
 material = "plastic"                    # the material of objects that choose none
+controller = "TrackballCamera"          # FreeCamera, OrbitCamera, TrackballCamera, Camera2D
 
-[Shell.render.Material.plastic]
+[Graphics.main.Material.plastic]
 color = [1.0, 1.0, 1.0]
 specular = 0.3
 shininess = 32.0
 
-[Shell.render.Material.walls]
+[Graphics.main.Material.walls]
 color = [0.55, 0.65, 0.75]
 
-[Shell.render.main]
-controller = "TrackballCamera"          # FreeCamera, OrbitCamera, TrackballCamera, Camera2D
-
 # Spheres of the published particles; their kind indexes the elements (AtomData).
-[Shell.render.main.Spheres.atoms]
+[Graphics.main.Spheres.atoms]
 kind = "DataId"
 color = "table.Color"
 radius = "table.Radius"
 radiusScale = 0.056                     # Radius 2 → 0.11: half the Lennard-Jones well distance (σ 0.2)
 
 # The walls of the published boundaries, a surface built on the GPU.
-[Shell.render.main.Walls.vessel]
+[Graphics.main.Walls.vessel]
 material = "walls"
 
-[Shell.render.main.Light.sun]
+[Graphics.main.Light.sun]
 color = [1.0, 0.96, 0.9]
 intensity = 0.9
 direction = [-0.4, -1.0, -0.6]
 
-[Shell.render.main.Light.fill]
+[Graphics.main.Light.fill]
 color = [0.6, 0.7, 1.0]
 intensity = 0.35
 direction = [0.7, 0.2, 0.5]
