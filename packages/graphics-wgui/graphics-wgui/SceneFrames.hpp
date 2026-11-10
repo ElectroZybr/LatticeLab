@@ -31,6 +31,7 @@ private:
     using Clock = std::chrono::steady_clock;
 
     void draw(Clock::time_point now);
+    void finish(); // wait for the readback in flight
 
     Wgpu::Device& device_;
     Render render_;
@@ -40,6 +41,8 @@ private:
     glm::uvec2 size_{};
     bool inFlight_ = false;
     bool ready_ = false;
+    uint64_t epoch_ = 0; // frames drawn before the last resize are dropped
+    bool fresh_ = false; // no frame handed since the last resize
     Clock::time_point second_{};
     int handed_ = 0;
 };

@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, onUnmounted, ref } from "vue";
 import { client } from "./client.js";
+import * as handoff from "./frameHandoff.js";
 
 // Frames of a source drawn on the GPU — a scene, a plot, a picture, anything a package implements FrameSourceAPI for —
 // in an area: the layer under a window (`area` — the window) or a panel (`area` — the panel, `panel`). `source` names
@@ -9,6 +10,8 @@ import { client } from "./client.js";
 // drawing for it. What lies over the frames is the panel's: its slot, with the controls it chooses.
 const props = defineProps({ area: { type: String, required: true }, panel: Boolean, source: String });
 const canvas = ref(null);
+// Nothing to show before the first frame: the canvas stays transparent instead of black.
+const shown = ref(false);
 
 const Vertex = `#version 300 es
 out vec2 uv;
@@ -40,6 +43,9 @@ let hz = 60;
 let pointed = null;
 let frameSize = null; // of the frame in the texture; none before the first
 let scaleAt = null;
+let onScreen = null; // the frame in the texture, handed to the view that comes after this one
+let place = null;    // where it was last seen on the page
+let cancelMeet = () => {};
 
 function program() {
   const compile = (type, source) => {
@@ -67,24 +73,30 @@ function measure(now) {
   const measured = 1000 / sorted[sorted.length >> 1];
   if (Math.abs(measured - hz) > hz * 0.05) {
     hz = measured;
-    stream.open(...size, hz);
+    stream?.open(...size, hz);
   }
 }
 
 function animate(now) {
   animation = view.requestAnimationFrame(animate);
   measure(now);
-  if (pointed) {
+  if (pointed && stream) {
     stream.pointer(...pointed);
     pointed = null;
   }
-  if (!latest) return;
-  const { width, height, pixels } = latest;
+  if (!latest || !stream) return;
+  cancelMeet();
+  upload(latest);
   latest = null;
+  stream.shown();
+}
+
+function upload(frame) {
+  const { width, height, pixels } = frame;
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
   frameSize = [width, height];
+  onScreen = frame;
   draw();
-  stream.shown();
 }
 
 // The texture into the whole buffer, pixel for pixel: until a frame of a new size comes, the old one slides under the
@@ -95,6 +107,7 @@ function draw() {
   gl.viewport(0, 0, width, height);
   gl.uniform2f(scaleAt, width / frameSize[0], height / frameSize[1]);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+  shown.value = true;
 }
 
 // A frame that came while another waits for the screen replaces it: that one is shown as skipped.
@@ -125,32 +138,48 @@ onMounted(() => {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
-  stream = client.frames(props.area, receive, { panel: props.panel, source: props.source });
   observer = new ResizeObserver(([entry]) => {
     const scale = view.devicePixelRatio || 1;
-    size = [
-      Math.max(1, Math.round(entry.contentRect.width * scale)),
-      Math.max(1, Math.round(entry.contentRect.height * scale)),
-    ];
+    const width = Math.round(entry.contentRect.width * scale);
+    const height = Math.round(entry.contentRect.height * scale);
+    // A hidden area (a tab in the background, a collapsed group) asks for no frames and holds no cursor: its view
+    // must not take the controller of the scene. Its buffer and last frame stay for when it shows again.
+    if (!width || !height) return hide();
+    const showing = !stream;
+    place = canvas.value.getBoundingClientRect();
+    size = [width, height];
     // Resizing the buffer clears it: the last frame goes back at once, before the box is painted.
     [canvas.value.width, canvas.value.height] = size;
     draw();
+    // Until its own first frame comes, the view shows what the view before it showed in this place.
+    if (showing) cancelMeet = handoff.meet(place, view, (frame) => !latest && upload(frame));
+    stream ??= client.frames(props.area, receive, { panel: props.panel, source: props.source });
     stream.open(...size, hz);
   });
   observer.observe(canvas.value);
   animation = view.requestAnimationFrame(animate);
 });
 
+function hide() {
+  if (!stream) return;
+  cancelMeet();
+  if (onScreen && place) handoff.leave(place, view, onScreen);
+  stream.pointer(-1, -1);
+  stream.close();
+  stream = null;
+  latest = null;
+}
+
 onUnmounted(() => {
   view.cancelAnimationFrame(animation);
   observer.disconnect();
-  stream.close();
+  hide();
 });
 </script>
 
 <template>
   <div class="overlaid">
-    <canvas ref="canvas" class="scene" @pointermove="move" @pointerleave="leave" />
+    <canvas ref="canvas" class="scene" :style="shown ? undefined : { opacity: 0 }" @pointermove="move" @pointerleave="leave" />
     <div v-if="$slots.default" class="overlay-bar"><slot /></div>
   </div>
 </template>

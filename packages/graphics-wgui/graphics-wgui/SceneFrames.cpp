@@ -10,16 +10,31 @@ SceneFrames::SceneFrames(Wgpu::Device& device, Viewport& viewport)
     render_.setViewports({&viewport});
 }
 
-void SceneFrames::resize(uint32_t width, uint32_t height) { target_->resize({width, height}); }
+// Wgui sizes a source on every (re)opened stream: a frame drawn before, of an earlier size or an earlier showing, is
+// not handed out.
+void SceneFrames::resize(uint32_t width, uint32_t height) {
+    target_->resize({width, height});
+    ++epoch_;
+    ready_ = false;
+    fresh_ = true;
+}
 
 void SceneFrames::pointer(float x, float y) { render_.cursor() = {x, y}; }
 
 FrameSourceAPI::Frame SceneFrames::tick(bool draw) {
     device_.serve();
     const auto now = Clock::now();
+    // The first frame of a (re)opened stream is drawn and read back within this tick: until it comes the page shows
+    // a picture from before, so a tick of delay is a visible jump.
+    if (draw && fresh_) {
+        finish();
+        this->draw(now);
+        finish();
+    }
     Frame frame;
     if (ready_) {
         ready_ = false;
+        fresh_ = false;
         frame = {pixels_, size_.x, size_.y, uint64_t(drawn)};
         ++handed_;
         if (now - second_ >= std::chrono::seconds(1)) {
@@ -30,6 +45,13 @@ FrameSourceAPI::Frame SceneFrames::tick(bool draw) {
     }
     if (draw && !inFlight_) this->draw(now);
     return frame;
+}
+
+void SceneFrames::finish() {
+    while (inFlight_) {
+        device_.wait();
+        device_.serve();
+    }
 }
 
 bool SceneFrames::idle() const {
@@ -59,7 +81,8 @@ void SceneFrames::draw(Clock::time_point now) {
     inFlight_ = true;
     device_.mapReadAsync(
         *staging_, bytes,
-        [this, size, row, now](std::span<const std::byte> data) {
+        [this, size, row, now, epoch = epoch_](std::span<const std::byte> data) {
+            if (epoch != epoch_) return;
             const size_t packed = size_t(size.x) * 4;
             pixels_.resize(packed * size.y);
             for (uint32_t y = 0; y < size.y; ++y)
