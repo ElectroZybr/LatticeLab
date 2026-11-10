@@ -1,0 +1,156 @@
+<script setup>
+import { onMounted, onUnmounted, ref } from "vue";
+import { client } from "./client.js";
+
+// Frames of a source drawn on the GPU — a scene, a plot, a picture, anything a package implements FrameSourceAPI for —
+// in an area: the layer under a window (`area` — the window) or a panel (`area` — the panel, `panel`). `source` names
+// the implementation. The runtime pushes a frame every tick of its loop, paced by the rate of this screen; each
+// animation frame draws the newest one and says it is shown. A hidden page draws nothing and the runtime stops
+// drawing for it. What lies over the frames is the panel's: its slot, with the controls it chooses.
+const props = defineProps({ area: { type: String, required: true }, panel: Boolean, source: String });
+const canvas = ref(null);
+
+const Vertex = `#version 300 es
+out vec2 uv;
+void main() {
+  uv = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0;
+  gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+}`;
+// Rows come top first and as BGRA: flip v and swap the channels. The frame keeps its pixels around the centre of the
+// box (`scale` — box over frame): a box smaller than the frame cuts both sides evenly, a larger one repeats its edges.
+const Fragment = `#version 300 es
+precision mediump float;
+uniform sampler2D frame;
+uniform vec2 scale;
+in vec2 uv;
+out vec4 color;
+void main() {
+  vec2 at = 0.5 + (uv - 0.5) * scale;
+  color = texture(frame, vec2(at.x, 1.0 - at.y)).bgra;
+}`;
+
+let gl = null;
+let stream = null;
+let observer = null;
+let view = null;
+let animation = 0;
+let latest = null;
+let size = [0, 0];
+let hz = 60;
+let pointed = null;
+let frameSize = null; // of the frame in the texture; none before the first
+let scaleAt = null;
+
+function program() {
+  const compile = (type, source) => {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    return shader;
+  };
+  const result = gl.createProgram();
+  gl.attachShader(result, compile(gl.VERTEX_SHADER, Vertex));
+  gl.attachShader(result, compile(gl.FRAGMENT_SHADER, Fragment));
+  gl.linkProgram(result);
+  return result;
+}
+
+// The rate of the screen from the animation frames themselves: the median of the last ones.
+const gaps = [];
+let last = 0;
+function measure(now) {
+  if (last) gaps.push(now - last);
+  last = now;
+  if (gaps.length < 30) return;
+  const sorted = [...gaps].sort((a, b) => a - b);
+  gaps.length = 0;
+  const measured = 1000 / sorted[sorted.length >> 1];
+  if (Math.abs(measured - hz) > hz * 0.05) {
+    hz = measured;
+    stream.open(...size, hz);
+  }
+}
+
+function animate(now) {
+  animation = view.requestAnimationFrame(animate);
+  measure(now);
+  if (pointed) {
+    stream.pointer(...pointed);
+    pointed = null;
+  }
+  if (!latest) return;
+  const { width, height, pixels } = latest;
+  latest = null;
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  frameSize = [width, height];
+  draw();
+  stream.shown();
+}
+
+// The texture into the whole buffer, pixel for pixel: until a frame of a new size comes, the old one slides under the
+// edges instead of stretching.
+function draw() {
+  if (!frameSize) return;
+  const { width, height } = canvas.value;
+  gl.viewport(0, 0, width, height);
+  gl.uniform2f(scaleAt, width / frameSize[0], height / frameSize[1]);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+// A frame that came while another waits for the screen replaces it: that one is shown as skipped.
+function receive(frame) {
+  if (latest) stream.shown();
+  latest = frame;
+}
+
+function move(event) {
+  const bounds = canvas.value.getBoundingClientRect();
+  const scale = view.devicePixelRatio || 1;
+  pointed = [(event.clientX - bounds.left) * scale, (event.clientY - bounds.top) * scale];
+}
+
+// Off the area: a source routes the cursor nowhere (a scene lets the controller go to another area).
+const leave = () => (pointed = [-1, -1]);
+
+onMounted(() => {
+  view = canvas.value.ownerDocument.defaultView;
+  gl = canvas.value.getContext("webgl2", { alpha: false, antialias: false, depth: false });
+  const shaders = program();
+  gl.useProgram(shaders);
+  scaleAt = gl.getUniformLocation(shaders, "scale");
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+
+  stream = client.frames(props.area, receive, { panel: props.panel, source: props.source });
+  observer = new ResizeObserver(([entry]) => {
+    const scale = view.devicePixelRatio || 1;
+    size = [
+      Math.max(1, Math.round(entry.contentRect.width * scale)),
+      Math.max(1, Math.round(entry.contentRect.height * scale)),
+    ];
+    // Resizing the buffer clears it: the last frame goes back at once, before the box is painted.
+    [canvas.value.width, canvas.value.height] = size;
+    draw();
+    stream.open(...size, hz);
+  });
+  observer.observe(canvas.value);
+  animation = view.requestAnimationFrame(animate);
+});
+
+onUnmounted(() => {
+  view.cancelAnimationFrame(animation);
+  observer.disconnect();
+  stream.close();
+});
+</script>
+
+<template>
+  <div class="overlaid">
+    <canvas ref="canvas" class="scene" @pointermove="move" @pointerleave="leave" />
+    <div v-if="$slots.default" class="overlay-bar"><slot /></div>
+  </div>
+</template>

@@ -188,6 +188,13 @@ auto composeLight(NodeBuild& node) {
     return light;
 }
 
+// A camera of a scene: built here or by the configuration (`[Graphics.main.Camera.top]`).
+auto composeCamera(NodeBuild& node) {
+    auto camera = node.construct<Camera>();
+    camera.param("position", camera->transform().position);
+    return camera;
+}
+
 // A view of the scene that owns it: its camera is its focus among the cameras of the scene
 // (the only one when there is no choice).
 auto composeViewport(NodeBuild& node) {
@@ -238,6 +245,7 @@ constinit const Lattice::Implementation implementations[] = {
     controller<TrackballCameraController>(),
     controller<Camera2DController>(),
     Lattice::implementation<Light, composeLight>("Light"),
+    Lattice::implementation<Camera, composeCamera>("Camera"),
     Lattice::implementation<Material, composeMaterial>("Material"),
     Lattice::implementation<Spheres, composeSpheres>("Spheres"),
     Lattice::implementation<MeshObject, composeWalls>("Walls"),
@@ -263,8 +271,10 @@ extern "C" void compose(NodeBuild root) {
     root.addSlot<TransformController>("controller");
     // The material objects use unless they choose their own.
     root.focus<Material>();
+    // Its cameras, from here or the configuration, are what its viewports choose from; other scenes do not see them.
+    root.candidates<Camera>();
 
-    auto camera = root.emplace<Camera>("camera");
+    auto camera = root.emplace<Camera>("front");
     camera->setPosition({0.0f, 0.0f, 5.0f});
     camera.param("position", camera->transform().position);
 }
@@ -279,10 +289,13 @@ extern "C" void configure(NodeConfigure root) {
     scene->setLights(root.children<Light>());
     const auto controllers = root.children<TransformController>();
     scene->controller = controllers.empty() ? nullptr : controllers.front();
-    const auto cameras = root.children<Camera>();
     for (auto [viewport, node] : root.childNodes<Viewport>()) {
-        Camera* camera = node.focus<Camera>();
-        viewport->setCamera(camera ? camera : cameras.size() == 1 ? cameras.front() : nullptr);
+        Camera* camera = nullptr;
+        // Several cameras and no choice yet: the viewport draws nothing until one is made.
+        try {
+            camera = node.focus<Camera>();
+        } catch (const Lattice::ExceptionBase&) {}
+        viewport->setCamera(camera);
     }
     for (auto [spheres, node] : root.collectNodes<Spheres>()) {
         spheres->setMaterial(node.focus<Material>());

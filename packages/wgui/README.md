@@ -12,7 +12,7 @@ nlohmann/json и на Linux `libdbus-1`. Экспорты `bridge`: параме
 
 ```cpp
 struct PanelSet { std::string web; };                   // wgui/PanelSet.hpp, цель Wgui.api: папка собранного модуля панелей пакета
-class FrameSourceAPI;                                   // wgui/FrameSource.hpp, Wgui.api: кадры области страницы — resize, pointer, tick
+class FrameSourceAPI;                                   // wgui/FrameSource.hpp, Wgui.api: кадры области страницы (под окном или панели) — resize, pointer, tick
 void Workspace::run(const std::function<void()>& idle); // Запускает Electron и ждёт его; завершается с закрытием окна.
 void Workspace::requestStop() noexcept;                 // Любой поток: закрыть окно и выйти из run.
 void Bridge::tick();                                    // Host-поток, в maintain: запросы и подписки клиентов.
@@ -33,9 +33,9 @@ Wgui [service]        Workspace: процесс Electron
 ├── PanelSet:<пакет>  панели пакета: param web; по узлу на реализацию PanelSet в каталогах, создаёт Bridge
 ├── Panel:<имя>       открытая панель: param kind и настройки; из каталога, Wgui::Panel
 ├── Window:<имя>      окно: params x, y, width, height, state, grid, floating, reference; из каталога, Wgui::Window
-└── FrameSourceAPI:<окно>  кадры сцены под сеткой окна, пока страница их показывает; первая реализация каталога (Graphics-wgui::Frames)
+└── FrameSourceAPI:<окно>  кадры сцены под сеткой окна, пока страница их показывает; первая реализация каталога (Graphics-wgui::Frames); у панели — FrameSourceAPI:frames-<панель> под её узлом, живёт вместе с панелью
 electron/main.cjs     главный процесс Electron: страницы по схеме wgui://, только свои файлы
-web/                  Vue и Dockview: client.js — связь, registry.js — загрузка панелей пакетов, shared/ — модули vue и wgui для них, collapse.js — сворачивание групп, style.css — тема
+web/                  Vue и Dockview: client.js — связь, registry.js — загрузка панелей пакетов, FrameView.vue — канвас кадров, controls/ — редакторы параметров, shared/ — модули vue и wgui для них, collapse.js — сворачивание групп, style.css — тема
 web/panels.vite.js    сборка модуля пакета с панелями
 wgui/platform/        запуск процесса и поиск файлов на каждой ОС
 ```
@@ -75,7 +75,19 @@ Window:
 ## Панели пакетов
 
 В пакете с панелями только `compose.cpp` и `web/`: файлы `.vue` и `panels.js`, который экспортирует `panels` — массив
-`{ kind, title, icon, view, underlay }`. Стилей и сборочных файлов в пакете нет, классы оформления — темы Wgui.
+`{ kind, title, icon, view, underlay, frames }`. Стилей и сборочных файлов в пакете нет, классы оформления — темы Wgui.
+
+Панель кадров — то, что рисует на GPU реализация `FrameSourceAPI` пакета: 3D-сцена, 2D-график, картинка. Хватит
+одной строки `{ kind, title, icon, frames: "<Пакет>::<Реализация>" }` без `view`: Wgui покажет кадры этого источника
+через `FrameView`. Своя `view` кладёт в слот `FrameView` элементы управления поверх кадра. `underlay: true` — панель,
+кадры которой Wgui показывает под сеткой окна. Панель меняет экспорты только узлов своих зависимостей
+([правило](../../docs/ru/Rules.md#модуль)): что показывать поверх кадра, решает она, а не Wgui.
+
+```vue
+<FrameView :area="props.panel" panel source="Graphics-wgui::Frames">
+  <ParamRow v-if="camera" :entry="camera" />
+</FrameView>
+```
 `compose.cpp` объявляет в каталоге реализацию `PanelSet` с папкой модуля `WGUI_PANELS`:
 
 ```cpp
@@ -95,7 +107,7 @@ target("Lattice-wgui")
 ```
 
 `Wgui.web` собирает страницу и затем модули всех целей с правилом `wgui.panels` в `packages/<модуль>/web` корня
-приложения, по очереди: у них общий `node_modules`. Модуль импортирует `vue` и `wgui` (`client`, `useClient`) — import map страницы отдаёт ему те же
+приложения, по очереди: у них общий `node_modules`. Модуль импортирует `vue` и `wgui` (`client`, `useClient`, `FrameView`, редакторы `ParamRow`, `ParamEditor`, `parseInput`, `formatValue`) — import map страницы отдаёт ему те же
 экземпляры, что и оболочке; остальные импорты берутся из `node_modules` Wgui и попадают в модуль.
 
 Bridge держит по узлу `PanelSet:<пакет>` на каждую реализацию, а интерфейс ждёт, пока появятся все, и только тогда
@@ -107,7 +119,7 @@ Bridge держит по узлу `PanelSet:<пакет>` на каждую ре
 Клавиши и мышь страницы работают с экспортами через те же бинды, что и окно Shell (`config/Input/binds.toml`).
 Страница (`web/src/input.js`) слушает обычные события DOM — в браузере это работает так же — и отправляет командой
 `input` то, что изменилось: клавишу по `code`, модификатор любой стороны по `key`. Нажатия в поле ввода остаются в
-поле, мышь учитывается только над сценой. `Bridge::tick` раскладывает события в `PageInput`, затем вызывает
+поле, мышь учитывается только над сценой — элементом с классом темы `scene` (слой под сеткой окна, панель сцены). `Bridge::tick` раскладывает события в `PageInput`, затем вызывает
 `router.tick()`; нажатие короче тика всё равно доходит до роутера. Закрытая страница отпускает всё нажатое.
 Цель биндов — `Focus<InputTargetAPI>` узла Wgui (контроллер камеры сцены), а пока его нет или выбор не
 сделан — сам узел Wgui. Смещения мыши страница передаёт в пикселях устройства, как и кадры.
@@ -139,10 +151,10 @@ WebSocket на `127.0.0.1` на случайном порту. Подключе�
 | `setWindow` / `removeWindow` | `name`, `state` | узел окна создан при необходимости и обновлён |
 | `invoke` | `id`, `args` | вывод действия: значения; типизированный вид — как `{"view": тип}` |
 | `input` | `buttons`, `move`, `wheel` | — : `{"KeyW": true}`, `[dx, dy, x, y]`, шаги колеса |
-| `frames` | `window`, `width`, `height`, `hz` | `{"stream": n}`: поток кадров окна открыт или изменён (пиксели устройства, частота экрана) |
-| `shown` | `window` | — : страница показала кадр |
-| `pointer` | `window`, `x`, `y` | — : курсор над областью кадров, пиксели устройства |
-| `stopFrames` | `window` | — : поток и источник кадров закрыты |
+| `frames` | `area`, `panel`, `source`, `width`, `height`, `hz` | `{"stream": n}`: поток кадров области открыт или изменён (пиксели устройства, частота экрана); `area` — имя окна (слой под сеткой) или панели (`panel: true`); `source` — реализация `FrameSourceAPI`, без него первая в каталоге; источник панели строится, когда появится её узел |
+| `shown` | `area` | — : страница показала кадр |
+| `pointer` | `area`, `x`, `y` | — : курсор над областью кадров, пиксели устройства; вне всех вьюпортов — отрицательные |
+| `stopFrames` | `area` | — : поток закрыт; источник окна удаляется, источник панели остаётся с панелью |
 
 События без `req`: `{"event": "tree", "snapshot"}` при изменении дерева, статусов и `pending`;
 `{"event": "values", "values": {id: значение}}` при изменении значений подписки. Значения

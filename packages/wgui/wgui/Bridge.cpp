@@ -22,7 +22,7 @@ namespace {
 using nlohmann::json;
 using Clock = std::chrono::steady_clock;
 
-constexpr int ProtocolVersion = 1;
+constexpr int ProtocolVersion = 2;
 constexpr double DefaultHz = 5;
 constexpr double MaxHz = 60;
 constexpr auto StructurePeriod = std::chrono::milliseconds(250);
@@ -43,13 +43,16 @@ struct Watch {
 
 struct Client { std::unordered_map<Lattice::ExportId, Watch> watches; };
 
-// Frames of a window for the client that opened it, pushed every tick of the frame loop while the page keeps up.
+// Frames of an area (the layer under a window, or a panel) for the client that opened it, pushed every tick of the
+// frame loop while the page keeps up.
 struct Stream {
     uint64_t client = 0;
     uint32_t id = 0;
     uint32_t width = 0;
     uint32_t height = 0;
     double hz = 60;
+    bool panel = false; // the area is a panel, not the layer under a window
+    Lattice::BlueprintId implementation = Lattice::InvalidBlueprintId; // what draws it
     bool sized = false;
     int unshown = 0; // sent, not yet shown by the page
 };
@@ -124,17 +127,17 @@ struct Bridge::State {
         if (op == "input") return applyInput(request);
         if (op == "frames") return openFrames(id, request);
         if (op == "shown") {
-            if (const auto found = streams.find(request.at("window").get<std::string>()); found != streams.end())
+            if (const auto found = streams.find(request.at("area").get<std::string>()); found != streams.end())
                 found->second.unshown = std::max(0, found->second.unshown - 1);
             return nullptr;
         }
         if (op == "pointer") {
-            if (auto* source = frameSource(request.at("window").get<std::string>()))
+            if (auto* source = frameSource(request.at("area").get<std::string>()))
                 source->pointer(request.at("x").get<float>(), request.at("y").get<float>());
             return nullptr;
         }
         if (op == "stopFrames") {
-            closeFrames(request.at("window").get<std::string>());
+            closeFrames(request.at("area").get<std::string>());
             return nullptr;
         }
         if (op == "node") return inspector.node(request.at("id").get<Lattice::NodeId>());
@@ -167,20 +170,16 @@ struct Bridge::State {
         return nullptr;
     }
 
-    // {"window", "width", "height", "hz"}: opens the stream of a window or changes it; the source is built on the
-    // first.
+    // {"area", "panel", "source", "width", "height", "hz"}: opens the stream of an area or changes it; `source` names
+    // the implementation of FrameSourceAPI that draws it (the first of the catalog without it). The source is built
+    // once its owner is there.
     json openFrames(uint64_t client, const json& request) {
-        const auto name = request.at("window").get<std::string>();
-        auto [found, opened] = streams.try_emplace(name);
+        const auto implementation = sourceImplementation(request.value("source", std::string{}));
+        auto [found, opened] = streams.try_emplace(request.at("area").get<std::string>());
         auto& stream = found->second;
-        if (opened) {
-            stream.id = nextStream++;
-            if (!instances.has(SourceType, name) &&
-                !instances.addImplementation(nodes.blueprints.find<FrameSourceAPI>(), name)) {
-                streams.erase(found);
-                throw Failure(json{{"code", "NotFound"}, {"message", "No package draws frames"}});
-            }
-        }
+        if (opened) stream.id = nextStream++;
+        stream.implementation = implementation;
+        stream.panel = request.value("panel", false);
         stream.client = client;
         stream.width = request.at("width").get<uint32_t>();
         stream.height = request.at("height").get<uint32_t>();
@@ -189,17 +188,52 @@ struct Bridge::State {
         return json{{"stream", stream.id}};
     }
 
-    FrameSourceAPI* frameSource(const std::string& name) const {
-        return static_cast<FrameSourceAPI*>(
-            instances.object(SourceType, name, nodes.blueprints.find<FrameSourceAPI>()));
+    Lattice::BlueprintId sourceImplementation(const std::string& name) const {
+        const auto api = nodes.blueprints.find<FrameSourceAPI>();
+        if (api != Lattice::InvalidBlueprintId)
+            for (const auto implementation : nodes.blueprints.implementations(api))
+                if (name.empty() || nodes.blueprints.get(implementation)->name == name) return implementation;
+        throw Failure(json{{"code", "NotFound"},
+                           {"message", name.empty() ? std::string("No package draws frames")
+                                                    : std::format("No source of frames '{}'", name)}});
     }
 
-    void closeFrames(const std::string& name) {
-        streams.erase(name);
-        instances.remove(SourceType, name);
+    // Where the source of a stream lives: under its panel, so it goes with the panel, or under Wgui for a window; none
+    // while the panel is not built yet (the configuration restores panels after the page asks for their frames).
+    std::optional<Instances> owner(const std::string& area, const Stream& stream) const {
+        return stream.panel ? instances.under("Panel", area) : std::optional{instances};
     }
 
-    // Sources left by an earlier run (the configuration rebuilds them): only open streams keep theirs.
+    // The source is named after its area; under a panel the name differs from the panel's, so the configuration does
+    // not take it for a key of every panel.
+    static std::string sourceName(const std::string& area, const Stream& stream) {
+        return stream.panel ? "frames-" + area : area;
+    }
+
+    FrameSourceAPI* frameSource(const std::string& area, const Stream& stream, bool build = false) const {
+        const auto at = owner(area, stream);
+        if (!at) return nullptr;
+        const auto api = nodes.blueprints.find<FrameSourceAPI>();
+        const auto name = sourceName(area, stream);
+        if (build && !at->has(SourceType, name)) at->addImplementation(stream.implementation, name);
+        return static_cast<FrameSourceAPI*>(at->object(SourceType, name, api));
+    }
+
+    FrameSourceAPI* frameSource(const std::string& area) const {
+        const auto found = streams.find(area);
+        return found == streams.end() ? nullptr : frameSource(area, found->second);
+    }
+
+    // The source of a window goes with its stream; that of a panel stays with the panel, keeping its settings (the
+    // camera of a scene) while the panel is hidden or the page is closed.
+    void closeFrames(const std::string& area) {
+        const auto found = streams.find(area);
+        if (found == streams.end()) return;
+        if (!found->second.panel) instances.remove(SourceType, area);
+        streams.erase(found);
+    }
+
+    // Sources of windows left by an earlier run (the configuration rebuilds them): only open streams keep theirs.
     void dropStaleSources() {
         for (const auto& entry : instances.list(SourceType))
             if (const auto name = entry.at("name").get<std::string>(); !streams.contains(name))
@@ -208,7 +242,7 @@ struct Bridge::State {
 
     void pushFrames() {
         for (auto& [name, stream] : streams) {
-            auto* source = frameSource(name);
+            auto* source = frameSource(name, stream, true);
             if (!source) continue;
             if (!stream.sized) {
                 source->resize(stream.width, stream.height);
@@ -356,7 +390,7 @@ void Bridge::tick() {
             state_->clients.erase(event.client);
             std::erase_if(state_->streams, [&](const auto& entry) {
                 if (entry.second.client != event.client) return false;
-                state_->instances.remove(SourceType, entry.first);
+                if (!entry.second.panel) state_->instances.remove(SourceType, entry.first);
                 return true;
             });
             if (state_->clients.empty()) state_->input.releaseAll();

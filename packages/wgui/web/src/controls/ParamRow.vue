@@ -1,6 +1,6 @@
 <script setup>
 import { onUnmounted, ref } from "vue";
-import { client } from "wgui";
+import { client } from "../client.js";
 import ParamEditor from "./ParamEditor.vue";
 
 const props = defineProps({ entry: Object });

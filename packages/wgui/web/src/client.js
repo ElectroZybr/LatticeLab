@@ -1,5 +1,5 @@
 // One connection to the runtime, shared by every panel; state outside React survives moving a panel.
-const Protocol = 1;
+const Protocol = 2;
 const ReconnectMs = 1000;
 const WatchHz = 5;
 
@@ -14,7 +14,7 @@ class Client {
   #requests = new Map();
   #watchers = new Map();
   #listeners = new Set();
-  #streams = new Map(); // window → { window, width, height, hz, onFrame, id }
+  #streams = new Map(); // area → { area, width, height, hz, onFrame, id }
   #streamIds = new Map();
   #connection = connectionFromLocation();
 
@@ -59,13 +59,15 @@ class Client {
     };
   }
 
-  // Frames of a window, pushed by the runtime every tick of its frame loop: rows of BGRA8 to
-  // `onFrame({ width, height, number, pixels })`. `shown()` after each one drawn on the screen: a page two frames behind
-  // gets none until it catches up. `hz` — the rate of the screen, the tick of the loop.
-  frames(window, onFrame) {
-    const stream = { window, width: 0, height: 0, hz: 60, onFrame, id: 0 };
-    this.#streams.set(window, stream);
-    const send = (op, fields = {}) => stream.id && this.state.connected && this.#send(op, { window, ...fields }).catch(() => {});
+  // Frames of an area — the layer under a window or a panel, by its name — pushed by the runtime every tick of its
+  // frame loop: rows of BGRA8 to `onFrame({ width, height, number, pixels })`. `shown()` after each one drawn on the
+  // screen: a page two frames behind gets none until it catches up. `hz` — the rate of the screen, the tick of the loop.
+  // `panel` — the area is a panel: its source goes with the panel's node; `source` — the implementation of
+  // FrameSourceAPI that draws it, the first of the catalog without it.
+  frames(area, onFrame, { panel = false, source } = {}) {
+    const stream = { area, panel, source, width: 0, height: 0, hz: 60, onFrame, id: 0 };
+    this.#streams.set(area, stream);
+    const send = (op, fields = {}) => stream.id && this.state.connected && this.#send(op, { area, ...fields }).catch(() => {});
     return {
       open: (width, height, hz) => {
         Object.assign(stream, { width, height, hz });
@@ -75,7 +77,7 @@ class Client {
       shown: () => send("shown"),
       close: () => {
         send("stopFrames");
-        this.#streams.delete(window);
+        this.#streams.delete(area);
         this.#streamIds.delete(stream.id);
       },
     };
@@ -83,10 +85,10 @@ class Client {
 
   #openFrames(stream) {
     if (!this.state.connected || !stream.width || !stream.height) return;
-    const { window, width, height, hz } = stream;
-    this.#send("frames", { window, width, height, hz })
+    const { area, panel, source, width, height, hz } = stream;
+    this.#send("frames", { area, panel, source, width, height, hz })
       .then(({ stream: id }) => {
-        if (this.#streams.get(window) !== stream) return;
+        if (this.#streams.get(area) !== stream) return;
         this.#streamIds.delete(stream.id);
         stream.id = id;
         this.#streamIds.set(id, stream);

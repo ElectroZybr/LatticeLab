@@ -15,13 +15,16 @@ auto composePanels(NodeBuild& node) {
     return panels;
 }
 
-// Frames of a window of Wgui: a viewport built under the scene, named after the window, removed with the stream.
+// Frames of an area of Wgui: a viewport under the scene, named after the source, removed with it. The configuration
+// may have restored the viewport with its camera already: then it is taken as it is.
 auto composeFrames(NodeBuild& node) {
     auto scene = node.mount<Scene>().ref();
     auto* runtime = scene.runtime();
     const auto sceneNode = scene.id();
-    const auto viewportNode = runtime->builder.add(sceneNode, runtime->blueprints.resolve("Graphics::Viewport"),
-                                                   std::format("wgui-{}", node.name()));
+    const auto name = std::format("wgui-{}", node.name());
+    auto viewportNode = runtime->registry.find(name, sceneNode, runtime->blueprints.id<Viewport>());
+    if (viewportNode == Lattice::InvalidNodeId)
+        viewportNode = runtime->builder.add(sceneNode, runtime->blueprints.resolve("Graphics::Viewport"), name);
     runtime->dependencies.retain(node.id(), viewportNode);
     auto* viewport = static_cast<Viewport*>(runtime->factory.resolve(viewportNode, runtime->blueprints.id<Viewport>()));
 

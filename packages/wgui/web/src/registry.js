@@ -1,5 +1,6 @@
 // Panels come from packages: each set the runtime reports is a module that exports `panels`; Wgui has none of its own.
-import { computed, markRaw, reactive, ref } from "vue";
+import { computed, h, markRaw, reactive, ref } from "vue";
+import FrameView from "./FrameView.vue";
 
 export const panels = reactive({});
 export const panelsLoaded = ref(false);
@@ -8,6 +9,11 @@ export const panelsLoaded = ref(false);
 export const underlay = computed(() => Object.values(panels).find((panel) => panel.underlay));
 
 export const PanelMinimum = { width: 160, height: 100 };
+
+// A panel of a package may be only `frames`: the implementation of FrameSourceAPI whose frames it shows.
+function framesView(source) {
+  return markRaw({ props: { panel: String }, setup: (props) => () => h(FrameView, { area: props.panel, panel: true, source }) });
+}
 
 // `sets` is [{ name, web }]: Electron serves only the folders named here, under wgui://app/panels/<name>/.
 export async function loadPanels(sets) {
@@ -24,7 +30,7 @@ export async function loadPanels(sets) {
   }
   for (const panel of found.sort((a, b) => a.title.localeCompare(b.title))) {
     if (panels[panel.kind]) console.warn(`panel ${panel.kind} is declared twice`);
-    else panels[panel.kind] = markRaw({ ...panel });
+    else panels[panel.kind] = markRaw({ ...panel, view: panel.view ?? framesView(panel.frames) });
   }
   panelsLoaded.value = true;
 }

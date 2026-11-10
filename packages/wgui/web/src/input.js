@@ -1,5 +1,6 @@
 // The keys and mouse of the page to the binds of the runtime: keys by W3C `code`, either side of a modifier by its
-// `key`. Typing in a field stays there; the mouse counts only over the scene. Plain DOM events: a browser works too.
+// `key`. Typing in a field stays there; the mouse counts only over a scene (`.scene`: the layer under a window or a
+// scene panel). Plain DOM events: a browser works too.
 import { client } from "./client.js";
 
 const modifiers = {
@@ -40,7 +41,7 @@ function setButton(name, down) {
 }
 
 const editable = (target) => target?.isContentEditable || target?.closest?.("input, textarea, select");
-const overScene = (event) => event.target?.closest?.(".background-layer");
+const overScene = (event) => event.target?.closest?.(".scene");
 
 function key(event, down) {
   if (event.repeat || (down && editable(event.target))) return;

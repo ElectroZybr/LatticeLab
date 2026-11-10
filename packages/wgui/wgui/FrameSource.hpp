@@ -4,8 +4,9 @@
 #include <cstdint>
 #include <span>
 
-// Frames for an area of a page: a package that draws them declares an implementation in its catalog, and Wgui keeps
-// one child per open stream, named after the window. Host thread only.
+// Frames for an area of a page — the layer under a window or a panel: a package that draws them declares an
+// implementation in its catalog, and Wgui keeps one node per open stream, named after the area, under its panel or
+// under Wgui for a window. Host thread only.
 class FrameSourceAPI {
 public:
     struct Frame {

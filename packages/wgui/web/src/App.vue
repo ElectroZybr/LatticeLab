@@ -632,7 +632,7 @@ onUnmounted(() => {
     />
     <section ref="stage" class="stage" @pointerdown.capture="areaMode && areaDock.holdGroups($event)">
       <DockviewVue class="dock" :theme="theme" dnd-strategy="html5" :dnd-edges="areaMode ? false : rootDropZone" :popout-url="popoutUrl" :get-tab-context-menu-items="tabMenu" @ready="api = $event.api">
-        <template v-for="(panel, kind) in panels" #[`panel-${kind}`]><component :is="panel.view" /></template>
+        <template v-for="(panel, kind) in panels" #[`panel-${kind}`]="{ api: view }"><component :is="panel.view" :panel="view.id" /></template>
         <template #panel-hole><div /></template>
         <template #watermark><span /></template>
         <template #defaultTab="{ api: tab }">
