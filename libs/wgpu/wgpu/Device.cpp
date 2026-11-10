@@ -5,10 +5,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <format>
 #include <string_view>
 #include <utility>
-#include <webgpu/wgpu.h>
 
 #include <lattice-tools/Exception.hpp>
 #include <lattice-logger/Logger.hpp>
@@ -39,7 +39,7 @@ struct AsyncCallback {
     ~AsyncCallback() {
         if (mapped) wgpuBufferRelease(mapped);
     }
-    // wgpu-native can call back from queue submit despite AllowProcessEvents.
+    // A callback may come from another thread or from inside a call into WebGPU.
     // Enqueue without allocating; application code runs only from serve().
     void enqueue(std::exception_ptr result) noexcept {
         error = std::move(result);
@@ -84,6 +84,74 @@ AsyncState::~AsyncState() {
 }
 }
 
+namespace Detail {
+// Mapped staging buffers of large writes. A used one is mapped again in the background and comes back when the
+// GPU has copied out of it; a write that finds none ready makes a new one.
+struct StagingPool {
+    struct Entry {
+        WGPUBuffer buffer = nullptr;
+        uint64_t size = 0;
+        bool ready = false; // mapped and not in use
+    };
+    std::mutex mutex;
+    std::vector<Entry> entries;
+
+    ~StagingPool() {
+        for (auto& entry : entries) wgpuBufferRelease(entry.buffer);
+    }
+
+    // The smallest ready entry of at least `size`, taken out of the pool; or a new one, mapped at creation.
+    Entry take(WGPUDevice device, uint64_t size) {
+        {
+            std::lock_guard lock(mutex);
+            Entry* best = nullptr;
+            for (auto& entry : entries)
+                if (entry.ready && entry.size >= size && (!best || entry.size < best->size)) best = &entry;
+            if (best) {
+                best->ready = false;
+                return *best;
+            }
+        }
+        WGPUBufferDescriptor desc{};
+        desc.label = {"staging", 7};
+        desc.size = size;
+        desc.usage = WGPUBufferUsage_MapWrite | WGPUBufferUsage_CopySrc;
+        desc.mappedAtCreation = true;
+        Entry entry{wgpuDeviceCreateBuffer(device, &desc), size, false};
+        if (!entry.buffer)
+            throw Lattice::Exception<Device>("writeBuffer: cannot create a staging buffer of {} bytes", size);
+        std::lock_guard lock(mutex);
+        entries.push_back(entry);
+        return entry;
+    }
+
+    // Map a used entry again; it is ready once the copy out of it is done.
+    static void recycle(const std::shared_ptr<StagingPool>& pool, Entry entry) {
+        struct Return {
+            std::weak_ptr<StagingPool> pool;
+            WGPUBuffer buffer;
+        };
+        WGPUBufferMapCallbackInfo callback{};
+        callback.mode = WGPUCallbackMode_AllowProcessEvents;
+        callback.userdata1 = new Return{pool, entry.buffer};
+        callback.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* data, void*) {
+            std::unique_ptr<Return> back{static_cast<Return*>(data)};
+            const auto owner = back->pool.lock();
+            if (!owner || status != WGPUMapAsyncStatus_Success) return;
+            std::lock_guard lock(owner->mutex);
+            for (auto& entry : owner->entries)
+                if (entry.buffer == back->buffer) entry.ready = true;
+        };
+        wgpuBufferMapAsync(entry.buffer, WGPUMapMode_Write, 0, entry.size, callback);
+    }
+};
+}
+
+// Below this a write goes through the queue: Dawn stages small writes in its own ring.
+constexpr uint64_t StagedWrite = 1 << 20;
+// A large write is copied in pieces of this size (all staging buffers are this big).
+constexpr uint64_t StagingChunk = 8 << 20;
+
 namespace {
 std::atomic<uint64_t> errors{0};
 }
@@ -91,15 +159,11 @@ std::atomic<uint64_t> errors{0};
 uint64_t errorCount() noexcept { return errors.load(std::memory_order_relaxed); }
 
 Instance::Instance() {
+    // Timed waits: wait() blocks on the queue without spinning.
+    const WGPUInstanceFeatureName timed = WGPUInstanceFeatureName_TimedWaitAny;
     WGPUInstanceDescriptor desc{};
-
-#ifndef NDEBUG
-    WGPUInstanceExtras extras{};
-    extras.chain.sType = static_cast<WGPUSType>(WGPUSType_InstanceExtras);
-    extras.flags = WGPUInstanceFlag_Debug | WGPUInstanceFlag_Validation;
-    desc.nextInChain = &extras.chain;
-#endif
-
+    desc.requiredFeatureCount = 1;
+    desc.requiredFeatures = &timed;
     instance_ = wgpuCreateInstance(&desc);
     if (!instance_) throw Lattice::Exception<Instance>("failed to create instance");
 }
@@ -108,15 +172,26 @@ Instance::~Instance() {
     if (instance_) wgpuInstanceRelease(instance_);
 }
 
+// The adapter WebGPU recommends for high performance: the discrete GPU when there is one.
 std::vector<WGPUAdapter> Instance::enumerateAdapters() {
-    WGPUInstanceEnumerateAdapterOptions options{};
-    options.backends = WGPUInstanceBackend_All;
-
-    const size_t count = wgpuInstanceEnumerateAdapters(instance_, &options, nullptr);
-    std::vector<WGPUAdapter> adapters(count);
-    wgpuInstanceEnumerateAdapters(instance_, &options, adapters.data());
-    adapters.resize(count);
-    return adapters;
+    struct Request {
+        WGPUAdapter adapter = nullptr;
+        std::atomic_bool done = false;
+    } request;
+    WGPURequestAdapterOptions options{};
+    options.powerPreference = WGPUPowerPreference_HighPerformance;
+    WGPURequestAdapterCallbackInfo callback{};
+    callback.mode = WGPUCallbackMode_AllowProcessEvents;
+    callback.callback = [](WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView, void* data, void*) {
+        auto& self = *static_cast<Request*>(data);
+        if (status == WGPURequestAdapterStatus_Success) self.adapter = adapter;
+        self.done.store(true, std::memory_order_release);
+    };
+    callback.userdata1 = &request;
+    wgpuInstanceRequestAdapter(instance_, &options, callback);
+    while (!request.done.load(std::memory_order_acquire)) wgpuInstanceProcessEvents(instance_);
+    if (!request.adapter) return {};
+    return {request.adapter};
 }
 
 AdapterInfo Instance::adapterInfo() {
@@ -167,10 +242,12 @@ WGPUDevice Instance::createDevice(WGPUAdapter& selectedAdapter, Detail::LostStat
     const auto adapter = adapters.front();
 
     // Timestamps (GPU time of passes and copies) when the adapter has them: measuring
-    // tools use them, everything else works without.
+    // tools use them, everything else works without. Implicit synchronization: the device
+    // is used from the host, simulation and transfer threads.
     std::vector<WGPUFeatureName> features;
     for (const auto feature :
-         {WGPUFeatureName_TimestampQuery, static_cast<WGPUFeatureName>(WGPUNativeFeature_TimestampQueryInsideEncoders)})
+         {WGPUFeatureName_TimestampQuery, WGPUFeatureName_ChromiumExperimentalTimestampQueryInsidePasses,
+          WGPUFeatureName_ImplicitDeviceSynchronization})
         if (wgpuAdapterHasFeature(adapter, feature)) features.push_back(feature);
 
     // The adapter's own limits instead of WebGPU's defaults (256 MB buffers, 128 MB storage
@@ -188,7 +265,7 @@ WGPUDevice Instance::createDevice(WGPUAdapter& selectedAdapter, Detail::LostStat
     desc.deviceLostCallbackInfo.callback = [](WGPUDevice const*, WGPUDeviceLostReason reason, WGPUStringView message,
                                               void* state, void*) {
         // Releasing the device or the instance is how it ends, not a loss.
-        if (reason == WGPUDeviceLostReason_Destroyed || reason == WGPUDeviceLostReason_InstanceDropped) return;
+        if (reason == WGPUDeviceLostReason_Destroyed || reason == WGPUDeviceLostReason_CallbackCancelled) return;
         std::string text(message.data, message.length);
         Logger::error("WGPU", "device lost ({}): {}", static_cast<int>(reason), text);
         if (state) static_cast<Detail::LostState*>(state)->report(text.empty() ? "device lost" : text);
@@ -278,7 +355,8 @@ std::string ResourceRegistry::report() const {
 }
 
 Device::Device(Instance& instance)
-    : lost_(std::make_unique<Detail::LostState>()), async_(std::make_shared<Detail::AsyncState>()) {
+    : lost_(std::make_unique<Detail::LostState>()), staging_(std::make_shared<Detail::StagingPool>()),
+      async_(std::make_shared<Detail::AsyncState>()) {
     device_ = instance.createDevice(adapter_, lost_.get());
     instance_ = instance.native();
     wgpuInstanceAddRef(instance_);
@@ -307,22 +385,39 @@ Device::~Device() {
         for (const auto& info : leaked) Logger::warning("WGPU", "  {} '{}'", info.kind, info.label);
     }
     if (readback_) wgpuBufferRelease(readback_);
+    staging_.reset();
     if (queue_) wgpuQueueRelease(queue_);
     if (device_) wgpuDeviceRelease(device_);
     if (adapter_) wgpuAdapterRelease(adapter_);
     if (instance_) wgpuInstanceRelease(instance_);
 }
 
+// Dawn's own path for a large write allocates new staging memory every time (16 ms for 40 MB on the CPU); reused
+// mapped buffers cost a memcpy into them and the copy on the GPU. In chunks, so that the GPU copies one while the
+// next is filled.
 void Device::writeBuffer(Buffer& buffer, uint64_t offset, std::span<const std::byte> data) {
-    wgpuQueueWriteBuffer(queue_, buffer.native(), offset, data.data(), data.size());
+    if (data.size() < StagedWrite || data.size() % 4) {
+        wgpuQueueWriteBuffer(queue_, buffer.native(), offset, data.data(), data.size());
+        return;
+    }
+    wgpuInstanceProcessEvents(instance_);
+    for (uint64_t at = 0; at < data.size(); at += StagingChunk) {
+        const uint64_t size = std::min<uint64_t>(StagingChunk, data.size() - at);
+        auto staging = staging_->take(device_, StagingChunk);
+        std::memcpy(wgpuBufferGetMappedRange(staging.buffer, 0, size), data.data() + at, size);
+        wgpuBufferUnmap(staging.buffer);
+        CommandList commands{*this};
+        wgpuCommandEncoderCopyBufferToBuffer(commands.encoder(), staging.buffer, 0, buffer.native(), offset + at, size);
+        commands.submit();
+        Detail::StagingPool::recycle(staging_, staging);
+    }
 }
 
 bool Device::has(Feature feature) const noexcept {
     switch (feature) {
     case Feature::Timestamps: return wgpuDeviceHasFeature(device_, WGPUFeatureName_TimestampQuery);
     case Feature::EncoderTimestamps:
-        return wgpuDeviceHasFeature(device_,
-                                    static_cast<WGPUFeatureName>(WGPUNativeFeature_TimestampQueryInsideEncoders));
+        return wgpuDeviceHasFeature(device_, WGPUFeatureName_ChromiumExperimentalTimestampQueryInsidePasses);
     }
     return false;
 }
@@ -336,9 +431,17 @@ DeviceLimits Device::limits() const noexcept {
             .maxWorkgroupsPerDimension = limits.maxComputeWorkgroupsPerDimension};
 }
 
-double Device::timestampPeriod() const noexcept { return double(wgpuQueueGetTimestampPeriod(queue_)); }
+// Dawn resolves timestamps in nanoseconds.
+double Device::timestampPeriod() const noexcept { return 1.0; }
 
-void Device::wait() { wgpuDevicePoll(device_, true, nullptr); }
+// Until the queue has done everything submitted so far.
+void Device::wait() {
+    WGPUQueueWorkDoneCallbackInfo callback{};
+    callback.mode = WGPUCallbackMode_WaitAnyOnly;
+    callback.callback = [](WGPUQueueWorkDoneStatus, WGPUStringView, void*, void*) {};
+    WGPUFutureWaitInfo future{wgpuQueueOnSubmittedWorkDone(queue_, callback), false};
+    wgpuInstanceWaitAny(instance_, 1, &future, UINT64_MAX);
+}
 
 void Device::flush() {
     CommandList{*this}.submit();
@@ -384,7 +487,7 @@ void Device::readBuffer(Buffer& buffer, uint64_t offset, std::span<std::byte> ou
     callback.userdata1 = &mapping;
     wgpuBufferMapAsync(readback_, WGPUMapMode_Read, 0, size, callback);
     while (!mapping.done) {
-        wgpuDevicePoll(device_, true, nullptr);
+        wgpuDeviceTick(device_);
         wgpuInstanceProcessEvents(instance_);
     }
     if (mapping.status != WGPUMapAsyncStatus_Success)
@@ -413,7 +516,7 @@ void Device::submitTracked(WGPUCommandBuffer commands, Done done) {
     WGPUQueueWorkDoneCallbackInfo callback{};
     callback.mode = WGPUCallbackMode_AllowProcessEvents;
     callback.userdata1 = data.get();
-    callback.callback = [](WGPUQueueWorkDoneStatus status, void* user, void*) {
+    callback.callback = [](WGPUQueueWorkDoneStatus status, WGPUStringView, void* user, void*) {
         auto* self = static_cast<Detail::AsyncCallback*>(user);
         std::exception_ptr error;
         if (status != WGPUQueueWorkDoneStatus_Success) {
@@ -465,7 +568,7 @@ void Device::serve() {
     const auto state = async_;
     wgpuDeviceAddRef(nativeDevice);
     wgpuInstanceAddRef(nativeInstance);
-    wgpuDevicePoll(nativeDevice, false, nullptr);
+    wgpuDeviceTick(nativeDevice);
     wgpuInstanceProcessEvents(nativeInstance);
     Detail::AsyncCallback* ready;
     {

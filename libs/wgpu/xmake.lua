@@ -1,4 +1,4 @@
--- GPU compute library over wgpu-native: device, buffers, layouts, command lists and
+-- GPU compute library over WebGPU (Dawn): device, buffers, layouts, command lists and
 -- kernels. No rendering (the renderer builds its passes and pipelines on it), no runtime Lattice.
 target("Wgpu")
     set_kind("shared")
@@ -7,8 +7,8 @@ target("Wgpu")
     add_defines('WGPU_SOURCE_ROOT="' .. os.projectdir():gsub("\\", "/") .. '"')
     add_headerfiles("(wgpu/*.hpp)")
     add_includedirs(".", {public = true})
-    add_packages("wgpu-native", {public = true})
-    set_values("lab.packages", "wgpu-native")
+    add_packages("dawn", {public = true})
+    set_values("lab.packages", "dawn")
     -- Tasks for the CPU side of tests and benches.
     add_deps("Tasks", {public = true})
     -- Standalone Logger and header-only utilities; no runtime linkage.

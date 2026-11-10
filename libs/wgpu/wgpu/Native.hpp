@@ -8,7 +8,7 @@
 
 namespace Wgpu {
 
-/// Conversions to the wgpu-native C API, for code that builds on these wrappers
+/// Conversions to the WebGPU C API (Dawn), for code that builds on these wrappers
 /// (render passes and pipelines live with the renderer).
 WGPUTextureFormat nativeFormat(TextureFormat format);
 

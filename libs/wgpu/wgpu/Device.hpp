@@ -18,6 +18,7 @@ class Buffer;
 namespace Detail {
 struct AsyncState;
 struct LostState;
+struct StagingPool;
 }
 
 /// A GPU adapter: its name and the PCI ids of the device, 0 when the backend does not say.
@@ -99,6 +100,8 @@ public:
     Device(const Device&) = delete;
     Device& operator=(const Device&) = delete;
 
+    /// Queue write: visible to work submitted after it. A large write goes through the device's own mapped
+    /// staging buffers and is submitted at once; a small one waits in the queue for the next submit.
     void writeBuffer(Buffer& buffer, uint64_t offset, std::span<const std::byte> data);
     // Completes the queue prefix submitted before this call; later submissions do
     // not extend it. Callbacks run through serve(), outside native C++ exceptions.
@@ -160,6 +163,7 @@ private:
     std::mutex readbackMutex_;
     WGPUBuffer readback_ = nullptr;
     uint64_t readbackSize_ = 0;
+    std::shared_ptr<Detail::StagingPool> staging_;
     std::shared_ptr<Detail::AsyncState> async_;
 };
 

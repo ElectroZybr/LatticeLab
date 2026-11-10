@@ -23,7 +23,9 @@ add_requires("lattice", {configs = {shared = true}})
 add_requires("lattice-logger", "lattice-sysinfo", "lbm-runner", "lattice-test")
 add_requires("glm 1.0.1", "toml++ 3.4.0", "yaml-cpp >=0.8.0", "nlohmann_json v3.12.0", "indicators 2.3")
 
-add_requires("wgpu-native", {configs = {shared = true}})
+-- WebGPU: Dawn from its prebuilt releases (recipe in xmake/repo), one shared copy in the process.
+add_repositories("lab " .. path.join(os.projectdir(), "xmake/repo"))
+add_requires("dawn")
 add_requires("cppzmq", "tbb", "asio 1.36.0")
 -- A system ZeroMQ may lack CurveZMQ support.
 add_requireconfs("cppzmq.zeromq", {override = true, system = false, configs = {curve = true}})

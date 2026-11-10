@@ -5,20 +5,20 @@
 using Error = Lattice::Exception<RenderPass>;
 
 RenderPass::RenderPass(Wgpu::CommandList& commands, WGPUTextureView target, Color clear, Wgpu::Texture* depth,
-                       const WGPURenderPassTimestampWrites* timestamps)
+                       const WGPUPassTimestampWrites* timestamps)
     : commands_(commands) {
     if (!target) throw Error("expected an acquired frame");
     begin(target, clear, depth, timestamps);
 }
 
 RenderPass::RenderPass(Wgpu::CommandList& commands, Wgpu::Texture& target, Color clear, Wgpu::Texture* depth,
-                       const WGPURenderPassTimestampWrites* timestamps)
+                       const WGPUPassTimestampWrites* timestamps)
     : commands_(commands) {
     begin(target.view(), clear, depth, timestamps);
 }
 
 void RenderPass::begin(WGPUTextureView target, Color clear, Wgpu::Texture* depth,
-                       const WGPURenderPassTimestampWrites* timestamps) {
+                       const WGPUPassTimestampWrites* timestamps) {
     WGPURenderPassColorAttachment color{};
     color.view = target;
     color.loadOp = WGPULoadOp_Clear;

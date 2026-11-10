@@ -5,7 +5,7 @@
 - xmake, компилятор C++23 (GCC или Clang);
 - ядро Lattice xmake скачивает сам с [GitHub](https://github.com/ElectroZybr/Lattice): релиз или
   коммит `main`, заданный в `xmake/dependencies.lua` (`xmake lattice-update`,
-  [Версии](Versioning.md)). Сторонние зависимости (glm, wgpu-native, yaml-cpp, toml++) — тоже.
+  [Версии](Versioning.md)). Сторонние зависимости (glm, Dawn, yaml-cpp, toml++) — тоже; рецепт Dawn — в `xmake/repo`.
 - необязательно, Linux: системный UCX (`pkg-config ucx`) — бэкенд `ucx://` в
   [Fabric](../../libs/fabric/README.md); без него собирается только `tcp://`. По RDMA процессу
   нужен `memlock unlimited`.
@@ -109,7 +109,7 @@ xmake lua xmake/bundle.lua v0.1.4 dist && xmake lua xmake/smoke.lua dist
 LatticeLab                      программа (lab.application)
 lattice.toml, LICENSE, config/, assets/
 packages/<модуль>/lib<Имя>.so   пакеты
-lib/lib<Имя>.so                 разделяемые библиотеки libs/ и их внешние .so (wgpu-native)
+lib/lib<Имя>.so                 разделяемые библиотеки libs/ и их внешние .so (Dawn — libwebgpu_dawn.so)
 packages/<модуль>/shaders/      шейдеры модуля, так же libs/<модуль>/shaders/
 packages/<модуль>/…             файлы из set_values("lab.files", …) и собранные веб-модули
 user/                           слой пользователя этого корня; в поставку не попадает

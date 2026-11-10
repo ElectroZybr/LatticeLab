@@ -31,7 +31,6 @@ Timer::Timer(Device& device, uint32_t capacity, std::string label)
 }
 
 Timer::~Timer() {
-    // Release only: in wgpu-native Destroy already frees the query set.
     if (querySet_) wgpuQuerySetRelease(querySet_);
 }
 
@@ -51,7 +50,7 @@ uint32_t Timer::take(std::string_view name) {
     return uint32_t(owners_.size() - 1);
 }
 
-const WGPUComputePassTimestampWrites* Timer::pass(std::string_view name) {
+const WGPUPassTimestampWrites* Timer::pass(std::string_view name) {
     const uint32_t interval = take(name);
     if (interval == NoInterval) return nullptr;
     writes_.push_back(
@@ -59,7 +58,7 @@ const WGPUComputePassTimestampWrites* Timer::pass(std::string_view name) {
     return &writes_.back();
 }
 
-const WGPURenderPassTimestampWrites* Timer::renderPass(std::string_view name) {
+const WGPUPassTimestampWrites* Timer::renderPass(std::string_view name) {
     const uint32_t interval = take(name);
     if (interval == NoInterval) return nullptr;
     renderWrites_.push_back(

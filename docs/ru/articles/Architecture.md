@@ -100,7 +100,7 @@ Root
 | [Integrators](../../../libs/integrators/README.md) | Интеграторы |
 | [Boundaries](../../../libs/boundaries/) | Границы: пространство, SDF-форма, законы стенок; модель и бэкенды CPU/WGPU ([проект](Boundaries.md)) |
 | [Machine](../../../libs/machine/README.md) | Узел и устройства: описание машины, CPU по узлам NUMA, GPU; память устройства как домен Transfer |
-| [Wgpu](../../../libs/wgpu/README.md) | GPU-вычисления над wgpu-native: устройство, буферы, проходы, ядра |
+| [Wgpu](../../../libs/wgpu/README.md) | GPU-вычисления над WebGPU (Dawn): устройство, буферы, проходы, ядра |
 
 ## Модель и бэкенды
 
