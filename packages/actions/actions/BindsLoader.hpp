@@ -6,24 +6,25 @@
 #include <lattice-tools/Exception.hpp>
 #include <lattice-tools/Value.hpp>
 
-#include <actions/ActionRouter.hpp>
+#include "ActionRouter.hpp"
 #include <stdio/LoaderAPI.hpp>
 #include <stdio/IOSubsystem.hpp>
 #include <optional>
 
-class KeybindsLoader final : public LoaderAPI {
+// Binds of any trigger (keys, mouse, other devices) to exports, from the [binds] section of a document.
+class BindsLoader final : public LoaderAPI {
     ActionRouter& actionMap_;
     IOSubsystem& io_;
 
 public:
-    KeybindsLoader(ActionRouter& actionMap, IOSubsystem& io) : actionMap_(actionMap), io_(io) {}
+    BindsLoader(ActionRouter& actionMap, IOSubsystem& io) : actionMap_(actionMap), io_(io) {}
 
     void loadFile(std::optional<std::string> path) {
-        auto document = io_.read(path.value_or("config/Shell/keybinds.toml"));
+        auto document = io_.read(path.value_or("config/Input/binds.toml"));
         if (const auto* bindings = document.section(section())) load(*bindings);
     }
 
-    std::string_view section() const override { return "keybinds"; }
+    std::string_view section() const override { return "binds"; }
 
     void load(const Lattice::Value& section) override {
         if (!section.is<Lattice::Object>()) return;
@@ -83,7 +84,7 @@ private:
             args.push_back(value);
 
         if (args.empty() || !args[0].is<std::string>())
-            throw Lattice::Exception<KeybindsLoader>("bind '{}' needs a trigger string", verb);
+            throw Lattice::Exception<BindsLoader>("bind '{}' needs a trigger string", verb);
 
         const auto trigger = args[0].get<std::string>();
         ActionMode mode = ActionMode::OnPress;

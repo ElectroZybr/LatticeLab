@@ -1,6 +1,6 @@
 #pragma once
 
-#include <actions/InputAPI.hpp>
+#include "InputAPI.hpp"
 
 struct ButtonState {
     bool down = false;

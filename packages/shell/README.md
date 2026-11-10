@@ -1,20 +1,20 @@
 # Shell: окно приложения
 
-Пакет приложения: кейбинды, окно с устройствами ввода, вложенная ветка рендера (Graphics) и цикл окна как host-сервис. Окно, ввод и цикл — обычные классы (`Shell.core`).
+Пакет приложения: бинды, окно с устройствами ввода, вложенная ветка рендера (Graphics) и цикл окна как host-сервис. Окно, ввод и цикл — обычные классы (`Shell.core`).
 
 ```text
 Shell [service]               WindowSystem
 ├── ActionRouter:router         роутер ввода (модуль Actions)
-├── KeybindsLoader:keybinds     → router, io (mount); action load
+├── BindsLoader:binds           → router, io (mount); action load; config/Input/binds.toml (модуль Actions)
 ├── Slot<WindowAPI>:window      choice Shell::Glfw: GlfwWindow на самом слоте
-│   ├── GlfwKeyboard:keyboard
+│   ├── GlfwKeyboard:keyboard   клавиши — имена `code` W3C UI Events (KeyW, ControlLeft), модификаторы — `key` (Control)
 │   └── GlfwMouse:mouse
 └── Graphics:render             ветка пакета Graphics: Render, GPU-данные, вьюпорты-сцены
 ```
 
 Окна, устройства ввода и кадры `WindowSystem` получает в `configure` Shell (весь
 поддерево, вместе с веткой рендера): новые устройства регистрируются в `ActionRouter`,
-убранные снимаются. Там же роутеру назначается цель кейбиндов: текущий
+убранные снимаются. Там же роутеру назначается цель биндов: текущий
 `Focus<InputTargetAPI>` ветки кадра, а пока он не выбран — узел самого кадра (`Render`,
 его локальный `cursor`). Несколько кадров на один роутер пока не поддерживаются — ошибка. Цикл вызывает `idle` (обслуживание runtime), опрашивает окно, вызывает
 `router.tick()` и `frame()` у всех `FrameAPI` (Render). Окно закрыто или `quit` — цикл выходит.

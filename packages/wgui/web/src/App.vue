@@ -6,6 +6,7 @@ import WindowFrame from "./WindowFrame.vue";
 import PanelTab from "./PanelTab.vue";
 import { client } from "./client.js";
 import { createAreaDock } from "./areaDock.js";
+import { watchInput } from "./input.js";
 import { isAreaText } from "./areas.js";
 import { createCollapse } from "./collapse.js";
 import { decodeGrid, decodeWindow, defaultEdge, encodeGrid, encodeWindow, holeIdOf, isHole } from "./gridText.js";
@@ -451,6 +452,7 @@ watch(
       opened.wguiWindow?.setName(name);
       if (saved) opened.wguiWindow?.restore({ state: saved.state });
       watchDrags(opened.document);
+      watchInput(opened);
       collapse.watchSashes(opened.document);
       trackWindow(name, opened);
     });
@@ -599,6 +601,7 @@ let stageObserver = null;
 const followCtrl = (event) => (areaDock.tearing.value = event.ctrlKey);
 const releaseCtrl = () => (areaDock.tearing.value = false);
 onMounted(() => {
+  watchInput(window);
   window.addEventListener("keydown", followCtrl, true);
   window.addEventListener("keyup", followCtrl, true);
   window.addEventListener("blur", releaseCtrl);

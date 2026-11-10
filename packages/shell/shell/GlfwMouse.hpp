@@ -1,6 +1,6 @@
 #pragma once
 
-#include "InputState.hpp"
+#include <actions/InputState.hpp>
 #include <array>
 #include <GLFW/glfw3.h>
 

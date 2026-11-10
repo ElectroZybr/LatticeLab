@@ -31,6 +31,23 @@ private:
     std::unordered_map<std::string, TriggerId> ids_;
 };
 
+// Reports triggers by name, like the keys of a web page: it registers none of its own.
+class NamedInput final : public InputAPI {
+public:
+    std::set<std::string> held;
+    void registerTriggers(TriggerRegistry& triggers) override { triggers_ = &triggers; }
+    bool down(TriggerId trigger) const override {
+        for (const auto& name : held)
+            if (triggers_->find(name) == trigger) return true;
+        return false;
+    }
+    bool pressed(TriggerId) const override { return false; }
+    bool released(TriggerId) const override { return false; }
+
+private:
+    TriggerRegistry* triggers_ = nullptr;
+};
+
 struct Settings {
     bool enabled = false;
     double speed = 1.0;
@@ -77,4 +94,26 @@ TEST(Actions_contracts, Lattice::Fixture) {
     }
     runtime.nodes.ops.destroyBranch(rootId);
     std::cout << "Actions: press, modifier chains and param bindings passed\n";
+}
+
+TEST(Actions_bindCreatesUnknownTrigger, Lattice::Fixture) {
+    int fired = 0;
+    Context runtime;
+    const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
+    {
+        ::NodeBuild root{rootId, runtime.nodes};
+        root.globalAction("fire", [&] { ++fired; });
+        ActionRouter router{root.exports(), rootId};
+        router.bind("fire", "Control+KeyQ");
+        NamedInput input;
+        router.registerInput(input);
+        input.held = {"KeyQ"};
+        router.tick();
+        REQUIRE((fired == 0), "the modifier is part of the chain");
+        input.held = {"KeyQ", "Control"};
+        router.tick();
+        REQUIRE((fired == 1), "names no input registered become triggers");
+        router.unregisterInput(input);
+    }
+    runtime.nodes.ops.destroyBranch(rootId);
 }

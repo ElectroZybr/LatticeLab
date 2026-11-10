@@ -97,7 +97,10 @@ public:
     void setTarget(Lattice::NodeId node);
     Lattice::NodeId target() const noexcept { return target_; }
 
-    std::optional<ActionRouter::TriggerChain> parseTriggerChain(std::string_view expression);
+    /// A name no input has registered yet becomes a trigger of `kind` (Button for modifiers): devices
+    /// that report triggers by name, like the keys of a web page, need no list of their own.
+    std::optional<ActionRouter::TriggerChain> parseTriggerChain(std::string_view expression,
+                                                                InputKind kind = InputKind::Button);
 
     /// output слой
     void bind(std::string_view verb, std::string_view trigger, ActionMode mode = ActionMode::OnPress);

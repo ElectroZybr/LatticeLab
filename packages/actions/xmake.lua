@@ -1,10 +1,12 @@
--- Input routing over runtime exports. ActionRouter is ordinary infrastructure code
--- without a branch of its own; the Shell package places one router in its branch.
+-- Input routing over runtime exports. ActionRouter and BindsLoader are ordinary infrastructure code
+-- without a branch of its own; a window package (Shell, Wgui) places them in its branch.
+includes("../stdio")
+
 target("Actions.core")
     set_kind("static")
     add_files("actions/*.cpp")
     add_includedirs(".", {public = true})
-    add_deps("Lattice", {public = true})
+    add_deps("Lattice", "StdIo.core", {public = true})
 
 target("Actions.tests")
     add_rules("lab.test")

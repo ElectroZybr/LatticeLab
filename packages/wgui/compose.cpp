@@ -1,6 +1,9 @@
 #include <Lattice/Composition.hpp>
+#include <actions/BindsLoader.hpp>
+#include <optional>
 #include <stdio/IOSubsystem.hpp>
 #include <wgui/Bridge.hpp>
+#include <wgui/PageInput.hpp>
 #include <wgui/Panel.hpp>
 #include <wgui/Workspace.hpp>
 
@@ -40,7 +43,25 @@ extern "C" constinit const Lattice::Package lattice_package{
 
 extern "C" void compose(NodeBuild root) {
     auto io = root.mount<IOSubsystem>();
-    auto bridge = root.emplace<Wgui::Bridge>("bridge", *io.ref().runtime(), root.id());
+
+    // The page's keys and mouse drive the exports through the binds, as in the window of Shell.
+    auto router = root.emplace<ActionRouter>("router", root.exports(), root.id());
+    auto input = root.emplace<Wgui::PageInput, InputAPI>("input");
+    auto binds = root.emplace<BindsLoader, LoaderAPI>("binds", router, io.ref());
+    const auto load = binds.action("load", &BindsLoader::loadFile, {"path"});
+    // Startup calls load on the composition root; through Exports a retired loader rejects the call.
+    root.action<std::optional<std::string>>(
+        "load",
+        [exports = &binds.runtime()->exports, load](Lattice::ActionContext& context, std::optional<std::string> path) {
+            if (path) {
+                const Lattice::Value argument{*path};
+                exports->invoke(load, context, {&argument, 1});
+            } else
+                exports->invoke(load, context);
+        },
+        {"path"});
+
+    auto bridge = root.emplace<Wgui::Bridge>("bridge", *io.ref().runtime(), root.id(), router, input);
     bridge.param("tick_ms", bridge->tickMs);
     bridge.param("peak_ms", bridge->peakMs);
     bridge.onMaintain(&Wgui::Bridge::tick);

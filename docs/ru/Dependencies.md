@@ -50,9 +50,10 @@ flowchart TD
     Nodes --> Machine & Transfer & Control & Fabric & Topology & CLI & StdIo
     Serialization --> StdIo & Data
     Serialization -. цикл .- StdIo
-    Shell --> StdIo & Actions
-    StdIo & Actions & CLI & Checks --> Lattice
-    Wgui --> StdIo
+    Shell --> Actions
+    Actions --> StdIo
+    StdIo & CLI & Checks --> Lattice
+    Wgui --> Actions
     Lattice-wgui --> Wgui
     Graphics-wgui --> Wgui & Graphics
     CLI --> Async

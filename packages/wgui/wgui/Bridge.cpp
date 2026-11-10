@@ -2,9 +2,11 @@
 #include "Inspector.hpp"
 #include "Instances.hpp"
 #include "Panel.hpp"
+#include "PageInput.hpp"
 #include "PanelSet.hpp"
 #include "Transport.hpp"
 
+#include <actions/ActionRouter.hpp>
 #include <stdio/Json.hpp>
 
 #include <algorithm>
@@ -54,10 +56,15 @@ struct Bridge::State {
     Clock::time_point peakStart = Clock::now();
 
     Lattice::NodeSystem& nodes;
+    ActionRouter& router;
+    PageInput& input;
     bool panelSetsAdded = false;
 
-    State(Lattice::NodeSystem& system, Inspector view, Instances children)
-        : inspector(std::move(view)), instances(std::move(children)), nodes(system) {}
+    State(Lattice::NodeSystem& system, Inspector view, Instances children, ActionRouter& binds, PageInput& page)
+        : inspector(std::move(view)), instances(std::move(children)), nodes(system), router(binds), input(page) {
+        router.registerInput(input);
+    }
+    ~State() { router.unregisterInput(input); }
 
     void send(uint64_t client, const json& message) {
         transport.send(client, message.dump(-1, ' ', false, json::error_handler_t::replace));
@@ -92,6 +99,7 @@ struct Bridge::State {
             instances.remove("Window", request.at("name").get<std::string>());
             return nullptr;
         }
+        if (op == "input") return applyInput(request);
         if (op == "node") return inspector.node(request.at("id").get<Lattice::NodeId>());
         if (op == "watch") return watch(client, request);
         if (op == "unwatch") {
@@ -109,6 +117,17 @@ struct Bridge::State {
         if (op == "invoke")
             return inspector.invoke(request.at("id").get<Lattice::ExportId>(), request.value("args", json::array()));
         throw Failure(json{{"code", "Protocol"}, {"message", std::format("Unknown op '{}'", op)}});
+    }
+
+    // {"buttons": {"KeyW": true}, "move": [dx, dy, x, y], "wheel": 1}: what changed since the page's last frame.
+    json applyInput(const json& request) {
+        for (const auto& [name, down] : request.value("buttons", json::object()).items())
+            input.button(name, down.get<bool>());
+        if (const auto move = request.find("move"); move != request.end() && move->size() == 4)
+            input.move({move->at(0).get<float>(), move->at(1).get<float>()},
+                       {move->at(2).get<float>(), move->at(3).get<float>()});
+        if (const auto wheel = request.find("wheel"); wheel != request.end()) input.wheel(wheel->get<double>());
+        return nullptr;
     }
 
     json watch(Client& client, const json& request) {
@@ -188,10 +207,10 @@ struct Bridge::State {
     }
 };
 
-Bridge::Bridge(Lattice::NodeSystem& nodes, Lattice::NodeId root)
+Bridge::Bridge(Lattice::NodeSystem& nodes, Lattice::NodeId root, ActionRouter& router, PageInput& input)
     : state_(std::make_unique<State>(
           nodes, Inspector(ExportsView(nodes), Lattice::TreeView(nodes), Lattice::StatusView(nodes), root),
-          Instances(nodes, root))) {}
+          Instances(nodes, root), router, input)) {}
 
 Bridge::~Bridge() = default;
 
@@ -224,11 +243,14 @@ void Bridge::tick() {
             state_->nextStructure = {};
         } else if (event.kind == Transport::Event::Kind::Closed) {
             state_->clients.erase(event.client);
+            if (state_->clients.empty()) state_->input.releaseAll();
         } else if (const auto client = state_->clients.find(event.client); client != state_->clients.end()) {
             if (state_->snapshot.empty()) state_->publishStructure(start);
             state_->handle(event.client, client->second, event.text);
         }
     }
+    state_->router.tick();
+    state_->input.beginFrame();
     if (!state_->clients.empty()) {
         state_->publishStructure(start);
         state_->publishValues(start);

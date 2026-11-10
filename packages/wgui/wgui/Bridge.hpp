@@ -10,12 +10,17 @@
 #include <string>
 #include <wgui/platform/Placement.hpp>
 
+class ActionRouter;
+
 namespace Wgui {
+
+class PageInput;
 
 // Serves the GUI clients: requests and subscriptions run on the host thread, in tick().
 class Bridge final {
 public:
-    Bridge(Lattice::NodeSystem& nodes, Lattice::NodeId root);
+    // The page's keys and mouse go to `input`; `router` turns them into binds every tick.
+    Bridge(Lattice::NodeSystem& nodes, Lattice::NodeId root, ActionRouter& router, PageInput& input);
     ~Bridge();
 
     Bridge(const Bridge&) = delete;

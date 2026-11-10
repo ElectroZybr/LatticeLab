@@ -18,7 +18,7 @@ void ActionRouter::registerInput(InputAPI& input) {
 
 void ActionRouter::unregisterInput(InputAPI& input) { std::erase(inputs_, &input); }
 
-std::optional<ActionRouter::TriggerChain> ActionRouter::parseTriggerChain(std::string_view expression) {
+std::optional<ActionRouter::TriggerChain> ActionRouter::parseTriggerChain(std::string_view expression, InputKind kind) {
     TriggerChain chain;
     size_t begin = 0;
 
@@ -32,10 +32,11 @@ std::optional<ActionRouter::TriggerChain> ActionRouter::parseTriggerChain(std::s
             return std::nullopt;
         }
 
-        const TriggerId id = triggers_.find(token);
+        TriggerId id = triggers_.find(token);
         if (!TriggerRegistry::valid(id)) {
-            Logger::warning("ActionRouter", "unknown trigger '{}'", token);
-            return std::nullopt;
+            // A typo binds nothing; the name shows in the log of the bind.
+            id = triggers_.create(
+                {.name = std::string(token), .kind = chain.source == InvalidTriggerId ? kind : InputKind::Button});
         }
 
         if (chain.source == InvalidTriggerId)
@@ -132,7 +133,7 @@ void ActionRouter::bindAdd(std::string_view verb, std::string_view trigger, doub
 
 void ActionRouter::bindAxis(std::string_view verb, std::string_view expression) {
     const auto role = exports.role(verb);
-    const auto chain = parseTriggerChain(expression);
+    const auto chain = parseTriggerChain(expression, InputKind::Axis);
     if (!chain) return;
 
     const auto key = bindKey(role, *chain);
@@ -153,7 +154,7 @@ void ActionRouter::bindAxis(std::string_view verb, std::string_view expression) 
 
 void ActionRouter::bindAxis2(std::string_view verb, std::string_view expression) {
     const auto role = exports.role(verb);
-    const auto chain = parseTriggerChain(expression);
+    const auto chain = parseTriggerChain(expression, InputKind::Axis2);
     if (!chain) return;
     const auto key = bindKey(role, *chain);
 

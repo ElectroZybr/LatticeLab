@@ -1,3 +1,5 @@
+includes("../actions")
+
 add_requires("ixwebsocket v12.1.0", {configs = {use_tls = false}})
 if is_plat("linux") then
     add_requires("pkgconfig::dbus-1", {alias = "dbus-1"})
@@ -25,7 +27,7 @@ target("Wgui.core")
         add_files("wgui/platform/KWin.cpp")
         add_packages("dbus-1", {public = true})
     end
-    add_deps("Lattice", "StdIo.core", "Wgui.api", {public = true})
+    add_deps("Lattice", "StdIo.core", "Actions.core", "Wgui.api", {public = true})
 
 -- The page, then the modules of every package with the rule wgui.panels, into the application root: one after
 -- another, as they share node_modules.
