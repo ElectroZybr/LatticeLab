@@ -588,6 +588,30 @@ TEST(Serialization_pendingChoice, Lattice::Fixture) {
     REQUIRE((run.at("backend").get<std::string>() == "Fast"), "The choice is saved as an explicit value");
 }
 
+// A named type outside the anonymous namespace: the configuration names it `Lens`.
+struct Lens { int zoom = 1; };
+namespace {
+auto composeLens(NodeBuild& node) { return node.construct<Lens>(); }
+void composeGallery(NodeBuild root) {
+    root.candidates<Lens>();
+    root.emplace<Lens>("front");
+}
+}
+
+// The choice among children appears with the second one: the layer builds it first, then chooses.
+TEST(Serialization_choiceAmongBuiltChildren, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.blueprints.addImplementation(implementation<Lens, composeLens>("Lens"), "Gallery");
+    nodes.blueprints.addComposition("Gallery", composeGallery);
+    f.load(tree(Object{{"Gallery", Object{{"hall", Object{{"lens", "far"}, {"Lens", Object{{"far", Object{}}}}}}}}}));
+    REQUIRE((f.warnings().empty()), "The choice waits for the child it names");
+    const auto hall = nodes.registry.find("hall", f.root, nodes.blueprints.resolve("Gallery"));
+    const auto lens = nodes.exports.find(hall, "lens");
+    REQUIRE((lens != InvalidExportId && nodes.exports.value(lens).toString() == "far"), "The child was chosen");
+}
+
 namespace {
 /// The project layer from `config/` of a directory: a default load there, as at startup.
 void loadProject(SerializerFixture& f, const std::filesystem::path& project) {

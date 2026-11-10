@@ -589,6 +589,7 @@ std::string Serializer::where(const Scope& scope, const std::string& keys) const
 
 void Serializer::visit(NodeId owner, const Object& config, const std::string& keys, const Scope& scope) {
     std::vector<std::string> others;
+    std::vector<std::string> late;
     std::vector<std::pair<std::string, ExportId>> choices;
     // Exported names first: an Object-valued parameter is still one parameter. A choice
     // (a slot, a Context role) waits for the children: what it names may be one of them.
@@ -631,11 +632,18 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
             if (taken) continue;
         }
         if (childType == InvalidBlueprintId || !branch) {
-            warn(std::format("'{}' names no parameter, branch or type{}: skipped", path, where(scope, path)));
+            late.push_back(name);
             continue;
         }
         instances(owner, childType, name, *branch, path, scope);
     }
+    // A choice among children (cameras of a scene) appears with its second candidate, built just above.
+    for (const auto& name : late)
+        if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId)
+            choices.emplace_back(name, id);
+        else
+            warn(std::format("'{}' names no parameter, branch or type{}: skipped", join(keys, name),
+                             where(scope, join(keys, name))));
     for (const auto& [name, id] : choices) param(owner, id, name, config.at(name), keys, scope);
 }
 
