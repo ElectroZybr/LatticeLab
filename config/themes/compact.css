@@ -1,0 +1,25 @@
+/* Compact: more on the screen — smaller type, lower rows and tabs, tight paddings. */
+:root {
+  font-size: 12px;
+  --radius: 6px;
+  --titlebar-height: 26px;
+}
+.dockview-theme-abyss {
+  --dv-tabs-and-actions-container-height: 24px;
+  --dv-tabs-and-actions-container-font-size: 11px;
+}
+.tabs-icons { --dv-tabs-and-actions-container-height: 30px; }
+.tabs-icons .panel-tab { width: 30px; height: 30px; }
+.tabs-icons .panel-tab-icon { width: 15px; height: 15px; }
+.panel-tab { padding-inline: 8px; gap: 4px; }
+button { padding: 2px 8px; }
+input[type="text"], input:not([type]), select { padding: 2px 6px; }
+.menu button { padding: 2px 7px; }
+.tree-row { height: 21px; border-radius: 3px; }
+.tree-row .type { font-size: 11px; }
+.filter { margin: 5px; }
+.inspector { padding: 8px 10px; }
+.inspector > header { margin-bottom: 8px; }
+.inspector > header b { font-size: 14px; }
+.inspector h4 { margin: 10px 0 4px; font-size: 10px; }
+.row { min-height: 24px; gap: 2px 8px; }

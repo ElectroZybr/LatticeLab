@@ -1,0 +1,21 @@
+/* Terminal: the look of the console — monospaced type, one flat background, dashed dividers, no rounding. */
+:root {
+  --font-ui: var(--font-mono);
+  font-size: 12px;
+  --radius: 0px;
+  --bg-secondary: var(--bg);
+  --bg-tertiary: color-mix(in srgb, var(--bg), white 6%);
+  --border: color-mix(in srgb, var(--text) 18%, transparent);
+}
+.dv-groupview { box-shadow: none; outline: 1px dashed var(--border); outline-offset: -1px; }
+.titlebar { border-bottom-style: dashed; }
+.brand::before { content: "> "; color: var(--text-muted); }
+.dv-tab.dv-active-tab::before { display: none; }
+.dv-active-group .dv-tab.dv-active-tab .panel-tab-title::before { content: "["; color: var(--accent); }
+.dv-active-group .dv-tab.dv-active-tab .panel-tab-title::after { content: "]"; color: var(--accent); }
+button { background: none; border-style: dashed; }
+input[type="text"], input:not([type]), select { background: none; border-style: dashed; }
+.tree-row { border-radius: 0; }
+.tree-row.selected { background: var(--accent-dim); box-shadow: inset 2px 0 0 var(--accent); }
+.tree-row .name::before { content: "/"; color: var(--text-muted); }
+.inspector h4::before { content: "## "; }

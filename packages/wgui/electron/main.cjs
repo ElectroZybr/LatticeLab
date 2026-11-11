@@ -1,5 +1,6 @@
 // Electron main process of Wgui: the local workspace pages under their own origin, no remote content.
 const { app, BrowserWindow, ipcMain, Menu, net, protocol, screen, session, sharedTexture } = require("electron");
+const fs = require("fs");
 const path = require("path");
 const { pathToFileURL } = require("url");
 
@@ -89,8 +90,60 @@ ipcMain.handle("wgui-panels", (event, roots) => {
   for (const [name, folder] of Object.entries(roots)) panelRoots.set(name, path.resolve(process.env.WGUI_ROOT ?? ".", folder));
 });
 
+// Stylesheets of the package Theme by name, in its folders from the application root: a theme `<name>.css` of the
+// user's themes or the project's, a snippet of their `snippets/` subfolders, the user's first too. Served are only the files found and what lies beside them
+// (fonts, images of a theme); a change of one of them goes to the page.
+const root = path.resolve(process.env.WGUI_ROOT ?? ".");
+const ThemeFolders = ["user/config/themes", "config/themes"];
+const SnippetFolders = ThemeFolders.map((folder) => `${folder}/snippets`);
+const styleFolders = new Set();
+let styleWatchers = [];
+
+function stylesheets({ style, snippets = [] }) {
+  const found = (folders, name) =>
+    /^[\w.-]+$/.test(name ?? "") &&
+    folders.map((folder) => path.join(folder, `${name}.css`)).find((file) => fs.existsSync(path.join(root, file)));
+  return [found(ThemeFolders, style), ...snippets.map((name) => found(SnippetFolders, name))]
+    .filter(Boolean)
+    .map((file) => file.split(path.sep).join("/"));
+}
+
+ipcMain.handle("wgui-styles", (event, request) => {
+  if (event.senderFrame?.url.split("#")[0] !== `${origin}/index.html`) return [];
+  const files = stylesheets(request ?? {});
+  for (const watcher of styleWatchers) watcher.close();
+  styleWatchers = [];
+  styleFolders.clear();
+  const watched = new Map(); // folder → names
+  for (const file of files) {
+    const full = path.resolve(root, file);
+    if (!full.startsWith(root + path.sep) || path.extname(full) !== ".css") continue;
+    styleFolders.add(path.dirname(full));
+    watched.set(path.dirname(full), [...(watched.get(path.dirname(full)) ?? []), path.basename(full)]);
+  }
+  // Folders, not files: an editor often writes a new file in place of the old one.
+  let timer = null;
+  for (const [folder, names] of watched)
+    try {
+      styleWatchers.push(
+        fs.watch(folder, (_, name) => {
+          if (!names.includes(name)) return;
+          clearTimeout(timer);
+          timer = setTimeout(() => !event.sender.isDestroyed() && event.sender.send("wgui-styles-changed"), 100);
+        }),
+      );
+    } catch {}
+  return files;
+});
+
+function styleFile(parts) {
+  const file = path.normalize(path.join(root, ...parts));
+  return [...styleFolders].some((folder) => file.startsWith(folder + path.sep)) ? file : null;
+}
+
 function fileOf(pathname) {
   const [, top, name, ...rest] = pathname.split("/");
+  if (top === "styles") return styleFile([name, ...rest]);
   const root = top === "panels" ? panelRoots.get(name) : dist;
   if (!root) return null;
   const file = path.normalize(path.join(root, ...(top === "panels" ? rest : [top, name, ...rest].filter(Boolean))));

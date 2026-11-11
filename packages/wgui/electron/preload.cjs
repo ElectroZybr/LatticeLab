@@ -29,6 +29,12 @@ sharedTexture?.setSharedTextureReceiver(async ({ importedSharedTexture }, meta) 
     importedSharedTexture.release();
   }
 });
+// Stylesheets of the theme and snippets: the page names them, the main process finds their files, serves them under
+// /styles/ and reports a change of them. `use` returns the paths found.
+contextBridge.exposeInMainWorld("wguiStyles", {
+  use: (names) => ipcRenderer.invoke("wgui-styles", names),
+  onChange: (callback) => ipcRenderer.on("wgui-styles-changed", () => callback()),
+});
 contextBridge.exposeInMainWorld("wguiFrames", {
   available: () => ipcRenderer.invoke("wgui-shared-frames"),
   onFrame: (callback) => (receiveFrame = callback),

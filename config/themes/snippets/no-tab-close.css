@@ -1,0 +1,2 @@
+/* No close buttons on tabs: panels are closed from their menu. */
+.panel-tab-close { display: none !important; }

@@ -1,0 +1,14 @@
+# Nord: cold blue-grey (nordtheme.com).
+[Theme]
+bg    = "#2e3440"
+light = "#e5e9f0"
+acc   = "#88c0d0"
+h     = "#81a1c1 bold"
+h2    = "#5e81ac bold"
+a     = "#b48ead"
+a2    = "#8fbcbb"
+ok    = "#a3be8c"
+wrn   = "#ebcb8b"
+err   = "#bf616a"
+mut   = "#7b88a1"
+mut2  = "#d8dee9 dim"
