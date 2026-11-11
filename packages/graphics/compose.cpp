@@ -267,6 +267,7 @@ extern "C" void compose(NodeBuild root) {
     auto gpu = root.mount<Machine::GpuDevice>().ref();
     auto scene = root.constructShared<Scene>(gpu->device());
     scene.param("ambient", &Scene::ambient);
+    scene.param("background", &Scene::background); // the palette's `bg` by default: config/scene.toml
     root.addSlot<LightingModel>("lighting");
     root.addSlot<TransformController>("controller");
     // The material objects use unless they choose their own.

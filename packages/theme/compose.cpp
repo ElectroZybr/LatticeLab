@@ -13,18 +13,15 @@ extern "C" void compose(NodeBuild root) {
     auto look =
         root.construct<Theme::Stylesheets>(std::vector<std::filesystem::path>{"config/themes", "user/config/themes"});
 
-    // The palette of the process (`TextTheme::system()`) on its own node, a param per style: the console and Logger
-    // color with it, pages of Wgui read the params. Ready palettes are variants of [Theme.palette], chosen by
-    // `Theme/palette`. A style that is another by default (`scene` → `bg`) follows its param until it is given its own
-    // color.
+    // The palette of the process (`TextTheme::system()`) on its own node, a param per base color — those of
+    // `TextTheme::defaults()`: the console and Logger color with it, pages of Wgui read the params. Colors of modules
+    // (CLI's marks, the background of scenes) are params of their own nodes that follow these by default. Ready
+    // palettes are variants of [Theme.palette], chosen by `Theme/palette`.
     auto& system = Lattice::TextTheme::system();
+    const auto base = Lattice::TextTheme::defaults();
     auto palette = root.emplace<Theme::Palette>("palette", system);
-    std::vector<std::pair<Lattice::ParamBuild<Lattice::TextStyle>, std::string>> following;
-    for (auto& entry : system.entries()) {
-        auto param = palette.param(entry.name, entry.style);
-        if (!entry.follows.empty() && system.findStyle(entry.follows)) following.emplace_back(param, entry.follows);
-    }
-    for (auto& [param, followed] : following) param.follows(followed);
+    for (auto& entry : system.entries())
+        if (base.find(entry.name) != Lattice::TextTheme::InvalidTextStyleId) palette.param(entry.name, entry.style);
 
     // Stylesheets of Wgui by name, found when the branch is built: the theme, and a flag per snippet over it.
     // `palette` is the choice of the palette (Serialization puts it here, next to the child it chooses for).

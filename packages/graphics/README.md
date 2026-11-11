@@ -10,7 +10,7 @@
 Общая картина — [целевая композиция](../../docs/ru/articles/Pipelines.md).
 
 ```text
-Graphics:main                           объект Scene (общий): объекты, свет, буфер света, RenderLayout; param ambient
+Graphics:main                           объект Scene (общий): объекты, свет, буфер света, RenderLayout; params ambient, background
 ├── Slot<LightingModel>:lighting        модель освещения сцены: BlinnPhong
 ├── Slot<TransformController>:controller   choice TrackballCamera, …; общий — цель ввода окна
 ├── Material:plastic, Material:walls    из конфигурации; выбор material — у сцены
@@ -29,9 +29,9 @@ Shell
 └── Render:render                       Graphics::WindowFrame: Render с SurfaceTarget окна; глобальный param cursor
 ```
 
-Фон сцен — цвет `scene` общей палитры процесса (`TextTheme::system()`), его определяет `Render` при загрузке
-библиотеки (`define("scene", "bg")`); `Render` читает его каждый кадр. По умолчанию `Theme/scene = &bg` — ссылка на
-фон интерфейса, поэтому палитра меняет и его; записанный цвет снимает ссылку и остаётся своим, `&bg` ставит её снова.
+Фон — параметр сцены `background`; `Render` рисует фон сцены нижнего вьюпорта. По умолчанию — ссылка
+`&/Theme/palette/bg` из `config/scene.toml` пакета, поэтому палитра меняет и его; без Theme остаётся `#1b1b1f`,
+записанный цвет снимает ссылку.
 
 * **Сцена отдельно от кадров.** Сцена не знает, кто её показывает. Вьюпорт — камера сцены и
   область цели; вьюпортов на одну сцену и одну камеру сколько угодно, GPU-данные сцены одни на

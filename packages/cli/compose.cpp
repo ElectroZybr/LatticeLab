@@ -1,6 +1,7 @@
 #include <Lattice/Composition.hpp>
 #include <cli/CLI.hpp>
 #include <cli/LocalTerminal.hpp>
+#include <lattice-tools/TextTheme.hpp>
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "CLI",
@@ -25,6 +26,11 @@ extern "C" void compose(NodeBuild root) {
 
     // Shared: Nodes finds it for `session` and builds the terminals of sessions other nodes open here.
     auto cli = root.constructShared<Console::CLI>(root.exports(), root.tree(), root.statuses(), root.id());
+
+    // Colors of its marks in the shared text theme (its markup names them); the palette's by default: config/cli.toml.
+    auto& theme = Lattice::TextTheme::system();
+    cli.param("param_color", theme.style(theme.find("param")));
+    cli.param("action_color", theme.style(theme.find("action")));
 
     cli.globalAction("ls", &Console::CLI::showList);
     cli.globalAction("help", &Console::CLI::showHelp);

@@ -4,7 +4,8 @@
 и сервис объявляет `compose.cpp`.
 
 ```text
-CLI ● up                       сервис: точка — его статус (up, stalled, failed, left)
+CLI ● up                       сервис: точка — его статус (up, stalled, failed, left); params param_color, action_color —
+│                              цвета меток <param>, <action>; по умолчанию ссылки на ok, wrn палитры (config/cli.toml)
 ├── KeyBindings:keys           param на каждое намерение строки ввода: copy, cut, …
 └── LocalTerminal:local        Terminal → keys; params prompt, prompt_color, path_color
 ```

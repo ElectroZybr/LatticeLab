@@ -21,7 +21,8 @@ namespace Console {
 
 namespace {
 
-// Colors of the console's own marks in the shared palette: defined when the library loads, so Theme exposes them.
+// Colors of the console's own marks, named for its markup (`<param>`): defined when the library loads; CLI exposes them
+// as its params, not the palette's.
 [[maybe_unused]] const auto ParamStyle = Lattice::TextTheme::system().define("param", TextStyle::rgb(0x28D08A));
 [[maybe_unused]] const auto ActionStyle = Lattice::TextTheme::system().define("action", TextStyle::rgb(0xffff55));
 

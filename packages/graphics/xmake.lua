@@ -17,6 +17,7 @@ target("Graphics")
     add_files("compose.cpp")
     -- ParticleDynamics: the contract of published particles, not a simulation.
     add_deps("Lattice", "Graphics.core", "ParticleDynamics", "Machine.wgpu")
+    set_values("lab.files", "config")
 
 target("Graphics.tests")
     add_rules("lab.test")

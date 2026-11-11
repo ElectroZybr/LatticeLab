@@ -12,6 +12,7 @@ target("CLI")
     set_kind("shared")
     add_files("compose.cpp")
     add_deps("CLI.core")
+    set_values("lab.files", "config")
 
 target("CLI.tests")
     add_rules("lab.test")

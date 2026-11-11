@@ -7,6 +7,8 @@
 #include <wgpu/Device.hpp>
 #include <wgpu/Resources.hpp>
 
+#include <lattice-tools/Color.hpp>
+
 #include <graphics/objects/Light.hpp>
 #include "RenderLayout.hpp"
 #include "SceneObject.hpp"
@@ -49,6 +51,9 @@ public:
 
     /// Light reaching every surface from all sides.
     glm::vec3 ambient{0.12f};
+
+    /// What a frame of the scene shows where nothing is drawn.
+    Lattice::Rgb background = Lattice::Rgb::hex(0x1b1b1f);
 
     /// Moves the camera of the viewport under the cursor (the `controller` slot); null: cameras move only by code.
     TransformController* controller = nullptr;
