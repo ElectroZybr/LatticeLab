@@ -84,7 +84,7 @@ std::vector<float> latest(Data::Table& parts, size_t part) {
 // Instructions follow the stages over every part; an input names the instruction whose output
 // it reads, the version the step began with, or every part for a stage that sees them all.
 TEST(Parallel_program_links_inputs_to_their_producers, Lattice::Fixture) {
-    const std::vector stages{
+    const std::vector<std::optional<Parallel::StageAccess>> stages{
         access(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),                            // drift
         access(Parallel::fields<StartPos, Pos>(), Parallel::fields<Vel>(), Parallel::Reach::All), // measure
         access(Parallel::fields<Vel>(), Parallel::fields<Vel>()),                                 // damp
@@ -109,6 +109,29 @@ TEST(Parallel_program_links_inputs_to_their_producers, Lattice::Fixture) {
             "a written field is read in its own part only");
 }
 
+// A stage without access — publication — waits for everything before it, everything after waits for it.
+TEST(Parallel_program_opaque_stage_is_a_barrier, Lattice::Fixture) {
+    const std::vector<std::optional<Parallel::StageAccess>> stages{
+        access(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()), // drift
+        std::nullopt,                                                  // publish
+        access(Parallel::fields<Vel>(), Parallel::fields<Vel>()),      // damp
+        std::nullopt,                                                  // publish again
+        std::nullopt,
+    };
+    const auto program = Parallel::build(stages, 2);
+    REQUIRE((program.instructions.size() == 7), "two parts of drift, a barrier, two of damp, two barriers");
+    const auto& barrier = program.instructions[2];
+    REQUIRE((barrier.barrier && barrier.stage == 1 && barrier.inputs.empty() &&
+             barrier.after == std::vector<uint32_t>{0, 1}),
+            "the barrier waits for the drift of both parts");
+    REQUIRE((program.instructions[3].after == std::vector<uint32_t>{2} &&
+             program.instructions[4].after == std::vector<uint32_t>{2}),
+            "the damp, independent of the drift, still waits for the barrier");
+    REQUIRE((program.instructions[5].after == std::vector<uint32_t>{3, 4} &&
+             program.instructions[6].after == std::vector<uint32_t>{5}),
+            "barriers in a row wait for each other");
+}
+
 // The executor runs the program step after step over the latest versions; the result equals the
 // stages applied by hand, and new stages give a new program on the next step.
 TEST(Parallel_cpu_executor_steps_by_the_program, Lattice::Fixture) {
@@ -129,8 +152,13 @@ TEST(Parallel_cpu_executor_steps_by_the_program, Lattice::Fixture) {
     Parallel::Cpu::Executor step{parts, host, team};
     Drift drift;
     Measure measure;
-    step.setStages({{&drift, &drift}, {&measure, &measure}});
+    struct Count final : Lattice::PipelineAPI {
+        int runs = 0;
+        void run() override { ++runs; }
+    } publish;
+    step.setStages({{&drift, &drift}, {.opaque = &publish}, {&measure, &measure}});
     step.run();
+    REQUIRE((publish.runs == 1), "an opaque stage runs once a step");
     // x: {2, 3} {3, 6, 5}, sum 19; v = x − x₀ + 19
     REQUIRE(
         (latest<Pos>(parts, 0) == std::vector<float>{2, 3} && latest<Pos>(parts, 1) == std::vector<float>{3, 6, 5}));
@@ -147,5 +175,6 @@ TEST(Parallel_cpu_executor_steps_by_the_program, Lattice::Fixture) {
     for (size_t i = 0; i < expected.size(); ++i) expected[i] += vel[i];
     step.run();
     REQUIRE((step.program().instructions.size() == 2 && latest<Pos>(parts, 1) == expected), "new stages, new program");
+    REQUIRE((publish.runs == 2), "the opaque stage left with the old stages");
     parts.close();
 }

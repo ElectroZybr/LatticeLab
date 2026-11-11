@@ -51,8 +51,9 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     REQUIRE((loop && publisher), "the loop is the branch object, the publisher a stage of its step");
     REQUIRE((nodes.factory.resolve(slot, runtime.blueprints.id<ParticleDynamics::IntegratorAPI>()) != nullptr),
             "the slot holds the integrator");
-    auto* stages = static_cast<Pipeline*>(nodes.factory.resolve(step, runtime.blueprints.id<Pipeline>()));
-    REQUIRE((stages && stages->size() == 2), "configure gave the step the integrator and publication");
+    auto* program = static_cast<Parallel::Cpu::Executor*>(
+        nodes.factory.resolve(step, runtime.blueprints.id<Parallel::Cpu::Executor>()));
+    REQUIRE((program != nullptr), "the step is the program");
     // Published versions reach their replica when the CPU device is served (maintain).
     const auto published = [&] {
         auto& publication = publisher->particles();
@@ -67,11 +68,8 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
             "without the service the steps run at once");
     nodes.ops.maintain();
     REQUIRE((before && published() && published() != before), "a step publishes the particles");
-    const auto programNode = nodes.registry.find("program", step, runtime.blueprints.id<Parallel::Cpu::Executor>());
-    auto* program = static_cast<Parallel::Cpu::Executor*>(
-        nodes.factory.resolve(programNode, runtime.blueprints.id<Parallel::Cpu::Executor>()));
-    REQUIRE((program && program->program().instructions.size() == 6 * 4),
-            "the program: two halves of Verlet, wrap, two walls, pairs — over four parts");
+    REQUIRE((program->program().instructions.size() == 6 * 4 + 1 && program->program().instructions.back().barrier),
+            "the program: two halves of Verlet, wrap, two walls, pairs — over four parts, then publication");
     const auto writes = [&](size_t instruction) {
         std::vector<std::string_view> names;
         for (const auto& name : program->program().instructions[instruction].outputs) names.push_back(name.text);

@@ -17,10 +17,9 @@ ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <st
 │   └── forces
 │       ├── walls              Boundaries::WallForce — мягкий слой стенок; cpu
 │       └── lj                 ForceFields::Pairs — Леннард-Джонс: epsilon, sigma, cutoff; cpu
-└── step                       Pipeline: шаг целиком, по порядку детей
+└── step                       Parallel::Cpu::Executor: программа шага — first, interactions, second над всеми частями, затем publish
     ├── integrator             слот IntegratorAPI: Integrators::Scheme (dt, по умолчанию 0.002), половины first и second — стадии с ядром cpu
-    ├── program                Parallel::Cpu::Executor: программа шага — first, interactions, second над всеми частями
-    └── publish                Pipeline: публикация полей частей после завершения шага
+    └── publish                Pipeline: публикация полей частей — барьер программы после всех частей
         ├── particles          ParticleDynamics::ParticleSource<DataId> (shared ParticleSourceAPI): поля Pos и DataId частей — читателям, без копии
         └── boundaries         Boundaries::Cpu::BoundaryPublisher (shared BoundarySourceAPI)
 ```
@@ -31,11 +30,13 @@ ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <st
 сеттер-метод класса через `checked`, который переводит отказ сеттера (`std::expected`) в
 отказ параметра. Умолчания — в классах, стартовые значения — в `config/ClassicMD.toml`.
 
-Шаг — конвейер `step` (`Lattice::Pipeline`, ядро): программа шага, затем публикация. Стадия —
+Шаг `step` — программа (`Parallel::Cpu::Executor`): стадии над частями, затем публикация —
+непрозрачная стадия, барьер. Стадия —
 узел, чей объект — модель (`Parallel::StageModelAPI`: какие поля читает и пишет), а ребёнок
 `cpu` — её ядро. Программа ([исполнение шага](../../docs/ru/articles/StepRuntime.md#программа-шага))
 — стадии над каждой частью атомов: первая половина схемы, стадии ветки в порядке дерева
-(`interactions`: граничные условия, затем силы), вторая половина. Новая сила — узел в
+(`interactions`: граничные условия, затем силы), вторая половина; затем дети узла `step` с
+`PipelineAPI` (`publish`) — по инструкции-барьеру. Новая сила — узел в
 `forces`. Интегратор — слот: реализации объявляют пакеты (`Verlet`, `KDK` — этот), выбор —
 `step.integrator` в конфигурации. `configure` пакета: конвейеры берут стадии из своих детей
 (`configurePipelines`), программа — из дерева; новая схема попадает в программу до ухода старой.
@@ -71,12 +72,11 @@ float dt = 0.002f;
 Integrators::VerletPredict predict{dt};
 Integrators::Cpu::VerletPredict predictCpu{predict, atoms};
 // … wrap, стенки, силы и вторая половина так же: модель и её ядро
-Parallel::Cpu::Executor program{atoms.parts(), memory, team};
-program.setStages({{&predict, &predictCpu}, /* … */ {&correct, &correctCpu}});
 ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms, memory};
-Lattice::Pipeline publish, step;
+Lattice::Pipeline publish;
 publish.setStages({&particles});
-step.setStages({&program, &publish});
+Parallel::Cpu::Executor step{atoms.parts(), memory, team};
+step.setStages({{&predict, &predictCpu}, /* … */ {&correct, &correctCpu}, {.opaque = &publish}});
 Tasks::Queue commands;
 Tasks::Loop loop{step, commands};
 loop.runSteps(10); // без запущенного цикла — сразу у вызывающего

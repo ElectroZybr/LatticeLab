@@ -12,15 +12,17 @@
 
 namespace Parallel::Cpu {
 
-/// Стадия шага для исполнителя: модель и её ядро на CPU.
+/// Стадия шага для исполнителя: модель и её ядро на CPU или непрозрачная стадия — барьер.
 struct Stage {
-    StageModelAPI* model;
-    KernelAPI* kernel;
+    StageModelAPI* model = nullptr;
+    KernelAPI* kernel = nullptr;
+    Lattice::PipelineAPI* opaque = nullptr;
 };
 
 /// Шаг по программе на одной дорожке CPU: инструкции по порядку, прямыми вызовами. Версии полей
-/// живут в домене `memory`, строки части делит доля пула. Стадии задаёт `setStages`, программа
-/// строится заново на следующем шаге; читаются последние версии полей.
+/// живут в домене `memory`, строки части делит доля пула; непрозрачная стадия — свой `run()`.
+/// Стадии задаёт `setStages`, программа строится заново на следующем шаге; читаются последние
+/// версии полей.
 class Executor final : public Lattice::PipelineAPI {
 public:
     Executor(Data::Table& table, Transfer::DomainAPI& memory, const Tasks::Team& team)

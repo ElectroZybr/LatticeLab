@@ -5,11 +5,21 @@
 
 namespace Parallel {
 
-Program build(std::span<const StageAccess> stages, size_t parts) {
+Program build(std::span<const std::optional<StageAccess>> stages, size_t parts) {
     Program program{.parts = parts};
     std::map<std::pair<std::type_index, uint32_t>, uint32_t> written;
+    std::optional<uint32_t> fence;
+    std::vector<uint32_t> since; // инструкции после последнего барьера
     for (uint32_t stage = 0; stage < stages.size(); ++stage) {
-        const auto& access = stages[stage];
+        if (!stages[stage]) {
+            Instruction barrier{.stage = stage, .part = 0, .barrier = true, .after = since};
+            if (since.empty() && fence) barrier.after.push_back(*fence);
+            fence = uint32_t(program.instructions.size());
+            since.clear();
+            program.instructions.push_back(std::move(barrier));
+            continue;
+        }
+        const auto& access = *stages[stage];
         for (uint32_t part = 0; part < parts; ++part) {
             Instruction instruction{.stage = stage, .part = part, .outputs = access.writes};
             for (const auto& read : access.reads) {
@@ -25,10 +35,12 @@ Program build(std::span<const StageAccess> stages, size_t parts) {
             }
             for (const auto& input : instruction.inputs)
                 if (input.producer != Input::StepStart) instruction.after.push_back(input.producer);
+            if (fence) instruction.after.push_back(*fence);
             std::ranges::sort(instruction.after);
             instruction.after.erase(std::ranges::unique(instruction.after).begin(), instruction.after.end());
             const auto index = uint32_t(program.instructions.size());
             for (const auto& write : access.writes) written[{write.field, part}] = index;
+            since.push_back(index);
             program.instructions.push_back(std::move(instruction));
         }
     }

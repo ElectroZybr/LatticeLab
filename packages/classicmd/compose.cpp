@@ -125,15 +125,13 @@ void composeInteractions(NodeBuild interactions, const ObjectBuild<ClassicMD::At
     pairs.param("cutoff", pairs->potential.cutoff).range(1e-3f, 30.0f);
 }
 
-// The step: the program of its stages — the scheme (any IntegratorAPI a package implements,
-// one fills the slot itself) around the interactions — then publication, the point where
-// readers (rendering) get particles and boundaries in the memory of the CPU device.
+// The step is the program of its stages: the scheme (any IntegratorAPI a package implements,
+// one fills the slot itself) around the interactions, then publication — a barrier, the point
+// where readers (rendering) get particles and boundaries in the memory of the CPU device.
 auto composeStep(NodeBuild step, Machine::CpuDevice& host, const ObjectBuild<ClassicMD::Atoms>& atoms,
                  const ObjectBuild<ClassicMD::AtomData>& data, const ObjectBuild<Domain>& space,
                  const ObjectBuild<Tasks::Team>& threads, const Queue& commands) {
     step.addSlot<ParticleDynamics::IntegratorAPI>("integrator");
-    step.emplace<Parallel::Cpu::Executor, PipelineAPI>("program", atoms->parts(), host.memory(), threads)
-        .executeOn(commands);
     auto publish = step.branch("publish");
     auto& memory = host.memory().provider();
     publish
@@ -145,12 +143,14 @@ auto composeStep(NodeBuild step, Machine::CpuDevice& host, const ObjectBuild<Cla
                                                                                                        space, memory)
         .executeOn(commands);
     publish.construct<Pipeline, PipelineAPI>();
-    return step.construct<Pipeline, PipelineAPI>();
+    auto program = step.construct<Parallel::Cpu::Executor, PipelineAPI>(atoms->parts(), host.memory(), threads);
+    program.executeOn(commands);
+    return program;
 }
 
 // The branch object is the loop that steps it, run as the branch service; `run <steps>` is
 // a job the console watches (`--watch`): the loop holds it until the next run.
-void composeLoop(NodeBuild& root, const ObjectBuild<Pipeline>& step, const Queue& commands) {
+void composeLoop(NodeBuild& root, const ObjectBuild<Parallel::Cpu::Executor>& step, const Queue& commands) {
     auto loop = root.construct<Tasks::Loop>(step, commands);
     loop.executeOn(commands);
     loop.action<uint64_t>("run",
@@ -206,7 +206,8 @@ Parallel::Cpu::Stage stageOf(const NodeConfigure::Entry<Parallel::StageModelAPI>
 }
 
 // The program of the step: the first halves of the scheme, the other stages of the branch in
-// tree order, then the rest of the halves. Without one scheme the step does nothing.
+// tree order, the rest of the halves, then the opaque stages of the step's node — publication.
+// Without one scheme the step only publishes.
 void configureProgram(const NodeConfigure& root) {
     const auto schemes = root.collectNodes<ParticleDynamics::IntegratorAPI>();
     std::vector<Parallel::Cpu::Stage> stages;
@@ -219,7 +220,11 @@ void configureProgram(const NodeConfigure& root) {
                 stages.push_back(stageOf(stage));
         for (size_t i = before; i < halves.size(); ++i) stages.push_back(stageOf(halves[i]));
     }
-    for (auto* program : root.collect<Parallel::Cpu::Executor>()) program->setStages(stages);
+    for (auto [program, node] : root.collectNodes<Parallel::Cpu::Executor>()) {
+        auto own = stages;
+        for (auto* opaque : node.children<PipelineAPI>()) own.push_back({.opaque = opaque});
+        program->setStages(std::move(own));
+    }
 }
 }
 

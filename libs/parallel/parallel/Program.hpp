@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -17,9 +18,11 @@ struct Input {
     uint32_t producer;
 };
 
-/// Задача шага: стадия над одной частью.
+/// Задача шага: стадия над одной частью или непрозрачная стадия целиком.
 struct Instruction {
     uint32_t stage, part;
+    /// Непрозрачная стадия: ждёт все инструкции до себя, все после ждут её; part — 0.
+    bool barrier = false;
     std::vector<Input> inputs;
     std::vector<Name> outputs;
     /// Инструкции, чьи выходы она читает, по возрастанию.
@@ -34,7 +37,7 @@ struct Program {
 
 /// Стадии в порядке шага над `parts` частями — по инструкции на часть. Поле, которое стадия
 /// пишет, она читает в своей части; только читаемое — во всех частях своего охвата (`All`,
-/// пока и `Neighbors`), `StepStart` — в своей.
-Program build(std::span<const StageAccess> stages, size_t parts);
+/// пока и `Neighbors`), `StepStart` — в своей. Стадия без доступа (nullopt) — барьер.
+Program build(std::span<const std::optional<StageAccess>> stages, size_t parts);
 
 }

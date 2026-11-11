@@ -8,7 +8,7 @@ using Error = Lattice::Exception<Executor>;
 
 void Executor::setStages(std::vector<Stage> stages) {
     for (const auto& stage : stages)
-        if (!stage.model || !stage.kernel) throw Error("a stage without a model or a CPU kernel");
+        if (!stage.opaque && (!stage.model || !stage.kernel)) throw Error("a stage without a model or a CPU kernel");
     std::lock_guard lock(mutex_);
     stages_ = std::move(stages);
     stale_ = true;
@@ -28,8 +28,9 @@ Transfer::ReadLease Executor::latest(std::type_index field, uint32_t part) {
 void Executor::run() {
     std::lock_guard lock(mutex_);
     if (stale_) {
-        std::vector<StageAccess> access;
-        for (const auto& stage : stages_) access.push_back(stage.model->access());
+        std::vector<std::optional<StageAccess>> access;
+        for (const auto& stage : stages_)
+            access.push_back(stage.opaque ? std::nullopt : std::optional{stage.model->access()});
         program_ = build(access, table_.count());
         stale_ = false;
     }
@@ -43,6 +44,10 @@ void Executor::run() {
     size_t held = 0;
     for (const auto& instruction : program_.instructions) {
         const auto& stage = stages_[instruction.stage];
+        if (instruction.barrier) {
+            stage.opaque->run();
+            continue;
+        }
         if (!prepared[instruction.stage]) {
             stage.model->prepare();
             prepared[instruction.stage] = true;
