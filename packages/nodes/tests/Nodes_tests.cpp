@@ -290,7 +290,10 @@ TEST(Nodes_topologyPiecesGoRound, Lattice::Fixture) {
     piece.links.push_back({.from = "cpu0",
                            .to = {"left", "gpu0"},
                            .cost = {.latency = std::chrono::microseconds{10}, .bandwidth = 12e9, .transport = "pcie"},
-                           .measured = {.independence = 0.25}});
+                           .measured = {.independence = 0.25},
+                           .send = {"pool"},
+                           .recv = {"compute"}});
+    piece.executors = {{"cpu0", "pool", 16, true}, {"gpu0", "compute", 1, false}};
     left.setPiece(piece.version, Nodes::PieceWire::encode(piece));
     std::vector<Nodes::Network::Piece> got;
     REQUIRE(pump([&] {
@@ -304,6 +307,9 @@ TEST(Nodes_topologyPiecesGoRound, Lattice::Fixture) {
     CHECK(decoded.links.front().cost.bandwidth == 12e9 && decoded.links.front().to.device == "gpu0" &&
               decoded.links.front().cost.transport == "pcie" && decoded.links.front().measured.independence == 0.25,
           "with its costs");
+    CHECK(decoded.executors == piece.executors && decoded.links.front().send == piece.links.front().send &&
+              decoded.links.front().recv == piece.links.front().recv,
+          "and who works in it");
     CHECK(hub.knownPieces().contains("left") && !hub.pieces().empty(), "the hub holds it too");
 
     left.setPiece(piece.version, Nodes::PieceWire::encode(piece));

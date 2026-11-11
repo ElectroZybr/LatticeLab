@@ -131,6 +131,65 @@ TEST(Topology_staggeredFinishes, Machine) {
     CHECK(near(estimate.finish[1], 10us + 4ms), "the long one: 12 MB shared, 24 MB alone");
 }
 
+TEST(Topology_executorsShareSlots, Lattice::Fixture) {
+    // WGPU uploads through the compute queue: an upload and a kernel on it slow each other; a copy
+    // engine of its own lets them run side by side.
+    Graph graph;
+    const auto host = graph.domain({"self", "cpu0"});
+    const auto gpu = graph.domain({"self", "gpu0"});
+    const auto pool = graph.executor(host, "pool", 4, true);
+    const auto copy = graph.executor(host, "copy", 1, true);
+    const auto compute = graph.executor(gpu, "compute");
+    const auto dma = graph.executor(gpu, "dma.up");
+    const auto queue = graph.edge(host, gpu, {.bandwidth = 1 * GB, .send = {copy}, .recv = {compute}});
+    const auto engine = graph.edge(host, gpu, {.bandwidth = 1 * GB, .send = {copy}, .recv = {dma}});
+    const auto through = [&](Topology::EdgeId edge) {
+        return Topology::Movement{{{{{"self", "cpu0"}, {"self", "gpu0"}, edge, 1ms}}, 1ms, true}, 1'000'000};
+    };
+    const Topology::Work kernel[] = {{compute, 1ms}};
+
+    const Topology::Movement onQueue[] = {through(queue)};
+    const auto shared = graph.estimate(onQueue, kernel);
+    CHECK(near(shared.finish[0], 2ms) && near(shared.finish[1], 2ms), "one queue: both at half speed");
+    const Topology::Movement onEngine[] = {through(engine)};
+    CHECK(near(graph.estimate(onEngine, kernel).total, 1ms), "own copy engine: side by side");
+
+    const std::vector<Topology::Work> four(4, {pool, 1ms}), eight(8, {pool, 1ms});
+    CHECK(near(graph.estimate({}, four).total, 1ms) && near(graph.estimate({}, eight).total, 2ms),
+          "a pool runs as many tasks as it has threads");
+    CHECK(fails([&] { graph.edge(host, gpu, {.bandwidth = 1 * GB, .send = {dma}}); }),
+          "an end works with executors of its own domain");
+}
+
+TEST(Topology_executorsBySummary, Lattice::Fixture) {
+    Graph b{"b"};
+    const auto host = b.domain({"b", "cpu0"});
+    const auto gpu = b.domain({"b", "gpu0"});
+    const auto copy = b.executor(host, "copy", 1, true);
+    const auto compute = b.executor(gpu, "compute");
+    b.edge(host, gpu, {.bandwidth = 12 * GB, .send = {copy}, .recv = {compute}});
+    const auto before = b.summary().version;
+    b.executor(gpu, "compute");
+    CHECK(b.summary().version == before, "the same executor again does not change the piece");
+
+    Graph a{"a"};
+    REQUIRE(a.apply(b.summary()), "a takes b's piece");
+    const auto aGpu = *a.find({"b", "gpu0"});
+    const auto told = a.executors(aGpu);
+    REQUIRE(told.size() == 1 && a.executorAt(told[0]).name == "compute", "executors come by name");
+    const auto& edge = a.edgeAt(a.edges().front());
+    CHECK(edge.cost.send.size() == 1 && a.executorAt(edge.cost.send[0]).cpu && edge.cost.recv == told,
+          "an edge keeps who works at its ends");
+
+    b.executor(gpu, "dma.up");
+    auto piece = b.summary();
+    std::erase_if(piece.executors, [](const auto& executor) { return executor.name == "compute"; });
+    std::erase_if(piece.links, [](const auto&) { return true; });
+    REQUIRE(a.apply(piece), "a newer piece");
+    const auto now = a.executors(aGpu);
+    CHECK(now.size() == 1 && a.executorAt(now[0]).name == "dma.up", "an executor not told any more is gone");
+}
+
 TEST(Topology_nodesBySummary, Lattice::Fixture) {
     // Every node tells its whole piece; a holds its own and b's.
     Graph b{"b"};

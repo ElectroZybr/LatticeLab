@@ -125,8 +125,10 @@ std::vector<Nodes::Router::Device> devicesOf(Lattice::NodeSystem& runtime, Latti
     auto* node = static_cast<Nodes::Node*>(runtime.factory.resolve(self, runtime.blueprints.id<Nodes::Node>()));
     for (const auto child : runtime.registry.children(self)) {
         const auto& name = runtime.registry.require(child).name;
-        if (cpuType != Lattice::InvalidBlueprintId && runtime.factory.resolve(child, cpuType))
-            devices.push_back({name, Nodes::Router::Device::Kind::Cpu, {}});
+        if (auto* cpu = cpuType == Lattice::InvalidBlueprintId
+                            ? nullptr
+                            : static_cast<Machine::CpuDevice*>(runtime.factory.resolve(child, cpuType)))
+            devices.push_back({name, Nodes::Router::Device::Kind::Cpu, {}, uint32_t(cpu->pool().threads())});
         else if (gpuType != Lattice::InvalidBlueprintId) {
             auto* gpu = static_cast<Machine::GpuDevice*>(runtime.factory.resolve(child, gpuType));
             if (!gpu) continue;
@@ -235,6 +237,22 @@ std::string text(const Topology::Graph& graph, const Nodes::Network& network) {
         output.append(line);
     }
 
+    output.append("\n");
+    output.append(Lattice::TextFormatter::format("<a2>{}</>", "executors"));
+    for (const auto domain : graph.domains()) {
+        std::string line;
+        for (const auto id : graph.executors(domain)) {
+            const auto& executor = graph.executorAt(id);
+            line += line.empty() ? "" : ", ";
+            line += executor.name + (executor.slots > 1 ? std::format(" ×{}", executor.slots) : "") +
+                    (executor.cpu ? " (cpu)" : "");
+        }
+        if (line.empty()) continue;
+        const auto& name = graph.name(domain);
+        output.append("\n");
+        output.append(Lattice::TextFormatter::format("{}.{}  <mut>{}</>", name.node, name.device, line));
+    }
+
     std::set<std::string> others;
     for (const auto domain : graph.domains())
         if (graph.name(domain).node != graph.self()) others.insert(graph.name(domain).node);
@@ -261,15 +279,26 @@ std::string text(const Topology::Graph& graph, const Nodes::Network& network) {
     return rendered;
 }
 
-std::string text(const Topology::Route& route) {
+// Who works at the ends of an edge: `copy → compute`.
+std::string workers(const Topology::Graph& graph, const Topology::Edge& edge) {
+    const auto names = [&](const std::vector<Topology::ExecutorId>& executors) {
+        std::string out;
+        for (const auto id : executors) out += (out.empty() ? "" : "+") + graph.executorAt(id).name;
+        return out.empty() ? std::string{"—"} : out;
+    };
+    return names(edge.cost.send) + " → " + names(edge.cost.recv);
+}
+
+std::string text(const Topology::Graph& graph, const Topology::Route& route) {
     if (!route.found) return "no route";
     if (route.hops.empty()) return "already there";
     auto out = route.hops.front().from.node + "." + route.hops.front().from.device;
     for (const auto& hop : route.hops) out += " → " + hop.to.node + "." + hop.to.device;
     out += std::format("   {}\n", span(route.time));
     for (const auto& hop : route.hops)
-        out += std::format("  {}.{} → {}.{}  {}{}\n", hop.from.node, hop.from.device, hop.to.node, hop.to.device,
-                           span(hop.time), hop.edge ? "" : "  (its owner's segment)");
+        out +=
+            std::format("  {}.{} → {}.{}  {}  {}\n", hop.from.node, hop.from.device, hop.to.node, hop.to.device,
+                        span(hop.time), hop.edge ? workers(graph, graph.edgeAt(*hop.edge)) : "(its owner's segment)");
     return out;
 }
 
@@ -964,7 +993,8 @@ extern "C" void compose(NodeBuild root) {
         "route",
         [](Nodes::Router& self, Lattice::ActionContext& context, std::string from, std::string to, std::string size) {
             const auto& graph = self.graph();
-            context.emit(Lattice::Value{text(graph.route(domainOf(graph, from), domainOf(graph, to), bytesOf(size)))});
+            context.emit(
+                Lattice::Value{text(graph, graph.route(domainOf(graph, from), domainOf(graph, to), bytesOf(size)))});
         },
         {"from", "to", "size"});
     network.action("nearby", [](Nodes::Network& self, Lattice::ActionContext& context) {

@@ -27,6 +27,19 @@ void Graph::requireResource(ResourceId resource) const {
     if (resource >= resources_.size()) throw Error("no resource {}", resource);
 }
 
+void Graph::requireExecutor(ExecutorId executor) const {
+    if (executor >= executors_.size() || !executors_[executor].alive) throw Error("no executor {}", executor);
+}
+
+void Graph::requireEnds(DomainId from, DomainId to, const Cost& cost) const {
+    for (const auto [ends, domain] : {std::pair{&cost.send, from}, std::pair{&cost.recv, to}})
+        for (const auto executor : *ends) {
+            requireExecutor(executor);
+            if (executors_[executor].executor.domain != domain)
+                throw Error("executor '{}' is not of domain {}", executors_[executor].executor.name, domain);
+        }
+}
+
 void Graph::touch(DomainId domain) {
     if (domains_[domain].name.node == self_) ++version_;
 }
@@ -56,6 +69,8 @@ void Graph::remove(DomainId domain) {
     touch(domain);
     domains_[domain].alive = false;
     byName_.erase(key(domains_[domain].name));
+    for (auto& state : executors_)
+        if (state.executor.domain == domain) state.alive = false;
     for (EdgeId id = 0; id < edges_.size(); ++id) {
         auto& state = edges_[id];
         if (!state.alive || (state.edge.from != domain && state.edge.to != domain)) continue;
@@ -94,11 +109,56 @@ void Graph::setBandwidth(ResourceId resource, double bandwidth) {
             return void(++version_);
 }
 
+ExecutorId Graph::executor(DomainId domain, const std::string& name, uint32_t slots, bool cpu) {
+    requireDomain(domain);
+    if (slots == 0) throw Error("executor '{}' needs a slot", name);
+    if (const auto found = findExecutor(domain, name)) {
+        auto& executor = executors_[*found].executor;
+        if (executor.slots == slots && executor.cpu == cpu) return *found;
+        executor.slots = slots;
+        executor.cpu = cpu;
+        touch(domain);
+        return *found;
+    }
+    executors_.push_back({{domain, name, slots, cpu}});
+    touch(domain);
+    return ExecutorId(executors_.size() - 1);
+}
+
+const Executor& Graph::executorAt(ExecutorId executor) const {
+    requireExecutor(executor);
+    return executors_[executor].executor;
+}
+
+std::vector<ExecutorId> Graph::executors(DomainId domain) const {
+    requireDomain(domain);
+    std::vector<ExecutorId> result;
+    for (ExecutorId id = 0; id < executors_.size(); ++id)
+        if (executors_[id].alive && executors_[id].executor.domain == domain) result.push_back(id);
+    return result;
+}
+
+std::optional<ExecutorId> Graph::findExecutor(DomainId domain, const std::string& name) const {
+    for (ExecutorId id = 0; id < executors_.size(); ++id)
+        if (executors_[id].alive && executors_[id].executor.domain == domain && executors_[id].executor.name == name)
+            return id;
+    return std::nullopt;
+}
+
+void Graph::removeExecutor(ExecutorId executor) {
+    executors_[executor].alive = false;
+    touch(executors_[executor].executor.domain);
+    for (auto& state : edges_)
+        if (state.alive && (std::erase(state.edge.cost.send, executor) + std::erase(state.edge.cost.recv, executor)))
+            touch(state.edge.from);
+}
+
 EdgeId Graph::edge(DomainId from, DomainId to, Cost cost) {
     requireDomain(from);
     requireDomain(to);
     if (!(cost.bandwidth > 0)) throw Error("an edge needs a bandwidth above zero");
     for (const auto resource : cost.resources) requireResource(resource);
+    requireEnds(from, to, cost);
     const auto id = EdgeId(edges_.size());
     edges_.push_back({{from, to, std::move(cost)}});
     outgoing_[from].push_back(id);
@@ -115,6 +175,7 @@ void Graph::setCost(EdgeId edge, Cost cost) {
     requireEdge(edge);
     if (!(cost.bandwidth > 0)) throw Error("an edge needs a bandwidth above zero");
     for (const auto resource : cost.resources) requireResource(resource);
+    requireEnds(edges_[edge].edge.from, edges_[edge].edge.to, cost);
     edges_[edge].edge.cost = std::move(cost);
     touch(edges_[edge].edge.from);
 }
@@ -226,8 +287,9 @@ Route Graph::route(DomainId from, DomainId to, uint64_t bytes, const Segments& o
 }
 
 // Transfers move hop after hop; a hop first waits its latency, then moves its bytes at a rate shared
-// with the transfers on the same edge and on each resource of it.
-Estimate Graph::estimate(std::span<const Movement> movements) const {
+// with the transfers on the same edge and on each resource of it. An executor with more operations
+// than slots slows each of them by slots / operations.
+Estimate Graph::estimate(std::span<const Movement> movements, std::span<const Work> works) const {
     struct State {
         size_t hop = 0;
         double latency = 0;
@@ -236,9 +298,12 @@ Estimate Graph::estimate(std::span<const Movement> movements) const {
         bool data = false;
         bool done = false;
     };
+    for (const auto& work : works) requireExecutor(work.executor);
     Estimate result;
-    result.finish.assign(movements.size(), Seconds{});
+    result.finish.assign(movements.size() + works.size(), Seconds{});
     std::vector<State> states(movements.size());
+    std::vector<double> left(works.size());
+    for (size_t index = 0; index < works.size(); ++index) left[index] = works[index].duration.count();
     const auto begin = [&](size_t index) {
         auto& state = states[index];
         const auto& route = movements[index].route;
@@ -260,11 +325,18 @@ Estimate Graph::estimate(std::span<const Movement> movements) const {
     }
 
     double now = 0;
-    std::vector<int> onEdge(edges_.size()), onResource(resources_.size());
+    std::vector<int> onEdge(edges_.size()), onResource(resources_.size()), onExecutor(executors_.size());
     std::vector<double> rate(movements.size());
-    while (std::ranges::any_of(states, [](const State& state) { return !state.done; })) {
+    const auto share = [&](ExecutorId executor) {
+        return std::min(1.0, double(executors_[executor].executor.slots) / onExecutor[executor]);
+    };
+    while (std::ranges::any_of(states, [](const State& state) { return !state.done; }) ||
+           std::ranges::any_of(left, [](double time) { return time > 0; })) {
         std::ranges::fill(onEdge, 0);
         std::ranges::fill(onResource, 0);
+        std::ranges::fill(onExecutor, 0);
+        for (size_t index = 0; index < works.size(); ++index)
+            if (left[index] > 0) ++onExecutor[works[index].executor];
         const auto edgeOf = [&](size_t index) { return *movements[index].route.hops[states[index].hop].edge; };
         const auto moving = [&](size_t index) {
             return !states[index].done && states[index].fixed == 0 && states[index].data;
@@ -274,8 +346,12 @@ Estimate Graph::estimate(std::span<const Movement> movements) const {
             const auto& edge = edges_[edgeOf(index)].edge;
             ++onEdge[edgeOf(index)];
             for (const auto resource : edge.cost.resources) ++onResource[resource];
+            for (const auto* ends : {&edge.cost.send, &edge.cost.recv})
+                for (const auto executor : *ends) ++onExecutor[executor];
         }
         double step = Infinity;
+        for (size_t index = 0; index < works.size(); ++index)
+            if (left[index] > 0) step = std::min(step, left[index] / share(works[index].executor));
         for (size_t index = 0; index < states.size(); ++index) {
             auto& state = states[index];
             if (state.done) continue;
@@ -292,10 +368,20 @@ Estimate Graph::estimate(std::span<const Movement> movements) const {
             for (const auto resource : edge.cost.resources)
                 if (resources_[resource].bandwidth > 0)
                     rate[index] = std::min(rate[index], resources_[resource].bandwidth / onResource[resource]);
+            for (const auto* ends : {&edge.cost.send, &edge.cost.recv})
+                for (const auto executor : *ends)
+                    rate[index] = std::min(rate[index], edge.bandwidth() * share(executor));
             step = std::min(step, state.bytes / rate[index]);
         }
         now += step;
         const auto tolerance = std::max(step, now) * 1e-12;
+        for (size_t index = 0; index < works.size(); ++index) {
+            if (left[index] <= 0) continue;
+            left[index] -= step * share(works[index].executor);
+            if (left[index] > tolerance) continue;
+            left[index] = 0;
+            result.finish[movements.size() + index] = Seconds{now};
+        }
         for (size_t index = 0; index < states.size(); ++index) {
             auto& state = states[index];
             if (state.done) continue;
@@ -327,13 +413,31 @@ Summary Graph::summary() const {
     std::vector<bool> named(resources_.size());
     for (const auto& state : domains_)
         if (state.alive && state.name.node == self_) result.devices.push_back(state.name.device);
+    for (const auto& state : executors_) {
+        const auto& [domain, name, slots, cpu] = state.executor;
+        if (state.alive && domains_[domain].name.node == self_)
+            result.executors.push_back({domains_[domain].name.device, name, slots, cpu});
+    }
+    const auto names = [&](const std::vector<ExecutorId>& executors) {
+        std::vector<std::string> result;
+        for (const auto executor : executors) result.push_back(executors_[executor].executor.name);
+        return result;
+    };
     for (const auto& state : edges_) {
         if (!state.alive) continue;
         const auto& from = domains_[state.edge.from].name;
         const auto& to = domains_[state.edge.to].name;
         if (from.node != self_) continue;
-        Summary::Link link{from.device, to, state.edge.cost, state.edge.measured, {}};
+        Summary::Link link{from.device,
+                           to,
+                           state.edge.cost,
+                           state.edge.measured,
+                           {},
+                           names(state.edge.cost.send),
+                           names(state.edge.cost.recv)};
         link.cost.resources.clear();
+        link.cost.send.clear();
+        link.cost.recv.clear();
         for (const auto resource : state.edge.cost.resources) {
             link.resources.push_back(resources_[resource].name);
             if (!named[resource])
@@ -360,6 +464,14 @@ bool Graph::apply(const Summary& summary) {
         }
         // Its edges are replaced; edges into it from other nodes stay.
         for (const auto edge : std::vector{outgoing_[id]}) removeEdge(edge);
+        for (ExecutorId executor = 0; executor < executors_.size(); ++executor) {
+            const auto& state = executors_[executor];
+            if (state.alive && state.executor.domain == id &&
+                std::ranges::none_of(summary.executors, [&](const Summary::Executor& told) {
+                    return told.device == domains_[id].name.device && told.name == state.executor.name;
+                }))
+                removeExecutor(executor);
+        }
     }
     // `node/name` is that node's to tell: the others only name it.
     const auto told = [&](const Summary::Resource& resource) {
@@ -369,16 +481,31 @@ bool Graph::apply(const Summary& summary) {
     };
     for (const auto& resource : summary.resources) this->resource(resource.name, told(resource));
     for (const auto& device : summary.devices) domain({summary.node, device});
+    for (const auto& told : summary.executors)
+        executor(domain({summary.node, told.device}), told.name, told.slots, told.cpu);
+    // An executor at the far end not told yet waits for its node's piece; this node's own are not made up.
+    const auto ends = [&](DomainId domain, const std::vector<std::string>& names) {
+        std::vector<ExecutorId> result;
+        for (const auto& name : names)
+            if (const auto found = findExecutor(domain, name))
+                result.push_back(*found);
+            else if (domains_[domain].name.node != self_)
+                result.push_back(executor(domain, name));
+        return result;
+    };
     for (const auto& link : summary.links) {
         auto cost = link.cost;
         cost.resources.clear();
+        const auto from = domain({summary.node, link.from}), to = domain(link.to);
+        cost.send = ends(from, link.send);
+        cost.recv = ends(to, link.recv);
         for (const auto& name : link.resources)
             cost.resources.push_back(resource(name, [&] {
                 for (const auto& known : summary.resources)
                     if (known.name == name) return told(known);
                 return 0.0;
             }()));
-        setMeasured(edge(domain({summary.node, link.from}), domain(link.to), std::move(cost)), link.measured);
+        setMeasured(edge(from, to, std::move(cost)), link.measured);
     }
     return true;
 }

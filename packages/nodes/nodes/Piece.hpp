@@ -31,8 +31,17 @@ struct PieceWire {
             measured(writer, link.measured.latency.transform([](auto latency) { return latency.count(); }));
             measured(writer, link.measured.bandwidth);
             measured(writer, link.measured.independence);
-            writer.u32(uint32_t(link.resources.size()));
-            for (const auto& resource : link.resources) writer.string(resource);
+            for (const auto* names : {&link.resources, &link.send, &link.recv}) {
+                writer.u32(uint32_t(names->size()));
+                for (const auto& name : *names) writer.string(name);
+            }
+        }
+        writer.u32(uint32_t(piece.executors.size()));
+        for (const auto& executor : piece.executors) {
+            writer.string(executor.device);
+            writer.string(executor.name);
+            writer.u32(executor.slots);
+            writer.boolean(executor.cpu);
         }
         return out;
     }
@@ -46,7 +55,7 @@ struct PieceWire {
             auto name = reader.string();
             piece.resources.push_back({std::move(name), reader.f64()});
         }
-        for (auto count = reader.count(37); count > 0; --count) {
+        for (auto count = reader.count(45); count > 0; --count) {
             Topology::Summary::Link link{.from = reader.string()};
             link.to.node = reader.string();
             link.to.device = reader.string();
@@ -57,8 +66,15 @@ struct PieceWire {
             if (auto latency = measured(reader)) link.measured.latency = Topology::Seconds{*latency};
             link.measured.bandwidth = measured(reader);
             link.measured.independence = measured(reader);
-            for (auto names = reader.count(4); names > 0; --names) link.resources.push_back(reader.string());
+            for (auto* names : {&link.resources, &link.send, &link.recv})
+                for (auto count = reader.count(4); count > 0; --count) names->push_back(reader.string());
             piece.links.push_back(std::move(link));
+        }
+        for (auto count = reader.count(13); count > 0; --count) {
+            Topology::Summary::Executor executor{.device = reader.string(), .name = reader.string()};
+            executor.slots = reader.u32();
+            executor.cpu = reader.boolean();
+            piece.executors.push_back(std::move(executor));
         }
         reader.finish();
         return piece;

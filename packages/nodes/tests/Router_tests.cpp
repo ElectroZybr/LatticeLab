@@ -33,13 +33,40 @@ TEST(Router_ownPieceFromDevices, Lattice::Fixture) {
     CHECK(summary.links.size() == 2 && summary.links.front().resources.empty(),
           "the two ways of a bus are independent");
 
-    // Two GPUs: separate buses, side by side.
-    router.setDevices({{"cpu0", Kind::Cpu, {}}, {"gpu0", Kind::Gpu, {}}, {"gpu1", Kind::Gpu, {}}});
+    // Two GPUs: separate buses, a pool thread stages each, side by side.
+    router.setDevices({{"cpu0", Kind::Cpu, {}, 16}, {"gpu0", Kind::Gpu, {}}, {"gpu1", Kind::Gpu, {}}});
     const Topology::Movement both[] = {{graph.route(at(router, "cpu0"), at(router, "gpu0"), bytes), bytes},
                                        {graph.route(at(router, "cpu0"), at(router, "gpu1"), bytes), bytes}};
     CHECK(near(router.graph().estimate(both).total,
                std::chrono::microseconds{10} + Topology::Seconds{double(bytes) / 12e9}),
           "two GPUs load in parallel");
+}
+
+TEST(Router_executorsFromDevices, Lattice::Fixture) {
+    Nodes::Router router{"desk"};
+    router.setDevices({{"cpu0", Kind::Cpu, {}, 16}, {"gpu0", Kind::Gpu, {}}});
+    const auto& graph = router.graph();
+    const auto only = [&](const std::string& device) {
+        const auto executors = graph.executors(at(router, device));
+        REQUIRE(executors.size() == 1, "one executor in a domain");
+        return graph.executorAt(executors.front());
+    };
+    const auto pool = only("cpu0"), compute = only("gpu0");
+    CHECK(pool.name == "pool" && pool.slots == 16 && pool.cpu, "a CPU works with its pool");
+    CHECK(compute.name == "compute" && compute.slots == 1 && !compute.cpu, "a GPU of WGPU with one queue");
+    for (const auto id : graph.edges()) {
+        const auto& edge = graph.edgeAt(id);
+        const auto up = edge.from == at(router, "cpu0");
+        CHECK(graph.executorAt(edge.cost.send.at(0)).name == (up ? "pool" : "compute") &&
+                  graph.executorAt(edge.cost.recv.at(0)).name == (up ? "compute" : "pool"),
+              "a copy is staged by a CPU thread and goes through the compute queue");
+    }
+
+    router.setPeers({{.node = "laptop"}});
+    const auto& toLaptop = graph.edgeAt(graph.edges().back());
+    CHECK(toLaptop.cost.send.empty() && toLaptop.cost.recv.empty(), "a network edge is held by the cards");
+    router.setDevices({{"cpu0", Kind::Cpu, {}, 8}, {"gpu0", Kind::Gpu, {}}});
+    CHECK(only("cpu0").slots == 8, "the pool follows its threads");
 }
 
 TEST(Router_devicesChangeOnlyWhatChanged, Lattice::Fixture) {

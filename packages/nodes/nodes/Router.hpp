@@ -16,7 +16,10 @@ namespace Nodes {
  @brief This node's topology: its own piece built from its devices, other nodes' pieces as told.
 
  A device is a domain: a NUMA node (`cpu0`) or a GPU. Before edges are measured their costs are
- the defaults. A change of the devices changes only what changed: domains and edges of other
+ the defaults. Who works in a domain: a CPU has its thread pool — a copy through the CPU takes one
+ of its threads — a GPU of WGPU one `compute` queue that copies too; an edge names who works at its
+ ends. A network edge names none: the card's resources hold it, the socket copies are a small share
+ of its time. A change of the devices changes only what changed: domains and edges of other
  nodes into this one stay. Plain C++, no runtime: the composition gives the devices.
 */
 class Router {
@@ -34,6 +37,8 @@ public:
         std::string name;
         Kind kind = Kind::Cpu;
         std::optional<Link> link;
+        /// Threads of a CPU's pool; 0 — not known, one.
+        uint32_t threads = 0;
         bool operator==(const Device&) const = default;
     };
 
@@ -83,6 +88,7 @@ public:
                 if (auto domain = graph_.find({node(), gone.name})) graph_.remove(*domain);
         const auto host = std::ranges::find(devices, Device::Kind::Cpu, &Device::kind);
         const bool newHost = host != devices.end() && (hostName_ != host->name);
+        for (const auto& device : devices) staff(device);
         for (const auto& device : devices) {
             const bool added = std::ranges::find(devices_, device) == devices_.end();
             if (!added && !newHost) continue;
@@ -149,6 +155,9 @@ public:
         }
     }
 
+    static constexpr const char* Pool = "pool";
+    static constexpr const char* Compute = "compute";
+
 private:
     Topology::Cost costOf(const Peer& peer) const {
         auto cost = defaults_.network;
@@ -161,6 +170,17 @@ private:
         if (link.bandwidth > 0) cost.bandwidth = link.bandwidth;
     }
 
+    void staff(const Device& device) {
+        const auto domain = graph_.domain({node(), device.name});
+        if (device.kind == Device::Kind::Gpu) return void(graph_.executor(domain, Compute));
+        graph_.executor(domain, Pool, std::max(device.threads, 1u), true);
+    }
+
+    Topology::ExecutorId executor(Topology::DomainId domain, const char* name) {
+        const auto executors = graph_.executors(domain);
+        return *std::ranges::find(executors, name, [&](Topology::ExecutorId id) { return graph_.executorAt(id).name; });
+    }
+
     // A device enters the graph with the edges to its host or to the other NUMA nodes.
     void connect(const Device& device, const Device* host, const std::vector<Device>& devices) {
         const auto domain = graph_.domain({node(), device.name});
@@ -170,7 +190,13 @@ private:
             if (linked(hostDomain, domain)) return;
             auto cost = defaults_.gpu;
             if (device.link) apply(cost, *device.link);
+            // WGPU: an upload is staged by a CPU thread and lands through the compute queue; a readback the other way.
+            const auto copy = executor(hostDomain, Pool), compute = executor(domain, Compute);
+            cost.send = {copy};
+            cost.recv = {compute};
             graph_.edge(hostDomain, domain, cost);
+            cost.send = {compute};
+            cost.recv = {copy};
             graph_.edge(domain, hostDomain, cost);
             return;
         }
@@ -178,8 +204,11 @@ private:
             if (other.kind != Device::Kind::Cpu || other.name == device.name) continue;
             const auto otherDomain = graph_.domain({node(), other.name});
             if (linked(domain, otherDomain)) continue;
-            graph_.edge(domain, otherDomain, defaults_.numa);
-            graph_.edge(otherDomain, domain, defaults_.numa);
+            auto there = defaults_.numa, back = defaults_.numa;
+            there.send = {executor(domain, Pool)};
+            back.send = {executor(otherDomain, Pool)};
+            graph_.edge(domain, otherDomain, there);
+            graph_.edge(otherDomain, domain, back);
         }
         if (host && host->name == device.name)
             for (const auto& gpu : devices)
