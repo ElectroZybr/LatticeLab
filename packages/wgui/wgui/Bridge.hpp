@@ -29,6 +29,8 @@ public:
 
     std::string url() const;
     const std::string& token() const noexcept;
+    // Where Electron's main process takes shared GPU buffers of frames (WGUI_HANDLES); empty — not on this OS.
+    const std::string& handles() const noexcept;
 
     // The windows and panels at startup; host thread, before the first client.
     void setComposition(const Lattice::Object& composition);

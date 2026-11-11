@@ -48,6 +48,7 @@ void Workspace::run(const std::function<void()>& idle) {
     Platform::Process electron(findElectron(), {(root / "electron" / "main.cjs").string()},
                                {{"WGUI_URL", bridge_.url()},
                                 {"WGUI_TOKEN", bridge_.token()},
+                                {"WGUI_HANDLES", bridge_.handles()},
                                 {"WGUI_WEB", (root / "web").string()},
                                 {"WGUI_ROOT", Platform::applicationDirectory().string()}});
     const auto placement = Platform::startPlacement(

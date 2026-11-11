@@ -2,6 +2,9 @@ includes("../actions")
 
 add_requires("ixwebsocket v12.1.0", {configs = {use_tls = false}})
 if is_plat("linux") then
+    add_requires("node-api-headers v1.9.0")
+end
+if is_plat("linux") then
     add_requires("pkgconfig::dbus-1", {alias = "dbus-1"})
 end
 
@@ -33,6 +36,8 @@ target("Wgui.core")
 -- another, as they share node_modules.
 target("Wgui.web")
     set_kind("phony")
+    -- Built along with the page: Electron loads it, nothing links it.
+    if is_plat("linux") then add_deps("Wgui.handles", {inherit = false}) end
     on_build(function (target)
         import("core.project.depend")
         import("core.project.project")
@@ -64,6 +69,17 @@ target("Wgui.web")
         end
     end)
 
+-- The native module of the Electron main process: shared GPU buffers of frames over the local socket (Linux).
+if is_plat("linux") then
+    target("Wgui.handles")
+        set_kind("shared")
+        set_basename("handles")
+        set_extension(".node")
+        set_prefixname("")
+        add_files("electron/handles.cpp")
+        add_packages("node-api-headers")
+end
+
 target("Wgui")
     set_kind("shared")
     add_files("compose.cpp")
@@ -73,6 +89,7 @@ target("Wgui")
 
 target("Wgui.tests")
     add_rules("lab.test")
-    add_files("tests/*.cpp")
+    add_files("tests/*.cpp|HandleChannel_tests.cpp")
+    if is_plat("linux") then add_files("tests/HandleChannel_tests.cpp") end
     add_packages("ixwebsocket")
     add_deps("Wgui.core")

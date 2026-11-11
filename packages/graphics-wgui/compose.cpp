@@ -29,6 +29,7 @@ auto composeFrames(NodeBuild& node) {
     auto* viewport = static_cast<Viewport*>(runtime->factory.resolve(viewportNode, runtime->blueprints.id<Viewport>()));
 
     auto frames = node.construct<SceneFrames, FrameSourceAPI>(scene->layout().device(), *viewport);
+    frames.param("delivery", &SceneFrames::delivery).choices({"shared", "copy"});
     frames.param("drawn", &SceneFrames::drawn);
     frames.param("frame_ms", &SceneFrames::frameMs);
     frames.param("fps", &SceneFrames::fps);

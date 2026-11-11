@@ -1,5 +1,5 @@
 // The window has no system frame: the page draws its title bar and asks for these three actions.
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, sharedTexture } = require("electron");
 
 contextBridge.exposeInMainWorld("wguiWindow", {
   minimize: () => ipcRenderer.send("wgui-window", "minimize"),
@@ -16,3 +16,20 @@ contextBridge.exposeInMainWorld("wguiWindow", {
 
 // Folders of the packages with panels that the page may load modules from.
 contextBridge.exposeInMainWorld("wguiPanels", { allow: (roots) => ipcRenderer.invoke("wgui-panels", roots) });
+
+// Frames in shared GPU buffers: the main process imports them, the page gets each as a VideoFrame and closes it when
+// it no longer shows it — then the buffer goes back to the runtime.
+let receiveFrame = null;
+sharedTexture?.setSharedTextureReceiver(async ({ importedSharedTexture }, meta) => {
+  const videoFrame = importedSharedTexture.getVideoFrame();
+  try {
+    if (receiveFrame) receiveFrame(videoFrame, meta);
+    else videoFrame.close();
+  } finally {
+    importedSharedTexture.release();
+  }
+});
+contextBridge.exposeInMainWorld("wguiFrames", {
+  available: () => ipcRenderer.invoke("wgui-shared-frames"),
+  onFrame: (callback) => (receiveFrame = callback),
+});

@@ -12,7 +12,8 @@ nlohmann/json и на Linux `libdbus-1`. Экспорты `bridge`: параме
 
 ```cpp
 struct PanelSet { std::string web; };                   // wgui/PanelSet.hpp, цель Wgui.api: папка собранного модуля панелей пакета
-class FrameSourceAPI;                                   // wgui/FrameSource.hpp, Wgui.api: кадры области страницы (под окном или панели) — resize, pointer, tick
+class FrameSourceAPI;                                   // wgui/FrameSource.hpp, Wgui.api: кадры области страницы (под окном или панели) — resize, pointer, tick; share(bool) — страница берёт разделяемые буферы GPU, released(buffer) — страница отдала буфер
+struct FrameSourceAPI::SharedBuffer;                    // кадр в буфере GPU: handle (dmabuf fd), buffer, generation, stride, offset, modifier
 void Workspace::run(const std::function<void()>& idle); // Запускает Electron и ждёт его; завершается с закрытием окна.
 void Workspace::requestStop() noexcept;                 // Любой поток: закрыть окно и выйти из run.
 void Bridge::tick();                                    // Host-поток, в maintain: запросы и подписки клиентов.
@@ -34,7 +35,9 @@ Wgui [service]        Workspace: процесс Electron
 ├── Panel:<имя>       открытая панель: param kind и настройки; из каталога, Wgui::Panel
 ├── Window:<имя>      окно: params x, y, width, height, state, grid, floating, reference; из каталога, Wgui::Window
 └── FrameSourceAPI:<окно>  кадры сцены под сеткой окна, пока страница их показывает; первая реализация каталога (Graphics-wgui::Frames); у панели — FrameSourceAPI:frames-<панель> под её узлом, живёт вместе с панелью
-electron/main.cjs     главный процесс Electron: страницы по схеме wgui://, только свои файлы
+electron/main.cjs     главный процесс Electron: страницы по схеме wgui://, только свои файлы; разделяемые кадры в sharedTexture
+electron/handles.cpp  нативный модуль главного процесса (Linux, handles.node): кадры с дескрипторами буферов по локальному сокету
+wgui/HandleChannel    локальный сокет разделяемых кадров рядом с WebSocket (Linux: SOCK_SEQPACKET, SCM_RIGHTS — platform/UnixHandles.hpp)
 web/                  Vue и Dockview: client.js — связь, registry.js — загрузка панелей пакетов, FrameView.vue — канвас кадров, controls/ — редакторы параметров, shared/ — модули vue и wgui для них, collapse.js — сворачивание групп, style.css — тема
 web/panels.vite.js    сборка модуля пакета с панелями
 wgui/platform/        запуск процесса и поиск файлов на каждой ОС
@@ -81,6 +84,22 @@ Window:
 страницы (`web/src/frameHandoff.js`), и новая показывает его, пока не придёт её первый кадр: картинка сменяется
 сразу на свежую, без пустого кадра и без возврата к той, что была при скрытии. Скрытая область поток закрывает и
 курсор отпускает.
+
+## Кадры без копии
+
+На Linux кадр не копируется в память и не идёт через WebSocket: источник рисует его в буфер GPU (dmabuf), а
+страница показывает этот же буфер. Bridge открывает рядом с WebSocket локальный сокет (`HandleChannel`, адрес —
+`WGUI_HANDLES`), главный процесс Electron подключается к нему нативным модулем `handles.node` и подтверждает себя
+токеном страницы. Каждый кадр идёт записью с копией дескриптора буфера (`SCM_RIGHTS`); Electron импортирует его в
+`sharedTexture` и отдаёт странице `VideoFrame` через preload, `FrameView` загружает его в тот же WebGL-канвас. Когда
+страница закрывает `VideoFrame`, Electron закрывает дескриптор и сообщает «буфер свободен», Bridge передаёт это
+источнику (`released`). Конец работы GPU источник проверяет барьером без ожидания, до этого кадр странице не уходит.
+
+Путь выбирается на каждый поток: страница просит `shared`, если Electron умеет (`wguiFrames.available()`), а источник
+соглашается в `share(true)`, если умеет его ОС и устройство. Иначе кадры идут копией через WebSocket — так же в
+браузере, на Windows и macOS. Кадр с буфером идёт мимо WebSocket и может опередить ответ на `frames` с номером
+потока: последний такой кадр нового потока страница держит до ответа, а не выбрасывает. Две панели 1886 × 1005 при 75 Гц: CPU всего дерева процессов 241 % → 71 %, LatticeLab
+72 % → 18 %, кадров в секунду 68–70 → 75.
 
 Панель кадров — то, что рисует на GPU реализация `FrameSourceAPI` пакета: 3D-сцена, 2D-график, картинка. Хватит
 одной строки `{ kind, title, icon, frames: "<Пакет>::<Реализация>" }` без `view`: Wgui покажет кадры этого источника
@@ -156,7 +175,7 @@ WebSocket на `127.0.0.1` на случайном порту. Подключе�
 | `setWindow` / `removeWindow` | `name`, `state` | узел окна создан при необходимости и обновлён |
 | `invoke` | `id`, `args` | вывод действия: значения; типизированный вид — как `{"view": тип}` |
 | `input` | `buttons`, `move`, `wheel` | — : `{"KeyW": true}`, `[dx, dy, x, y]`, шаги колеса |
-| `frames` | `area`, `panel`, `source`, `width`, `height`, `hz` | `{"stream": n}`: поток кадров области открыт или изменён (пиксели устройства, частота экрана); `area` — имя окна (слой под сеткой) или панели (`panel: true`); `source` — реализация `FrameSourceAPI`, без него первая в каталоге; источник панели строится, когда появится её узел |
+| `frames` | `area`, `panel`, `source`, `shared`, `width`, `height`, `hz` | `{"stream": n}`: поток кадров области открыт или изменён (пиксели устройства, частота экрана); `area` — имя окна (слой под сеткой) или панели (`panel: true`); `source` — реализация `FrameSourceAPI`, без него первая в каталоге; `shared` — страница берёт кадры в разделяемых буферах GPU; источник панели строится, когда появится её узел |
 | `shown` | `area` | — : страница показала кадр |
 | `pointer` | `area`, `x`, `y` | — : курсор над областью кадров, пиксели устройства; вне всех вьюпортов — отрицательные |
 | `stopFrames` | `area` | — : поток закрыт; источник окна удаляется, источник панели остаётся с панелью |

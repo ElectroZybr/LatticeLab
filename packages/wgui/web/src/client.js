@@ -17,10 +17,24 @@ class Client {
   #streams = new Map(); // area → { area, width, height, hz, onFrame, id }
   #streamIds = new Map();
   #connection = connectionFromLocation();
+  #sharedFrames = false; // Electron takes frames in shared GPU buffers (window.wguiFrames)
+  #lastStream = 0; // the newest stream id a reply named
+  // Shared frames come through Electron, not the socket, and may beat the reply that names their stream: the last one
+  // of each newer stream waits for it — the first frame of a reopened view is not lost.
+  #early = new Map();
 
   state = { connected: false, nodes: [], pending: [], revision: 0, selected: null, error: null, composition: null, panels: [], panelSets: null, windows: [] };
 
   constructor() {
+    // A shared frame arrives as a VideoFrame, owned by its stream's view: it closes it when it no longer shows it.
+    window.wguiFrames?.onFrame((video, { stream: id, number, width, height }) => {
+      const frame = { width, height, number, video };
+      const stream = this.#streamIds.get(id);
+      if (stream) return stream.onFrame(frame);
+      if (id <= this.#lastStream) return video.close();
+      this.#early.get(id)?.video.close();
+      this.#early.set(id, frame);
+    });
     if (this.#connection.url && this.#connection.token) this.#open();
     else this.#update({ error: "Нет адреса runtime: запустите интерфейс из LatticeLab" });
   }
@@ -63,7 +77,8 @@ class Client {
   // frame loop: rows of BGRA8 to `onFrame({ width, height, number, pixels })`. `shown()` after each one drawn on the
   // screen: a page two frames behind gets none until it catches up. `hz` — the rate of the screen, the tick of the loop.
   // `panel` — the area is a panel: its source goes with the panel's node; `source` — the implementation of
-  // FrameSourceAPI that draws it, the first of the catalog without it.
+  // FrameSourceAPI that draws it, the first of the catalog without it. In Electron with shared frames a frame may come
+  // as `video` (a VideoFrame in the GPU buffer it was drawn into) instead of pixels: the receiver closes it.
   frames(area, onFrame, { panel = false, source } = {}) {
     const stream = { area, panel, source, width: 0, height: 0, hz: 60, onFrame, id: 0 };
     this.#streams.set(area, stream);
@@ -86,12 +101,21 @@ class Client {
   #openFrames(stream) {
     if (!this.state.connected || !stream.width || !stream.height) return;
     const { area, panel, source, width, height, hz } = stream;
-    this.#send("frames", { area, panel, source, width, height, hz })
+    this.#send("frames", { area, panel, source, shared: this.#sharedFrames, width, height, hz })
       .then(({ stream: id }) => {
-        if (this.#streams.get(area) !== stream) return;
-        this.#streamIds.delete(stream.id);
-        stream.id = id;
-        this.#streamIds.set(id, stream);
+        this.#lastStream = Math.max(this.#lastStream, id);
+        const current = this.#streams.get(area) === stream;
+        if (current) {
+          this.#streamIds.delete(stream.id);
+          stream.id = id;
+          this.#streamIds.set(id, stream);
+        }
+        for (const [early, frame] of this.#early) {
+          if (early > this.#lastStream) continue;
+          this.#early.delete(early);
+          if (current && early === id) stream.onFrame(frame);
+          else frame.video.close();
+        }
       })
       .catch(() => {});
   }
@@ -137,6 +161,7 @@ class Client {
       this.#applySnapshot(reply.snapshot);
       const ids = [...this.#watchers.keys()];
       if (ids.length) await this.#send("watch", { ids, hz: WatchHz });
+      this.#sharedFrames = Boolean(await window.wguiFrames?.available().catch(() => false));
       this.#streamIds.clear();
       for (const stream of this.#streams.values()) {
         stream.id = 0;
@@ -150,6 +175,8 @@ class Client {
   #closed() {
     for (const { reject } of this.#requests.values()) reject({ code: "Offline", message: "Связь с runtime потеряна" });
     this.#requests.clear();
+    for (const { video } of this.#early.values()) video.close();
+    this.#early.clear();
     this.#update({ connected: false });
     setTimeout(() => this.#open(), ReconnectMs);
   }

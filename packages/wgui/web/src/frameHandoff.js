@@ -7,13 +7,15 @@ const waiting = [];
 
 const near = (a, b) => ["x", "y", "width", "height"].every((key) => Math.abs(a[key] - b[key]) <= 2);
 const fresh = (entry) => performance.now() - entry.at < Lifetime;
+// A shared frame no view took holds a GPU buffer of the runtime: closing it gives the buffer back.
+const keepFresh = (list) => list.filter((entry) => fresh(entry) || void entry.frame?.video?.close());
 const find = (list, place, view) => list.findIndex((entry) => fresh(entry) && entry.view === view && near(entry.place, place));
 
 // A view leaves `place` of window `view` showing `frame` ({ width, height, pixels }).
 export function leave(place, view, frame) {
   const at = find(waiting, place, view);
   if (at >= 0) return waiting.splice(at, 1)[0].accept(frame);
-  left.splice(0, left.length, ...left.filter(fresh), { place, view, frame, at: performance.now() });
+  left.splice(0, left.length, ...keepFresh(left), { place, view, frame, at: performance.now() });
 }
 
 // A view shows up in `place`: `accept(frame)` gets what was there, now or when the old view leaves. Returns a cancel.

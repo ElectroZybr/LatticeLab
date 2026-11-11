@@ -243,11 +243,13 @@ WGPUDevice Instance::createDevice(WGPUAdapter& selectedAdapter, Detail::LostStat
 
     // Timestamps (GPU time of passes and copies) when the adapter has them: measuring
     // tools use them, everything else works without. Implicit synchronization: the device
-    // is used from the host, simulation and transfer threads.
+    // is used from the host, simulation and transfer threads. Shared texture memory and
+    // fences: frames handed to another process without a copy.
     std::vector<WGPUFeatureName> features;
     for (const auto feature :
          {WGPUFeatureName_TimestampQuery, WGPUFeatureName_ChromiumExperimentalTimestampQueryInsidePasses,
-          WGPUFeatureName_ImplicitDeviceSynchronization})
+          WGPUFeatureName_ImplicitDeviceSynchronization, WGPUFeatureName_SharedTextureMemoryDmaBuf,
+          WGPUFeatureName_SharedFenceSyncFD, WGPUFeatureName_DawnDrmFormatCapabilities})
         if (wgpuAdapterHasFeature(adapter, feature)) features.push_back(feature);
 
     // The adapter's own limits instead of WebGPU's defaults (256 MB buffers, 128 MB storage

@@ -1,5 +1,6 @@
 #include "Bridge.hpp"
 #include "FrameSource.hpp"
+#include "HandleChannel.hpp"
 #include "Inspector.hpp"
 #include "Instances.hpp"
 #include "Panel.hpp"
@@ -51,7 +52,9 @@ struct Stream {
     uint32_t width = 0;
     uint32_t height = 0;
     double hz = 60;
-    bool panel = false; // the area is a panel, not the layer under a window
+    bool panel = false;     // the area is a panel, not the layer under a window
+    bool shareable = false; // the page takes shared GPU buffers
+    bool sharing = false;   // and the source hands them
     Lattice::BlueprintId implementation = Lattice::InvalidBlueprintId; // what draws it
     bool sized = false;
     int unshown = 0; // sent, not yet shown by the page
@@ -68,6 +71,9 @@ constexpr size_t FrameHeader = 24;
 struct Bridge::State {
     std::string token = randomToken();
     Transport transport{token};
+    HandleChannel handles{token};
+    // Area of every stream ever opened: a shared buffer comes back after its stream may be gone.
+    std::unordered_map<uint32_t, std::pair<std::string, bool>> streamAreas;
     Inspector inspector;
     Instances instances;
     std::unordered_map<uint64_t, Client> clients;
@@ -180,6 +186,8 @@ struct Bridge::State {
         if (opened) stream.id = nextStream++;
         stream.implementation = implementation;
         stream.panel = request.value("panel", false);
+        stream.shareable = request.value("shared", false);
+        streamAreas[stream.id] = {found->first, stream.panel};
         stream.client = client;
         stream.width = request.at("width").get<uint32_t>();
         stream.height = request.at("height").get<uint32_t>();
@@ -233,6 +241,17 @@ struct Bridge::State {
         streams.erase(found);
     }
 
+    // Shared buffers the page gave back, to the sources of their streams.
+    void returnBuffers() {
+        for (const auto& [streamId, buffer] : handles.poll()) {
+            const auto area = streamAreas.find(streamId);
+            if (area == streamAreas.end()) continue;
+            Stream stream;
+            stream.panel = area->second.second;
+            if (auto* source = frameSource(area->second.first, stream)) source->released(buffer);
+        }
+    }
+
     // Sources of windows left by an earlier run (the configuration rebuilds them): only open streams keep theirs.
     void dropStaleSources() {
         for (const auto& entry : instances.list(SourceType))
@@ -246,10 +265,19 @@ struct Bridge::State {
             if (!source) continue;
             if (!stream.sized) {
                 source->resize(stream.width, stream.height);
+                stream.sharing = source->share(stream.shareable && handles.connected());
                 stream.sized = true;
             }
             // A page behind by two frames gets no new one: nothing piles up in the socket.
             const auto frame = source->tick(stream.unshown < MaxUnshown);
+            if (frame.shared.handle >= 0) {
+                // The handle goes over the local socket; a buffer the peer cannot take now goes back to the source.
+                if (handles.send(stream.id, frame))
+                    ++stream.unshown;
+                else
+                    source->released(frame.shared.buffer);
+                continue;
+            }
             if (frame.pixels.empty()) continue;
             std::string message(FrameHeader + frame.pixels.size(), '\0');
             const uint32_t header[4]{stream.id, frame.width, frame.height, 0};
@@ -349,6 +377,8 @@ std::string Bridge::url() const { return std::format("ws://127.0.0.1:{}", state_
 
 const std::string& Bridge::token() const noexcept { return state_->token; }
 
+const std::string& Bridge::handles() const noexcept { return state_->handles.address(); }
+
 void Bridge::setComposition(const Lattice::Object& composition) {
     state_->composition = StdIo::toJson(Lattice::Value(composition));
 }
@@ -369,6 +399,7 @@ void Bridge::moveWindow(const std::string& name, double x, double y) {
 void Bridge::frame() {
     state_->router.tick();
     state_->input.beginFrame();
+    state_->returnBuffers();
     state_->pushFrames();
 }
 

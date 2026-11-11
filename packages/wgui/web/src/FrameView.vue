@@ -25,11 +25,13 @@ const Fragment = `#version 300 es
 precision mediump float;
 uniform sampler2D frame;
 uniform vec2 scale;
+uniform bool bytes; // BGRA rows loaded as RGBA; a VideoFrame comes as RGBA
 in vec2 uv;
 out vec4 color;
 void main() {
   vec2 at = 0.5 + (uv - 0.5) * scale;
-  color = texture(frame, vec2(at.x, 1.0 - at.y)).bgra;
+  vec4 texel = texture(frame, vec2(at.x, 1.0 - at.y));
+  color = bytes ? texel.bgra : texel;
 }`;
 
 let gl = null;
@@ -43,6 +45,7 @@ let hz = 60;
 let pointed = null;
 let frameSize = null; // of the frame in the texture; none before the first
 let scaleAt = null;
+let bytesAt = null;
 let onScreen = null; // the frame in the texture, handed to the view that comes after this one
 let place = null;    // where it was last seen on the page
 let cancelMeet = () => {};
@@ -91,10 +94,15 @@ function animate(now) {
   stream.shown();
 }
 
+// A shared frame (video) stays open while it is on screen — it may go to the next view in this place — and is closed
+// when another replaces it: then its buffer goes back to the runtime.
 function upload(frame) {
-  const { width, height, pixels } = frame;
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  const { width, height, pixels, video } = frame;
+  if (video) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+  else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  gl.uniform1i(bytesAt, video ? 0 : 1);
   frameSize = [width, height];
+  if (onScreen !== frame) onScreen?.video?.close();
   onScreen = frame;
   draw();
 }
@@ -112,7 +120,10 @@ function draw() {
 
 // A frame that came while another waits for the screen replaces it: that one is shown as skipped.
 function receive(frame) {
-  if (latest) stream.shown();
+  if (latest) {
+    latest.video?.close();
+    stream.shown();
+  }
   latest = frame;
 }
 
@@ -131,6 +142,7 @@ onMounted(() => {
   const shaders = program();
   gl.useProgram(shaders);
   scaleAt = gl.getUniformLocation(shaders, "scale");
+  bytesAt = gl.getUniformLocation(shaders, "bytes");
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -152,7 +164,7 @@ onMounted(() => {
     [canvas.value.width, canvas.value.height] = size;
     draw();
     // Until its own first frame comes, the view shows what the view before it showed in this place.
-    if (showing) cancelMeet = handoff.meet(place, view, (frame) => !latest && upload(frame));
+    if (showing) cancelMeet = handoff.meet(place, view, (frame) => (latest ? frame.video?.close() : upload(frame)));
     stream ??= client.frames(props.area, receive, { panel: props.panel, source: props.source });
     stream.open(...size, hz);
   });
@@ -163,7 +175,11 @@ onMounted(() => {
 function hide() {
   if (!stream) return;
   cancelMeet();
+  // The frame on screen goes to the next view here; the texture keeps it for this one.
   if (onScreen && place) handoff.leave(place, view, onScreen);
+  else onScreen?.video?.close();
+  onScreen = null;
+  latest?.video?.close();
   stream.pointer(-1, -1);
   stream.close();
   stream = null;
@@ -174,6 +190,7 @@ onUnmounted(() => {
   view.cancelAnimationFrame(animation);
   observer.disconnect();
   hide();
+  onScreen?.video?.close();
 });
 </script>
 

@@ -1,5 +1,5 @@
 // Electron main process of Wgui: the local workspace pages under their own origin, no remote content.
-const { app, BrowserWindow, ipcMain, Menu, net, protocol, screen, session } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, net, protocol, screen, session, sharedTexture } = require("electron");
 const path = require("path");
 const { pathToFileURL } = require("url");
 
@@ -108,6 +108,41 @@ async function serveFile(request) {
   return new Response(response.body, { status: response.status, headers });
 }
 
+// Frames in shared GPU buffers (Linux): the runtime sends each with its dmabuf handle over its local socket
+// (WGUI_HANDLES), this process imports it into sharedTexture and hands it to the page; when the page lets go of it,
+// the buffer goes back to the runtime. Without the module or the socket frames come copied over the WebSocket.
+let handles = null;
+function shareFrames(window) {
+  if (!process.env.WGUI_HANDLES || !sharedTexture) return;
+  try {
+    handles = require(path.join(dist, "..", "handles.node"));
+  } catch {
+    return;
+  }
+  const take = (frame) => {
+    const back = () => {
+      handles.closeHandle(frame.handle);
+      handles.release(frame.stream, frame.buffer);
+    };
+    if (frame.handle < 0 || window.isDestroyed()) return back();
+    const imported = sharedTexture.importSharedTexture({
+      textureInfo: {
+        pixelFormat: "bgra",
+        codedSize: { width: frame.width, height: frame.height },
+        handle: { nativePixmap: { planes: [{ stride: frame.stride, offset: frame.offset, size: frame.stride * frame.height, fd: frame.handle }], modifier: frame.modifier } },
+      },
+      allReferencesReleased: back,
+    });
+    const meta = { stream: frame.stream, number: frame.number, width: frame.width, height: frame.height };
+    sharedTexture
+      .sendSharedTexture({ frame: window.webContents.mainFrame, importedSharedTexture: imported }, meta)
+      .catch(() => {})
+      .finally(() => imported.release());
+  };
+  if (!handles.connect(process.env.WGUI_HANDLES, process.env.WGUI_TOKEN ?? "", take)) handles = null;
+}
+ipcMain.handle("wgui-shared-frames", () => Boolean(handles));
+
 app.whenReady().then(async () => {
   // Pages cached before no-store would still load assets of an older build.
   await session.defaultSession.clearCache();
@@ -130,6 +165,7 @@ app.whenReady().then(async () => {
       : { action: "deny" },
   );
   window.webContents.on("will-navigate", (event) => event.preventDefault());
+  shareFrames(window);
   const hash = `url=${encodeURIComponent(process.env.WGUI_URL ?? "")}&token=${encodeURIComponent(process.env.WGUI_TOKEN ?? "")}`;
   window.loadURL(`${origin}/index.html#${hash}`);
   // The page shows the window once the layout is built; without the runtime it never gets that far.

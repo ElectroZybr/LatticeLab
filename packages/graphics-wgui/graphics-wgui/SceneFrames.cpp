@@ -14,6 +14,7 @@ SceneFrames::SceneFrames(Wgpu::Device& device, Viewport& viewport)
 // not handed out.
 void SceneFrames::resize(uint32_t width, uint32_t height) {
     target_->resize({width, height});
+    if (ring_) ring_->resize({width, height});
     ++epoch_;
     ready_ = false;
     fresh_ = true;
@@ -21,8 +22,76 @@ void SceneFrames::resize(uint32_t width, uint32_t height) {
 
 void SceneFrames::pointer(float x, float y) { render_.cursor() = {x, y}; }
 
+// Whether this tick's frame goes in a shared buffer: the page takes them, `delivery` allows, the OS and device can.
+// Read every tick, so a change of `delivery` takes effect on the next frame.
+bool SceneFrames::sharing() {
+    if (!offered_ || unshareable_ || delivery != "shared") return false;
+    if (!ring_) {
+        ring_ = SharedRing::create(device_);
+        if (!ring_) return !(unshareable_ = true);
+        ring_->resize(target_->size());
+    }
+    return true;
+}
+
+// A new path drops what the old one left (a readback in flight, a ready frame, shared buffers), and its first frame
+// comes in the same tick, as on a (re)opened stream.
+void SceneFrames::switchPath(bool shared) {
+    shared_ = shared;
+    if (!shared) ring_.reset();
+    ++epoch_;
+    ready_ = false;
+    fresh_ = true;
+}
+
+bool SceneFrames::share(bool enable) {
+    offered_ = enable;
+    return sharing();
+}
+
+void SceneFrames::released(uint32_t buffer) {
+    if (ring_) ring_->released(buffer);
+}
+
+void SceneFrames::count(Clock::time_point now) {
+    ++handed_;
+    if (now - second_ >= std::chrono::seconds(1)) {
+        fps = handed_ / std::chrono::duration<double>(now - second_).count();
+        second_ = now;
+        handed_ = 0;
+    }
+}
+
+// The rendered texture into a free shared buffer on the GPU; the frame is handed once its fence is signaled.
+FrameSourceAPI::Frame SceneFrames::tickShared(bool draw) {
+    const auto now = Clock::now();
+    const auto push = [&] {
+        render_.frame(0);
+        if (auto* texture = target_->texture(); texture && ring_->push(*texture, uint64_t(drawn) + 1)) ++drawn;
+    };
+    // As with pixels, the first frame of a (re)opened stream comes in this tick.
+    if (draw && fresh_) push();
+    auto frame = ring_->ready(fresh_ ? 50 : 0);
+    if (!frame) {
+        if (draw && !fresh_) push();
+        return {};
+    }
+    fresh_ = false;
+    count(now);
+    if (draw) push();
+    return *frame;
+}
+
 FrameSourceAPI::Frame SceneFrames::tick(bool draw) {
     device_.serve();
+    if (const bool shared = sharing(); shared != shared_) switchPath(shared);
+    if (shared_) {
+        auto frame = tickShared(draw);
+        if (!ring_->failed()) return frame;
+        // No shared buffers on this machine after all: copied from this tick on, the first frame without a delay.
+        unshareable_ = true;
+        switchPath(false);
+    }
     const auto now = Clock::now();
     // The first frame of a (re)opened stream is drawn and read back within this tick: until it comes the page shows
     // a picture from before, so a tick of delay is a visible jump.
@@ -35,13 +104,8 @@ FrameSourceAPI::Frame SceneFrames::tick(bool draw) {
     if (ready_) {
         ready_ = false;
         fresh_ = false;
-        frame = {pixels_, size_.x, size_.y, uint64_t(drawn)};
-        ++handed_;
-        if (now - second_ >= std::chrono::seconds(1)) {
-            fps = handed_ / std::chrono::duration<double>(now - second_).count();
-            second_ = now;
-            handed_ = 0;
-        }
+        frame = {.pixels = pixels_, .width = size_.x, .height = size_.y, .number = uint64_t(drawn)};
+        count(now);
     }
     if (draw && !inFlight_) this->draw(now);
     return frame;
@@ -56,7 +120,7 @@ void SceneFrames::finish() {
 
 bool SceneFrames::idle() const {
     device_.serve();
-    return !inFlight_;
+    return !inFlight_ && (!ring_ || ring_->idle());
 }
 
 void SceneFrames::draw(Clock::time_point now) {
