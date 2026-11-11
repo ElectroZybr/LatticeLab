@@ -1,9 +1,10 @@
 <script setup>
 import { computed, onUnmounted, ref } from "vue";
 import { client } from "../client.js";
+import ColorSwatch from "./ColorSwatch.vue";
 import ParamEditor from "./ParamEditor.vue";
 import ValueInput from "./ValueInput.vue";
-import { formatValue } from "./format.js";
+import { formatValue, hexColor } from "./format.js";
 import { overrides, revert } from "../config.js";
 
 const props = defineProps({ entry: Object });
@@ -60,17 +61,20 @@ async function commit(next) {
         ↺
       </button>
       <!-- A param following another export shows the link itself; its value is in the hint. A value of its own ends the link. -->
-      <ValueInput
-        v-if="link"
-        class="linked"
-        :class="{ broken: link.broken }"
-        :type="entry.type"
-        :value="value"
-        :text="`&${link.name}`"
-        :title="`${link.broken ? 'ссылка оборвана, последнее значение' : 'значение'}: ${formatValue(value, entry.type)}; своё значение снимает ссылку`"
-        @commit="commit"
-        @invalid="error = $event"
-      />
+      <div v-if="link" class="color">
+        <!-- A picked color is a value of its own: it ends the link. -->
+        <ColorSwatch v-if="hexColor(value)" :color="hexColor(value)" :live="false" @pick="commit(value.replace(/^#[0-9a-f]{6}/i, $event))" />
+        <ValueInput
+          class="linked"
+          :class="{ broken: link.broken }"
+          :type="entry.type"
+          :value="value"
+          :text="`&${link.name}`"
+          :title="`${link.broken ? 'ссылка оборвана, последнее значение' : 'значение'}: ${formatValue(value, entry.type)}; своё значение снимает ссылку`"
+          @commit="commit"
+          @invalid="error = $event"
+        />
+      </div>
       <ParamEditor v-else :type="entry.type" :rules="entry.rules" :value="value" @commit="commit" @invalid="error = $event" />
     </div>
     <div v-if="error" class="error">

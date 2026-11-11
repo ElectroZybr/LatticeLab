@@ -39,3 +39,8 @@ contextBridge.exposeInMainWorld("wguiFrames", {
   available: () => ipcRenderer.invoke("wgui-shared-frames"),
   onFrame: (callback) => (receiveFrame = callback),
 });
+// The eyedropper: a pixel of this window; `screen` — Chromium's EyeDropper reaches the screen (not on Wayland).
+contextBridge.exposeInMainWorld("wguiColor", {
+  pixel: (x, y) => ipcRenderer.invoke("wgui-pixel", { x, y }),
+  screen: process.env.XDG_SESSION_TYPE !== "wayland",
+});

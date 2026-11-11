@@ -14,3 +14,26 @@ export function formatValue(value, type) {
   if (isNumeric(type) && !Number.isInteger(value)) return String(+value.toPrecision(7));
   return String(value);
 }
+
+// The color of a param written as text: "#rrggbb", maybe followed by the flags of a style ("#7aa2f7 bold"); null
+// for any other value. Lowercase, as the picker gives it.
+export function hexColor(value) {
+  const found = typeof value === "string" && /^(#[0-9a-f]{6})(\s|$)/i.exec(value);
+  return found ? found[1].toLowerCase() : null;
+}
+
+// "#rrggbb" ↔ hue 0..360, saturation and value 0..1: what the picker moves.
+export function hexToHsv(hex) {
+  const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255);
+  const max = Math.max(r, g, b), delta = max - Math.min(r, g, b);
+  const h = !delta ? 0 : max === r ? ((g - b) / delta + 6) % 6 : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4;
+  return { h: h * 60, s: max ? delta / max : 0, v: max };
+}
+
+export function hsvToHex({ h, s, v }) {
+  const channel = (n) => {
+    const k = (n + h / 60) % 6;
+    return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1))));
+  };
+  return `#${[5, 3, 1].map((n) => channel(n).toString(16).padStart(2, "0")).join("")}`;
+}

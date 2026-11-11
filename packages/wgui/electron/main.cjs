@@ -24,6 +24,12 @@ app.commandLine.appendSwitch("class", title);
 // A tab released outside the window opens one after the click has expired; setWindowOpenHandler still limits the address.
 app.commandLine.appendSwitch("disable-popup-blocking");
 
+// Debugging the page from outside (DevTools protocol, scripted checks): WGUI_DEBUG_PORT=9222, loopback only.
+if (process.env.WGUI_DEBUG_PORT) {
+  app.commandLine.appendSwitch("remote-debugging-port", process.env.WGUI_DEBUG_PORT);
+  app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
+}
+
 // A real origin: Dockview moves panels only between windows of one origin, and file:// has none.
 // codeCache: V8 keeps the compiled modules between runs and rebuilds them after an Electron update.
 protocol.registerSchemesAsPrivileged([{ scheme: "wgui", privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } }]);
@@ -195,6 +201,15 @@ function shareFrames(window) {
   if (!handles.connect(process.env.WGUI_HANDLES, process.env.WGUI_TOKEN ?? "", take)) handles = null;
 }
 ipcMain.handle("wgui-shared-frames", () => Boolean(handles));
+
+// The eyedropper over the windows of the page: the color of a point of the asking window, "#rrggbb". Chromium's own
+// EyeDropper sees the whole screen, but cancels at once on Wayland. Bitmaps of Chromium are BGRA on desktops.
+ipcMain.handle("wgui-pixel", async (event, { x, y }) => {
+  const image = await event.sender.capturePage({ x: Math.floor(x), y: Math.floor(y), width: 1, height: 1 });
+  if (image.isEmpty()) return null;
+  const [b, g, r] = image.resize({ width: 1, height: 1 }).toBitmap();
+  return `#${[r, g, b].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+});
 
 app.whenReady().then(async () => {
   // Pages cached before no-store would still load assets of an older build.

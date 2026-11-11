@@ -242,5 +242,9 @@ xmake build -y Wgui.tests && xmake run Wgui.tests
 изменении `package-lock.json`, `npm run build` при изменении исходников). Для работы над вёрсткой — `npm run dev` (без панелей пакетов) в
 `packages/wgui/web`, адрес <http://127.0.0.1:4174>.
 
+Проверка страницы снаружи — `WGUI_DEBUG_PORT=9222` при запуске: Electron открывает DevTools-протокол на loopback
+(`http://127.0.0.1:9222/json/list`), через него скриптом выполняется JS, идут события мыши и снимаются кадры
+(`Runtime.evaluate`, `Input.dispatchMouseEvent`, `Page.captureScreenshot`). Без переменной порта нет.
+
 Запуск, панели, запись параметров, закрытие окна и остановка проверены на Linux (KDE Wayland, NVIDIA).
 Адаптеры Windows и macOS написаны, но не запускались. Целевое устройство — [проект GUI](../../docs/ru/articles/GUI.md).

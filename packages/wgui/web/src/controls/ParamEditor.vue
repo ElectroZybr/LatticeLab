@@ -1,7 +1,8 @@
 <script setup>
 import { computed } from "vue";
+import ColorInput from "./ColorInput.vue";
 import ValueInput from "./ValueInput.vue";
-import { isNumeric, vectorSize } from "./format.js";
+import { hexColor, isNumeric, vectorSize } from "./format.js";
 
 const props = defineProps({ type: String, rules: Object, value: null });
 const emit = defineEmits(["commit", "invalid"]);
@@ -25,6 +26,12 @@ function commitChoice(text) {
     <option v-for="choice in rules.choices" :key="String(choice)">{{ choice }}</option>
   </select>
   <input v-else-if="type === 'bool'" type="checkbox" :checked="!!value" @change="emit('commit', $event.target.checked)" />
+  <ColorInput
+    v-else-if="type === 'string' && hexColor(value)"
+    :value="value"
+    @commit="emit('commit', $event)"
+    @invalid="emit('invalid', $event)"
+  />
   <div v-else-if="size" class="vector">
     <ValueInput
       v-for="index in size"

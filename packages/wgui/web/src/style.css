@@ -250,8 +250,53 @@ code { font-family: var(--font-mono); }
 .row input.linked { color: var(--accent); }
 .row input.linked.broken { color: var(--danger); text-decoration: line-through; }
 .row.invalid input[type="text"] { border-color: var(--danger); }
-.vector, .range, .arguments { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.vector, .range, .color, .arguments { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .range input[type="range"] { flex: 1; min-width: 60px; }
+.color input[type="text"] { flex: 1; width: 0; }
+.swatch {
+  flex: none; width: 28px; height: 24px; padding: 0; cursor: pointer;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: inset 0 0 0 2px var(--bg-secondary);
+}
+.picker {
+  position: fixed; z-index: 1000; display: grid; grid-template-columns: 176px 14px 128px; gap: 8px; padding: 8px;
+  background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
+}
+.picker .sv {
+  position: relative; height: 150px; border-radius: var(--radius-sm); cursor: crosshair; touch-action: none;
+  background-image: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent);
+}
+.picker .hue {
+  position: relative; border-radius: var(--radius-sm); cursor: ns-resize; touch-action: none;
+  background: linear-gradient(to bottom, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+.picker .knob, .picker .mark { position: absolute; border: 2px solid #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5); pointer-events: none; }
+.picker .knob { width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; }
+.picker .mark { left: -2px; right: -2px; height: 6px; margin-top: -3px; border-radius: 3px; }
+.picker .side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.picker .compare { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+.picker .compare span { height: 18px; }
+.picker .compare span + span { cursor: pointer; }
+.picker .channels { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 6px; }
+.picker .channel { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-secondary); }
+.picker .channel span { width: 9px; }
+.picker input[type="text"] { width: 100%; min-width: 0; padding: 2px 4px; font-family: var(--font-mono); font-size: 12px; }
+.picker .hex { display: flex; gap: 4px; }
+.picker .dropper {
+  flex: none; display: grid; place-items: center; width: 26px; padding: 0; cursor: pointer; color: var(--text-secondary);
+  background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.picker .dropper:hover { color: var(--text); }
+.picker .swatches { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; }
+.picker .swatches button { width: 16px; height: 16px; padding: 0; cursor: pointer; border: 1px solid var(--border); border-radius: 3px; }
+/* The eyedropper over the window: the picker steps aside, the loupe shows the color under the cursor. */
+.picker.sampling { background: transparent; border-color: transparent; box-shadow: none; }
+.picker.sampling > :not(.eyedropper) { visibility: hidden; }
+.picker .eyedropper { position: fixed; inset: 0; cursor: crosshair; }
+.picker .loupe {
+  position: fixed; width: 28px; height: 28px; border: 2px solid #fff; border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5), 0 4px 10px rgb(0 0 0 / 0.4); pointer-events: none;
+}
 .arguments input { flex: 1; width: 0; }
 .error { color: var(--danger); font-size: 12px; }
 .readonly { color: var(--text-secondary); font-size: 12px; word-break: break-all; }

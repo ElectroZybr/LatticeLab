@@ -2,6 +2,7 @@
 // `--palette-<name>` on the root of every window, modules' own ones too, and the roles below also take their variables
 // of style.css. Its `style` and enabled snippets: stylesheets after style.css. Without Theme style.css stays.
 import { client } from "./client.js";
+import { hexColor } from "./controls/format.js";
 
 const Roles = {
   bg: "--bg",
@@ -15,6 +16,13 @@ const Roles = {
 };
 
 const colors = new Map(); // variable → color
+
+// The colors of the palette in its order, once each: swatches of the color picker.
+export function paletteColors() {
+  const seen = new Set();
+  for (const [variable, color] of colors) if (variable.startsWith("--palette-")) seen.add(color);
+  return [...seen];
+}
 const windows = new Set();
 let sheets = []; // stylesheets of the theme and the snippets, paths from the application root
 let version = 0; // a change of their files loads them anew
@@ -64,10 +72,6 @@ async function useSheets() {
   for (const view of windows) link(view);
 }
 
-// A style is a text: "#rrggbb", maybe with flags ("#7aa2f7 bold"); only the color matters here.
-function color(value) {
-  return typeof value === "string" ? value.split(" ").find((token) => /^#[0-9a-f]{6}$/i.test(token)) : null;
-}
 
 // A light background asks for light native controls (scrollbars, pickers): `color-scheme` after its lightness.
 function scheme(hex) {
@@ -76,7 +80,7 @@ function scheme(hex) {
 }
 
 function receive(variable, value) {
-  const found = color(value);
+  const found = hexColor(value); // a style: only its color matters here
   if (!found || colors.get(variable) === found) return;
   colors.set(variable, found);
   if (variable === "--bg") colors.set("color-scheme", scheme(found));
