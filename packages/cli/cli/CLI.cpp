@@ -20,6 +20,10 @@ namespace Console {
 
 namespace {
 
+// Colors of the console's own marks in the shared palette: defined when the library loads, so Theme exposes them.
+[[maybe_unused]] const auto ParamStyle = Lattice::TextTheme::system().define("param", TextStyle::rgb(0x28D08A));
+[[maybe_unused]] const auto ActionStyle = Lattice::TextTheme::system().define("action", TextStyle::rgb(0xffff55));
+
 std::string age(std::chrono::nanoseconds time) {
     using namespace std::chrono;
     if (time < 1s) return std::format("{} ms", duration_cast<milliseconds>(time).count());
@@ -99,10 +103,10 @@ std::string formatArguments(std::span<const std::string> names, size_t required)
     return usage.empty() ? usage : std::format(" <mut>{}</>", Lattice::TextMarkup::escape(usage));
 }
 
-// Params whose value is a text style: the theme's and `*color` ones get a preview dot.
+// Params whose value is a text style: those of the palette (Theme) and `*color` ones get a preview dot.
 // An ambiguous export has no owner.
 bool styleParam(const Lattice::TreeView& tree, Lattice::NodeId owner, std::string_view name) {
-    return (tree.contains(owner) && tree.label(owner) == "theme") || name.ends_with("color");
+    return (tree.contains(owner) && tree.label(owner) == "palette") || name.ends_with("color");
 }
 
 // Choice params of the roles ambiguous from `node`, among the exports visible there.
@@ -163,9 +167,6 @@ std::string formatExport(const ExportsView& exports, const Lattice::VisibleExpor
 
 CLI::CLI(ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId context)
     : exports_(exports), tree_(tree), statuses_(statuses) {
-    if (theme_.find("param") == Lattice::TextTheme::InvalidTextStyleId) theme_.add("param", TextStyle::rgb(0x28D08A));
-    if (theme_.find("action") == Lattice::TextTheme::InvalidTextStyleId) theme_.add("action", TextStyle::rgb(0xffff55));
-
     commands_.setExports(exports_);
     commands_.setTree(tree_);
     commands_.setTheme(theme_);

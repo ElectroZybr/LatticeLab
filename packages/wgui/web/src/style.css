@@ -1,35 +1,32 @@
 :root {
+  /* The palette, shared with the console: the params of Theme/palette replace these (theme.js); the rest is derived. */
   --bg: #1b1b1f;
-  --bg-secondary: #161618;
-  --bg-tertiary: #202127;
-
-  --text: rgba(255, 255, 255, 0.86);
-  --text-secondary: rgba(235, 235, 245, 0.6);
-  --text-muted: rgba(235, 235, 245, 0.38);
-
-  --border: #2e2e32;
-
+  --text: #e6edf3;
   --accent: #42b883;
-  --accent-hover: #47c58c;
-  --accent-dim: #42b88311;
-  --accent-drop: #42b88333;
-
-  --warning: #ad8112;
-  --warning-dim: #d49e1708;
-
+  --heading: #17a7cc;
+  --name: #bb9af7;
+  --ok: #28d08a;
+  --warning: #ffff55;
   --danger: #e35d5d;
-  --danger-dim: #e35d5d14;
-
-  --info: #4c8dff;
-  --info-dim: #4c8dff14;
-
-  --code-bg: #24292e;
   --radius: 10px;
-  --radius-sm: 5px;
+
+  --bg-secondary: color-mix(in srgb, var(--bg), black 18%);
+  --bg-tertiary: color-mix(in oklab, var(--bg), white 3.5%);
+  --border: color-mix(in srgb, var(--bg), white 8%);
+
+  --text-secondary: color-mix(in srgb, var(--text) 70%, transparent);
+  --text-muted: color-mix(in srgb, var(--text) 44%, transparent);
+
+  --accent-hover: oklch(from var(--accent) calc(l + 0.04) calc(c * 1.06) h);
+  --accent-dim: color-mix(in srgb, var(--accent) 7%, transparent);
+  --accent-drop: color-mix(in srgb, var(--accent) 20%, transparent);
+  --warning-dim: color-mix(in srgb, var(--warning) 3%, transparent);
+  --scroll-thumb-hover: color-mix(in srgb, var(--text) 23%, transparent);
+
+  --radius-sm: calc(var(--radius) / 2);
   --titlebar-height: 30px;
 
   --font-ui: "Roboto Flex", system-ui, sans-serif;
-  --font-body: "Roboto Flex", system-ui, sans-serif;
   --font-mono: "Roboto Mono", "JetBrains Mono", "Fira Code", monospace;
 
   color-scheme: dark;
@@ -57,7 +54,7 @@ code { font-family: var(--font-mono); }
 /* The thumb follows a variable: Chromium does not repaint it for a :hover on the scrolling element itself. */
 @property --scroll-thumb { syntax: "<color>"; inherits: true; initial-value: transparent; }
 * { --scroll-thumb: transparent; transition: --scroll-thumb 0.8s ease-out; }
-*:hover { --scroll-thumb: rgba(235, 235, 245, 0.2); transition-duration: 0.3s; }
+*:hover { --scroll-thumb: var(--scroll-thumb-hover); transition-duration: 0.3s; }
 ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 4px; }
 
 .workspace { position: relative; display: flex; flex-direction: column; height: 100%; }
@@ -76,12 +73,12 @@ code { font-family: var(--font-mono); }
 .drag-space { flex: 1; min-width: 16px; }
 .connection { color: var(--text-muted); white-space: nowrap; }
 .connection::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; }
-.connection.online::before { background: var(--accent); }
+.connection.online::before { background: var(--ok); }
 .connection.offline::before { background: var(--danger); }
 .window-controls { display: flex; flex: none; height: 100%; -webkit-app-region: no-drag; }
 .window-controls button { all: unset; display: grid; place-items: center; width: 40px; color: var(--text-secondary); cursor: pointer; }
 .window-controls button:hover { background: var(--bg-tertiary); color: var(--text); }
-.window-controls .close:hover { background: var(--danger); color: #fff; }
+.window-controls .close:hover { background: var(--danger); color: white; }
 
 .stage { position: relative; z-index: 1; flex: 1; min-height: 0; }
 .background-layer { position: absolute; inset: var(--titlebar-height) 0 0 0; }
@@ -218,7 +215,7 @@ code { font-family: var(--font-mono); }
 .tree-row .name { font-weight: 500; }
 .tree-row .type { color: var(--text-secondary); margin-left: auto; overflow: hidden; text-overflow: ellipsis; padding-left: 12px; font-size: 12px; }
 .twisty { all: unset; width: 14px; text-align: center; color: var(--text-secondary); cursor: pointer; flex: none; }
-.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
 .dot.connecting, .dot.stalled { background: var(--warning); }
 .dot.lost, .dot.failed { background: var(--danger); }
 .dot.left, .dot.offline { background: var(--text-muted); }
@@ -228,10 +225,10 @@ code { font-family: var(--font-mono); }
 
 .inspector { padding: 14px 16px; }
 .inspector > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 14px; }
-.inspector > header b { font-size: 16px; font-weight: 600; }
+.inspector > header b { font-size: 16px; font-weight: 600; color: var(--name); }
 .inspector > header span { color: var(--text-secondary); }
 .inspector > header code { width: 100%; color: var(--text-secondary); font-size: 11.5px; word-break: break-all; }
-.inspector h4 { margin: 16px 0 6px; font-size: 11px; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.07em; }
+.inspector h4 { margin: 16px 0 6px; font-size: 11px; font-weight: 600; color: var(--heading); text-transform: uppercase; letter-spacing: 0.07em; }
 .row { display: grid; grid-template-columns: minmax(90px, 38%) 1fr; align-items: center; gap: 4px 12px; min-height: 30px; }
 .row.action { grid-template-columns: auto 1fr; margin-bottom: 5px; }
 .row label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }

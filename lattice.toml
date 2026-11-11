@@ -1,5 +1,6 @@
 [Startup]
 StdIo = "on"
+Theme = "on"
 Nodes = "on"
 ClassicMD.Universe1 = "on"
 Graphics.main = "on"

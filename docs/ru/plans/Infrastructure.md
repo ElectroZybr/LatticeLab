@@ -67,6 +67,10 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
   - [ ] `Spheres` и меш сцены принимают общие входы — таблицы колонок и меш, без `ParticleSourceAPI` и `BoundarySourceAPI`
   - [ ] Объекты сцены для частиц и сосуда объявляет слой симуляции (ClassicMD или свой пакет — решить) реализациями каталога сцены; `config/Scene.toml` работает как раньше
   - [ ] Рёбра `Graphics → Boundaries` и `Graphics → ParticleDynamics` убраны из графа, тесты Graphics без `Boundaries.cpu`
+- [ ] **Nodes без CLI** — сеть нод не знает о консоли: удалённые команды и сессии CLI — в адаптере `Nodes-cli`, как `Graphics-wgui` для рендера ([граф](../Dependencies.md#нарушения)).
+  - [ ] `Nodes` даёт канал байтов между нодами (открыть к ноде по имени, сообщения, закрытие) и запрос «выполнить с другой ноды» без типов `Console::*`; протокол сессий `Network.hpp` обобщён
+  - [ ] Пакет `Nodes-cli` → `Nodes`, `CLI`: `Session`, `Sessions`, `ChannelTerminal`, `CaptureTerminal`, выполнение удалённых строк через `CommandDispatcher`, действие `session`; для пользователя всё как раньше
+  - [ ] Ребро `Nodes → CLI` убрано из графа, `Nodes` и `Nodes.tests` не подключают `CLI.core`; `session` между двумя нодами (`Nodes.second = "on"`) работает
 - [x] **Wgpu ниже Data** — снять цикл Transfer → Wgpu → Data → Transfer ([граф](../Dependencies.md#нарушения)).
 - [x] **Контракты источников симуляции** — рендер берёт частицы и границы по отдельности, опубликованными данными.
 - [x] **Граничные условия и Domain — в `libs/boundaries`** — обвязка стенок нужна любой симуляции частиц, а не только MD.

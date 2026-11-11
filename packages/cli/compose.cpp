@@ -25,8 +25,6 @@ extern "C" void compose(NodeBuild root) {
 
     // Shared: Nodes finds it for `session` and builds the terminals of sessions other nodes open here.
     auto cli = root.constructShared<Console::CLI>(root.exports(), root.tree(), root.statuses(), root.id());
-    auto theme = root.branch("theme");
-    for (auto& entry : cli->theme().entries()) theme.param(entry.name, entry.style);
 
     cli.globalAction("ls", &Console::CLI::showList);
     cli.globalAction("help", &Console::CLI::showHelp);

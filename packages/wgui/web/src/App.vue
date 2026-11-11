@@ -11,6 +11,7 @@ import { isAreaText } from "./areas.js";
 import { createCollapse } from "./collapse.js";
 import { decodeGrid, decodeWindow, defaultEdge, encodeGrid, encodeWindow, holeIdOf, isHole } from "./gridText.js";
 import { useClient } from "./useClient.js";
+import { themeWindow } from "./theme.js";
 
 // Colors live in style.css as overrides of this theme's variables, so they follow a panel into its own window.
 const theme = { ...themeAbyss, name: "lattice", dndOverlayBorder: "2px solid var(--accent)", dndTabIndicator: "line" };
@@ -449,6 +450,7 @@ watch(
       const saved = savedPopouts.get(group.panels[0]?.id);
       const name = saved?.name ?? `popout-${crypto.randomUUID().slice(0, 8)}`;
       popouts.set(name, opened);
+      themeWindow(opened);
       opened.wguiWindow?.setName(name);
       if (saved) opened.wguiWindow?.restore({ state: saved.state });
       watchDrags(opened.document);

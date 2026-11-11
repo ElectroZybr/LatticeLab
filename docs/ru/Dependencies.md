@@ -12,7 +12,7 @@
 | Слой | Цвет | Модули |
 | --- | --- | --- |
 | Симуляция | оранжевый | ClassicMD |
-| Инфраструктурные пакеты | фиолетовый | Graphics, Nodes, Shell, Serialization, StdIo, Actions, CLI, Checks, Wgui, Lattice-wgui, Graphics-wgui |
+| Инфраструктурные пакеты | фиолетовый | Graphics, Nodes, Shell, Serialization, StdIo, Actions, CLI, Checks, Theme, Wgui, Lattice-wgui, Graphics-wgui |
 | Библиотеки симуляции | зелёный | Integrators, ForceFields, ParticleDynamics, Boundaries |
 | Инфраструктура | голубой | Algorithms, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async |
 | Ядро Lattice | серый пунктир | Lattice — внешний, runtime |
@@ -28,7 +28,8 @@
   (`Table`, `Exception`, `PipelineAPI`…), которые берут библиотеки, и библиотеки Lattice
   (`lattice-logger`, `lattice-sysinfo`, `lattice-test`, `lbm-runner`) не рисуются.
 - Пунктир — нарушение (ниже). «слой» — ребро, запрещённое слоями. «цикл» — нижний модуль
-  подключает верхний; модуль стоит там, где должен быть после исправления.
+  подключает верхний; модуль стоит там, где должен быть после исправления. «интерфейс» —
+  функциональный пакет зависит от интерфейса (CLI, Wgui): связь с интерфейсом — адаптер-пакет.
 - Адаптер `<пакет>-wgui` без своего кода зависит от базового пакета только метаданными
   `lattice_package`, а не `add_deps`; такое ребро тоже рисуется: без базового пакета адаптер не загружается.
 - Строки `~~~` только раскладывают: симуляция — над пакетами, инфраструктурные пакеты — над
@@ -47,12 +48,13 @@ flowchart TD
     Graphics --> Shell & Machine
     Graphics -. слой .-> Boundaries
     Graphics -. слой .-> ParticleDynamics
-    Nodes --> Machine & Transfer & Control & Fabric & Topology & CLI & StdIo
+    Nodes --> Machine & Transfer & Control & Fabric & Topology & StdIo
+    Nodes -. интерфейс .-> CLI
     Serialization --> StdIo & Data
     Serialization -. цикл .- StdIo
     Shell --> Actions
     Actions --> StdIo
-    StdIo & CLI & Checks --> Lattice
+    StdIo & CLI & Checks & Theme --> Lattice
     Wgui --> Actions
     Lattice-wgui --> Wgui
     Graphics-wgui --> Wgui & Graphics
@@ -60,7 +62,7 @@ flowchart TD
 
     %% симуляция над пакетами, инфраструктурные пакеты над библиотеками
     ClassicMD ~~~ Graphics & Nodes
-    StdIo & Actions & CLI & Checks & Wgui ~~~ Integrators & ForceFields & Algorithms & Geometry
+    StdIo & Actions & CLI & Checks & Theme & Wgui ~~~ Integrators & ForceFields & Algorithms & Geometry
 
     Integrators --> ParticleDynamics
     ForceFields --> Boundaries
@@ -82,7 +84,7 @@ flowchart TD
     Tasks ~~~ Lattice
 
     class ClassicMD simulation
-    class Graphics,Nodes,Shell,Serialization,StdIo,Actions,CLI,Checks,Wgui,Lattice-wgui,Graphics-wgui infrapackage
+    class Graphics,Nodes,Shell,Serialization,StdIo,Actions,CLI,Checks,Theme,Wgui,Lattice-wgui,Graphics-wgui infrapackage
     class Integrators,ForceFields,ParticleDynamics,Boundaries simlib
     class Algorithms,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async infra
     class Lattice core
@@ -94,4 +96,5 @@ flowchart TD
 | --- | --- | --- |
 | `Graphics → Boundaries` | Инфраструктурный пакет зависит от библиотеки симуляции: `SdfMesh` строит сетку по программе формы (`Program`, `GpuGeometry`, WGSL расстояния), `composeWalls` ищет `BoundarySourceAPI`; тесты — `Boundaries.cpu` | [Graphics без библиотек симуляции](plans/Infrastructure.md#границы-модулей) |
 | `Graphics → ParticleDynamics` | Инфраструктурный пакет зависит от библиотеки симуляции: `composeSpheres` ищет `ParticleSourceAPI` | [Graphics без библиотек симуляции](plans/Infrastructure.md#границы-модулей) |
+| `Nodes → CLI` | Функциональный пакет зависит от интерфейса: сеть нод выполняет удалённые строки через `CommandDispatcher` и `CaptureTerminal`, сессии — `cli/Remote.hpp`, `cli/Terminal.hpp`, терминалы в ветке CLI, действие `session` вызывает `CLI::openSession` | [Nodes без CLI](plans/Infrastructure.md#границы-модулей) |
 | `StdIo → Serialization` | Цикл StdIo ⇄ Serialization: `StdIo` подключает `Serialization.core` ради `Serializer`, тот — `stdio/IOSubsystem.hpp`; так же `Serialization.tests` подключает `StdIo` | [Serialization — свой пакет](plans/Infrastructure.md#границы-модулей) |
