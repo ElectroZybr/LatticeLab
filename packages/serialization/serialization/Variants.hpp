@@ -15,8 +15,9 @@ namespace Serialization {
 /**
  * Sections of the project configuration and the files that define them. A section is the outermost table of a file
  * that holds values of its own (`[Theme.palette]`, `[ClassicMD]`); a section defined by several files has variants,
- * one of them chosen. Files come from roots in order: the packages' own folders (their file is the variant
- * `default`), the project, the user; a later root replaces a variant of the same name. Every `.toml`, `.yaml` and
+ * one of them chosen. Files come from roots in order: the packages' own folders (their variant is chosen
+ * when nothing else is), the project, the user; a later root replaces a variant of the same name. Every `.toml`,
+ * `.yaml` and
  * `.json` below a root is read, except files whose top keys name no branch of the runtime: those are data (key
  * bindings, tables), read by whoever names them. Values are read when a section is applied, not when indexed.
  */
@@ -28,7 +29,7 @@ public:
     };
 
     struct Source {
-        std::string name;           // `default` for a package's file, else the file's stem
+        std::string name;           // the file's stem: a package names its variant by naming its file
         std::filesystem::path file; // absolute: read later, whatever the current folder is then
         std::string shown;          // as found, for messages
         bool package = false;

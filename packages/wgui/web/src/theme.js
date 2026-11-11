@@ -18,7 +18,7 @@ const colors = new Map(); // variable → color
 const windows = new Set();
 let sheets = []; // stylesheets of the theme and the snippets, paths from the application root
 let version = 0; // a change of their files loads them anew
-let followed = null; // the Theme node
+let followed = null; // the Theme node and its palette, `theme/palette` ids
 let unwatch = [];
 
 const paint = (view) => {
@@ -69,11 +69,21 @@ function color(value) {
   return typeof value === "string" ? value.split(" ").find((token) => /^#[0-9a-f]{6}$/i.test(token)) : null;
 }
 
+// A light background asks for light native controls (scrollbars, pickers): `color-scheme` after its lightness.
+function scheme(hex) {
+  const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5 ? "light" : "dark";
+}
+
 function receive(variable, value) {
   const found = color(value);
   if (!found || colors.get(variable) === found) return;
   colors.set(variable, found);
-  for (const view of windows) view.document.documentElement.style.setProperty(variable, found);
+  if (variable === "--bg") colors.set("color-scheme", scheme(found));
+  for (const view of windows) {
+    view.document.documentElement.style.setProperty(variable, found);
+    if (variable === "--bg") view.document.documentElement.style.setProperty("color-scheme", colors.get("color-scheme"));
+  }
 }
 
 async function watchExports(id, take) {
@@ -86,11 +96,12 @@ async function watchExports(id, take) {
     }
 }
 
-// Theme: its params are the palette, `style` and a flag per snippet.
-async function follow(theme) {
+// Theme: its params are `style`, a flag per snippet and the choice of the palette; the colors are params of its child
+// `palette` (the section [Theme.palette] of the configuration).
+async function follow(theme, palette, key) {
   for (const stop of unwatch) stop();
   unwatch = [];
-  followed = theme?.id ?? null;
+  followed = key;
   chosen.style = "default";
   chosen.snippets.clear();
   if (!theme) return useSheets();
@@ -105,18 +116,25 @@ async function follow(theme) {
         chosen.snippets.set(entry.name, value === true);
         useSheets();
       };
-    // Colors, also those without one yet (`scene = default`): a value that is no color is skipped.
-    if (typeof entry.value !== "string") return null;
-    return (value) => {
-      receive(`--palette-${entry.name}`, value);
-      if (Roles[entry.name]) receive(Roles[entry.name], value);
-    };
+    return null;
   });
+  if (!palette) return;
+  // Colors: a value that is no color is skipped.
+  await watchExports(palette.id, (entry) =>
+    typeof entry.value !== "string"
+      ? null
+      : (value) => {
+          receive(`--palette-${entry.name}`, value);
+          if (Roles[entry.name]) receive(Roles[entry.name], value);
+        },
+  );
 }
 
 // The node is found anew when the tree changes: the package may come later or go.
 client.subscribe(() => {
   const { nodes, connected } = client.getState();
   const theme = connected ? nodes.find((node) => node.type === "Theme") : null;
-  if ((theme?.id ?? null) !== followed) follow(theme);
+  const palette = theme ? nodes.find((node) => node.parent === theme.id && node.name === "palette") : null;
+  const key = theme ? `${theme.id}/${palette?.id ?? ""}` : null;
+  if (key !== followed) follow(theme, palette, key);
 });

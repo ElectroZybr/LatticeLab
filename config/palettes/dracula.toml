@@ -1,5 +1,5 @@
 # Dracula: dark with vivid colors (draculatheme.com).
-[Theme]
+[Theme.palette]
 bg    = "#282a36"
 light = "#f8f8f2"
 acc   = "#bd93f9"

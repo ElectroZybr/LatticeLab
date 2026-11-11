@@ -1,0 +1,16 @@
+# Monokai (monokai.pro, the classic one): warm olive-black, vivid green, cyan, violet and pink.
+[Theme.palette]
+bg     = "#272822"
+light  = "#f8f8f2"
+acc    = "#a6e22e"
+h      = "#66d9ef bold"
+h2     = "#ae81ff bold"
+a      = "#ae81ff"
+a2     = "#66d9ef"
+ok     = "#a6e22e"
+wrn    = "#e6db74"
+err    = "#f92672"
+mut    = "#75715e"
+mut2   = "#90908a dim"
+param  = "#a6e22e"
+action = "#fd971f"

@@ -46,6 +46,18 @@ public:
     /// What loading skipped: values that were refused, keys that name nothing.
     const std::vector<std::string>& warnings() const { return warnings_; }
 
+    /// The user's values that differ from the configuration: `params` — id → what the configuration gives (the project
+    /// layer, else the composition's default); `sections` — node of a section with variants → `{path, count}` of the
+    /// user's values below it, what saveVariant would keep.
+    Lattice::Object overrides() const;
+    /// Back to what the configuration gives: the user's value goes.
+    void revert(int64_t id);
+    /// The user's values of a section and its chosen variant as a new variant in `user/config/`, chosen: the values
+    /// are the configuration's now, no longer the user's. The same name again rewrites that variant.
+    void saveVariant(std::string path, std::string name);
+    /// Grows with every change of the user's values or of what the configuration gives them.
+    uint64_t changes() const noexcept { return revision_ + baselines_; }
+
 private:
     struct Layer {
         Lattice::Object tree;
@@ -68,7 +80,13 @@ private:
     std::filesystem::path packagesDirectory_ = "packages"; // each package's `config/` holds its defaults
     std::filesystem::path userConfigDirectory_ = "user/config";
     Variants variants_;
-    std::unordered_map<Lattice::ExportId, std::string> choices_; // choice params of sections with variants → path
+    /// A choice param of a section with variants: its path and the node it addresses (the param is on that node, or
+    /// on its parent for a child's section: `Theme/palette` chooses for `[Theme.palette]`).
+    struct Choice {
+        std::string path;
+        Lattice::NodeId node = Lattice::InvalidNodeId;
+    };
+    std::unordered_map<Lattice::ExportId, Choice> choices_;
     std::filesystem::path path_;
     std::optional<Document> document_;
 
@@ -82,6 +100,9 @@ private:
     uint64_t observer_;
     uint64_t builds_;
     std::unordered_map<Lattice::ExportId, Lattice::Value> overrides_;
+    /// What the configuration gives a param: its value once the project layer is applied, the user's not yet.
+    std::unordered_map<Lattice::ExportId, Lattice::Value> baseline_;
+    uint64_t baselines_ = 0; // changes of baseline_ after loading
     std::unordered_map<Lattice::NodeId, uint64_t> declarations_;
     /// What the user layer wrote to a table — a path, not the rows read from it — by node.
     std::unordered_map<Lattice::NodeId, std::pair<uint64_t, Lattice::Value>> tables_;
@@ -105,8 +126,17 @@ private:
     Lattice::ParamResult write(Lattice::ExportId id, const Lattice::Value& value);
     void built();
     void loadProject();
+    std::vector<Variants::Root> roots() const;
+    /// Takes what the configuration gives the params from `since` (below `owners`, when given) as their baseline.
+    void remember(Lattice::ExportId since, const std::unordered_set<Lattice::NodeId>* owners = nullptr);
+    /// Nodes of a section with variants: the owners of its choice params.
+    std::unordered_set<Lattice::NodeId> sectionNodes(const std::string& path) const;
+    bool below(Lattice::ExportId id, const std::unordered_set<Lattice::NodeId>& owners) const;
+    /// Every param of a node and its children, as a configuration writes them (choices left out).
+    Lattice::Object snapshot(Lattice::NodeId owner) const;
     void apply(const Layer& layer, Since since);
-    /// The choice of a section with variants on the node it addresses, named after the section.
+    /// The choice of a section with variants, named after the section's last key: on the node it addresses, or on its
+    /// parent when that node is a child of a branch (as a slot's choice).
     void choice(Lattice::NodeId owner, const std::string& path);
     Lattice::ParamResult choose(const std::string& path, const std::string& name);
     /// Writes `tree` to every node it names, old or new: as the project layer or as the user's.

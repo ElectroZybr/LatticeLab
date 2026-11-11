@@ -52,6 +52,17 @@ extern "C" void compose(NodeBuild root) {
     serializer.action("status", [](Serialization::Serializer& self, Lattice::ActionContext& context) {
         context.emit(self.status());
     });
+    // The user's values against the configuration: interfaces show a way back (revert) and keep them as a variant.
+    serializer.action("overrides", [](Serialization::Serializer& self, Lattice::ActionContext& context) {
+        context.emit(Lattice::Value{self.overrides()});
+    });
+    serializer.action("revert", &Serialization::Serializer::revert, {"param"});
+    serializer.action("saveVariant", &Serialization::Serializer::saveVariant, {"section", "name"});
+    nodes.exports.accessor<int64_t>(
+        serializer.id(), "changes", [self = serializer.get()] { return int64_t(self->changes()); },
+        [](const int64_t&) {
+            return Lattice::reject(Lattice::ParamError::Invalid, "changes are counted, not written");
+        });
 }
 
 // The IO reads with the parsers currently below the branch.

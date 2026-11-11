@@ -6,7 +6,7 @@ export const panel = { kind: "inspector", title: "Инспектор", icon: Sli
 
 <script setup>
 import { computed, ref, watch } from "vue";
-import { client, useClient } from "wgui";
+import { client, overrides, saveVariant, useClient } from "wgui";
 import ActionRow from "./ActionRow.vue";
 import { ParamRow } from "wgui";
 
@@ -18,8 +18,24 @@ let latest = 0;
 const params = computed(() => node.value?.exports.filter((entry) => entry.kind === "param") ?? []);
 const actions = computed(() => node.value?.exports.filter((entry) => entry.kind === "action") ?? []);
 
+// A section with variants with the user's values below it: they can become a variant of their own.
+const section = computed(() => (node.value ? overrides.sections.get(node.value.id) : null));
+const variantName = ref(null); // the name being typed, null while not saving
+const saveError = ref(null);
+async function save() {
+  const name = variantName.value?.trim();
+  if (!name) return;
+  try {
+    await saveVariant(section.value.path, name);
+    variantName.value = null;
+    saveError.value = null;
+  } catch (failure) {
+    saveError.value = failure.message;
+  }
+}
+
 watch(
-  () => [state.value.selected, state.value.revision, state.value.connected],
+  () => [state.value.selected, state.value.revision, state.value.connected, overrides.saved],
   async ([selected, , connected]) => {
     if (selected === null || !connected) return;
     const request = ++latest;
@@ -48,6 +64,17 @@ watch(
       <span>{{ node.implementation || node.type }}</span>
       <code>{{ node.path }}</code>
     </header>
+    <div v-if="section" class="variant">
+      <span>Изменено: {{ section.count }} — не в конфиге</span>
+      <template v-if="variantName === null">
+        <button @click="variantName = ''">Сохранить как вариант…</button>
+      </template>
+      <form v-else @submit.prevent="save">
+        <input v-model="variantName" placeholder="имя варианта" autofocus @keydown.esc="variantName = null" />
+        <button type="submit" :disabled="!variantName.trim()">Сохранить</button>
+      </form>
+      <p v-if="saveError" class="error">{{ saveError }}</p>
+    </div>
     <section v-if="params.length">
       <h4>Параметры</h4>
       <ParamRow v-for="entry in params" :key="entry.id" :entry="entry" />

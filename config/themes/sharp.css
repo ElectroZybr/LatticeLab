@@ -1,7 +1,7 @@
 /* Sharp: no rounding, crisp borders, a thick marker on the active tab. */
 :root {
   --radius: 0px;
-  --border: color-mix(in srgb, var(--bg), white 15%);
+  --border: color-mix(in oklab, var(--bg), var(--text) 16%);
 }
 * { transition: none !important; }
 .dv-groupview { box-shadow: 0 0 0 1px var(--border); }

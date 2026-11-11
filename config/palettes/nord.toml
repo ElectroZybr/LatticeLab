@@ -1,5 +1,5 @@
 # Nord: cold blue-grey (nordtheme.com).
-[Theme]
+[Theme.palette]
 bg    = "#2e3440"
 light = "#e5e9f0"
 acc   = "#88c0d0"

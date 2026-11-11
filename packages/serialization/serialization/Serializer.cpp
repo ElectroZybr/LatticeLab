@@ -271,6 +271,7 @@ void Serializer::built() {
     try {
         retryWaiting();
         apply(project_, since);
+        remember(since.exports);
         apply(user_, since);
     } catch (const std::exception& error) { warn(std::format("configuration of new nodes: {}", error.what())); }
     seen_ = {nodes_.registry.lastGeneration(), nodes_.exports.size()};
@@ -292,7 +293,7 @@ void Serializer::apply(const Layer& layer, Since since) {
     visit(root_, layer.tree, {}, {layer, since});
 }
 
-void Serializer::loadProject() {
+std::vector<Variants::Root> Serializer::roots() const {
     std::vector<Variants::Root> roots;
     std::error_code error;
     std::vector<std::filesystem::path> packages;
@@ -304,33 +305,44 @@ void Serializer::loadProject() {
     for (auto& folder : packages) roots.push_back({std::move(folder), true});
     roots.push_back({projectDirectory_, false});
     roots.push_back({userConfigDirectory_, false});
+    return roots;
+}
+
+void Serializer::loadProject() {
+    // Absolute: a variant saved later lands in the same folders whatever the current folder is then.
+    for (auto* folder : {&packagesDirectory_, &projectDirectory_, &userConfigDirectory_})
+        *folder = std::filesystem::absolute(*folder);
     std::vector<std::string> warnings;
     const auto branch = [this](std::string_view key) {
         return type(key) != InvalidBlueprintId || named(root_, key) != InvalidNodeId;
     };
-    variants_.index(roots, io_, branch, warnings);
+    variants_.index(roots(), io_, branch, warnings);
     variants_.compose(io_, project_.tree, project_.origins, warnings);
     for (auto& warning : warnings) warn(std::move(warning));
 }
 
 void Serializer::choice(NodeId owner, const std::string& path) {
-    // Named after the section: `[Theme]` — `theme`, `[ClassicMD]` — `classicmd`.
-    std::string name = variants_.find(path)->keys.back();
+    // Named after the section: `[Theme]` — `theme`, `[ClassicMD]` — `classicmd`, `[Theme.palette]` — `palette`.
+    const auto& keys = variants_.find(path)->keys;
+    std::string name = keys.back();
     std::ranges::transform(name, name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    if (const auto existing = nodes_.exports.find(owner, name); existing != InvalidExportId) {
+    // A child's section is chosen on its parent, next to the other choices there, as a slot is.
+    const auto parent = nodes_.registry.require(owner).parent;
+    const auto holder = keys.size() > 1 && parent != InvalidNodeId ? parent : owner;
+    if (const auto existing = nodes_.exports.find(holder, name); existing != InvalidExportId) {
         if (!choices_.contains(existing) && warned_.insert("choice of " + path).second)
             warn(std::format("'{}' has variants, but its node has a param '{}' of its own: no choice", path, name));
         return;
     }
     const auto id = nodes_.exports.accessor<std::string>(
-        owner, name,
+        holder, name,
         [this, path] {
             const auto* section = variants_.find(path);
             return section ? section->chosen : std::string{};
         },
         [this, path](const std::string& name) { return choose(path, name); },
         [this, path] { return variants_.options(path); });
-    choices_.emplace(id, path);
+    choices_.emplace(id, Choice{path, owner});
 }
 
 ParamResult Serializer::choose(const std::string& path, const std::string& name) {
@@ -357,21 +369,13 @@ ParamResult Serializer::choose(const std::string& path, const std::string& name)
         return inner;
     };
     applyTree(nest(std::move(values)), true);
-    // The user's values below the section's nodes again, over the variant.
-    std::unordered_set<NodeId> owners;
-    for (const auto& [id, chosen] : choices_)
-        if (chosen == path)
-            if (const auto* entry = nodes_.exports.get(id)) owners.insert(entry->owner);
+    // What the configuration gives the section now; the user's values below its nodes again, over the variant.
+    const auto owners = sectionNodes(path);
+    remember(0, &owners);
+    ++baselines_;
     std::vector<std::pair<ExportId, Value>> mine;
-    for (const auto& [id, value] : overrides_) {
-        const auto* entry = nodes_.exports.get(id);
-        if (!entry || choices_.contains(id)) continue;
-        for (auto owner = entry->owner; owner != InvalidNodeId; owner = nodes_.registry.require(owner).parent)
-            if (owners.contains(owner)) {
-                mine.emplace_back(id, value);
-                break;
-            }
-    }
+    for (const auto& [id, value] : overrides_)
+        if (!choices_.contains(id) && below(id, owners)) mine.emplace_back(id, value);
     const bool wasApplying = std::exchange(applying_, true);
     for (const auto& [id, value] : mine) (void)write(id, value);
     applying_ = wasApplying;
@@ -472,6 +476,153 @@ Object Serializer::layer(NodeId owner) {
     return result;
 }
 
+void Serializer::remember(ExportId since, const std::unordered_set<NodeId>* owners) {
+    for (ExportId id = since; id < nodes_.exports.size(); ++id) {
+        const auto* entry = nodes_.exports.get(id);
+        if (!entry || entry->owner == InvalidNodeId || entry->kind != ExportKind::Param) continue;
+        if (!below(id, owners ? *owners : std::unordered_set<NodeId>{root_})) continue;
+        try {
+            baseline_.insert_or_assign(id, saved(id));
+        } catch (const std::exception&) {} // unreadable: no way back to it
+    }
+}
+
+std::unordered_set<NodeId> Serializer::sectionNodes(const std::string& path) const {
+    std::unordered_set<NodeId> owners;
+    for (const auto& [id, chosen] : choices_)
+        if (const auto* entry = nodes_.exports.get(id);
+            chosen.path == path && entry && entry->owner != InvalidNodeId && nodes_.registry.get(chosen.node))
+            owners.insert(chosen.node);
+    return owners;
+}
+
+bool Serializer::below(ExportId id, const std::unordered_set<NodeId>& owners) const {
+    const auto* entry = nodes_.exports.get(id);
+    if (!entry) return false;
+    for (auto owner = entry->owner; owner != InvalidNodeId; owner = nodes_.registry.require(owner).parent)
+        if (owners.contains(owner)) return true;
+    return false;
+}
+
+Object Serializer::overrides() const {
+    Object params;
+    for (const auto& [id, value] : overrides_) {
+        const auto base = baseline_.find(id);
+        const auto* entry = nodes_.exports.get(id);
+        if (base == baseline_.end() || !entry || entry->owner == InvalidNodeId) continue;
+        // The configuration's own value written again is no change of the user's.
+        if (value.toString() == base->second.toString()) continue;
+        params.emplace(std::to_string(id), copy(base->second));
+    }
+    Object sections;
+    for (const auto& [choice, section] : choices_) {
+        const auto* entry = nodes_.exports.get(choice);
+        if (!entry || entry->owner == InvalidNodeId || !nodes_.registry.get(section.node)) continue;
+        const std::unordered_set<NodeId> node{section.node};
+        int64_t count = 0;
+        for (const auto& [id, value] : params)
+            if (const auto param = ExportId(std::stoul(id)); !choices_.contains(param) && below(param, node)) ++count;
+        if (count) sections.emplace(std::to_string(section.node), Object{{"path", section.path}, {"count", count}});
+    }
+    return Object{{"params", std::move(params)}, {"sections", std::move(sections)}};
+}
+
+void Serializer::revert(int64_t id) {
+    checkRoot();
+    const auto param = ExportId(id);
+    const auto base = baseline_.find(param);
+    if (!overrides_.contains(param) || base == baseline_.end()) return;
+    {
+        // The configuration's value: not the user's, the override is dropped below.
+        struct Restore {
+            bool& project;
+            bool previous;
+            ~Restore() { project = previous; }
+        } restore{applyingProject_, std::exchange(applyingProject_, true)};
+        if (const auto result = write(param, base->second); !result)
+            throw Error("'{}' does not take its configured value: {}", nodes_.exports.get(param)->name,
+                        result.rejection().message);
+    }
+    nodes_.exports.reset(param);
+}
+
+void Serializer::saveVariant(std::string path, std::string name) {
+    checkRoot();
+    auto* section = variants_.find(path);
+    if (!section) throw Error("'{}' is no section with variants", path);
+    if (name.empty() ||
+        !std::ranges::all_of(name, [](unsigned char c) { return std::isalnum(c) || c == '-' || c == '_'; }))
+        throw Error("'{}' is no name for a variant: letters, digits, '-' and '_'", name);
+    const auto file = (userConfigDirectory_ / [&] {
+        std::string folder = path;
+        std::ranges::replace(folder, '.', '/');
+        std::ranges::transform(folder, folder.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        return folder;
+    }() / (name + ".toml"));
+    if (const auto same = std::ranges::find(section->sources, name, &Variants::Source::name);
+        same != section->sources.end() && same->file != file)
+        throw Error("'{}' is a variant of {} already", name, same->shown);
+
+    // Self-contained: every value of the section as it is now, the user's ones included — the file needs no default
+    // under it and can be given to someone else.
+    const auto owners = sectionNodes(path);
+    if (owners.empty()) throw Error("'{}' has no node to save", path);
+    std::vector<ExportId> mine;
+    for (const auto& [id, value] : overrides_)
+        if (!choices_.contains(id) && below(id, owners)) mine.push_back(id);
+    Object values;
+    for (const auto owner : owners)
+        for (auto& [key, value] : snapshot(owner)) values.insert_or_assign(key, std::move(value));
+    Object tree = std::move(values);
+    for (auto key = section->keys.rbegin(); key != section->keys.rend(); ++key)
+        tree = Object{{*key, Value{std::make_shared<Object>(std::move(tree))}}};
+    std::filesystem::create_directories(file.parent_path());
+    io_.write(file, Document{std::move(tree)});
+
+    // The new file among the variants, every choice kept.
+    std::map<std::string, std::string> kept;
+    for (const auto& [where, known] : variants_.sections()) kept.emplace(where, known.chosen);
+    std::vector<std::string> warnings;
+    const auto branch = [this](std::string_view key) {
+        return type(key) != InvalidBlueprintId || named(root_, key) != InvalidNodeId;
+    };
+    variants_.index(roots(), io_, branch, warnings);
+    for (const auto& [where, choice] : kept)
+        if (auto* known = variants_.find(where); known && std::ranges::contains(variants_.options(where), choice))
+            known->chosen = choice;
+    for (auto& warning : warnings) warn(std::move(warning));
+
+    // Choose it as the user would: the choice is the user's, the values are the variant's now.
+    for (const auto& [choice, chosenPath] : choices_)
+        if (chosenPath.path == path) {
+            // Saved again under the chosen name: its values are already applied.
+            if (variants_.find(path)->chosen == name) break;
+            if (const auto result = write(choice, Value{name}); !result)
+                throw Error("'{}' not chosen: {}", name, result.rejection().message);
+            break;
+        }
+    for (const auto id : mine) {
+        if (overrides_.erase(id)) ++revision_;
+        if (nodes_.exports.get(id)) baseline_.insert_or_assign(id, saved(id));
+    }
+    ++baselines_;
+}
+
+Object Serializer::snapshot(NodeId owner) const {
+    Object result;
+    for (const auto id : nodes_.exports.owned(owner)) {
+        const auto* entry = nodes_.exports.get(id);
+        if (!entry || entry->kind != ExportKind::Param || entry->accessor && choices_.contains(id)) continue;
+        try {
+            result.insert_or_assign(entry->name, saved(id));
+        } catch (const std::exception&) {} // unreadable: not saved
+    }
+    for (const auto child : nodes_.registry.children(owner))
+        if (const auto& node = nodes_.registry.require(child); node.state == NodeState::Active && !node.name.empty())
+            if (auto inner = snapshot(child); !inner.empty()) result.insert_or_assign(node.name, std::move(inner));
+    return result;
+}
+
 void Serializer::warn(std::string text) {
     // Configuration applies again to every new node: a skipped key is reported once.
     if (!warned_.insert(text).second) return;
@@ -495,6 +646,7 @@ void Serializer::load(std::optional<std::string> path) {
         loadProject();
         loaded_ = true;
         apply(project_, {});
+        remember(0);
     }
     loaded_ = true;
     const std::filesystem::path input =
@@ -722,6 +874,14 @@ void Serializer::param(NodeId owner, ExportId id, const std::string& name, const
         return;
     }
     const auto* branch = asObject(supplied);
+    // The choice of a child's variants takes a name; a table under its key is the child's, whatever its keys are (a
+    // color `light` is no variant `light`).
+    if (branch && choices_.contains(id)) {
+        if (const auto child = named(owner, name);
+            child != InvalidNodeId && nodes_.registry.require(child).state == NodeState::Active)
+            visit(child, *branch, path, scope);
+        return;
+    }
     const auto choices = branch ? nodes_.exports.rules(id).choices : std::vector<Value>{};
     if (!branch || choices.empty()) {
         if (id >= scope.since.exports) assign(id, supplied, path, scope);

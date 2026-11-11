@@ -706,16 +706,18 @@ settings.iterations = 9
                  .require<Object>()
                  .at("first")
                  .require<Object>()
+                 .at("Settings")
+                 .require<Object>()
                  .at("settings")
                  .require<Object>()
                  .at("dt")
                  .get<double>() == 4.0),
-            "The user's write was not saved under Type.name");
+            "The user's write was not saved under Type.name (the choice of its section has the plain name)");
 
     // `[TestRun] settings` in two files: variants, the first by name chosen, the other not read until chosen.
-    const auto config = nodes.exports.find(settings("first").id(), "settings");
+    const auto config = nodes.exports.find(nodes.registry.require(settings("first").id()).parent, "settings");
     REQUIRE((config != InvalidExportId && nodes.exports.value(config).get<std::string>() == "a"),
-            "A section of two files is a choice on its node, the first variant chosen");
+            "A child's section of two files is a choice on its parent, the first variant chosen");
     REQUIRE((!warned(f, "settings.missing")), "A variant not chosen is not applied");
     REQUIRE(
         (nodes.exports.set(config, Value{"b"}).ok() && settings("third")->dt == 2.5 && settings("first")->dt == 4.0),
@@ -733,10 +735,8 @@ settings.iterations = 9
                  .at("first")
                  .require<Object>()
                  .at("settings")
-                 .require<Object>()
-                 .at("settings")
                  .get<std::string>() == "b"),
-            "The choice is saved next to the section it chooses for");
+            "The choice is saved on the parent, next to the section it chooses for");
 }
 
 // Variants of a section: the package's file is the default, others are chosen on the node, the user's values stay.
@@ -745,7 +745,7 @@ TEST(Serialization_variants, Lattice::Fixture) {
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "first");
-    writeFile(f.directory / "packages/run/config/TestRun.toml",
+    writeFile(f.directory / "packages/run/config/default.toml",
               "[TestRun]\nsettings.dt = 1.0\nsettings.label = \"default\"\nsettings.iterations = 5\n");
     writeFile(f.directory / "config/fast.toml", "[TestRun]\nsettings.dt = 2.0\nsettings.iterations = 8\n");
     writeFile(f.directory / "user/config/precise.toml", "[TestRun]\nsettings.dt = 0.5\nsettings.label = \"precise\"\n");
@@ -753,7 +753,7 @@ TEST(Serialization_variants, Lattice::Fixture) {
     loadProject(f, project);
     const auto run = nodes.registry.find("first", f.root, nodes.blueprints.resolve("TestRun"));
     const auto settings = NodeBuild{run, nodes}.require<Settings>("settings");
-    const auto config = nodes.exports.find(settings.id(), "settings");
+    const auto config = nodes.exports.find(run, "settings");
     REQUIRE((config != InvalidExportId && nodes.exports.value(config).get<std::string>() == "default"),
             "The package's file is the default variant");
     REQUIRE((settings->dt == 1.0 && settings->label == "default" && settings->iterations == 5),
@@ -780,6 +780,69 @@ TEST(Serialization_variants, Lattice::Fixture) {
     REQUIRE(
         (nodes.exports.value(config).get<std::string>() == "fast" && settings->dt == 2.0 && settings->label == "mine"),
         "Loading the user layer restores the choice and the user's values");
+}
+
+// The user's values against the configuration: what it gives them, the way back, and a variant made of them.
+TEST(Serialization_overridesRevertAndSaveVariant, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "first");
+    writeFile(f.directory / "packages/run/config/default.toml",
+              "[TestRun]\nsettings.dt = 1.0\nsettings.label = \"default\"\nsettings.iterations = 5\n");
+    writeFile(f.directory / "config/fast.toml", "[TestRun]\nsettings.dt = 2.0\nsettings.iterations = 8\n");
+    // A variant named like a key of the section: the key is a value, not the choice of that variant.
+    writeFile(f.directory / "config/label.toml", "[TestRun]\nsettings.label = \"from label\"\nsettings.dt = 1.0\n");
+    loadProject(f, project);
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    const auto run = nodes.registry.find("first", f.root, nodes.blueprints.resolve("TestRun"));
+    const auto settings = NodeBuild{run, nodes}.require<Settings>("settings");
+    const auto id = [&](std::string_view name) {
+        return name == "settings" ? nodes.exports.find(run, name) : nodes.exports.find(settings.id(), name);
+    };
+    const auto params = [&] { return serializer.overrides().at("params").require<Object>(); };
+
+    nodes.exports.set(id("dt"), Value{3.0});
+    nodes.exports.set(id("label"), Value{"mine"});
+    nodes.exports.set(id("iterations"), Value{int64_t(5)}); // the configuration's own value: no change
+    REQUIRE((params().size() == 2 && params().at(std::to_string(id("dt"))).get<double>() == 1.0),
+            "An override shows what the configuration gives");
+    const auto sections = serializer.overrides().at("sections").require<Object>();
+    REQUIRE((sections.size() == 1 && sections.begin()->second.require<Object>().at("count").get<int64_t>() == 2),
+            "The section's node counts the user's values below it");
+
+    const auto changes = serializer.changes();
+    serializer.revert(id("dt"));
+    REQUIRE((settings->dt == 1.0 && !params().contains(std::to_string(id("dt"))) && serializer.changes() > changes),
+            "Revert writes the configured value and drops the override");
+
+    REQUIRE((nodes.exports.set(id("settings"), Value{"label"}).ok() && settings->label == "mine"),
+            "A variant named like a key applies; the user's label stays over it");
+    nodes.exports.reset(id("label"));
+    nodes.exports.set(id("settings"), Value{"default"});
+    REQUIRE((nodes.exports.set(id("settings"), Value{"label"}).ok() && settings->label == "from label"),
+            "The key `label` of the variant `label` is a value");
+    nodes.exports.set(id("label"), Value{"mine"});
+    REQUIRE((nodes.exports.set(id("settings"), Value{"fast"}).ok() && settings->dt == 2.0), "Another variant");
+    REQUIRE((params().empty() || !params().contains(std::to_string(id("dt")))), "A variant's value is no override");
+    nodes.exports.set(id("iterations"), Value{int64_t(11)});
+    serializer.saveVariant("TestRun.settings", "mine-fast");
+    REQUIRE((std::filesystem::exists(f.directory / "user/config/testrun/settings/mine-fast.toml")),
+            "The variant is a file of the user's configuration");
+    REQUIRE((nodes.exports.value(id("settings")).get<std::string>() == "mine-fast" && params().size() == 1 &&
+             params().contains(std::to_string(id("settings")))),
+            "The new variant is chosen (the user's choice), the values are its own now");
+    REQUIRE((settings->dt == 2.0 && settings->iterations == 11 && settings->label == "mine"), "Values stay");
+
+    nodes.exports.set(id("settings"), Value{"default"});
+    REQUIRE((settings->iterations == 5 && settings->label == "default"), "Back to the default");
+    nodes.exports.set(id("settings"), Value{"mine-fast"});
+    REQUIRE((settings->dt == 2.0 && settings->iterations == 11 && settings->label == "mine"),
+            "The saved variant has every value of the section");
+    const auto file = f.io->read(f.directory / "user/config/testrun/settings/mine-fast.toml");
+    REQUIRE((file.get("TestRun")->require<Object>().at("settings").require<Object>().contains("untouched")),
+            "Self-contained: values nobody changed are in the file too");
+    rejects([&] { serializer.saveVariant("TestRun.settings", "fast"); }); // a variant of the project
 }
 
 // `slot.Implementation.param`: the choice now, the params when the implementation is built.

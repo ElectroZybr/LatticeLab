@@ -6,9 +6,9 @@
 окнах Wgui: страница следит за этими параметрами и выставляет из них CSS-переменные.
 
 ```text
-Theme ── Stylesheets       params bg, light, acc, h, h2, a, a2, ok, wrn, mut, mut2, err и цвета модулей (param, action — CLI)
-                           style ∈ {default, темы}; флажок на сниппет (large-text, no-tab-close, …);
-                           theme ∈ {default, палитры} — выбор варианта от Serialization
+Theme ── Stylesheets       style ∈ {default, темы}; флажок на сниппет (large-text, no-tab-close, …);
+│                          palette ∈ {dark-modern, палитры} — выбор варианта от Serialization
+└── Palette:palette        params bg, light, acc, h, h2, a, a2, ok, wrn, mut, mut2, err, scene и цвета модулей
 ```
 
 Значение — стиль текста строкой: цвет `#rrggbb` и флаги `bold`, `dim` (`"#7aa2f7 bold"`).
@@ -41,13 +41,17 @@ Theme ── Stylesheets       params bg, light, acc, h, h2, a, a2, ok, wrn, mut
 
 ## Палитры, темы, сниппеты
 
-**Палитра** — вариант раздела `[Theme]` ([варианты конфигурации](../serialization/README.md#варианты)): умолчание —
-`config/Theme.toml` пакета, готовые — `config/palettes/*.toml` (`nord`, `gruvbox`, `solarized`, `dracula`), свои —
-`user/config/`. Выбор — `Theme/theme`. Смена пишет цвета на месте, поправленный вручную цвет остаётся поверх.
+**Палитра** — вариант раздела `[Theme.palette]` ([варианты конфигурации](../serialization/README.md#варианты)), то есть
+ровно цветов узла `Theme/palette`: умолчание — `config/dark-modern.toml` пакета (вариант `dark-modern`), готовые — `config/palettes/*.toml` (тёмные `nord`,
+`gruvbox`, `solarized`, `dracula`, `monokai`; светлые `latte`, `rose-pine-dawn`, `everforest-light` — мягкие, и `solarized-light`, `gruvbox-light`), свои — `user/config/` («Сохранить как вариант» в инспекторе узла `palette` пишет
+полную палитру в `user/config/theme/palette/<имя>.toml`). Выбор — `Theme/palette`, в корне рядом с `style`. Смена пишет
+цвета на месте, поправленный вручную цвет остаётся поверх. Светлая палитра — та же, со светлым `bg` и тёмным `light`
+(текст): производные цвета Wgui считаются от `bg` и текста, нативные элементы следуют яркости `bg`. Консоль тоже берёт
+эти цвета, так что светлая палитра рассчитана на светлый терминал.
 
 ```toml
 # config/palettes/nord.toml
-[Theme]
+[Theme.palette]
 bg  = "#2e3440"
 acc = "#88c0d0"
 h   = "#81a1c1 bold"
@@ -57,7 +61,7 @@ h   = "#81a1c1 bold"
 `user/config/themes/` (свой — первым); выбор — `Theme/style`, `default` — `style.css` без правок. **Сниппет** —
 маленькая правка поверх выбранной темы: `<имя>.css` в подпапке `snippets/` тех же папок (`large-text`,
 `no-tab-close`), флажок `Theme/<имя>`, по умолчанию выключен; включённые накладываются по имени. Сниппет с именем
-цвета, `style` или `theme` пропускается с предупреждением. Файлы ищутся при
+`style` или `palette` пропускается с предупреждением. Файлы ищутся при
 сборке ветки: новый виден после перезапуска.
 
 Пакет выставляет только имена; файлы по ним в этих же папках находит главный процесс Wgui и подключает после

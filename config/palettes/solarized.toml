@@ -1,5 +1,5 @@
 # Solarized dark (ethanschoonover.com/solarized).
-[Theme]
+[Theme.palette]
 bg    = "#002b36"
 light = "#93a1a1"
 acc   = "#2aa198"

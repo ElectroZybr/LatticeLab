@@ -1,0 +1,16 @@
+# Rosé Pine Dawn (rosepinetheme.com): warm cream, muted violet text.
+[Theme.palette]
+bg     = "#faf4ed"
+light  = "#575279"
+acc    = "#286983"
+h      = "#56949f bold"
+h2     = "#907aa9 bold"
+a      = "#907aa9"
+a2     = "#56949f"
+ok     = "#286983"
+wrn    = "#ea9d34"
+err    = "#b4637a"
+mut    = "#9893a5"
+mut2   = "#797593 dim"
+param  = "#56949f"
+action = "#ea9d34"

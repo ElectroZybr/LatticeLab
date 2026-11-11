@@ -1,9 +1,10 @@
 <script setup>
-import { onUnmounted, ref } from "vue";
+import { computed, onUnmounted, ref } from "vue";
 import { client } from "../client.js";
 import ParamEditor from "./ParamEditor.vue";
 import ValueInput from "./ValueInput.vue";
 import { formatValue } from "./format.js";
+import { overrides, revert } from "../config.js";
 
 const props = defineProps({ entry: Object });
 const value = ref(props.entry.value);
@@ -15,6 +16,24 @@ onUnmounted(
     if (followed !== undefined) link.value = followed;
   }),
 );
+
+// The user's value differs from what the configuration gives: ↺ goes back to it.
+const configured = computed(() =>
+  overrides.params.has(props.entry.id) ? { value: overrides.params.get(props.entry.id) } : null,
+);
+const configuredText = computed(() => {
+  const value = configured.value?.value;
+  return typeof value === "string" && value.startsWith("&") ? value : formatValue(value, props.entry.type);
+});
+
+async function back() {
+  try {
+    await revert(props.entry.id);
+    error.value = null;
+  } catch (failure) {
+    error.value = failure;
+  }
+}
 
 async function commit(next) {
   try {
@@ -29,19 +48,31 @@ async function commit(next) {
 <template>
   <div class="row" :class="{ invalid: error }">
     <label :title="`#${entry.id} · ${entry.type}`">{{ entry.name }}</label>
-    <!-- A param following another export shows the link itself; its value is in the hint. A value of its own ends the link. -->
-    <ValueInput
-      v-if="link"
-      class="linked"
-      :class="{ broken: link.broken }"
-      :type="entry.type"
-      :value="value"
-      :text="`&${link.name}`"
-      :title="`${link.broken ? 'ссылка оборвана, последнее значение' : 'значение'}: ${formatValue(value, entry.type)}; своё значение снимает ссылку`"
-      @commit="commit"
-      @invalid="error = $event"
-    />
-    <ParamEditor v-else :type="entry.type" :rules="entry.rules" :value="value" @commit="commit" @invalid="error = $event" />
+    <div class="value">
+      <button
+        v-if="overrides.available"
+        class="revert"
+        :class="{ hidden: !configured }"
+        :disabled="!configured"
+        :title="configured ? `Вернуть к конфигу: ${configuredText}` : ''"
+        @click="back"
+      >
+        ↺
+      </button>
+      <!-- A param following another export shows the link itself; its value is in the hint. A value of its own ends the link. -->
+      <ValueInput
+        v-if="link"
+        class="linked"
+        :class="{ broken: link.broken }"
+        :type="entry.type"
+        :value="value"
+        :text="`&${link.name}`"
+        :title="`${link.broken ? 'ссылка оборвана, последнее значение' : 'значение'}: ${formatValue(value, entry.type)}; своё значение снимает ссылку`"
+        @commit="commit"
+        @invalid="error = $event"
+      />
+      <ParamEditor v-else :type="entry.type" :rules="entry.rules" :value="value" @commit="commit" @invalid="error = $event" />
+    </div>
     <div v-if="error" class="error">
       {{ error.message }}<template v-if="error.expected?.length"> · ожидается: {{ error.expected.join(", ") }}</template>
     </div>

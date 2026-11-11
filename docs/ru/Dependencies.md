@@ -59,6 +59,7 @@ flowchart TD
     StdIo & CLI & Checks & Theme --> Lattice
     Wgui --> Actions
     Wgui -. договорённость .-> Theme
+    Wgui & CLI -. договорённость .-> Serialization
     Lattice-wgui --> Wgui
     Graphics-wgui --> Wgui & Graphics
     CLI --> Async

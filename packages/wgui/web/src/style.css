@@ -10,9 +10,11 @@
   --danger: #e35d5d;
   --radius: 10px;
 
-  --bg-secondary: color-mix(in srgb, var(--bg), black 18%);
-  --bg-tertiary: color-mix(in oklab, var(--bg), white 3.5%);
-  --border: color-mix(in srgb, var(--bg), white 8%);
+  /* Derived for a dark and a light background alike: depth — a step down in lightness, raised parts and borders — a
+     little of the text over the background. */
+  --bg-secondary: oklch(from var(--bg) calc(l - 0.035) c h);
+  --bg-tertiary: color-mix(in oklab, var(--bg), var(--text) 3.5%);
+  --border: color-mix(in oklab, var(--bg), var(--text) 9%);
 
   --text-secondary: color-mix(in srgb, var(--text) 70%, transparent);
   --text-muted: color-mix(in srgb, var(--text) 44%, transparent);
@@ -29,7 +31,7 @@
   --font-ui: "Roboto Flex", system-ui, sans-serif;
   --font-mono: "Roboto Mono", "JetBrains Mono", "Fira Code", monospace;
 
-  color-scheme: dark;
+  color-scheme: dark; /* theme.js sets it after the lightness of --bg */
   font-family: var(--font-ui);
   font-size: 13px;
 }
@@ -86,6 +88,7 @@ code { font-family: var(--font-mono); }
 .dock { position: absolute; inset: 0; }
 
 .dockview-theme-abyss {
+  color-scheme: inherit; /* the root's, after the palette's background: the theme says dark */
   --dv-group-view-background-color: var(--bg);
   --dv-tabs-and-actions-container-background-color: var(--bg-secondary);
   --dv-tabs-and-actions-container-height: 30px;
@@ -227,12 +230,22 @@ code { font-family: var(--font-mono); }
 .inspector > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 14px; }
 .inspector > header b { font-size: 16px; font-weight: 600; color: var(--name); }
 .inspector > header span { color: var(--text-secondary); }
+/* The user's values of a section, not in its configuration: saved as a variant of their own. */
+.inspector > .variant { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 12px; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--warning) 10%, transparent); color: var(--text-secondary); }
+.inspector > .variant form { display: flex; gap: 6px; }
+.inspector > .variant .error { flex-basis: 100%; margin: 0; color: var(--danger); }
 .inspector > header code { width: 100%; color: var(--text-secondary); font-size: 11.5px; word-break: break-all; }
 .inspector h4 { margin: 16px 0 6px; font-size: 11px; font-weight: 600; color: var(--heading); text-transform: uppercase; letter-spacing: 0.07em; }
 .row { display: grid; grid-template-columns: minmax(90px, 38%) 1fr; align-items: center; gap: 4px 12px; min-height: 30px; }
 .row.action { grid-template-columns: auto 1fr; margin-bottom: 5px; }
 .row label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
 .row .error, .row .readonly { grid-column: 1 / -1; }
+/* ↺ back to the configuration's value before the editor, for a value of the user's own; its place is kept. */
+.row .value { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.row .value > :not(.revert) { flex: 1; min-width: 0; }
+.row .revert { flex: none; padding: 0 6px; min-height: 22px; border: 0; background: transparent; color: var(--warning); cursor: pointer; }
+.row .revert:hover { color: var(--text); }
+.row .revert.hidden { visibility: hidden; }
 /* A param following another export shows the link in its field: `&bg` (Exports links). */
 .row input.linked { color: var(--accent); }
 .row input.linked.broken { color: var(--danger); text-decoration: line-through; }

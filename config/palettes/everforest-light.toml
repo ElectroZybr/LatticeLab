@@ -1,0 +1,16 @@
+# Everforest light (github.com/sainnhe/everforest): green-beige, the calmest contrast.
+[Theme.palette]
+bg     = "#fdf6e3"
+light  = "#5c6a72"
+acc    = "#35a77c"
+h      = "#3a94c5 bold"
+h2     = "#35a77c bold"
+a      = "#df69ba"
+a2     = "#3a94c5"
+ok     = "#8da101"
+wrn    = "#dfa000"
+err    = "#f85552"
+mut    = "#939f91"
+mut2   = "#829181 dim"
+param  = "#8da101"
+action = "#f57d26"

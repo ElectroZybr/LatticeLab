@@ -3,8 +3,8 @@
   font-size: 14px;
   --text-secondary: color-mix(in srgb, var(--text) 88%, transparent);
   --text-muted: color-mix(in srgb, var(--text) 66%, transparent);
-  --border: color-mix(in srgb, var(--bg), white 24%);
-  --bg-secondary: color-mix(in srgb, var(--bg), black 40%);
+  --border: color-mix(in oklab, var(--bg), var(--text) 26%);
+  --bg-secondary: oklch(from var(--bg) calc(l - 0.08) c h);
 }
 .dockview-theme-abyss { --dv-tabs-and-actions-container-font-size: 13px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

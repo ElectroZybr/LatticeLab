@@ -1,0 +1,59 @@
+// The user's values against the configuration, from the package Serialization by agreement (no build dependency):
+// its node (type `Serializer`) exports `changes`, `overrides`, `revert` and `saveVariant`. Without it nothing is shown.
+import { reactive } from "vue";
+import { client } from "./client.js";
+
+// params: export → what the configuration gives it; sections: node → {path, count} of the user's values below it.
+// saved: grows with every variant saved here, its choice has one more option.
+export const overrides = reactive({ params: new Map(), sections: new Map(), available: false, saved: 0 });
+
+let followed = null; // the Serializer node
+let actions = {}; // name → export id
+let unwatch = null;
+let latest = 0;
+
+async function refresh() {
+  if (!actions.overrides) return;
+  const request = ++latest;
+  const [result] = await client.request("invoke", { id: actions.overrides, args: [] }).catch(() => [null]);
+  if (request !== latest || !result) return;
+  overrides.params = new Map(Object.entries(result.params ?? {}).map(([id, value]) => [Number(id), value]));
+  overrides.sections = new Map(Object.entries(result.sections ?? {}).map(([id, section]) => [Number(id), section]));
+}
+
+async function follow(serializer) {
+  unwatch?.();
+  unwatch = null;
+  actions = {};
+  followed = serializer?.id ?? null;
+  overrides.params = new Map();
+  overrides.sections = new Map();
+  overrides.available = false;
+  if (!serializer) return;
+  const node = await client.request("node", { id: serializer.id }).catch(() => null);
+  if (!node || followed !== serializer.id) return;
+  for (const entry of node.exports) actions[entry.name] = entry.id;
+  if (!actions.overrides || !actions.revert || !actions.changes) return;
+  overrides.available = true;
+  unwatch = client.watch(actions.changes, refresh);
+}
+
+/// Back to what the configuration gives the param.
+export async function revert(id) {
+  await client.request("invoke", { id: actions.revert, args: [id] });
+  await refresh();
+}
+
+/// The user's values of a section as a new variant of it, chosen.
+export async function saveVariant(path, name) {
+  await client.request("invoke", { id: actions.saveVariant, args: [path, name] });
+  ++overrides.saved;
+  await refresh();
+}
+
+// The node is found anew when the tree changes: the package may come later or go.
+client.subscribe(() => {
+  const { nodes, connected } = client.getState();
+  const serializer = connected ? nodes.find((node) => node.type === "Serializer" || node.type?.endsWith("::Serializer")) : null;
+  if ((serializer?.id ?? null) !== followed) follow(serializer);
+});

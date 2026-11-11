@@ -115,8 +115,9 @@ void Variants::index(const std::vector<Root>& roots, IOSubsystem& io,
             std::vector<std::string> keys;
             std::vector<std::vector<std::string>> found;
             collect(top, keys, found);
-            const Source source{root.package ? "default" : file.stem().string(), std::filesystem::absolute(file),
-                                file.generic_string(), root.package, rootIndex};
+            const Source source{file.stem().string(), std::filesystem::absolute(file),
+                                file.lexically_proximate(std::filesystem::current_path()).generic_string(),
+                                root.package, rootIndex};
             for (auto& path : found) {
                 auto& section = sections_[dotted(path)];
                 section.keys = path;

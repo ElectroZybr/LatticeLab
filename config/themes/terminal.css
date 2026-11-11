@@ -4,7 +4,7 @@
   font-size: 12px;
   --radius: 0px;
   --bg-secondary: var(--bg);
-  --bg-tertiary: color-mix(in srgb, var(--bg), white 6%);
+  --bg-tertiary: color-mix(in oklab, var(--bg), var(--text) 6%);
   --border: color-mix(in srgb, var(--text) 18%, transparent);
 }
 .dv-groupview { box-shadow: none; outline: 1px dashed var(--border); outline-offset: -1px; }

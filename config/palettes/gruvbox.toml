@@ -1,5 +1,5 @@
 # Gruvbox dark: warm retro (github.com/morhetz/gruvbox).
-[Theme]
+[Theme.palette]
 bg    = "#282828"
 light = "#ebdbb2"
 acc   = "#b8bb26"

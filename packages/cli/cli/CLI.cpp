@@ -5,6 +5,7 @@
 #include <optional>
 #include <memory>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -140,6 +141,41 @@ std::string withLink(const ExportsView& exports, Lattice::ExportId id, std::stri
     return std::format("&{}{} ({})", Lattice::TextMarkup::escape(link->name), broken, value);
 }
 
+/// What the configuration gives the params the user changed, from the package Serialization by agreement: its node
+/// (type `Serializer`) has an action `overrides`. Empty without it.
+using Configured = std::unordered_map<Lattice::ExportId, std::string>;
+Configured configuredValues(const ExportsView& exports, const Lattice::TreeView& tree, Lattice::NodeId root) {
+    Configured result;
+    for (const Lattice::TreeEntry entry : tree.subtree(root)) {
+        const auto type = tree.info(entry.id).type;
+        if (type != "Serializer" && !type.ends_with("::Serializer")) continue;
+        for (const auto id : exports.owned(entry.id)) {
+            if (exports.name(id) != "overrides") continue;
+            const auto resolved = exports.resolveExport(id);
+            if (!resolved.invoke) continue;
+            Lattice::ActionContext context;
+            try {
+                resolved.invoke(resolved.object, context, {});
+            } catch (const std::exception&) { return result; }
+            for (const auto& output : context.output())
+                if (const auto* value = std::get_if<Lattice::Value>(&output); value && value->is<Lattice::Object>())
+                    if (const auto params = value->get<Lattice::Object>().find("params");
+                        params != value->get<Lattice::Object>().end() && params->second.is<Lattice::Object>())
+                        for (const auto& [param, configured] : params->second.get<Lattice::Object>())
+                            result.emplace(Lattice::ExportId(std::stoul(param)), configured.toString());
+            return result;
+        }
+    }
+    return result;
+}
+
+/// A value of the user's own, not the configuration's: ` ↺ #1b1b1f` — what `revert` brings back.
+std::string withConfigured(const Configured& configured, Lattice::ExportId id) {
+    const auto found = configured.find(id);
+    return found == configured.end() ? std::string{}
+                                     : std::format(" <wrn>↺</><mut> {}</>", Lattice::TextMarkup::escape(found->second));
+}
+
 /// An action forwarding its calls: ` = &rebuild`.
 std::string actionLink(const ExportsView& exports, Lattice::ExportId id) {
     const auto* link = exports.link(id);
@@ -153,7 +189,7 @@ std::string formatUnchosen(const ExportsView& exports, std::string_view name, La
 
 /// `unchosen`: the param chooses among the candidates of an ambiguous role and has no choice yet.
 std::string formatExport(const ExportsView& exports, const Lattice::VisibleExport& entry, std::string_view name,
-                         bool style, bool unchosen = false) {
+                         bool style, const Configured& configured, bool unchosen = false) {
     if (entry.state == Lattice::ContextResolutionState::Ambiguous) {
         std::string candidates;
         for (Lattice::NodeId candidate : exports.candidates(entry)) {
@@ -170,8 +206,9 @@ std::string formatExport(const ExportsView& exports, const Lattice::VisibleExpor
             formattedValue = withStylePreview(*value, std::move(formattedValue));
         if (unchosen) return formatUnchosen(exports, name, entry.exportId);
         formattedValue = withLink(exports, entry.exportId, std::move(formattedValue));
-        return std::format("<param>@</> {} <mut>= {}{}</> <mut2>#{}</>", name, formattedValue,
-                           Lattice::TextMarkup::escape(formatRules(exports.rules(entry.exportId))), entry.exportId);
+        return std::format("<param>@</> {} <mut>= {}{}</>{} <mut2>#{}</>", name, formattedValue,
+                           Lattice::TextMarkup::escape(formatRules(exports.rules(entry.exportId))),
+                           withConfigured(configured, entry.exportId), entry.exportId);
     }
 
     return std::format("<action>λ</> {}{}{} <mut2>#{}</>", name,
@@ -253,6 +290,7 @@ void CLI::showHelp(Lattice::ActionContext& context) const {
     const auto unchosen = unchosenChoices(exports_, context.node());
 
     Lattice::TreeFormatter output(std::format("Context {}", tree_.path(context.node())), theme_);
+    const auto configured = configuredValues(exports_, tree_, root_);
     const auto appendSection = [&](bool global) {
         for (const auto entry : entries) {
             if (entry.global != global) continue;
@@ -279,7 +317,7 @@ void CLI::showHelp(Lattice::ActionContext& context) const {
                 }
             }
 
-            output.node(formatExport(exports_, entry, names, styleParam(tree_, entry.owner, names),
+            output.node(formatExport(exports_, entry, names, styleParam(tree_, entry.owner, names), configured,
                                      std::ranges::contains(unchosen, entry.exportId)),
                         1);
         }
@@ -322,6 +360,7 @@ void CLI::showTree(Lattice::ActionContext& context, std::optional<std::string> p
 void CLI::showExports(Lattice::ActionContext& context, std::optional<std::string> pattern) const {
     const std::string needle = pattern.value_or("");
     Lattice::TreeFormatter output(tree_.label(context.node()), theme_);
+    const auto configured = configuredValues(exports_, tree_, root_);
 
     const auto formatOwned = [&](Lattice::NodeId owner, Lattice::ExportId id) {
         const std::string_view name = exports_.name(id);
@@ -333,8 +372,9 @@ void CLI::showExports(Lattice::ActionContext& context, std::optional<std::string
             if (value && value->is<std::string>() && styleParam(tree_, owner, name))
                 text = withStylePreview(*value, std::move(text));
             text = withLink(exports_, id, std::move(text));
-            return std::format("<param>@</> {} <mut>= {}{}</> <mut2>#{}</>", name, text,
-                               Lattice::TextMarkup::escape(formatRules(exports_.rules(id))), id);
+            return std::format("<param>@</> {} <mut>= {}{}</>{} <mut2>#{}</>", name, text,
+                               Lattice::TextMarkup::escape(formatRules(exports_.rules(id))),
+                               withConfigured(configured, id), id);
         }
         return std::format("<action>λ</> {}{}{} <mut2>#{}</>", name,
                            formatArguments(exports_.argumentNames(id), exports_.requiredArguments(id)),

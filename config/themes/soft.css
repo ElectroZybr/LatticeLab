@@ -1,8 +1,8 @@
 /* Soft: round corners, quiet borders, air between rows; buttons are pills. */
 :root {
   --radius: 14px;
-  --border: color-mix(in srgb, var(--bg), white 5%);
-  --bg-tertiary: color-mix(in oklab, var(--bg), white 6%);
+  --border: color-mix(in oklab, var(--bg), var(--text) 5%);
+  --bg-tertiary: color-mix(in oklab, var(--bg), var(--text) 6%);
 }
 .dockview-theme-abyss { --dv-tabs-and-actions-container-height: 34px; }
 button { border-radius: 999px; padding: 6px 16px; border-color: transparent; }

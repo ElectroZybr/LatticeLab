@@ -1,0 +1,16 @@
+# Catppuccin Latte (catppuccin.com): cool grey-blue paper, soft dark text.
+[Theme.palette]
+bg     = "#eff1f5"
+light  = "#4c4f69"
+acc    = "#179299"
+h      = "#1e66f5 bold"
+h2     = "#7287fd bold"
+a      = "#8839ef"
+a2     = "#209fb5"
+ok     = "#40a02b"
+wrn    = "#df8e1d"
+err    = "#d20f39"
+mut    = "#9ca0b0"
+mut2   = "#8c8fa1 dim"
+param  = "#40a02b"
+action = "#df8e1d"
