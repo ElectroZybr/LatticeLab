@@ -105,7 +105,8 @@ async function follow(theme) {
         chosen.snippets.set(entry.name, value === true);
         useSheets();
       };
-    if (!color(entry.value)) return null;
+    // Colors, also those without one yet (`scene = default`): a value that is no color is skipped.
+    if (typeof entry.value !== "string") return null;
     return (value) => {
       receive(`--palette-${entry.name}`, value);
       if (Roles[entry.name]) receive(Roles[entry.name], value);

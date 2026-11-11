@@ -11,7 +11,7 @@ namespace {
 using nlohmann::json;
 
 constexpr std::array StateNames = {"ready", "connecting", "stalled", "lost", "failed", "left", "offline"};
-constexpr std::array ErrorCodes = {"Type", "Range", "Choice", "Length", "Invalid"};
+constexpr std::array ErrorCodes = {"Type", "Range", "Choice", "Length", "Invalid", "Link"};
 
 Failure failure(std::string_view code, std::string message) {
     return Failure(json{{"code", code}, {"message", std::move(message)}});
@@ -68,6 +68,7 @@ json Inspector::describe(Lattice::ExportId id) const {
         result["value"] = current ? StdIo::toJson(*current) : json();
         result["type"] = current ? json(typeName(*current)) : json();
         result["rules"] = rulesToJson(exports_.rules(id));
+        result["link"] = link(id);
         return result;
     }
     result["kind"] = "action";
@@ -78,6 +79,7 @@ json Inspector::describe(Lattice::ExportId id) const {
     for (size_t i = 0; i < types.size(); ++i)
         arguments.push_back(json{{"name", i < names.size() ? names[i] : ""}, {"type", typeName(types[i])}});
     result["arguments"] = std::move(arguments);
+    result["link"] = link(id);
     return result;
 }
 
@@ -92,6 +94,12 @@ json Inspector::node(Lattice::NodeId id) const {
                 {"type", info.type},
                 {"implementation", info.implementation},
                 {"exports", std::move(exports)}};
+}
+
+json Inspector::link(Lattice::ExportId id) const {
+    const auto* found = exports_.link(id);
+    if (!found) return nullptr;
+    return json{{"name", found->name}, {"broken", found->target == Lattice::InvalidExportId}};
 }
 
 json Inspector::value(Lattice::ExportId id) const {
@@ -109,7 +117,11 @@ void Inspector::set(Lattice::ExportId id, const json& value) const {
     const auto resolved = resolve(id);
     if (!resolved.set) throw failure("Type", "Not a param");
     const auto shape = exports_.value(id);
-    const auto converted = shape ? fromJson(value, *shape) : std::nullopt;
+    // `&name` links the param to another export (ExportsView::set): it is not a value of the param's type.
+    const bool link = value.is_string() && value.get<std::string>().starts_with('&');
+    const auto converted = link    ? std::optional{Lattice::Value{value.get<std::string>()}}
+                           : shape ? fromJson(value, *shape)
+                                   : std::nullopt;
     if (!converted) throw failure("Type", std::format("Expected {}", shape ? typeName(*shape) : "a value"));
     const auto result = exports_.set(resolved, *converted);
     if (result) return;

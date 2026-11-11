@@ -288,7 +288,9 @@ CommandDispatcher::Executed CommandDispatcher::execute(Terminal& terminal, std::
             return {true, resolved.id};
         }
 
-        const auto value = parseValue(argument, current);
+        // `&name` links the param to another export (ExportsView::set): it is not a value of the param's type.
+        const auto value = argument.starts_with('&') ? std::optional{Lattice::Value{std::string(argument)}}
+                                                     : parseValue(argument, current);
         if (!value || !resolved.set) {
             reply(terminal, Level::Warning, std::format("Cannot assign '{}' to '{}'", argument, name));
             return {};

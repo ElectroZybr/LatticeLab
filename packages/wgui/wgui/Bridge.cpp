@@ -40,6 +40,7 @@ struct Watch {
     Clock::duration period;
     Clock::time_point next;
     std::string last;
+    std::string link; // the link last sent, dumped
 };
 
 struct Client { std::unordered_map<Lattice::ExportId, Watch> watches; };
@@ -293,7 +294,7 @@ struct Bridge::State {
         const double hz = std::clamp(request.value("hz", DefaultHz), 0.1, MaxHz);
         const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / hz));
         for (const auto exportId : request.at("ids"))
-            client.watches[exportId.get<Lattice::ExportId>()] = Watch{period, Clock::now(), {}};
+            client.watches[exportId.get<Lattice::ExportId>()] = Watch{period, Clock::now(), {}, "null"};
         return nullptr;
     }
 
@@ -338,6 +339,12 @@ struct Bridge::State {
         return instances.hasEach("PanelSet", api) ? instances.list("PanelSet") : json(nullptr);
     }
 
+    json readLink(Lattice::ExportId id) {
+        try {
+            return inspector.link(id);
+        } catch (const std::exception&) { return nullptr; }
+    }
+
     json readValue(Lattice::ExportId id, std::unordered_map<Lattice::ExportId, json>& cache) {
         if (const auto found = cache.find(id); found != cache.end()) return found->second;
         json value;
@@ -352,16 +359,26 @@ struct Bridge::State {
         std::unordered_map<Lattice::ExportId, json> cache;
         for (auto& [id, client] : clients) {
             json changed = json::object();
+            json links = json::object();
             for (auto& [exportId, watch] : client.watches) {
                 if (now < watch.next) continue;
                 watch.next = now + watch.period;
                 const json value = readValue(exportId, cache);
                 std::string text = value.dump(-1, ' ', false, json::error_handler_t::replace);
-                if (text == watch.last) continue;
-                watch.last = std::move(text);
-                changed[std::to_string(exportId)] = value;
+                if (text != watch.last) {
+                    watch.last = std::move(text);
+                    changed[std::to_string(exportId)] = value;
+                }
+                const json link = readLink(exportId);
+                if (std::string dumped = link.dump(); dumped != watch.link) {
+                    watch.link = std::move(dumped);
+                    links[std::to_string(exportId)] = link;
+                }
             }
-            if (!changed.empty()) send(id, json{{"event", "values"}, {"values", std::move(changed)}});
+            if (changed.empty() && links.empty()) continue;
+            json event{{"event", "values"}, {"values", std::move(changed)}};
+            if (!links.empty()) event["links"] = std::move(links);
+            send(id, std::move(event));
         }
     }
 };

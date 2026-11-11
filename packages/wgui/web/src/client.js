@@ -55,16 +55,17 @@ class Client {
     return this.#send(op, fields);
   }
 
-  // One subscription per export however many panels show it.
+  // One subscription per export however many panels show it. `callback(value, link)`: `link` — the export it follows
+  // (`{name, broken}`), null when it has none, undefined until the runtime tells.
   watch(id, callback) {
     let entry = this.#watchers.get(id);
     if (!entry) {
-      entry = { callbacks: new Set(), value: undefined };
+      entry = { callbacks: new Set(), value: undefined, link: undefined };
       this.#watchers.set(id, entry);
       if (this.state.connected) this.#send("watch", { ids: [id], hz: WatchHz }).catch(() => {});
     }
     entry.callbacks.add(callback);
-    if (entry.value !== undefined) callback(entry.value);
+    if (entry.value !== undefined) callback(entry.value, entry.link);
     return () => {
       entry.callbacks.delete(callback);
       if (entry.callbacks.size) return;
@@ -187,7 +188,7 @@ class Client {
 
   #receive(message) {
     if (message.event === "tree") return this.#applySnapshot(message.snapshot);
-    if (message.event === "values") return this.#applyValues(message.values);
+    if (message.event === "values") return this.#applyValues(message.values, message.links ?? {});
     const pending = this.#requests.get(message.req);
     if (!pending) return;
     this.#requests.delete(message.req);
@@ -195,13 +196,21 @@ class Client {
     else pending.reject(message.error);
   }
 
-  #applyValues(values) {
+  #applyValues(values, links) {
+    const touched = new Set();
     for (const [id, value] of Object.entries(values)) {
       const entry = this.#watchers.get(Number(id));
       if (!entry) continue;
       entry.value = value;
-      for (const callback of entry.callbacks) callback(value);
+      touched.add(entry);
     }
+    for (const [id, link] of Object.entries(links)) {
+      const entry = this.#watchers.get(Number(id));
+      if (!entry) continue;
+      entry.link = link;
+      touched.add(entry);
+    }
+    for (const entry of touched) for (const callback of entry.callbacks) callback(entry.value, entry.link);
   }
 }
 

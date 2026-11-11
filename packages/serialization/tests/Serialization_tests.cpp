@@ -243,6 +243,33 @@ TEST(Serialization_explicitLayer, Lattice::Fixture) {
             "Reused node inherited old overrides");
 }
 
+TEST(Serialization_links, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    f.load(tree({}));
+    auto& nodes = f.runtime.nodes;
+    nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "run");
+    auto settings = f.settings();
+    const auto iterations = nodes.exports.find(settings.id(), "iterations");
+    const auto untouched = nodes.exports.find(settings.id(), "untouched");
+    ExportsView view{nodes};
+    REQUIRE((view.set(nodes.exports.resolve(untouched), Value{"&iterations"})), "A link is refused");
+    REQUIRE((nodes.exports.set(iterations, Value{int64_t(7)})), "The target is not writable");
+    REQUIRE((settings->untouched == 7), "The value did not come by the link");
+    f.action("save");
+    auto saved = f.io->read(f.directory / "config.yaml");
+    const auto& values = params(saved);
+    REQUIRE((values.at("untouched").get<std::string>() == "&iterations"), "The layer keeps the value, not the link");
+    REQUIRE((values.at("iterations").get<int64_t>() == 7), "The target's own value is lost");
+
+    SerializerFixture second(project);
+    second.action("load", (f.directory / "config.yaml").string());
+    const auto again = second.settings();
+    const auto* link =
+        ExportsView{second.runtime.nodes}.link(second.runtime.nodes.exports.find(again.id(), "untouched"));
+    REQUIRE((link && link->name == "iterations" && again->untouched == 7), "The link did not come back from the file");
+}
+
 TEST(Serialization_unnamedBranches, Lattice::Fixture) {
     const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);

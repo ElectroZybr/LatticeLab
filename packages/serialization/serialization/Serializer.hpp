@@ -99,6 +99,10 @@ private:
     std::unordered_set<std::string> warned_;
 
     void changed(Lattice::ExportId id, Lattice::ParamChange change);
+    /// What the user layer keeps of a param: its value, or `&name` while it follows another export.
+    Lattice::Value saved(Lattice::ExportId id) const;
+    /// A write as the layers give it: `&name` links (ExportsView::set).
+    Lattice::ParamResult write(Lattice::ExportId id, const Lattice::Value& value);
     void built();
     void loadProject();
     void apply(const Layer& layer, Since since);

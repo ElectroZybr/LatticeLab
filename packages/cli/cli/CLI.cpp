@@ -132,6 +132,20 @@ bool objectRole(const ExportsView& exports, const Lattice::VisibleExport& entry)
     return true;
 }
 
+/// A param following another export shows the link and the value it gives: `&bg (#1b1b1f)`.
+std::string withLink(const ExportsView& exports, Lattice::ExportId id, std::string value) {
+    const auto* link = exports.link(id);
+    if (!link) return value;
+    const auto broken = link->target == Lattice::InvalidExportId ? " <err>broken</><mut>" : "";
+    return std::format("&{}{} ({})", Lattice::TextMarkup::escape(link->name), broken, value);
+}
+
+/// An action forwarding its calls: ` = &rebuild`.
+std::string actionLink(const ExportsView& exports, Lattice::ExportId id) {
+    const auto* link = exports.link(id);
+    return link ? std::format(" <mut>= &{}</>", Lattice::TextMarkup::escape(link->name)) : std::string{};
+}
+
 std::string formatUnchosen(const ExportsView& exports, std::string_view name, Lattice::ExportId id) {
     return std::format("<param>@</> {} <mut>=</> <err>ambiguous</><mut>{}</> <mut2>#{}</>", name,
                        Lattice::TextMarkup::escape(formatRules(exports.rules(id))), id);
@@ -155,12 +169,14 @@ std::string formatExport(const ExportsView& exports, const Lattice::VisibleExpor
         if (style && value && value->is<std::string>())
             formattedValue = withStylePreview(*value, std::move(formattedValue));
         if (unchosen) return formatUnchosen(exports, name, entry.exportId);
+        formattedValue = withLink(exports, entry.exportId, std::move(formattedValue));
         return std::format("<param>@</> {} <mut>= {}{}</> <mut2>#{}</>", name, formattedValue,
                            Lattice::TextMarkup::escape(formatRules(exports.rules(entry.exportId))), entry.exportId);
     }
 
-    return std::format("<action>λ</> {}{} <mut2>#{}</>", name,
-                       formatArguments(exports.argumentNames(entry), exports.requiredArguments(entry)), entry.exportId);
+    return std::format("<action>λ</> {}{}{} <mut2>#{}</>", name,
+                       formatArguments(exports.argumentNames(entry), exports.requiredArguments(entry)),
+                       actionLink(exports, entry.exportId), entry.exportId);
 }
 
 }
@@ -316,11 +332,13 @@ void CLI::showExports(Lattice::ActionContext& context, std::optional<std::string
             // Color params get a preview dot, as in help.
             if (value && value->is<std::string>() && styleParam(tree_, owner, name))
                 text = withStylePreview(*value, std::move(text));
+            text = withLink(exports_, id, std::move(text));
             return std::format("<param>@</> {} <mut>= {}{}</> <mut2>#{}</>", name, text,
                                Lattice::TextMarkup::escape(formatRules(exports_.rules(id))), id);
         }
-        return std::format("<action>λ</> {}{} <mut2>#{}</>", name,
-                           formatArguments(exports_.argumentNames(id), exports_.requiredArguments(id)), id);
+        return std::format("<action>λ</> {}{}{} <mut2>#{}</>", name,
+                           formatArguments(exports_.argumentNames(id), exports_.requiredArguments(id)),
+                           actionLink(exports_, id), id);
     };
     // Global exports are listed once, at the root; owners show only their local ones.
     const auto local = [&](Lattice::NodeId node) {

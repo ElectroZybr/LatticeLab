@@ -1,4 +1,5 @@
 #include "Serializer.hpp"
+#include <Lattice/kernel/NodeViews.hpp>
 #include <lattice-logger/Logger.hpp>
 #include <data/Color.hpp>
 #include <algorithm>
@@ -63,7 +64,11 @@ Value vector(const Value& value, const std::string& path) {
     return result;
 }
 
+/// `&name`: a link to another export, not a value of the param's type.
+bool isLink(const Value& value) { return value.is<std::string>() && value.get<std::string>().starts_with('&'); }
+
 Value parameter(const Value& supplied, const Value& current, const std::string& path) {
+    if (isLink(supplied)) return copy(supplied);
     if (supplied.index() == current.index()) return copy(supplied);
     if (current.is<double>() && supplied.is<int64_t>()) return double(supplied.require<int64_t>());
     if (current.is<int64_t>() && supplied.is<double>()) {
@@ -227,7 +232,9 @@ Serializer::~Serializer() {
 }
 
 void Serializer::changed(ExportId id, ParamChange change) {
-    if (change != ParamChange::Set) {
+    // A value that came by a link is the link's: the layer keeps `&name`.
+    if (change == ParamChange::Follow) return;
+    if (change != ParamChange::Set && change != ParamChange::Link) {
         if (overrides_.erase(id)) ++revision_;
         return;
     }
@@ -240,8 +247,19 @@ void Serializer::changed(ExportId id, ParamChange change) {
     auto owner = entry->owner;
     while (owner != InvalidNodeId && owner != root_) owner = nodes_.registry.require(owner).parent;
     if (owner != root_) return;
-    overrides_.insert_or_assign(id, copy(nodes_.exports.value(id)));
+    overrides_.insert_or_assign(id, saved(id));
     if (!applying_) ++revision_;
+}
+
+Value Serializer::saved(ExportId id) const {
+    if (const auto* link = ExportsView{nodes_}.link(id)) return Value{"&" + link->name};
+    Value value = copy(nodes_.exports.value(id));
+    if (isLink(value)) return Value{"\\" + value.get<std::string>()}; // a literal `&`, not a link
+    return value;
+}
+
+ParamResult Serializer::write(ExportId id, const Value& value) {
+    return ExportsView{nodes_}.set(nodes_.exports.resolve(id), value);
 }
 
 void Serializer::built() {
@@ -355,7 +373,7 @@ ParamResult Serializer::choose(const std::string& path, const std::string& name)
             }
     }
     const bool wasApplying = std::exchange(applying_, true);
-    for (const auto& [id, value] : mine) nodes_.exports.set(id, value);
+    for (const auto& [id, value] : mine) (void)write(id, value);
     applying_ = wasApplying;
     return {};
 }
@@ -746,7 +764,7 @@ void Serializer::assign(ExportId id, const Value& value, const std::string& path
         warn(std::format("{}{}; not applied", error.what(), where(scope, path)));
         return;
     }
-    if (const auto result = nodes_.exports.set(id, converted); !result) {
+    if (const auto result = write(id, converted); !result) {
         if (result.rejection().code == ParamError::Choice && deferChoice_) {
             choiceDeferred_ = true;
             return;
@@ -762,7 +780,7 @@ void Serializer::assign(ExportId id, const Value& value, const std::string& path
 void Serializer::retryWaiting() {
     for (auto& waiting : std::exchange(waiting_, {})) {
         if (!nodes_.exports.get(waiting.id)) continue;
-        if (const auto result = nodes_.exports.set(waiting.id, waiting.value); !result)
+        if (const auto result = write(waiting.id, waiting.value); !result)
             warn(std::format("'{}' not applied{}: {}", waiting.path, waiting.where, result.rejection().message));
     }
 }

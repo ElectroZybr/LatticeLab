@@ -25,6 +25,7 @@ Theme ── Stylesheets       params bg, light, acc, h, h2, a, a2, ok, wrn, mut
 | `h`, `h2` | заголовки вывода | — |
 | `ok`, `wrn`, `err` | успех, предупреждение, ошибка | `--ok`, `--warning`, `--danger` |
 | `param`, `action` *(CLI)* | параметры и действия в списках CLI | `--palette-param`, `--palette-action` |
+| `scene` *(Graphics)* | — | фон сцен; по умолчанию ссылка `&bg` |
 
 Общие роли — в `TextTheme::defaults()`. Модуль добавляет свои цвета сам, при загрузке своей
 библиотеки — до того, как runtime начинает собирать дерево, поэтому `Theme` выставляет и их:
@@ -34,7 +35,8 @@ Theme ── Stylesheets       params bg, light, acc, h, h2, a, a2, ok, wrn, mut
 [[maybe_unused]] const auto ParamStyle = Lattice::TextTheme::system().define("param", TextStyle::rgb(0x28D08A));
 ```
 
-Первое определение имени остаётся. Каждый цвет палитры страница Wgui выставляет переменной
+Первое определение имени остаётся. Цвет, который по умолчанию берёт другой, — `define("scene", "bg")`: `Theme`
+ставит параметру ссылку `scene = &bg` (ссылки экспортов ядра), записанный цвет её снимает. Каждый цвет палитры страница Wgui выставляет переменной
 `--palette-<имя>`. Цвета пакета, загруженного после сборки `Theme`, параметров не получают.
 
 ## Палитры, темы, сниппеты

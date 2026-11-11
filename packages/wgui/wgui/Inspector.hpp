@@ -25,6 +25,8 @@ public:
     nlohmann::json pending() const;
     nlohmann::json node(Lattice::NodeId id) const;
     nlohmann::json value(Lattice::ExportId id) const;
+    /// The export it follows, `{"name", "broken"}`, or null (ExportsView::link).
+    nlohmann::json link(Lattice::ExportId id) const;
     void set(Lattice::ExportId id, const nlohmann::json& value) const;
     void reset(Lattice::ExportId id) const;
     nlohmann::json invoke(Lattice::ExportId id, const nlohmann::json& arguments) const;

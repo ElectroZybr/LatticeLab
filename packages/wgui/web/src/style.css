@@ -233,6 +233,9 @@ code { font-family: var(--font-mono); }
 .row.action { grid-template-columns: auto 1fr; margin-bottom: 5px; }
 .row label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
 .row .error, .row .readonly { grid-column: 1 / -1; }
+/* A param following another export shows the link in its field: `&bg` (Exports links). */
+.row input.linked { color: var(--accent); }
+.row input.linked.broken { color: var(--danger); text-decoration: line-through; }
 .row.invalid input[type="text"] { border-color: var(--danger); }
 .vector, .range, .arguments { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .range input[type="range"] { flex: 1; min-width: 60px; }
