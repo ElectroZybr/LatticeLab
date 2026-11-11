@@ -1,0 +1,216 @@
+#include "Variants.hpp"
+
+#include <algorithm>
+#include <format>
+#include <system_error>
+
+namespace Serialization {
+using namespace Lattice;
+namespace {
+const Object* asObject(const Value& value) {
+    return value.is<ObjectPtr>() ? std::get<ObjectPtr>(value).get() : nullptr;
+}
+
+std::string dotted(const std::vector<std::string>& keys) {
+    std::string result;
+    for (const auto& key : keys) result += (result.empty() ? "" : ".") + key;
+    return result;
+}
+
+Value copy(const Value& value) {
+    if (const auto* object = asObject(value)) {
+        Object result;
+        for (const auto& [key, item] : *object) result.emplace(key, copy(item));
+        return Value{std::make_shared<Object>(std::move(result))};
+    }
+    if (value.is<ArrayPtr>()) {
+        Array result;
+        for (const auto& item : *std::get<ArrayPtr>(value)) result.push_back(copy(item));
+        return Value{std::make_shared<Array>(std::move(result))};
+    }
+    if (value.is<StringPtr>()) return Value{*std::get<StringPtr>(value)};
+    return value;
+}
+
+/// `over` written into `target`: tables merge, other values replace.
+void overlay(Object& target, const Object& over) {
+    for (const auto& [key, value] : over) {
+        const auto found = target.find(key);
+        const auto* nested = asObject(value);
+        if (found != target.end() && nested && asObject(found->second)) {
+            overlay(*std::get<ObjectPtr>(found->second), *nested);
+            continue;
+        }
+        target.insert_or_assign(key, copy(value));
+    }
+}
+
+/// Keys of `previous` that `next` lacks, by dotted path.
+void lacking(const Object& previous, const Object& next, const std::string& keys, std::vector<std::string>& out) {
+    for (const auto& [key, value] : previous) {
+        const auto path = keys.empty() ? key : keys + "." + key;
+        const auto found = next.find(key);
+        if (found == next.end()) {
+            out.push_back(path);
+            continue;
+        }
+        const auto* left = asObject(value);
+        const auto* right = asObject(found->second);
+        if (left && right) lacking(*left, *right, path, out);
+    }
+}
+
+/// The outermost tables with values of their own; an empty one declares a child.
+void collect(const Object& object, std::vector<std::string>& keys, std::vector<std::vector<std::string>>& out) {
+    if (object.empty() || std::ranges::any_of(object, [](const auto& entry) { return !asObject(entry.second); })) {
+        out.push_back(keys);
+        return;
+    }
+    for (const auto& [key, value] : object) {
+        keys.push_back(key);
+        collect(*asObject(value), keys, out);
+        keys.pop_back();
+    }
+}
+
+const Object* at(const Object& root, const std::vector<std::string>& keys) {
+    const Object* node = &root;
+    for (const auto& key : keys) {
+        const auto found = node->find(key);
+        if (found == node->end()) return nullptr;
+        node = asObject(found->second);
+        if (!node) return nullptr;
+    }
+    return node;
+}
+
+bool readable(const std::filesystem::path& file) {
+    const auto extension = file.extension();
+    return extension == ".toml" || extension == ".yaml" || extension == ".yml" || extension == ".json";
+}
+}
+
+void Variants::index(const std::vector<Root>& roots, IOSubsystem& io,
+                     const std::function<bool(std::string_view)>& branch, std::vector<std::string>& warnings) {
+    sections_.clear();
+    for (size_t rootIndex = 0; rootIndex < roots.size(); ++rootIndex) {
+        const auto& root = roots[rootIndex];
+        std::error_code error;
+        if (!std::filesystem::is_directory(root.folder, error)) continue;
+        std::vector<std::filesystem::path> files;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(root.folder, error))
+            if (entry.is_regular_file(error) && readable(entry.path())) files.push_back(entry.path());
+        std::ranges::sort(files);
+        for (const auto& file : files) {
+            Document document;
+            try {
+                document = io.read(file);
+            } catch (const std::exception& failure) {
+                warnings.push_back(std::format("{}: {}", file.generic_string(), failure.what()));
+                continue;
+            }
+            const auto& top = document.root();
+            if (top.empty() || !std::ranges::any_of(top, [&](const auto& entry) { return branch(entry.first); }))
+                continue; // data
+            std::vector<std::string> keys;
+            std::vector<std::vector<std::string>> found;
+            collect(top, keys, found);
+            const Source source{root.package ? "default" : file.stem().string(), std::filesystem::absolute(file),
+                                file.generic_string(), root.package, rootIndex};
+            for (auto& path : found) {
+                auto& section = sections_[dotted(path)];
+                section.keys = path;
+                const auto same = std::ranges::find(section.sources, source.name, &Source::name);
+                if (same == section.sources.end()) section.sources.push_back(source);
+                // A later root replaces a variant of that name; one root, or two packages, may not define it twice.
+                else if (same->root == rootIndex || (same->package && root.package))
+                    warnings.push_back(std::format("'{}' as '{}' is defined by {} and {}: the first is kept",
+                                                   dotted(path), source.name, same->shown, source.shown));
+                else
+                    *same = source;
+            }
+        }
+    }
+    for (auto& [path, section] : sections_) {
+        std::ranges::sort(section.sources, {}, &Source::name);
+        const auto fallback = std::ranges::find_if(section.sources, &Source::package);
+        section.chosen = fallback != section.sources.end() ? fallback->name : section.sources.front().name;
+    }
+}
+
+Variants::Section* Variants::find(const std::string& path) {
+    const auto found = sections_.find(path);
+    return found == sections_.end() ? nullptr : &found->second;
+}
+
+const Variants::Section* Variants::find(const std::string& path) const {
+    const auto found = sections_.find(path);
+    return found == sections_.end() ? nullptr : &found->second;
+}
+
+std::vector<std::string> Variants::options(const std::string& path) const {
+    std::vector<std::string> result;
+    if (const auto* section = find(path))
+        for (const auto& source : section->sources) result.push_back(source.name);
+    return result;
+}
+
+Object Variants::read(IOSubsystem& io, const Section& section, const Source& source) const {
+    try {
+        const auto document = io.read(source.file);
+        if (const auto* table = at(document.root(), section.keys))
+            return copy(Value{std::make_shared<Object>(*table)}).get<Object>();
+    } catch (const std::exception&) {}
+    return {};
+}
+
+void Variants::compose(IOSubsystem& io, Object& tree, std::unordered_map<std::string, std::string>& origins,
+                       std::vector<std::string>& warnings) const {
+    tree.clear();
+    origins.clear();
+    std::vector<const Section*> order;
+    for (const auto& [path, section] : sections_) order.push_back(&section);
+    std::ranges::stable_sort(order, {}, [](const Section* section) { return section->keys.size(); });
+    std::unordered_map<std::string, Document> documents;
+    for (const auto* section : order) {
+        const auto source = std::ranges::find(section->sources, section->chosen, &Source::name);
+        if (source == section->sources.end()) continue;
+        const auto& file = source->shown;
+        auto cached = documents.find(file);
+        if (cached == documents.end()) {
+            try {
+                cached = documents.emplace(file, io.read(source->file)).first;
+            } catch (const std::exception& failure) {
+                warnings.push_back(std::format("{}: {}", file, failure.what()));
+                continue;
+            }
+        }
+        const auto* table = at(cached->second.root(), section->keys);
+        if (!table) continue;
+        Object* node = &tree;
+        for (const auto& key : section->keys) {
+            auto found = node->find(key);
+            if (found == node->end() || !asObject(found->second))
+                found = node->insert_or_assign(key, Value{std::make_shared<Object>()}).first;
+            node = std::get<ObjectPtr>(found->second).get();
+        }
+        overlay(*node, *table);
+        // Where each key comes from, for warnings: `file:line:column`.
+        const auto prefix = dotted(section->keys);
+        for (const auto& [where, line] : cached->second.locations)
+            if (where == prefix || where.starts_with(prefix + ".")) origins.insert_or_assign(where, file + ":" + line);
+        origins.try_emplace(prefix, file);
+    }
+}
+
+Object Variants::change(IOSubsystem& io, const Section& section, const Source& previous, const Source& next,
+                        std::vector<std::string>& kept) const {
+    Object result;
+    const auto fallback = std::ranges::find_if(section.sources, &Source::package);
+    if (fallback != section.sources.end()) result = read(io, section, *fallback);
+    overlay(result, read(io, section, next));
+    lacking(read(io, section, previous), result, dotted(section.keys), kept);
+    return result;
+}
+
+}

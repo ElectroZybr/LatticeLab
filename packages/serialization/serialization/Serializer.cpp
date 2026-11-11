@@ -2,6 +2,7 @@
 #include <lattice-logger/Logger.hpp>
 #include <data/Color.hpp>
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -210,37 +211,6 @@ void fill(Table& table, const Value& data) {
     }
 }
 
-/// A file of the project layer merged into the layer: a key set by two files is a conflict,
-/// the first file keeps it.
-void merge(Object& target, const Object& source, const std::string& keys, const std::string& file,
-           const Document& document, std::unordered_map<std::string, std::string>& origins,
-           std::vector<std::string>& conflicts) {
-    for (const auto& [name, value] : source) {
-        const auto path = join(keys, name);
-        const auto line = document.location(path);
-        const auto origin = line.empty() ? file : file + ":" + line;
-        const auto found = target.find(name);
-        if (found == target.end()) {
-            target.emplace(name, copy(value));
-            origins.emplace(path, origin);
-            // Every key below a new table comes from this file too.
-            if (const auto* nested = asObject(value)) {
-                Object ignored;
-                std::vector<std::string> none;
-                merge(ignored, *nested, path, file, document, origins, none);
-            }
-            continue;
-        }
-        const auto* left = asObject(found->second);
-        const auto* right = asObject(value);
-        if (left && right) {
-            merge(*std::get<ObjectPtr>(found->second), *right, path, file, document, origins, conflicts);
-            continue;
-        }
-        conflicts.push_back(std::format("'{}' is set in {} and in {}; the first is kept", path,
-                                        origins.contains(path) ? origins.at(path) : "another file", origin));
-    }
-}
 }
 
 Serializer::Serializer(NodeSystem& nodes, NodeId root, IOSubsystem& io, std::filesystem::path project)
@@ -305,27 +275,104 @@ void Serializer::apply(const Layer& layer, Since since) {
 }
 
 void Serializer::loadProject() {
-    project_.tree.clear();
-    project_.origins.clear();
+    std::vector<Variants::Root> roots;
     std::error_code error;
-    if (!std::filesystem::is_directory(projectDirectory_, error)) return;
-    std::vector<std::filesystem::path> files;
-    // Only the top of the folder: tables and other data live in its subfolders.
-    for (const auto& entry : std::filesystem::directory_iterator(projectDirectory_))
-        if (entry.is_regular_file()) files.push_back(entry.path());
-    std::ranges::sort(files);
-    for (const auto& file : files) {
-        Document document;
-        try {
-            document = io_.read(file);
-        } catch (const std::exception& failure) {
-            warn(std::format("{}: {}", file.string(), failure.what()));
-            continue;
-        }
-        std::vector<std::string> conflicts;
-        merge(project_.tree, document.root(), {}, file.string(), document, project_.origins, conflicts);
-        for (auto& conflict : conflicts) warn(std::move(conflict));
+    std::vector<std::filesystem::path> packages;
+    if (std::filesystem::is_directory(packagesDirectory_, error))
+        for (const auto& entry : std::filesystem::directory_iterator(packagesDirectory_, error))
+            if (std::filesystem::is_directory(entry.path() / "config", error))
+                packages.push_back(entry.path() / "config");
+    std::ranges::sort(packages);
+    for (auto& folder : packages) roots.push_back({std::move(folder), true});
+    roots.push_back({projectDirectory_, false});
+    roots.push_back({userConfigDirectory_, false});
+    std::vector<std::string> warnings;
+    const auto branch = [this](std::string_view key) {
+        return type(key) != InvalidBlueprintId || named(root_, key) != InvalidNodeId;
+    };
+    variants_.index(roots, io_, branch, warnings);
+    variants_.compose(io_, project_.tree, project_.origins, warnings);
+    for (auto& warning : warnings) warn(std::move(warning));
+}
+
+void Serializer::choice(NodeId owner, const std::string& path) {
+    // Named after the section: `[Theme]` — `theme`, `[ClassicMD]` — `classicmd`.
+    std::string name = variants_.find(path)->keys.back();
+    std::ranges::transform(name, name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    if (const auto existing = nodes_.exports.find(owner, name); existing != InvalidExportId) {
+        if (!choices_.contains(existing) && warned_.insert("choice of " + path).second)
+            warn(std::format("'{}' has variants, but its node has a param '{}' of its own: no choice", path, name));
+        return;
     }
+    const auto id = nodes_.exports.accessor<std::string>(
+        owner, name,
+        [this, path] {
+            const auto* section = variants_.find(path);
+            return section ? section->chosen : std::string{};
+        },
+        [this, path](const std::string& name) { return choose(path, name); },
+        [this, path] { return variants_.options(path); });
+    choices_.emplace(id, path);
+}
+
+ParamResult Serializer::choose(const std::string& path, const std::string& name) {
+    auto* section = variants_.find(path);
+    if (!section) return reject(ParamError::Invalid, "the section is gone");
+    const auto next = std::ranges::find(section->sources, name, &Variants::Source::name);
+    if (next == section->sources.end())
+        return reject(ParamError::Choice, std::format("no variant '{}'", name), 0, 0, variants_.options(path));
+    if (section->chosen == name) return {};
+    const auto previous = *std::ranges::find(section->sources, section->chosen, &Variants::Source::name);
+    section->chosen = name;
+    std::vector<std::string> warnings;
+    variants_.compose(io_, project_.tree, project_.origins, warnings);
+    std::vector<std::string> kept;
+    auto values = variants_.change(io_, *section, previous, *next, kept);
+    for (const auto& key : kept)
+        warnings.push_back(
+            std::format("'{}' of the variant '{}' has no default: it keeps its value", key, previous.name));
+    for (auto& warning : warnings) warn(std::move(warning));
+    // The variant as the project layer, the user's values of the section over it.
+    const auto nest = [&](Object inner) {
+        for (auto key = section->keys.rbegin(); key != section->keys.rend(); ++key)
+            inner = Object{{*key, Value{std::make_shared<Object>(std::move(inner))}}};
+        return inner;
+    };
+    applyTree(nest(std::move(values)), true);
+    // The user's values below the section's nodes again, over the variant.
+    std::unordered_set<NodeId> owners;
+    for (const auto& [id, chosen] : choices_)
+        if (chosen == path)
+            if (const auto* entry = nodes_.exports.get(id)) owners.insert(entry->owner);
+    std::vector<std::pair<ExportId, Value>> mine;
+    for (const auto& [id, value] : overrides_) {
+        const auto* entry = nodes_.exports.get(id);
+        if (!entry || choices_.contains(id)) continue;
+        for (auto owner = entry->owner; owner != InvalidNodeId; owner = nodes_.registry.require(owner).parent)
+            if (owners.contains(owner)) {
+                mine.emplace_back(id, value);
+                break;
+            }
+    }
+    const bool wasApplying = std::exchange(applying_, true);
+    for (const auto& [id, value] : mine) nodes_.exports.set(id, value);
+    applying_ = wasApplying;
+    return {};
+}
+
+void Serializer::applyTree(const Object& tree, bool project) {
+    struct Restore {
+        bool& project;
+        bool& applying;
+        bool wasProject, wasApplying;
+        ~Restore() {
+            project = wasProject;
+            applying = wasApplying;
+        }
+    } restore{applyingProject_, applying_, applyingProject_, applying_};
+    applyingProject_ = project;
+    applying_ = true;
+    visit(root_, tree, {}, {project ? project_ : user_, {}});
 }
 
 bool Serializer::declared(NodeId owner) const {
@@ -588,6 +635,8 @@ std::string Serializer::where(const Scope& scope, const std::string& keys) const
 // Application
 
 void Serializer::visit(NodeId owner, const Object& config, const std::string& keys, const Scope& scope) {
+    if (const auto* section = keys.empty() ? nullptr : variants_.find(keys); section && section->sources.size() > 1)
+        choice(owner, keys);
     std::vector<std::string> others;
     std::vector<std::string> late;
     std::vector<std::pair<std::string, ExportId>> choices;

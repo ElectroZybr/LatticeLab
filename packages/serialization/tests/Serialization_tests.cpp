@@ -660,8 +660,6 @@ settings.iterations = 9
     REQUIRE((settings("second")->dt == 1.5 && settings("second")->iterations == 9),
             "Instance was not built over the type");
     REQUIRE((settings("first")->iterations == 3), "Instance values leaked to other instances");
-    REQUIRE((warned(f, "a.toml") && warned(f, "b.toml:2:")), "A key set by two files names both, with the line");
-    REQUIRE((warned(f, "settings.missing") && warned(f, "b.toml:3:")), "An unknown key names its file and line");
     REQUIRE((!warned(f, "data.tsv")), "Data in a subfolder is not a layer");
 
     // A node built later gets the layer too.
@@ -686,6 +684,75 @@ settings.iterations = 9
                  .at("dt")
                  .get<double>() == 4.0),
             "The user's write was not saved under Type.name");
+
+    // `[TestRun] settings` in two files: variants, the first by name chosen, the other not read until chosen.
+    const auto config = nodes.exports.find(settings("first").id(), "settings");
+    REQUIRE((config != InvalidExportId && nodes.exports.value(config).get<std::string>() == "a"),
+            "A section of two files is a choice on its node, the first variant chosen");
+    REQUIRE((!warned(f, "settings.missing")), "A variant not chosen is not applied");
+    REQUIRE(
+        (nodes.exports.set(config, Value{"b"}).ok() && settings("third")->dt == 2.5 && settings("first")->dt == 4.0),
+        "Choosing a variant writes its values in place, under the user's own");
+    REQUIRE((warned(f, "settings.missing") && warned(f, "b.toml:3:")), "An unknown key names its file and line");
+    REQUIRE((warned(f, "'TestRun.settings.label' of the variant 'a' has no default")),
+            "A key of the previous variant with no default is reported");
+    REQUIRE((!nodes.exports.set(config, Value{"c"}).ok()), "Only the variants found are choices");
+    f.action("save", (f.directory / "user.yaml").string());
+    REQUIRE((f.io->read(f.directory / "user.yaml")
+                 .get("Lattice")
+                 ->require<Object>()
+                 .at("TestRun")
+                 .require<Object>()
+                 .at("first")
+                 .require<Object>()
+                 .at("settings")
+                 .require<Object>()
+                 .at("settings")
+                 .get<std::string>() == "b"),
+            "The choice is saved next to the section it chooses for");
+}
+
+// Variants of a section: the package's file is the default, others are chosen on the node, the user's values stay.
+TEST(Serialization_variants, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "first");
+    writeFile(f.directory / "packages/run/config/TestRun.toml",
+              "[TestRun]\nsettings.dt = 1.0\nsettings.label = \"default\"\nsettings.iterations = 5\n");
+    writeFile(f.directory / "config/fast.toml", "[TestRun]\nsettings.dt = 2.0\nsettings.iterations = 8\n");
+    writeFile(f.directory / "user/config/precise.toml", "[TestRun]\nsettings.dt = 0.5\nsettings.label = \"precise\"\n");
+    writeFile(f.directory / "config/Input/binds.toml", "[binds]\nquit = \"Control+KeyQ\"\n"); // data
+    loadProject(f, project);
+    const auto run = nodes.registry.find("first", f.root, nodes.blueprints.resolve("TestRun"));
+    const auto settings = NodeBuild{run, nodes}.require<Settings>("settings");
+    const auto config = nodes.exports.find(settings.id(), "settings");
+    REQUIRE((config != InvalidExportId && nodes.exports.value(config).get<std::string>() == "default"),
+            "The package's file is the default variant");
+    REQUIRE((settings->dt == 1.0 && settings->label == "default" && settings->iterations == 5),
+            "The default variant is applied");
+    const auto choices = nodes.exports.rules(config).choices;
+    REQUIRE((choices.size() == 3), "The variants of the packages, the project and the user are the choices");
+    REQUIRE((!warned(f, "binds")), "A file whose top keys name no branch is data");
+
+    nodes.exports.set(nodes.exports.find(settings.id(), "label"), Value{"mine"});
+    REQUIRE((nodes.exports.set(config, Value{"precise"}).ok() && settings->dt == 0.5 && settings->label == "mine"),
+            "A new variant is written in place; the user's value stays over it");
+    REQUIRE((nodes.exports.set(config, Value{"fast"}).ok() && settings->dt == 2.0 && settings->iterations == 8 &&
+             settings->label == "mine"),
+            "Another variant");
+    REQUIRE((nodes.exports.set(config, Value{"precise"}).ok() && settings->iterations == 5),
+            "A key the new variant leaves out goes back to the package's default");
+
+    // The choice is saved with the user's values and comes back with them.
+    nodes.exports.set(config, Value{"fast"});
+    f.action("save", (f.directory / "user.yaml").string());
+    nodes.exports.set(config, Value{"default"});
+    REQUIRE((settings->dt == 1.0), "Back to the default");
+    f.action("load", (f.directory / "user.yaml").string());
+    REQUIRE(
+        (nodes.exports.value(config).get<std::string>() == "fast" && settings->dt == 2.0 && settings->label == "mine"),
+        "Loading the user layer restores the choice and the user's values");
 }
 
 // `slot.Implementation.param`: the choice now, the params when the implementation is built.

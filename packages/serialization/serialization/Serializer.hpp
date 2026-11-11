@@ -10,15 +10,18 @@
 #include <Lattice/kernel/NodeSystem.hpp>
 #include <lattice-tools/TableAPI.hpp>
 #include <stdio/IOSubsystem.hpp>
+#include "Variants.hpp"
 
 namespace Serialization {
 
 /**
  * Applies configuration layers to the runtime tree and stores explicitly assigned values.
  *
- * Two layers over the defaults of composition: the project (every file at the top of
- * `config/`, read only) and the user (`user/runtime.yaml`, explicit writes, saved). Keys:
- * `name` — a child or a param, `Type` — every child of that type, `Type.name` — one
+ * Two layers over the defaults of composition: the project (configuration files of the packages' own `config/`
+ * folders, of `config/` and of `user/config/`, read only) and the user (`user/runtime.yaml`, explicit writes,
+ * saved). A section defined by several files has variants (Variants): a param of the node it addresses, named after
+ * the section (`[Theme]` — `theme`), chooses one, and a new choice writes its values over the package's default in
+ * place, the user's over them. Keys: `name` — a child or a param, `Type` — every child of that type, `Type.name` — one
  * instance, built when missing; a slot takes `slot = "Implementation"` or
  * `slot.Implementation.param`; a table (a node with Lattice::Table) takes a file, a list of
  * files or the data itself, `{columns, rows}`. Both layers apply again to every node built later, so a
@@ -62,6 +65,10 @@ private:
     uint64_t generation_;
     IOSubsystem& io_;
     std::filesystem::path projectDirectory_;
+    std::filesystem::path packagesDirectory_ = "packages"; // each package's `config/` holds its defaults
+    std::filesystem::path userConfigDirectory_ = "user/config";
+    Variants variants_;
+    std::unordered_map<Lattice::ExportId, std::string> choices_; // choice params of sections with variants → path
     std::filesystem::path path_;
     std::optional<Document> document_;
 
@@ -95,6 +102,11 @@ private:
     void built();
     void loadProject();
     void apply(const Layer& layer, Since since);
+    /// The choice of a section with variants on the node it addresses, named after the section.
+    void choice(Lattice::NodeId owner, const std::string& path);
+    Lattice::ParamResult choose(const std::string& path, const std::string& name);
+    /// Writes `tree` to every node it names, old or new: as the project layer or as the user's.
+    void applyTree(const Lattice::Object& tree, bool project);
 
     Lattice::Object layer(Lattice::NodeId owner);
     /// The key of a node in a saved layer: {type, name}; an empty type is a plain name.
