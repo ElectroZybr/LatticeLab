@@ -22,16 +22,16 @@ struct MeshStyle {
     std::string display = "shaded";
     bool cullBack = true;
 
-    glm::vec3 fillColor{0.95f, 0.95f, 0.96f};
-    glm::vec3 edgeColor{0.05f, 0.06f, 0.07f};
+    Lattice::Rgb fillColor = Lattice::Rgb::hex(0xf2f2f5);
+    Lattice::Rgb edgeColor = Lattice::Rgb::hex(0x0d0f12);
     float edgeWidth = 1.5f;
-    glm::vec3 hiddenColor{0.45f, 0.47f, 0.5f};
+    Lattice::Rgb hiddenColor = Lattice::Rgb::hex(0x73787f);
     float hiddenWidth = 1.0f;
     float dashLength = 8.0f;
     float creaseAngle = 30.0f;
 
     bool triangles = false;
-    glm::vec3 triangleColor{0.08f, 0.09f, 0.1f};
+    Lattice::Rgb triangleColor = Lattice::Rgb::hex(0x14171a);
     float triangleWidth = 1.0f;
 
     Mode mode() const {

@@ -1,6 +1,7 @@
 #include "Serializer.hpp"
 #include <Lattice/kernel/NodeViews.hpp>
 #include <lattice-logger/Logger.hpp>
+#include <lattice-tools/Color.hpp>
 #include <data/Color.hpp>
 #include <algorithm>
 #include <cctype>
@@ -118,19 +119,9 @@ bool colorCell(std::string& bytes, TableType type, const Value& value) {
     std::array<uint8_t, 4> channels{255, 255, 255, 255};
     if (value.is<std::string>()) {
         const auto text = value.get<std::string>();
-        const auto digit = [](char c) -> int {
-            if (c >= '0' && c <= '9') return c - '0';
-            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-            return -1;
-        };
-        if (!text.starts_with('#') || (text.size() != 7 && text.size() != 9))
-            throw Error("'{}' is not a color: expected #RRGGBB or #RRGGBBAA", text);
-        for (size_t i = 0; i + 1 < text.size(); i += 2) {
-            const int high = digit(text[i + 1]), low = i + 2 < text.size() ? digit(text[i + 2]) : -1;
-            if (high < 0 || low < 0) throw Error("'{}' is not a color: expected hex digits", text);
-            channels[i / 2] = uint8_t(high * 16 + low);
-        }
+        const auto rgba = Lattice::parseHexColor(text);
+        if (!rgba) throw Error("'{}' is not a color: expected #RRGGBB or #RRGGBBAA", text);
+        for (size_t i = 0; i < 4; ++i) channels[i] = uint8_t(*rgba >> (24 - 8 * i));
     } else if (value.is<Array>()) {
         const auto& array = value.require<Array>();
         if (array.size() != 3 && array.size() != 4) throw Error("a color has 3 or 4 channels");

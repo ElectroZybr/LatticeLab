@@ -96,7 +96,7 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
   ```toml
   [Shell.render.main.Spheres.atoms]
   [Shell.render.main.Walls.vessel]
-  color = [0.55, 0.65, 0.75]
+  color = "#8ca6bf"
   ```
   - [x] Слоты `spherePipeline` и `meshPipeline` (`SpherePipeline`/`ImpostorSpheres`, `MeshPipeline`/`ShadedMesh`); объекты получают pipeline зависимостью
   - [x] Уровни в `packages/graphics`: инструменты в корне, `pipelines/` (примитивы: сферы, меш, SDF), `objects/` (камера, свет, объекты на pipeline); без лишних узлов дерева

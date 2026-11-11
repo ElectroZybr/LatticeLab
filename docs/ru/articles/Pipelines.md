@@ -410,7 +410,7 @@ auto composeWindow(NodeBuild& node) {
 # config/Scene.toml
 [Graphics.main.Spheres.atoms]                # позиции и виды симуляции
 [Graphics.main.Walls.vessel]                 # SdfMesh по геометрии симуляции + MeshObject
-color = [0.55, 0.65, 0.75]
+color = "#8ca6bf"
 [Graphics.main.Light.sun]
 direction = [-0.4, -1.0, -0.6]
 ```

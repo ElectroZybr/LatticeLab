@@ -4,6 +4,7 @@
 
 ## Не выпущено
 
+- **сломано** Graphics: цвета — текст `"#rrggbb"`, а не массив: `fillColor`, `edgeColor`, `hiddenColor`, `triangleColor` меша, `color` материала и света (`Lattice::Rgb` — float внутри, текст разбирается один раз при записи). В конфигурации и `user/runtime.yaml` `color = [0.55, 0.65, 0.75]` → `color = "#8ca6bf"`. Один разбор hex на всё: палитра Theme, цвета Graphics, ячейки `Data::Color` Serialization.
 - **сломано** Serialization: вариант из файла пакета называется по имени файла, как остальные, а не всегда `default`; он по-прежнему выбран, пока не выбран другой. Палитра пакета Theme — `dark-modern` (`packages/theme/config/dark-modern.toml`); сохранённый выбор `palette: "default"` надо заменить на `"dark-modern"`.
 - **добавлено** Палитра `monokai`. Светлые палитры: мягкие `latte`, `rose-pine-dawn`, `everforest-light` и `solarized-light`, `gruvbox-light`. Производные цвета Wgui (глубина, рамки, кнопки) и тем `compact`, `soft`, `sharp`, `terminal`, `contrast` считаются от фона и текста, а не подмешиванием белого и чёрного; `color-scheme` следует яркости `bg` — светлые полосы прокрутки и флажки.
 - **исправлено** Serialization: таблица под выбором варианта дочернего узла — всегда его значения; ключ с именем варианта (цвет `light` при палитре `light`) больше не принимается за выбор.
