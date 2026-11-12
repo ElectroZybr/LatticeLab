@@ -5,6 +5,11 @@ const BRICK_CELLS: u32 = 512u;
 const BRICK_CORNERS: u32 = 729u;
 const SLOT_WORDS: u32 = 1241u;           // samples (729 f32), then cell vertices (512 u32)
 const NONE: u32 = 0xFFFFFFFFu;
+const EDGE_OUTLINE: u32 = 1u;
+const EDGE_FACE: u32 = 2u;
+const FACE_STEPS: i32 = 6;             // bisection of a quad side for the line between two faces
+const FACE_REACH: f32 = 0.05;          // where each face's normal is taken, cells off the line
+const FACE_STEP: f32 = 0.005;          // the step of that gradient, a share of the cell
 // As in DualContour.hpp.
 const REFINE_STEPS: i32 = 2;
 const GRADIENT_STEP: f32 = 0.05;
@@ -30,7 +35,7 @@ struct Vertex {
 struct Edge {
     a: u32,
     b: u32,
-    pad0: u32,
+    kind: u32,              // EDGE_OUTLINE: a, b and the normals of their faces; EDGE_FACE: ends in first, second
     pad1: u32,
     first: vec4<f32>,
     second: vec4<f32>,
@@ -229,7 +234,8 @@ fn place(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) group
 
         let index = atomicAdd(&counters.vertices, 1u);
         if (index >= params.capacity.y) { continue; }
-        vertices[index] = Vertex(vec4<f32>(position, 0.0), vec4<f32>(normal, 0.0));
+        // The face of the program at the vertex, exact as f32: connect draws the tangent edges between faces.
+        vertices[index] = Vertex(vec4<f32>(position, f32(sdfFace(position))), vec4<f32>(normal, 0.0));
         slotData[slot * SLOT_WORDS + BRICK_CORNERS + c] = index;
     }
 }
@@ -285,6 +291,71 @@ fn agreement(a: u32, b: u32, c: u32) -> f32 {
     return dot(n / size, normalize(vertices[a].normal.xyz + vertices[b].normal.xyz + vertices[c].normal.xyz));
 }
 
+fn faceOfVertex(v: u32) -> u32 { return u32(vertices[v].position.w); }
+
+// Where the face changes along the quad side between vertices a and b, and the cosine between the faces there: the
+// point bisected on the program from the smaller index, so the two quads of the side find the same one; each face's
+// normal a little to its side of the point.
+fn faceChange(a: u32, b: u32) -> vec4<f32> {
+    let first = min(a, b);
+    let last = max(a, b);
+    let start = faceOfVertex(first);
+    let pa = vertices[first].position.xyz;
+    let pb = vertices[last].position.xyz;
+    var lo = 0.0;
+    var hi = 1.0;
+    for (var step = 0; step < FACE_STEPS; step++) {
+        let t = 0.5 * (lo + hi);
+        if (sdfFace(mix(pa, pb, t)) == start) { lo = t; } else { hi = t; }
+    }
+    let point = mix(pa, pb, 0.5 * (lo + hi));
+    let cell = params.origin.w;
+    let along = normalize(pb - pa) * FACE_REACH * cell;
+    let na = gradientAt(point - along, FACE_STEP * cell);
+    let nb = gradientAt(point + along, FACE_STEP * cell);
+    let size = length(na) * length(nb);
+    return vec4<f32>(point, select(1.0, dot(na, nb) / size, size > 0.0));
+}
+
+// A line between two faces across a quad: from the point on one side where the face changes to the point on another;
+// four such sides — two crossing lines, three — each to their middle. The cosine between the faces at its start tells
+// the renderer a crease from a tangent edge.
+fn faceLine(start: vec4<f32>, end: vec3<f32>) {
+    let at = atomicAdd(&counters.edges, 1u);
+    if (at < params.capacity.w) {
+        edges[at] = Edge(0u, 0u, EDGE_FACE, 0u, start, vec4<f32>(end, 1.0));
+    }
+}
+
+fn quadFaceLines(q: array<u32, 4>) {
+    let f0 = faceOfVertex(q[0]);
+    if (f0 == faceOfVertex(q[1]) && f0 == faceOfVertex(q[2]) && f0 == faceOfVertex(q[3])) { return; }
+    var points: array<vec4<f32>, 4>;
+    var count = 0u;
+    for (var k = 0u; k < 4u; k++) {
+        let a = q[k];
+        let b = q[(k + 1u) % 4u];
+        if (faceOfVertex(a) != faceOfVertex(b)) {
+            points[count] = faceChange(a, b);
+            count += 1u;
+        }
+    }
+    if (count == 2u) {
+        faceLine(points[0], points[1].xyz);
+        return;
+    }
+    if (count == 4u) {
+        // Four faces meet at a point (a face's corner): two lines cross, each joins opposite sides.
+        faceLine(points[0], points[2].xyz);
+        faceLine(points[1], points[3].xyz);
+        return;
+    }
+    let middle = (points[0].xyz + points[1].xyz + points[2].xyz) / 3.0;
+    for (var i = 0u; i < count; i++) {
+        faceLine(points[i], middle);
+    }
+}
+
 // An edge belongs to the brick of its start corner; its quad joins the four cells around
 // it and faces the side where the region lies (as in dualContour).
 @compute @workgroup_size(64)
@@ -317,6 +388,7 @@ fn connect(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) gro
         let q2 = vertexOfCell(p);
         let q3 = vertexOfCell(p - eb);
         if (q0 == NONE || q1 == NONE || q2 == NONE || q3 == NONE) { continue; }
+        quadFaceLines(array<u32, 4>(q0, q1, q2, q3));
         let at = atomicAdd(&counters.indices, 6u);
         if (at + 6u > params.capacity.z) { continue; }
         // Counter-clockwise from the face, then along the diagonal whose triangles agree better with their vertices'
@@ -369,7 +441,7 @@ fn outline(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) gro
         if (found == 0u) { continue; }
         let at = atomicAdd(&counters.edges, 1u);
         if (at < params.capacity.w) {
-            edges[at] = Edge(v0, v1, 0u, 0u, normals[0], normals[1]);
+            edges[at] = Edge(v0, v1, EDGE_OUTLINE, 0u, normals[0], normals[1]);
         }
     }
 }

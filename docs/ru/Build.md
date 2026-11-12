@@ -222,14 +222,14 @@ GPU-проверки пропускаются, если нет адаптера.
 Бенчи — цели `<Name>.bench` (BmRunner). Быстрый прогон:
 
 ```sh
-xmake run Graphics.bench SdfMesh
+xmake run Graphics.bench SdfMesher
 ```
 
 С историей результатов — `lbm` (ставится в ядре: `xmake install-lbm` в `../Lattice`):
 
 ```sh
 lbm list                                   # наборы
-lbm run Graphics SdfMesh --save -m "что изменилось"
+lbm run Graphics SdfMesher --save -m "что изменилось"
 lbm log                                    # сохранённые прогоны
 lbm compare                                # последний против baseline или предыдущего
 lbm regressions                            # что стало хуже

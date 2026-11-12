@@ -15,7 +15,7 @@ RenderPipeline::RenderPipeline(Wgpu::Device& device, Wgpu::Shader& shader, const
 
     WGPUColorTargetState color{};
     color.format = nativeFormat(desc.colorFormat);
-    color.writeMask = WGPUColorWriteMask_All;
+    color.writeMask = desc.colorWrite ? WGPUColorWriteMask_All : WGPUColorWriteMask_None;
     WGPUBlendState blend{};
     if (desc.blend) {
         blend.color = {.operation = WGPUBlendOperation_Add,

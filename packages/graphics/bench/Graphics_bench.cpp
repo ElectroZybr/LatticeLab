@@ -1,6 +1,6 @@
 // Frame costs of scene objects on the GPU: `xmake run Graphics.bench [name or group]`.
 // A frame is recorded, submitted and waited for; its GPU time comes from timestamps of the
-// render pass. Mesh: a lit torus of N triangles. SdfMesh: surface nets of the demo
+// render pass. Mesh: a lit torus of N triangles. SdfMesher: the mesh of the demo
 // container with N cells along the box, its build and a frame near its wall.
 #include <algorithm>
 #include <cmath>
@@ -19,7 +19,7 @@
 #include <graphics/objects/MeshObject.hpp>
 #include <graphics/renderers/ShadedMesh.hpp>
 #include <graphics/MeshShapes.hpp>
-#include <graphics/SdfMesh.hpp>
+#include <graphics/SdfMesher.hpp>
 #include <graphics/LightingModel.hpp>
 #include <graphics/RenderLayout.hpp>
 #include <graphics/RenderPass.hpp>
@@ -146,7 +146,8 @@ BENCH_GROUPED(Mesh, Triangles, MeshFrame, "the same torus with its triangles ove
 
 BENCH_GROUPED(Mesh, HiddenVisible, MeshFrame, "the same torus, visible and dashed hidden lines") {
     bench.measure<MeshFrame>([](MeshFrame& frame, Trace& trace) {
-        frame.object.style.display = "hidden-visible";
+        frame.object.style.surface = "flat";
+        frame.object.style.edges = "all";
         frame.target.draw(trace);
     });
 }
@@ -164,31 +165,33 @@ namespace {
 struct ContainerMesh : Lattice::Fixture {
     static constexpr bool Reuse = true;
     explicit ContainerMesh(size_t resolution)
-        : target({1920, 1080}), mesh(device(), nullptr, uint32_t(resolution)), renderer(target.layout), object(mesh) {
+        : target({1920, 1080}), mesh(device()), mesher(device(), nullptr, mesh, uint32_t(resolution)),
+          renderer(target.layout), object(mesh) {
         object.setRenderer(&renderer);
-        mesh.set(Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), container());
-        mesh.build();
+        mesher.set(Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), container());
+        mesher.build();
         target.scene.setObjects({&object});
     }
 
     Target target;
-    SdfMesh mesh;
+    GpuMesh mesh;
+    SdfMesher mesher;
     ShadedMesh renderer;
     MeshObject object;
 };
 
 }
 
-BENCH_GROUP(SdfMesh) { bench.config.sizes = {64, 128, 256, 512}; }
+BENCH_GROUP(SdfMesher) { bench.config.sizes = {64, 128, 256, 512}; }
 
-BENCH_GROUPED(SdfMesh, Build, ContainerMesh, "surface nets of the container, N cells along the box") {
+BENCH_GROUPED(SdfMesher, Build, ContainerMesh, "surface nets of the container, N cells along the box") {
     bench.measure<ContainerMesh>([](ContainerMesh& fixture, Trace& trace) {
         auto complete = trace.span(Phase::Complete);
-        fixture.mesh.build();
+        fixture.mesher.build();
     });
 }
 
-BENCH_GROUPED(SdfMesh, FrameNearWall, ContainerMesh, "the container mesh at 1920×1080, the camera next to the wall") {
+BENCH_GROUPED(SdfMesher, FrameNearWall, ContainerMesh, "the container mesh at 1920×1080, the camera next to the wall") {
     bench.measure<ContainerMesh>([](ContainerMesh& fixture, Trace& trace) {
         fixture.target.camera.setPosition({0.0f, 0.0f, 1.9f});
         fixture.target.draw(trace);

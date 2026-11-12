@@ -12,21 +12,21 @@
 #include <transfer/Input.hpp>
 #include <wgpu/Resources.hpp>
 
-#include "GpuMesh.hpp"
 #include "DualContour.hpp"
+#include "GpuMesh.hpp"
 
-/// The surface of a geometry program as a mesh, built on the GPU by dual contouring over the
-/// box of its space: bricks of 8³ cells, only those the surface may cross are sampled.
-/// The boundaries come from set() or from an input of published blocks
-/// (Boundaries::Published) in host memory. update() takes a new version of the input and
-/// rebuilds when the boundaries or the resolution changed; without boundaries the mesh
-/// is empty.
-class SdfMesh final : public GpuMesh {
+/// The generator of a mesh from an SDF: the surface of a geometry program written into a GpuMesh, built on the GPU by
+/// dual contouring over the box of its space — bricks of 8³ cells, only those the surface may cross are sampled; with
+/// tangent edges between the faces of the program. The SDF comes from set() or from an input of published blocks
+/// (Boundaries::Published) in host memory. update() takes a new version of the input and rebuilds when the SDF or the
+/// resolution changed; without an SDF the mesh is empty. The mesh is only data: how it is drawn is not the
+/// generator's.
+class SdfMesher final {
 public:
     static constexpr uint32_t Brick = 8;
 
-    SdfMesh(Wgpu::Device& device, Transfer::Input* boundaries, uint32_t resolution = 128);
-    ~SdfMesh() override;
+    SdfMesher(Wgpu::Device& device, Transfer::Input* boundaries, GpuMesh& mesh, uint32_t resolution = 128);
+    ~SdfMesher();
 
     void set(const Boundaries::Space& space, Boundaries::Program program);
     bool update();
@@ -41,12 +41,15 @@ public:
 
     uint32_t vertexCount() const noexcept { return vertexCount_; }
 
+    GpuMesh& mesh() const noexcept { return mesh_; }
+
 private:
     struct Pipelines;
     void prepare(const Boundaries::Wgpu::GpuGeometry& geometry, const Boundaries::Space& space);
     bool run(const Boundaries::Wgpu::GpuGeometry& geometry);
 
     Transfer::Input* input_;
+    GpuMesh& mesh_;
     std::optional<Transfer::Stamp> arrived_;
     Wgpu::Device& device_;
     std::optional<Boundaries::Space> space_;

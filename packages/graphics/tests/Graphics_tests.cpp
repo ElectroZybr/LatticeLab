@@ -17,7 +17,7 @@
 #include <graphics/objects/MeshObject.hpp>
 #include <graphics/MeshShapes.hpp>
 #include <graphics/RenderPass.hpp>
-#include <graphics/SdfMesh.hpp>
+#include <graphics/SdfMesher.hpp>
 #include <graphics/DualContour.hpp>
 #include <boundariescpu/Geometry.hpp>
 #include <graphics/LightingModel.hpp>
@@ -321,7 +321,7 @@ std::vector<uint8_t> drawFrame(Wgpu::Device& device, Viewport& viewport) {
 }
 
 /// A lit sphere in front of the camera covers the center and leaves the corners clear;
-/// every display mode builds its pipeline without validation errors.
+/// every combination of the display axes builds its pipelines without validation errors.
 void meshIsDrawnAndLit(Wgpu::Device& device) {
     const auto errors = Wgpu::errorCount();
     {
@@ -357,25 +357,42 @@ void meshIsDrawnAndLit(Wgpu::Device& device) {
         drawFrame(device, viewport);
         object.style.triangles = false;
         material.opacity = 1.0f;
-        for (const char* display : {"shaded-edges", "hidden-removed", "hidden-visible", "wireframe"}) {
-            object.style.display = display;
-            pixels = drawFrame(device, viewport);
-        }
-        REQUIRE((at(32, 32) == 0 && at(32 + 31, 32) == 0), "a sphere in wireframe: no faces, no creases inside");
-        object.style.display = "hidden-removed";
+        // Every combination of the axes builds its pipelines.
+        for (const char* surface : {"shaded", "flat", "none"})
+            for (const char* lines : {"none", "visible", "hidden", "all"})
+                for (const bool xray : {false, true})
+                    for (const bool triangles : {false, true}) {
+                        object.style.surface = surface;
+                        object.style.edges = lines;
+                        object.style.tangentEdges = lines;
+                        object.style.xray = xray;
+                        object.style.triangles = triangles;
+                        drawFrame(device, viewport);
+                    }
+        object.style.xray = false;
+        object.style.triangles = false;
+        object.style.edges = "visible";
+        object.style.surface = "none";
         pixels = drawFrame(device, viewport);
-        REQUIRE((at(32, 32) > 200), "hidden lines removed: faces are filled");
+        REQUIRE((at(32, 32) == 0 && at(32 + 31, 32) == 0), "no surface: no faces, no creases inside a sphere");
+        REQUIRE((object.transparent()), "no surface blends over the scene");
+        object.style.surface = "flat";
+        pixels = drawFrame(device, viewport);
+        REQUIRE((at(32, 32) > 200 && !object.transparent()), "a flat surface is filled and opaque");
+        object.style.xray = true;
+        pixels = drawFrame(device, viewport);
+        REQUIRE((at(32, 32) > 0 && at(32, 32) < 200 && object.transparent()), "x-ray sees through the surface");
     }
     REQUIRE((device.resources().size() == 0), "mesh resources are released");
     REQUIRE((Wgpu::errorCount() == errors), "mesh pipelines in every mode match the layouts");
 }
 
-MeshData readMesh(Wgpu::Device& device, const SdfMesh& mesh) {
+MeshData readMesh(Wgpu::Device& device, const SdfMesher& mesher) {
     MeshData data;
-    data.vertices.resize(mesh.vertexCount());
-    data.indices.resize(mesh.indexCount());
-    device.readBuffer(*mesh.vertices(), 0, std::as_writable_bytes(std::span(data.vertices)));
-    device.readBuffer(*mesh.indices(), 0, std::as_writable_bytes(std::span(data.indices)));
+    data.vertices.resize(mesher.vertexCount());
+    data.indices.resize(mesher.mesh().indexCount());
+    device.readBuffer(*mesher.mesh().vertices(), 0, std::as_writable_bytes(std::span(data.vertices)));
+    device.readBuffer(*mesher.mesh().indices(), 0, std::as_writable_bytes(std::span(data.indices)));
     return data;
 }
 
@@ -387,16 +404,17 @@ void sdfMeshMatchesTheCpu(Wgpu::Device& device) {
     {
         const Shape shape = Shape::cylinder(0.53f, 0.57f).rounded(0.17f) - Shape::sphere(0.31f);
         const Boundaries::Space space{glm::vec3(-1.0f), glm::vec3(2.0f)};
-        SdfMesh mesh{device, nullptr, 48};
+        GpuMesh mesh{device};
+        SdfMesher mesher{device, nullptr, mesh, 48};
         REQUIRE((mesh.indexCount() == 0), "no boundaries, no surface");
-        mesh.set(space, shape.compile());
-        REQUIRE((mesh.update()), "arrived boundaries build the net");
+        mesher.set(space, shape.compile());
+        REQUIRE((mesher.update()), "arrived boundaries build the net");
         const Boundaries::Cpu::Geometry cpu{shape};
-        const SurfaceGrid grid = mesh.grid();
+        const SurfaceGrid grid = mesher.grid();
         REQUIRE((grid.cells == glm::uvec3(48)), "the grid covers the space in whole bricks");
         const auto distance = [&](glm::vec3 p) { return cpu.distance(p); };
         const MeshData expected = dualContour(grid, sampleGrid(grid, distance), distance);
-        const MeshData actual = readMesh(device, mesh);
+        const MeshData actual = readMesh(device, mesher);
         checkClosed(actual, "the GPU net is closed and faces the region");
 
         const auto cellOf = [&](glm::vec3 p) {
@@ -417,10 +435,12 @@ void sdfMeshMatchesTheCpu(Wgpu::Device& device) {
         REQUIRE((actual.indices.size() * 1000 >= expected.indices.size() * 995 &&
                  actual.indices.size() * 1000 <= expected.indices.size() * 1005),
                 "GPU faces are the CPU ones");
-        REQUIRE((mesh.activeBricks() < 6 * 6 * 6), "empty bricks are skipped");
+        REQUIRE((mesher.activeBricks() < 6 * 6 * 6), "empty bricks are skipped");
 
-        std::vector<MeshEdge> edges(mesh.edgeCount());
-        device.readBuffer(*mesh.edges(), 0, std::as_writable_bytes(std::span(edges)));
+        std::vector<MeshEdge> all(mesh.edgeCount());
+        device.readBuffer(*mesh.edges(), 0, std::as_writable_bytes(std::span(all)));
+        std::vector<MeshEdge> edges, tangents;
+        for (const MeshEdge& e : all) (e.kind == MeshEdge::Face ? tangents : edges).push_back(e);
         REQUIRE((std::ranges::none_of(edges, [](const MeshEdge& e) { return e.second.w == 0; })),
                 "a closed net has no boundary");
         // Two closed quad surfaces (the cylinder and the sphere): E = 2V − 8.
@@ -428,14 +448,28 @@ void sdfMeshMatchesTheCpu(Wgpu::Device& device) {
         REQUIRE((std::abs(int64_t(edges.size()) - expectedEdges) * 200 <= expectedEdges),
                 "one edge between neighbouring cells");
 
-        REQUIRE((!mesh.update()), "nothing changed, nothing rebuilt");
-        mesh.set(space, (Shape::cylinder(0.37f, 0.57f).rounded(0.17f) - Shape::sphere(0.21f)).compile());
+        // Tangent edges: where the rounding meets the side (|y| = 0.57 − 0.17 = 0.4) and the caps (r = 0.36), the
+        // seams of the cylinder and the sphere (x = 0), and where the sphere's hole cuts the caps (a crease).
+        size_t onRounding = 0;
+        for (const MeshEdge& e : tangents)
+            for (const glm::vec3 p : {glm::vec3(e.first), glm::vec3(e.second)}) {
+                const float radial = glm::length(glm::vec2(p.x, p.z));
+                if (std::abs(std::abs(p.y) - 0.4f) < 0.2f * grid.cellSize.x ||
+                    std::abs(radial - 0.36f) < 0.2f * grid.cellSize.x || std::abs(p.x) < 0.2f * grid.cellSize.x)
+                    ++onRounding;
+            }
+        REQUIRE((tangents.size() > 100 && onRounding * 10 >= tangents.size() * 2 * 9),
+                "tangent edges lie where the rounding meets the faces and on the seams: " + std::to_string(onRounding) +
+                    " of " + std::to_string(2 * tangents.size()) + " ends");
+
+        REQUIRE((!mesher.update()), "nothing changed, nothing rebuilt");
+        mesher.set(space, (Shape::cylinder(0.37f, 0.57f).rounded(0.17f) - Shape::sphere(0.21f)).compile());
         const uint32_t before = mesh.indexCount();
-        REQUIRE((mesh.update() && mesh.indexCount() < before), "new parameters rebuild the net");
-        mesh.resolution = 96;
-        REQUIRE((mesh.update() && mesh.indexCount() > 2 * before), "a finer grid rebuilds the net");
+        REQUIRE((mesher.update() && mesh.indexCount() < before), "new parameters rebuild the net");
+        mesher.resolution = 96;
+        REQUIRE((mesher.update() && mesh.indexCount() > 2 * before), "a finer grid rebuilds the net");
     }
-    REQUIRE((device.resources().size() == 0), "the SDF mesh releases its resources");
+    REQUIRE((device.resources().size() == 0), "the generator and its mesh release their resources");
     REQUIRE((Wgpu::errorCount() == errors), "surface nets passes are valid");
 }
 
@@ -717,16 +751,17 @@ TEST(Graphics_wallsOfPublishedBoundaries, Lattice::Fixture) {
         };
         Transfer::Input boundaries{source, domains.host};
         {
-            SdfMesh mesh{device, &boundaries, 32};
-            REQUIRE((!mesh.update() && mesh.indexCount() == 0), "nothing published, no surface");
+            GpuMesh mesh{device};
+            SdfMesher mesher{device, &boundaries, mesh, 32};
+            REQUIRE((!mesher.update() && mesh.indexCount() == 0), "nothing published, no surface");
             publishShape(Boundaries::Shape::sphere(0.61f));
             domains.serveUntil([&] { return bool(boundaries.latest()); });
-            REQUIRE((mesh.update() && mesh.indexCount() > 0), "published boundaries build the net");
+            REQUIRE((mesher.update() && mesh.indexCount() > 0), "published boundaries build the net");
             const auto sphere = mesh.indexCount();
-            REQUIRE((!mesh.update()), "the same version is not rebuilt");
+            REQUIRE((!mesher.update()), "the same version is not rebuilt");
             publishShape(Boundaries::Shape::sphere(0.83f));
             bool rebuilt = false;
-            domains.serveUntil([&] { return rebuilt = rebuilt || mesh.update(); });
+            domains.serveUntil([&] { return rebuilt = rebuilt || mesher.update(); });
             REQUIRE((mesh.indexCount() > sphere), "a new shape rebuilds the net");
         }
         boundaries.close();

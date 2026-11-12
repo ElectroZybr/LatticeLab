@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <exception>
+#include <format>
 #include <iostream>
 #include <memory>
 #include <random>
@@ -144,6 +145,27 @@ void distancesMatchTheCpu(::Wgpu::Device& device) {
         }
 }
 
+/// The generated face against Cpu::Geometry::face; a point on the line between two faces may go either way.
+void facesMatchTheCpu(::Wgpu::Device& device) {
+    const Points points{4096, 4096, 2.5f, 7};
+    ::Wgpu::Buffer field{device, fieldDesc(points.capacity)};
+    points.upload(device, field);
+    const auto asFloat = [](const Program& program, std::string_view name) {
+        return Gpu::generateFace(program, "pointFace") +
+               std::format("fn {}(p: vec3<f32>) -> f32 {{ return f32(pointFace(p)); }}\n", name);
+    };
+    for (auto& [name, shape] : shapes()) {
+        const Cpu::Geometry cpu{shape};
+        const Gpu::GpuGeometry geometry{device, shape.compile()};
+        const auto got = gpuDistances(geometry, asFloat, field, points.capacity, points.rows);
+        size_t differ = 0;
+        for (size_t i = 0; i < points.rows; ++i)
+            if (uint32_t(got[i]) != cpu.face({points.x[i], points.y[i], points.z[i]})) ++differ;
+        REQUIRE((differ <= points.rows / 1000),
+                std::string("faces of ") + name + ": " + std::to_string(differ) + " points differ");
+    }
+}
+
 /// More rows than one dimension of workgroups holds (65535 × 64 = 4.19M): the 2D grid
 /// covers every row, the tail included.
 void manyRowsAreCovered(::Wgpu::Device& device) {
@@ -187,10 +209,12 @@ TEST(Boundaries_wgpuMatchesTheCpu, Lattice::Fixture) {
     } catch (const std::exception& error) { SKIP(error.what()); }
     const auto errors = ::Wgpu::errorCount();
     distancesMatchTheCpu(*device);
+    facesMatchTheCpu(*device);
     manyRowsAreCovered(*device);
     deepProgramsAreRejected(*device);
     REQUIRE((::Wgpu::errorCount() == errors), "no GPU validation errors");
     REQUIRE((device->resources().size() == 0), "every GPU resource is released");
-    std::cout << "Boundaries.wgpu: distances of every primitive and operation (interpreted and generated), 5M rows "
-                 "and depth limit match the CPU\n";
+    std::cout
+        << "Boundaries.wgpu: distances and faces of every primitive and operation (interpreted and generated), 5M rows "
+           "and depth limit match the CPU\n";
 }

@@ -21,7 +21,7 @@ constexpr std::array<std::array<uint32_t, 2>, 12> Edges{
     {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}}};
 
 // A symmetric 3×3 made diagonal by cyclic Jacobi rotations: its diagonal is then the eigenvalues, the columns of `v`
-// the vectors. Fixed sweeps, so the GPU takes the same steps (SdfMesh.wgsl).
+// the vectors. Fixed sweeps, so the GPU takes the same steps (SdfMesher.wgsl).
 constexpr int JacobiSweeps = 5;
 
 void jacobi(glm::mat3& a, glm::mat3& v) {

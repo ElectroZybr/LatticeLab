@@ -21,7 +21,8 @@ Graphics:main                           объект Scene (общий): объ�
 │   └── Slot<SphereRenderer>:renderer   Impostor; программа — при первом draw
 ├── Walls:vessel                        из конфигурации: стенки опубликованных границ
 │   ├── Input:boundaries                Transfer::Input в host-памяти ← BoundarySourceAPI
-│   ├── SdfMesh:mesh                    сетка по SDF на GPU; param resolution
+│   ├── GpuMesh:mesh                    сетка — только данные
+│   ├── SdfMesher:generator             генератор сетки из SDF на GPU; param resolution
 │   └── Slot<MeshRenderer>:renderer     Shaded
 ├── Light:sun, Light:fill               из конфигурации
 └── Viewport:window                     строит Graphics::WindowFrame окна; камера — фокус среди камер сцены
@@ -76,7 +77,7 @@ Shell
 | корень `graphics/` | Базовые инструменты: обёртки над wgpu (`RenderPipeline`, `RenderPass`, `RenderLayout`, `Surface`), сцена и кадр (`Scene`, `Viewport`, `Render`, `FrameTarget`, `SceneObject`), материал и освещение (`Material`, `LightingModel`), данные отображения (`GpuMesh`, `SdfMesh`, `DualContour`, `SphereKinds`), контроллеры |
 | `renderers/` | Операции отрисовки (`SphereRenderer`, `MeshRenderer`) и их реализации (`ImpostorSpheres`, `ShadedMesh`): шейдер, layout, bindings, draw |
 | `objects/` | Объекты сцены: `Camera`, `Light`, `Spheres`, `MeshObject`; данные — от владельца выше, реализация отрисовки — назначенная |
-| `shaders/` (корень пакета) | WGSL реализаций и `SdfMesh`; `lighting/` — модели освещения |
+| `shaders/` (корень пакета) | WGSL реализаций и `SdfMesher`; `lighting/` — модели освещения |
 
 Включения: `<graphics/objects/Spheres.hpp>`, внутри папки — `"Spheres.hpp"`.
 
@@ -88,8 +89,8 @@ Shell
 | `FrameTarget` | Куда рисует `Render`: `SurfaceTarget` — поверхность окна, `TextureTarget` — своя текстура (CopySource, TextureBinding) |
 | `SceneObject` | Всё, что рисуется: transform и `render(pass, ViewState)` |
 | `Spheres` | Сферы опубликованных частиц: центры (колонки x, y, z), виды частиц и таблица видов — три `Transfer::Input` |
-| `MeshObject` | Сетка (`GpuMesh`) со стилем `MeshStyle`: материал и режим отображения (CAD) |
-| `SdfMesh` | Поверхность программы формы — dual contouring на GPU: пересечения уточняются по программе, вершина — минимум QEF, острые рёбра и углы остаются острыми; границы — `set()` или вход опубликованных блоков (`Boundaries::Published`) |
+| `MeshObject` | Сетка (`GpuMesh`) со стилем `MeshStyle` — оси отображения как в CAD: поверхность (`fillColor`, материал — отклик на свет), контур и касательные кромки (видимые, невидимые, оба), треугольники, рентген |
+| `SdfMesher` | Генератор сетки из SDF: пишет поверхность программы формы в `GpuMesh` — dual contouring на GPU, линии между гранями программы (изломы, касательные кромки, швы): пересечения уточняются по программе, вершина — минимум QEF, острые рёбра и углы остаются острыми; границы — `set()` или вход опубликованных блоков (`Boundaries::Published`) |
 | `SphereKinds` | Таблица видов сфер (`Lattice::Table`): строка на вид — материал и радиус; публикуется записями `SphereKind` при изменении |
 | `Material`, `LightingModel`, `BlinnPhong` | Запись материала; модель освещения — WGSL с `shade`; Ламберт и блик Блинна–Фонга (`params`: specular, shininess) |
 | `ImpostorSpheres`, `ShadedMesh` | Реализации отрисовки: импосторы с `frag_depth`; освещённые треугольники и линии кромок |

@@ -16,7 +16,7 @@
 #include <graphics/Scene.hpp>
 #include <graphics/renderers/ImpostorSpheres.hpp>
 #include <graphics/renderers/ShadedMesh.hpp>
-#include <graphics/SdfMesh.hpp>
+#include <graphics/SdfMesher.hpp>
 #include <graphics/TransformMode.hpp>
 #include <graphics/Viewport.hpp>
 #include <machine/CpuDevice.hpp>
@@ -67,8 +67,13 @@ constexpr Lattice::Implementation controller() {
 
 void exportMesh(Lattice::ObjectBuild<MeshObject>& mesh) {
     auto& style = mesh->style;
-    mesh.param("display", style.display)
-        .choices({"shaded", "shaded-edges", "hidden-removed", "hidden-visible", "wireframe"});
+    mesh.param("surface", style.surface).choices({"shaded", "flat", "none"});
+    mesh.param("edges", style.edges).choices({"none", "visible", "hidden", "all"});
+    mesh.param("tangentEdges", style.tangentEdges).choices({"none", "visible", "hidden", "all"});
+    mesh.param("tangentPhantom", style.tangentPhantom);
+    mesh.param("triangles", style.triangles);
+    mesh.param("xray", style.xray);
+    mesh.param("xrayOpacity", style.xrayOpacity).range(0.05f, 1.0f);
     mesh.param("cullBack", style.cullBack);
     mesh.param("fillColor", style.fillColor);
     mesh.param("edgeColor", style.edgeColor);
@@ -77,7 +82,6 @@ void exportMesh(Lattice::ObjectBuild<MeshObject>& mesh) {
     mesh.param("hiddenWidth", style.hiddenWidth).range(0.1f, 16.0f);
     mesh.param("dashLength", style.dashLength);
     mesh.param("creaseAngle", style.creaseAngle).range(0.0f, 180.0f);
-    mesh.param("triangles", style.triangles);
     mesh.param("triangleColor", style.triangleColor);
     mesh.param("triangleWidth", style.triangleWidth).range(0.1f, 16.0f);
 }
@@ -159,16 +163,18 @@ auto composeSpheres(NodeBuild& node) {
     return spheres;
 }
 
-// The walls of the boundaries the tree publishes (BoundarySourceAPI): their blocks in
-// host memory, the surface as a mesh built on the GPU, a mesh object and its renderer.
+// The walls of the boundaries the tree publishes (BoundarySourceAPI): their blocks in host memory, a mesh, the
+// generator of the mesh from the SDF on the GPU, a mesh object and its renderer.
 auto composeWalls(NodeBuild& node) {
     auto boundaries = node.mount<Boundaries::BoundarySourceAPI>().ref();
     auto host = node.mount<Machine::CpuDevice>().ref();
     auto gpu = node.mount<Machine::GpuDevice>().ref();
     auto published = input<Transfer::Input>(node, "boundaries", boundaries->boundaries(), host->memory());
-    auto mesh = node.emplace<SdfMesh>("mesh", gpu->device(), published.get(), 128u);
-    mesh.param("resolution", &SdfMesh::resolution).range(8u, 1024u);
-    mesh.onMaintain([](SdfMesh& self) { self.update(); });
+    // The mesh is only data; the generator writes the SDF into it; the object draws it.
+    auto mesh = node.emplace<GpuMesh>("mesh", gpu->device(), std::string("walls"));
+    auto generator = node.emplace<SdfMesher>("generator", gpu->device(), published.get(), *mesh, 128u);
+    generator.param("resolution", &SdfMesher::resolution).range(8u, 1024u);
+    generator.onMaintain([](SdfMesher& self) { self.update(); });
     node.focus<Material>();
     node.addSlot<MeshRenderer>("renderer");
     auto walls = node.construct<MeshObject, SceneObject>(mesh);

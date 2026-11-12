@@ -37,7 +37,7 @@ std::vector<float> sampleGrid(const SurfaceGrid& grid, Distance&& distance) {
     return samples;
 }
 
-/// Refinement and placement of dual contouring; the GPU (SdfMesh.wgsl) mirrors them.
+/// Refinement and placement of dual contouring; the GPU (SdfMesher.wgsl) mirrors them.
 namespace DualContour {
 /// False-position steps along a crossed grid edge, on the program itself.
 constexpr int RefineSteps = 2;

@@ -338,7 +338,7 @@ for (const Parallel::Part& part : split.parts(positions)) {
   нод встаёт между ними без переделки ([размещение рендера](Placement.md#размещение-частей-рендера)).
 - Внутри draw объекты вьюпорта рисуются одним проходом. Установка программы, bindings и
   draw узлами не становятся.
-- Prepare — объекты с данными отображения (`SdfMesh`). Сейчас они обновляются в
+- Prepare — объекты с данными отображения (`SdfMesher`). Сейчас они обновляются в
   `onMaintain`, в цели — частью кадра, которую `Render` получает в `configure`.
 
 ### Объект сцены
@@ -409,7 +409,7 @@ auto composeWindow(NodeBuild& node) {
 ```toml
 # config/Scene.toml
 [Graphics.main.Spheres.atoms]                # позиции и виды симуляции
-[Graphics.main.Walls.vessel]                 # SdfMesh по геометрии симуляции + MeshObject
+[Graphics.main.Walls.vessel]                 # сетка, её генератор SdfMesher по SDF симуляции, MeshObject
 color = "#8ca6bf"
 [Graphics.main.Light.sun]
 direction = [-0.4, -1.0, -0.6]
@@ -445,7 +445,8 @@ Root
             │   └── renderer   slot SphereRenderer     Impostor
             ├── Walls:vessel                           из конфигурации
             │   ├── boundaries [Input]
-            │   ├── mesh       SdfMesh                 prepare
+            │   ├── mesh       GpuMesh                 данные сетки
+            │   ├── generator  SdfMesher               prepare
             │   └── renderer   slot MeshRenderer       Shaded
             └── Light:sun, Light:fill
 ```

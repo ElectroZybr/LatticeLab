@@ -22,6 +22,7 @@ class Space;                    // коробка: origin, size, периоди�
 class Shape;                    // SDF-форма: примитивы и операции; compile() → Program; bounds() → Bounds
 struct Bounds;                  // коробка формы: min, max; неограниченная сторона — ±inf; empty(), bounded()
 struct Program;                 // постфиксные инструкции — один буфер для CPU и GPU
+uint32_t faceOf(uint32_t instruction, uint32_t part); // грань поверхности: инструкция и часть (грань, полоса, угол…)
 std::expected<Shape, ShapeError> parseShape(std::string_view text); // "cube(10)", "periodic(tube(5), 0, 10, 0)"…
 struct Material;                // закон поверхности и его параметры: Laws::Open, Hard, Soft
 struct Published;               // блок для читателей: коробка и программа; encode / decode
@@ -30,7 +31,7 @@ struct BoundarySourceAPI {      // границы симуляции как да
 };
 
 namespace Cpu {                 // Boundaries.cpu
-class Geometry;                 // вычисление программы: distance, sample, normals
+class Geometry;                 // вычисление программы: distance, sample, normals, face
 class Walls;                    // стенки по материалам: addForces (Soft), constrain (Hard) над колонками строк
 void wrapPositions(const Space&, std::span<float> x, std::span<float> y, std::span<float> z);
 class Domain;                   // форма с текстом и версией, коробка из неё (spaceOf); setShapeText отказывает через std::expected
@@ -49,6 +50,7 @@ namespace Wgpu { class Wrap; class WallConstraint; class WallForce; } // те ж
 namespace Wgpu {                // Boundaries.wgpu
 class GpuGeometry;              // программа на устройстве
 std::string generateDistance(const Program&, std::string_view name); // WGSL расстояния без интерпретатора
+std::string generateFace(const Program&, std::string_view name);     // WGSL грани ближайшей поверхности
 }
 }
 ```

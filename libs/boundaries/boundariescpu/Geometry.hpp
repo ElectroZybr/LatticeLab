@@ -31,6 +31,9 @@ public:
     Sample sample(glm::vec3 point) const;
     float distance(glm::vec3 point) const { return sample(point).distance; }
 
+    /// The face of the surface nearest to the point (faceOf, Program.hpp).
+    uint32_t face(glm::vec3 point) const;
+
     /// Unit gradient of the distance: away from the wall, into the region. Analytic —
     /// carried through the program with the distance (one evaluation).
     glm::vec3 normal(glm::vec3 point) const;

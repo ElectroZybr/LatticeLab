@@ -42,6 +42,9 @@ std::string geometrySource() {
     requireOp(text, "OP_SMOOTH_UNION", Op::SmoothUnion);
     requireOp(text, "OP_ROUND", Op::Round);
     requireOp(text, "OP_SHELL", Op::Shell);
+    ::Wgpu::requireShaderConstant(text, "GEOMETRY_FACE_SHIFT", FaceShift, "geometry");
+    ::Wgpu::requireShaderConstant(text, "GEOMETRY_FACE_HALF", FaceHalf, "geometry");
+    ::Wgpu::requireShaderConstant(text, "GEOMETRY_FACE_SIDE", FaceSide, "geometry");
     return text;
 }
 

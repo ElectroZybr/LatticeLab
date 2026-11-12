@@ -9,18 +9,23 @@
 /// A vertex of a mesh: a GPU record (WGSL `Vertex` in Mesh.wgsl reads two vec4).
 struct MeshVertex {
     glm::vec3 position;
-    float pad0 = 0.0f;
+    float pad0 = 0.0f; // SdfMesher: the face of the program here (Boundaries::faceOf), as a float
     glm::vec3 normal;
     float pad1 = 0.0f;
 };
 
 static_assert(sizeof(MeshVertex) == 32, "MeshVertex is a GPU record: keep it 32 bytes");
 
-/// An edge of a mesh with the normals of the faces on both sides (GPU record, `Edge` in
-/// Mesh.wgsl). A boundary edge has one face: `second.w` is 0.
+/// An edge of a mesh (GPU record, `Edge` in Mesh.wgsl). Mesh: between vertices a and b, with the normals of the faces
+/// on both sides — a crease, a silhouette or, with one face (`second.w` 0), a boundary. Outline: the same but never a
+/// crease, for meshes whose creases come as Face lines. Face: a line between two faces of the surface (SdfMesher), its
+/// ends in `first` and `second`, `first.w` the cosine between the faces — a crease or a tangent edge.
 struct MeshEdge {
+    enum Kind : uint32_t { Mesh, Outline, Face };
+
     uint32_t a, b;
-    uint32_t pad0 = 0, pad1 = 0;
+    Kind kind = Mesh;
+    uint32_t pad1 = 0;
     glm::vec4 first;
     glm::vec4 second;
 };

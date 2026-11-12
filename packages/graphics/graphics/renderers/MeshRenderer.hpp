@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -11,15 +13,22 @@
 #include <graphics/RenderPass.hpp>
 #include <graphics/SceneObject.hpp>
 
-/// How a mesh is displayed (its surface is the object's material). `display` is one of the
-/// CAD modes: "shaded", "shaded-edges",
-/// "hidden-removed", "hidden-visible", "wireframe". The lines are the shape's edges —
-/// creases sharper than `creaseAngle`, silhouettes and boundaries — not its triangles
-/// (those are `triangles`).
+/// How a mesh is displayed, along independent axes as in CAD: the surface (`fillColor` lit by the object's material,
+/// the flat fill or none), two classes of lines — the contour (creases sharper than `creaseAngle`, silhouettes,
+/// boundaries) and tangent edges (where faces meet smoothly) — each visible, hidden (dashed in `hiddenColor`) or both,
+/// the triangles of the mesh, and x-ray (the surface see-through whatever its material).
 struct MeshStyle {
-    enum class Mode { Shaded, ShadedEdges, HiddenRemoved, HiddenVisible, Wireframe };
-
-    std::string display = "shaded";
+    /// "shaded" — lit, "flat" — without light, "none" — no surface; its lines are still visible or hidden.
+    std::string surface = "shaded";
+    /// Lines of a class: "none", "visible", "hidden", "all".
+    std::string edges = "none";
+    /// Only meshes that know their faces have them (SdfMesher).
+    std::string tangentEdges = "none";
+    /// Visible tangent edges as a thin dash-dot line.
+    bool tangentPhantom = false;
+    bool triangles = false;
+    bool xray = false;
+    float xrayOpacity = 0.3f;
     bool cullBack = true;
 
     Lattice::Rgb fillColor = Lattice::Rgb::hex(0xf2f2f5);
@@ -30,23 +39,22 @@ struct MeshStyle {
     float dashLength = 8.0f;
     float creaseAngle = 30.0f;
 
-    bool triangles = false;
     Lattice::Rgb triangleColor = Lattice::Rgb::hex(0x14171a);
     float triangleWidth = 1.0f;
 
-    Mode mode() const {
-        if (display == "shaded-edges") return Mode::ShadedEdges;
-        if (display == "hidden-removed") return Mode::HiddenRemoved;
-        if (display == "hidden-visible") return Mode::HiddenVisible;
-        if (display == "wireframe") return Mode::Wireframe;
-        return Mode::Shaded;
+    bool lit() const noexcept { return surface == "shaded"; }
+    /// Which parts of a class of lines are drawn: bit 0 — visible, bit 1 — hidden.
+    static uint32_t lines(const std::string& choice) noexcept {
+        return choice == "visible" ? 1u : choice == "hidden" ? 2u : choice == "all" ? 3u : 0u;
     }
-
-    /// Blends over what is behind it, with a surface of `opacity`: drawn after the opaque objects.
-    bool transparent(float opacity) const {
-        const Mode m = mode();
-        return m == Mode::Wireframe || ((m == Mode::Shaded || m == Mode::ShadedEdges) && opacity < 1.0f);
+    bool filled() const noexcept { return surface != "none"; }
+    /// Opacity of the surface over a material of `opacity`: the material's when lit, x-ray caps it.
+    float opacity(float material) const noexcept {
+        const float own = lit() ? material : 1.0f;
+        return xray ? std::min(own, xrayOpacity) : own;
     }
+    /// Blends over what is behind it: drawn after the opaque objects.
+    bool transparent(float material) const noexcept { return !filled() || opacity(material) < 1.0f; }
 };
 
 /// How meshes are drawn (the `renderer` slot of a mesh object): shader, layouts, bindings
