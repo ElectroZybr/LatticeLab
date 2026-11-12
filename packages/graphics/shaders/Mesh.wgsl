@@ -51,10 +51,19 @@ fn vs(@builtin(vertex_index) corner: u32) -> FaceOut {
     var barycentric = vec3<f32>(0.0);
     barycentric[corner % 3u] = 1.0;
 
+    // A corner of a sharp edge: its vertex normal is the mean of the faces that meet there, turned further from this
+    // face than the crease angle; the face's own normal lights it, so the edge stays sharp. Elsewhere the vertex
+    // normal: curved surfaces stay smooth.
+    let first = corner - corner % 3u;
+    let a = vertices[indices[first]].position.xyz;
+    let face = cross(vertices[indices[first + 1u]].position.xyz - a, vertices[indices[first + 2u]].position.xyz - a);
+    var normal = vertex.normal.xyz;
+    if (length(face) > 0.0 && dot(normalize(face), normal) < object.lines.x) { normal = normalize(face); }
+
     var out: FaceOut;
     out.position = camera.viewProjection * world;
     out.world = world.xyz;
-    out.normal = (object.normalMatrix * vec4<f32>(vertex.normal.xyz, 0.0)).xyz;
+    out.normal = (object.normalMatrix * vec4<f32>(normal, 0.0)).xyz;
     out.barycentric = barycentric;
     return out;
 }

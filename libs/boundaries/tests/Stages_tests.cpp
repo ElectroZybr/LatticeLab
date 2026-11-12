@@ -115,8 +115,8 @@ void seed(Table& table) {
 }
 
 struct World {
-    Boundaries::Cpu::Domain domain{Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f), glm::bvec3(true, false, false)),
-                                   Boundaries::Shape::sphere(1.5f)};
+    // Repeating along x with period 4: the box is [-2, 2) along it.
+    Boundaries::Cpu::Domain domain{Boundaries::Shape::sphere(1.5f).periodic({4.0f, 0.0f, 0.0f})};
     Boundaries::Cpu::WallLaws laws{domain};
 };
 

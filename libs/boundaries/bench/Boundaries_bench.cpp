@@ -304,7 +304,7 @@ struct GpuTubeFields : TubeParticles {
 
 /// The tube as a domain whose walls follow a law: what the stages over fields read.
 struct TubeLaws {
-    Boundaries::Cpu::Domain domain{Space(glm::vec3(0.0f), glm::vec3(10.0f)), tube()};
+    Boundaries::Cpu::Domain domain{tube()};
     Boundaries::Cpu::WallLaws laws{domain};
 };
 

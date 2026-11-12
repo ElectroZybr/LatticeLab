@@ -76,8 +76,7 @@ struct World {
     Inline executor;
     Transfer::Cpu::Domain memory{{1}, executor};
     ClassicMD::Atoms atoms;
-    Boundaries::Cpu::Domain domain{Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)),
-                                   Boundaries::Shape::sphere(1.5f)};
+    Boundaries::Cpu::Domain domain{Boundaries::Shape::sphere(1.5f)};
     Boundaries::Cpu::WallLaws laws{domain};
     Tasks::Pool pool{4};
     Tasks::Team team{pool, 0, 64};
@@ -241,7 +240,10 @@ TEST(ClassicMD_stepOnThreadsMatchesOneThread, Lattice::Fixture) {
 TEST(ClassicMD_settersRefuseBadValues, Lattice::Fixture) {
     World world;
     const auto version = world.domain.version();
-    REQUIRE((!world.domain.setSize({4, 0, 4}) && world.domain.version() == version), "a flat box is refused");
+    const auto open = world.domain.setShapeText("tube(1)");
+    REQUIRE((!open && open.error().message.find("open along y") != std::string::npos &&
+             world.domain.version() == version && world.domain.shape != "tube(1)"),
+            "a shape with no box is refused, the old one stays");
     const auto shape = world.domain.setShapeText("sphere(");
     REQUIRE((!shape && shape.error().begin > 0 && world.domain.version() == version), "a bad shape says where");
     REQUIRE((world.domain.setShapeText("sphere(1)") && world.domain.version() > version), "a good one is taken");

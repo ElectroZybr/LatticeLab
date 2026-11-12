@@ -28,8 +28,6 @@ public:
     }
 };
 
-const Boundaries::Space space{glm::vec3(-2.0f), glm::vec3(4.0f)};
-
 /// Atoms of a region in `parts` parts, their fields in `memory`.
 struct Region {
     Region(size_t n, size_t parts) : atoms({.parts = parts, .capacity = (n + parts - 1) / parts}) {
@@ -38,7 +36,7 @@ struct Region {
     Inline executor;
     Transfer::Cpu::Domain memory{{1}, executor};
     ClassicMD::Atoms atoms;
-    Boundaries::Cpu::Domain domain{space, Boundaries::Shape::sphere(1.5f)};
+    Boundaries::Cpu::Domain domain{Boundaries::Shape::sphere(1.5f)};
 };
 
 /// The step by the program: the stages over the fields of `Parts` parts.

@@ -1,10 +1,16 @@
-// Surface nets of a geometry program in bricks of 8³ cells; only bricks the surface may
+// Dual contouring of a geometry program in bricks of 8³ cells; only bricks the surface may
 // cross are sampled. Prepended: the geometry machine and `sdfDistance` (generated code).
 const BRICK: u32 = 8u;
 const BRICK_CELLS: u32 = 512u;
 const BRICK_CORNERS: u32 = 729u;
 const SLOT_WORDS: u32 = 1241u;           // samples (729 f32), then cell vertices (512 u32)
 const NONE: u32 = 0xFFFFFFFFu;
+// As in DualContour.hpp.
+const REFINE_STEPS: i32 = 2;
+const GRADIENT_STEP: f32 = 0.05;
+const TRUNCATE: f32 = 0.1;
+const REACH: f32 = 0.5;
+const JACOBI_SWEEPS: i32 = 5;
 
 struct Params {
     origin: vec4<f32>,      // w: cell size
@@ -105,14 +111,56 @@ const EDGES = array<vec2<u32>, 12>(
     vec2<u32>(0u, 2u), vec2<u32>(1u, 3u), vec2<u32>(4u, 6u), vec2<u32>(5u, 7u),
     vec2<u32>(0u, 4u), vec2<u32>(1u, 5u), vec2<u32>(2u, 6u), vec2<u32>(3u, 7u));
 
-// Mirrors surfaceNets (SurfaceNets.cpp): the vertex at the mean of the edge crossings,
-// the normal from the trilinear gradient.
+// A symmetric 3×3 made diagonal by cyclic Jacobi rotations, the vectors in the columns of the second; as jacobi in
+// DualContour.cpp, step for step.
+struct Eigen {
+    values: mat3x3<f32>,
+    vectors: mat3x3<f32>,
+};
+
+fn jacobi(m: mat3x3<f32>) -> Eigen {
+    var a = m;
+    var v = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+    let pairs = array<vec2<u32>, 3>(vec2<u32>(0u, 1u), vec2<u32>(0u, 2u), vec2<u32>(1u, 2u));
+    for (var sweep = 0; sweep < JACOBI_SWEEPS; sweep++) {
+        for (var i = 0u; i < 3u; i++) {
+            let p = pairs[i].x;
+            let q = pairs[i].y;
+            let apq = a[q][p];
+            if (abs(apq) < 1e-12) { continue; }
+            let theta = (a[q][q] - a[p][p]) / (2.0 * apq);
+            let t = select(-1.0, 1.0, theta >= 0.0) / (abs(theta) + sqrt(theta * theta + 1.0));
+            let c = 1.0 / sqrt(t * t + 1.0);
+            let s = t * c;
+            var r = mat3x3<f32>(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0));
+            r[p][p] = c;
+            r[q][q] = c;
+            r[q][p] = s;
+            r[p][q] = -s;
+            a = transpose(r) * a * r;
+            v = v * r;
+        }
+    }
+    return Eigen(a, v);
+}
+
+// The gradient of the program at p by four samples on a tetrahedron h away.
+fn gradientAt(p: vec3<f32>, h: f32) -> vec3<f32> {
+    return vec3<f32>(1.0, -1.0, -1.0) * sdfDistance(p + h * vec3<f32>(1.0, -1.0, -1.0)) +
+           vec3<f32>(-1.0, -1.0, 1.0) * sdfDistance(p + h * vec3<f32>(-1.0, -1.0, 1.0)) +
+           vec3<f32>(-1.0, 1.0, -1.0) * sdfDistance(p + h * vec3<f32>(-1.0, 1.0, -1.0)) +
+           vec3<f32>(1.0, 1.0, 1.0) * sdfDistance(p + h * vec3<f32>(1.0, 1.0, 1.0));
+}
+
+// Mirrors dualContour (DualContour.cpp): every crossing refined on the program by false position with its gradient
+// as the normal; the vertex at the QEF minimum from the mass point, at most REACH past the cell.
 @compute @workgroup_size(64)
 fn place(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
          @builtin(local_invocation_index) lane: u32) {
     let slot = group.x + group.y * groups.x;
     if (slot >= activeSlots()) { return; }
     let base = brickCoord(brickOf[slot]) * BRICK;
+    let cell = params.origin.w;
     for (var c = lane; c < BRICK_CELLS; c += 64u) {
         let local = vec3<u32>(c % 8u, (c / 8u) % 8u, c / 64u);
         var d: array<f32, 8>;
@@ -125,30 +173,63 @@ fn place(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) group
         slotData[slot * SLOT_WORDS + BRICK_CORNERS + c] = NONE;
         if (!inside || !outside) { continue; }
 
-        var sum = vec3<f32>(0.0);
+        var points: array<vec3<f32>, 12>;
+        var normals: array<vec3<f32>, 12>;
         var crossings = 0u;
+        var normalSum = vec3<f32>(0.0);
         for (var e = 0u; e < 12u; e++) {
             let a = EDGES[e].x;
             let b = EDGES[e].y;
             if ((d[a] > 0.0) == (d[b] > 0.0)) { continue; }
-            let t = d[a] / (d[a] - d[b]);
-            sum += mix(vec3<f32>(CORNERS[a]), vec3<f32>(CORNERS[b]), t);
+            let pa = cornerPosition(base + local + CORNERS[a]);
+            let pb = cornerPosition(base + local + CORNERS[b]);
+            var lo = 0.0;
+            var hi = 1.0;
+            var flo = d[a];
+            var fhi = d[b];
+            var t = flo / (flo - fhi);
+            for (var step = 0; step < REFINE_STEPS; step++) {
+                let f = sdfDistance(mix(pa, pb, t));
+                if ((f > 0.0) == (flo > 0.0)) { lo = t; flo = f; } else { hi = t; fhi = f; }
+                t = lo + flo * (hi - lo) / (flo - fhi);
+            }
+            let g = gradientAt(mix(pa, pb, t), GRADIENT_STEP * cell);
+            let size = length(g);
+            points[crossings] = mix(vec3<f32>(CORNERS[a]), vec3<f32>(CORNERS[b]), t);
+            normals[crossings] = select(vec3<f32>(0.0, 1.0, 0.0), g / size, size > 0.0);
+            normalSum += normals[crossings];
             crossings += 1u;
         }
-        let u = sum / f32(crossings);
-        let v = 1.0 - u;
-        let gradient = vec3<f32>(
-            v.y * v.z * (d[1] - d[0]) + u.y * v.z * (d[3] - d[2]) + v.y * u.z * (d[5] - d[4]) + u.y * u.z * (d[7] - d[6]),
-            v.x * v.z * (d[2] - d[0]) + u.x * v.z * (d[3] - d[1]) + v.x * u.z * (d[6] - d[4]) + u.x * u.z * (d[7] - d[5]),
-            v.x * v.y * (d[4] - d[0]) + u.x * v.y * (d[5] - d[1]) + v.x * u.y * (d[6] - d[2]) + u.x * u.y * (d[7] - d[3]));
-        let magnitude = length(gradient);
-        let normal = select(vec3<f32>(0.0, 1.0, 0.0), gradient / magnitude, magnitude > 0.0);
+
+        var mass = vec3<f32>(0.0);
+        for (var i = 0u; i < crossings; i++) { mass += points[i]; }
+        mass /= f32(crossings);
+        var ata = mat3x3<f32>(vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
+        var atb = vec3<f32>(0.0);
+        for (var i = 0u; i < crossings; i++) {
+            let n = normals[i];
+            ata += mat3x3<f32>(n * n.x, n * n.y, n * n.z);
+            atb += n * dot(n, points[i] - mass);
+        }
+        let eigen = jacobi(ata);
+        let largest = max(eigen.values[0][0], max(eigen.values[1][1], eigen.values[2][2]));
+        var offset = vec3<f32>(0.0);
+        for (var k = 0u; k < 3u; k++) {
+            let value = eigen.values[k][k];
+            if (value > TRUNCATE * largest && value > 1e-12) {
+                offset += eigen.vectors[k] * (dot(eigen.vectors[k], atb) / value);
+            }
+        }
+        let u = clamp(mass + offset, vec3<f32>(-REACH), vec3<f32>(1.0 + REACH));
+        let position = params.origin.xyz + (vec3<f32>(base + local) + u) * cell;
+        // The normal of the program at the vertex, as in dualContour.
+        let g = gradientAt(position, GRADIENT_STEP * cell);
+        let size = length(g);
+        let normal = select(normalize(normalSum), g / size, size > 0.0);
 
         let index = atomicAdd(&counters.vertices, 1u);
         if (index >= params.capacity.y) { continue; }
-        let cell = params.origin.w;
-        vertices[index] = Vertex(vec4<f32>(params.origin.xyz + (vec3<f32>(base + local) + u) * cell, 0.0),
-                                 vec4<f32>(normal, 0.0));
+        vertices[index] = Vertex(vec4<f32>(position, 0.0), vec4<f32>(normal, 0.0));
         slotData[slot * SLOT_WORDS + BRICK_CORNERS + c] = index;
     }
 }
@@ -195,8 +276,17 @@ fn quadNormal(s: vec3<u32>, d: u32) -> vec4<f32> {
     return vec4<f32>(select(-n, n, far) / size, 1.0);
 }
 
+// How well a triangle agrees with its vertices' normals: its unit normal against their sum.
+fn agreement(a: u32, b: u32, c: u32) -> f32 {
+    let n = cross(vertices[b].position.xyz - vertices[a].position.xyz,
+                  vertices[c].position.xyz - vertices[a].position.xyz);
+    let size = length(n);
+    if (size == 0.0) { return -1.0; }
+    return dot(n / size, normalize(vertices[a].normal.xyz + vertices[b].normal.xyz + vertices[c].normal.xyz));
+}
+
 // An edge belongs to the brick of its start corner; its quad joins the four cells around
-// it and faces the side where the region lies (as in surfaceNets).
+// it and faces the side where the region lies (as in dualContour).
 @compute @workgroup_size(64)
 fn connect(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>,
            @builtin(local_invocation_index) lane: u32) {
@@ -229,12 +319,18 @@ fn connect(@builtin(workgroup_id) group: vec3<u32>, @builtin(num_workgroups) gro
         if (q0 == NONE || q1 == NONE || q2 == NONE || q3 == NONE) { continue; }
         let at = atomicAdd(&counters.indices, 6u);
         if (at + 6u > params.capacity.z) { continue; }
-        if (far) {
-            indices[at] = q0; indices[at + 1u] = q1; indices[at + 2u] = q2;
-            indices[at + 3u] = q0; indices[at + 4u] = q2; indices[at + 5u] = q3;
+        // Counter-clockwise from the face, then along the diagonal whose triangles agree better with their vertices'
+        // normals (DualContour::splitQuad): on a sharp edge, the one along it.
+        var q = array<u32, 4>(q0, q1, q2, q3);
+        if (!far) { q[1] = q3; q[3] = q1; }
+        let along02 = min(agreement(q[0], q[1], q[2]), agreement(q[0], q[2], q[3]));
+        let along13 = min(agreement(q[1], q[2], q[3]), agreement(q[1], q[3], q[0]));
+        if (along02 >= along13) {
+            indices[at] = q[0]; indices[at + 1u] = q[1]; indices[at + 2u] = q[2];
+            indices[at + 3u] = q[0]; indices[at + 4u] = q[2]; indices[at + 5u] = q[3];
         } else {
-            indices[at] = q0; indices[at + 1u] = q2; indices[at + 2u] = q1;
-            indices[at + 3u] = q0; indices[at + 4u] = q3; indices[at + 5u] = q2;
+            indices[at] = q[1]; indices[at + 1u] = q[2]; indices[at + 2u] = q[3];
+            indices[at + 3u] = q[1]; indices[at + 4u] = q[3]; indices[at + 5u] = q[0];
         }
     }
 }

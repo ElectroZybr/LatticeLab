@@ -25,7 +25,7 @@ glm::quat degrees(float x, float y, float z) { return glm::quat(glm::radians(glm
 
 Shape boxOf(std::vector<Shape>&, const std::vector<float>& n) { return Shape::box(glm::vec3(n[0], n[1], n[2]) * 0.5f); }
 
-const std::array<Function, 14> Functions{{
+const std::array<Function, 16> Functions{{
     {"sphere", "sphere(r)", "n", [](auto&, const auto& n) { return Shape::sphere(n[0]); }},
     {"cube", "cube(a)", "n", [](auto&, const auto& n) { return Shape::box(glm::vec3(n[0] * 0.5f)); }},
     {"box", "box(x, y, z)", "nnn", boxOf},
@@ -38,6 +38,7 @@ const std::array<Function, 14> Functions{{
     {"smooth", "smooth(a, b, k)", "ssn",
      [](auto& s, const auto& n) { return Shape::smoothUnion(std::move(s[0]), std::move(s[1]), n[0]); }},
     {"rounded", "rounded(a, r)", "sn", [](auto& s, const auto& n) { return std::move(s[0]).rounded(n[0]); }},
+    {"inflated", "inflated(a, r)", "sn", [](auto& s, const auto& n) { return std::move(s[0]).inflated(n[0]); }},
     {"shell", "shell(a, t)", "sn", [](auto& s, const auto& n) { return std::move(s[0]).shell(n[0] * 0.5f); }},
     {"move", "move(a, x, y, z)", "snnn",
      [](auto& s, const auto& n) { return std::move(s[0]).translated({n[0], n[1], n[2]}); }},
@@ -45,6 +46,8 @@ const std::array<Function, 14> Functions{{
      [](auto& s, const auto& n) { return std::move(s[0]).rotated(degrees(n[0], n[1], n[2])); }},
     {"scale", "scale(a, k)", "sn", [](auto& s, const auto& n) { return std::move(s[0]).scaled(n[0]); }},
     {"tube", "tube(r)", "n", [](auto&, const auto& n) { return Shape::infiniteCylinder(n[0]); }},
+    {"periodic", "periodic(a, x, y, z)", "snnn",
+     [](auto& s, const auto& n) { return std::move(s[0]).periodic({n[0], n[1], n[2]}); }},
 }};
 
 std::array<std::string_view, Functions.size()> signatures() {
@@ -112,21 +115,33 @@ private:
     }
 
     Shape sum() {
+        skip();
+        const size_t begin = at_;
         Shape shape = product();
         while (true) {
             if (take('+'))
-                shape = std::move(shape) | product();
+                shape = combine(begin, [&] { return std::move(shape) | product(); });
             else if (take('-'))
-                shape = std::move(shape) - product();
+                shape = combine(begin, [&] { return std::move(shape) - product(); });
             else
                 return shape;
         }
     }
 
     Shape product() {
+        skip();
+        const size_t begin = at_;
         Shape shape = atom();
-        while (take('&')) shape = std::move(shape) & atom();
+        while (take('&')) shape = combine(begin, [&] { return std::move(shape) & atom(); });
         return shape;
+    }
+
+    // An operator the shapes refuse (a periodic operand): the fault is the whole expression so far.
+    template<class Build>
+    Shape combine(size_t begin, Build build) {
+        try {
+            return build();
+        } catch (const Lattice::ExceptionBase& error) { fail(error.what(), begin, at_); }
     }
 
     Shape atom() {

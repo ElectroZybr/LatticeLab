@@ -18,7 +18,7 @@
 #include <graphics/MeshShapes.hpp>
 #include <graphics/RenderPass.hpp>
 #include <graphics/SdfMesh.hpp>
-#include <graphics/SurfaceNets.hpp>
+#include <graphics/DualContour.hpp>
 #include <boundariescpu/Geometry.hpp>
 #include <graphics/LightingModel.hpp>
 #include <graphics/RenderLayout.hpp>
@@ -238,10 +238,10 @@ TEST(Graphics_meshShapesAreClosed, Lattice::Fixture) {
     REQUIRE((torus.triangles() == 2 * 32 * 12), "torus has 2 · segments · sides triangles");
 }
 
-TEST(Graphics_surfaceNetsOfSphereAndPlane, Lattice::Fixture) {
+TEST(Graphics_dualContourOfSphereAndPlane, Lattice::Fixture) {
     const SurfaceGrid grid{.origin = glm::vec3(-1.0f), .cellSize = glm::vec3(0.0625f), .cells = glm::uvec3(32)};
     const auto sphere = [](glm::vec3 p) { return 0.7f - glm::length(p - glm::vec3(0.05f, -0.02f, 0.03f)); };
-    const MeshData mesh = surfaceNets(grid, sampleGrid(grid, sphere));
+    const MeshData mesh = dualContour(grid, sampleGrid(grid, sphere), sphere);
     REQUIRE((!mesh.indices.empty()), "the sphere has a surface");
     checkClosed(mesh, "the sphere net is closed and faces the region");
     float worst = 0.0f;
@@ -250,13 +250,42 @@ TEST(Graphics_surfaceNetsOfSphereAndPlane, Lattice::Fixture) {
         REQUIRE((glm::dot(vertex.normal, glm::vec3(0.05f, -0.02f, 0.03f) - vertex.position) > 0.0f),
                 "normals point inward");
     }
-    REQUIRE((worst < 0.2f * 0.0625f), "sphere net vertices lie on the surface");
+    REQUIRE((worst < 0.05f * 0.0625f), "sphere vertices lie on the surface");
 
-    const MeshData plane = surfaceNets(grid, sampleGrid(grid, [](glm::vec3 p) { return p.y - 0.3f; }));
+    const auto flat = [](glm::vec3 p) { return p.y - 0.3f; };
+    const MeshData plane = dualContour(grid, sampleGrid(grid, flat), flat);
     REQUIRE((plane.triangles() == 2 * 31 * 31), "a plane through the grid: a quad per inner crossed edge");
     for (const MeshVertex& vertex : plane.vertices)
         REQUIRE((std::abs(vertex.position.y - 0.3f) < 1e-5f && vertex.normal.y > 0.999f),
                 "plane net is flat and faces +y");
+}
+
+// A cube turned off the grid: surface nets rounded its edges and corners into a saw; the QEF vertex lies on the
+// surface everywhere, on the edges and corners too, and the flat faces stay flat.
+TEST(Graphics_dualContourKeepsSharpEdges, Lattice::Fixture) {
+    const Boundaries::Shape cube = std::move(Boundaries::Shape::box(glm::vec3(0.6f)))
+                                       .rotated(glm::quat(glm::radians(glm::vec3(25.0f, 35.0f, 10.0f))));
+    const Boundaries::Cpu::Geometry geometry{cube};
+    const auto distance = [&](glm::vec3 p) { return geometry.distance(p); };
+    const SurfaceGrid grid{.origin = glm::vec3(-1.13f), .cellSize = glm::vec3(0.0625f), .cells = glm::uvec3(36)};
+    const MeshData mesh = dualContour(grid, sampleGrid(grid, distance), distance);
+    float worst = 0.0f;
+    for (const MeshVertex& vertex : mesh.vertices) worst = std::max(worst, std::abs(distance(vertex.position)));
+    REQUIRE((worst < 0.15f * 0.0625f), "every vertex is on the surface, edges and corners included");
+    // Closed: every edge has its twin. A cell cutting both faces of an edge that passes outside it may fold a
+    // triangle or two (one vertex for two pieces of surface): rare, not none.
+    std::map<std::pair<uint32_t, uint32_t>, int> edges;
+    size_t folded = 0;
+    for (size_t t = 0; t < mesh.indices.size(); t += 3) {
+        const auto& a = mesh.vertices[mesh.indices[t]];
+        const auto& b = mesh.vertices[mesh.indices[t + 1]];
+        const auto& c = mesh.vertices[mesh.indices[t + 2]];
+        folded +=
+            glm::dot(glm::cross(b.position - a.position, c.position - a.position), a.normal + b.normal + c.normal) <= 0;
+        for (int k = 0; k < 3; ++k) ++edges[{mesh.indices[t + k], mesh.indices[t + (k + 1) % 3]}];
+    }
+    for (const auto& [edge, count] : edges) REQUIRE((edges.contains({edge.second, edge.first})), "the cube is closed");
+    REQUIRE((folded * 1000 <= mesh.indices.size() / 3), "at most one triangle in a thousand folds");
 }
 
 /// A frame of 64×64 into a texture, read back as RGBA8.
@@ -365,7 +394,8 @@ void sdfMeshMatchesTheCpu(Wgpu::Device& device) {
         const Boundaries::Cpu::Geometry cpu{shape};
         const SurfaceGrid grid = mesh.grid();
         REQUIRE((grid.cells == glm::uvec3(48)), "the grid covers the space in whole bricks");
-        const MeshData expected = surfaceNets(grid, sampleGrid(grid, [&](glm::vec3 p) { return cpu.distance(p); }));
+        const auto distance = [&](glm::vec3 p) { return cpu.distance(p); };
+        const MeshData expected = dualContour(grid, sampleGrid(grid, distance), distance);
         const MeshData actual = readMesh(device, mesh);
         checkClosed(actual, "the GPU net is closed and faces the region");
 

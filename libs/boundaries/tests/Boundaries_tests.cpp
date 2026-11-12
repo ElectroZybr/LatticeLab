@@ -123,7 +123,21 @@ TEST(Boundaries_booleansAndBlends, Lattice::Fixture) {
              Geometry{Shape::sphere(1) | std::move(Shape::sphere(1)).translated({2.5f, 0, 0})}.distance({1.25f, 0, 0})),
             "smooth union fills the gap");
 
-    REQUIRE((near(Geometry{std::move(Shape::box({1, 1, 1})).rounded(0.1f)}.distance({0, 0, 0}), 1.1f)), "rounding");
+    REQUIRE((near(Geometry{std::move(Shape::box({1, 1, 1})).inflated(0.1f)}.distance({0, 0, 0}), 1.1f)), "inflation");
+    // Rounding keeps the size: the faces stay, the corner is a sphere of the radius.
+    const Geometry rounded{std::move(Shape::box({1, 1, 1})).rounded(0.2f)};
+    REQUIRE((near(rounded.distance({0, 0, 0}), 1) && near(rounded.distance({1, 0.5f, 0}), 0) &&
+             near(rounded.distance({1, 1, 1}), 0.2f - std::sqrt(3.0f) * 0.2f)),
+            "rounding in the size");
+    // A hole is cut the other way: it keeps its size too, the box around it rounds.
+    const Geometry roundedHole{(Shape::box({1, 1, 1}) - Shape::sphere(0.5f)).rounded(0.2f)};
+    REQUIRE((near(roundedHole.distance({0.5f, 0, 0}), 0) && near(roundedHole.distance({1, 0, 0.5f}), 0)),
+            "rounding a difference");
+    // A larger rounding over a smaller one is the larger one.
+    const Geometry twice{std::move(std::move(Shape::box({1, 1, 1})).rounded(0.1f)).rounded(0.3f)};
+    const Geometry once{std::move(Shape::box({1, 1, 1})).rounded(0.3f)};
+    REQUIRE((near(twice.distance({1, 1, 1}), once.distance({1, 1, 1}))), "nested rounding");
+    REQUIRE((throws([] { std::move(Shape::box({1, 0.1f, 1})).rounded(0.2f); })), "radius larger than the shape");
     const Geometry layer{std::move(Shape::sphere(1)).shell(0.1f)};
     REQUIRE((near(layer.distance({1, 0, 0}), 0.1f) && near(layer.distance({0, 0, 0}), -0.9f)), "shell");
 }
@@ -137,8 +151,12 @@ TEST(Boundaries_transformsKeepDistancesExact, Lattice::Fixture) {
     REQUIRE((near(turned.distance({0, 0.9f, 0}), 0.1f) && turned.distance({0.9f, 0, 0}) < 0), "rotation");
 
     // Distance parameters of operations scale with the shape.
-    const Geometry big{std::move(std::move(Shape::box({1, 1, 1})).rounded(0.1f)).scaled(2)};
-    REQUIRE((near(big.distance({0, 0, 0}), 2.2f)), "rounding radius scales");
+    const Geometry big{std::move(std::move(Shape::box({1, 1, 1})).inflated(0.1f)).scaled(2)};
+    REQUIRE((near(big.distance({0, 0, 0}), 2.2f)), "inflation radius scales");
+    const Geometry scaledRound{std::move(std::move(Shape::box({1, 1, 1})).scaled(2)).rounded(0.4f)};
+    REQUIRE((near(scaledRound.distance({2, 1, 0}), 0) &&
+             near(scaledRound.distance({2, 2, 2}), 0.4f - std::sqrt(3.0f) * 0.4f)),
+            "rounding a scaled primitive");
 }
 
 TEST(Boundaries_materialOfTheNearestSurface, Lattice::Fixture) {

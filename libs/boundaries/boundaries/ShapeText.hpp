@@ -28,8 +28,10 @@ struct ShapeError {
  *
  * Primitives are centred at the origin; sizes are full sizes, angles are in degrees:
  * sphere(r), cube(a), box(x, y, z) (rectangle — the same), cylinder(r, h) and
- * capsule(r, l) along y, halfspace(nx, ny, nz, d); smooth(a, b, k), rounded(a, r),
- * shell(a, t), move(a, x, y, z), rotate(a, x, y, z), scale(a, k).
+ * capsule(r, l) along y, halfspace(nx, ny, nz, d); smooth(a, b, k), rounded(a, r) — in its size,
+ * inflated(a, r) — grown by r, shell(a, t), move(a, x, y, z), rotate(a, x, y, z), scale(a, k);
+ * tube(r) — unbounded along y;
+ * periodic(a, x, y, z) — repeating with these periods (0 — not along that axis), outermost only.
  */
 std::expected<Shape, ShapeError> parseShape(std::string_view text);
 

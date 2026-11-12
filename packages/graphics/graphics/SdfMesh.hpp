@@ -13,9 +13,9 @@
 #include <wgpu/Resources.hpp>
 
 #include "GpuMesh.hpp"
-#include "SurfaceNets.hpp"
+#include "DualContour.hpp"
 
-/// The surface of a geometry program as a mesh, built on the GPU by surface nets over the
+/// The surface of a geometry program as a mesh, built on the GPU by dual contouring over the
 /// box of its space: bricks of 8³ cells, only those the surface may cross are sampled.
 /// The boundaries come from set() or from an input of published blocks
 /// (Boundaries::Published) in host memory. update() takes a new version of the input and

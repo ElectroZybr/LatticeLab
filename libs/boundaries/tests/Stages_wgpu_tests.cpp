@@ -151,8 +151,8 @@ TEST(Boundaries_stages_on_the_gpu_match_the_cpu, Lattice::Fixture) {
     const auto vel = bench.random<Vel>(2), force = bench.random<Force>(3);
     auto& host = *bench.host;
     auto& gpu = *bench.gpu;
-    Boundaries::Cpu::Domain domain{Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f), glm::bvec3(true, false, false)),
-                                   Boundaries::Shape::sphere(1.5f)};
+    // Repeating along x with period 4: the box is [-2, 2) along it.
+    Boundaries::Cpu::Domain domain{Boundaries::Shape::sphere(1.5f).periodic({4.0f, 0.0f, 0.0f})};
     Boundaries::Cpu::WallLaws laws{domain};
     Boundaries::Wrap wrap{domain.space()};
     compare<Boundaries::Wrap, Boundaries::Cpu::Wrap, Boundaries::Wgpu::Wrap, Pos>(

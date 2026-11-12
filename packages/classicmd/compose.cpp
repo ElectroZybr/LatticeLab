@@ -89,13 +89,11 @@ auto composeThreads(NodeBuild& root, Machine::CpuDevice& host, const Queue& comm
     return threads;
 }
 
-// The region: the box and the vessel's shape; the laws of its walls below it.
+// The region: the vessel's shape, its box follows from it; the laws of its walls below it.
 auto composeSpace(NodeBuild region, const Queue& commands) {
     auto space = region.construct<Domain>();
     space.executeOn(commands);
     space.param("shape", &Domain::shape, checked(&Domain::setShapeText));
-    space.param("origin", &Domain::origin, checked(&Domain::setOrigin));
-    space.param("size", &Domain::size, checked(&Domain::setSize));
     auto laws = region.emplace<WallLaws>("laws", space);
     laws.executeOn(commands);
     laws.param("law", &WallLaws::law, checked(&WallLaws::setLaw))

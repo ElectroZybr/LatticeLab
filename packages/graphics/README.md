@@ -73,7 +73,7 @@ Shell
 
 | Где | Что внутри |
 |---|---|
-| корень `graphics/` | Базовые инструменты: обёртки над wgpu (`RenderPipeline`, `RenderPass`, `RenderLayout`, `Surface`), сцена и кадр (`Scene`, `Viewport`, `Render`, `FrameTarget`, `SceneObject`), материал и освещение (`Material`, `LightingModel`), данные отображения (`GpuMesh`, `SdfMesh`, `SurfaceNets`, `SphereKinds`), контроллеры |
+| корень `graphics/` | Базовые инструменты: обёртки над wgpu (`RenderPipeline`, `RenderPass`, `RenderLayout`, `Surface`), сцена и кадр (`Scene`, `Viewport`, `Render`, `FrameTarget`, `SceneObject`), материал и освещение (`Material`, `LightingModel`), данные отображения (`GpuMesh`, `SdfMesh`, `DualContour`, `SphereKinds`), контроллеры |
 | `renderers/` | Операции отрисовки (`SphereRenderer`, `MeshRenderer`) и их реализации (`ImpostorSpheres`, `ShadedMesh`): шейдер, layout, bindings, draw |
 | `objects/` | Объекты сцены: `Camera`, `Light`, `Spheres`, `MeshObject`; данные — от владельца выше, реализация отрисовки — назначенная |
 | `shaders/` (корень пакета) | WGSL реализаций и `SdfMesh`; `lighting/` — модели освещения |
@@ -89,7 +89,7 @@ Shell
 | `SceneObject` | Всё, что рисуется: transform и `render(pass, ViewState)` |
 | `Spheres` | Сферы опубликованных частиц: центры (колонки x, y, z), виды частиц и таблица видов — три `Transfer::Input` |
 | `MeshObject` | Сетка (`GpuMesh`) со стилем `MeshStyle`: материал и режим отображения (CAD) |
-| `SdfMesh` | Поверхность программы формы — surface nets на GPU; границы — `set()` или вход опубликованных блоков (`Boundaries::Published`) |
+| `SdfMesh` | Поверхность программы формы — dual contouring на GPU: пересечения уточняются по программе, вершина — минимум QEF, острые рёбра и углы остаются острыми; границы — `set()` или вход опубликованных блоков (`Boundaries::Published`) |
 | `SphereKinds` | Таблица видов сфер (`Lattice::Table`): строка на вид — материал и радиус; публикуется записями `SphereKind` при изменении |
 | `Material`, `LightingModel`, `BlinnPhong` | Запись материала; модель освещения — WGSL с `shade`; Ламберт и блик Блинна–Фонга (`params`: specular, shininess) |
 | `ImpostorSpheres`, `ShadedMesh` | Реализации отрисовки: импосторы с `frag_depth`; освещённые треугольники и линии кромок |

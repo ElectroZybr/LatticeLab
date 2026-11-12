@@ -19,9 +19,10 @@
 namespace Boundaries {
 // Модель — Boundaries.
 class Space;                    // коробка: origin, size, периодические оси; minimumImage, wrap, contains
-class Shape;                    // SDF-форма: примитивы и операции; compile() → Program
+class Shape;                    // SDF-форма: примитивы и операции; compile() → Program; bounds() → Bounds
+struct Bounds;                  // коробка формы: min, max; неограниченная сторона — ±inf; empty(), bounded()
 struct Program;                 // постфиксные инструкции — один буфер для CPU и GPU
-std::expected<Shape, ShapeError> parseShape(std::string_view text); // "cube(10)", "cylinder(5, 10)"…
+std::expected<Shape, ShapeError> parseShape(std::string_view text); // "cube(10)", "periodic(tube(5), 0, 10, 0)"…
 struct Material;                // закон поверхности и его параметры: Laws::Open, Hard, Soft
 struct Published;               // блок для читателей: коробка и программа; encode / decode
 struct BoundarySourceAPI {      // границы симуляции как данные: новая версия при смене коробки или формы
@@ -32,7 +33,7 @@ namespace Cpu {                 // Boundaries.cpu
 class Geometry;                 // вычисление программы: distance, sample, normals
 class Walls;                    // стенки по материалам: addForces (Soft), constrain (Hard) над колонками строк
 void wrapPositions(const Space&, std::span<float> x, std::span<float> y, std::span<float> z);
-class Domain;                   // коробка и форма с текстом и версией; setOrigin; setSize и setShapeText отказывают через std::expected
+class Domain;                   // форма с текстом и версией, коробка из неё (spaceOf); setShapeText отказывает через std::expected
 class WallLaws;                 // закон стенок: setLaw, setRestitution, setStiffness, setRange, setExponent; walls() следует версии домена
 class BoundaryPublisher;        // стадия публикации (BoundarySourceAPI): Published при смене версии домена
 }
