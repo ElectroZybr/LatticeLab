@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onUnmounted, ref } from "vue";
 import { client } from "../client.js";
-import ColorSwatch from "./ColorSwatch.vue";
+import ColorInput from "./ColorInput.vue";
 import ParamEditor from "./ParamEditor.vue";
 import ValueInput from "./ValueInput.vue";
 import { formatValue, hexColor } from "./format.js";
@@ -60,10 +60,15 @@ async function commit(next) {
       >
         ↺
       </button>
-      <!-- A param following another export shows the link itself; its value is in the hint. A value of its own ends the link. -->
-      <div v-if="link" class="color">
-        <!-- A picked color is a value of its own: it ends the link. -->
-        <ColorSwatch v-if="hexColor(value)" :color="hexColor(value)" :live="false" @pick="commit(value.replace(/^#[0-9a-f]{6}/i, $event))" />
+      <ColorInput
+        v-if="entry.type === 'string' && hexColor(value) && (link || !entry.rules.choices)"
+        :value="value"
+        :link="link"
+        :defer="Boolean(entry.rules.choices)"
+        @commit="commit"
+        @invalid="error = $event"
+      />
+      <div v-else-if="link" class="color">
         <ValueInput
           class="linked"
           :class="{ broken: link.broken }"

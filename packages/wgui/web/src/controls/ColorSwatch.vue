@@ -23,7 +23,7 @@ function remember(hex) {
 </script>
 
 <script setup>
-import { computed, nextTick, onUnmounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 import ColorNumber from "./ColorNumber.vue";
 import { pickFromScreen, pixelAt, screenPicker, windowPicker } from "./eyedropper.js";
 import { hexColor, hexToHsv, hsvToHex } from "./format.js";
@@ -31,10 +31,9 @@ import { paletteColors } from "../theme.js";
 
 // A swatch of a color; a click opens a picker beside it, kept inside its window (the native one of Chromium opens
 // past the window's edge): saturation and brightness, hue, was and is, HSB, RGB and hex, the eyedropper, the palette
-// and recent colors. Moves commit as they go, a frame at most; not `live` — once, when the picker closes (a linked
-// param: its first value of its own ends the link and the swatch with it). Esc goes back to the color it opened with.
+// and recent colors. Moves commit at most once per frame, or on close if live updates are disabled.
 const props = defineProps({ color: String, live: { type: Boolean, default: true } });
-const emit = defineEmits(["pick"]);
+const emit = defineEmits(["open", "pick", "cancel"]);
 
 const swatch = ref(null);
 const popup = ref(null);
@@ -43,6 +42,7 @@ const body = ref(null); // of the swatch's window: the picker is not inside a fl
 const place = ref({ left: 0, top: 0 });
 const hsv = ref({ h: 0, s: 0, v: 0 });
 const initial = ref("#000000");
+const hexDraft = ref(null);
 const palette = ref([]);
 const sampling = ref(null); // the eyedropper over the window: { x, y, color } under the cursor
 
@@ -50,13 +50,18 @@ const hex = computed(() => hsvToHex(hsv.value));
 const rgb = computed(() => [1, 3, 5].map((at) => parseInt(hex.value.slice(at, at + 2), 16)));
 
 let pending = null;
+let lastPicked = null;
+
+function publish() {
+  pending = null;
+  if (hex.value === (lastPicked ?? initial.value)) return;
+  lastPicked = hex.value;
+  emit("pick", lastPicked);
+}
+
 function pick(next) {
   hsv.value = next;
-  if (props.live && pending === null)
-    pending = requestAnimationFrame(() => {
-      pending = null;
-      if (hex.value !== props.color) emit("pick", hex.value);
-    });
+  if (props.live && pending === null) pending = requestAnimationFrame(publish);
 }
 // A color from outside the square: gray keeps the hue it had, black the saturation too.
 function pickHex(next) {
@@ -69,6 +74,12 @@ function pickRgb(index, value) {
   const channels = [...rgb.value];
   channels[index] = value;
   pickHex(`#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`);
+}
+
+function editHex(event) {
+  hexDraft.value = event.target.value;
+  const color = hexDraft.value.trim().replace(/^(?!#)/, "#");
+  if (/^#[0-9a-f]{6}$/i.test(color)) pickHex(color);
 }
 
 const view = () => swatch.value?.ownerDocument.defaultView;
@@ -87,9 +98,12 @@ async function toggle() {
   if (open.value) return close();
   initial.value = props.color;
   hsv.value = hexToHsv(props.color);
+  lastPicked = null;
+  hexDraft.value = null;
   palette.value = paletteColors();
   body.value = swatch.value.ownerDocument.body;
   open.value = true;
+  emit("open");
   await nextTick();
   const window = view();
   const at = swatch.value.getBoundingClientRect();
@@ -107,17 +121,19 @@ async function toggle() {
 // Closes keeping the color, or (`keep` false) going back to the one it opened with.
 function close(keep = true) {
   if (open.value) {
-    if (pending !== null) cancelAnimationFrame(pending), (pending = null);
-    const final = keep ? hex.value : initial.value;
-    if ((props.live || keep) && final !== props.color) emit("pick", final);
-    if (keep && final !== initial.value) remember(final);
+    if (pending !== null) cancelAnimationFrame(pending);
+    pending = null;
+    if (keep) {
+      publish();
+      if (hex.value !== initial.value) remember(hex.value);
+    } else if (lastPicked !== null) emit("cancel");
   }
   open.value = false;
   sampling.value = null;
   view()?.removeEventListener("pointerdown", outside, true);
   view()?.removeEventListener("keydown", keys, true);
 }
-onUnmounted(() => close());
+onBeforeUnmount(() => close());
 
 // Saturation across, brightness up the square; hue down the strip. The pointer is held while dragging.
 function drag(event, at) {
@@ -160,7 +176,7 @@ async function take(event) {
 </script>
 
 <template>
-  <button ref="swatch" class="swatch" :style="{ background: color }" :title="color" @click="toggle" />
+  <button ref="swatch" class="swatch" :style="{ background: open ? hex : color }" :title="open ? hex : color" @click="toggle" />
   <Teleport v-if="open" :to="body">
     <div
       ref="popup"
@@ -190,9 +206,10 @@ async function take(event) {
         <div class="hex">
           <input
             type="text"
-            :value="hex"
+            :value="hexDraft ?? hex"
             spellcheck="false"
-            @change="pickHex($event.target.value.trim().replace(/^(?!#)/, '#'))"
+            @input="editHex"
+            @blur="hexDraft = null"
             @keydown.enter="$event.target.blur()"
           />
           <button

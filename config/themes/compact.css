@@ -15,8 +15,7 @@
 button { padding: 2px 8px; }
 input[type="text"], input:not([type]), select { padding: 2px 6px; }
 .menu button { padding: 2px 7px; }
-.tree-row { height: 21px; border-radius: 3px; }
-.tree-row .type { font-size: 11px; }
+.tree-row { height: 21px; border-radius: 3px; font-size: 11px; }
 .filter { margin: 5px; }
 .inspector { padding: 8px 10px; }
 .inspector > header { margin-bottom: 8px; }

@@ -49,7 +49,7 @@ input[type="text"], input:not([type]), select {
   transition: border-color 0.12s;
 }
 input:focus, select:focus { border-color: var(--accent); }
-input[type="range"], input[type="checkbox"] { accent-color: var(--accent); }
+input[type="checkbox"] { accent-color: var(--accent); }
 code { font-family: var(--font-mono); }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
@@ -208,22 +208,64 @@ code { font-family: var(--font-mono); }
 :is(.tabs-edge-left, .tabs-edge-right) .dv-content-container { flex: 1; width: auto !important; min-width: 0; }
 
 .tree-panel, .inspector { height: 100%; overflow: auto; color: var(--text); box-sizing: border-box; }
-.tree-panel { display: flex; flex-direction: column; }
-.filter { margin: 8px; flex: none; }
-.tree-list { flex: 1; overflow: auto; padding: 0 4px 8px; }
-.tree-row { display: flex; align-items: center; gap: 6px; height: 26px; padding-right: 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.tree-panel {
+  --tree-step: 16px;
+  --tree-line: color-mix(in srgb, var(--text) 18%, transparent);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.tree-search {
+  display: flex; flex: none; align-items: center; gap: 7px; min-height: 28px; margin: 8px; padding: 0 7px 0 9px;
+  color: var(--text-secondary); background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.tree-search:focus-within { border-color: var(--accent); }
+.tree-search > svg { flex: none; }
+.tree-search input.filter { flex: 1; padding: 0; border: 0; background: transparent; color: var(--text); }
+.tree-search button {
+  display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0;
+  background: transparent; color: var(--text-secondary);
+}
+.tree-empty { padding: 4px 12px; color: var(--text-secondary); }
+.tree-list { flex: 1; min-height: 0; overflow: auto; padding: 0 4px 8px; }
+.tree-row {
+  display: flex; align-items: center; height: 26px; min-width: 0; padding: 0 8px;
+  border-radius: var(--radius-sm); cursor: pointer; white-space: nowrap;
+}
 .tree-row:hover { background: var(--bg-tertiary); }
 .tree-row.selected { background: var(--accent-drop); box-shadow: inset 2px 0 0 var(--accent); }
+.tree-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .tree-row.retiring { opacity: 0.45; }
-.tree-row .name { font-weight: 500; }
-.tree-row .type { color: var(--text-secondary); margin-left: auto; overflow: hidden; text-overflow: ellipsis; padding-left: 12px; font-size: 12px; }
-.twisty { all: unset; width: 14px; text-align: center; color: var(--text-secondary); cursor: pointer; flex: none; }
-.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+.tree-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tree-label .type { font-weight: 500; }
+.tree-label .name { color: var(--text-secondary); }
+.tree-label .implementation { color: var(--text-muted); }
+.tree-guide { position: relative; flex: 0 0 var(--tree-step); align-self: stretch; pointer-events: none; }
+.tree-guide.continued::before, .tree-guide.elbow::before {
+  content: ""; position: absolute; inset: 0 auto 0 50%; border-left: 1px solid var(--tree-line);
+}
+.tree-guide.elbow.last::before { bottom: 50%; }
+.tree-guide.elbow::after {
+  content: ""; position: absolute; inset: 50% 0 auto 50%; border-top: 1px solid var(--tree-line);
+}
+.tree-row .twisty {
+  position: relative; box-sizing: border-box; display: grid; place-items: center; flex: 0 0 var(--tree-step); align-self: stretch;
+  width: var(--tree-step); margin-inline-end: 4px; padding: 0; border: 0;
+  border-radius: 3px; background: transparent; color: var(--text-secondary);
+}
+.tree-row button.twisty:hover { background: var(--accent-dim); color: var(--text); }
+.tree-row .twisty.open svg { transform: rotate(90deg); }
+.tree-row .twisty.open::after {
+  content: ""; position: absolute; inset: calc(50% + 6px) auto 0 50%; border-left: 1px solid var(--tree-line);
+}
+.tree-row .dot {
+  flex: none; width: 6px; height: 6px; margin-inline-start: auto; border-radius: 50%; background: var(--ok);
+}
+.tree-label:has(+ .dot) { margin-inline-end: 8px; }
 .dot.connecting, .dot.stalled { background: var(--warning); }
 .dot.lost, .dot.failed { background: var(--danger); }
 .dot.left, .dot.offline { background: var(--text-muted); }
 
 .pending { margin: 0 8px 8px; padding: 8px 10px; border-radius: 8px; background: var(--warning-dim); border: 1px solid var(--warning); }
+.tree-panel .pending { max-height: 35%; overflow: auto; }
 .pending label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 
 .inspector { padding: 14px 16px; }
@@ -251,7 +293,34 @@ code { font-family: var(--font-mono); }
 .row input.linked.broken { color: var(--danger); text-decoration: line-through; }
 .row.invalid input[type="text"] { border-color: var(--danger); }
 .vector, .range, .color, .arguments { display: flex; gap: 6px; align-items: center; min-width: 0; }
-.range input[type="range"] { flex: 1; min-width: 60px; }
+.range input[type="range"] {
+  --range-height: 18px;
+  --range-thumb-height: 14px;
+  --range-thumb-color: var(--accent);
+  --range-track: color-mix(in srgb, var(--text) 12%, var(--bg-secondary));
+  appearance: none; flex: 1; min-width: 0; height: var(--range-height); margin: 0; padding: 0; border: 0;
+  border-radius: var(--radius-sm); cursor: ew-resize; background: var(--range-track);
+}
+.range input[type="range"]:hover { --range-thumb-color: var(--accent-hover); }
+.range input[type="range"]:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+.range input[type="range"]::-webkit-slider-runnable-track { height: var(--range-height); }
+.range input[type="range"]::-webkit-slider-thumb {
+  appearance: none; width: 10px; height: var(--range-thumb-height); border: 0; border-radius: 2px;
+  margin-top: calc((var(--range-height) - var(--range-thumb-height)) / 2); background: var(--range-thumb-color);
+}
+.range input[type="range"]::-moz-range-track { background: transparent; }
+.range input[type="range"]::-moz-range-thumb {
+  width: 10px; height: var(--range-thumb-height); border: 0; border-radius: 2px; background: var(--range-thumb-color);
+}
+.range input[type="text"] { box-sizing: border-box; max-width: 45%; }
+@media (forced-colors: active) {
+  .range input[type="range"], .range input[type="range"]:hover {
+    --range-thumb-color: Highlight;
+    --range-track: Canvas;
+    forced-color-adjust: none; box-shadow: inset 0 0 0 1px CanvasText;
+  }
+  .range input[type="range"]:focus-visible { outline-color: Highlight; }
+}
 .color input[type="text"] { flex: 1; width: 0; }
 .swatch {
   flex: none; width: 28px; height: 24px; padding: 0; cursor: pointer;

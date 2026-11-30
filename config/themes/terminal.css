@@ -17,5 +17,4 @@ button { background: none; border-style: dashed; }
 input[type="text"], input:not([type]), select { background: none; border-style: dashed; }
 .tree-row { border-radius: 0; }
 .tree-row.selected { background: var(--accent-dim); box-shadow: inset 2px 0 0 var(--accent); }
-.tree-row .name::before { content: "/"; color: var(--text-muted); }
 .inspector h4::before { content: "## "; }

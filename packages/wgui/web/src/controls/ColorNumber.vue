@@ -7,14 +7,14 @@ const emit = defineEmits(["change"]);
 const draft = ref(null);
 
 const set = (next) => emit("change", Math.max(0, Math.min(props.max, Math.round(next))));
-function finish() {
-  if (draft.value === null) return;
+function edit(event) {
+  draft.value = event.target.value;
   const text = draft.value.trim();
-  draft.value = null;
   if (text !== "" && Number.isFinite(Number(text))) set(Number(text));
 }
 function step(event, sign) {
   event.preventDefault();
+  draft.value = null;
   set(Math.round(props.value) + sign * (event.shiftKey ? 10 : 1));
 }
 </script>
@@ -25,9 +25,9 @@ function step(event, sign) {
     <input
       type="text"
       :value="draft ?? Math.round(value)"
-      @input="draft = $event.target.value"
-      @blur="finish"
-      @keydown.enter="finish"
+      @input="edit"
+      @blur="draft = null"
+      @keydown.enter="$event.target.blur()"
       @keydown.up="step($event, 1)"
       @keydown.down="step($event, -1)"
       @wheel="step($event, $event.deltaY < 0 ? 1 : -1)"

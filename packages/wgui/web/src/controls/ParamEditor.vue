@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import ColorInput from "./ColorInput.vue";
 import ValueInput from "./ValueInput.vue";
 import { hexColor, isNumeric, vectorSize } from "./format.js";
@@ -10,6 +10,22 @@ const emit = defineEmits(["commit", "invalid"]);
 const size = computed(() => vectorSize(props.type));
 const hasRange = computed(() => isNumeric(props.type) && props.rules.min !== undefined && props.rules.max !== undefined);
 const step = computed(() => (props.type === "int" ? 1 : (props.rules.max - props.rules.min) / 1000));
+
+const slider = ref(null);
+let sliding = false;
+// The native thumb follows input while dragging, even if the runtime is still reporting an older value.
+watch([slider, () => props.value ?? props.rules.min], ([input, value]) => {
+  if (input && !sliding) input.value = value;
+}, { flush: "post" });
+
+function slide(event) {
+  sliding = true;
+  emit("commit", event.currentTarget.valueAsNumber);
+}
+
+function finishSlide() {
+  sliding = false;
+}
 
 function commitComponent(index, component) {
   const current = props.value ?? Array(size.value).fill(0);
@@ -44,8 +60,18 @@ function commitChoice(text) {
     />
   </div>
   <div v-else-if="hasRange" class="range">
-    <input type="range" :min="rules.min" :max="rules.max" :step="step" :value="value ?? rules.min" @change="emit('commit', Number($event.target.value))" />
-    <ValueInput :type="type" :value="value" :width="88" @commit="emit('commit', $event)" @invalid="emit('invalid', $event)" />
+    <input
+      ref="slider"
+      type="range"
+      :min="rules.min"
+      :max="rules.max"
+      :step="step"
+      @input="slide"
+      @change="finishSlide"
+      @pointercancel="finishSlide"
+      @blur="finishSlide"
+    />
+    <ValueInput :type="type" :value="value" :width="68" @commit="emit('commit', $event)" @invalid="emit('invalid', $event)" />
   </div>
   <code v-else-if="type === 'array' || type === 'object'" class="readonly">{{ JSON.stringify(value) }}</code>
   <ValueInput v-else :type="type" :value="value" @commit="emit('commit', $event)" @invalid="emit('invalid', $event)" />
