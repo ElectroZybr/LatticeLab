@@ -98,7 +98,7 @@ flowchart TD
 
 | Ребро | Что не так | Исправление |
 | --- | --- | --- |
-| `Graphics → Boundaries` | Инфраструктурный пакет зависит от библиотеки симуляции: `SdfMesher` строит сетку по программе формы (`Program`, `GpuGeometry`, WGSL расстояния), `composeWalls` ищет `BoundarySourceAPI`; тесты — `Boundaries.cpu` | [Graphics без библиотек симуляции](plans/Infrastructure.md#границы-модулей) |
+| `Graphics → Boundaries` | Инфраструктурный пакет зависит от библиотеки симуляции: `BoundaryMesher` строит поверхности и кромки по программе формы (`Program`, CPU-геометрия, `GpuGeometry` для неявных участков), `composeWalls` ищет `BoundarySourceAPI` | [Graphics без библиотек симуляции](plans/Infrastructure.md#границы-модулей) |
 | `Graphics → ParticleDynamics` | Инфраструктурный пакет зависит от библиотеки симуляции: `composeSpheres` ищет `ParticleSourceAPI` | [Graphics без библиотек симуляции](plans/Infrastructure.md#границы-модулей) |
 | `Nodes → CLI` | Функциональный пакет зависит от интерфейса: сеть нод выполняет удалённые строки через `CommandDispatcher` и `CaptureTerminal`, сессии — `cli/Remote.hpp`, `cli/Terminal.hpp`, терминалы в ветке CLI, действие `session` вызывает `CLI::openSession` | [Nodes без CLI](plans/Infrastructure.md#границы-модулей) |
 | `StdIo → Serialization` | Цикл StdIo ⇄ Serialization: `StdIo` подключает `Serialization.core` ради `Serializer`, тот — `stdio/IOSubsystem.hpp`; так же `Serialization.tests` подключает `StdIo` | [Serialization — свой пакет](plans/Infrastructure.md#границы-модулей) |

@@ -26,7 +26,7 @@ private:
     /// Faces: opaque; transparent by the material (no depth); depth only — before x-ray and under lines without a
     /// surface; x-ray — the color of the nearest surface; only the triangles.
     enum class Faces { Opaque, Transparent, Depth, Xray, Lines };
-    enum class Lines { Visible, Hidden };
+    enum class Lines { Visible, Hidden, All };
     struct Group;
     struct Program;
     Program& program();
@@ -38,5 +38,5 @@ private:
     std::filesystem::path shader_;
     std::unique_ptr<Program> program_;
     std::array<std::unique_ptr<RenderPipeline>, 10> faces_;
-    std::array<std::unique_ptr<RenderPipeline>, 2> lines_;
+    std::array<std::unique_ptr<RenderPipeline>, 3> lines_;
 };

@@ -1,5 +1,6 @@
 -- Rendering building blocks over WGPU: Render, viewports, scene objects, cameras,
 -- controllers. Ordinary classes; compose.cpp builds the scene and the frame of a window.
+add_requires("lab@opencascade >=7.9.1", {alias = "opencascade", configs = {shared = true}})
 target("Graphics.core")
     set_kind("static")
     -- WGSL sources are files in shaders/, read when an object is created.
@@ -7,9 +8,11 @@ target("Graphics.core")
     add_defines("GRAPHICS_SHADERS=\"" .. path.join(os.scriptdir(), "shaders"):gsub("\\", "/") .. "\"")
     add_includedirs(".", {public = true})
     add_packages("glm", {public = true})
+    add_packages("opencascade")
     -- Boundaries.wgpu: the geometry machine, for the surface of published boundaries.
     add_deps("Wgpu", "Shell.core", "Boundaries.wgpu", {public = true})
     add_deps("Transfer.wgpu", {public = true})
+    add_deps("Boundaries.cpu")
 
 -- Composition: the scene (a branch from [Startup]) and the frame of a window (Shell nests it).
 target("Graphics")

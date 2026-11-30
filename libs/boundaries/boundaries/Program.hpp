@@ -31,18 +31,6 @@ enum class Op : uint32_t {
 constexpr bool isPrimitive(Op op) noexcept { return op <= Op::InfiniteCylinder; }
 constexpr bool isBinary(Op op) noexcept { return op >= Op::Union && op <= Op::SmoothUnion; }
 
-/// A face of the surface: the instruction owning the nearest surface (a primitive, or a smooth union inside its blend)
-/// and the part of it. Parts: a box — tx + 3·ty + 9·tz, t per axis 0 (−), 1 (within), 2 (+): a face, an edge strip
-/// or a corner of its rounding; a cylinder — 0 side, 1/2 bottom/top cap, 3/4 bottom/top rim; a capsule — 0 body, 1/2
-/// the caps at a/b; others 0. FaceHalf splits a closed surface along a seam, as in CAD: a sphere and a tube by the
-/// plane x = 0 of their own coordinates (two half meridians, two lines along the tube), the side and the rims of a
-/// cylinder too, a capsule by a plane through its axis. FaceSide marks the inner side of a shell. Where faces meet
-/// smoothly, the line between them is a tangent edge.
-constexpr uint32_t FaceShift = 8;
-constexpr uint32_t FaceHalf = 0x40;
-constexpr uint32_t FaceSide = 0x80;
-constexpr uint32_t faceOf(uint32_t instruction, uint32_t part) noexcept { return instruction << FaceShift | part; }
-
 /// One instruction: fixed size and plain data, so the program is one buffer on the
 /// CPU and on the GPU alike.
 struct Instruction {

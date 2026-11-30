@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include <glm/vec3.hpp>
@@ -9,25 +10,25 @@
 /// A vertex of a mesh: a GPU record (WGSL `Vertex` in Mesh.wgsl reads two vec4).
 struct MeshVertex {
     glm::vec3 position;
-    float pad0 = 0.0f; // SdfMesher: the face of the program here (Boundaries::faceOf), as a float
+    float pad0 = 0.0f;
     glm::vec3 normal;
     float pad1 = 0.0f;
 };
 
 static_assert(sizeof(MeshVertex) == 32, "MeshVertex is a GPU record: keep it 32 bytes");
 
-/// An edge of a mesh (GPU record, `Edge` in Mesh.wgsl). Mesh: between vertices a and b, with the normals of the faces
-/// on both sides — a crease, a silhouette or, with one face (`second.w` 0), a boundary. Outline: the same but never a
-/// crease, for meshes whose creases come as Face lines. Face: a line between two faces of the surface (SdfMesher), its
-/// ends in `first` and `second`, `first.w` the cosine between the faces — a crease or a tangent edge.
+/// A geometric line segment (WGSL `Edge`): positions, distance along its curve and its class. Mesh edges use the
+/// cosine between adjacent faces and the display's crease angle; topological curves are explicitly Sharp or Tangent.
+/// A curve's distances continue through its segments, so dashes do not restart at tessellation vertices.
 struct MeshEdge {
-    enum Kind : uint32_t { Mesh, Outline, Face };
-
-    uint32_t a, b;
+    enum Kind : uint32_t { Mesh, Sharp, Tangent };
+    glm::vec3 first;
+    float begin = 0;
+    glm::vec3 second;
+    float end = 0;
+    float cosine = -1;
     Kind kind = Mesh;
-    uint32_t pad1 = 0;
-    glm::vec4 first;
-    glm::vec4 second;
+    uint32_t pad[2] = {};
 };
 
 static_assert(sizeof(MeshEdge) == 48, "MeshEdge is a GPU record: keep it 48 bytes");
@@ -37,6 +38,9 @@ static_assert(sizeof(MeshEdge) == 48, "MeshEdge is a GPU record: keep it 48 byte
 struct MeshData {
     std::vector<MeshVertex> vertices;
     std::vector<uint32_t> indices;
+    /// Present: these are the complete geometric edges, including an empty list for a smooth closed surface.
+    /// Absent: derive angular edges from the triangles (ordinary imported/generated triangle meshes).
+    std::optional<std::vector<MeshEdge>> edges;
 
     size_t triangles() const noexcept { return indices.size() / 3; }
 };

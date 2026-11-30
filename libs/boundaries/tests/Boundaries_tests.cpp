@@ -159,47 +159,6 @@ TEST(Boundaries_transformsKeepDistancesExact, Lattice::Fixture) {
             "rounding a scaled primitive");
 }
 
-TEST(Boundaries_facesOfTheSurface, Lattice::Fixture) {
-    // A rounded box: its faces, the strips of its edges and its corners are faces of their own.
-    const Geometry box{std::move(Shape::box({1, 1, 1})).rounded(0.3f)};
-    const uint32_t top = box.face({0, 1, 0}), side = box.face({1, 0, 0}), strip = box.face({0.95f, 0.95f, 0});
-    REQUIRE((top == faceOf(0, 1 + 3 * 2 + 9) && side == faceOf(0, 2 + 3 + 9) && strip == faceOf(0, 2 + 6 + 9)),
-            "faces and an edge strip of a box");
-    REQUIRE((box.face({0.95f, 0.95f, 0.95f}) == faceOf(0, 26) && box.face({0.5f, 1, 0.2f}) == top),
-            "a corner; a face is the same along it");
-    // A cylinder: side, caps and rims; a capsule: body and caps.
-    const Geometry cylinder{std::move(Shape::cylinder(1, 1)).rounded(0.2f)};
-    REQUIRE((cylinder.face({1, 0, 0}) == faceOf(0, 0) && cylinder.face({0, 1, 0}) == faceOf(0, 2) &&
-             cylinder.face({0, -1, 0}) == faceOf(0, 1) && cylinder.face({0.95f, 0.95f, 0}) == faceOf(0, 4)),
-            "parts of a cylinder");
-    const Geometry capsule{Shape::capsule({0, -1, 0}, {0, 1, 0}, 0.5f)};
-    REQUIRE((capsule.face({0.5f, 0, 0}) == faceOf(0, 0) && capsule.face({0, -1.5f, 0}) == faceOf(0, 1) &&
-             capsule.face({0, 1.5f, 0}) == faceOf(0, 2)),
-            "parts of a capsule");
-    // Booleans keep the face of the surface they keep; a blend is its own face; a shell has two sides.
-    const Geometry holed{Shape::box({1, 1, 1}) - Shape::sphere(0.5f)};
-    REQUIRE((holed.face({0.5f, 0, 0}) == faceOf(1, 0) && holed.face({1, 0, 0}) == faceOf(0, 2 + 3 + 9)),
-            "a difference");
-    const Geometry blended{
-        Shape::smoothUnion(Shape::sphere(1), std::move(Shape::sphere(1)).translated({1.8f, 0, 0}), 0.5f)};
-    REQUIRE((blended.face({0.9f, 0.8f, 0}) == faceOf(2, 0) && blended.face({-1, 0, 0}) == faceOf(0, FaceHalf) &&
-             blended.face({2.8f, 0, 0}) == faceOf(1, 0)),
-            "a blend");
-    const Geometry layer{std::move(Shape::sphere(1)).shell(0.1f)};
-    REQUIRE((layer.face({1.1f, 0, 0}) == faceOf(0, 0) && layer.face({0.9f, 0, 0}) == (faceOf(0, 0) | FaceSide)),
-            "sides of a shell");
-    // Seams of closed surfaces: two halves of a sphere, of a cylinder's side and rim, of a capsule.
-    const Geometry ball{Shape::sphere(1)};
-    REQUIRE((ball.face({1, 0, 0}) == faceOf(0, 0) && ball.face({-1, 0, 0}) == faceOf(0, FaceHalf)), "a sphere's seam");
-    REQUIRE((cylinder.face({-1, 0, 0}) == faceOf(0, FaceHalf) &&
-             cylinder.face({-0.95f, 0.95f, 0}) == faceOf(0, 4 | FaceHalf) &&
-             cylinder.face({-0.3f, 1, 0}) == faceOf(0, 2)),
-            "a cylinder's seam: its side and rims, not its caps");
-    REQUIRE((capsule.face({0, 0, 0.5f}) != capsule.face({0, 0, -0.5f}) &&
-             capsule.face({0, 1.4f, 0.2f}) != capsule.face({0, 1.4f, -0.2f})),
-            "a capsule's seam: its body and caps");
-}
-
 TEST(Boundaries_materialOfTheNearestSurface, Lattice::Fixture) {
     const Geometry holed{std::move(Shape::box({1, 1, 1})).material(1) - std::move(Shape::sphere(0.5f)).material(2)};
     REQUIRE((holed.sample({0.6f, 0, 0}).material == 2 && holed.sample({0.95f, 0, 0}).material == 1),

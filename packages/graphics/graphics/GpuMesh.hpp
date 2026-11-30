@@ -10,8 +10,8 @@
 #include "MeshData.hpp"
 
 /// A triangle mesh on the device: vertex and index storage buffers (MeshVertex, u32) and its edges (MeshEdge),
-/// shared by the objects that draw it. upload() replaces it, or a generator writes it on the device (SdfMesher); the
-/// generation grows when the buffers are recreated, so bind groups know to follow.
+/// shared by the objects that draw it. upload() replaces it, or a generator writes it on the device (BoundaryMesher);
+/// the generation grows when the buffers are recreated, so bind groups know to follow.
 class GpuMesh {
 public:
     explicit GpuMesh(Wgpu::Device& device, std::string label = "mesh");

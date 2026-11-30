@@ -15,7 +15,12 @@ const node = ref(null);
 const error = ref(null);
 let latest = 0;
 
-const params = computed(() => node.value?.exports.filter((entry) => entry.kind === "param") ?? []);
+const params = computed(() => node.value?.exports.filter((entry) => {
+  if (entry.kind !== "param") return false;
+  const choices = entry.rules?.choices;
+  // A single already selected choice offers no operation. Links remain editable, and new alternatives reveal it.
+  return entry.link || choices?.length !== 1 || entry.value !== choices[0];
+}) ?? []);
 const actions = computed(() => node.value?.exports.filter((entry) => entry.kind === "action") ?? []);
 
 // A section with variants with the user's values below it: they can become a variant of their own.
@@ -83,6 +88,6 @@ watch(
       <h4>Действия</h4>
       <ActionRow v-for="entry in actions" :key="entry.id" :entry="entry" />
     </section>
-    <p v-if="!node.exports.length" class="hint">У узла нет параметров и действий</p>
+    <p v-if="!params.length && !actions.length" class="hint">У узла нет доступных настроек и действий</p>
   </div>
 </template>

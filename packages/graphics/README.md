@@ -9,6 +9,24 @@
 Устройство и домены памяти — из ветки [Nodes](../nodes/README.md).
 Общая картина — [целевая композиция](../../docs/ru/articles/Pipelines.md).
 
+## Граница
+
+- **Слой:** инфраструктурный пакет.
+- **Зависит от:** Shell, Machine, Transfer.wgpu, Wgpu, Lattice; пока также Boundaries.cpu/wgpu и
+  ParticleDynamics — известные нарушения слоя в [графе](../../docs/ru/Dependencies.md). Open CASCADE — внешнее
+  геометрическое ядро, без его визуализации; типы OCCT используются только внутри построителя геометрии.
+- **Подключение:** `Graphics.core` — реализация без runtime, `Graphics` — композиция сцены.
+- **Не делает:** не исполняет физику и не меняет состояние симуляции; читает опубликованные версии.
+
+```cpp
+BoundaryMesher(Transfer::Input*, GpuMesh&, uint32_t resolution = 128); // вход в host-памяти, меш и GPU живут дольше
+void BoundaryMesher::set(const Boundaries::Space&, Boundaries::Program); // следующая программа, перестройка в update
+bool BoundaryMesher::update(); // host: новая версия/точность → build; false, если изменений нет
+void BoundaryMesher::build(); // явная перестройка; ошибка геометрии бросает Exception, версии отмечаются после успеха
+// MeshData::edges: optional<vector<MeshEdge>>; заданный пустой список означает отсутствие кромок (сфера).
+// MeshEdge: два конца, расстояния вдоль кривой, класс Mesh/Sharp/Tangent; никаких нормалей для силуэта.
+```
+
 ```text
 Graphics:main                           объект Scene (общий): объекты, свет, буфер света, RenderLayout; params ambient, background
 ├── Slot<LightingModel>:lighting        модель освещения сцены: BlinnPhong
@@ -22,7 +40,7 @@ Graphics:main                           объект Scene (общий): объ�
 ├── Walls:vessel                        из конфигурации: стенки опубликованных границ
 │   ├── Input:boundaries                Transfer::Input в host-памяти ← BoundarySourceAPI
 │   ├── GpuMesh:mesh                    сетка — только данные
-│   ├── SdfMesher:generator             генератор сетки из SDF на GPU; param resolution
+│   ├── BoundaryMesher:generator             поверхность и каркас программы формы; param resolution
 │   └── Slot<MeshRenderer>:renderer     Shaded
 ├── Light:sun, Light:fill               из конфигурации
 └── Viewport:window                     строит Graphics::WindowFrame окна; камера — фокус среди камер сцены
@@ -74,10 +92,10 @@ Shell
 
 | Где | Что внутри |
 |---|---|
-| корень `graphics/` | Базовые инструменты: обёртки над wgpu (`RenderPipeline`, `RenderPass`, `RenderLayout`, `Surface`), сцена и кадр (`Scene`, `Viewport`, `Render`, `FrameTarget`, `SceneObject`), материал и освещение (`Material`, `LightingModel`), данные отображения (`GpuMesh`, `SdfMesh`, `DualContour`, `SphereKinds`), контроллеры |
+| корень `graphics/` | Базовые инструменты: обёртки над wgpu (`RenderPipeline`, `RenderPass`, `RenderLayout`, `Surface`), сцена и кадр (`Scene`, `Viewport`, `Render`, `FrameTarget`, `SceneObject`), материал и освещение (`Material`, `LightingModel`), данные отображения (`GpuMesh`, `BoundaryMesher`, `SphereKinds`), контроллеры |
 | `renderers/` | Операции отрисовки (`SphereRenderer`, `MeshRenderer`) и их реализации (`ImpostorSpheres`, `ShadedMesh`): шейдер, layout, bindings, draw |
 | `objects/` | Объекты сцены: `Camera`, `Light`, `Spheres`, `MeshObject`; данные — от владельца выше, реализация отрисовки — назначенная |
-| `shaders/` (корень пакета) | WGSL реализаций и `SdfMesher`; `lighting/` — модели освещения |
+| `shaders/` (корень пакета) | WGSL отрисовки и численной `ImplicitSurface`; `lighting/` — модели освещения |
 
 Включения: `<graphics/objects/Spheres.hpp>`, внутри папки — `"Spheres.hpp"`.
 
@@ -89,8 +107,8 @@ Shell
 | `FrameTarget` | Куда рисует `Render`: `SurfaceTarget` — поверхность окна, `TextureTarget` — своя текстура (CopySource, TextureBinding) |
 | `SceneObject` | Всё, что рисуется: transform и `render(pass, ViewState)` |
 | `Spheres` | Сферы опубликованных частиц: центры (колонки x, y, z), виды частиц и таблица видов — три `Transfer::Input` |
-| `MeshObject` | Сетка (`GpuMesh`) со стилем `MeshStyle` — оси отображения как в CAD: поверхность (`fillColor`, материал — отклик на свет), контур и касательные кромки (видимые, невидимые, оба), треугольники, рентген |
-| `SdfMesher` | Генератор сетки из SDF: пишет поверхность программы формы в `GpuMesh` — dual contouring на GPU, линии между гранями программы (изломы, касательные кромки, швы): пересечения уточняются по программе, вершина — минимум QEF, острые рёбра и углы остаются острыми; границы — `set()` или вход опубликованных блоков (`Boundaries::Published`) |
+| `MeshObject` | Сетка (`GpuMesh`) со стилем `MeshStyle`: поверхность (`fillColor`, материал — отклик на свет), единый каркас, треугольники, рентген |
+| `BoundaryMesher` | Программа формы → поверхности и геометрический каркас через Open CASCADE; для `smooth` — численная поверхность и пересечения уровней исходных формул. Вход — `set()` или опубликованные блоки `Boundaries::Published`; силуэта и искусственных швов нет |
 | `SphereKinds` | Таблица видов сфер (`Lattice::Table`): строка на вид — материал и радиус; публикуется записями `SphereKind` при изменении |
 | `Material`, `LightingModel`, `BlinnPhong` | Запись материала; модель освещения — WGSL с `shade`; Ламберт и блик Блинна–Фонга (`params`: specular, shininess) |
 | `ImpostorSpheres`, `ShadedMesh` | Реализации отрисовки: импосторы с `frag_depth`; освещённые треугольники и линии кромок |
@@ -105,6 +123,39 @@ struct Camera { viewProjection: mat4x4<f32>, view: mat4x4<f32>, projection: mat4
 ```sh
 xmake build -y Graphics.tests && xmake run Graphics.tests
 ```
+
+## Поверхность и каркас границ
+
+`BoundaryMesher` читает исходную программу формы. Для обычных примитивов, булевых операций, `rounded`,
+`inflated` и `shell` строится B-rep: аналитические участки, обрезанные кромки и их связность. Уровни `Round` и
+`Shell` распространяются по выражению, поэтому геометрия соответствует формуле SDF, а не скруглению готового
+результата CAD. Триангуляция Open CASCADE и линии используют одни вершины на границах участков; нормали каждой
+грани свои. Параметр `resolution` задаёт допуск стрелы прогиба: длинная сторона `Space / resolution²`.
+
+Каркас включает острые кромки и границы гладкого сопряжения участков. `edges` — общая галка, не меняющая
+выбранный режим `edgeMode`: `visible` — только видимые; `hidden-dashed` — видимые сплошные, скрытые пунктиром;
+`hidden-solid` — все одинаковыми сплошными линиями. Цвет `edgeColor` и толщина `edgeWidth` общие для всех
+кромок и обоих видов видимости; `dashLength` относится только к пунктиру. Силуэт и параметрические швы
+исключены: у сферы каркас пуст, у цилиндра — две окружности торцов. `creaseAngle` отбирает угловые рёбра обычных
+треугольных мешей, но не меняет класс известных геометрических кромок.
+
+`surface` задаёт вид поверхности (`shaded` — со светом, `flat` — заливка, `none` — без поверхности).
+`renderer` — внутренний выбор реализации отрисовки, сейчас единственная — `Shaded`; инспектор скрывает
+параметры выбора с одним уже выбранным вариантом. При появлении альтернативы выбор снова виден.
+`cullBack`, `xray` и `xrayOpacity` находятся в конце списка параметров.
+
+Штрих продолжает расстояние вдоль кривой. Сегмент, пересекающий ближнюю плоскость камеры, обрезается.
+Ширина интерполируется в экранных координатах; глубина поверхности учитывает наклон и ширину линии.
+`hidden-solid` рисует весь каркас без проверки видимости; без поверхности ему не нужен проход её глубины.
+
+`smooth` сохраняет исходную полиномиальную формулу. Её поверхность строит численная `ImplicitSurface` на GPU
+(разрешение — число ячеек вдоль длинной стороны), а кромки — пересечения уровней формул: аналитически, где
+возможно, иначе адаптивно с уточнением на исходных функциях. Они обрезаются итоговым выражением и собираются
+в цепочки с допуском. Точность численной поверхности ограничена сеткой; этот путь не даёт точности B-rep.
+Искусственные крышки, появившиеся при ограничении бесконечной формы `Space`, не становятся стенками или кромками.
+
+Open CASCADE ищется через CMake; если системного ядра нет, локальный рецепт xmake собирает только модули
+FoundationClasses, ModelingData и ModelingAlgorithms. Визуализация OCCT не используется.
 
 ## Сферы из опубликованных данных
 

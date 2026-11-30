@@ -21,10 +21,12 @@ color = "table.Color"
 radius = "table.Radius"
 radiusScale = 0.056                     # Radius 2 → 0.11: half the Lennard-Jones well distance (σ 0.2)
 
-# The walls of the published boundaries, a surface built on the GPU.
+# The walls of the published boundaries, a surface and geometric frame built from the formula.
 [Graphics.main.Walls.vessel]
 material = "walls"                      # how the surface answers light; its color is fillColor
 fillColor = "#8ca6bf"
+edges = true
+edgeMode = "visible"
 
 [Graphics.main.Light.sun]
 color = "#fff5e6"

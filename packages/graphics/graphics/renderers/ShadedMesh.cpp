@@ -19,11 +19,10 @@ struct Uniform {
     glm::vec4 fill;
     glm::vec4 wire;
     glm::vec4 edge;
-    glm::vec4 hidden;
-    glm::vec4 lines; // cos of the crease angle, dash length, contour and tangent lines (MeshStyle::lines, 4 — phantom)
+    glm::vec4 lines; // cos of the crease angle, dash length, visible/hidden mask, dashed hidden lines
 };
 
-static_assert(sizeof(Uniform) == 256);
+static_assert(sizeof(Uniform) == 240);
 
 constexpr std::array<Wgpu::LayoutEntry, 4> groupEntries{{
     {.binding = 0, .type = Wgpu::BindingType::ReadOnlyStorage, .visibility = Wgpu::ShaderStage::Vertex},
@@ -58,8 +57,6 @@ struct ShadedMesh::Group final : MeshRenderer::Binding {
 std::string meshShader(const std::filesystem::path& path) {
     auto text = Wgpu::readShader(path);
     Wgpu::requireShaderConstant(text, "EDGE_MESH", uint32_t(MeshEdge::Mesh), "mesh");
-    Wgpu::requireShaderConstant(text, "EDGE_OUTLINE", uint32_t(MeshEdge::Outline), "mesh");
-    Wgpu::requireShaderConstant(text, "EDGE_FACE", uint32_t(MeshEdge::Face), "mesh");
     return text;
 }
 
@@ -121,12 +118,16 @@ RenderPipeline& ShadedMesh::lines(Lines kind) {
             RenderPipelineDesc{.colorFormat = layout_.colorFormat(),
                                .depthFormat = layout_.depthFormat(),
                                .depthWrite = false,
-                               .depthCompare = hidden ? DepthCompare::Greater : DepthCompare::LessEqual,
+                               .depthCompare = kind == Lines::All ? DepthCompare::Always
+                                               : hidden           ? DepthCompare::Greater
+                                                                  : DepthCompare::LessEqual,
                                .blend = true,
                                .layouts = {&layout_.camera(), &program().group},
                                .vertexEntry = hidden ? "vsHidden" : "vsEdge",
                                .fragmentEntry = hidden ? "fsHidden" : "fsEdge",
-                               .label = hidden ? "mesh/hidden-lines" : "mesh/lines"});
+                               .label = kind == Lines::All ? "mesh/all-lines"
+                                        : hidden           ? "mesh/hidden-lines"
+                                                           : "mesh/lines"});
     }
     return *pipeline;
 }
@@ -149,7 +150,7 @@ void ShadedMesh::draw(RenderPass& pass, const ViewState& view, GpuMesh& mesh, co
     Material surface = material;
     surface.color = style.fillColor;
     surface.opacity = style.opacity(material.opacity);
-    const uint32_t contour = MeshStyle::lines(style.edges), tangent = MeshStyle::lines(style.tangentEdges);
+    const uint32_t parts = style.lineMask();
     const Uniform uniform{
         .model = model,
         .normalMatrix = glm::transpose(glm::inverse(model)),
@@ -157,23 +158,22 @@ void ShadedMesh::draw(RenderPass& pass, const ViewState& view, GpuMesh& mesh, co
         .fill = glm::vec4(style.fillColor, !filled ? -1.0f : (style.lit() ? 1.0f : 0.0f)),
         .wire = glm::vec4(style.triangleColor, style.triangles ? style.triangleWidth : 0.0f),
         .edge = glm::vec4(style.edgeColor, style.edgeWidth),
-        .hidden = glm::vec4(style.hiddenColor, style.hiddenWidth),
-        .lines = glm::vec4(std::cos(glm::radians(style.creaseAngle)), style.dashLength, float(contour),
-                           float(tangent | (style.tangentPhantom ? 4u : 0u))),
+        .lines = glm::vec4(std::cos(glm::radians(style.creaseAngle)), style.dashLength, float(parts),
+                           style.edgeMode == "hidden-dashed" ? 1.0f : 0.0f),
     };
     device_.writeBuffer(group->uniform, 0, std::as_bytes(std::span(&uniform, 1)));
     pass.setBindings(0, view.cameraGroup);
     pass.setBindings(1, group->set);
 
     const uint32_t lineVertices = mesh.edgeCount() * 6;
-    const bool drawLines = (contour | tangent) && lineVertices;
+    const bool drawLines = parts && lineVertices;
     if (!filled) {
         // The triangles over the scene; the depth of the unseen surface still tells visible lines from hidden ones.
         if (style.triangles) {
             pass.setPipeline(faces(Faces::Lines, false));
             pass.draw(mesh.indexCount());
         }
-        if (drawLines) {
+        if (drawLines && style.edgeMode != "hidden-solid") {
             pass.setPipeline(faces(Faces::Depth, style.cullBack));
             pass.draw(mesh.indexCount());
         }
@@ -187,11 +187,16 @@ void ShadedMesh::draw(RenderPass& pass, const ViewState& view, GpuMesh& mesh, co
         pass.draw(mesh.indexCount());
     }
     if (!drawLines) return;
-    if ((contour | tangent) & 2u) {
+    if (style.edgeMode == "hidden-solid") {
+        pass.setPipeline(lines(Lines::All));
+        pass.draw(lineVertices);
+        return;
+    }
+    if (parts & 2u) {
         pass.setPipeline(lines(Lines::Hidden));
         pass.draw(lineVertices);
     }
-    if ((contour | tangent) & 1u) {
+    if (parts & 1u) {
         pass.setPipeline(lines(Lines::Visible));
         pass.draw(lineVertices);
     }

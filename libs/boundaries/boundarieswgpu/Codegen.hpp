@@ -15,10 +15,6 @@ namespace Boundaries::Wgpu {
 /// does. Appended after geometrySource(), which it uses.
 std::string generateDistance(const Program& program, std::string_view name);
 
-/// WGSL of `fn <name>(p: vec3<f32>) -> u32`: the face of the surface nearest to p (faceOf, Program.hpp), as
-/// Cpu::Geometry::face; the same fixed sequence as generateDistance.
-std::string generateFace(const Program& program, std::string_view name);
-
 /// The same distance through the interpreting machine (geometryDistance): the reference
 /// the generated code is compared with.
 std::string interpretedDistance(const Program& program, std::string_view name);

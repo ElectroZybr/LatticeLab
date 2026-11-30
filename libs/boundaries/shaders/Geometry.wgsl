@@ -164,49 +164,6 @@ fn sampleGeometry(p: vec3<f32>) -> GeometrySample {
     return GeometrySample(-result.w, owner[0], -unitOr(result.xyz, vec3<f32>(0.0)));
 }
 
-// Faces of the surface (faceOf in Program.hpp): the owning instruction and the part of it.
-const GEOMETRY_FACE_SHIFT: u32 = 8u;
-const GEOMETRY_FACE_HALF: u32 = 64u;
-const GEOMETRY_FACE_SIDE: u32 = 128u;
-
-fn geometryFace(instruction: u32, part: u32) -> u32 { return (instruction << GEOMETRY_FACE_SHIFT) | part; }
-
-fn partBox(p: vec3<f32>, q: array<vec4<f32>, 2>) -> u32 {
-    let d = abs(p) - q[0].xyz;
-    let sides = select(vec3<u32>(2u), vec3<u32>(0u), p < vec3<f32>(0.0));
-    var t = select(vec3<u32>(1u), sides, d > vec3<f32>(0.0));
-    if (all(t == vec3<u32>(1u))) {
-        if (d.x >= d.y && d.x >= d.z) { t.x = sides.x; } else if (d.y >= d.z) { t.y = sides.y; } else { t.z = sides.z; }
-    }
-    return t.x + 3u * t.y + 9u * t.z;
-}
-
-fn partHalf(side: f32) -> u32 { return select(0u, GEOMETRY_FACE_HALF, side < 0.0); }
-
-fn partCylinder(p: vec3<f32>, q: array<vec4<f32>, 2>) -> u32 {
-    let d = vec2<f32>(length(p.xz), abs(p.y)) - vec2<f32>(q[0].x, q[0].y);
-    let top = select(1u, 0u, p.y < 0.0);
-    if (d.y > 0.0) {
-        if (d.x > 0.0) { return (3u + top) | partHalf(p.x); }
-        return 1u + top;
-    }
-    if (d.x > 0.0 || d.x >= d.y) { return partHalf(p.x); }
-    return 1u + top;
-}
-
-// As capsuleSeam in Geometry.cpp.
-fn partCapsule(p: vec3<f32>, q: array<vec4<f32>, 2>) -> u32 {
-    let pa = p - q[0].xyz;
-    let ba = q[1].xyz - q[0].xyz;
-    let length2 = dot(ba, ba);
-    if (length2 <= 0.0) { return 1u | partHalf(pa.x); }
-    let h = dot(pa, ba) / length2;
-    let seam = cross(ba, select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(ba.x) < 0.9 * length(ba)));
-    var part = 0u;
-    if (h <= 0.0) { part = 1u; } else if (h >= 1.0) { part = 2u; }
-    return part | partHalf(dot(pa, seam));
-}
-
 // Smooth union of two distances with blend radius k (scalar part of OP_SMOOTH_UNION).
 fn geometrySmoothUnion(a: f32, b: f32, k: f32) -> f32 {
     let blend = max(k - abs(a - b), 0.0) / k;

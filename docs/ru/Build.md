@@ -6,6 +6,8 @@
 - ядро Lattice xmake скачивает сам с [GitHub](https://github.com/ElectroZybr/Lattice): релиз или
   коммит `main`, заданный в `xmake/dependencies.lua` (`xmake lattice-update`,
   [Версии](Versioning.md)). Сторонние зависимости (glm, Dawn, yaml-cpp, toml++) — тоже; рецепт Dawn — в `xmake/repo`.
+- Open CASCADE для геометрии границ: xmake использует системный CMake-пакет или собирает геометрическое ядро
+  из исходников локальным рецептом (`xmake/repo/packages/o/opencascade`).
 - необязательно, Linux: системный UCX (`pkg-config ucx`) — бэкенд `ucx://` в
   [Fabric](../../libs/fabric/README.md); без него собирается только `tcp://`. По RDMA процессу
   нужен `memlock unlimited`.
@@ -222,14 +224,15 @@ GPU-проверки пропускаются, если нет адаптера.
 Бенчи — цели `<Name>.bench` (BmRunner). Быстрый прогон:
 
 ```sh
-xmake run Graphics.bench SdfMesher
+xmake run Graphics.bench BoundaryMesher
+xmake run Graphics.bench BoundaryAnalytic  # аналитическая CSG: перестройка и три режима каркаса
 ```
 
 С историей результатов — `lbm` (ставится в ядре: `xmake install-lbm` в `../Lattice`):
 
 ```sh
 lbm list                                   # наборы
-lbm run Graphics SdfMesher --save -m "что изменилось"
+lbm run Graphics BoundaryMesher --save -m "что изменилось"
 lbm log                                    # сохранённые прогоны
 lbm compare                                # последний против baseline или предыдущего
 lbm regressions                            # что стало хуже

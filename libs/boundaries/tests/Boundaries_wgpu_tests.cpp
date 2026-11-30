@@ -62,7 +62,7 @@ struct Points {
 }
 
 /// Distances of `rows` points of a field (columns x, y, z of `capacity` floats) by the GPU
-/// geometry machine: interpreted, as the walls run it, or generated, as SdfMesh does.
+/// geometry machine: interpreted, as the walls run it, or generated, as ImplicitSurface does.
 std::vector<float> gpuDistances(const Gpu::GpuGeometry& geometry, Gpu::DistanceSource source,
                                 const ::Wgpu::Buffer& points, size_t capacity, size_t rows) {
     auto& device = geometry.device();
@@ -145,27 +145,6 @@ void distancesMatchTheCpu(::Wgpu::Device& device) {
         }
 }
 
-/// The generated face against Cpu::Geometry::face; a point on the line between two faces may go either way.
-void facesMatchTheCpu(::Wgpu::Device& device) {
-    const Points points{4096, 4096, 2.5f, 7};
-    ::Wgpu::Buffer field{device, fieldDesc(points.capacity)};
-    points.upload(device, field);
-    const auto asFloat = [](const Program& program, std::string_view name) {
-        return Gpu::generateFace(program, "pointFace") +
-               std::format("fn {}(p: vec3<f32>) -> f32 {{ return f32(pointFace(p)); }}\n", name);
-    };
-    for (auto& [name, shape] : shapes()) {
-        const Cpu::Geometry cpu{shape};
-        const Gpu::GpuGeometry geometry{device, shape.compile()};
-        const auto got = gpuDistances(geometry, asFloat, field, points.capacity, points.rows);
-        size_t differ = 0;
-        for (size_t i = 0; i < points.rows; ++i)
-            if (uint32_t(got[i]) != cpu.face({points.x[i], points.y[i], points.z[i]})) ++differ;
-        REQUIRE((differ <= points.rows / 1000),
-                std::string("faces of ") + name + ": " + std::to_string(differ) + " points differ");
-    }
-}
-
 /// More rows than one dimension of workgroups holds (65535 × 64 = 4.19M): the 2D grid
 /// covers every row, the tail included.
 void manyRowsAreCovered(::Wgpu::Device& device) {
@@ -209,7 +188,6 @@ TEST(Boundaries_wgpuMatchesTheCpu, Lattice::Fixture) {
     } catch (const std::exception& error) { SKIP(error.what()); }
     const auto errors = ::Wgpu::errorCount();
     distancesMatchTheCpu(*device);
-    facesMatchTheCpu(*device);
     manyRowsAreCovered(*device);
     deepProgramsAreRejected(*device);
     REQUIRE((::Wgpu::errorCount() == errors), "no GPU validation errors");

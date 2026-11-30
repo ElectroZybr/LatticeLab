@@ -13,19 +13,13 @@
 #include <graphics/RenderPass.hpp>
 #include <graphics/SceneObject.hpp>
 
-/// How a mesh is displayed, along independent axes as in CAD: the surface (`fillColor` lit by the object's material,
-/// the flat fill or none), two classes of lines — the contour (creases sharper than `creaseAngle`, silhouettes,
-/// boundaries) and tangent edges (where faces meet smoothly) — each visible, hidden (dashed in `hiddenColor`) or both,
-/// the triangles of the mesh, and x-ray (the surface see-through whatever its material).
+/// Surface, geometric frame and triangle overlay. The frame has one switch, color and width for every geometric
+/// edge; its mode chooses visible lines, visible + dashed hidden lines, or identical solid lines on both sides.
 struct MeshStyle {
     /// "shaded" — lit, "flat" — without light, "none" — no surface; its lines are still visible or hidden.
     std::string surface = "shaded";
-    /// Lines of a class: "none", "visible", "hidden", "all".
-    std::string edges = "none";
-    /// Only meshes that know their faces have them (SdfMesher).
-    std::string tangentEdges = "none";
-    /// Visible tangent edges as a thin dash-dot line.
-    bool tangentPhantom = false;
+    bool edges = false;
+    std::string edgeMode = "visible"; // "visible", "hidden-dashed", "hidden-solid"
     bool triangles = false;
     bool xray = false;
     float xrayOpacity = 0.3f;
@@ -34,8 +28,6 @@ struct MeshStyle {
     Lattice::Rgb fillColor = Lattice::Rgb::hex(0xf2f2f5);
     Lattice::Rgb edgeColor = Lattice::Rgb::hex(0x0d0f12);
     float edgeWidth = 1.5f;
-    Lattice::Rgb hiddenColor = Lattice::Rgb::hex(0x73787f);
-    float hiddenWidth = 1.0f;
     float dashLength = 8.0f;
     float creaseAngle = 30.0f;
 
@@ -43,10 +35,8 @@ struct MeshStyle {
     float triangleWidth = 1.0f;
 
     bool lit() const noexcept { return surface == "shaded"; }
-    /// Which parts of a class of lines are drawn: bit 0 — visible, bit 1 — hidden.
-    static uint32_t lines(const std::string& choice) noexcept {
-        return choice == "visible" ? 1u : choice == "hidden" ? 2u : choice == "all" ? 3u : 0u;
-    }
+    /// The frame draws visible lines (bit 0), optionally also hidden ones (bit 1).
+    uint32_t lineMask() const noexcept { return !edges ? 0u : edgeMode == "visible" ? 1u : 3u; }
     bool filled() const noexcept { return surface != "none"; }
     /// Opacity of the surface over a material of `opacity`: the material's when lit, x-ray caps it.
     float opacity(float material) const noexcept {

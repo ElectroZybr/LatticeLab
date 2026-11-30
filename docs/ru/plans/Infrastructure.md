@@ -80,7 +80,7 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
   - [ ] Конфигурация загружается и сохраняется как раньше; `[Startup]` включает оба пакета
   - [ ] Ребро `StdIo → Serialization` убрано из [графа](../Dependencies.md#нарушения), `Serialization.tests` не подключает `StdIo`-пакет
 - [ ] **Graphics без библиотек симуляции** — рендер рисует общие представления (колонки таблиц, меши), а частицы и стенки к ним привязывает слой симуляции через Lattice ([граф](../Dependencies.md#нарушения)).
-  - [ ] Сетка по программе формы (`SdfMesher`) — в `Boundaries.wgpu`; Graphics рисует готовый меш `Geometry`
+  - [ ] Поверхности и каркас по программе формы (`BoundaryMesher`) — в доменном модуле без runtime; Graphics рисует готовый меш `Geometry`
   - [ ] `Spheres` и меш сцены принимают общие входы — таблицы колонок и меш, без `ParticleSourceAPI` и `BoundarySourceAPI`
   - [ ] Объекты сцены для частиц и сосуда объявляет слой симуляции (ClassicMD или свой пакет — решить) реализациями каталога сцены; `config/Scene.toml` работает как раньше
   - [ ] Рёбра `Graphics → Boundaries` и `Graphics → ParticleDynamics` убраны из графа, тесты Graphics без `Boundaries.cpu`

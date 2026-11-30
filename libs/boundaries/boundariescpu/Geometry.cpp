@@ -102,41 +102,6 @@ float halfSpaceDistance(glm::vec3 p, const glm::vec4* q) { return glm::dot(glm::
 
 float infiniteCylinderDistance(glm::vec3 p, const glm::vec4* q) { return glm::length(glm::vec2(p.x, p.z)) - q[0].x; }
 
-// Parts of a primitive's surface (faceOf, Program.hpp): where the nearest surface point lies.
-uint32_t boxPart(glm::vec3 p, const glm::vec4* q) {
-    const glm::vec3 d = glm::abs(p) - glm::vec3(q[0]);
-    glm::uvec3 t(1u);
-    for (int axis = 0; axis < 3; ++axis)
-        if (d[axis] > 0.0f) t[axis] = p[axis] < 0.0f ? 0u : 2u;
-    if (t == glm::uvec3(1u)) {
-        const int axis = d.x >= d.y && d.x >= d.z ? 0 : (d.y >= d.z ? 1 : 2);
-        t[axis] = p[axis] < 0.0f ? 0u : 2u;
-    }
-    return t.x + 3 * t.y + 9 * t.z;
-}
-
-uint32_t half(float side) { return side < 0.0f ? FaceHalf : 0; }
-
-uint32_t cylinderPart(glm::vec3 p, const glm::vec4* q) {
-    const glm::vec2 d = glm::vec2(glm::length(glm::vec2(p.x, p.z)), std::abs(p.y)) - glm::vec2(q[0].x, q[0].y);
-    const uint32_t top = p.y < 0.0f ? 0 : 1;
-    if (d.y > 0.0f) return d.x > 0.0f ? (3 + top) | half(p.x) : 1 + top;
-    return d.x > 0.0f || d.x >= d.y ? half(p.x) : 1 + top;
-}
-
-// The seam of a capsule: the plane through its axis and the local axis least along it.
-glm::vec3 capsuleSeam(glm::vec3 ba) {
-    return glm::cross(ba, std::abs(ba.x) < 0.9f * glm::length(ba) ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0));
-}
-
-uint32_t capsulePart(glm::vec3 p, const glm::vec4* q) {
-    const glm::vec3 pa = p - glm::vec3(q[0]), ba = glm::vec3(q[1]) - glm::vec3(q[0]);
-    const float length = glm::dot(ba, ba);
-    if (length <= 0.0f) return 1 | half(pa.x);
-    const float h = glm::dot(pa, ba) / length;
-    return (h <= 0.0f ? 1 : (h >= 1.0f ? 2 : 0)) | half(glm::dot(pa, capsuleSeam(ba)));
-}
-
 /// One level of the stack for a block: distances, gradients (when asked) and owners.
 struct Level {
     float* d;
@@ -346,69 +311,6 @@ Sample Geometry::sample(glm::vec3 point) const {
     run<false>({&point.x, 1}, {&point.y, 1}, {&point.z, 1}, {&distance, 1}, {&owner, 1}, {}, {}, {});
     const auto& primitive = program_.code[owner];
     return {distance, primitive.material, primitive.motion};
-}
-
-uint32_t Geometry::face(glm::vec3 point) const {
-    struct Value {
-        float d;
-        uint32_t face;
-    };
-    std::vector<Value> stack;
-    stack.reserve(program_.depth);
-    const glm::vec4 h(point, 1.0f);
-    for (uint32_t index = 0; index < program_.code.size(); ++index) {
-        const auto& instruction = program_.code[index];
-        const float parameter = instruction.params[0].x;
-        if (isPrimitive(instruction.op)) {
-            const glm::vec3 l(glm::dot(instruction.local[0], h), glm::dot(instruction.local[1], h),
-                              glm::dot(instruction.local[2], h));
-            const glm::vec4* q = instruction.params;
-            float d = 0.0f;
-            uint32_t part = 0;
-            switch (instruction.op) {
-            case Op::Sphere: d = sphereDistance(l, q), part = half(l.x); break;
-            case Op::Box: d = boxDistance(l, q), part = boxPart(l, q); break;
-            case Op::Capsule: d = capsuleDistance(l, q), part = capsulePart(l, q); break;
-            case Op::Cylinder: d = cylinderDistance(l, q), part = cylinderPart(l, q); break;
-            case Op::HalfSpace: d = halfSpaceDistance(l, q); break;
-            default: d = infiniteCylinderDistance(l, q), part = half(l.x); break;
-            }
-            stack.push_back({instruction.scale * d, faceOf(index, part)});
-            continue;
-        }
-        if (isBinary(instruction.op)) {
-            const Value b = stack.back();
-            stack.pop_back();
-            Value& a = stack.back();
-            switch (instruction.op) {
-            case Op::Union:
-                if (b.d < a.d) a = b;
-                break;
-            case Op::Intersect:
-                if (b.d > a.d) a = b;
-                break;
-            case Op::Subtract:
-                if (-b.d > a.d) a = {-b.d, b.face};
-                break;
-            default: {
-                // Inside the blend the surface is the blend's own face.
-                const float blend = std::max(parameter - std::abs(a.d - b.d), 0.0f) / parameter;
-                const uint32_t face = blend > 0.0f ? faceOf(index, 0) : (b.d < a.d ? b.face : a.face);
-                a = {std::min(a.d, b.d) - blend * blend * parameter * 0.25f, face};
-                break;
-            }
-            }
-            continue;
-        }
-        Value& a = stack.back();
-        if (instruction.op == Op::Round) {
-            a.d -= parameter;
-        } else {
-            if (a.d < 0.0f) a.face ^= FaceSide;
-            a.d = std::abs(a.d) - parameter;
-        }
-    }
-    return stack.back().face;
 }
 
 void Geometry::normals(std::span<const float> x, std::span<const float> y, std::span<const float> z,
