@@ -4,6 +4,7 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <Lattice/Composition.hpp>
 #include <Lattice/kernel/Context.hpp>
 #include <Lattice/kernel/PackageManager.hpp>
@@ -661,6 +662,39 @@ bool warned(SerializerFixture& f, std::string_view text) {
 }
 }
 
+TEST(Serialization_keepsInactivePackageSettings, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    const auto path = f.directory / "user/runtime.yaml";
+    const std::string disabled = "    disabled:\n      autosave:\n        interval: 9 # setting for another startup\n";
+    writeFile(path, "# Profile selection\nLattice:\n  StdIo:\n    io-package:\n      autosave:\n        interval: 5\n" +
+                        disabled);
+    loadProject(f, project);
+
+    auto& nodes = f.runtime.nodes;
+    const auto stdio = nodes.blueprints.resolve("StdIo");
+    CHECK(nodes.registry.find("disabled", f.root, stdio) == InvalidNodeId);
+    const auto autosave = nodes.registry.find("autosave", f.ioBranch, nodes.blueprints.id<Serialization::Autosave>());
+    const auto interval = nodes.exports.find(autosave, "interval");
+    CHECK(nodes.exports.value(interval).get<double>() == 5);
+    REQUIRE(nodes.exports.set(interval, Value{8.0}));
+    f.action("save", path.string());
+
+    std::ifstream saved(path);
+    const std::string text{std::istreambuf_iterator<char>{saved}, {}};
+    CHECK(text.starts_with("# Profile selection\n"));
+    CHECK(text.find(disabled) != std::string::npos);
+    CHECK(text.find("interval: 8.0") != std::string::npos);
+
+    SerializerFixture enabled(project);
+    auto& enabledNodes = enabled.runtime.nodes;
+    const auto started = enabledNodes.builder.add(enabled.root, enabledNodes.blueprints.resolve("StdIo"), "disabled");
+    enabled.action("load", path.string());
+    const auto restored =
+        enabledNodes.registry.find("autosave", started, enabledNodes.blueprints.id<Serialization::Autosave>());
+    CHECK(enabledNodes.exports.value(enabledNodes.exports.find(restored, "interval")).get<double>() == 9);
+}
+
 // Type and instance: `[TestRun]` for every run, `[TestRun.second]` builds one and overrides.
 TEST(Serialization_projectLayer, Lattice::Fixture) {
     const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
@@ -843,6 +877,124 @@ TEST(Serialization_overridesRevertAndSaveVariant, Lattice::Fixture) {
     REQUIRE((file.get("TestRun")->require<Object>().at("settings").require<Object>().contains("untouched")),
             "Self-contained: values nobody changed are in the file too");
     rejects([&] { serializer.saveVariant("TestRun.settings", "fast"); }); // a variant of the project
+}
+
+TEST(Serialization_rangeOverride, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const auto run = nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "run");
+    const auto settings = NodeBuild{run, nodes}.require<Settings>("settings");
+    const auto id = nodes.exports.find(settings.id(), "dt");
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    writeFile(f.directory / "config/range.toml", "[TestRun]\nsettings.dt = { range = [2, 5], value = 3 }\n");
+    loadProject(f, project);
+    ExportsView exports{nodes};
+    const auto key = std::to_string(id);
+    const auto modified = [&](const char* part) { return serializer.overrides().at(part).require<Object>(); };
+    const Value paramId{int64_t(id)};
+    const auto rangeAction = nodes.exports.find(f.serializer, "revertRange");
+    REQUIRE(rangeAction != InvalidExportId);
+    const auto revertRange = [&] {
+        ActionContext context{f.serializer};
+        nodes.exports.invoke(rangeAction, context, std::span<const Value>{&paramId, 1});
+    };
+    CHECK(settings->dt == 3);
+    CHECK(exports.rules(id).min == 2);
+    REQUIRE(exports.setRange(id, {Value{1.0}, Value{4.0}}));
+    CHECK(modified("params").empty());
+    CHECK(modified("ranges").at(key).toString() == "[2, 5]");
+    const auto user = f.directory / "range.yaml";
+    f.action("save", user.string());
+    auto saved = f.io->read(user);
+    CHECK(!params(saved).at("dt").require<Object>().contains("value"));
+    serializer.revert(id);
+    CHECK(exports.rules(id).min == 1);
+    revertRange();
+    CHECK(exports.rules(id).min == 2);
+    CHECK(modified("ranges").empty());
+    f.action("load", user.string());
+    CHECK(exports.rules(id).min == 1);
+    CHECK(settings->dt == 3);
+
+    REQUIRE(nodes.exports.set(id, Value{3.5}));
+    CHECK(modified("params").at(key).get<double>() == 3);
+    CHECK(modified("ranges").contains(key));
+    const auto both = f.directory / "both.yaml";
+    f.action("save", both.string());
+    serializer.revert(id);
+    CHECK(settings->dt == 3);
+    CHECK(exports.rules(id).min == 1);
+    CHECK(modified("params").empty());
+    f.action("save", user.string());
+    saved = f.io->read(user);
+    CHECK(!params(saved).at("dt").require<Object>().contains("value"));
+
+    f.action("load", both.string());
+    revertRange();
+    CHECK(settings->dt == 3.5);
+    CHECK(exports.rules(id).min == 2);
+    CHECK(modified("params").contains(key));
+    CHECK(modified("ranges").empty());
+    f.action("save", user.string());
+    saved = f.io->read(user);
+    CHECK(params(saved).at("dt").get<double>() == 3.5);
+
+    REQUIRE(exports.setRange(id, {Value{6.0}, Value{8.0}}, Value{7.0}));
+    const auto revision = serializer.changes();
+    rejects([&] { serializer.revert(id); });
+    CHECK(settings->dt == 7);
+    CHECK(exports.rules(id).min == 6);
+    CHECK(serializer.changes() == revision);
+    revertRange();
+    CHECK(settings->dt == 5);
+    CHECK(exports.rules(id).min == 2);
+    CHECK(exports.rules(id).max == 5);
+    CHECK(modified("params").contains(key));
+    CHECK(modified("ranges").empty());
+    f.action("save", user.string());
+    saved = f.io->read(user);
+    CHECK(params(saved).at("dt").get<double>() == 5);
+
+    REQUIRE(exports.setRange(id, {Value{0.0}, Value{4.0}}, Value{1.0}));
+    revertRange();
+    CHECK(settings->dt == 2);
+}
+
+TEST(Serialization_revertOnUserBuiltInstance, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    std::filesystem::create_directories(f.directory / "user");
+    f.io->write(f.directory / "user/runtime.yaml", configuration(Object{{"dt", 0.125}, {"label", "user"}}));
+    loadProject(f, project);
+
+    auto& nodes = f.runtime.nodes;
+    const auto settings = f.settings();
+    const auto dt = nodes.exports.find(settings.id(), "dt");
+    const auto label = nodes.exports.find(settings.id(), "label");
+    const auto iterations = nodes.exports.find(settings.id(), "iterations");
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    const auto configured = [&] { return serializer.overrides().at("params").require<Object>(); };
+    CHECK(settings->dt == 0.125);
+    CHECK(configured().at(std::to_string(dt)).get<double>() == 0.25);
+    CHECK(configured().at(std::to_string(label)).get<std::string>() == "initial");
+    REQUIRE(nodes.exports.set(iterations, Value{int64_t(8)}));
+    CHECK(configured().at(std::to_string(iterations)).get<int64_t>() == 3);
+
+    serializer.revert(dt);
+    serializer.revert(label);
+    serializer.revert(iterations);
+    CHECK(configured().empty());
+    CHECK(settings->dt == 0.25);
+    CHECK(settings->label == "initial");
+    CHECK(settings->iterations == 3);
+
+    const ExportsView exports{nodes};
+    REQUIRE(exports.setRange(dt, {Value{0.0}, Value{12.0}}, Value{12.0}));
+    serializer.revertRange(dt);
+    CHECK(!exports.rangeOverride(dt));
+    CHECK(settings->dt == 10);
+    CHECK(configured().at(std::to_string(dt)).get<double>() == 0.25);
 }
 
 // `slot.Implementation.param`: the choice now, the params when the implementation is built.

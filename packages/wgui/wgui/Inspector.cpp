@@ -28,6 +28,38 @@ json rulesToJson(const Lattice::ParamRules& rules) {
     }
     return result;
 }
+
+Lattice::ParamResult setRange(const ExportsView& exports, Lattice::ExportId id, const Lattice::Value& shape,
+                              const json& settings) {
+    const auto& range = settings.at("range");
+    if (!range.is_array() || settings.size() != (settings.contains("value") ? 2u : 1u))
+        return Lattice::reject(Lattice::ParamError::Type, "expected a range array and an optional value");
+    std::optional<Lattice::Value> next;
+    if (settings.contains("value")) {
+        const auto& value = settings.at("value");
+        if (value.is_string() && value.get_ref<const std::string&>().starts_with('&'))
+            next = Lattice::Value{value.get<std::string>()};
+        else
+            next = fromJson(value, shape);
+        if (!next) return Lattice::reject(Lattice::ParamError::Type, "value must have the parameter's type");
+    }
+    if (range.empty()) return exports.resetRange(id, next);
+    if (range.size() != 2) return Lattice::reject(Lattice::ParamError::Range, "range requires two endpoints");
+    auto min = fromJson(range[0], shape), max = fromJson(range[1], shape);
+    if (!min || !max)
+        return Lattice::reject(Lattice::ParamError::Type, "range endpoints must have the parameter's type");
+    return exports.setRange(id, {std::move(*min), std::move(*max)}, next);
+}
+
+void accept(const Lattice::ParamResult& result) {
+    if (result) return;
+    const auto& rejection = result.rejection();
+    throw Failure(json{{"code", ErrorCodes[static_cast<size_t>(rejection.code)]},
+                       {"message", rejection.message},
+                       {"begin", rejection.begin},
+                       {"end", rejection.end},
+                       {"expected", rejection.expected}});
+}
 }
 
 Inspector::Inspector(ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId root)
@@ -117,20 +149,17 @@ void Inspector::set(Lattice::ExportId id, const json& value) const {
     const auto resolved = resolve(id);
     if (!resolved.set) throw failure("Type", "Not a param");
     const auto shape = exports_.value(id);
+    if (shape && (shape->is<double>() || shape->is<int64_t>()) && value.is_object() && value.contains("range")) {
+        accept(setRange(exports_, id, *shape, value));
+        return;
+    }
     // `&name` links the param to another export (ExportsView::set): it is not a value of the param's type.
     const bool link = value.is_string() && value.get<std::string>().starts_with('&');
     const auto converted = link    ? std::optional{Lattice::Value{value.get<std::string>()}}
                            : shape ? fromJson(value, *shape)
                                    : std::nullopt;
     if (!converted) throw failure("Type", std::format("Expected {}", shape ? typeName(*shape) : "a value"));
-    const auto result = exports_.set(resolved, *converted);
-    if (result) return;
-    const auto& rejection = result.rejection();
-    throw Failure(json{{"code", ErrorCodes[static_cast<size_t>(rejection.code)]},
-                       {"message", rejection.message},
-                       {"begin", rejection.begin},
-                       {"end", rejection.end},
-                       {"expected", rejection.expected}});
+    accept(exports_.set(resolved, *converted));
 }
 
 void Inspector::reset(Lattice::ExportId id) const {

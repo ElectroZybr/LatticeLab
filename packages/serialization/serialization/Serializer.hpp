@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -46,12 +47,13 @@ public:
     /// What loading skipped: values that were refused, keys that name nothing.
     const std::vector<std::string>& warnings() const { return warnings_; }
 
-    /// The user's values that differ from the configuration: `params` — id → what the configuration gives (the project
-    /// layer, else the composition's default); `sections` — node of a section with variants → `{path, count}` of the
-    /// user's values below it, what saveVariant would keep.
+    /// Configured values of modified params in `params`, configured ranges in `ranges`, each by export id.
+    /// `sections` maps the node of a section with variants to its `{path, count}` of modified params.
     Lattice::Object overrides() const;
-    /// Back to what the configuration gives: the user's value goes.
+    /// Restore the configured value, keeping the active range.
     void revert(int64_t id);
+    /// Restore the configured range, keeping the current value or link.
+    void revertRange(int64_t id);
     /// The user's values of a section and its chosen variant as a new variant in `user/config/`, chosen: the values
     /// are the configuration's now, no longer the user's. The same name again rewrites that variant.
     void saveVariant(std::string path, std::string name);
@@ -91,6 +93,8 @@ private:
     std::optional<Document> document_;
 
     Layer project_, user_;
+    std::unordered_map<Lattice::NodeId, uint64_t> startupBranches_;
+    Lattice::Object inactivePackages_;
     bool loaded_ = false;
     uint64_t revision_ = 0;
     bool applyingProject_ = false;
@@ -100,8 +104,11 @@ private:
     uint64_t observer_;
     uint64_t builds_;
     std::unordered_map<Lattice::ExportId, Lattice::Value> overrides_;
-    /// What the configuration gives a param: its value once the project layer is applied, the user's not yet.
-    std::unordered_map<Lattice::ExportId, Lattice::Value> baseline_;
+    struct Baseline {
+        Lattice::Value setting;
+        std::optional<Lattice::ParamRange> bounds;
+    };
+    std::unordered_map<Lattice::ExportId, Baseline> baseline_;
     uint64_t baselines_ = 0; // changes of baseline_ after loading
     std::unordered_map<Lattice::NodeId, uint64_t> declarations_;
     /// What the user layer wrote to a table — a path, not the rows read from it — by node.
@@ -122,8 +129,11 @@ private:
     void changed(Lattice::ExportId id, Lattice::ParamChange change);
     /// What the user layer keeps of a param: its value, or `&name` while it follows another export.
     Lattice::Value saved(Lattice::ExportId id) const;
+    void restoreProjectRanges(const std::unordered_set<Lattice::NodeId>& owners);
     /// A write as the layers give it: `&name` links (ExportsView::set).
     Lattice::ParamResult write(Lattice::ExportId id, const Lattice::Value& value);
+    Lattice::ParamResult writeConfigured(Lattice::ExportId id, const Lattice::Value& value);
+    Baseline captureBaseline(Lattice::ExportId id) const;
     void built();
     void loadProject();
     std::vector<Variants::Root> roots() const;
@@ -161,11 +171,14 @@ private:
                const std::string& keys, const Scope& scope);
     void instances(Lattice::NodeId owner, Lattice::BlueprintId type, std::string_view key,
                    const Lattice::Object& config, const std::string& keys, const Scope& scope);
+    Lattice::NodeId addInstance(Lattice::NodeId owner, Lattice::BlueprintId type, std::string_view name, bool project);
     /// What builds an instance of `key`: the type when it composes, or the one implementation
     /// from the catalog of that name (`Light` → `Graphics::Light`).
     Lattice::BlueprintId buildable(Lattice::BlueprintId type, std::string_view key) const;
     bool
     branchOfPackage(Lattice::BlueprintId id) const; // composed by a package: started by [Startup], not by configuration
+    bool packageRoot(Lattice::BlueprintId id) const;
+    bool startupBranch(Lattice::NodeId id) const;
     void assign(Lattice::ExportId id, const Lattice::Value& value, const std::string& keys, const Scope& scope);
     Lattice::NodeId named(Lattice::NodeId parent, std::string_view name) const;
     Lattice::BlueprintId type(std::string_view name) const;

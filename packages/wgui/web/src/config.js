@@ -1,11 +1,11 @@
 // The user's values against the configuration, from the package Serialization by agreement (no build dependency):
-// its node (type `Serializer`) exports `changes`, `overrides`, `revert` and `saveVariant`. Without it nothing is shown.
+// its node (type `Serializer`) exports `changes`, `overrides`, `revert`, `revertRange` and `saveVariant`.
 import { reactive } from "vue";
 import { client } from "./client.js";
 
-// params: export → what the configuration gives it; sections: node → {path, count} of the user's values below it.
+// params and ranges: export → what the configuration gives it; sections: node → {path, count} of modified params.
 // saved: grows with every variant saved here, its choice has one more option.
-export const overrides = reactive({ params: new Map(), sections: new Map(), available: false, saved: 0 });
+export const overrides = reactive({ params: new Map(), ranges: new Map(), sections: new Map(), available: false, saved: 0 });
 
 let followed = null; // the Serializer node
 let actions = {}; // name → export id
@@ -18,6 +18,7 @@ async function refresh() {
   const [result] = await client.request("invoke", { id: actions.overrides, args: [] }).catch(() => [null]);
   if (request !== latest || !result) return;
   overrides.params = new Map(Object.entries(result.params ?? {}).map(([id, value]) => [Number(id), value]));
+  overrides.ranges = new Map(Object.entries(result.ranges ?? {}).map(([id, range]) => [Number(id), range]));
   overrides.sections = new Map(Object.entries(result.sections ?? {}).map(([id, section]) => [Number(id), section]));
 }
 
@@ -27,6 +28,7 @@ async function follow(serializer) {
   actions = {};
   followed = serializer?.id ?? null;
   overrides.params = new Map();
+  overrides.ranges = new Map();
   overrides.sections = new Map();
   overrides.available = false;
   if (!serializer) return;
@@ -41,6 +43,11 @@ async function follow(serializer) {
 /// Back to what the configuration gives the param.
 export async function revert(id) {
   await client.request("invoke", { id: actions.revert, args: [id] });
+  await refresh();
+}
+
+export async function revertRange(id) {
+  await client.request("invoke", { id: actions.revertRange, args: [id] });
   await refresh();
 }
 

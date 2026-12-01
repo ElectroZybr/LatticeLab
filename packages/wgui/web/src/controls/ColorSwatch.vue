@@ -23,8 +23,9 @@ function remember(hex) {
 </script>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import ColorNumber from "./ColorNumber.vue";
+import FloatingPanel from "./FloatingPanel.vue";
 import { pickFromScreen, pixelAt, screenPicker, windowPicker } from "./eyedropper.js";
 import { hexColor, hexToHsv, hsvToHex } from "./format.js";
 import { paletteColors } from "../theme.js";
@@ -36,10 +37,7 @@ const props = defineProps({ color: String, live: { type: Boolean, default: true 
 const emit = defineEmits(["open", "pick", "cancel"]);
 
 const swatch = ref(null);
-const popup = ref(null);
 const open = ref(false);
-const body = ref(null); // of the swatch's window: the picker is not inside a floating group, which is fixed's frame
-const place = ref({ left: 0, top: 0 });
 const hsv = ref({ h: 0, s: 0, v: 0 });
 const initial = ref("#000000");
 const hexDraft = ref(null);
@@ -83,39 +81,24 @@ function editHex(event) {
 }
 
 const view = () => swatch.value?.ownerDocument.defaultView;
-function outside(event) {
-  if (!popup.value?.contains(event.target) && !swatch.value?.contains(event.target)) close();
-}
-function keys(event) {
-  if (event.key === "Escape") {
-    event.stopPropagation();
-    if (sampling.value) sampling.value = null;
-    else close(false);
-  } else if (event.key === "Enter" && event.target.tagName !== "INPUT") close();
+function dismiss(reason) {
+  if (reason === "escape" && sampling.value) {
+    sampling.value = null;
+    return;
+  }
+  close(reason !== "escape");
+  if (reason !== "outside") swatch.value?.focus({ preventScroll: true });
 }
 
-async function toggle() {
+function toggle() {
   if (open.value) return close();
   initial.value = props.color;
   hsv.value = hexToHsv(props.color);
   lastPicked = null;
   hexDraft.value = null;
   palette.value = paletteColors();
-  body.value = swatch.value.ownerDocument.body;
   open.value = true;
   emit("open");
-  await nextTick();
-  const window = view();
-  const at = swatch.value.getBoundingClientRect();
-  const size = popup.value.getBoundingClientRect();
-  const margin = 4;
-  const below = at.bottom + margin + size.height <= window.innerHeight;
-  place.value = {
-    left: Math.max(margin, Math.min(at.left, window.innerWidth - size.width - margin)),
-    top: Math.max(margin, below ? at.bottom + margin : at.top - margin - size.height),
-  };
-  window.addEventListener("pointerdown", outside, true);
-  window.addEventListener("keydown", keys, true);
 }
 
 // Closes keeping the color, or (`keep` false) going back to the one it opened with.
@@ -130,8 +113,6 @@ function close(keep = true) {
   }
   open.value = false;
   sampling.value = null;
-  view()?.removeEventListener("pointerdown", outside, true);
-  view()?.removeEventListener("keydown", keys, true);
 }
 onBeforeUnmount(() => close());
 
@@ -176,14 +157,10 @@ async function take(event) {
 </script>
 
 <template>
-  <button ref="swatch" class="swatch" :style="{ background: open ? hex : color }" :title="open ? hex : color" @click="toggle" />
-  <Teleport v-if="open" :to="body">
-    <div
-      ref="popup"
-      class="picker"
-      :class="{ sampling }"
-      :style="{ left: `${place.left}px`, top: `${place.top}px` }"
-    >
+  <button ref="swatch" class="swatch" :style="{ background: open ? hex : color }" :title="open ? hex : color"
+    aria-haspopup="dialog" :aria-expanded="open" @click="toggle" />
+  <FloatingPanel v-if="open" :anchor="swatch" title="Палитра" position-key="palette" class="picker" :class="{ sampling }"
+    @dismiss="dismiss" @keydown.enter.self.prevent="dismiss('close')">
       <div class="sv" :style="{ backgroundColor: `hsl(${hsv.h} 100% 50%)` }" @pointerdown="dragSv">
         <span class="knob" :style="{ left: `${hsv.s * 100}%`, top: `${(1 - hsv.v) * 100}%`, background: hex }" />
       </div>
@@ -233,6 +210,5 @@ async function take(event) {
       <div v-if="sampling" class="eyedropper" @pointermove="sample" @pointerdown.stop="take">
         <span class="loupe" :style="{ left: `${sampling.x + 14}px`, top: `${sampling.y + 14}px`, background: sampling.color }" />
       </div>
-    </div>
-  </Teleport>
+  </FloatingPanel>
 </template>

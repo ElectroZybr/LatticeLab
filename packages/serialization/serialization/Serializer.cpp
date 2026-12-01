@@ -1,5 +1,6 @@
 #include "Serializer.hpp"
 #include <Lattice/kernel/NodeViews.hpp>
+#include <Lattice/kernel/Requirements.hpp>
 #include <lattice-logger/Logger.hpp>
 #include <lattice-tools/Color.hpp>
 #include <data/Color.hpp>
@@ -83,6 +84,35 @@ Value parameter(const Value& supplied, const Value& current, const std::string& 
     if (current.is<glm::vec3>()) return vector<glm::vec3>(supplied, path);
     if (current.is<glm::vec4>()) return vector<glm::vec4>(supplied, path);
     throw Error("Parameter '{}' has an incompatible value type", path);
+}
+
+const Object* rangeSettings(const Value& value, const Value& current) {
+    if (!current.is<double>() && !current.is<int64_t>()) return nullptr;
+    const auto* settings = asObject(value);
+    return settings && settings->contains("range") ? settings : nullptr;
+}
+
+Value rangeSettings(const std::optional<ParamRange>& bounds, const Value* value) {
+    Object result{{"range", bounds ? Array{(*bounds)[0], (*bounds)[1]} : Array{}}};
+    if (value) result.emplace("value", copy(*value));
+    return result;
+}
+
+const Object* recordedRange(const Value& value) {
+    const auto* settings = asObject(value);
+    return settings && settings->contains("range") ? settings : nullptr;
+}
+
+std::optional<Value> rangeBoundary(const Value& current, const ParamRange& bounds, const Value& configured) {
+    if (current.is<double>())
+        return Value{std::clamp(current.get<double>(), bounds[0].get<double>(), bounds[1].get<double>())};
+    if (bounds[0].is<int64_t>())
+        return Value{std::clamp(current.get<int64_t>(), bounds[0].get<int64_t>(), bounds[1].get<int64_t>())};
+    const auto boundary = std::clamp(double(current.get<int64_t>()), bounds[0].get<double>(), bounds[1].get<double>());
+    if (std::abs(boundary) < 0x1p53) return Value{int64_t(boundary)};
+    // Composition rules present endpoints as doubles. At this size an integer endpoint can round out of range.
+    if (configured.is<int64_t>()) return configured;
+    return {};
 }
 
 template<class T>
@@ -225,8 +255,9 @@ Serializer::~Serializer() {
 void Serializer::changed(ExportId id, ParamChange change) {
     // A value that came by a link is the link's: the layer keeps `&name`.
     if (change == ParamChange::Follow) return;
-    if (change != ParamChange::Set && change != ParamChange::Link) {
+    if (change == ParamChange::Reset || change == ParamChange::Remove) {
         if (overrides_.erase(id)) ++revision_;
+        if (change == ParamChange::Remove) baseline_.erase(id);
         return;
     }
     // A value of the project layer is not the user's: it is not saved.
@@ -238,7 +269,18 @@ void Serializer::changed(ExportId id, ParamChange change) {
     auto owner = entry->owner;
     while (owner != InvalidNodeId && owner != root_) owner = nodes_.registry.require(owner).parent;
     if (owner != root_) return;
-    overrides_.insert_or_assign(id, saved(id));
+    const auto previous = overrides_.find(id);
+    const bool numericRange = change == ParamChange::Range || nodes_.exports.rules(id).min.has_value();
+    const auto* recorded = !numericRange || previous == overrides_.end() ? nullptr : recordedRange(previous->second);
+    if (change == ParamChange::Range) {
+        const auto* value = previous == overrides_.end() ? nullptr : &previous->second;
+        if (recorded) value = recorded->contains("value") ? &recorded->at("value") : nullptr;
+        overrides_.insert_or_assign(id, rangeSettings(ExportsView{nodes_}.rangeOverride(id), value));
+    } else {
+        auto value = saved(id);
+        if (recorded) value = rangeSettings(ExportsView{nodes_}.rangeOverride(id), &value);
+        overrides_.insert_or_assign(id, std::move(value));
+    }
     if (!applying_) ++revision_;
 }
 
@@ -250,7 +292,33 @@ Value Serializer::saved(ExportId id) const {
 }
 
 ParamResult Serializer::write(ExportId id, const Value& value) {
-    return ExportsView{nodes_}.set(nodes_.exports.resolve(id), value);
+    const ExportsView exports{nodes_};
+    const auto* settings = asObject(value);
+    if (!settings || !settings->contains("range")) return exports.set(nodes_.exports.resolve(id), value);
+    const auto current = nodes_.exports.value(id);
+    if (!rangeSettings(value, current)) return exports.set(nodes_.exports.resolve(id), value);
+    try {
+        const auto& bounds = settings->at("range");
+        if (!bounds.is<Array>() || settings->size() != (settings->contains("value") ? 2u : 1u))
+            return reject(ParamError::Type, "expected a range array and an optional value");
+        std::optional<Value> next;
+        if (settings->contains("value")) next = parameter(settings->at("value"), current, "value");
+        const auto& endpoints = bounds.require<Array>();
+        if (endpoints.empty()) return exports.resetRange(id, next);
+        if (endpoints.size() != 2) return reject(ParamError::Range, "range requires two endpoints");
+        return exports.setRange(
+            id, {parameter(endpoints[0], current, "range minimum"), parameter(endpoints[1], current, "range maximum")},
+            next);
+    } catch (const Error& error) { return reject(ParamError::Type, error.what()); }
+}
+
+Serializer::Baseline Serializer::captureBaseline(ExportId id) const {
+    const ExportsView exports{nodes_};
+    const auto rules = exports.rules(id);
+    auto value = saved(id);
+    if (!rules.min || !rules.max) return {std::move(value), {}};
+    const auto range = exports.rangeOverride(id);
+    return {rangeSettings(range, &value), range.value_or(ParamRange{Value{*rules.min}, Value{*rules.max}})};
 }
 
 void Serializer::built() {
@@ -359,6 +427,7 @@ ParamResult Serializer::choose(const std::string& path, const std::string& name)
             inner = Object{{*key, Value{std::make_shared<Object>(std::move(inner))}}};
         return inner;
     };
+    restoreProjectRanges(sectionNodes(path));
     applyTree(nest(std::move(values)), true);
     // What the configuration gives the section now; the user's values below its nodes again, over the variant.
     const auto owners = sectionNodes(path);
@@ -371,6 +440,24 @@ ParamResult Serializer::choose(const std::string& path, const std::string& name)
     for (const auto& [id, value] : mine) (void)write(id, value);
     applying_ = wasApplying;
     return {};
+}
+
+void Serializer::restoreProjectRanges(const std::unordered_set<NodeId>& owners) {
+    struct Restore {
+        bool& project;
+        bool previous;
+        ~Restore() { project = previous; }
+    } restore{applyingProject_, std::exchange(applyingProject_, true)};
+    std::vector<std::pair<ExportId, Value>> configured;
+    for (const auto& [id, value] : overrides_) {
+        if (!nodes_.exports.rules(id).min || !recordedRange(value) || !below(id, owners)) continue;
+        if (const auto base = baseline_.find(id); base != baseline_.end())
+            configured.emplace_back(id, base->second.setting);
+    }
+    for (const auto& [id, value] : configured)
+        if (nodes_.exports.get(id))
+            if (const auto result = write(id, value); !result)
+                warn(std::format("range of parameter #{} not restored: {}", id, result.rejection().message));
 }
 
 void Serializer::applyTree(const Object& tree, bool project) {
@@ -473,7 +560,7 @@ void Serializer::remember(ExportId since, const std::unordered_set<NodeId>* owne
         if (!entry || entry->owner == InvalidNodeId || entry->kind != ExportKind::Param) continue;
         if (!below(id, owners ? *owners : std::unordered_set<NodeId>{root_})) continue;
         try {
-            baseline_.insert_or_assign(id, saved(id));
+            baseline_.insert_or_assign(id, captureBaseline(id));
         } catch (const std::exception&) {} // unreadable: no way back to it
     }
 }
@@ -496,14 +583,24 @@ bool Serializer::below(ExportId id, const std::unordered_set<NodeId>& owners) co
 }
 
 Object Serializer::overrides() const {
-    Object params;
+    Object params, ranges;
+    std::vector<ExportId> modified;
     for (const auto& [id, value] : overrides_) {
         const auto base = baseline_.find(id);
         const auto* entry = nodes_.exports.get(id);
         if (base == baseline_.end() || !entry || entry->owner == InvalidNodeId) continue;
         // The configuration's own value written again is no change of the user's.
-        if (value.toString() == base->second.toString()) continue;
-        params.emplace(std::to_string(id), copy(base->second));
+        const bool numericRange = nodes_.exports.rules(id).min.has_value();
+        const auto* baselineRange = numericRange ? recordedRange(base->second.setting) : nullptr;
+        const auto& baselineValue = baselineRange ? baselineRange->at("value") : base->second.setting;
+        const auto* range = numericRange ? recordedRange(value) : nullptr;
+        const auto* userValue = range ? (range->contains("value") ? &range->at("value") : nullptr) : &value;
+        const auto baselineBounds = baselineRange ? baselineRange->at("range") : Value{Array{}};
+        const bool valueChanged = userValue && userValue->toString() != baselineValue.toString();
+        const bool rangeChanged = range && range->at("range").toString() != baselineBounds.toString();
+        if (valueChanged) params.emplace(std::to_string(id), copy(baselineValue));
+        if (rangeChanged) ranges.emplace(std::to_string(id), copy(baselineBounds));
+        if (valueChanged || rangeChanged) modified.push_back(id);
     }
     Object sections;
     for (const auto& [choice, section] : choices_) {
@@ -511,30 +608,80 @@ Object Serializer::overrides() const {
         if (!entry || entry->owner == InvalidNodeId || !nodes_.registry.get(section.node)) continue;
         const std::unordered_set<NodeId> node{section.node};
         int64_t count = 0;
-        for (const auto& [id, value] : params)
-            if (const auto param = ExportId(std::stoul(id)); !choices_.contains(param) && below(param, node)) ++count;
+        for (const auto param : modified)
+            if (!choices_.contains(param) && below(param, node)) ++count;
         if (count) sections.emplace(std::to_string(section.node), Object{{"path", section.path}, {"count", count}});
     }
-    return Object{{"params", std::move(params)}, {"sections", std::move(sections)}};
+    return Object{{"params", std::move(params)}, {"ranges", std::move(ranges)}, {"sections", std::move(sections)}};
 }
 
 void Serializer::revert(int64_t id) {
     checkRoot();
     const auto param = ExportId(id);
     const auto base = baseline_.find(param);
-    if (!overrides_.contains(param) || base == baseline_.end()) return;
-    {
-        // The configuration's value: not the user's, the override is dropped below.
-        struct Restore {
-            bool& project;
-            bool previous;
-            ~Restore() { project = previous; }
-        } restore{applyingProject_, std::exchange(applyingProject_, true)};
-        if (const auto result = write(param, base->second); !result)
-            throw Error("'{}' does not take its configured value: {}", nodes_.exports.get(param)->name,
-                        result.rejection().message);
+    const auto user = overrides_.find(param);
+    if (base == baseline_.end() || user == overrides_.end()) return;
+    const bool numericRange = nodes_.exports.rules(param).min.has_value();
+    const auto* range = numericRange ? recordedRange(user->second) : nullptr;
+    if (range && !range->contains("value")) return;
+    const auto* baselineRange = numericRange ? recordedRange(base->second.setting) : nullptr;
+    const Value configured = copy(baselineRange ? baselineRange->at("value") : base->second.setting);
+    std::optional<Value> remaining;
+    if (range) remaining = Object{{"range", copy(range->at("range"))}};
+    const auto name = nodes_.exports.get(param)->name;
+    if (const auto result = writeConfigured(param, configured); !result)
+        throw Error("'{}' does not take its configured value: {}", name, result.rejection().message);
+    if (const auto* entry = nodes_.exports.get(param); !entry || entry->owner == InvalidNodeId) return;
+    if (remaining) {
+        overrides_.insert_or_assign(param, std::move(*remaining));
+        ++revision_;
+    } else {
+        nodes_.exports.reset(param);
     }
-    nodes_.exports.reset(param);
+}
+
+void Serializer::revertRange(int64_t id) {
+    checkRoot();
+    const auto param = ExportId(id);
+    const auto base = baseline_.find(param);
+    const auto user = overrides_.find(param);
+    if (base == baseline_.end() || user == overrides_.end() || !nodes_.exports.rules(param).min) return;
+    const auto* range = recordedRange(user->second);
+    if (!range) return;
+    const auto* baselineRange = recordedRange(base->second.setting);
+    if (!baselineRange || !base->second.bounds) return;
+    const auto name = nodes_.exports.get(param)->name;
+    const auto bounds = *base->second.bounds;
+    const Value defaultValue = copy(baselineRange->at("value"));
+    Object configured{{"range", copy(baselineRange->at("range"))}};
+    std::optional<Value> remaining;
+    if (range->contains("value")) remaining = copy(range->at("value"));
+
+    auto result = writeConfigured(param, Value{configured});
+    if (!result && result.rejection().code == ParamError::Range && !ExportsView{nodes_}.link(param)) {
+        const auto current = nodes_.exports.value(param);
+        if (const auto boundary = rangeBoundary(current, bounds, defaultValue)) {
+            configured.emplace("value", *boundary);
+            result = writeConfigured(param, Value{configured});
+        }
+    }
+    if (!result) throw Error("'{}' does not take its configured range: {}", name, result.rejection().message);
+    if (const auto* entry = nodes_.exports.get(param); !entry || entry->owner == InvalidNodeId) return;
+    if (configured.contains("value")) remaining = saved(param);
+    if (remaining)
+        overrides_.insert_or_assign(param, std::move(*remaining));
+    else
+        overrides_.erase(param);
+    ++revision_;
+}
+
+ParamResult Serializer::writeConfigured(ExportId id, const Value& value) {
+    struct Restore {
+        bool& project;
+        bool previous;
+        ~Restore() { project = previous; }
+    } restore{applyingProject_, std::exchange(applyingProject_, true)};
+    return write(id, value);
 }
 
 void Serializer::saveVariant(std::string path, std::string name) {
@@ -594,7 +741,7 @@ void Serializer::saveVariant(std::string path, std::string name) {
         }
     for (const auto id : mine) {
         if (overrides_.erase(id)) ++revision_;
-        if (nodes_.exports.get(id)) baseline_.insert_or_assign(id, saved(id));
+        if (nodes_.exports.get(id)) baseline_.insert_or_assign(id, captureBaseline(id));
     }
     ++baselines_;
 }
@@ -605,7 +752,7 @@ Object Serializer::snapshot(NodeId owner) const {
         const auto* entry = nodes_.exports.get(id);
         if (!entry || entry->kind != ExportKind::Param || entry->accessor && choices_.contains(id)) continue;
         try {
-            result.insert_or_assign(entry->name, saved(id));
+            result.insert_or_assign(entry->name, captureBaseline(id).setting);
         } catch (const std::exception&) {} // unreadable: not saved
     }
     for (const auto child : nodes_.registry.children(owner))
@@ -633,6 +780,14 @@ void Serializer::load(std::optional<std::string> path) {
     warned_.clear();
     waiting_.clear();
     added_ = false;
+    if (!loaded_) {
+        startupBranches_.clear();
+        for (const auto id : nodes_.registry.children(root_)) {
+            const auto& node = nodes_.registry.require(id);
+            if (node.state == NodeState::Active && packageRoot(node.bp))
+                startupBranches_.emplace(id, nodes_.registry.generation(id));
+        }
+    }
     if (!path && !loaded_) {
         loadProject();
         loaded_ = true;
@@ -656,6 +811,7 @@ void Serializer::load(std::optional<std::string> path) {
     const auto* tree = asObject(*section);
     if (!tree) throw Error("'Lattice' must be a table");
     user_ = {copy(*section).get<Object>(), {}, false};
+    inactivePackages_.clear();
     for (const auto& [where, line] : document.locations)
         if (where.starts_with("Lattice.")) user_.origins.emplace(where.substr(8), input.string() + ":" + line);
     apply(user_, {});
@@ -677,7 +833,14 @@ void Serializer::save(std::optional<std::string> path) {
         path ? std::filesystem::path(*path) : (document_ ? path_ : std::filesystem::path("user/runtime.yaml"));
     auto value = document_ ? copy(Value{document_->root()}) : Value{Object{}};
     Document document{value.get<Object>()};
-    document.root().insert_or_assign("Lattice", layer(root_));
+    auto settings = layer(root_);
+    for (const auto& [name, inactive] : inactivePackages_) {
+        const auto [entry, inserted] = settings.try_emplace(name, copy(inactive));
+        if (!inserted && asObject(entry->second))
+            for (const auto& [key, value] : inactive.require<Object>())
+                std::get<ObjectPtr>(entry->second)->try_emplace(key, copy(value));
+    }
+    document.root().insert_or_assign("Lattice", std::move(settings));
     if (!output.parent_path().empty()) std::filesystem::create_directories(output.parent_path());
     io_.write(output, document);
     path_ = output;
@@ -698,6 +861,10 @@ NodeId Serializer::named(NodeId parent, std::string_view name) const {
 }
 
 BlueprintId Serializer::type(std::string_view name) const {
+    // Profiles written by the first version of ParamSettings used the Editors package id.
+    if (name == "Editors" && nodes_.blueprints.find("ParamSettings") != InvalidBlueprintId) name = "ParamSettings";
+    if (name == "Editors::Editor" && nodes_.blueprints.find("ParamSettings::Editor") != InvalidBlueprintId)
+        name = "ParamSettings::Editor";
     const auto exact = nodes_.blueprints.find(name);
     return exact != InvalidBlueprintId ? exact : nodes_.blueprints.resolve(name);
 }
@@ -730,6 +897,18 @@ BlueprintId Serializer::buildable(BlueprintId type, std::string_view key) const 
 bool Serializer::branchOfPackage(BlueprintId id) const {
     const auto* blueprint = nodes_.blueprints.get(id);
     return blueprint && blueprint->meta.compose && !blueprint->meta.composeSlot;
+}
+
+bool Serializer::packageRoot(BlueprintId id) const {
+    const auto* blueprint = nodes_.blueprints.get(id);
+    return blueprint && std::ranges::any_of(packageCatalogs(), [&](const auto& package) {
+               return package.packageId == blueprint->name && std::ranges::contains(package.provided, id);
+           });
+}
+
+bool Serializer::startupBranch(NodeId id) const {
+    const auto found = startupBranches_.find(id);
+    return found != startupBranches_.end() && found->second == nodes_.registry.generation(id);
 }
 
 bool Serializer::member(const std::vector<NodeId>& instances, std::string_view key) const {
@@ -824,6 +1003,11 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
         const auto& item = config.at(name);
         const auto* branch = asObject(item);
         if (const auto child = named(owner, name); child != InvalidNodeId) {
+            if (owner == root_ && packageRoot(nodes_.registry.require(child).bp) && !startupBranch(child)) {
+                if (!scope.layer.project && scope.since.generation == 0 && branch)
+                    inactivePackages_.insert_or_assign(name, copy(item));
+                continue;
+            }
             if (nodes_.registry.require(child).state == NodeState::Active && value(child, item, path, scope)) continue;
             if (!branch) {
                 warn(std::format("'{}' is a branch, not a value{}: skipped", path, where(scope, path)));
@@ -865,6 +1049,10 @@ void Serializer::param(NodeId owner, ExportId id, const std::string& name, const
         return;
     }
     const auto* branch = asObject(supplied);
+    if (branch && branch->contains("range") && nodes_.exports.rules(id).min) {
+        if (id >= scope.since.exports) assign(id, supplied, path, scope);
+        return;
+    }
     // The choice of a child's variants takes a name; a table under its key is the child's, whatever its keys are (a
     // color `light` is no variant `light`).
     if (branch && choices_.contains(id)) {
@@ -910,7 +1098,8 @@ void Serializer::assign(ExportId id, const Value& value, const std::string& path
     // A value that does not fit is skipped: the param keeps its value, the launch goes on.
     Value converted;
     try {
-        converted = parameter(value, nodes_.exports.value(id), path);
+        const auto current = nodes_.exports.value(id);
+        converted = rangeSettings(value, current) ? value : parameter(value, current, path);
     } catch (const Error& error) {
         warn(std::format("{}{}; not applied", error.what(), where(scope, path)));
         return;
@@ -936,22 +1125,34 @@ void Serializer::retryWaiting() {
     }
 }
 
+NodeId Serializer::addInstance(NodeId owner, BlueprintId type, std::string_view name, bool project) {
+    const auto since = nodes_.exports.size();
+    const auto instance = nodes_.builder.add(owner, type, name);
+    added_ = true;
+    // During application the build observer is suspended. Capture defaults before the user layer writes them.
+    if (!project) remember(since);
+    return instance;
+}
+
 void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key, const Object& config,
                            const std::string& keys, const Scope& scope) {
-    const auto existing = [&] {
-        std::vector<NodeId> result;
-        for (auto id : nodes_.registry.children(owner))
-            if (nodes_.registry.require(id).state == NodeState::Active && isType(id, type)) result.push_back(id);
-        return result;
-    };
-    auto all = existing();
+    const bool startupPackage = owner == root_ && packageRoot(type);
+    const bool retainInactive = !scope.layer.project && scope.since.generation == 0;
+    std::vector<NodeId> all;
+    for (auto id : nodes_.registry.children(owner))
+        if (nodes_.registry.require(id).state == NodeState::Active && isType(id, type) &&
+            (!startupPackage || startupBranch(id)))
+            all.push_back(id);
+    if (startupPackage && all.empty()) {
+        if (retainInactive) inactivePackages_.insert_or_assign(std::string(key), copy(Value{config}));
+        return;
+    }
     // The user layer restores a missing unnamed branch: `Type` with its values and no instance.
     const auto build = buildable(type, key);
     const auto unnamed = [&]() -> bool {
         if (scope.layer.project || build == InvalidBlueprintId || !fresh(owner, scope)) return false;
         try {
-            const auto instance = nodes_.builder.add(owner, build, "");
-            added_ = true;
+            const auto instance = addInstance(owner, build, "", false);
             declarations_.insert_or_assign(instance, nodes_.registry.generation(instance));
         } catch (const std::exception& error) {
             warn(std::format("'{}' was not built{}: {}", keys, where(scope, keys), error.what()));
@@ -997,6 +1198,13 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
         for (auto id : all)
             if (nodes_.registry.require(id).name == name) instance = id;
         if (instance == InvalidNodeId) {
+            if (startupPackage) {
+                if (retainInactive) {
+                    auto& held = inactivePackages_.try_emplace(std::string(key), Object{}).first->second;
+                    std::get<ObjectPtr>(held)->insert_or_assign(name, copy(value));
+                }
+                continue;
+            }
             // Only where the parent is new (or at load): a removed instance stays removed.
             if (!fresh(owner, scope)) continue;
             if (build == InvalidBlueprintId) {
@@ -1004,8 +1212,7 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
                 continue;
             }
             try {
-                instance = nodes_.builder.add(owner, build, name);
-                added_ = true;
+                instance = addInstance(owner, build, name, scope.layer.project);
             } catch (const std::exception& error) {
                 warn(std::format("'{}' was not built{}: {}", path, where(scope, path), error.what()));
                 continue;

@@ -12,7 +12,7 @@
 | Слой | Цвет | Модули |
 | --- | --- | --- |
 | Симуляция | оранжевый | ClassicMD |
-| Инфраструктурные пакеты | фиолетовый | Graphics, Nodes, Shell, Serialization, StdIo, Actions, CLI, Checks, Theme, Wgui, Lattice-wgui, Graphics-wgui |
+| Инфраструктурные пакеты | фиолетовый | Graphics, Nodes, Shell, Serialization, StdIo, Actions, CLI, Checks, Theme, ParamSettings, Wgui, Lattice-wgui, Graphics-wgui |
 | Библиотеки симуляции | зелёный | Integrators, ForceFields, ParticleDynamics, Boundaries |
 | Инфраструктура | голубой | Algorithms, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async |
 | Ядро Lattice | серый пунктир | Lattice — внешний, runtime |
@@ -56,9 +56,10 @@ flowchart TD
     Serialization -. цикл .- StdIo
     Shell --> Actions
     Actions --> StdIo
-    StdIo & CLI & Checks & Theme --> Lattice
+    StdIo & CLI & Checks & Theme & ParamSettings --> Lattice
     Wgui --> Actions
     Wgui -. договорённость .-> Theme
+    Wgui -. договорённость .-> ParamSettings
     Wgui & CLI -. договорённость .-> Serialization
     Lattice-wgui --> Wgui
     Graphics-wgui --> Wgui & Graphics
@@ -88,7 +89,7 @@ flowchart TD
     Tasks ~~~ Lattice
 
     class ClassicMD simulation
-    class Graphics,Nodes,Shell,Serialization,StdIo,Actions,CLI,Checks,Theme,Wgui,Lattice-wgui,Graphics-wgui infrapackage
+    class Graphics,Nodes,Shell,Serialization,StdIo,Actions,CLI,Checks,Theme,ParamSettings,Wgui,Lattice-wgui,Graphics-wgui infrapackage
     class Integrators,ForceFields,ParticleDynamics,Boundaries simlib
     class Algorithms,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async infra
     class Lattice core

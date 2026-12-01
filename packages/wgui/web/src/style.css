@@ -44,7 +44,7 @@ button {
 }
 button:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-dim); color: var(--accent-hover); }
 button:disabled { opacity: 0.5; cursor: default; }
-input[type="text"], input:not([type]), select {
+input[type="text"], input[type="number"], input:not([type]), select {
   background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px 8px; min-width: 0; outline: none;
   transition: border-color 0.12s;
 }
@@ -285,8 +285,10 @@ code { font-family: var(--font-mono); }
 /* ↺ back to the configuration's value before the editor, for a value of the user's own; its place is kept. */
 .row .value { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .row .value > :not(.revert) { flex: 1; min-width: 0; }
-.row .revert { flex: none; padding: 0 6px; min-height: 22px; border: 0; background: transparent; color: var(--warning); cursor: pointer; }
-.row .revert:hover { color: var(--text); }
+.row .revert, .floating-panel-header .revert {
+  flex: none; padding: 0 6px; min-height: 22px; border: 0; background: transparent; color: var(--warning); cursor: pointer;
+}
+.row .revert:hover, .floating-panel-header .revert:hover { color: var(--text); }
 .row .revert.hidden { visibility: hidden; }
 /* A param following another export shows the link in its field: `&bg` (Exports links). */
 .row input.linked { color: var(--accent); }
@@ -313,6 +315,48 @@ code { font-family: var(--font-mono); }
   width: 10px; height: var(--range-thumb-height); border: 0; border-radius: 2px; background: var(--range-thumb-color);
 }
 .range input[type="text"] { box-sizing: border-box; max-width: 45%; }
+.number-drag { display: flex; align-items: stretch; gap: 4px; }
+.number-drag > input { flex: 1; width: 0; }
+.number-drag-handle {
+  display: grid; place-items: center; flex: 0 0 24px; border-radius: var(--radius-sm);
+  color: var(--text-secondary); cursor: ew-resize; touch-action: none; user-select: none;
+}
+.number-drag-handle:hover, .number-drag.dragging .number-drag-handle {
+  color: var(--accent-hover); background: var(--accent-dim);
+}
+.row .value > .number-settings {
+  display: grid; place-items: center; flex: 0 0 24px; min-height: 24px; padding: 0; border: 0;
+  background: transparent; color: var(--text-secondary);
+}
+.floating-panel {
+  position: fixed; z-index: 1000; box-sizing: border-box; padding: 8px; overflow: auto;
+  max-width: calc(100vw - 8px); max-height: calc(100vh - 8px);
+  background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.35); outline: none;
+}
+.floating-panel-header {
+  grid-column: 1 / -1; display: flex; align-items: center; min-width: 0; min-height: 24px;
+  position: sticky; top: 0; z-index: 1; background: var(--bg-secondary); border-bottom: 1px solid var(--border);
+  font-size: 12px; color: var(--text-secondary); cursor: grab; touch-action: none; user-select: none;
+}
+.floating-panel-header.moving { cursor: grabbing; }
+.floating-panel-header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.numeric-settings-popup { width: 396px; }
+.editor-settings {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+  align-items: end; gap: 6px 8px; padding-top: 7px;
+}
+.editor-settings label {
+  display: grid; gap: 3px; min-width: 0; font-size: 12px; color: var(--text-secondary);
+}
+.editor-settings input[type="number"] {
+  appearance: textfield; width: 100%; box-sizing: border-box; padding: 2px 6px;
+  color: var(--text); font-variant-numeric: tabular-nums;
+}
+.editor-settings input[type="number"]::-webkit-inner-spin-button,
+.editor-settings input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.editor-settings select { width: 100%; padding: 2px 6px; color: var(--text); }
+.editor-settings .error { grid-column: 1 / -1; margin: 0; color: var(--danger); }
 @media (forced-colors: active) {
   .range input[type="range"], .range input[type="range"]:hover {
     --range-thumb-color: Highlight;
@@ -327,9 +371,7 @@ code { font-family: var(--font-mono); }
   border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: inset 0 0 0 2px var(--bg-secondary);
 }
 .picker {
-  position: fixed; z-index: 1000; display: grid; grid-template-columns: 176px 14px 128px; gap: 8px; padding: 8px;
-  background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
+  display: grid; width: 352px; grid-template-columns: minmax(0, 1.375fr) 14px minmax(0, 1fr); gap: 8px;
 }
 .picker .sv {
   position: relative; height: 150px; border-radius: var(--radius-sm); cursor: crosshair; touch-action: none;
@@ -359,7 +401,7 @@ code { font-family: var(--font-mono); }
 .picker .swatches { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; }
 .picker .swatches button { width: 16px; height: 16px; padding: 0; cursor: pointer; border: 1px solid var(--border); border-radius: 3px; }
 /* The eyedropper over the window: the picker steps aside, the loupe shows the color under the cursor. */
-.picker.sampling { background: transparent; border-color: transparent; box-shadow: none; }
+.picker.sampling { background: transparent; border-color: transparent; box-shadow: none; overflow: visible; }
 .picker.sampling > :not(.eyedropper) { visibility: hidden; }
 .picker .eyedropper { position: fixed; inset: 0; cursor: crosshair; }
 .picker .loupe {

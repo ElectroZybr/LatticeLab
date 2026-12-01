@@ -57,6 +57,7 @@ extern "C" void compose(NodeBuild root) {
         context.emit(Lattice::Value{self.overrides()});
     });
     serializer.action("revert", &Serialization::Serializer::revert, {"param"});
+    serializer.action("revertRange", &Serialization::Serializer::revertRange, {"param"});
     serializer.action("saveVariant", &Serialization::Serializer::saveVariant, {"section", "name"});
     nodes.exports.accessor<int64_t>(
         serializer.id(), "changes", [self = serializer.get()] { return int64_t(self->changes()); },

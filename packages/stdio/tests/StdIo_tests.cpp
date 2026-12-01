@@ -10,6 +10,7 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 
 namespace {
@@ -106,4 +107,47 @@ TEST(StdIo_jsonRoundTripAndRefusals, Lattice::Fixture) {
     rejects([&] { parser.parseFile(write("array.json", R"({"a": [null]})")); });
     rejects([&] { parser.parseFile(write("root.json", "[1]")); });
     rejects([&] { parser.parseFile(write("broken.json", "{")); });
+}
+
+TEST(StdIo_yamlPreservesCommentsOnUpdate, Lattice::Fixture) {
+    const auto directory =
+        std::filesystem::temp_directory_path() /
+        ("stdio-yaml-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directory(directory);
+    struct Cleanup {
+        std::filesystem::path directory;
+        ~Cleanup() {
+            std::error_code ignored;
+            std::filesystem::remove_all(directory, ignored);
+        }
+    } cleanup{directory};
+
+    const auto path = directory / "runtime.yml";
+    const std::string unchanged = "Notes:\n  label: 'тим # retained as text' # visible note\n";
+    std::ofstream(path) << "# header\nLattice: # branch\n  dt: 0.5 # increment\n"
+                           "  remove: | # information\n    # part of the old value\n"
+                           "# kept next to Notes\n"
+                        << unchanged;
+    YamlParser yaml;
+    auto document = yaml.parseFile(path);
+    auto& settings = *std::get<Lattice::ObjectPtr>(*document.get("Lattice"));
+    settings.insert_or_assign("dt", 0.25);
+    settings.erase("remove");
+    settings.emplace("added", int64_t{2});
+    yaml.writeFile(path, document);
+
+    const auto read = [&] {
+        std::ifstream file(path);
+        return std::string{std::istreambuf_iterator<char>{file}, {}};
+    };
+    const auto saved = read();
+    CHECK(saved.starts_with("# header\nLattice: # branch\n  dt: 0.25 # increment\n"));
+    CHECK(saved.find("# information") != std::string::npos);
+    CHECK(saved.find("# kept next to Notes") != std::string::npos);
+    CHECK(saved.ends_with(unchanged));
+    CHECK(saved.find("# part of the old value") == std::string::npos);
+    const auto loaded = yaml.parseFile(path);
+    CHECK(loaded.get("Lattice")->require<Lattice::Object>().at("added").get<int64_t>() == 2);
+    yaml.writeFile(path, document);
+    CHECK(read() == saved);
 }

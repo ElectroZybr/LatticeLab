@@ -15,6 +15,14 @@ export function formatValue(value, type) {
   return String(value);
 }
 
+export function roundGesture(value, resolution) {
+  if (!value || !Number.isFinite(value) || !(resolution > 0) || !Number.isFinite(resolution)) return value;
+  // Keep one decimal place beyond the size of a step so rounding cannot erase a small gesture.
+  const digits = Math.floor(Math.log10(Math.abs(value))) - Math.floor(Math.log10(resolution)) + 2;
+  const rounded = Number(value.toPrecision(Math.max(1, Math.min(17, digits))));
+  return Number.isFinite(rounded) ? rounded : value;
+}
+
 // The color of a param written as text: "#rrggbb", maybe followed by the flags of a style ("#7aa2f7 bold"); null
 // for any other value. Lowercase, as the picker gives it.
 export function hexColor(value) {

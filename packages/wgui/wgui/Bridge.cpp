@@ -17,6 +17,7 @@
 #include <format>
 #include <random>
 #include <unordered_map>
+#include <utility>
 
 namespace Wgui {
 namespace {
@@ -91,12 +92,20 @@ struct Bridge::State {
     ActionRouter& router;
     PageInput& input;
     bool panelSetsAdded = false;
+    bool rulesChanged = false;
+    uint64_t parameterObserver;
 
     State(Lattice::NodeSystem& system, Inspector view, Instances children, ActionRouter& binds, PageInput& page)
-        : inspector(std::move(view)), instances(std::move(children)), nodes(system), router(binds), input(page) {
+        : inspector(std::move(view)), instances(std::move(children)), nodes(system), router(binds), input(page),
+          parameterObserver(nodes.exports.observeParameters([this](auto, Lattice::ParamChange change) {
+              if (change == Lattice::ParamChange::Range) rulesChanged = true;
+          })) {
         router.registerInput(input);
     }
-    ~State() { router.unregisterInput(input); }
+    ~State() {
+        nodes.exports.unobserveParameters(parameterObserver);
+        router.unregisterInput(input);
+    }
 
     void send(uint64_t client, const json& message) {
         transport.send(client, message.dump(-1, ' ', false, json::error_handler_t::replace));
@@ -324,7 +333,7 @@ struct Bridge::State {
                   {"panelSets", panelSets()},
                   {"windows", instances.list("Window")}};
         std::string text = next.dump(-1, ' ', false, json::error_handler_t::replace);
-        if (text == structure) return;
+        if (!std::exchange(rulesChanged, false) && text == structure) return;
         structure = std::move(text);
         snapshot = std::move(next);
         snapshot["revision"] = ++revision;
