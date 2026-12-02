@@ -7,6 +7,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+#include <Lattice/kernel/Consts.hpp>
 #include <lattice-tools/Value.hpp>
 #include <stdio/IOSubsystem.hpp>
 
@@ -16,10 +17,8 @@ namespace Serialization {
  * Sections of the project configuration and the files that define them. A section is the outermost table of a file
  * that holds values of its own (`[Theme.palette]`, `[ClassicMD]`); a section defined by several files has variants,
  * one of them chosen. Files come from roots in order: the packages' own folders (their variant is chosen
- * when nothing else is), the project, the user; a later root replaces a variant of the same name. Every `.toml`,
- * `.yaml` and
- * `.json` below a root is read, except files whose top keys name no branch of the runtime: those are data (key
- * bindings, tables), read by whoever names them. Values are read when a section is applied, not when indexed.
+ * when nothing else is), the project, the user; a later root replaces a variant of the same name. Configuration
+ * documents are parsed to index their sections. File resources are indexed by their directory and extension alone.
  */
 class Variants {
 public:
@@ -36,15 +35,24 @@ public:
         size_t root = 0;
     };
 
+    struct FileSection {
+        std::vector<std::string> keys;
+        std::vector<std::string> extensions;
+        Lattice::NodeId receiver;
+    };
+    using FileSections = std::map<std::filesystem::path, FileSection>;
+
     struct Section {
         std::vector<std::string> keys;
         std::vector<Source> sources; // sorted by name
+        std::string packageDefault;  // the name survives replacement by a later configuration root
         std::string chosen;
+        bool resource = false;
     };
 
     /// Reads which file defines which sections. `branch` tells whether a top key names a branch of the runtime.
     void index(const std::vector<Root>& roots, IOSubsystem& io, const std::function<bool(std::string_view)>& branch,
-               std::vector<std::string>& warnings);
+               const FileSections& files, std::vector<std::string>& warnings);
 
     Section* find(const std::string& path);
     const Section* find(const std::string& path) const;

@@ -56,7 +56,8 @@ flowchart TD
     Serialization -. цикл .- StdIo
     Shell --> Actions
     Actions --> StdIo
-    StdIo & CLI & Checks & Theme & ParamSettings --> Lattice
+    StdIo & CLI & Checks & ParamSettings --> Lattice
+    Theme --> StdIo
     Wgui --> Actions
     Wgui -. договорённость .-> Theme
     Lattice-wgui --> Wgui

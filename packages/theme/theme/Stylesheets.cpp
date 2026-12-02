@@ -13,18 +13,12 @@ void stems(const std::filesystem::path& folder, std::vector<std::string>& out) {
 }
 }
 
-Stylesheets::Stylesheets(std::vector<std::filesystem::path> themes) {
-    themes_.push_back(style);
+Stylesheets::Stylesheets(const std::vector<std::filesystem::path>& folders) {
     std::vector<std::string> snippets;
-    for (const auto& folder : themes) {
-        stems(folder, themes_);
-        stems(folder / "snippets", snippets);
-    }
-    for (auto* names : {&themes_, &snippets}) {
-        std::ranges::sort(*names);
-        const auto [first, last] = std::ranges::unique(*names);
-        names->erase(first, last);
-    }
+    for (const auto& folder : folders) stems(folder, snippets);
+    std::ranges::sort(snippets);
+    const auto [first, last] = std::ranges::unique(snippets);
+    snippets.erase(first, last);
     for (auto& name : snippets) snippets_.push_back({std::move(name)});
 }
 

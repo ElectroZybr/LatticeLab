@@ -1,6 +1,7 @@
 #include <Lattice/Composition.hpp>
 #include <lattice-logger/Logger.hpp>
 #include <lattice-tools/TextTheme.hpp>
+#include <stdio/FileVariants.hpp>
 #include <theme/Palette.hpp>
 #include <theme/Stylesheets.hpp>
 
@@ -10,8 +11,8 @@ extern "C" constinit const Lattice::Package lattice_package{
 };
 
 extern "C" void compose(NodeBuild root) {
-    auto look =
-        root.construct<Theme::Stylesheets>(std::vector<std::filesystem::path>{"config/themes", "user/config/themes"});
+    auto look = root.construct<Theme::Stylesheets>(
+        std::vector<std::filesystem::path>{"config/themes/snippets", "user/config/themes/snippets"});
 
     // The palette of the process (`TextTheme::system()`) on its own node, a param per base color — those of
     // `TextTheme::defaults()`: the console and Logger color with it, pages of Wgui read the params. Colors of modules
@@ -23,9 +24,14 @@ extern "C" void compose(NodeBuild root) {
     for (auto& entry : system.entries())
         if (base.find(entry.name) != Lattice::TextTheme::InvalidTextStyleId) palette.param(entry.name, entry.style);
 
-    // Stylesheets of Wgui by name, found when the branch is built: the theme, and a flag per snippet over it.
-    // `palette` is the choice of the palette (Serialization puts it here, next to the child it chooses for).
-    look.param("style", &Theme::Stylesheets::style).choices(look->themes());
+    // Serialization discovers the style variants. Wgui consumes the file accepted by this binding.
+    root.emplace<FileVariants>("styleVariants", "style", std::vector<std::string>{".css"},
+                               [](const std::filesystem::path& file) -> Lattice::ParamResult {
+                                   std::error_code error;
+                                   if (!std::filesystem::is_regular_file(file, error))
+                                       return Lattice::reject(Lattice::ParamError::Invalid, "Stylesheet is missing");
+                                   return {};
+                               });
     for (auto& snippet : look->snippets())
         if (snippet.name != "style" && snippet.name != "palette")
             look.param(snippet.name, snippet.enabled);

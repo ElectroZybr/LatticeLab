@@ -98,14 +98,22 @@ ipcMain.handle("wgui-panels", (event, roots) => {
 
 // Wgui and panel styles, the selected theme override and snippets.
 const root = path.resolve(process.env.WGUI_ROOT ?? ".");
-const ThemeFolders = ["user/config/themes", "config/themes"];
-const SnippetFolders = ThemeFolders.map((folder) => `${folder}/snippets`);
+const SnippetFolders = ["user/config/themes/snippets", "config/themes/snippets"];
 const styleFolders = new Set();
 const panelStyles = new Map();
 let styleWatchers = [];
 
-function stylesheets({ style, snippets = [] }) {
-  const defaults = ["style.css", "standard.css"].map((file) => path.join(root, "packages", "wgui", "config", file));
+function selectedStyle(file) {
+  if (typeof file !== "string" || !path.isAbsolute(file) || path.extname(file) !== ".css") return null;
+  const directory = path.relative(root, path.dirname(file)).split(path.sep).join("/");
+  return /^(?:(?:user\/)?config|packages\/[^/]+\/config)\/theme\/style$/.test(directory)
+    ? path.normalize(file)
+    : null;
+}
+
+function stylesheets({ file, snippets = [] }) {
+  const config = path.join(root, "packages", "wgui", "config");
+  const defaults = [path.join(config, "style.css"), path.join(config, "theme", "style", "standard.css")];
   panelStyles.clear();
   for (const [name, web] of [...panelRoots].sort(([a], [b]) => a.localeCompare(b))) {
     const file = path.resolve(web, "../config/style.css");
@@ -114,13 +122,15 @@ function stylesheets({ style, snippets = [] }) {
     panelStyles.set(file, name);
   }
   const candidates = [...defaults];
+  const style = selectedStyle(file);
+  if (style && !candidates.includes(style)) candidates.push(style);
   const found = (folders, name) => {
     if (!/^[\w.-]+$/.test(name ?? "")) return;
     const choices = folders.map((folder) => path.join(root, folder, name + ".css"));
     candidates.push(...choices);
     return choices.find((file) => fs.existsSync(file));
   };
-  const files = [...defaults.filter((file) => fs.existsSync(file)), found(ThemeFolders, style),
+  const files = [...candidates.filter((file) => fs.existsSync(file)),
     ...snippets.map((name) => found(SnippetFolders, name))].filter(Boolean);
   return { files, candidates };
 }

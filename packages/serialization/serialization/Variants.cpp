@@ -88,20 +88,60 @@ bool readable(const std::filesystem::path& file) {
     const auto extension = file.extension();
     return extension == ".toml" || extension == ".yaml" || extension == ".yml" || extension == ".json";
 }
+
 }
 
 void Variants::index(const std::vector<Root>& roots, IOSubsystem& io,
-                     const std::function<bool(std::string_view)>& branch, std::vector<std::string>& warnings) {
+                     const std::function<bool(std::string_view)>& branch, const FileSections& fileSections,
+                     std::vector<std::string>& warnings) {
     sections_.clear();
+    const auto add = [&](const std::vector<std::string>& keys, const Source& source, bool resource) {
+        const auto path = dotted(keys);
+        if (!resource && std::ranges::any_of(fileSections, [&](const auto& entry) {
+                return !entry.second.extensions.empty() && entry.second.keys == keys;
+            })) {
+            warnings.push_back(std::format("'{}' in {} is reserved for a file choice", path, source.shown));
+            return;
+        }
+        auto& section = sections_[path];
+        section.keys = keys;
+        section.resource = resource;
+        if (source.package && (section.packageDefault.empty() || source.name < section.packageDefault))
+            section.packageDefault = source.name;
+        const auto same = std::ranges::find(section.sources, source.name, &Source::name);
+        if (same == section.sources.end()) section.sources.push_back(source);
+        // A later root replaces a variant of that name; one root, or two packages, may not define it twice.
+        else if (same->root == source.root || (same->package && source.package))
+            warnings.push_back(std::format("'{}' as '{}' is defined by {} and {}: the first is kept", path, source.name,
+                                           same->shown, source.shown));
+        else
+            *same = source;
+    };
     for (size_t rootIndex = 0; rootIndex < roots.size(); ++rootIndex) {
         const auto& root = roots[rootIndex];
         std::error_code error;
         if (!std::filesystem::is_directory(root.folder, error)) continue;
-        std::vector<std::filesystem::path> files;
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(root.folder, error))
-            if (entry.is_regular_file(error) && readable(entry.path())) files.push_back(entry.path());
-        std::ranges::sort(files);
-        for (const auto& file : files) {
+        using Candidate = std::pair<std::filesystem::path, const FileSection*>;
+        std::vector<Candidate> files;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(root.folder, error)) {
+            if (!entry.is_regular_file(error)) continue;
+            const auto& file = entry.path();
+            const auto section = fileSections.find(file.lexically_relative(root.folder).parent_path());
+            const auto* resource = section != fileSections.end() &&
+                                           std::ranges::contains(section->second.extensions, file.extension().string())
+                                       ? &section->second
+                                       : nullptr;
+            if (resource || readable(file)) files.emplace_back(file, resource);
+        }
+        std::ranges::sort(files, {}, &Candidate::first);
+        for (const auto& [file, resource] : files) {
+            const Source source{file.stem().string(), std::filesystem::absolute(file),
+                                file.lexically_proximate(std::filesystem::current_path()).generic_string(),
+                                root.package, rootIndex};
+            if (resource) {
+                add(resource->keys, source, true);
+                continue;
+            }
             Document document;
             try {
                 document = io.read(file);
@@ -115,27 +155,12 @@ void Variants::index(const std::vector<Root>& roots, IOSubsystem& io,
             std::vector<std::string> keys;
             std::vector<std::vector<std::string>> found;
             collect(top, keys, found);
-            const Source source{file.stem().string(), std::filesystem::absolute(file),
-                                file.lexically_proximate(std::filesystem::current_path()).generic_string(),
-                                root.package, rootIndex};
-            for (auto& path : found) {
-                auto& section = sections_[dotted(path)];
-                section.keys = path;
-                const auto same = std::ranges::find(section.sources, source.name, &Source::name);
-                if (same == section.sources.end()) section.sources.push_back(source);
-                // A later root replaces a variant of that name; one root, or two packages, may not define it twice.
-                else if (same->root == rootIndex || (same->package && root.package))
-                    warnings.push_back(std::format("'{}' as '{}' is defined by {} and {}: the first is kept",
-                                                   dotted(path), source.name, same->shown, source.shown));
-                else
-                    *same = source;
-            }
+            for (const auto& keys : found) add(keys, source, false);
         }
     }
     for (auto& [path, section] : sections_) {
         std::ranges::sort(section.sources, {}, &Source::name);
-        const auto fallback = std::ranges::find_if(section.sources, &Source::package);
-        section.chosen = fallback != section.sources.end() ? fallback->name : section.sources.front().name;
+        section.chosen = section.packageDefault.empty() ? section.sources.front().name : section.packageDefault;
     }
 }
 
@@ -170,7 +195,8 @@ void Variants::compose(IOSubsystem& io, Object& tree, std::unordered_map<std::st
     tree.clear();
     origins.clear();
     std::vector<const Section*> order;
-    for (const auto& [path, section] : sections_) order.push_back(&section);
+    for (const auto& [path, section] : sections_)
+        if (!section.resource) order.push_back(&section);
     std::ranges::stable_sort(order, {}, [](const Section* section) { return section->keys.size(); });
     std::unordered_map<std::string, Document> documents;
     for (const auto* section : order) {
@@ -207,7 +233,7 @@ void Variants::compose(IOSubsystem& io, Object& tree, std::unordered_map<std::st
 Object Variants::change(IOSubsystem& io, const Section& section, const Source& previous, const Source& next,
                         std::vector<std::string>& kept) const {
     Object result;
-    const auto fallback = std::ranges::find_if(section.sources, &Source::package);
+    const auto fallback = std::ranges::find(section.sources, section.packageDefault, &Source::name);
     if (fallback != section.sources.end()) result = read(io, section, *fallback);
     overlay(result, read(io, section, next));
     lacking(read(io, section, previous), result, dotted(section.keys), kept);

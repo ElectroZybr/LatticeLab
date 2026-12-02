@@ -1,6 +1,10 @@
 -- The serializer module has no branch of its own; StdIo composes it.
 includes("../serialization")
 
+target("StdIo.api")
+    set_kind("headeronly")
+    add_includedirs(".", {public = true})
+
 -- Ordinary implementation can be linked and used without loading a plugin.
 target("StdIo.core")
     set_kind("static")

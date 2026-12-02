@@ -10,6 +10,7 @@
 #include <Lattice/kernel/PackageManager.hpp>
 #include <serialization/Autosave.hpp>
 #include <serialization/Serializer.hpp>
+#include <stdio/FileVariants.hpp>
 #include <stdio/IOSubsystem.hpp>
 #include <stdio/YamlParser.hpp>
 #include <stdio/LoaderAPI.hpp>
@@ -814,6 +815,85 @@ TEST(Serialization_variants, Lattice::Fixture) {
     REQUIRE(
         (nodes.exports.value(config).get<std::string>() == "fast" && settings->dt == 2.0 && settings->label == "mine"),
         "Loading the user layer restores the choice and the user's values");
+}
+
+TEST(Serialization_fileVariants, Lattice::Fixture) {
+    struct Receiver {
+        std::string file;
+        std::vector<std::string> received;
+    };
+    const auto declare = [](SerializerFixture& f) {
+        auto& nodes = f.runtime.nodes;
+        auto workspace = NodeBuild{f.root, nodes}.emplace<Receiver>("Workspace");
+        NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
+            "styleVariants", "style", std::vector<std::string>{".css", ".json"},
+            [receiver = workspace.get()](const std::filesystem::path& file) -> ParamResult {
+                if (file.filename() == "broken.css")
+                    return reject(ParamError::Invalid, "The loader rejected this file");
+                receiver->received.push_back(file.string());
+                receiver->file = file.string();
+                return {};
+            });
+        return std::pair{workspace.id(), workspace.ref()};
+    };
+
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const auto [workspace, style] = declare(f);
+    const auto standard = f.directory / "config/workspace/style/standard.css";
+    const auto compact = f.directory / "user/config/workspace/style/compact.css";
+    const auto data = f.directory / "config/workspace/style/data.json";
+    writeFile(f.directory / "packages/workspace/config/workspace/style/standard.css", "/* package */");
+    writeFile(standard, "/* project standard */");
+    writeFile(f.directory / "config/workspace/style/compact.css", "/* project */");
+    writeFile(compact, "/* user */");
+    writeFile(data, "The recipient, not the JSON parser, interprets this file");
+    writeFile(f.directory / "config/workspace/style/broken.css", "/* refused by the receiver */");
+    writeFile(f.directory / "config/workspace/style/parts/controls.css", "/* referenced by a style */");
+    writeFile(f.directory / "config/workspace/style/notes.txt", "Not a style");
+    writeFile(f.directory / "config/workspace.toml", "[Workspace]\nstyle = \"standard\"\n");
+    loadProject(f, project);
+    const auto choice = nodes.exports.find(workspace, "style");
+    REQUIRE(choice != InvalidExportId);
+    CHECK(nodes.exports.find(workspace, "file") == InvalidExportId);
+    CHECK(nodes.exports.value(choice).get<std::string>() == "standard");
+    CHECK(style->received == std::vector<std::string>{standard.string()});
+    std::vector<std::string> names;
+    for (const auto& option : nodes.exports.rules(choice).choices) names.push_back(option.get<std::string>());
+    CHECK((names == std::vector<std::string>{"broken", "compact", "data", "standard"}));
+    CHECK(!warned(f, "data.json"));
+
+    REQUIRE(nodes.exports.set(choice, Value{"compact"}));
+    CHECK(style->received.size() == 2);
+    CHECK(style->file == compact.string());
+    const auto rejected = nodes.exports.set(choice, Value{"broken"});
+    REQUIRE(!rejected);
+    CHECK(rejected.rejection().message == "The loader rejected this file");
+    CHECK(nodes.exports.value(choice).get<std::string>() == "compact");
+    CHECK(style->received.size() == 2);
+    CHECK(style->file == compact.string());
+
+    REQUIRE(nodes.exports.set(choice, Value{"data"}));
+    CHECK(style->received.size() == 3);
+    CHECK(style->file == data.string());
+    const auto profile = f.directory / "user/runtime.yaml";
+    f.action("save", profile.string());
+    const auto saved = f.io->read(profile);
+    const auto& settings = saved.get("Lattice")->require<Object>().at("Workspace").require<Object>();
+    CHECK(settings.size() == 1);
+    CHECK(settings.at("style").get<std::string>() == "data");
+
+    SerializerFixture restored(project);
+    const auto [restoredWorkspace, restoredStyle] = declare(restored);
+    std::filesystem::copy(f.directory, restored.directory, std::filesystem::copy_options::recursive);
+    loadProject(restored, project);
+    auto& exports = restored.runtime.nodes.exports;
+    const auto restoredChoice = exports.find(restoredWorkspace, "style");
+    REQUIRE(restoredChoice != InvalidExportId);
+    CHECK(exports.value(restoredChoice).get<std::string>() == "data");
+    CHECK(restoredStyle->file == (restored.directory / "config/workspace/style/data.json").string());
+    CHECK(restoredStyle->received == std::vector<std::string>{restoredStyle->file});
 }
 
 // The user's values against the configuration: what it gives them, the way back, and a variant made of them.

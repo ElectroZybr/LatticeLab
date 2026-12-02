@@ -7,8 +7,8 @@
 
 Слой — инфраструктурные пакеты. Зависит от **Actions** (роутер ввода и бинды), **StdIo** (формат JSON, чтение `composition.toml`) и Lattice; Shell, Graphics и
 симуляцию не знает. Необязательно, по договорённости без `add_deps`, читает пакет [Theme](../theme/README.md): узел типа
-`Theme` — `style`, флажки сниппетов, цвета его дочернего `palette` — и его папки тем (`config/themes/`, `user/config/themes/`,
-подпапки `snippets/`); базовые стили находятся в `config/style.css`, штатное оформление — в `config/standard.css`
+`Theme` — выбранный файл `style` через `FileVariants`, флажки сниппетов и цвета его дочернего `palette`.
+Базовые стили находятся в `config/style.css`, штатное оформление — в `config/theme/style/standard.css`
 внутри пакета Wgui. Прикладные панели предоставляют пакеты `Lattice-wgui`,
 `Graphics-wgui` и другие адаптеры. Композиция — в `compose.cpp`, реализация — обычный C++. Сторонние библиотеки: IXWebSocket,
 nlohmann/json и на Linux `libdbus-1`. Экспорты `bridge`: параметры `tick_ms` и `peak_ms` — длительность обслуживания
@@ -44,7 +44,7 @@ electron/handles.cpp  нативный модуль главного проце�
 wgui/HandleChannel    локальный сокет разделяемых кадров рядом с WebSocket (Linux: SOCK_SEQPACKET, SCM_RIGHTS — platform/UnixHandles.hpp)
 web/                  Vue и Dockview: client.js — связь, registry.js — загрузка панелей пакетов, FrameView.vue — канвас кадров, controls/ — компоненты, shared/ — модули vue и wgui для них, collapse.js — сворачивание групп, theme.js — подключение CSS и палитры
 config/style.css      базовые стили оболочки, панелей и компонентов
-config/standard.css   штатное оформление оболочки и общих компонентов
+config/theme/style/standard.css  штатное оформление оболочки и общих компонентов
 web/panels.vite.js    сборка модуля пакета с панелями
 wgui/platform/        запуск процесса и поиск файлов на каждой ОС
 ```
@@ -203,23 +203,23 @@ Wgui оборачивает панель в `.wgui-panel` с `data-wgui-panel` �
 Цвета — общая палитра консоли и GUI из пакета [Theme](../theme/README.md): `theme.js` находит узел
 `Theme` и его дочерний `palette`, следит за параметрами-цветами палитры и выставляет из них переменные на корне каждого окна, включая
 вынесенные. Правка цвета в CLI или инспекторе сразу видна во всех окнах. Без пакета действует палитра
-из `packages/wgui/config/standard.css`.
+из `packages/wgui/config/theme/style/standard.css`.
 
 Каждый цвет палитры, включая цвета модулей, — переменная `--palette-<имя>`; общие роли ещё и
 переменные `--bg`, `--text`, `--accent`, `--heading`, `--name`, `--ok`, `--warning`, `--danger`.
 `standard.css` выводит из них фоны, рамки, второстепенный и приглушённый текст и подсветки акцента.
 Панели пакетов берут цвета только из этих переменных.
 
-`packages/wgui/config/style.css` задаёт раскладку и правила работы компонентов. `packages/wgui/config/standard.css`
+`packages/wgui/config/style.css` задаёт раскладку и правила работы компонентов. `packages/wgui/config/theme/style/standard.css`
 задаёт их штатный вид: шрифты, цвета, отступы и скругления. В каскаде сначала идёт CSS Dockview, затем
 базовый CSS Wgui со штатным оформлением, базовый CSS панелей, выбранная тема и включённые сниппеты.
 `standard` включает штатное оформление без дополнительной темы. Пользовательский `standard.css` применяется
 поверх него, когда выбрана тема `standard`. Цвета палитры выставляются на корне окна поверх тем и сниппетов.
-Страница передаёт главному
-процессу Electron имена — `Theme/style` и включённые сниппеты (`wguiStyles.use`), — тот находит файлы в папках Theme
-(`user/config/themes/`, `config/themes/` и их подпапки `snippets/`), отдаёт их по `wgui://app/styles/<путь>` — только
-найденные и то, что лежит рядом с ними (шрифты, картинки темы), — и сообщает об изменении файла, после чего страница
-подключает их заново. Пакетные стили обновляются тем же способом. Сеть из CSS закрыта политикой страницы
+Serialization выбирает файл в `Theme/style`, мост передаёт его путь в `snapshot.styleFile`. Страница пересылает
+путь и имена включённых сниппетов в `wguiStyles.use`. Electron отдаёт выбранный CSS, сниппеты из
+`config/themes/snippets/` и `user/config/themes/snippets/` и их соседние ресурсы по `wgui://app/styles/<путь>`.
+При изменении CSS Electron уведомляет страницу, и она обновляет стили во всех окнах. Пакетные стили обновляются
+тем же способом. Сеть из CSS закрыта политикой страницы
 (`default-src 'self'`). В браузере сборка использует базовый CSS Wgui и `standard.css`.
 
 ## Горячие клавиши

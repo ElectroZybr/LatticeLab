@@ -66,7 +66,7 @@ IO читает и записывает Document. Он не сканирует r
 | Назначение | Файл / target |
 |---|---|
 | Объекты, предоставляемые API, общий IO | `compose.cpp` / `StdIo` |
-| Публичные обычные контракты | `stdio/ParserAPI.hpp`, `stdio/LoaderAPI.hpp`, `stdio/IOSubsystem.hpp` |
+| Публичные обычные контракты | `stdio/ParserAPI.hpp`, `stdio/LoaderAPI.hpp`, `stdio/IOSubsystem.hpp`, `stdio/FileVariants.hpp` |
 | Реализации парсеров и сервиса | `stdio/*.cpp` / `StdIo.core` |
 | Использование без NodeSystem и загрузки плагинов | `tests/StdIo_tests.cpp` / `StdIo.tests` |
 

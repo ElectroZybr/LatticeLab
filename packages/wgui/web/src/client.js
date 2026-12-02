@@ -23,7 +23,7 @@ class Client {
   // of each newer stream waits for it — the first frame of a reopened view is not lost.
   #early = new Map();
 
-  state = { connected: false, nodes: [], pending: [], revision: 0, selected: null, error: null, composition: null, panels: [], panelSets: null, windows: [] };
+  state = { connected: false, nodes: [], pending: [], revision: 0, selected: null, error: null, composition: null, panels: [], panelSets: null, windows: [], styleFile: null };
 
   constructor() {
     // A shared frame arrives as a VideoFrame, owned by its stream's view: it closes it when it no longer shows it.
@@ -183,7 +183,7 @@ class Client {
   }
 
   #applySnapshot(snapshot) {
-    if (snapshot?.nodes) this.#update({ nodes: snapshot.nodes, pending: snapshot.pending, panels: snapshot.panels, panelSets: snapshot.panelSets, windows: snapshot.windows, revision: snapshot.revision });
+    if (snapshot?.nodes) this.#update({ nodes: snapshot.nodes, pending: snapshot.pending, panels: snapshot.panels, panelSets: snapshot.panelSets, windows: snapshot.windows, styleFile: snapshot.styleFile ?? null, revision: snapshot.revision });
   }
 
   #receive(message) {

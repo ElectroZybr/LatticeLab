@@ -9,6 +9,7 @@
 #include "Transport.hpp"
 
 #include <actions/ActionRouter.hpp>
+#include <stdio/FileVariants.hpp>
 #include <stdio/Json.hpp>
 
 #include <algorithm>
@@ -327,17 +328,33 @@ struct Bridge::State {
     void publishStructure(Clock::time_point now) {
         if (now < nextStructure) return;
         nextStructure = now + StructurePeriod;
-        json next{{"nodes", inspector.tree()},
-                  {"pending", inspector.pending()},
-                  {"panels", instances.list("Panel")},
-                  {"panelSets", panelSets()},
-                  {"windows", instances.list("Window")}};
+        auto tree = inspector.tree();
+        auto stylesheet = styleFile(tree);
+        json next{
+            {"nodes", std::move(tree)}, {"pending", inspector.pending()},      {"panels", instances.list("Panel")},
+            {"panelSets", panelSets()}, {"windows", instances.list("Window")}, {"styleFile", std::move(stylesheet)}};
         std::string text = next.dump(-1, ' ', false, json::error_handler_t::replace);
         if (!std::exchange(rulesChanged, false) && text == structure) return;
         structure = std::move(text);
         snapshot = std::move(next);
         snapshot["revision"] = ++revision;
         for (const auto& [id, client] : clients) send(id, json{{"event", "tree"}, {"snapshot", snapshot}});
+    }
+
+    json styleFile(const json& tree) {
+        const auto type = nodes.blueprints.find<FileVariants>();
+        if (type == Lattice::InvalidBlueprintId) return nullptr;
+        for (const auto& node : tree) {
+            if (node.at("type") != "Theme") continue;
+            for (const auto child : nodes.registry.children(node.at("id").get<Lattice::NodeId>())) {
+                const auto* variants = static_cast<const FileVariants*>(nodes.query.resolve(child, type));
+                if (variants && variants->name == "style" && !variants->selected().empty()) {
+                    const auto path = variants->selected().generic_u8string();
+                    return std::string(path.begin(), path.end());
+                }
+            }
+        }
+        return nullptr;
     }
 
     // Null until every package with panels has its child: the interface waits for all of them before the layout.

@@ -13,6 +13,8 @@
 #include <stdio/IOSubsystem.hpp>
 #include "Variants.hpp"
 
+class FileVariants;
+
 namespace Serialization {
 
 /**
@@ -87,6 +89,9 @@ private:
     struct Choice {
         std::string path;
         Lattice::NodeId node = Lattice::InvalidNodeId;
+        uint64_t generation = 0;
+        Lattice::NodeId receiver = Lattice::InvalidNodeId;
+        uint64_t receiverGeneration = 0;
     };
     std::unordered_map<Lattice::ExportId, Choice> choices_;
     std::filesystem::path path_;
@@ -98,7 +103,8 @@ private:
     bool loaded_ = false;
     uint64_t revision_ = 0;
     bool applyingProject_ = false;
-    bool applying_ = false; // builds made while applying are visited by that application
+    bool applying_ = false;   // builds made while applying are visited by that application
+    bool deferFiles_ = false; // the user layer can choose the initial file before a loader receives it
     Since seen_;
 
     uint64_t observer_;
@@ -136,6 +142,8 @@ private:
     Baseline captureBaseline(Lattice::ExportId id) const;
     void built();
     void loadProject();
+    void indexVariants(std::vector<std::string>& warnings);
+    Variants::FileSections fileSections();
     std::vector<Variants::Root> roots() const;
     /// Takes what the configuration gives the params from `since` (below `owners`, when given) as their baseline.
     void remember(Lattice::ExportId since, const std::unordered_set<Lattice::NodeId>* owners = nullptr);
@@ -144,11 +152,14 @@ private:
     bool below(Lattice::ExportId id, const std::unordered_set<Lattice::NodeId>& owners) const;
     /// Every param of a node and its children, as a configuration writes them (choices left out).
     Lattice::Object snapshot(Lattice::NodeId owner) const;
-    void apply(const Layer& layer, Since since);
+    void apply(const Layer& layer, Since since, bool deferFiles = false);
     /// The choice of a section with variants, named after the section's last key: on the node it addresses, or on its
     /// parent when that node is a child of a branch (as a slot's choice).
-    void choice(Lattice::NodeId owner, const std::string& path);
+    void choice(Lattice::NodeId owner, const std::string& path, Lattice::NodeId receiver = Lattice::InvalidNodeId);
     Lattice::ParamResult choose(const std::string& path, const std::string& name);
+    Lattice::ParamResult chooseFile(const Choice& choice, const std::string& name);
+    FileVariants* fileReceiver(const Choice& choice) const;
+    void applyInitialFiles();
     /// Writes `tree` to every node it names, old or new: as the project layer or as the user's.
     void applyTree(const Lattice::Object& tree, bool project);
 

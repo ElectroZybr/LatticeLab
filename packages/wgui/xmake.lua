@@ -55,7 +55,7 @@ target("Wgui.web")
         local files = table.join(os.files(path.join(web, "src/**")), {
             path.join(web, "package.json"), path.join(web, "index.html"), path.join(web, "popout.html"),
             path.join(web, "vite.config.js"), path.join(target:scriptdir(), "config", "style.css"),
-            path.join(target:scriptdir(), "config", "standard.css")
+            path.join(target:scriptdir(), "config", "theme", "style", "standard.css")
         })
         depend.on_changed(function () npm({"run", "build"}, {WGUI_WEB_OUT = page}) end, {
             dependfile = target:dependfile("web"), files = files, changed = not os.isfile(path.join(page, "index.html"))})

@@ -68,14 +68,13 @@ async function replaceStyles(view) {
   old.forEach((element) => element.remove());
 }
 
-// The theme and the snippets by name; Electron finds their files (only it serves them).
-const standardStyle = "standard";
-const chosen = { style: standardStyle, snippets: new Map() }; // snippet → enabled, in the order of Theme's params
+// The selected file comes from Serialization; snippets are independent flags on Theme.
+const chosen = { file: null, snippets: new Map() };
 export async function loadStyles() {
   if (!window.wguiStyles) return;
   const current = ++request;
   const snippets = [...chosen.snippets].filter(([, enabled]) => enabled).map(([name]) => name);
-  const files = await window.wguiStyles.use({ style: chosen.style, snippets }).catch(() => null);
+  const files = await window.wguiStyles.use({ file: chosen.file, snippets }).catch(() => null);
   if (current !== request || !files) return;
   sheets = files;
   ++version;
@@ -111,21 +110,14 @@ async function watchExports(id, take) {
     }
 }
 
-// Theme: its params are `style`, a flag per snippet and the choice of the palette; the colors are params of its child
-// `palette` (the section [Theme.palette] of the configuration).
+// Snippet flags are on Theme. The colors are parameters of its child `palette`.
 async function follow(theme, palette, key) {
   for (const stop of unwatch) stop();
   unwatch = [];
   followed = key;
-  chosen.style = standardStyle;
   chosen.snippets.clear();
   if (!theme) return loadStyles();
   await watchExports(theme.id, (entry) => {
-    if (entry.name === "style")
-      return (value) => {
-        chosen.style = value;
-        loadStyles();
-      };
     if (typeof entry.value === "boolean")
       return (value) => {
         chosen.snippets.set(entry.name, value === true);
@@ -147,7 +139,12 @@ async function follow(theme, palette, key) {
 
 // The node is found anew when the tree changes: the package may come later or go.
 client.subscribe(() => {
-  const { nodes, connected } = client.getState();
+  const { nodes, connected, styleFile } = client.getState();
+  const file = connected ? styleFile : null;
+  if (file !== chosen.file) {
+    chosen.file = file;
+    loadStyles();
+  }
   const theme = connected ? nodes.find((node) => node.type === "Theme") : null;
   const palette = theme ? nodes.find((node) => node.parent === theme.id && node.name === "palette") : null;
   const key = theme ? `${theme.id}/${palette?.id ?? ""}` : null;

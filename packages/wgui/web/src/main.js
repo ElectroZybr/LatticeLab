@@ -8,7 +8,7 @@ async function start() {
   if (window.wguiStyles) await loadStyles();
   else {
     await import("../../config/style.css");
-    await import("../../config/standard.css");
+    await import("../../config/theme/style/standard.css");
   }
   createApp(App).mount("#root");
 }
