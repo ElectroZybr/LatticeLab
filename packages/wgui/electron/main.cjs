@@ -96,36 +96,46 @@ ipcMain.handle("wgui-panels", (event, roots) => {
   for (const [name, folder] of Object.entries(roots)) panelRoots.set(name, path.resolve(process.env.WGUI_ROOT ?? ".", folder));
 });
 
-// Stylesheets of the package Theme by name, in its folders from the application root: a theme `<name>.css` of the
-// user's themes or the project's, a snippet of their `snippets/` subfolders, the user's first too. Served are only the files found and what lies beside them
-// (fonts, images of a theme); a change of one of them goes to the page.
+// Wgui and panel styles, the selected theme override and snippets.
 const root = path.resolve(process.env.WGUI_ROOT ?? ".");
 const ThemeFolders = ["user/config/themes", "config/themes"];
 const SnippetFolders = ThemeFolders.map((folder) => `${folder}/snippets`);
 const styleFolders = new Set();
+const panelStyles = new Map();
 let styleWatchers = [];
 
 function stylesheets({ style, snippets = [] }) {
-  const found = (folders, name) =>
-    /^[\w.-]+$/.test(name ?? "") &&
-    folders.map((folder) => path.join(folder, `${name}.css`)).find((file) => fs.existsSync(path.join(root, file)));
-  return [found(ThemeFolders, style), ...snippets.map((name) => found(SnippetFolders, name))]
-    .filter(Boolean)
-    .map((file) => file.split(path.sep).join("/"));
+  const defaults = ["style.css", "standard.css"].map((file) => path.join(root, "packages", "wgui", "config", file));
+  panelStyles.clear();
+  for (const [name, web] of [...panelRoots].sort(([a], [b]) => a.localeCompare(b))) {
+    const file = path.resolve(web, "../config/style.css");
+    if (!file.startsWith(path.join(root, "packages") + path.sep) || defaults.includes(file)) continue;
+    defaults.push(file);
+    panelStyles.set(file, name);
+  }
+  const candidates = [...defaults];
+  const found = (folders, name) => {
+    if (!/^[\w.-]+$/.test(name ?? "")) return;
+    const choices = folders.map((folder) => path.join(root, folder, name + ".css"));
+    candidates.push(...choices);
+    return choices.find((file) => fs.existsSync(file));
+  };
+  const files = [...defaults.filter((file) => fs.existsSync(file)), found(ThemeFolders, style),
+    ...snippets.map((name) => found(SnippetFolders, name))].filter(Boolean);
+  return { files, candidates };
 }
 
 ipcMain.handle("wgui-styles", (event, request) => {
   if (event.senderFrame?.url.split("#")[0] !== `${origin}/index.html`) return [];
-  const files = stylesheets(request ?? {});
+  const { files, candidates } = stylesheets(request ?? {});
   for (const watcher of styleWatchers) watcher.close();
   styleWatchers = [];
   styleFolders.clear();
   const watched = new Map(); // folder → names
-  for (const file of files) {
-    const full = path.resolve(root, file);
-    if (!full.startsWith(root + path.sep) || path.extname(full) !== ".css") continue;
-    styleFolders.add(path.dirname(full));
-    watched.set(path.dirname(full), [...(watched.get(path.dirname(full)) ?? []), path.basename(full)]);
+  for (const file of files) styleFolders.add(path.dirname(file));
+  for (const file of candidates) {
+    const folder = path.dirname(file);
+    watched.set(folder, [...(watched.get(folder) ?? []), path.basename(file)]);
   }
   // Folders, not files: an editor often writes a new file in place of the old one.
   let timer = null;
@@ -139,7 +149,7 @@ ipcMain.handle("wgui-styles", (event, request) => {
         }),
       );
     } catch {}
-  return files;
+  return files.map((file) => path.relative(root, file).split(path.sep).join("/"));
 });
 
 function styleFile(parts) {
@@ -164,6 +174,14 @@ async function serveFile(request) {
   const response = await net.fetch(pathToFileURL(file).toString());
   const headers = new Headers(response.headers);
   headers.set("Cache-Control", "no-store");
+  const panel = panelStyles.get(file);
+  if (panel && response.ok) {
+    const css = await response.text();
+    const scope = `[data-wgui-package=${JSON.stringify(panel)}]`;
+    headers.delete("Content-Length");
+    headers.set("Content-Type", "text/css; charset=utf-8");
+    return new Response(`@layer wgui-panels {\n@scope (${scope}) {\n${css}\n}\n}`, { headers });
+  }
   return new Response(response.body, { status: response.status, headers });
 }
 

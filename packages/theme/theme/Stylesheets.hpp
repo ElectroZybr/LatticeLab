@@ -19,12 +19,12 @@ public:
 
     explicit Stylesheets(std::vector<std::filesystem::path> themes);
 
-    /// Names of the themes found, sorted; `default` — none over style.css — among them.
+    /// The built-in standard theme and the themes found, sorted by name.
     const std::vector<std::string>& themes() const noexcept { return themes_; }
     /// The snippets found, sorted by name: a flag each.
     std::deque<Snippet>& snippets() noexcept { return snippets_; }
 
-    std::string style = "default";
+    std::string style = "standard";
 
 private:
     std::vector<std::string> themes_;

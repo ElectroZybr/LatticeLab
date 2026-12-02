@@ -1,4 +1,5 @@
-import { defineConfig } from "vite";
+import { fileURLToPath } from "node:url";
+import { defineConfig, searchForWorkspaceRoot } from "vite";
 import vue from "@vitejs/plugin-vue";
 
 // The shared modules keep fixed names and every export: the import map of index.html points panel packages at them.
@@ -7,6 +8,9 @@ const shared = { vue: "src/shared/vue.js", wgui: "src/shared/wgui.js" };
 export default defineConfig({
   base: "./",
   plugins: [vue()],
+  server: {
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL("../config", import.meta.url))] },
+  },
   build: {
     target: "es2022",
     // xmake builds into the application root; by hand the page lands in dist.

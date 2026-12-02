@@ -163,25 +163,27 @@ function choose(param, value) {
       >
         <span v-for="(continued, level) in row.guides" :key="level" class="tree-guide" :class="{ continued }" aria-hidden="true" />
         <span v-if="row.node.depth" class="tree-guide elbow" :class="{ last: row.last }" aria-hidden="true" />
-        <button
-          v-if="row.expandable && !needle"
-          type="button"
-          class="twisty"
-          :class="{ open: row.open }"
-          tabindex="-1"
-          :aria-label="row.open ? 'Свернуть ветку' : 'Развернуть ветку'"
-          @mousedown.prevent
-          @click.stop="toggle(row)"
-        >
-          <ChevronRight :size="13" aria-hidden="true" />
-        </button>
-        <span v-else class="twisty" :class="{ open: row.open }" aria-hidden="true">
-          <ChevronRight v-if="row.open" :size="13" />
+        <span class="tree-content">
+          <button
+            v-if="row.expandable && !needle"
+            type="button"
+            class="twisty"
+            :class="{ open: row.open }"
+            tabindex="-1"
+            :aria-label="row.open ? 'Свернуть ветку' : 'Развернуть ветку'"
+            @mousedown.prevent
+            @click.stop="toggle(row)"
+          >
+            <ChevronRight :size="13" aria-hidden="true" />
+          </button>
+          <span v-else class="twisty" :class="{ open: row.open }" aria-hidden="true">
+            <ChevronRight v-if="row.open" :size="13" />
+          </span>
+          <span class="tree-label" :title="`${row.label} #${row.node.id}`">
+            <span class="type">{{ row.type }}</span><span v-if="row.name" class="name">{{ row.name }}</span><span v-if="row.implementation" class="implementation">{{ row.implementation }}</span>
+          </span>
+          <span v-if="row.node.status" class="dot" :class="row.node.status.state" :title="row.node.status.detail || row.node.status.state" />
         </span>
-        <span class="tree-label" :title="`${row.label} #${row.node.id}`">
-          <span class="type">{{ row.type }}</span><span v-if="row.name" class="name">{{ row.name }}</span><span v-if="row.implementation" class="implementation">{{ row.implementation }}</span>
-        </span>
-        <span v-if="row.node.status" class="dot" :class="row.node.status.state" :title="row.node.status.detail || row.node.status.state" />
       </div>
     </div>
   </div>

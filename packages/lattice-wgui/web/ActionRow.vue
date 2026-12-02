@@ -25,7 +25,7 @@ async function run() {
 </script>
 
 <template>
-  <div class="row action">
+  <div class="row action wgui-field">
     <button :disabled="busy" @click="run">{{ entry.name }}</button>
     <div class="arguments">
       <input v-for="(argument, index) in entry.arguments" :key="argument.name" v-model="texts[index]" :placeholder="argument.name" />

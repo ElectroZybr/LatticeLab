@@ -8,9 +8,9 @@
 Слой — инфраструктурные пакеты. Зависит от **Actions** (роутер ввода и бинды), **StdIo** (формат JSON, чтение `composition.toml`) и Lattice; Shell, Graphics и
 симуляцию не знает. Необязательно, по договорённости без `add_deps`, читает пакет [Theme](../theme/README.md): узел типа
 `Theme` — `style`, флажки сниппетов, цвета его дочернего `palette` — и его папки тем (`config/themes/`, `user/config/themes/`,
-подпапки `snippets/`); без него — значения `style.css`. Так же читает пакет [Serialization](../serialization/README.md):
-узел типа `Serializer` — счётчик `changes`, действия `overrides`, `revert`, `saveVariant` (`config.js`): ↺ у значения
-пользователя и «Сохранить как вариант» в инспекторе; без него их нет. Своих панелей нет: их приносят пакеты (`Lattice-wgui`, `Graphics-wgui` и другие адаптеры). Композиция — в `compose.cpp`, реализация — обычный C++. Сторонние библиотеки: IXWebSocket,
+подпапки `snippets/`); базовые стили находятся в `config/style.css`, штатное оформление — в `config/standard.css`
+внутри пакета Wgui. Прикладные панели предоставляют пакеты `Lattice-wgui`,
+`Graphics-wgui` и другие адаптеры. Композиция — в `compose.cpp`, реализация — обычный C++. Сторонние библиотеки: IXWebSocket,
 nlohmann/json и на Linux `libdbus-1`. Экспорты `bridge`: параметры `tick_ms` и `peak_ms` — длительность обслуживания
 клиентов на host-потоке, последнего тика и самого долгого за секунду.
 
@@ -42,7 +42,9 @@ Wgui [service]        Workspace: процесс Electron
 electron/main.cjs     главный процесс Electron: страницы по схеме wgui://, только свои файлы; разделяемые кадры в sharedTexture
 electron/handles.cpp  нативный модуль главного процесса (Linux, handles.node): кадры с дескрипторами буферов по локальному сокету
 wgui/HandleChannel    локальный сокет разделяемых кадров рядом с WebSocket (Linux: SOCK_SEQPACKET, SCM_RIGHTS — platform/UnixHandles.hpp)
-web/                  Vue и Dockview: client.js — связь, registry.js — загрузка панелей пакетов, FrameView.vue — канвас кадров, controls/ — редакторы параметров, shared/ — модули vue и wgui для них, collapse.js — сворачивание групп, style.css — тема, theme.js — палитра из Theme
+web/                  Vue и Dockview: client.js — связь, registry.js — загрузка панелей пакетов, FrameView.vue — канвас кадров, controls/ — компоненты, shared/ — модули vue и wgui для них, collapse.js — сворачивание групп, theme.js — подключение CSS и палитры
+config/style.css      базовые стили оболочки, панелей и компонентов
+config/standard.css   штатное оформление оболочки и общих компонентов
 web/panels.vite.js    сборка модуля пакета с панелями
 wgui/platform/        запуск процесса и поиск файлов на каждой ОС
 ```
@@ -113,7 +115,12 @@ Window:
 
 ```vue
 <FrameView :area="props.panel" panel source="Graphics-wgui::Frames">
-  <ParamRow v-if="camera" :entry="camera" />
+  <label v-if="camera">
+    Камера
+    <select :value="camera.value" @change="chooseCamera($event.target.value)">
+      <option v-for="choice in camera.rules.choices" :key="choice">{{ choice }}</option>
+    </select>
+  </label>
 </FrameView>
 ```
 `compose.cpp` объявляет в каталоге реализацию `PanelSet` с папкой модуля `WGUI_PANELS`:
@@ -135,32 +142,85 @@ target("Lattice-wgui")
 ```
 
 `Wgui.web` собирает страницу и затем модули всех целей с правилом `wgui.panels` в `packages/<модуль>/web` корня
-приложения, по очереди: у них общий `node_modules`. Модуль импортирует `vue` и `wgui` (`client`, `useClient`, `FrameView`, редакторы `ParamRow`, `ParamEditor`, `parseInput`, `formatValue`) — import map страницы отдаёт ему те же
+приложения, по очереди: у них общий `node_modules`. Модуль импортирует `vue` и `wgui` — import map страницы отдаёт ему те же
 экземпляры, что и оболочке; остальные импорты берутся из `node_modules` Wgui и попадают в модуль.
+Папку `config/` пакета `Wgui.web` кладёт рядом с `web/`, если она есть.
 
 Bridge держит по узлу `PanelSet:<пакет>` на каждую реализацию, а интерфейс ждёт, пока появятся все, и только тогда
 строит раскладку. Electron отдаёт папку модуля по адресу `wgui://app/panels/<пакет>/`, и только папки, которые главная
 страница получила от runtime. Одинаковый `kind` у двух пакетов — предупреждение в консоли, панель первого остаётся.
 
+### Веб-API модуля `wgui`
+
+`client` предоставляет запросы и подписки runtime, `useClient()` возвращает реактивный снимок.
+`FrameView` показывает кадры, а панель может разместить в его слоте свои элементы управления.
+
+| Компонент | Свойства и события |
+| --- | --- |
+| `NumberSlider` | `value`, `min`, `max`, `stepPercent`, `scale`, `integer` → `commit` при движении |
+| `NumberDrag` | `value`, `min`, `max`, `step`, `sensitivity` в единицах за пиксель, `integer`, `parse` → `commit`, `invalid` |
+| `ValueInput` | `value`, `type`, `width`, `text`, необязательный разбор `parse(text, type)` → `commit`, `invalid` по Enter или при выходе из поля |
+| `ColorSwatch` | `color`, список цветов `colors`, `live` → `open`, `pick`, `cancel` |
+| `FloatingPanel` | `anchor`, `title`, `positionKey` → `dismiss`. Основной слот и `header-actions` |
+
+`paletteColors()` возвращает цвета текущей темы. `hexColor`, `formatValue` и `parseInput`
+обрабатывают значения для полей. `stepPercent`, `stepUnits`, `sliderStep`, `dragStep` и `dragSensitivity`
+помогают перевести настройки в шаг и чувствительность контролов. Панель выбирает, какие экспорты
+передать компонентам и куда отправить их изменения.
+
+### Оформление панели
+
+Для содержимого панели используйте `wgui-panel-content`, для группы полей — `wgui-panel-section`,
+для строки с подписью — `wgui-field`. `wgui-panel-toolbar` раскладывает кнопки и поля в строку
+с переносом. `hint` и `error` дают общие стили подсказок и ошибок. Инспектор `Lattice-wgui`
+использует этот же каркас.
+
+```vue
+<div class="wgui-panel-content">
+  <section class="wgui-panel-section">
+    <h3>Отображение</h3>
+    <div class="wgui-field">
+      <label for="grid">Сетка</label>
+      <input id="grid" v-model="showGrid" type="checkbox" />
+    </div>
+  </section>
+</div>
+```
+
+Wgui оборачивает панель в `.wgui-panel` с `data-wgui-panel` по её `kind` и `data-wgui-package`
+по имени набора панелей. `FloatingPanel` получает те же атрибуты от кнопки-якоря. Прикладные
+селекторы пакета можно положить в `config/style.css`. Wgui ограничивает эту таблицу его панелями
+и всплывашками через CSS `@scope`. `:scope` внутри файла задаёт свойства корня.
+
+Используйте переменные темы для цветов, фокуса и скруглений. Для плотности доступны
+`--panel-padding-block`, `--panel-padding-inline`, `--panel-section-gap`,
+`--panel-control-gap`, `--field-height`, `--field-row-gap` и `--field-column-gap`.
+Для заголовка панели используйте `--panel-title-font-size`, для строк списков и деревьев —
+`--list-row-height` и `--list-row-font-size`. Тема `compact` задаёт эти значения для всех панелей.
+
 ## Тема
 
 Цвета — общая палитра консоли и GUI из пакета [Theme](../theme/README.md): `theme.js` находит узел
 `Theme` и его дочерний `palette`, следит за параметрами-цветами палитры и выставляет из них переменные на корне каждого окна, включая
-вынесенные. Правка цвета в CLI или инспекторе сразу видна во всех окнах; без пакета действуют значения
-`style.css`.
+вынесенные. Правка цвета в CLI или инспекторе сразу видна во всех окнах. Без пакета действует палитра
+из `packages/wgui/config/standard.css`.
 
 Каждый цвет палитры, включая цвета модулей, — переменная `--palette-<имя>`; общие роли ещё и
-переменные `style.css`: `--bg`, `--text`, `--accent`, `--heading`, `--name`, `--ok`, `--warning`, `--danger`, а ещё
-`--radius`. Остальное `style.css` выводит из неё через `color-mix()`: фоны, рамка, второстепенный и
-приглушённый текст, подсветки акцента. Панели пакетов берут цвета только из этих переменных.
+переменные `--bg`, `--text`, `--accent`, `--heading`, `--name`, `--ok`, `--warning`, `--danger`.
+`standard.css` выводит из них фоны, рамки, второстепенный и приглушённый текст и подсветки акцента.
+Панели пакетов берут цвета только из этих переменных.
 
-Темы и сниппеты пакета Theme — CSS-файлы поверх `style.css`, по порядку: `style.css` → тема → сниппеты → цвета
-палитры (на корне окна, поэтому правка цвета из CLI действует поверх любой темы). Страница передаёт главному
+`packages/wgui/config/style.css` задаёт раскладку и правила работы компонентов. `packages/wgui/config/standard.css`
+задаёт их штатный вид: шрифты, цвета, отступы и скругления. В каскаде сначала идёт CSS Dockview, затем
+базовый CSS Wgui со штатным оформлением, базовый CSS панелей, выбранная тема и включённые сниппеты.
+`standard` включает штатное оформление без дополнительной темы. Пользовательский `standard.css` применяется
+поверх него, когда выбрана тема `standard`. Цвета палитры выставляются на корне окна поверх тем и сниппетов.
+Страница передаёт главному
 процессу Electron имена — `Theme/style` и включённые сниппеты (`wguiStyles.use`), — тот находит файлы в папках Theme
 (`user/config/themes/`, `config/themes/` и их подпапки `snippets/`), отдаёт их по `wgui://app/styles/<путь>` — только
 найденные и то, что лежит рядом с ними (шрифты, картинки темы), — и сообщает об изменении файла, после чего страница
-подключает их заново. Сеть из CSS закрыта политикой страницы (`default-src 'self'`). В браузере
-темы не подключаются.
+подключает их заново. Пакетные стили обновляются тем же способом. Сеть из CSS закрыта политикой страницы
+(`default-src 'self'`). В браузере сборка использует базовый CSS Wgui и `standard.css`.
 
 ## Горячие клавиши
 
@@ -213,7 +273,6 @@ WebSocket на `127.0.0.1` на случайном порту. Подключе�
 Запись числового параметра с диапазоном принимает объект `{"range": [min, max], "value": число}`.
 Поле `value` можно опустить. Пустой массив восстанавливает границы композиции. Успешное
 изменение диапазона обновляет ревизию дерева, поэтому инспектор заново запрашивает правила.
-Настройки редактора Wgui читает из пакета [ParamSettings](../param-settings/README.md) через обычные `node` и `invoke`.
 
 **Цикл кадров.** `Workspace::run` идёт тактами, как цикл окна Shell: обслуживание runtime (`idle`, в нём
 `Bridge::tick` разбирает сообщения), затем `Bridge::frame` — `router.tick()` читает ввод, источники кадров

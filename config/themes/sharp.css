@@ -9,7 +9,5 @@
 .tabs-edge-left .dv-tab.dv-active-tab::before, .tabs-edge-right .dv-tab.dv-active-tab::before { width: 3px; }
 .titlebar { text-transform: uppercase; letter-spacing: 0.08em; font-size: 11px; }
 .brand { letter-spacing: 0.12em; }
-.tree-row { border-radius: 0; }
-.tree-row.selected { box-shadow: inset 3px 0 0 var(--accent); }
 .pending, .overlay-bar, ::-webkit-scrollbar-thumb { border-radius: 0; }
 button { font-weight: 500; }

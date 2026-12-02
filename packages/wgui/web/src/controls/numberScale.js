@@ -16,10 +16,9 @@ export function stepUnits(percent, min, max) {
   return Number.isFinite(span) ? span * fraction : max * fraction - min * fraction;
 }
 
-export function sliderStep(min, max, settings, integer) {
-  if (!(integer ? Math.ceil(min) < Math.floor(max) : min < max)) return 0;
-  const units = settings?.configuredStep || settings?.step || (integer ? 1 : 0);
-  return trackStep(stepPercent(units, min, max));
+export function sliderStep(min, max, step, integer) {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || !(integer ? Math.ceil(min) < Math.floor(max) : min < max)) return 0;
+  return trackStep(stepPercent(step || (integer ? 1 : 0), min, max));
 }
 
 export function dragStep(settings, integer) {

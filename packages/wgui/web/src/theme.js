@@ -1,6 +1,7 @@
 // The look of the application from the package Theme. Its palette, shared with the console: every color becomes
 // `--palette-<name>` on the root of every window, modules' own ones too, and the roles below also take their variables
-// of style.css. Its `style` and enabled snippets: stylesheets after style.css. Without Theme style.css stays.
+// of the standard stylesheet. The selected theme and snippets can override the standard appearance.
+import { shallowReactive } from "vue";
 import { client } from "./client.js";
 import { hexColor } from "./controls/format.js";
 
@@ -15,7 +16,7 @@ const Roles = {
   err: "--danger",
 };
 
-const colors = new Map(); // variable → color
+const colors = shallowReactive(new Map()); // variable → color
 
 // The colors of the palette in its order, once each: swatches of the color picker.
 export function paletteColors() {
@@ -24,8 +25,11 @@ export function paletteColors() {
   return [...seen];
 }
 const windows = new Set();
-let sheets = []; // stylesheets of the theme and the snippets, paths from the application root
-let version = 0; // a change of their files loads them anew
+let sheets = [];
+let request = 0;
+let version = 0;
+const pendingStyles = new WeakMap();
+const stylePrefix = `${location.origin}/styles/`;
 let followed = null; // the Theme node and its palette, `theme/palette` ids
 let unwatch = [];
 
@@ -41,36 +45,43 @@ export function themeWindow(view) {
   paint(view);
 }
 
-// The stylesheets after style.css, in order: the theme, then the snippets. The old ones go once the new ones are in:
-// no flash of the look without them.
+// Keep the current stylesheets until every new link has settled to avoid a flash during a theme change.
 function link(view) {
+  const pending = (pendingStyles.get(view) ?? Promise.resolve()).then(() => replaceStyles(view));
+  pendingStyles.set(view, pending);
+  return pending;
+}
+
+async function replaceStyles(view) {
+  if (view.closed) return;
   const head = view.document.head;
-  const old = [...head.querySelectorAll("link[data-theme]")];
-  let waiting = sheets.length;
-  const loaded = () => --waiting <= 0 && old.forEach((element) => element.remove());
-  if (!waiting) loaded();
-  for (const file of sheets) {
+  // Dockview copies links into a detached window without their custom attributes.
+  const old = [...head.querySelectorAll("link[rel=stylesheet]")].filter((element) => element.href.startsWith(stylePrefix));
+  const next = sheets.map((file) => new Promise((loaded) => {
     const element = view.document.createElement("link");
     element.rel = "stylesheet";
-    element.dataset.theme = "";
-    element.href = `${location.origin}/styles/${file.split("/").map(encodeURIComponent).join("/")}?v=${version}`;
+    element.href = `${stylePrefix}${file.split("/").map(encodeURIComponent).join("/")}?v=${version}`;
     element.onload = element.onerror = loaded;
     head.append(element);
-  }
+  }));
+  await Promise.all(next);
+  old.forEach((element) => element.remove());
 }
-
-window.wguiStyles?.onChange(() => {
-  ++version;
-  for (const view of windows) link(view);
-});
 
 // The theme and the snippets by name; Electron finds their files (only it serves them).
-const chosen = { style: "default", snippets: new Map() }; // snippet → enabled, in the order of Theme's params
-async function useSheets() {
+const standardStyle = "standard";
+const chosen = { style: standardStyle, snippets: new Map() }; // snippet → enabled, in the order of Theme's params
+export async function loadStyles() {
+  if (!window.wguiStyles) return;
+  const current = ++request;
   const snippets = [...chosen.snippets].filter(([, enabled]) => enabled).map(([name]) => name);
-  sheets = (await window.wguiStyles?.use({ style: chosen.style, snippets }).catch(() => [])) ?? [];
-  for (const view of windows) link(view);
+  const files = await window.wguiStyles.use({ style: chosen.style, snippets }).catch(() => null);
+  if (current !== request || !files) return;
+  sheets = files;
+  ++version;
+  await Promise.all([...windows].map(link));
 }
+window.wguiStyles?.onChange(loadStyles);
 
 
 // A light background asks for light native controls (scrollbars, pickers): `color-scheme` after its lightness.
@@ -106,19 +117,19 @@ async function follow(theme, palette, key) {
   for (const stop of unwatch) stop();
   unwatch = [];
   followed = key;
-  chosen.style = "default";
+  chosen.style = standardStyle;
   chosen.snippets.clear();
-  if (!theme) return useSheets();
+  if (!theme) return loadStyles();
   await watchExports(theme.id, (entry) => {
     if (entry.name === "style")
       return (value) => {
         chosen.style = value;
-        useSheets();
+        loadStyles();
       };
     if (typeof entry.value === "boolean")
       return (value) => {
         chosen.snippets.set(entry.name, value === true);
-        useSheets();
+        loadStyles();
       };
     return null;
   });

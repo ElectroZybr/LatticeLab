@@ -2,8 +2,8 @@
 import { computed, ref } from "vue";
 import { formatValue, parseInput } from "./format.js";
 
-// `text` — what the field shows instead of the value (a link: `&bg`), until edited.
-const props = defineProps({ value: null, type: String, width: Number, text: String });
+// `text` is an alternate display of the value until edited; `parse` can recognize application-specific input.
+const props = defineProps({ value: null, type: String, width: Number, text: String, parse: Function });
 const emit = defineEmits(["commit", "invalid"]);
 
 // Shows the live value until edited; commits on Enter or on leaving the field.
@@ -15,8 +15,7 @@ function finish() {
   const text = draft.value;
   draft.value = null;
   try {
-    // `&name` links the param to another export: not a value of its type.
-    emit("commit", text.trimStart().startsWith("&") ? text.trim() : parseInput(text, props.type));
+    emit("commit", (props.parse ?? parseInput)(text, props.type));
   } catch (failure) {
     emit("invalid", failure);
   }

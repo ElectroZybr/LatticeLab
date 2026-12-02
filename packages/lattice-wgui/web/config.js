@@ -1,7 +1,7 @@
 // The user's values against the configuration, from the package Serialization by agreement (no build dependency):
 // its node (type `Serializer`) exports `changes`, `overrides`, `revert`, `revertRange` and `saveVariant`.
 import { reactive } from "vue";
-import { client } from "./client.js";
+import { client } from "wgui";
 
 // params and ranges: export → what the configuration gives it; sections: node → {path, count} of modified params.
 // saved: grows with every variant saved here, its choice has one more option.
@@ -23,6 +23,7 @@ async function refresh() {
 }
 
 async function follow(serializer) {
+  const request = ++latest;
   unwatch?.();
   unwatch = null;
   actions = {};
@@ -33,7 +34,7 @@ async function follow(serializer) {
   overrides.available = false;
   if (!serializer) return;
   const node = await client.request("node", { id: serializer.id }).catch(() => null);
-  if (!node || followed !== serializer.id) return;
+  if (!node || request !== latest) return;
   for (const entry of node.exports) actions[entry.name] = entry.id;
   if (!actions.overrides || !actions.revert || !actions.changes) return;
   overrides.available = true;
@@ -59,8 +60,10 @@ export async function saveVariant(path, name) {
 }
 
 // The node is found anew when the tree changes: the package may come later or go.
-client.subscribe(() => {
+function followRuntime() {
   const { nodes, connected } = client.getState();
   const serializer = connected ? nodes.find((node) => node.type === "Serializer" || node.type?.endsWith("::Serializer")) : null;
   if ((serializer?.id ?? null) !== followed) follow(serializer);
-});
+}
+client.subscribe(followRuntime);
+followRuntime();

@@ -1,0 +1,166 @@
+@layer wgui-vendor, wgui-base, wgui-panels;
+
+@layer wgui-base {
+  html, body, #root { height: 100%; margin: 0; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; }
+  input[type="text"], input[type="number"], input:not([type]), select, textarea { min-width: 0; }
+  /* The thumb follows a variable: Chromium does not repaint it for a :hover on the scrolling element itself. */
+  @property --scroll-thumb { syntax: "<color>"; inherits: true; initial-value: transparent; }
+
+  .workspace { position: relative; display: flex; flex-direction: column; height: 100%; }
+  .titlebar {
+    position: relative; z-index: 2; display: flex; align-items: center; height: var(--titlebar-height); box-sizing: border-box; flex: none; -webkit-app-region: drag; user-select: none;
+  }
+  .menu { display: flex; flex: none; -webkit-app-region: no-drag; }
+  .menu-select { flex: none; width: 108px; -webkit-app-region: no-drag; }
+  .menu-select.compact { width: 84px; }
+  .drag-space { flex: 1; min-width: 16px; }
+  .connection { white-space: nowrap; }
+  .connection::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; }
+  .window-controls { display: flex; flex: none; height: 100%; -webkit-app-region: no-drag; }
+  .window-controls button { all: unset; display: grid; place-items: center; width: 40px; cursor: pointer; }
+
+  .stage { position: relative; z-index: 1; flex: 1; min-height: 0; }
+  .background-layer { position: absolute; inset: var(--titlebar-height) 0 0 0; }
+  .dv-popout-window { z-index: 1; top: var(--titlebar-height) !important; height: calc(100% - var(--titlebar-height)) !important; }
+  .dock { position: absolute; inset: 0; }
+
+  .layered :is(.dock, .dv-popout-window), .layered :is(.dock, .dv-popout-window) :is(.dv-dockview, .dv-split-view-container, .dv-view, .dv-grid-view) { background: transparent; }
+  /* The scene under the grid gets the pointer through the empty places: only panels, sashes and menus take it. */
+  .layered:not(.dragging) .stage,
+  .layered:not(.dragging) :is(.dock, .dv-popout-window), .layered:not(.dragging) :is(.dock, .dv-popout-window) * { pointer-events: none; }
+  .layered:not(.dragging) :is(.dock, .dv-popout-window) :is(.dv-groupview, .dv-groupview *, .dv-sash, .dv-resize-container, .dv-resize-container *, .dv-context-menu, .dv-context-menu *) { pointer-events: auto; }
+
+  /* The sash stays easy to grab; only a thin line in its middle lights up. */
+  .dv-sash:not(.dv-disabled)::after { content: ""; position: absolute; }
+  .dv-horizontal > .dv-sash-container > .dv-sash:not(.dv-disabled)::after { top: 0; bottom: 0; left: 1px; width: 2px; }
+  .dv-vertical > .dv-sash-container > .dv-sash:not(.dv-disabled)::after { left: 0; right: 0; top: 1px; height: 2px; }
+  .dv-groupview.background-hole { box-shadow: none; --dv-group-view-background-color: transparent; background: transparent; }
+  .dv-groupview.background-hole .dv-content-container, .dv-groupview.background-hole .dv-vue-part { background: transparent; }
+  .layered:not(.dragging) :is(.dock, .dv-popout-window) :is(.background-hole, .background-hole *) { pointer-events: none; }
+  .dv-tab { position: relative; padding: 0; }
+  /* Dockview pads a tab by its header position; the padding belongs to .panel-tab. */
+  .dv-groupview .dv-tabs-container .dv-tab { padding: 0; }
+  .panel-tab { display: flex; align-items: center; height: 100%; box-sizing: border-box; white-space: nowrap; }
+  .panel-tab-icon { flex: none; }
+  .panel-tab-close { all: unset; display: grid; place-items: center; width: 16px; height: 16px; visibility: hidden; }
+  .dv-tab:hover .panel-tab-close, .dv-active-tab .panel-tab-close { visibility: visible; }
+  .tabs-title .panel-tab-close, .tabs-icons .panel-tab-close { display: none; }
+  .collapsed .dv-content-container { display: none; }
+  /* Dockview lays a group out no narrower than its panels' minimum: a folded strip on the right would push its tabs out. */
+  .dv-view:has(> .dv-groupview.collapsed) { width: 100% !important; height: 100% !important; }
+  .sliding { position: relative; overflow: hidden; }
+  .sliding .dv-content-container { position: absolute; }
+  .sliding .dv-tabs-and-actions-container { position: relative; z-index: 1; }
+  .dv-tab.dv-active-tab::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; }
+  .header-action { all: unset; display: grid; place-items: center; width: 26px; height: 100%; cursor: pointer; }
+
+  .areas-mode .dv-resize-container { border: none; border-radius: 0; box-shadow: none; }
+  .areas-mode [class^="dv-resize-handle-"], .areas-mode .dv-floating-titlebar { display: none; }
+  .area-layer { position: absolute; inset: 0; z-index: 5000; pointer-events: none; }
+  .area-empty { position: absolute; }
+  .dragging .area-empty { pointer-events: auto; }
+  .dragging .area-sash, .dragging .area-corner { pointer-events: none; }
+  .area-corner { position: absolute; width: 10px; height: 10px; pointer-events: auto; cursor: move; }
+  .strip-end-across .dv-drop-target-anchor { height: 2px !important; }
+  .strip-end-along .dv-drop-target-anchor { width: 2px !important; }
+  .area-divider { position: absolute; }
+  .area-divider.x { width: 1px; }
+  .area-divider.y { height: 1px; }
+  .area-sash { position: absolute; pointer-events: auto; }
+  .area-sash.x { width: 4px; cursor: ew-resize; }
+  .area-sash.y { height: 4px; cursor: ns-resize; }
+  .area-sash::after { content: ""; position: absolute; }
+  .area-sash.x::after { top: 0; bottom: 0; left: 1px; width: 2px; }
+  .area-sash.y::after { left: 0; right: 0; top: 1px; height: 2px; }
+
+  .tabs-segments .dv-tabs-and-actions-container { box-sizing: border-box; }
+  .tabs-segments .dv-tab { margin-right: 2px; }
+  .tabs-segments .dv-tab.dv-active-tab::before { display: none; }
+  .tabs-title .dv-tab.dv-active-tab::before { display: none; }
+  .tabs-icons .panel-tab { writing-mode: horizontal-tb; justify-content: center; padding: 0; }
+  .tabs-icons .panel-tab-title { display: none; }
+  :is(.tabs-edge-left, .tabs-edge-right) .header-action { width: 100%; height: 32px; }
+  .tabs-edge-left .dv-tab.dv-active-tab::before { left: 0; top: 0; bottom: 0; right: auto; width: 2px; height: auto; }
+  .tabs-edge-right .dv-tab.dv-active-tab::before { right: 0; top: 0; bottom: 0; left: auto; width: 2px; height: auto; }
+  .tabs-edge-bottom .dv-tab.dv-active-tab::before { bottom: 0; top: auto; }
+  :is(.tabs-edge-left, .tabs-edge-right) .dv-content-container { flex: 1; width: auto !important; min-width: 0; }
+
+  .wgui-panel { width: 100%; height: 100%; min-width: 0; min-height: 0; }
+  .wgui-panel-content { box-sizing: border-box; height: 100%; overflow: auto; }
+  .wgui-panel-toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: var(--panel-control-gap); min-width: 0;
+  }
+  .wgui-field {
+    display: grid; grid-template-columns: minmax(0, 38%) minmax(0, 1fr); align-items: center;
+    gap: var(--field-row-gap) var(--field-column-gap); min-height: var(--field-height);
+  }
+  .wgui-field > label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .number-slider {
+    appearance: none; flex: 1; min-width: 0; height: var(--range-height); margin: 0; padding: 0; cursor: ew-resize;
+  }
+  .number-slider::-webkit-slider-runnable-track { height: var(--range-height); }
+  .number-slider::-webkit-slider-thumb {
+    appearance: none; width: 10px; height: var(--range-thumb-height);
+    margin-top: calc((var(--range-height) - var(--range-thumb-height)) / 2);
+  }
+  .number-slider::-moz-range-thumb { width: 10px; height: var(--range-thumb-height); }
+  .number-drag { display: flex; align-items: stretch; gap: 4px; }
+  .number-drag > input { flex: 1; width: 0; }
+  .number-drag-handle {
+    display: grid; place-items: center; flex: 0 0 24px; cursor: ew-resize; touch-action: none; user-select: none;
+  }
+  .floating-panel {
+    position: fixed; z-index: 1000; box-sizing: border-box; overflow: auto;
+    max-width: calc(100vw - 8px); max-height: calc(100vh - 8px);
+  }
+  .floating-panel-header {
+    grid-column: 1 / -1; display: flex; align-items: center; min-width: 0; min-height: 24px;
+    position: sticky; top: 0; z-index: 1; cursor: grab; touch-action: none; user-select: none;
+  }
+  .floating-panel-header.moving { cursor: grabbing; }
+  .floating-panel-header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .swatch { flex: none; width: 28px; height: 24px; padding: 0; cursor: pointer; }
+  .picker {
+    display: grid; width: 352px; grid-template-columns: minmax(0, 1.375fr) 14px minmax(0, 1fr); gap: 8px;
+  }
+  .picker .sv {
+    position: relative; height: 150px; cursor: crosshair; touch-action: none;
+    background-image: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent);
+  }
+  .picker .hue {
+    position: relative; cursor: ns-resize; touch-action: none;
+    background: linear-gradient(to bottom, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+  }
+  .picker .knob, .picker .mark { position: absolute; pointer-events: none; }
+  .picker .knob { width: 12px; height: 12px; margin: -6px 0 0 -6px; }
+  .picker .mark { left: -2px; right: -2px; height: 6px; margin-top: -3px; }
+  .picker .side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .picker .compare { display: flex; flex-direction: column; overflow: hidden; }
+  .picker .compare span { height: 18px; }
+  .picker .compare span + span { cursor: pointer; }
+  .picker .channels { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 6px; }
+  .picker .channel { display: flex; align-items: center; gap: 4px; }
+  .picker .channel span { width: 9px; }
+  .picker input[type="text"] { width: 100%; min-width: 0; }
+  .picker .hex { display: flex; gap: 4px; }
+  .picker .dropper {
+    flex: none; display: grid; place-items: center; width: 26px; padding: 0; cursor: pointer;
+  }
+  .picker .swatches { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; }
+  .picker .swatches button { width: 16px; height: 16px; padding: 0; cursor: pointer; }
+  /* The eyedropper over the window: the picker steps aside, the loupe shows the color under the cursor. */
+  .picker.sampling { overflow: visible; }
+  .picker.sampling > :not(.eyedropper) { visibility: hidden; }
+  .picker .eyedropper { position: fixed; inset: 0; cursor: crosshair; }
+  .picker .loupe {
+    position: fixed; width: 28px; height: 28px; pointer-events: none;
+  }
+  .readonly { word-break: break-all; }
+  .scene { display: block; width: 100%; height: 100%; }
+  /* A view with controls floating over its top-left corner. */
+  .overlaid { position: relative; width: 100%; height: 100%; }
+  .overlay-bar { position: absolute; top: 6px; left: 6px; display: flex; align-items: center; }
+}

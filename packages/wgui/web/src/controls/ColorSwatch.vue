@@ -28,12 +28,11 @@ import ColorNumber from "./ColorNumber.vue";
 import FloatingPanel from "./FloatingPanel.vue";
 import { pickFromScreen, pixelAt, screenPicker, windowPicker } from "./eyedropper.js";
 import { hexColor, hexToHsv, hsvToHex } from "./format.js";
-import { paletteColors } from "../theme.js";
 
 // A swatch of a color; a click opens a picker beside it, kept inside its window (the native one of Chromium opens
 // past the window's edge): saturation and brightness, hue, was and is, HSB, RGB and hex, the eyedropper, the palette
 // and recent colors. Moves commit at most once per frame, or on close if live updates are disabled.
-const props = defineProps({ color: String, live: { type: Boolean, default: true } });
+const props = defineProps({ color: String, colors: { type: Array, default: () => [] }, live: { type: Boolean, default: true } });
 const emit = defineEmits(["open", "pick", "cancel"]);
 
 const swatch = ref(null);
@@ -96,7 +95,7 @@ function toggle() {
   hsv.value = hexToHsv(props.color);
   lastPicked = null;
   hexDraft.value = null;
-  palette.value = paletteColors();
+  palette.value = props.colors;
   open.value = true;
   emit("open");
 }

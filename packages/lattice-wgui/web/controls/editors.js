@@ -1,8 +1,6 @@
 import { onBeforeUnmount, shallowRef, watch } from "vue";
-import { client } from "../client.js";
-import { useClient } from "../useClient.js";
+import { client, useClient } from "wgui";
 
-export const editorSettings = Symbol("numeric editor");
 const defaults = { step: 0, scale: "linear", sensitivity: 0 };
 let provider;
 

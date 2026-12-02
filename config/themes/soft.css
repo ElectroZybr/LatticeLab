@@ -13,8 +13,7 @@ input:focus, select:focus { border-color: var(--accent); }
 .tabs-segments .dv-tab { border-radius: 999px; }
 .panel-tab { padding-inline: 14px; }
 .tree-list { padding: 2px 6px 10px; }
-.tree-row { height: 30px; border-radius: 10px; padding-left: 4px; }
-.tree-row.selected { box-shadow: none; }
+.tree-row { height: 30px; padding-left: 4px; }
 .pending { border-radius: 14px; border-color: transparent; }
 .inspector { padding: 18px 20px; }
 .inspector h4 { margin-top: 22px; }

@@ -1,13 +1,12 @@
 <script setup>
 import { SlidersHorizontal } from "lucide-vue-next";
-import { computed, onUnmounted, provide, ref, watch } from "vue";
-import { client } from "../client.js";
+import { computed, onUnmounted, ref, watch } from "vue";
+import { client, formatValue, hexColor, ValueInput } from "wgui";
 import ColorInput from "./ColorInput.vue";
 import NumericSettings from "./NumericSettings.vue";
 import ParamEditor from "./ParamEditor.vue";
-import ValueInput from "./ValueInput.vue";
-import { formatValue, hexColor, isNumeric } from "./format.js";
-import { editorSettings, useNumericEditor } from "./editors.js";
+import { isNumeric, parseParamInput } from "./paramInput.js";
+import { useNumericEditor } from "./editors.js";
 import { overrides, revert, revertRange } from "../config.js";
 
 const props = defineProps({ entry: Object });
@@ -25,7 +24,6 @@ const numericSettings = computed(() => ({
   ...editor.settings.value,
   configuredStep: editor.entries.value.step?.value,
 }));
-provide(editorSettings, numericSettings);
 const configuring = ref(false);
 const settingsButton = ref(null);
 const editedSettings = computed(() => Object.values(editor.entries.value).filter(({ id }) => overrides.params.has(id)));
@@ -89,7 +87,7 @@ async function commit(next) {
 </script>
 
 <template>
-  <div class="row" :class="{ invalid: error }">
+  <div class="row wgui-field" :class="{ invalid: error }">
     <label :title="`#${entry.id} · ${entry.type}`">{{ entry.name }}</label>
     <div class="value">
       <button
@@ -117,12 +115,14 @@ async function commit(next) {
           :type="entry.type"
           :value="value"
           :text="`&${link.name}`"
+          :parse="parseParamInput"
           :title="`${link.broken ? 'ссылка оборвана, последнее значение' : 'значение'}: ${formatValue(value, entry.type)}; своё значение снимает ссылку`"
           @commit="commit"
           @invalid="error = $event"
         />
       </div>
-      <ParamEditor v-else :type="entry.type" :rules="rules" :value="value" @commit="commit" @invalid="error = $event" />
+      <ParamEditor v-else :type="entry.type" :rules="rules" :value="value" :settings="numericSettings"
+        @commit="commit" @invalid="error = $event" />
       <button
         v-if="editor.available.value"
         ref="settingsButton"

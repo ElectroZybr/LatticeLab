@@ -14,7 +14,7 @@ void stems(const std::filesystem::path& folder, std::vector<std::string>& out) {
 }
 
 Stylesheets::Stylesheets(std::vector<std::filesystem::path> themes) {
-    themes_.push_back("default");
+    themes_.push_back(style);
     std::vector<std::string> snippets;
     for (const auto& folder : themes) {
         stems(folder, themes_);

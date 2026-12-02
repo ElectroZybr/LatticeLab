@@ -7,10 +7,15 @@
 
 Слой — инфраструктурные пакеты. Зависит от **Wgui** (`Wgui.api` — заголовок `PanelSet`, `Wgui.web` — сборка модуля) и
 Lattice. Нативного кода нет: `compose.cpp` только объявляет реализацию `PanelSet`.
+Инспектор через общий клиент Wgui читает настройки [ParamSettings](../param-settings/README.md)
+и переопределения [Serialization](../serialization/README.md). Привязка к экспортам, выбор поля,
+откат и сохранение вариантов находятся в этом пакете.
 
 ```text
 PanelSet:Lattice-wgui   в ветке Wgui; param web
 web/panels.js           панели tree и inspector
+web/controls/           редакторы экспортов и окно их настроек
+config/style.css        стили дерева и инспектора поверх общих стилей Wgui
 ```
 
 Сборка — `xmake build -y Lattice-wgui`, модуль собирает `Wgui.web` в `packages/lattice-wgui/web` корня приложения ([Wgui](../wgui/README.md#панели-пакетов)).

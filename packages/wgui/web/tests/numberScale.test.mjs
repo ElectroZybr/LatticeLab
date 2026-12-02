@@ -40,7 +40,7 @@ test("effective editor settings use the active value for relative sensitivity", 
   assert.equal(dragStep(undefined, true), 1);
   assert.equal(sliderStep(0, 20, undefined, false), 0.1);
   assert.equal(sliderStep(0, 20, undefined, true), 5);
-  assert.equal(sliderStep(0, 20, { configuredStep: 2 }, false), 10);
+  assert.equal(sliderStep(0, 20, 2, false), 10);
 });
 
 test("gesture values use the precision of their step and keep tiny ranges usable", () => {

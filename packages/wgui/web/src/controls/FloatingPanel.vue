@@ -3,7 +3,7 @@ const positions = new Map();
 </script>
 
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
 defineOptions({ inheritAttrs: false });
 const props = defineProps({
@@ -13,6 +13,7 @@ const props = defineProps({
 });
 const emit = defineEmits(["dismiss"]);
 const panel = ref(null);
+const owner = computed(() => props.anchor.closest("[data-wgui-package]"));
 const position = ref(null);
 const moving = ref(false);
 const margin = 4;
@@ -117,6 +118,8 @@ function finish(event) {
       ref="panel"
       v-bind="$attrs"
       class="floating-panel"
+      :data-wgui-package="owner?.dataset.wguiPackage"
+      :data-wgui-panel="owner?.dataset.wguiPanel"
       role="dialog"
       tabindex="-1"
       :aria-label="title"

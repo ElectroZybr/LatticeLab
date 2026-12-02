@@ -1,9 +1,16 @@
 import { createApp } from "vue";
-import "dockview-vue/dist/styles/dockview.css";
-import "./style.css";
+import "./vendor.css";
 import App from "./App.vue";
-import { themeWindow } from "./theme.js";
+import { loadStyles, themeWindow } from "./theme.js";
 
-themeWindow(window);
+async function start() {
+  themeWindow(window);
+  if (window.wguiStyles) await loadStyles();
+  else {
+    await import("../../config/style.css");
+    await import("../../config/standard.css");
+  }
+  createApp(App).mount("#root");
+}
 
-createApp(App).mount("#root");
+void start();

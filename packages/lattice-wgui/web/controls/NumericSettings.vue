@@ -1,8 +1,7 @@
 <script setup>
 import { computed, reactive, ref, watch } from "vue";
-import FloatingPanel from "./FloatingPanel.vue";
-import { formatValue } from "./format.js";
-import { dragSensitivity, dragStep, sliderStep, stepUnits } from "./numberScale.js";
+import { dragSensitivity, dragStep, FloatingPanel, formatValue, stepUnits } from "wgui";
+import { paramSliderStep } from "./paramInput.js";
 
 const props = defineProps({
   anchor: Object, title: String, type: String, rules: Object, value: Number, settings: Object, fields: Object,
@@ -19,7 +18,7 @@ const canUseLog = computed(() => props.rules.min > 0 && props.rules.min < props.
 const drafts = reactive({ step: null, sensitivity: null });
 const displayed = computed(() => {
   const integer = props.type === "int";
-  const step = bounded.value ? sliderStep(props.rules.min, props.rules.max, props.settings, integer) :
+  const step = bounded.value ? paramSliderStep(props.rules, props.settings, integer) :
     dragStep(props.settings, integer);
   return {
     step: formatValue(step || null, "float"),

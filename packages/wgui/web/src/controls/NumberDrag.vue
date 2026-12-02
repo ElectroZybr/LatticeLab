@@ -3,9 +3,11 @@ import { MoveHorizontal } from "lucide-vue-next";
 import { onBeforeUnmount, ref } from "vue";
 import ValueInput from "./ValueInput.vue";
 import { roundGesture } from "./format.js";
-import { dragSensitivity, dragStep } from "./numberScale.js";
 
-const props = defineProps({ type: String, rules: Object, value: Number, settings: Object });
+const props = defineProps({
+  value: Number, min: Number, max: Number, integer: Boolean, step: { type: Number, default: 0 },
+  sensitivity: { type: Number, required: true }, parse: Function,
+});
 const emit = defineEmits(["commit", "invalid"]);
 const preview = ref(null);
 let drag = null;
@@ -15,16 +17,16 @@ function start(event) {
   if (event.button !== 0 || drag || !Number.isFinite(props.value)) return;
   event.currentTarget.setPointerCapture(event.pointerId);
   const value = props.value;
-  const integer = props.type === "int";
+  const { integer } = props;
   drag = {
     id: event.pointerId,
     x: event.clientX,
     value,
     sent: value,
-    units: dragSensitivity(value, props.settings, integer),
-    step: dragStep(props.settings, integer),
-    min: props.rules.min ?? (integer ? Number.MIN_SAFE_INTEGER : -Number.MAX_VALUE),
-    max: props.rules.max ?? (integer ? Number.MAX_SAFE_INTEGER : Number.MAX_VALUE),
+    units: props.sensitivity,
+    step: props.step,
+    min: props.min ?? (integer ? Number.MIN_SAFE_INTEGER : -Number.MAX_VALUE),
+    max: props.max ?? (integer ? Number.MAX_SAFE_INTEGER : Number.MAX_VALUE),
     integer,
     view: event.currentTarget.ownerDocument.defaultView,
   };
@@ -79,8 +81,9 @@ onBeforeUnmount(() => {
       @lostpointercapture="finish"
     ><MoveHorizontal :size="16" /></span>
     <ValueInput
-      :type="type"
+      :type="integer ? 'int' : 'float'"
       :value="preview ?? value"
+      :parse="parse"
       @commit="emit('commit', $event)"
       @invalid="emit('invalid', $event)"
     />

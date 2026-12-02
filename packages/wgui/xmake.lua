@@ -13,8 +13,8 @@ target("Wgui.api")
     set_kind("headeronly")
     add_includedirs(".", {public = true})
 
--- A package with panels keeps only web/*.vue and web/panels.js; Wgui.web builds the module into web/ of the package
--- in the application root, and WGUI_PANELS tells its compose.cpp that path. The package also needs add_deps("Wgui.web").
+-- Wgui.web builds the package's web/ and stages its optional config/ in the application root.
+-- WGUI_PANELS tells compose.cpp the path to web/. The package also needs add_deps("Wgui.web").
 rule("wgui.panels")
     on_load(function (target)
         local web = path.join(path.relative(target:scriptdir(), os.projectdir()), "web")
@@ -44,6 +44,7 @@ target("Wgui.web")
         import("lib.detect.find_tool")
         import("lab.layout")
         local web = path.join(target:scriptdir(), "web")
+        layout.place(path.join(target:scriptdir(), "config"))
         local npm = function (args, envs)
             local found = assert(find_tool("npm"), "Wgui web assets require Node.js 22.12+ and npm")
             os.vrunv(found.program, args, {curdir = web, envs = envs})
@@ -53,13 +54,16 @@ target("Wgui.web")
             files = {path.join(web, "package-lock.json")}, changed = not os.isdir(path.join(web, "node_modules"))})
         local files = table.join(os.files(path.join(web, "src/**")), {
             path.join(web, "package.json"), path.join(web, "index.html"), path.join(web, "popout.html"),
-            path.join(web, "vite.config.js")
+            path.join(web, "vite.config.js"), path.join(target:scriptdir(), "config", "style.css"),
+            path.join(target:scriptdir(), "config", "standard.css")
         })
         depend.on_changed(function () npm({"run", "build"}, {WGUI_WEB_OUT = page}) end, {
             dependfile = target:dependfile("web"), files = files, changed = not os.isfile(path.join(page, "index.html"))})
         for _, panels in pairs(project.targets()) do
             if panels:rule("wgui.panels") then
                 local source = path.join(panels:scriptdir(), "web")
+                local config = path.join(panels:scriptdir(), "config")
+                if os.isdir(config) then layout.place(config) end
                 local out = path.join(layout.root(), path.relative(source, os.projectdir()))
                 depend.on_changed(function () npm({"run", "panels"}, {WGUI_PANELS = source, WGUI_PANELS_OUT = out}) end, {
                     dependfile = target:dependfile("panels-" .. panels:name()),

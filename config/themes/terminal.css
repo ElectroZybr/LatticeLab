@@ -15,6 +15,5 @@
 .dv-active-group .dv-tab.dv-active-tab .panel-tab-title::after { content: "]"; color: var(--accent); }
 button { background: none; border-style: dashed; }
 input[type="text"], input:not([type]), select { background: none; border-style: dashed; }
-.tree-row { border-radius: 0; }
-.tree-row.selected { background: var(--accent-dim); box-shadow: inset 2px 0 0 var(--accent); }
+.tree-row.selected > .tree-content::before { background: var(--accent-dim); }
 .inspector h4::before { content: "## "; }

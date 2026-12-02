@@ -6,9 +6,10 @@ export const panel = { kind: "inspector", title: "Инспектор", icon: Sli
 
 <script setup>
 import { computed, ref, watch } from "vue";
-import { client, overrides, saveVariant, useClient } from "wgui";
+import { client, useClient } from "wgui";
 import ActionRow from "./ActionRow.vue";
-import { ParamRow } from "wgui";
+import { overrides, saveVariant } from "./config.js";
+import ParamRow from "./controls/ParamRow.vue";
 
 const state = useClient();
 const node = ref(null);
@@ -63,7 +64,7 @@ watch(
   <p v-if="state.selected === null" class="hint">Выберите узел в дереве</p>
   <p v-else-if="error" class="hint error">{{ error }}</p>
   <p v-else-if="!node" class="hint">Загрузка…</p>
-  <div v-else :key="node.id" class="inspector">
+  <div v-else :key="node.id" class="inspector wgui-panel-content">
     <header>
       <b>{{ node.name || "root" }}</b>
       <span>{{ node.implementation || node.type }}</span>
@@ -74,17 +75,17 @@ watch(
       <template v-if="variantName === null">
         <button @click="variantName = ''">Сохранить как вариант…</button>
       </template>
-      <form v-else @submit.prevent="save">
+      <form v-else class="wgui-panel-toolbar" @submit.prevent="save">
         <input v-model="variantName" placeholder="имя варианта" autofocus @keydown.esc="variantName = null" />
         <button type="submit" :disabled="!variantName.trim()">Сохранить</button>
       </form>
       <p v-if="saveError" class="error">{{ saveError }}</p>
     </div>
-    <section v-if="params.length">
+    <section v-if="params.length" class="wgui-panel-section">
       <h4>Параметры</h4>
       <ParamRow v-for="entry in params" :key="entry.id" :entry="entry" />
     </section>
-    <section v-if="actions.length">
+    <section v-if="actions.length" class="wgui-panel-section">
       <h4>Действия</h4>
       <ActionRow v-for="entry in actions" :key="entry.id" :entry="entry" />
     </section>
