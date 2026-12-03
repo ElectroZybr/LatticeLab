@@ -108,6 +108,11 @@ Object resolve(NodeSystem& nodes, NodeId branch, const EditorSettings::Profile& 
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "ParamSettings",
+    .name = "Parameter Settings",
+    .description = "Numeric parameter editor settings: slider step, scale, and drag sensitivity profiles",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
     .version = {0, 1, 0},
     .implementations = implementations,
 };

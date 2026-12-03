@@ -17,6 +17,10 @@ constinit const Lattice::Implementation implementations[] = {
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "Lattice-wgui",
     .name = "Lattice panels",
+    .description = "Core Wgui panels for any Lattice runtime: node tree and export inspector",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
     .version = {0, 1, 0},
     .dependencies = {{.id = "Wgui"}},
     .implementations = implementations,

@@ -171,6 +171,11 @@ constinit const Lattice::Implementation implementations[] = {
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "ClassicMD",
+    .name = "Classical Molecular Dynamics",
+    .description = "Classical molecular dynamics simulation: atoms, vessel boundaries, force fields, integrators",
+    .author = "ElectroZybr",
+    .license = "GPL-3.0-only",
+    .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
     .dependencies = {{.id = "Nodes", .min = {1, 0, 0}}},
     .implementations = implementations,

@@ -430,6 +430,11 @@ constinit const Lattice::Implementation implementations[] = {
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "Nodes",
+    .name = "Nodes",
+    .description = "Machine resources (NUMA CPU, GPU, memory domains) and multi-node cluster networking",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
     .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}},
     .implementations = implementations,

@@ -5,6 +5,11 @@
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "CLI",
+    .name = "Command-Line Interface",
+    .description = "Interactive runtime console for tree navigation, parameters, actions, and remote sessions",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
 };
 

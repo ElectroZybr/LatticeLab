@@ -51,6 +51,10 @@ constinit const Lattice::Implementation implementations[] = {
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "Graphics-wgui",
     .name = "Graphics panels",
+    .description = "Wgui scene viewport panels and zero-copy GPU frame streaming for Graphics",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
     .version = {0, 1, 0},
     .dependencies = {{.id = "Wgui"}, {.id = "Graphics"}},
     .implementations = implementations,

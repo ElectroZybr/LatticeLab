@@ -3,6 +3,11 @@
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "Checks",
+    .name = "Checks",
+    .description = "Runtime checks and benchmark runner",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
 };
 

@@ -13,6 +13,10 @@
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "StdIo",
     .name = "Standard input/output",
+    .description = "Document IO (YAML, TOML, TSV, JSON), runtime configuration serializer, and autosave",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
 };
 

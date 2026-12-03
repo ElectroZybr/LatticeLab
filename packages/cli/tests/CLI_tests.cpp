@@ -13,6 +13,11 @@
 #include <type_traits>
 #include <Lattice/Composition.hpp>
 #include <Lattice/kernel/Context.hpp>
+#include <Lattice/kernel/DLLoader.hpp>
+#include <Lattice/kernel/PackageHost.hpp>
+#include <Lattice/kernel/PackageManager.hpp>
+#include <filesystem>
+#include <fstream>
 
 #include <cli/CLI.hpp>
 #include <cli/Command.hpp>
@@ -699,6 +704,63 @@ TEST(CLI_watchesTheJobAnActionStarted, Lattice::Fixture) {
         });
         REQUIRE((terminal->output.find("5/5") != std::string::npos), "the last line of the finished job");
         REQUIRE((terminal->output.find("Nothing to watch") != std::string::npos), "a command without a job");
+    }
+    runtime.nodes.ops.destroyBranch(rootId);
+}
+
+TEST(CLI_formatsPackageListAndInfo, Lattice::Fixture) {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto dir = std::filesystem::temp_directory_path() / ("cli_pkg_fmt_" + std::to_string(stamp));
+    struct Cleanup {
+        std::filesystem::path p;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove_all(p, ec);
+        }
+    } cleanup{dir};
+
+    std::filesystem::create_directories(dir / "Alpha");
+    std::ofstream(dir / "Alpha" / "package.toml") << "id = \"Alpha\"\nname = \"Alpha Pack\"\nversion = \"1.2.0\"\n";
+    std::filesystem::create_directories(dir / "Beta");
+    std::ofstream(dir / "Beta" / "package.toml") << "id = \"Beta\"\n"
+                                                 << "description = \"Beta extension pack\"\n"
+                                                 << "author = \"ElectroZybr\"\n"
+                                                 << "license = \"MIT\"\n"
+                                                 << "homepage = \"https://latticelab.dev\"\n"
+                                                 << "version = \"0.3.0\"\n"
+                                                 << "[dependencies]\nAlpha = \">=1.0.0 <2.0.0\"\n";
+
+    Context runtime;
+    const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
+    DLLoader dlLoader;
+    PackageManager packages(runtime.nodes, dlLoader);
+    packages.discover(dir);
+    packages.checkCandidates();
+    packages.loadCandidates();
+    {
+        PackageHost host(runtime.nodes, packages, rootId);
+        ::NodeBuild root{rootId, runtime.nodes};
+        auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
+        terminal->lines = {"/Packages/list", "/Packages/info Beta", "/Packages/list | grep Alpha"};
+        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
+        cli->setTerminals({terminal.get()});
+        cli->run([&] { cli->processCommands(); });
+
+        const std::string plain = std::regex_replace(terminal->output, std::regex("\033\\[[0-9;]*m"), "");
+        REQUIRE((plain.find("Package") != std::string::npos && plain.find("Version") != std::string::npos &&
+                 plain.find("Author") != std::string::npos && plain.find("License") != std::string::npos),
+                "list must render a table header with author and license");
+        REQUIRE((plain.find("Alpha") != std::string::npos && plain.find("1.2.0") != std::string::npos),
+                "list must show package id and version");
+        REQUIRE((plain.find("● loaded") != std::string::npos), "list must show formatted status dot");
+        REQUIRE((plain.find("Dependencies:") != std::string::npos && plain.find(">=1.0.0 <2.0.0") != std::string::npos),
+                "info must render dependency version range without breaking markup");
+        REQUIRE((plain.find("Beta extension pack") != std::string::npos &&
+                 plain.find("ElectroZybr") != std::string::npos && plain.find("MIT") != std::string::npos &&
+                 plain.find("https://latticelab.dev") != std::string::npos),
+                "info must show description, author, license and homepage");
+        REQUIRE((plain.find("data-only") != std::string::npos), "info must describe package kind");
+        REQUIRE((plain.find("hasComposition") == std::string::npos), "raw object keys must not leak to terminal");
     }
     runtime.nodes.ops.destroyBranch(rootId);
 }

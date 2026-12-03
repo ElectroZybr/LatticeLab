@@ -30,6 +30,11 @@ constinit const Lattice::Implementation implementations[] = {
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "Shell",
+    .name = "Shell",
+    .description = "Native desktop window (GLFW), input routing, keybindings, and host render loop",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
     .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}, {.id = "Graphics", .min = {1, 0, 0}}},
     .implementations = implementations,
@@ -54,7 +59,7 @@ extern "C" void compose(NodeBuild root) {
         },
         {"path"});
 
-    root.addSlot<WindowAPI>("window");          // filled from the implementations of WindowAPI
+    root.addSlot<WindowAPI>("window");               // filled from the implementations of WindowAPI
     root.compose("Graphics::WindowFrame", "render"); // the frame of the window: a viewport of the scene
 
     auto loop = root.construct<WindowSystem>(router);

@@ -261,6 +261,11 @@ constinit const Lattice::Implementation implementations[] = {
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "Graphics",
+    .name = "Graphics",
+    .description = "3D scene rendering over WebGPU: viewports, cameras, lighting, spheres, meshes, and boundaries",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
     .dependencies = {{.id = "Nodes", .min = {1, 0, 0}}},
     .implementations = implementations,

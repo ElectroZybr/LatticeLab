@@ -84,6 +84,10 @@ constinit const Lattice::Implementation implementations[] = {
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "Wgui",
     .name = "Web GUI",
+    .description = "Electron/Vue dockable workspace, WebSocket runtime bridge, layouts, and shared GPU frames",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
     .version = {0, 1, 0},
     .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}},
     .implementations = implementations,

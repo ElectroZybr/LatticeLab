@@ -7,6 +7,11 @@
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "Theme",
+    .name = "Theme",
+    .description = "Application appearance: shared color palette for CLI and Wgui, CSS themes, and snippets",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
 };
 
