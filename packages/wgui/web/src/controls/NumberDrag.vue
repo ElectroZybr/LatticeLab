@@ -1,36 +1,68 @@
 <script setup>
-import { MoveHorizontal } from "lucide-vue-next";
 import { onBeforeUnmount, ref } from "vue";
 import ValueInput from "./ValueInput.vue";
 import { roundGesture } from "./format.js";
 
 const props = defineProps({
   value: Number, min: Number, max: Number, integer: Boolean, step: { type: Number, default: 0 },
-  sensitivity: { type: Number, required: true }, parse: Function,
+  sensitivity: { type: Number, required: true }, label: String, parse: Function, commitOnRelease: Boolean,
+  relativePointer: Boolean,
 });
 const emit = defineEmits(["commit", "invalid"]);
 const preview = ref(null);
 let drag = null;
 let frame = null;
+const DragThreshold = 3;
 
 function start(event) {
   if (event.button !== 0 || drag || !Number.isFinite(props.value)) return;
-  event.currentTarget.setPointerCapture(event.pointerId);
+  const target = event.target;
+  const input = target.tagName === "INPUT";
+  if (input && target.ownerDocument.activeElement === target) return;
+  target.setPointerCapture(event.pointerId);
   const value = props.value;
   const { integer } = props;
   drag = {
     id: event.pointerId,
     x: event.clientX,
-    value,
+    initial: value,
+    offset: 0,
     sent: value,
     units: props.sensitivity,
     step: props.step,
     min: props.min ?? (integer ? Number.MIN_SAFE_INTEGER : -Number.MAX_VALUE),
     max: props.max ?? (integer ? Number.MAX_SAFE_INTEGER : Number.MAX_VALUE),
     integer,
-    view: event.currentTarget.ownerDocument.defaultView,
+    target,
+    view: target.ownerDocument.defaultView,
+    input,
+    moved: false,
+    locked: false,
   };
-  preview.value = value;
+}
+
+function lockPointer(gesture) {
+  const { target } = gesture;
+  const owner = target.ownerDocument;
+  if (!target.requestPointerLock || owner.pointerLockElement) return;
+  function changed() {
+    if (owner.pointerLockElement === target) {
+      gesture.locked = true;
+      schedulePublish();
+    } else if (gesture.locked) {
+      stop(true);
+    }
+  }
+  owner.addEventListener("pointerlockchange", changed);
+  gesture.unlock = () => {
+    owner.removeEventListener("pointerlockchange", changed);
+    if (owner.pointerLockElement === target) owner.exitPointerLock();
+  };
+  const requested = target.requestPointerLock();
+  // The button can be released before the browser finishes locking the pointer.
+  requested?.then(() => {
+    if (drag?.target !== target && owner.pointerLockElement === target) owner.exitPointerLock();
+  }).catch(() => {});
 }
 
 function publish() {
@@ -41,47 +73,63 @@ function publish() {
 }
 
 function move(event) {
-  if (event.pointerId !== drag?.id || event.clientX === drag.x) return;
+  if (event.pointerId !== drag?.id) return;
+  const delta = drag.locked ? event.movementX : event.clientX - drag.x;
+  if (!drag.moved) {
+    if (Math.abs(delta) < DragThreshold) return;
+    drag.moved = true;
+    if (drag.input) drag.target.blur();
+    if (props.relativePointer && event.pointerType === "mouse" && event.type === "pointermove") lockPointer(drag);
+  }
+  drag.x = event.clientX;
+  if (!delta) return;
   const speed = event.altKey ? 0.1 : event.shiftKey ? 10 : 1;
   const units = drag.units * speed;
-  const next = drag.value + (event.clientX - drag.x) * units;
-  drag.x = event.clientX;
-  drag.value = Math.max(drag.min, Math.min(drag.max, next));
-  const index = drag.step ? drag.value / drag.step : 0;
-  const snapped = drag.step && Number.isFinite(index) ? Math.round(index) * drag.step : drag.value;
+  drag.offset += delta * units;
+  const bounded = Math.max(drag.min, Math.min(drag.max, drag.initial + drag.offset));
+  const index = drag.step ? bounded / drag.step : 0;
+  const snapped = drag.step && Number.isFinite(index) ? Math.round(index) * drag.step : bounded;
   const value = drag.integer ? Math.round(snapped) : roundGesture(snapped, drag.step || units);
   preview.value = Math.max(drag.min, Math.min(drag.max, value));
-  if (frame === null) frame = drag.view.requestAnimationFrame(publish);
+  schedulePublish();
+}
+
+const live = () => !props.commitOnRelease && (!props.relativePointer || drag.locked);
+
+function schedulePublish() {
+  if (live() && frame === null) frame = drag.view.requestAnimationFrame(publish);
 }
 
 function finish(event) {
   if (event.pointerId !== drag?.id) return;
-  if (event.type === "pointerup") move(event);
+  const released = event.type === "pointerup";
+  if (released && !drag.locked) move(event);
+  stop(live() || released);
+}
+
+function stop(commit) {
   if (frame !== null) drag.view.cancelAnimationFrame(frame);
-  publish();
+  if (commit && drag.moved) publish();
+  frame = null;
+  const { unlock } = drag;
   drag = null;
   preview.value = null;
+  unlock?.();
 }
 
 onBeforeUnmount(() => {
-  if (frame !== null) drag.view.cancelAnimationFrame(frame);
+  if (drag) stop(false);
 });
 </script>
 
 <template>
-  <div class="number-drag" :class="{ dragging: preview !== null }">
-    <span
-      class="number-drag-handle"
-      title="Потяните для изменения. Alt — точнее, Shift — быстрее"
-      aria-hidden="true"
-      @pointerdown="start"
-      @pointermove="move"
-      @pointerup="finish"
-      @pointercancel="finish"
-      @lostpointercapture="finish"
-    ><MoveHorizontal :size="16" /></span>
+  <div class="number-drag" :class="{ dragging: preview !== null }"
+    :title="commitOnRelease ? 'Применить при отпускании. Alt — точнее, Shift — быстрее' : 'Потяните для изменения. Alt — точнее, Shift — быстрее'"
+    @pointerdown="start" @pointermove="move" @pointerup="finish" @pointercancel="finish" @lostpointercapture="finish">
+    <span v-if="label" class="number-drag-handle" aria-hidden="true">{{ label }}</span>
     <ValueInput
       :type="integer ? 'int' : 'float'"
+      :aria-label="label"
       :value="preview ?? value"
       :parse="parse"
       @commit="emit('commit', $event)"

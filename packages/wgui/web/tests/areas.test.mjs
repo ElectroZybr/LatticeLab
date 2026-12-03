@@ -1,6 +1,7 @@
 import assert from "node:assert";
 import { test } from "node:test";
-import { decodeAreas, drag, edgeGrab, encodeAreas, fitAreas, grabAt, linesOf, removeArea, scaleAreas, snap, splitArea, tearsOf, withEmpties } from "../src/areas.js";
+import { drag, edgeGrab, fitAreas, grabAt, linesOf, removeArea, scaleAreas, snap, splitArea, tearsOf, withEmpties } from "../src/areas.js";
+import { sideSource, updateAreaLinks } from "../src/areaLinks.js";
 
 const minimum = (area) => (area.group === null ? 0 : 100);
 const size = { width: 1000, height: 800 };
@@ -124,10 +125,78 @@ test("letting go near a panel joins it; a torn piece does not go back", () => {
     { id: "R", x: 306, y: 0, w: 694, h: 800, group: "R" },
   ];
   const grab = grabAt(panels, size, "x", 300, 100);
-  assert.equal(snap(panels, grab, 0, 8), 6);
+  assert.equal(snap(panels, grab, 0, 8, { size }), 6);
   const torn = grabAt(cross(), size, "x", 500, 100, "tear");
   const pulled = move(cross(), torn, 5);
-  assert.equal(snap(pulled.panels, torn, 5, 8, torn.pos), 0);
+  assert.equal(snap(panels, grab, 0, 6), 6);
+  assert.equal(snap(panels, grab, 0, 5), 0);
+  assert.equal(snap(panels, grab, 0, 0), 0);
+  assert.equal(snap(panels, grab, 0, 8, { max: 304 }), 0);
+  assert.equal(snap(pulled.panels, torn, 5, 8, { from: torn.pos }), 0);
+});
+
+test("release snaps a reachable side to any window border within the threshold", () => {
+  const panels = [{ id: "P", name: "P", x: 20, y: 20, w: 940, h: 750, group: "P" }];
+  for (const [axis, trailing, border] of [["x", false, 0], ["x", true, size.width], ["y", false, 0], ["y", true, size.height]]) {
+    const grab = edgeGrab(panels, size, "P", axis, trailing);
+    const direction = trailing ? 1 : -1;
+    const release = (gap) => move(panels, grab, border - grab.pos - direction * gap, { push: false });
+    const near = release(6);
+    const far = release(9);
+    assert.equal(grab.pos + near.applied, border - direction * 6);
+    assert.equal(snap(far.panels, grab, far.applied, 8, { size }), 0);
+    assert.equal(snap(near.panels, grab, near.applied, 0, { size }), 0);
+    const blocked = trailing ? { max: border - 1 } : { min: 1 };
+    assert.equal(snap(near.panels, grab, near.applied, 8, { size, ...blocked }), 0);
+    const offset = snap(near.panels, grab, near.applied, 8, { size });
+    assert.equal(offset, direction * 6);
+    assert.equal(snap(near.panels, grab, near.applied, 6, { size }), offset);
+    const snapped = move(panels, grab, near.applied + offset, { push: false });
+    assert.equal(grab.pos + snapped.applied, border);
+    assert.deepEqual(updateAreaLinks(panels, snapped.panels)[0].links, {});
+  }
+});
+
+test("a facing panel before the window border stops the snap at the panel", () => {
+  const panels = [
+    { id: "L", name: "L", x: 0, y: 0, w: 994, h: 800, group: "L" },
+    { id: "R", name: "R", x: 997, y: 0, w: 3, h: 800, group: "R" },
+  ];
+  const grab = edgeGrab(panels, size, "L", "x", true);
+  const max = grab.pos + move(panels, grab, size.width, { push: false }).applied;
+  assert.equal(snap(panels, grab, 0, 8, { size, max }), 3);
+  const contact = move(panels, grab, 3, { push: false });
+  assert.equal(snap(contact.panels, grab, contact.applied, 8, { size, max }), 0);
+  assert.equal(byId(updateAreaLinks(panels, contact.panels), "R").links.left, "L.right");
+});
+
+test("contact holds the neighbor until release, then the linked sides move together to their minimum", () => {
+  const panels = [
+    { id: "L", name: "L", x: 0, y: 0, w: 300, h: 800, group: "L" },
+    { id: "R", name: "R", x: 600, y: 0, w: 400, h: 800, group: "R" },
+  ];
+  const grab = grabAt(panels, size, "x", 300, 100);
+  const contact = move(panels, grab, 500, { push: false });
+  assert.equal(contact.applied, 300);
+  assert.equal(contact.blocker, null, "contact cannot fold a neighboring panel");
+  assert.deepEqual(box(byId(contact.panels, "R")), box(panels[1]));
+  assert.equal(snap(contact.panels, grab, contact.applied, 0), 0);
+  const joined = updateAreaLinks(panels, contact.panels);
+  assert.equal(byId(joined, "R").links.left, "L.right");
+
+  const source = (edge, axis) => sideSource(byId(joined, edge.id), axis, edge.trailing);
+  const common = grabAt(joined, size, "x", 600, 100, "line", () => false, source);
+  const moved = move(joined, common, 500, { push: false });
+  assert.deepEqual([byId(moved.panels, "L").w, byId(moved.panels, "R").x, byId(moved.panels, "R").w], [900, 900, 100]);
+  assert.equal(moved.blocker.id, "R");
+});
+
+test("the snap threshold excludes corner-only contact", () => {
+  const panels = [
+    { id: "L", x: 0, y: 0, w: 300, h: 400, group: "L" },
+    { id: "R", x: 306, y: 400, w: 694, h: 400, group: "R" },
+  ];
+  assert.equal(snap(panels, grabAt(panels, size, "x", 300, 100), 0, 8), 0);
 });
 
 test("an edge with what it faces within its side: they follow it", () => {
@@ -155,16 +224,6 @@ test("a split keeps tiling", () => {
 test("scaling keeps areas meeting", () => {
   const areas = scaleAreas(settle(besideEmpty()), size, { width: 777, height: 613 });
   tiles(areas, 777, 613);
-});
-
-test("the text survives a round trip", () => {
-  const text = encodeAreas(cross().map((area, index) => ({ ...area, group: index === 3 ? null : area.group })), 1000, 800, (area) => `${area.id}-1`);
-  const decoded = decodeAreas(text);
-  assert.equal(decoded.width, 1000);
-  assert.deepEqual(box(decoded.areas[1]), [500, 0, 500, 400]);
-  assert.equal(decoded.areas[0].content, "A-1");
-  assert.equal(decoded.areas[3].content, "");
-  assert.throws(() => decodeAreas("areas 0x0|a"));
 });
 
 test("a window size change keeps folded strips, minimums and comes back exactly", () => {

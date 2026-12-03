@@ -1,0 +1,28 @@
+# Навигация и детали в левой колонке, сцена и нижняя группа в рабочей области.
+[Wgui.layout.LayoutWindow.main]
+monitor = "primary"
+root = "workspace"
+backgrounds = ["scene"]
+
+[Wgui.layout.LayoutWindow.main.splits.workspace]
+axis = "columns"
+areas = ["sidebar", "workbench"]
+weights = [3, 8]
+
+[Wgui.layout.LayoutWindow.main.splits.sidebar]
+axis = "rows"
+areas = ["navigation", "details"]
+weights = [3, 2]
+
+[Wgui.layout.LayoutWindow.main.splits.workbench]
+axis = "rows"
+areas = ["scene", "activity"]
+weights = [3, 1]
+
+[Wgui.layout.LayoutGroup.navigation]
+tabs = "icons"
+
+[Wgui.layout.LayoutGroup.details]
+tabs = "title"
+
+[Wgui.layout.LayoutGroup.activity]

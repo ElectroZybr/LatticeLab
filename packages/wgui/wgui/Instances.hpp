@@ -31,14 +31,14 @@ public:
     bool has(std::string_view type, const std::string& name) const { return child(type, name).has_value(); }
     // The children of a child, e.g. of a panel; none while it is not there.
     std::optional<Instances> under(std::string_view type, const std::string& name) const;
+    Lattice::NodeId id() const noexcept { return owner_; }
+    std::optional<Lattice::NodeId> child(std::string_view type, std::string_view name) const;
 
 private:
     Lattice::NodeSystem& nodes_;
     ExportsView exports_;
     Lattice::TreeView tree_;
     Lattice::NodeId owner_;
-
-    std::optional<Lattice::NodeId> child(std::string_view type, std::string_view name) const;
 };
 
 }

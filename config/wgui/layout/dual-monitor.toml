@@ -1,0 +1,48 @@
+# Часть групп из wide перенесена во второе окно.
+[Wgui.layout.LayoutWindow.main]
+monitor = "primary"
+root = "workspace"
+backgrounds = ["scene"]
+
+[Wgui.layout.LayoutWindow.main.splits.workspace]
+axis = "rows"
+areas = ["body", "activity"]
+weights = [4, 1]
+
+[Wgui.layout.LayoutWindow.main.splits.body]
+axis = "columns"
+areas = ["navigation", "scene"]
+weights = [2, 8]
+
+[Wgui.layout.LayoutWindow.aux]
+monitor = "secondary"
+root = "workspace"
+
+[Wgui.layout.LayoutWindow.aux.splits.workspace]
+axis = "rows"
+areas = ["overview", "upper", "lower", "output"]
+weights = [1, 4, 3, 1]
+
+[Wgui.layout.LayoutWindow.aux.splits.upper]
+axis = "columns"
+areas = ["details", "tools", "context"]
+weights = [3, 2, 3]
+
+[Wgui.layout.LayoutWindow.aux.splits.lower]
+axis = "columns"
+areas = ["preview", "history"]
+weights = [3, 2]
+
+[Wgui.layout.LayoutGroup.navigation]
+tabs = "icons"
+
+[Wgui.layout.LayoutGroup.details]
+tabs = "title"
+
+[Wgui.layout.LayoutGroup.overview]
+[Wgui.layout.LayoutGroup.tools]
+[Wgui.layout.LayoutGroup.context]
+[Wgui.layout.LayoutGroup.preview]
+[Wgui.layout.LayoutGroup.activity]
+[Wgui.layout.LayoutGroup.history]
+[Wgui.layout.LayoutGroup.output]

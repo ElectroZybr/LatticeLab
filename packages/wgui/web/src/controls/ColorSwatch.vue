@@ -118,14 +118,19 @@ onBeforeUnmount(() => close());
 // Saturation across, brightness up the square; hue down the strip. The pointer is held while dragging.
 function drag(event, at) {
   const area = event.currentTarget;
+  const box = area.getBoundingClientRect();
+  const { pointerId } = event;
   const move = (e) => {
-    const box = area.getBoundingClientRect();
+    if (e.pointerId !== pointerId) return;
     const clamp = (x) => Math.max(0, Math.min(1, x));
     pick(at(clamp((e.clientX - box.left) / box.width), clamp((e.clientY - box.top) / box.height)));
   };
   area.setPointerCapture(event.pointerId);
   area.onpointermove = move;
-  area.onpointerup = () => (area.onpointermove = area.onpointerup = null);
+  area.onlostpointercapture = (e) => {
+    if (e.pointerId !== pointerId) return;
+    area.onpointermove = area.onlostpointercapture = null;
+  };
   move(event);
 }
 const dragSv = (event) => drag(event, (x, y) => ({ ...hsv.value, s: x, v: 1 - y }));

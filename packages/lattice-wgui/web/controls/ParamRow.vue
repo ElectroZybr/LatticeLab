@@ -1,23 +1,40 @@
 <script setup>
-import { SlidersHorizontal } from "lucide-vue-next";
-import { computed, onUnmounted, ref, watch } from "vue";
-import { client, formatValue, hexColor, ValueInput } from "wgui";
-import ColorInput from "./ColorInput.vue";
+import { SlidersHorizontal, Unlink2 } from "lucide-vue-next";
+import { computed, ref, watch } from "vue";
+import { client, formatValue } from "wgui";
 import NumericSettings from "./NumericSettings.vue";
 import ParamEditor from "./ParamEditor.vue";
-import { isNumeric, parseParamInput } from "./paramInput.js";
+import ParamReferences from "./ParamReferences.vue";
+import { isNumeric } from "./paramInput.js";
 import { useNumericEditor } from "./editors.js";
 import { overrides, revert, revertRange } from "../config.js";
 
-const props = defineProps({ entry: Object });
-const value = ref(props.entry.value);
-const link = ref(props.entry.link ?? null); // the export it follows: `&bg`
+const props = defineProps({ entry: Object, referenceTarget: Boolean });
+const emit = defineEmits(["navigate"]);
+const value = computed(() => props.entry.value);
+const link = computed(() => props.entry.link ?? null);
+const hasReferences = computed(() => !link.value && props.entry.referenceCount > 0);
+const through = computed(() => link.value?.through);
+const unavailable = computed(() => Boolean(link.value && through.value?.state !== "ready"));
+const linkStatus = {
+  ready: "Источник значения",
+  broken: "Цель недоступна, показано последнее значение",
+  stale: "Источник изменился, показано последнее принятое значение",
+  incompatible: "Цель находится вне общей границы раскладки",
+};
+const linkTitle = computed(() => link.value &&
+  `${linkStatus[through.value?.state] ?? linkStatus.broken}\n${through.value?.path ?? link.value.name}`);
 const error = ref(null);
-const appliedRange = ref(null);
-const rules = computed(() => appliedRange.value
-  ? { ...props.entry.rules, min: appliedRange.value[0], max: appliedRange.value[1] }
-  : props.entry.rules);
-watch(() => props.entry.rules, () => { appliedRange.value = null; });
+const rules = computed(() => props.entry.rules);
+const valueRules = computed(() => props.entry.effectiveRange
+  ? { ...rules.value, min: props.entry.effectiveRange[0], max: props.entry.effectiveRange[1] }
+  : rules.value);
+const fieldTitle = computed(() => {
+  const { id, type, effectiveRange } = props.entry;
+  if (!effectiveRange) return `#${id} · ${type}`;
+  const { min, max } = valueRules.value;
+  return `Допустимый диапазон ${formatValue(min, type)}…${formatValue(max, type)}`;
+});
 const canEditNumber = () => isNumeric(props.entry.type) && !props.entry.rules.choices;
 const editor = useNumericEditor(() => props.entry.id, canEditNumber);
 const numericSettings = computed(() => ({
@@ -36,8 +53,6 @@ async function setRange(range) {
   const clamp = Number.isFinite(current) && next !== current;
   if (clamp && link.value) throw { message: "Значение связанного параметра выходит за новые границы" };
   await client.request("set", { id: props.entry.id, value: { range, ...(clamp ? { value: next } : {}) } });
-  appliedRange.value = range;
-  if (clamp && value.value === current) value.value = next;
   await editor.refresh();
 }
 
@@ -51,12 +66,6 @@ function closeSettings(reason) {
   configuring.value = false;
   if (reason !== "outside") settingsButton.value?.focus({ preventScroll: true });
 }
-onUnmounted(
-  client.watch(props.entry.id, (next, followed) => {
-    value.value = next;
-    if (followed !== undefined) link.value = followed;
-  }),
-);
 
 // The user's value differs from what the configuration gives: ↺ goes back to it.
 const configured = computed(() =>
@@ -76,52 +85,61 @@ async function back() {
   }
 }
 
-async function commit(next) {
+async function write(op, fields = {}) {
   try {
-    await client.request("set", { id: props.entry.id, value: next });
+    await client.request(op, { id: props.entry.id, ...fields });
     error.value = null;
+    return true;
   } catch (failure) {
     error.value = failure;
+    return false;
   }
+}
+
+function commit(next, initialSource) {
+  const source = through.value?.source ?? null;
+  if (initialSource !== undefined && initialSource !== source) return;
+  if (typeof next === "string" && next.startsWith("&")) {
+    if (props.entry.effectiveRange) return write("rebindSide", { path: next.slice(1) });
+    return write("set", { value: next });
+  }
+  if (!link.value) return write("set", { value: next });
+  if (!unavailable.value) return write("setLinked", { source, value: next });
+  error.value = { message: "Укажите новый путь ссылки или отвяжите параметр" };
 }
 </script>
 
 <template>
-  <div class="row wgui-field" :class="{ invalid: error }">
-    <label :title="`#${entry.id} · ${entry.type}`">{{ entry.name }}</label>
+  <div class="row wgui-field" :data-param-id="entry.id" :tabindex="referenceTarget ? -1 : undefined"
+    :class="{ invalid: error, 'linked-param': link, 'broken-param': unavailable }">
+    <div class="param-label">
+      <label class="param-name" :title="fieldTitle">{{ entry.name }}</label>
+      <ParamReferences v-if="hasReferences" :id="entry.id" :name="entry.name" :count="entry.referenceCount"
+        @navigate="emit('navigate', $event)" />
+    </div>
     <div class="value">
-      <button
-        v-if="overrides.available"
-        class="revert"
-        :class="{ hidden: !configured }"
-        :disabled="!configured"
-        :title="configured ? `Вернуть значение из конфига: ${configuredText}` : ''"
-        @click="back"
-      >
-        ↺
-      </button>
-      <ColorInput
-        v-if="entry.type === 'string' && hexColor(value) && (link || !entry.rules.choices)"
-        :value="value"
-        :link="link"
-        :defer="Boolean(entry.rules.choices)"
-        @commit="commit"
-        @invalid="error = $event"
-      />
-      <div v-else-if="link" class="color">
-        <ValueInput
-          class="linked"
-          :class="{ broken: link.broken }"
-          :type="entry.type"
-          :value="value"
-          :text="`&${link.name}`"
-          :parse="parseParamInput"
-          :title="`${link.broken ? 'ссылка оборвана, последнее значение' : 'значение'}: ${formatValue(value, entry.type)}; своё значение снимает ссылку`"
-          @commit="commit"
-          @invalid="error = $event"
-        />
-      </div>
-      <ParamEditor v-else :type="entry.type" :rules="rules" :value="value" :settings="numericSettings"
+      <span class="param-action">
+        <button
+          v-if="link"
+          type="button"
+          class="revert unlink"
+          :title="`Отвязать и оставить текущее значение\n${linkTitle}`"
+          aria-label="Отвязать и оставить текущее значение"
+          @click="write('unlink')"
+        ><Unlink2 :size="14" aria-hidden="true" /></button>
+        <button
+          v-else-if="overrides.available && configured"
+          type="button"
+          class="revert"
+          :title="`Вернуть значение из конфига: ${configuredText}`"
+          @click="back"
+        >
+          ↺
+        </button>
+      </span>
+      <ParamEditor :key="through?.source ?? entry.id" :type="entry.type" :rules="valueRules" :value="value" :settings="numericSettings"
+        :commit-on-release="entry.commitOnRelease" :relative-pointer="entry.relativePointer"
+        :link-title="linkTitle || undefined" :source="through?.source" :unavailable="unavailable"
         @commit="commit" @invalid="error = $event" />
       <button
         v-if="editor.available.value"
@@ -140,16 +158,16 @@ async function commit(next) {
       :anchor="settingsButton"
       :title="`settings:${entry.name}`"
       :type="entry.type"
-      :rules="rules"
+      :rules="valueRules"
       :value="value"
       :settings="numericSettings"
       :fields="editor.entries.value"
       :save="editor.save"
-      :set-range="setRange"
+      :set-range="entry.effectiveRange ? undefined : setRange"
       :revert="editedRange || editedSettings.length ? revertEditor : undefined"
       @dismiss="closeSettings"
     />
-    <div v-if="error" class="error">
+    <div v-if="error && error.code !== 'Range'" class="error">
       {{ error.message }}<template v-if="error.expected?.length"> · ожидается: {{ error.expected.join(", ") }}</template>
     </div>
   </div>

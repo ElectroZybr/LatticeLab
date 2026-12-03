@@ -1,5 +1,5 @@
 // Collapsing a group of the grid to the strip of its tabs, by a click on a tab or by dragging a sash past the minimum.
-import { isHole, placeBetween, placeOf } from "./gridText.js";
+import { isHole, placeBetween, placeOf } from "./dockGrid.js";
 import { pinContent, tween as moveLayout, unpinContent } from "./motion.js";
 import { PanelMinimum } from "./registry.js";
 

@@ -2,75 +2,79 @@
 import { computed } from "vue";
 import { dragSensitivity, dragStep, hexColor, NumberDrag, NumberSlider, ValueInput } from "wgui";
 import ColorInput from "./ColorInput.vue";
-import { isNumeric, paramSliderStep, parseParamInput, vectorSize } from "./paramInput.js";
+import { axes, isNumeric, isScalar, paramSliderStep, parseParamInput, vectorSize } from "./paramInput.js";
 
-const props = defineProps({ type: String, rules: Object, value: null, settings: Object });
+const props = defineProps({
+  type: String, rules: Object, value: null, settings: Object, commitOnRelease: Boolean,
+  relativePointer: Boolean, linkTitle: String, source: Number, unavailable: Boolean,
+});
 const emit = defineEmits(["commit", "invalid"]);
 
 const size = computed(() => vectorSize(props.type));
 const integer = computed(() => props.type === "int");
-const percent = computed(() => isNumeric(props.type) ?
+const numbers = computed(() => size.value ? (props.value ?? Array(size.value).fill(0)) : [props.value]);
+const percent = computed(() => isScalar(props.type) ?
   paramSliderStep(props.rules, props.settings, integer.value) : 0);
 
 function commitComponent(index, component) {
-  const current = props.value ?? Array(size.value).fill(0);
-  emit("commit", current.map((old, i) => (i === index ? component : old)));
+  emit("commit", size.value ? numbers.value.map((old, i) => (i === index ? component : old)) : component);
 }
 
 function commitChoice(text) {
-  emit("commit", isNumeric(props.type) ? Number(text) : text);
+  emit("commit", isScalar(props.type) ? Number(text) : text);
 }
+
+const forward = (...args) => emit("commit", ...args);
 </script>
 
 <template>
-  <select v-if="rules.choices" :value="String(value ?? '')" @change="commitChoice($event.target.value)">
-    <option v-for="choice in rules.choices" :key="String(choice)">{{ choice }}</option>
-  </select>
-  <input v-else-if="type === 'bool'" type="checkbox" :checked="!!value" @change="emit('commit', $event.target.checked)" />
   <ColorInput
-    v-else-if="type === 'string' && hexColor(value)"
+    v-if="type === 'string' && hexColor(value) && (!rules.choices || unavailable)"
     :value="value"
-    @commit="emit('commit', $event)"
+    :title="linkTitle"
+    :source="source"
+    :unavailable="unavailable"
+    @commit="forward"
     @invalid="emit('invalid', $event)"
   />
-  <div v-else-if="size" class="vector">
-    <ValueInput
-      v-for="index in size"
-      :key="index"
-      type="float"
-      :value="value?.[index - 1]"
-      :width="64"
-      :parse="parseParamInput"
-      @commit="commitComponent(index - 1, $event)"
-      @invalid="emit('invalid', $event)"
-    />
-  </div>
-  <div v-else-if="percent" class="range">
+  <ValueInput v-else-if="unavailable" :title="linkTitle" :type="type" :value="value" :parse="parseParamInput"
+    @commit="forward" @invalid="emit('invalid', $event)" />
+  <select v-else-if="rules.choices" :title="linkTitle" :value="String(value ?? '')" @change="commitChoice($event.target.value)">
+    <option v-for="choice in rules.choices" :key="String(choice)">{{ choice }}</option>
+  </select>
+  <input v-else-if="type === 'bool'" type="checkbox" :title="linkTitle" :checked="!!value" @change="emit('commit', $event.target.checked)" />
+  <div v-else-if="isNumeric(type)" :class="{ vector: size, range: percent }">
     <NumberSlider
+      v-if="isScalar(type)"
       :value="value"
       :min="rules.min"
       :max="rules.max"
       :step-percent="percent"
       :scale="settings?.scale"
       :integer="integer"
+      :commit-on-release="commitOnRelease"
+      :title="linkTitle"
       @commit="emit('commit', $event)"
     />
-    <ValueInput :type="type" :value="value" :width="68" :parse="parseParamInput"
-      @commit="emit('commit', $event)" @invalid="emit('invalid', $event)" />
+    <NumberDrag
+      v-for="(number, index) in numbers"
+      :key="index"
+      :value="number"
+      :label="size ? axes[index] : undefined"
+      v-bind="linkTitle ? { title: linkTitle } : {}"
+      :min="rules.min"
+      :max="rules.max"
+      :integer="integer"
+      :step="dragStep(settings, integer)"
+      :sensitivity="dragSensitivity(number, settings, integer)"
+      :parse="size ? undefined : parseParamInput"
+      :commit-on-release="commitOnRelease"
+      :relative-pointer="relativePointer"
+      @commit="commitComponent(index, $event)"
+      @invalid="emit('invalid', $event)"
+    />
   </div>
-  <NumberDrag
-    v-else-if="isNumeric(type) && (rules.min == null || rules.max == null)"
-    :value="value"
-    :min="rules.min"
-    :max="rules.max"
-    :integer="integer"
-    :step="dragStep(settings, integer)"
-    :sensitivity="dragSensitivity(value, settings, integer)"
-    :parse="parseParamInput"
-    @commit="emit('commit', $event)"
-    @invalid="emit('invalid', $event)"
-  />
-  <code v-else-if="type === 'array' || type === 'object'" class="readonly">{{ JSON.stringify(value) }}</code>
-  <ValueInput v-else :type="type" :value="value" :parse="parseParamInput"
-    @commit="emit('commit', $event)" @invalid="emit('invalid', $event)" />
+  <code v-else-if="type === 'array' || type === 'object'" class="readonly" :title="linkTitle">{{ JSON.stringify(value) }}</code>
+  <ValueInput v-else :title="linkTitle" :type="type" :value="value" :parse="parseParamInput"
+    @commit="forward" @invalid="emit('invalid', $event)" />
 </template>

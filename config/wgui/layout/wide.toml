@@ -1,0 +1,49 @@
+# Верхняя группа, четыре группы справа и три ряда снизу.
+[Wgui.layout.LayoutWindow.main]
+monitor = "primary"
+root = "workspace"
+backgrounds = ["scene"]
+
+[Wgui.layout.LayoutWindow.main.splits.workspace]
+axis = "rows"
+areas = ["overview", "body", "bottom"]
+weights = [1, 12, 5]
+
+[Wgui.layout.LayoutWindow.main.splits.body]
+axis = "columns"
+areas = ["navigation", "scene", "right"]
+weights = [2, 7, 4]
+
+[Wgui.layout.LayoutWindow.main.splits.right]
+axis = "rows"
+areas = ["upper", "lower"]
+weights = [3, 2]
+
+[Wgui.layout.LayoutWindow.main.splits.upper]
+axis = "columns"
+areas = ["details", "tools"]
+weights = [3, 2]
+
+[Wgui.layout.LayoutWindow.main.splits.lower]
+axis = "columns"
+areas = ["context", "preview"]
+weights = [2, 3]
+
+[Wgui.layout.LayoutWindow.main.splits.bottom]
+axis = "rows"
+areas = ["activity", "history", "output"]
+weights = [3, 2, 1]
+
+[Wgui.layout.LayoutGroup.navigation]
+tabs = "icons"
+
+[Wgui.layout.LayoutGroup.details]
+tabs = "title"
+
+[Wgui.layout.LayoutGroup.overview]
+[Wgui.layout.LayoutGroup.tools]
+[Wgui.layout.LayoutGroup.context]
+[Wgui.layout.LayoutGroup.preview]
+[Wgui.layout.LayoutGroup.activity]
+[Wgui.layout.LayoutGroup.history]
+[Wgui.layout.LayoutGroup.output]

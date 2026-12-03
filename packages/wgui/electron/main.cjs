@@ -48,8 +48,7 @@ ipcMain.on("wgui-window", (event, command) => {
   else if (command === "show") target.show();
   else if (command === "minimize") target.minimize();
   else if (command === "close") target.close();
-  else if (target.isMaximized()) target.unmaximize();
-  else target.maximize();
+  else if (command === "maximize") applyWindowGeometry(target, { state: target.isMaximized() ? "normal" : "maximized" });
 });
 
 // KWin tells the windows by this title.
@@ -59,32 +58,149 @@ function onScreen(x, y, width) {
   return screen.getAllDisplays().some(({ workArea: area }) => x < area.x + area.width && x + width > area.x && y >= area.y && y < area.y + area.height);
 }
 
-ipcMain.on("wgui-window-restore", (event, { x, y, width, height, state }) => {
+const windowSync = new WeakMap();
+const windowMode = (window) => window.isFullScreen() ? "fullscreen" : window.isMaximized() ? "maximized" : "normal";
+
+function scheduleReport(window, settle = true) {
+  const sync = windowSync.get(window);
+  if (!settle && sync.timer) return;
+  clearTimeout(sync.timer);
+  sync.timer = setTimeout(() => {
+    sync.timer = 0;
+    reportState(window);
+  }, reportDelayMs);
+}
+
+function waitForWindow(target, event, request, change, done) {
+  const sync = windowSync.get(target);
+  sync.pending = request;
+  const resume = () => {
+    clearTimeout(timer);
+    target.removeListener(event, ready);
+    const latest = sync.pending;
+    sync.pending = null;
+    if (!target.isDestroyed()) done(latest);
+  };
+  // The mode event can precede the compositor's final normal bounds.
+  const ready = () => {
+    clearTimeout(timer);
+    timer = setTimeout(resume, reportDelayMs);
+  };
+  let timer = setTimeout(resume, 2 * reportDelayMs);
+  target.once(event, ready);
+  change();
+}
+
+function acknowledgeGeometry(target, { revision }) {
+  if (Number.isSafeInteger(revision)) windowSync.get(target).revision = revision;
+  scheduleReport(target);
+}
+
+function applyWindowGeometry(target, request) {
+  const sync = windowSync.get(target);
+  if (sync.pending) {
+    sync.pending = { ...sync.pending, ...request };
+    return;
+  }
+  const currentMode = windowMode(target);
+  if (currentMode === "normal") {
+    request = { ...sync.normalBounds, ...request };
+    sync.normalBounds = {};
+  }
+  const { x, y, width, height, state, monitor } = request;
+  const bounds = currentMode === "normal" ? target.getBounds() : target.getNormalBounds();
+  const w = Number.isFinite(width) && width > 0 ? Math.round(width) : bounds.width;
+  const h = Number.isFinite(height) && height > 0 ? Math.round(height) : bounds.height;
+  const left = Number.isFinite(x) ? Math.round(x) : bounds.x;
+  const top = Number.isFinite(y) ? Math.round(y) : bounds.y;
+  const resize = w !== bounds.width || h !== bounds.height;
+  const move = positioned && (left !== bounds.x || top !== bounds.y) && onScreen(left, top, w);
+  const desiredMode = state ?? currentMode;
+  request = { ...request, state: desiredMode };
+
+  if (currentMode !== "normal") {
+    if (desiredMode === currentMode) {
+      if (Number.isFinite(width) && width > 0) sync.normalBounds.width = w;
+      if (Number.isFinite(height) && height > 0) sync.normalBounds.height = h;
+      if (positioned && (move || onScreen(left, top, w))) {
+        if (Number.isFinite(x)) sync.normalBounds.x = left;
+        if (Number.isFinite(y)) sync.normalBounds.y = top;
+      }
+      acknowledgeGeometry(target, request);
+      return;
+    }
+    const full = currentMode === "fullscreen";
+    waitForWindow(target, full ? "leave-full-screen" : "unmaximize", request,
+      () => full ? target.setFullScreen(false) : target.unmaximize(), (latest) => {
+        if (windowMode(target) !== currentMode) applyWindowGeometry(target, latest);
+        else acknowledgeGeometry(target, latest);
+      });
+    return;
+  }
+
+  function setBounds() {
+    if (resize) target.setSize(w, h);
+    if (move) target.setPosition(left, top);
+    if (positioned && (monitor === "primary" || monitor === "secondary")) {
+      const primary = screen.getPrimaryDisplay();
+      const display = monitor === "secondary" ? (screen.getAllDisplays().find(({ id }) => id !== primary.id) ?? primary) : primary;
+      if (screen.getDisplayMatching(target.getBounds()).id !== display.id) {
+        const [width, height] = target.getSize();
+        const area = display.workArea;
+        target.setPosition(area.x + Math.max(0, Math.round((area.width - width) / 2)), area.y + Math.max(0, Math.round((area.height - height) / 2)));
+      }
+    }
+  }
+
+  function setMode(latest) {
+    if (latest !== request) return applyWindowGeometry(target, latest);
+    if (desiredMode === "normal" || windowMode(target) === desiredMode) return acknowledgeGeometry(target, latest);
+    // Keep the last live normal bounds even when the compositor restores an older rectangle.
+    const { x, y, width, height } = target.getBounds();
+    sync.normalBounds = { ...(positioned ? { x, y } : {}), width, height };
+    const full = desiredMode === "fullscreen";
+    waitForWindow(target, full ? "enter-full-screen" : "maximize", latest,
+      () => full ? target.setFullScreen(true) : target.maximize(), (finished) => {
+        if (finished !== latest) applyWindowGeometry(target, finished);
+        else acknowledgeGeometry(target, finished);
+      });
+  }
+
+  if (desiredMode !== "normal" && (resize || move))
+    waitForWindow(target, resize ? "resize" : "move", request, setBounds, setMode);
+  else {
+    setBounds();
+    setMode(request);
+  }
+}
+
+ipcMain.on("wgui-window-restore", (event, geometry) => {
   const target = BrowserWindow.fromWebContents(event.sender);
-  if (!target) return;
-  if (width && height) target.setSize(Math.round(width), Math.round(height));
-  if (positioned && x !== undefined && onScreen(x, y, target.getSize()[0])) target.setPosition(Math.round(x), Math.round(y));
-  if (state === "maximized") target.maximize();
-  else if (state === "fullscreen") target.setFullScreen(true);
+  if (target) applyWindowGeometry(target, geometry);
 });
 
 // The size to return to: a maximized window still remembers its normal one.
 function reportState(window) {
   if (window.isDestroyed()) return;
-  const { x, y, width, height } = window.getNormalBounds();
-  const state = window.isFullScreen() ? "fullscreen" : window.isMaximized() ? "maximized" : "normal";
-  window.webContents.send("wgui-window-state", { ...(positioned ? { x, y } : {}), width, height, state });
+  const sync = windowSync.get(window);
+  if (sync.pending) return;
+  const state = windowMode(window);
+  if (state === "normal" && Object.keys(sync.normalBounds).length) {
+    applyWindowGeometry(window, {});
+    return;
+  }
+  const { x, y, width, height } = state === "normal" ? window.getBounds() : { ...window.getNormalBounds(), ...sync.normalBounds };
+  window.webContents.send("wgui-window-state", { ...(positioned ? { x, y } : {}), width, height, state, revision: sync.revision });
 }
 
-// Every window, the opened ones too; events come in bursts while a window is being resized.
+// Send periodic bounds while the user moves or resizes the window.
 app.on("browser-window-created", (_, window) => {
   window.on("page-title-updated", (event) => event.preventDefault());
-  let timer = 0;
-  const report = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => reportState(window), reportDelayMs);
-  };
-  for (const event of ["resize", "maximize", "unmaximize", "enter-full-screen", "leave-full-screen"]) window.on(event, report);
+  const sync = { revision: 0, timer: 0, pending: null, normalBounds: {} };
+  windowSync.set(window, sync);
+  for (const event of ["move", "resize"]) window.on(event, () => scheduleReport(window, false));
+  for (const event of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen"])
+    window.on(event, () => scheduleReport(window));
 });
 
 // Built modules of the packages with panels, by package name; the runtime reports them to the main page,

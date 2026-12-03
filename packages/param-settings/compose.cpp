@@ -89,8 +89,9 @@ Object resolve(NodeSystem& nodes, NodeId branch, const EditorSettings::Profile& 
     const auto root = tree.root(branch);
     const auto id = parameter(nodes, tree, root, target);
     ExportsView exports{nodes};
-    const auto number = exports.value(id);
-    if (!number || !(number->is<double>() || number->is<int64_t>()))
+    const auto value = exports.value(id);
+    if (!value || !(value->is<double>() || value->is<int64_t>() || value->is<glm::vec2>() || value->is<glm::vec3>() ||
+                    value->is<glm::vec4>()))
         throw Error("'{}' is not a numeric export", target);
     const auto* entry = nodes.exports.get(id);
     auto path = nodePath(tree, root, entry->owner);
@@ -99,7 +100,7 @@ Object resolve(NodeSystem& nodes, NodeId branch, const EditorSettings::Profile& 
     auto owner = profile(nodes, tree, branch, path);
     if (create && owner == InvalidNodeId) owner = createProfile(nodes, tree, branch, path);
     const auto editor = owner == InvalidNodeId ? defaults : readProfile(nodes, owner);
-    auto result = editor.resolve(number->is<int64_t>(), exports.rules(id));
+    auto result = editor.resolve(value->is<int64_t>(), exports.rules(id));
     if (owner != InvalidNodeId) result.emplace("owner", static_cast<int64_t>(owner));
     return result;
 }

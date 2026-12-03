@@ -2,6 +2,7 @@
 #include <actions/BindsLoader.hpp>
 #include <actions/InputTargetAPI.hpp>
 #include <optional>
+#include <stdio/FileVariants.hpp>
 #include <stdio/IOSubsystem.hpp>
 #include <wgui/Bridge.hpp>
 #include <wgui/PageInput.hpp>
@@ -9,27 +10,73 @@
 #include <wgui/Workspace.hpp>
 
 namespace {
+struct PanelCatalog {};
+
 auto composePanel(NodeBuild& node) {
     auto panel = node.construct<Panel>();
     panel.param("kind", &Panel::kind);
+    auto& runtime = *panel.runtime();
+    const auto id = node.id();
+    runtime.exports.accessor<std::string>(
+        id, "group",
+        [&runtime, id] {
+            const auto& parent = runtime.registry.require(runtime.registry.require(id).parent);
+            return parent.type() == runtime.blueprints.id<Group>() ? parent.name : std::string{};
+        },
+        [&runtime, id](const std::string& name) -> Lattice::ParamResult {
+            const auto windowType = runtime.blueprints.id<Window>();
+            const auto groupType = runtime.blueprints.id<Group>();
+            const auto parent = runtime.registry.require(id).parent;
+            const auto& source = runtime.registry.require(parent);
+            if (source.type() != groupType)
+                return Lattice::reject(Lattice::ParamError::Invalid, "The panel must belong to a group");
+            const auto workspace = runtime.registry.require(source.parent).parent;
+            for (auto window : runtime.registry.children(workspace)) {
+                const auto& owner = runtime.registry.require(window);
+                if (owner.type() != windowType || owner.state != Lattice::NodeState::Active) continue;
+                for (auto group : runtime.registry.children(window)) {
+                    const auto& target = runtime.registry.require(group);
+                    if (target.type() != groupType || target.state != Lattice::NodeState::Active || target.name != name)
+                        continue;
+                    if (group == parent) return {};
+                    try {
+                        runtime.builder.move(id, group);
+                        return {};
+                    } catch (const std::exception& error) {
+                        return Lattice::reject(Lattice::ParamError::Invalid, error.what());
+                    }
+                }
+            }
+            return Lattice::reject(Lattice::ParamError::Invalid, "Unknown group: " + name);
+        });
     return panel;
+}
+
+auto composeGroup(NodeBuild& node) {
+    auto group = node.construct<Group>();
+    group.param("active", &Group::active);
+    group.param("left", &Group::left).range(0.0, 1.0);
+    group.param("top", &Group::top).range(0.0, 1.0);
+    group.param("right", &Group::right).range(0.0, 1.0);
+    group.param("bottom", &Group::bottom).range(0.0, 1.0);
+    group.param("tabs", &Group::tabs).choices({"standard", "icons", "segments", "title", "none"});
+    group.param("edge", &Group::edge).choices({"top", "bottom", "left", "right"});
+    group.param("collapsed", &Group::collapsed);
+    return group;
 }
 
 auto composeWindow(NodeBuild& node) {
     auto window = node.construct<Window>();
-    window.param("x", &Window::x);
-    window.param("y", &Window::y);
-    window.param("width", &Window::width);
-    window.param("height", &Window::height);
+    window.param("position", &Window::position);
+    window.param("size", &Window::size);
     window.param("state", &Window::state).choices({"normal", "maximized", "fullscreen"});
-    window.param("grid", &Window::grid);
     window.param("reference", &Window::reference);
-    window.param("floating", &Window::floating);
     return window;
 }
 
 constinit const Lattice::Implementation implementations[] = {
     Lattice::implementation<Panel, composePanel>("Panel"),
+    Lattice::implementation<Group, composeGroup>("Group"),
     Lattice::implementation<Window, composeWindow>("Window"),
 };
 }
@@ -67,7 +114,19 @@ extern "C" void compose(NodeBuild root) {
     bridge.param("peak_ms", bridge->peakMs);
     bridge.onMaintain(&Wgui::Bridge::tick);
 
-    auto workspace = root.construct<Wgui::Workspace>(bridge, io.ref());
+    root.emplace<FileVariants>(
+        "layoutVariants", "layout", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
+        [target = bridge.get(), files = io.ref().get()](const std::filesystem::path& file) {
+            return target->loadLayout(*files, file);
+        },
+        FileVariants::Editing{[target = bridge.get()] { return target->captureLayout(); },
+                              [target = bridge.get()] { return target->layoutChanges(); }});
+    root.emplace<PanelCatalog>("catalog");
+
+    auto workspace = root.construct<Wgui::Workspace>(bridge);
+    workspace.param("snap_px", bridge->snapPx).setter([view = bridge.get()](int64_t px) {
+        return view->setSnapPx(px);
+    });
     workspace.service(&Wgui::Workspace::run, &Wgui::Workspace::requestStop);
 }
 

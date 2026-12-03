@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -15,7 +16,8 @@ namespace Serialization {
 
 /**
  * Sections of the project configuration and the files that define them. A section is the outermost table of a file
- * that holds values of its own (`[Theme.palette]`, `[ClassicMD]`); a section defined by several files has variants,
+ * that holds values of its own (`[Theme.palette]`, `[ClassicMD]`) or matches the file's directory relative to its
+ * configuration root. A section defined by several files has variants,
  * one of them chosen. Files come from roots in order: the packages' own folders (their variant is chosen
  * when nothing else is), the project, the user; a later root replaces a variant of the same name. Configuration
  * documents are parsed to index their sections. File resources are indexed by their directory and extension alone.
@@ -59,16 +61,15 @@ public:
     /// Names of the variants of a section.
     std::vector<std::string> options(const std::string& path) const;
     const std::map<std::string, Section>& sections() const noexcept { return sections_; }
+    static std::string folder(std::string path);
 
     /// The project layer: the chosen source of every section, an inner section over an outer one.
     void compose(IOSubsystem& io, Lattice::Object& tree, std::unordered_map<std::string, std::string>& origins,
                  std::vector<std::string>& warnings) const;
     /// What applying `next` instead of `previous` writes: the package's default under the next variant; a key of the
     /// previous one that neither has goes to `kept`.
-    Lattice::Object change(IOSubsystem& io, const Section& section, const Source& previous, const Source& next,
-                           std::vector<std::string>& kept) const;
-    /// The section's table in a source; empty when the file no longer has it.
-    Lattice::Object read(IOSubsystem& io, const Section& section, const Source& source) const;
+    std::optional<Lattice::Object> change(IOSubsystem& io, const Section& section, const Source& previous,
+                                          const Source& next, std::vector<std::string>& kept) const;
 
 private:
     std::map<std::string, Section> sections_; // by dotted path

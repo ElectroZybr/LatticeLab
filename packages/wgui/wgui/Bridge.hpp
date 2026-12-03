@@ -12,6 +12,8 @@
 #include <wgui/platform/Placement.hpp>
 
 class ActionRouter;
+class Document;
+class IOSubsystem;
 
 namespace Wgui {
 
@@ -32,8 +34,10 @@ public:
     // Where Electron's main process takes shared GPU buffers of frames (WGUI_HANDLES); empty — not on this OS.
     const std::string& handles() const noexcept;
 
-    // The windows and panels at startup; host thread, before the first client.
-    void setComposition(const Lattice::Object& composition);
+    // The geometry of the selected layout; host thread.
+    Lattice::ParamResult loadLayout(IOSubsystem& io, const std::filesystem::path& file);
+    Document captureLayout() const;
+    int64_t layoutChanges() const noexcept;
 
     // Positions the windows cannot report themselves; host thread.
     std::optional<Platform::WindowBox> windowBox(const std::string& name) const;
@@ -48,10 +52,11 @@ public:
 
     double tickMs = 0; // the last tick
     double peakMs = 0; // the longest tick of the last second
+    int64_t snapPx = 8;
+    Lattice::ParamResult setSnapPx(int64_t value);
 
 private:
     struct State;
     std::unique_ptr<State> state_;
 };
-
 }

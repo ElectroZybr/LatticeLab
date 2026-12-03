@@ -14,7 +14,7 @@ defineProps({
   ready: Boolean,
   connection: { type: Object, default: null },
 });
-defineEmits(["open", "reset", "return"]);
+defineEmits(["open", "return"]);
 </script>
 
 <template>
@@ -27,9 +27,8 @@ defineEmits(["open", "reset", "return"]);
       <option value="">+ Панель</option>
       <option v-for="(panel, kind) in panels" :key="kind" :value="kind">{{ panel.title }}</option>
     </select>
-    <nav class="menu">
-      <button v-if="main" :disabled="!ready" title="Вернуть раскладку из composition.toml" @click="$emit('reset')">Сбросить</button>
-      <button v-else title="Вернуть панели в главное окно" aria-label="Вернуть панели в главное окно" @click="$emit('return')"><Undo2 :size="14" /></button>
+    <nav v-if="!main" class="menu">
+      <button title="Вернуть панели в главное окно" aria-label="Вернуть панели в главное окно" @click="$emit('return')"><Undo2 :size="14" /></button>
     </nav>
     <div class="drag-space" />
     <span v-if="connection" class="connection" :class="connection.online ? 'online' : 'offline'">{{ connection.text }}</span>

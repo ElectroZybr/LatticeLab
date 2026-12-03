@@ -3,6 +3,7 @@ const positions = new Map();
 </script>
 
 <script setup>
+import { Link2 } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
 defineOptions({ inheritAttrs: false });
@@ -15,6 +16,7 @@ const emit = defineEmits(["dismiss"]);
 const panel = ref(null);
 const owner = computed(() => props.anchor.closest("[data-wgui-package]"));
 const position = ref(null);
+const fixed = ref(null);
 const moving = ref(false);
 const margin = 4;
 const storageKey = `wgui.floatingPanel.${props.positionKey}`;
@@ -30,24 +32,45 @@ function savedPosition() {
   return positions.get(storageKey);
 }
 
-function savePosition() {
-  positions.set(storageKey, position.value);
+function savePosition(next) {
+  fixed.value = next;
+  if (next) positions.set(storageKey, next);
+  else positions.delete(storageKey);
   try {
-    view.localStorage.setItem(storageKey, JSON.stringify(position.value));
+    if (next) view.localStorage.setItem(storageKey, JSON.stringify(next));
+    else view.localStorage.removeItem(storageKey);
   } catch {}
 }
 
-function place(left, top) {
+function limits() {
   const { width, height } = panel.value.getBoundingClientRect();
+  return { right: view.innerWidth - width - margin, bottom: view.innerHeight - height - margin };
+}
+
+function place(left, top, { right, bottom } = limits()) {
   const next = {
-    left: Math.max(margin, Math.min(left, view.innerWidth - width - margin)),
-    top: Math.max(margin, Math.min(top, view.innerHeight - height - margin)),
+    left: Math.max(margin, Math.min(left, right)),
+    top: Math.max(margin, Math.min(top, bottom)),
   };
   if (next.left !== position.value?.left || next.top !== position.value?.top) position.value = next;
 }
 
 function fit() {
-  if (position.value) place(position.value.left, position.value.top);
+  if (drag || !panel.value || !props.anchor.isConnected) return;
+  const pinned = fixed.value;
+  if (pinned) {
+    place(pinned.left, pinned.top);
+    return;
+  }
+  const at = props.anchor.getBoundingClientRect();
+  const { height } = panel.value.getBoundingClientRect();
+  const below = at.bottom + margin + height <= view.innerHeight;
+  place(at.left, below ? at.bottom + margin : at.top - margin - height);
+}
+
+function attach() {
+  savePosition(null);
+  void nextTick(fit);
 }
 
 function outside(event) {
@@ -64,21 +87,17 @@ function keys(event) {
 
 onMounted(() => {
   view = panel.value.ownerDocument.defaultView;
-  const saved = savedPosition();
-  if (saved) {
-    place(saved.left, saved.top);
-  } else {
-    const at = props.anchor.getBoundingClientRect();
-    const { height } = panel.value.getBoundingClientRect();
-    const below = at.bottom + margin + height <= view.innerHeight;
-    place(at.left, below ? at.bottom + margin : at.top - margin - height);
-  }
+  fixed.value = savedPosition() ?? null;
+  fit();
   view.addEventListener("click", outside, true);
   if (view !== window) window.addEventListener("click", outside, true);
   view.addEventListener("keydown", keys, true);
   view.addEventListener("resize", fit);
+  view.addEventListener("scroll", fit, true);
   observer = new view.ResizeObserver(fit);
-  observer.observe(panel.value);
+  observer.observe(panel.value, { box: "border-box" });
+  observer.observe(props.anchor, { box: "border-box" });
+  if (owner.value) observer.observe(owner.value);
   void nextTick(() => panel.value?.focus({ preventScroll: true }));
 });
 
@@ -88,27 +107,34 @@ onBeforeUnmount(() => {
   if (view !== window) window.removeEventListener("click", outside, true);
   view?.removeEventListener("keydown", keys, true);
   view?.removeEventListener("resize", fit);
+  view?.removeEventListener("scroll", fit, true);
 });
 
 function start(event) {
-  if (event.button !== 0 || drag) return;
+  if (event.button !== 0 || drag || event.target.closest("button")) return;
   event.preventDefault();
   const { left, top } = panel.value.getBoundingClientRect();
-  drag = { id: event.pointerId, x: event.clientX - left, y: event.clientY - top, origin: position.value };
+  drag = { id: event.pointerId, x: event.clientX - left, y: event.clientY - top, origin: position.value, limits: limits() };
   event.currentTarget.setPointerCapture(event.pointerId);
   moving.value = true;
 }
 
 function move(event) {
-  if (drag && event.pointerId === drag.id) place(event.clientX - drag.x, event.clientY - drag.y);
+  if (drag && event.pointerId === drag.id) place(event.clientX - drag.x, event.clientY - drag.y, drag.limits);
 }
 
 function finish(event) {
   if (!drag || event.pointerId !== drag.id) return;
-  if (event.type === "pointerup") move(event);
-  if (position.value !== drag.origin) savePosition();
+  if (event.type === "pointerup") {
+    move(event);
+    if (position.value !== drag.origin) {
+      place(position.value.left, position.value.top);
+      savePosition(position.value);
+    }
+  }
   drag = null;
   moving.value = false;
+  fit();
 }
 </script>
 
@@ -136,6 +162,8 @@ function finish(event) {
       >
         <span :title="title">{{ title }}</span>
         <slot name="header-actions" />
+        <button v-if="fixed" class="floating-panel-attach" type="button" title="Привязать к полю"
+          aria-label="Привязать к полю" @click="attach"><Link2 :size="15" /></button>
       </header>
       <slot />
     </div>

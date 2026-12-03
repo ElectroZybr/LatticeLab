@@ -5,19 +5,25 @@
 
 // Plain names: configuration addresses them as `Panel.tree-1`, and the catalog implementations are `Wgui::Panel`.
 
-// An open panel: what it shows and its settings. Where it lies on the screen belongs to the layout.
 struct Panel { std::string kind; };
+
+struct Group {
+    std::string active;
+    double left = 0;
+    double top = 0;
+    double right = 0;
+    double bottom = 0;
+    std::string tabs = "standard";
+    std::string edge = "top";
+    Lattice::Object collapsed;
+};
 
 // A window of the workspace.
 struct Window {
-    static constexpr double Unplaced = -1e9; // no position saved yet: 0 is a real one
+    static constexpr float Unplaced = -1e9f; // no position saved yet: 0 is a real one
 
-    double x = Unplaced;
-    double y = Unplaced;
-    double width = 0;
-    double height = 0;
+    glm::vec2 position{Unplaced}; // screen coordinates in pixels
+    glm::vec2 size{0.f};          // normal window size in pixels
     std::string state = "normal";
-    std::string grid;        // the panels of the window, see web/src/gridText.js
-    std::string reference;   // the group of the main window this one returns to
-    Lattice::Array floating; // floating groups: "left top width height grid"
+    std::string reference; // the group of the main window this one returns to
 };

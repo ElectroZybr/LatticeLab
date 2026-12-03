@@ -24,6 +24,14 @@
   .stage { position: relative; z-index: 1; flex: 1; min-height: 0; }
   .background-layer { position: absolute; inset: var(--titlebar-height) 0 0 0; }
   .dv-popout-window { z-index: 1; top: var(--titlebar-height) !important; height: calc(100% - var(--titlebar-height)) !important; }
+  .popout-area-stage { position: absolute; inset: var(--titlebar-height) 0 0; z-index: 2; pointer-events: none; }
+  .area-popout .dv-popout-window > .dv-grid-view { position: absolute; inset: 0; }
+  .area-popout .dv-popout-window > .dv-grid-view :is(.dv-branch-node, .dv-split-view-container, .dv-view-container, .dv-view) { display: contents; }
+  .area-popout .dv-popout-window > .dv-grid-view .dv-sash-container { display: none; }
+  .area-popout .dv-popout-window .wgui-area-group {
+    position: absolute; left: var(--area-x); top: var(--area-y);
+    width: var(--area-w) !important; height: var(--area-h) !important;
+  }
   .dock { position: absolute; inset: 0; }
 
   .layered :is(.dock, .dv-popout-window), .layered :is(.dock, .dv-popout-window) :is(.dv-dockview, .dv-split-view-container, .dv-view, .dv-grid-view) { background: transparent; }
@@ -99,18 +107,21 @@
   .wgui-field > label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .number-slider {
+    --range-thumb-width: 10px;
     appearance: none; flex: 1; min-width: 0; height: var(--range-height); margin: 0; padding: 0; cursor: ew-resize;
+    touch-action: none;
   }
   .number-slider::-webkit-slider-runnable-track { height: var(--range-height); }
   .number-slider::-webkit-slider-thumb {
-    appearance: none; width: 10px; height: var(--range-thumb-height);
+    appearance: none; width: var(--range-thumb-width); height: var(--range-thumb-height);
     margin-top: calc((var(--range-height) - var(--range-thumb-height)) / 2);
   }
-  .number-slider::-moz-range-thumb { width: 10px; height: var(--range-thumb-height); }
+  .number-slider::-moz-range-thumb { width: var(--range-thumb-width); height: var(--range-thumb-height); }
   .number-drag { display: flex; align-items: stretch; gap: 4px; }
   .number-drag > input { flex: 1; width: 0; }
+  .number-drag > input:not(:focus) { cursor: ew-resize; touch-action: none; }
   .number-drag-handle {
-    display: grid; place-items: center; flex: 0 0 24px; cursor: ew-resize; touch-action: none; user-select: none;
+    display: grid; place-items: center; flex: 0 0 16px; cursor: ew-resize; touch-action: none; user-select: none;
   }
   .floating-panel {
     position: fixed; z-index: 1000; box-sizing: border-box; overflow: auto;
@@ -122,6 +133,7 @@
   }
   .floating-panel-header.moving { cursor: grabbing; }
   .floating-panel-header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .floating-panel-attach { flex: none; display: grid; place-items: center; cursor: pointer; }
   .swatch { flex: none; width: 28px; height: 24px; padding: 0; cursor: pointer; }
   .picker {
     display: grid; width: 352px; grid-template-columns: minmax(0, 1.375fr) 14px minmax(0, 1fr); gap: 8px;

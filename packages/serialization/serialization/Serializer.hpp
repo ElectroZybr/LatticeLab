@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -45,7 +46,7 @@ public:
     void save(std::optional<std::string> path);
     std::string status() const;
     /// Grows with every change of the user layer; loading a file is not a change.
-    uint64_t revision() const noexcept { return revision_; }
+    uint64_t revision() const noexcept { return revision_ + nodes_.registry.moveRevision(); }
     /// What loading skipped: values that were refused, keys that name nothing.
     const std::vector<std::string>& warnings() const { return warnings_; }
 
@@ -60,7 +61,7 @@ public:
     /// are the configuration's now, no longer the user's. The same name again rewrites that variant.
     void saveVariant(std::string path, std::string name);
     /// Grows with every change of the user's values or of what the configuration gives them.
-    uint64_t changes() const noexcept { return revision_ + baselines_; }
+    uint64_t changes() const noexcept { return revision() + baselines_; }
 
 private:
     struct Layer {
@@ -117,6 +118,13 @@ private:
     std::unordered_map<Lattice::ExportId, Baseline> baseline_;
     uint64_t baselines_ = 0; // changes of baseline_ after loading
     std::unordered_map<Lattice::NodeId, uint64_t> declarations_;
+    struct ProjectInstance {
+        uint64_t generation;
+        std::string path;
+        std::string type;
+    };
+    // Only instances built by the project layer. The registry still owns the tree.
+    std::unordered_map<Lattice::NodeId, ProjectInstance> projectInstances_;
     /// What the user layer wrote to a table — a path, not the rows read from it — by node.
     std::unordered_map<Lattice::NodeId, std::pair<uint64_t, Lattice::Value>> tables_;
     std::vector<std::string> warnings_;
@@ -157,11 +165,11 @@ private:
     /// parent when that node is a child of a branch (as a slot's choice).
     void choice(Lattice::NodeId owner, const std::string& path, Lattice::NodeId receiver = Lattice::InvalidNodeId);
     Lattice::ParamResult choose(const std::string& path, const std::string& name);
-    Lattice::ParamResult chooseFile(const Choice& choice, const std::string& name);
+    Lattice::ParamResult chooseFile(const Choice& choice, const std::string& name, bool reload = false);
     FileVariants* fileReceiver(const Choice& choice) const;
     void applyInitialFiles();
-    /// Writes `tree` to every node it names, old or new: as the project layer or as the user's.
-    void applyTree(const Lattice::Object& tree, bool project);
+    void applyVariant(const Lattice::Object& tree, const std::unordered_set<std::string>& projectTables,
+                      std::vector<std::string>& kept);
 
     Lattice::Object layer(Lattice::NodeId owner);
     /// The key of a node in a saved layer: {type, name}; an empty type is a plain name.
@@ -170,18 +178,24 @@ private:
     bool declared(Lattice::NodeId owner) const;
     void checkRoot() const;
     void warn(std::string text);
+    void retry(const Waiting& waiting);
     void retryWaiting();
 
     struct Scope {
         const Layer& layer;
         Since since;
+        std::unordered_map<Lattice::ExportId, Waiting>& links;
+        // On a switch, defaults can configure retained instances but cannot declare new ones.
+        const std::unordered_set<std::string>* projectTables = nullptr;
+        std::vector<std::string>* keptVariantKeys = nullptr;
     };
 
     void visit(Lattice::NodeId owner, const Lattice::Object& config, const std::string& keys, const Scope& scope);
     void param(Lattice::NodeId owner, Lattice::ExportId id, const std::string& name, const Lattice::Value& value,
                const std::string& keys, const Scope& scope);
     void instances(Lattice::NodeId owner, Lattice::BlueprintId type, std::string_view key,
-                   const Lattice::Object& config, const std::string& keys, const Scope& scope);
+                   const Lattice::Object& config, const std::string& keys, const Scope& scope,
+                   std::span<const std::string> order = {});
     Lattice::NodeId addInstance(Lattice::NodeId owner, Lattice::BlueprintId type, std::string_view name, bool project);
     /// What builds an instance of `key`: the type when it composes, or the one implementation
     /// from the catalog of that name (`Light` → `Graphics::Light`).

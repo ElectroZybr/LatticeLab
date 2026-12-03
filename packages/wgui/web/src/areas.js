@@ -50,10 +50,11 @@ function edgesAt(panels, axis, pos) {
   return edges;
 }
 
-const positionsOf = (panels, axis, size) => {
+const positionsOf = (panels, axis, size, includeBorders = false) => {
   const { place, size: length } = fieldsOf(axis);
   const extent = extentOf(axis, size);
-  return [...new Set(panels.flatMap((panel) => [panel[place], panel[place] + panel[length]]))].filter((pos) => pos > 0 && pos < extent);
+  return [...new Set(panels.flatMap((panel) => [panel[place], panel[place] + panel[length]]))].filter((pos) =>
+    includeBorders ? pos >= 0 && pos <= extent : pos > 0 && pos < extent);
 };
 
 const grabOf = (axis, pos, edges) => ({ axis, pos, start: Math.min(...edges.map((edge) => edge.start)), end: Math.max(...edges.map((edge) => edge.end)), edges: edges.map(({ id, trailing }) => ({ id, trailing })) });
@@ -61,11 +62,11 @@ const grabOf = (axis, pos, edges) => ({ axis, pos, start: Math.min(...edges.map(
 // What a plain drag takes: edges glued across the line (a panel's edge with the ones it faces), and the edges glued
 // to those. Edges of one side meeting end to end are one line too, unless the other side has an end there as well —
 // a cross; `through` joins those as well.
-export function linesOf(areas, size, { through = false, rigid = () => false } = {}) {
+export function linesOf(areas, size, { through = false, rigid = () => false, source, includeBorders = false } = {}) {
   const panels = panelsOf(areas);
   const lines = [];
   for (const axis of ["x", "y"]) {
-    for (const pos of positionsOf(panels, axis, size)) {
+    for (const pos of positionsOf(panels, axis, size, includeBorders)) {
       const edges = edgesAt(panels, axis, pos);
       const root = edges.map((_, index) => index);
       const find = (index) => (root[index] === index ? index : (root[index] = find(root[index])));
@@ -73,6 +74,10 @@ export function linesOf(areas, size, { through = false, rigid = () => false } = 
         for (let j = i + 1; j < edges.length; j++) {
           const shared = Math.min(edges[i].end, edges[j].end) - Math.max(edges[i].start, edges[j].start);
           const [a, b] = [edges[i], edges[j]];
+          if (source && !through) {
+            if (source(a, axis) === source(b, axis)) root[find(i)] = find(j);
+            continue;
+          }
           const point = shared === 0 ? (a.end === b.start ? a.end : a.start) : null;
           const cross = point !== null && edges.some((edge) => edge.trailing !== a.trailing && (edge.start === point || edge.end === point));
           if ((a.trailing !== b.trailing && shared > 0) || (through && shared >= 0) || (a.trailing === b.trailing && point !== null && !cross)) root[find(i)] = find(j);
@@ -110,21 +115,26 @@ export function tearsOf(areas, size, { rigid = () => false } = {}) {
 }
 
 // The grab at a point of a line: `tear` the panels there, `through` the line across crosses, otherwise the glued edges.
-export function grabAt(areas, size, axis, pos, at, mode = "line", rigid) {
-  const found = (mode === "tear" ? tearsOf(areas, size, { rigid }) : linesOf(areas, size, { through: mode === "through", rigid })).filter((grab) => grab.axis === axis && grab.pos === pos && at >= grab.start && at <= grab.end);
+export function grabAt(areas, size, axis, pos, at, mode = "line", rigid, source) {
+  const found = (mode === "tear" ? tearsOf(areas, size, { rigid }) : linesOf(areas, size, { through: mode === "through", rigid, source })).filter((grab) => grab.axis === axis && grab.pos === pos && at >= grab.start && at <= grab.end);
   return found.sort((a, b) => a.end - a.start - (b.end - b.start))[0] ?? null;
 }
 
-// A panel's own edge with the panels it faces there that lie within its side: they follow it, nothing else does.
+// A direct move of one edge takes its linked sides. Without a link model, take the facing edges within its span.
 // Null on the border of the window.
-export function edgeGrab(areas, size, id, axis, trailing) {
+export function edgeGrab(areas, size, id, axis, trailing, source) {
   const { place, size: length, along, length: across } = fieldsOf(axis);
   const panels = panelsOf(areas);
   const panel = panels.find((candidate) => candidate.id === id);
   const pos = trailing ? panel[place] + panel[length] : panel[place];
   if (pos <= 0 || pos >= extentOf(axis, size)) return null;
   const [start, end] = [panel[along], panel[along] + panel[across]];
-  const followers = edgesAt(panels, axis, pos).filter((edge) => edge.trailing !== trailing && edge.start >= start && edge.end <= end);
+  const edges = edgesAt(panels, axis, pos);
+  if (source) {
+    const owner = source({ id, trailing }, axis);
+    return grabOf(axis, pos, edges.filter((edge) => source(edge, axis) === owner));
+  }
+  const followers = edges.filter((edge) => edge.trailing !== trailing && edge.start >= start && edge.end <= end);
   return grabOf(axis, pos, [{ id, trailing, start, end }, ...followers]);
 }
 
@@ -132,7 +142,7 @@ export function edgeGrab(areas, size, id, axis, trailing) {
 // time. An edge going into free space goes freely; a growing panel pushes the panels in its way, and they give way
 // down to their minimum. The walls are minimums, the window and rigid panels. `blocker` is the panel whose minimum
 // stopped the move, `applied` how far it went. Returns the panels; `withEmpties` gives the empty places.
-export function drag(areas, grab, delta, minimum, { size, rigid = () => false }) {
+export function drag(areas, grab, delta, minimum, { size, rigid = () => false, push = true }) {
   const fields = fieldsOf(grab.axis);
   const { place, size: length } = fields;
   const panels = copy(panelsOf(areas));
@@ -145,7 +155,7 @@ export function drag(areas, grab, delta, minimum, { size, rigid = () => false })
   let room = Math.abs(delta);
   let blocker = null;
   const cap = (value, panel) => {
-    if (value >= room) return;
+    if (value > room || (value === room && panel)) return;
     room = Math.max(0, value);
     blocker = panel;
   };
@@ -161,8 +171,9 @@ export function drag(areas, grab, delta, minimum, { size, rigid = () => false })
       if (grabbed.has(other.id) || overlap(other, panel, fields) <= 0) continue;
       const gap = direction > 0 ? other[place] - grab.pos : grab.pos - (other[place] + other[length]);
       if (gap < 0) continue;
-      ahead.push({ panel: other, gap });
-      cap(gap + (rigid(other, grab.axis) ? 0 : other[length] - minimum(other, grab.axis)), other);
+      if (push) ahead.push({ panel: other, gap });
+      const canPush = push && !rigid(other, grab.axis);
+      cap(gap + (canPush ? other[length] - minimum(other, grab.axis) : 0), canPush ? other : null);
     }
   }
   const applied = direction * room;
@@ -182,22 +193,31 @@ export function drag(areas, grab, delta, minimum, { size, rigid = () => false })
   return { panels, applied, blocker };
 }
 
-// How much further the moved edges have to go to meet a panel or stand in line with an edge within `reach`; `from`
-// is a line not to go back to (the one a piece was torn from).
-export function snap(areas, grab, applied, reach, from = null) {
+// The nearest reachable facing edge or window border on release. `from` is the line a piece was torn from.
+export function snap(areas, grab, applied, reach, { size, from, min = -Infinity, max = Infinity } = {}) {
   const { place, size: length, along, length: across } = fieldsOf(grab.axis);
+  const panels = panelsOf(areas);
+  const moving = grab.edges.filter(({ trailing }) => !grab.part || trailing !== (applied > 0));
   const grabbed = new Set(grab.edges.map((edge) => edge.id));
   const pos = grab.pos + applied;
-  let best = 0;
-  for (const panel of panelsOf(areas)) {
-    if (grabbed.has(panel.id) || panel[along] > grab.end || panel[along] + panel[across] < grab.start) continue;
-    for (const edge of [panel[place], panel[place] + panel[length]]) {
-      const off = edge - pos;
-      if (edge === from || Math.abs(off) > reach || !off) continue;
-      if (!best || Math.abs(off) < Math.abs(best)) best = off;
+  let best = null;
+  const consider = (edge) => {
+    const off = edge - pos;
+    if (edge === from || edge < min || edge > max || Math.abs(off) > reach) return;
+    if (grab.part && Math.sign(edge - grab.pos) !== Math.sign(applied)) return;
+    if (best === null || Math.abs(off) < Math.abs(best)) best = off;
+  };
+  for (const { id, trailing } of moving) {
+    const own = panels.find((panel) => panel.id === id);
+    if (!own) continue;
+    for (const panel of panels) {
+      if (grabbed.has(panel.id) || overlap(own, panel, { along, length: across }) <= 0) continue;
+      consider(trailing ? panel[place] : panel[place] + panel[length]);
     }
+    if (size) consider(trailing ? extentOf(grab.axis, size) : 0);
+    if (best === 0) return 0;
   }
-  return best;
+  return best ?? 0;
 }
 
 // Gives an area's place to neighbours that cover one of its sides exactly; a pinwheel's centre has none.
@@ -240,7 +260,7 @@ export function splitArea(areas, id, side, amount, created) {
 
 // Follows a new window size from a remembered layout, so shrinking and growing back returns to it exactly.
 // Folded strips keep their size, the rest shares what is left; then panels pressed below their minimum push out.
-export function fitAreas(areas, from, to, minimum, rigid) {
+export function fitAreas(areas, from, to, minimum, rigid, source) {
   const mapped = (axis, oldSize, newSize) => {
     const { place, size } = fieldsOf(axis);
     const marks = [...new Set([0, oldSize, ...areas.flatMap((area) => [area[place], area[place] + area[size]])])].sort((a, b) => a - b);
@@ -271,8 +291,9 @@ export function fitAreas(areas, from, to, minimum, rigid) {
         const lack = minimum(panel, axis) - panel[size];
         if (lack <= 0 || rigid(panel, axis)) continue;
         for (const [trailing, delta] of [[true, lack], [false, -lack]]) {
-          const grab = edgeGrab(next, to, id, axis, trailing);
-          const moved = grab && drag(next, { ...grab, edges: [{ id, trailing }] }, delta, minimum, { size: to, rigid });
+          const grab = edgeGrab(next, to, id, axis, trailing, source);
+          if (!grab) continue;
+          const moved = drag(next, source ? grab : { ...grab, edges: [{ id, trailing }] }, delta, minimum, { size: to, rigid, push: !source });
           if (moved?.applied) {
             next = moved.panels;
             changed = true;
@@ -294,21 +315,4 @@ export function scaleAreas(areas, from, to) {
     const y = scaled(area.y, from.height, to.height);
     return { ...area, x, y, w: scaled(area.x + area.w, from.width, to.width) - x, h: scaled(area.y + area.h, from.height, to.height) - y };
   });
-}
-
-export const isAreaText = (text) => text.startsWith("areas ");
-
-export function encodeAreas(areas, width, height, describe) {
-  return `areas ${width}x${height}|${areas.map((area) => `${area.x},${area.y},${area.w},${area.h},${area.group === null ? "" : describe(area)}`).join("|")}`;
-}
-
-export function decodeAreas(text) {
-  const [head, ...parts] = text.slice("areas ".length).split("|");
-  const [width, height] = head.split("x").map(Number);
-  const areas = parts.map((part, index) => {
-    const [x, y, w, h, ...rest] = part.split(",");
-    return { id: `a${index + 1}`, x: +x, y: +y, w: +w, h: +h, content: rest.join(",") };
-  });
-  if (!width || !height || areas.some((area) => [area.x, area.y, area.w, area.h].some(Number.isNaN))) throw new Error(`Bad areas '${text}'`);
-  return { width, height, areas };
 }

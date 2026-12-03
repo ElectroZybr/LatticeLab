@@ -76,33 +76,65 @@
 .inspector > .variant { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 12px; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--warning) 10%, transparent); color: var(--text-secondary); }
 .inspector > .variant .error { flex-basis: 100%; margin: 0; color: var(--danger); }
 .inspector > header code { width: 100%; color: var(--text-secondary); font-size: 11.5px; word-break: break-all; }
+.inspector { container-type: inline-size; }
+.inspector .row:not(.action) { grid-template-columns: minmax(0, 32%) minmax(0, 1fr); }
 .row.action { grid-template-columns: auto 1fr; margin-bottom: 5px; }
 .row .error, .row .readonly { grid-column: 1 / -1; }
-/* ↺ back to the configuration's value before the editor, for a value of the user's own; its place is kept. */
+.row .param-label { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.row .param-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+.row .reference-count {
+  display: inline-flex; align-items: center; gap: 3px; flex: none; min-height: 22px;
+  padding: 0 4px; border: 0; background: transparent; color: var(--heading); font-variant-numeric: tabular-nums;
+}
+.row .reference-count:hover { color: var(--text); }
+@media (hover: hover) {
+  .row:not(:hover, :focus-within) .reference-count[aria-expanded="false"] { opacity: 0; pointer-events: none; }
+}
+.row[data-param-id]:focus { outline: 1px solid var(--heading); outline-offset: 2px; border-radius: var(--radius-sm); }
 .row .value { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.row .value > :not(.revert) { flex: 1; min-width: 0; }
+.row .value > :not(.param-action) { flex: 1; min-width: 0; }
+.row .param-action { display: grid; place-items: center; flex: 0 0 24px; }
 .row .revert, .floating-panel-header .revert {
   flex: none; padding: 0 6px; min-height: 22px; border: 0; background: transparent; color: var(--warning); cursor: pointer;
 }
 .row .revert:hover, .floating-panel-header .revert:hover { color: var(--text); }
-.row .revert.hidden { visibility: hidden; }
-/* A param following another export shows the link in its field: `&bg` (Exports links). */
-.row input.linked { color: var(--accent); }
-.row input.linked.broken { color: var(--danger); text-decoration: line-through; }
+.row .revert { display: grid; place-items: center; width: 24px; padding: 0; }
+.row .unlink, .row.linked-param .value :is(input[type="text"], select, code) { color: var(--heading); }
+.row.linked-param input[type="checkbox"] { accent-color: var(--heading); }
+.row.broken-param .unlink,
+.row.broken-param .value input[type="text"],
+.row.linked-param.invalid .value input[type="text"] { color: var(--danger); }
+.row.broken-param input[type="text"],
 .row.invalid input[type="text"] { border-color: var(--danger); }
-.vector, .range, .color, .arguments { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.range, .color, .arguments { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.vector { display: flex; gap: 4px; }
+.vector > .number-drag { flex: 1; min-width: 0; gap: 2px; }
+.vector .number-drag-handle { flex-basis: 12px; }
+.vector input[type="text"] { padding-inline: 4px; }
+@container (width < 270px) {
+  .inspector .row:has(.vector > :nth-child(3)) { grid-template-columns: minmax(0, 1fr); }
+  .vector:has(> :nth-child(3)) input[type="text"] { padding-inline: 2px; }
+}
 
-.range input[type="text"] { box-sizing: border-box; max-width: 45%; }
+.range .number-drag { flex: 0 1 45%; min-width: 0; }
 
 .row .value > .number-settings {
   display: grid; place-items: center; flex: 0 0 24px; min-height: 24px; padding: 0; border: 0;
   background: transparent; color: var(--text-secondary);
 }
 
+:scope.param-references-popup { width: 336px; }
+.param-reference-list { display: grid; gap: 3px; padding: 6px 0 0; margin: 0; list-style: none; }
+.param-reference-list button {
+  display: grid; width: 100%; gap: 2px; padding: 4px 6px; border: 0; background: transparent; text-align: start;
+}
+.param-reference-list button:hover, .param-reference-list button:focus-visible { background: var(--accent-dim); }
+.param-reference-list code { color: var(--text-secondary); overflow-wrap: anywhere; }
+
 :scope.numeric-settings-popup { width: 396px; }
 .editor-settings {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
-  align-items: end; gap: 6px 8px; padding-top: 7px;
+  align-items: start; gap: 6px 8px; padding-top: 7px;
 }
 .editor-settings label {
   display: grid; gap: 3px; min-width: 0; font-size: 12px; color: var(--text-secondary);
@@ -114,8 +146,12 @@
 .editor-settings input[type="number"]::-webkit-inner-spin-button,
 .editor-settings input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .editor-settings select { width: 100%; padding: 2px 6px; color: var(--text); }
+.editor-settings .axis-sensitivity {
+  display: flex; flex-wrap: wrap; gap: 4px 12px; font-variant-numeric: tabular-nums;
+}
 .editor-settings .error { grid-column: 1 / -1; margin: 0; color: var(--danger); }
 
 .color input[type="text"] { flex: 1; width: 0; }
+.color span.swatch { box-sizing: border-box; cursor: default; }
 
 .arguments input { flex: 1; width: 0; }

@@ -26,37 +26,54 @@ function onScreen(x, y, width) {
 // A maximized or fullscreen window is moved in its normal state, which also picks its screen.
 // The size is the saved one: a window leaving the maximized state has not shrunk yet.
 function place(window, x, y, width, height) {
-    if (!onScreen(x, y, width)) return;
+    if (!onScreen(x, y, width)) return false;
     const fullScreen = window.fullScreen;
     const maximized = isMaximized(window);
     if (fullScreen) window.fullScreen = false;
     if (maximized) window.setMaximize(false, false);
-    window.frameGeometry = { x, y, width, height };
+    const actual = window.frameGeometry;
+    window.frameGeometry = { x, y, width: width > 0 ? width : actual.width, height: height > 0 ? height : actual.height };
     if (maximized) window.setMaximize(true, true);
     if (fullScreen) window.fullScreen = true;
+    return true;
 }
 
 function track(window) {
     if (window.pid !== pid || !window.normalWindow) return;
     let name = null;
     let placed = false;
+    let closed = false;
+    let revision = 0;
+    let settling = false;
 
     const report = () => {
-        if (placed && !window.move && !window.resize && !window.fullScreen && !isMaximized(window))
-            callDBus(service, path, iface, "moved", name, window.frameGeometry.x, window.frameGeometry.y);
+        if (placed && !settling && !window.fullScreen && !isMaximized(window))
+            callDBus(service, path, iface, "moved", name, window.frameGeometry.x, window.frameGeometry.y, revision);
     };
     const identify = () => {
         const next = nameOf(window);
         if (!next || next === name) return;
         name = next;
-        callDBus(service, path, iface, "position", name, (found, x, y, width, height) => {
-            if (found) place(window, x, y, width, height);
+        const receive = (found, x, y, width, height, current) => {
+            if (closed || name !== next) return;
+            revision = current;
+            const shouldReport = !placed || settling || found;
+            settling = false;
+            if (found) {
+                placed = false;
+                // Wayland can deliver the old geometry while the requested rectangle is still settling.
+                settling = place(window, x, y, width, height);
+            }
             placed = true;
-            report();
-        });
+            if (shouldReport) report();
+            callDBus(service, path, iface, "watchPosition", next, revision, receive);
+        };
+        placed = false;
+        callDBus(service, path, iface, "position", next, receive);
     };
 
     window.captionChanged.connect(identify);
+    window.closed.connect(() => { closed = true; });
     window.frameGeometryChanged.connect(report);
     window.interactiveMoveResizeFinished.connect(report);
     identify();

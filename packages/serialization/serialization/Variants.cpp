@@ -1,6 +1,7 @@
 #include "Variants.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <format>
 #include <system_error>
 
@@ -60,15 +61,17 @@ void lacking(const Object& previous, const Object& next, const std::string& keys
     }
 }
 
-/// The outermost tables with values of their own; an empty one declares a child.
-void collect(const Object& object, std::vector<std::string>& keys, std::vector<std::vector<std::string>>& out) {
-    if (object.empty() || std::ranges::any_of(object, [](const auto& entry) { return !asObject(entry.second); })) {
+/// The outermost tables with values of their own, or a table addressed by the file's directory.
+void collect(const Object& object, const std::filesystem::path& folder, std::vector<std::string>& keys,
+             std::vector<std::vector<std::string>>& out) {
+    if (object.empty() || (!keys.empty() && Variants::folder(dotted(keys)) == folder) ||
+        std::ranges::any_of(object, [](const auto& entry) { return !asObject(entry.second); })) {
         out.push_back(keys);
         return;
     }
     for (const auto& [key, value] : object) {
         keys.push_back(key);
-        collect(*asObject(value), keys, out);
+        collect(*asObject(value), folder, keys, out);
         keys.pop_back();
     }
 }
@@ -89,6 +92,20 @@ bool readable(const std::filesystem::path& file) {
     return extension == ".toml" || extension == ".yaml" || extension == ".yml" || extension == ".json";
 }
 
+std::optional<Object> read(IOSubsystem& io, const Variants::Section& section, const Variants::Source& source) {
+    try {
+        const auto document = io.read(source.file);
+        if (const auto* table = at(document.root(), section.keys)) return *table;
+    } catch (const std::exception&) {}
+    return std::nullopt;
+}
+
+}
+
+std::string Variants::folder(std::string path) {
+    std::ranges::replace(path, '.', '/');
+    std::ranges::transform(path, path.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return path;
 }
 
 void Variants::index(const std::vector<Root>& roots, IOSubsystem& io,
@@ -154,7 +171,7 @@ void Variants::index(const std::vector<Root>& roots, IOSubsystem& io,
                 continue; // data
             std::vector<std::string> keys;
             std::vector<std::vector<std::string>> found;
-            collect(top, keys, found);
+            collect(top, file.lexically_relative(root.folder).parent_path(), keys, found);
             for (const auto& keys : found) add(keys, source, false);
         }
     }
@@ -179,15 +196,6 @@ std::vector<std::string> Variants::options(const std::string& path) const {
     if (const auto* section = find(path))
         for (const auto& source : section->sources) result.push_back(source.name);
     return result;
-}
-
-Object Variants::read(IOSubsystem& io, const Section& section, const Source& source) const {
-    try {
-        const auto document = io.read(source.file);
-        if (const auto* table = at(document.root(), section.keys))
-            return copy(Value{std::make_shared<Object>(*table)}).get<Object>();
-    } catch (const std::exception&) {}
-    return {};
 }
 
 void Variants::compose(IOSubsystem& io, Object& tree, std::unordered_map<std::string, std::string>& origins,
@@ -230,13 +238,16 @@ void Variants::compose(IOSubsystem& io, Object& tree, std::unordered_map<std::st
     }
 }
 
-Object Variants::change(IOSubsystem& io, const Section& section, const Source& previous, const Source& next,
-                        std::vector<std::string>& kept) const {
+std::optional<Object> Variants::change(IOSubsystem& io, const Section& section, const Source& previous,
+                                       const Source& next, std::vector<std::string>& kept) const {
+    const auto selected = read(io, section, next);
+    if (!selected) return std::nullopt;
     Object result;
     const auto fallback = std::ranges::find(section.sources, section.packageDefault, &Source::name);
-    if (fallback != section.sources.end()) result = read(io, section, *fallback);
-    overlay(result, read(io, section, next));
-    lacking(read(io, section, previous), result, dotted(section.keys), kept);
+    if (fallback != section.sources.end())
+        if (const auto defaults = read(io, section, *fallback)) overlay(result, *defaults);
+    overlay(result, *selected);
+    if (const auto old = read(io, section, previous)) lacking(*old, result, dotted(section.keys), kept);
     return result;
 }
 

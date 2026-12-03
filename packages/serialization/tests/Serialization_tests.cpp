@@ -164,6 +164,19 @@ struct SerializerFixture {
     }
 };
 
+TEST(Serialization_restoresLinksToLaterInstances, Lattice::Fixture) {
+    SerializerFixture f(LAB_ROOT);
+    f.load(tree(Object{{"TestRun", Array{
+                                       Object{{"run", Object{{"settings", Object{{"dt", "&/source/settings/dt"}}}}}},
+                                       Object{{"source", Object{{"settings", Object{{"dt", 0.75}}}}}},
+                                   }}}));
+    auto& nodes = f.runtime.nodes;
+    const auto id = nodes.exports.find(f.settings().id(), "dt");
+    REQUIRE(nodes.exports.link(id));
+    CHECK(nodes.exports.value<double>(id) == 0.75);
+    CHECK(f.warnings().empty());
+}
+
 TEST(Serialization_roundTrip, Lattice::Fixture) {
     const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
@@ -781,8 +794,11 @@ TEST(Serialization_variants, Lattice::Fixture) {
     auto& nodes = f.runtime.nodes;
     nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "first");
     writeFile(f.directory / "packages/run/config/default.toml",
-              "[TestRun]\nsettings.dt = 1.0\nsettings.label = \"default\"\nsettings.iterations = 5\n");
-    writeFile(f.directory / "config/fast.toml", "[TestRun]\nsettings.dt = 2.0\nsettings.iterations = 8\n");
+              "[TestRun]\nsettings.dt = 1.0\nsettings.label = \"default\"\nsettings.iterations = 5\n"
+              "settings.metadata.units = \"steps\"\n");
+    writeFile(f.directory / "config/fast.toml",
+              "[TestRun]\nsettings.dt = 2.0\nsettings.iterations = 8\nsettings.untouched = 7\n"
+              "settings.metadata.temporary = true\n");
     writeFile(f.directory / "user/config/precise.toml", "[TestRun]\nsettings.dt = 0.5\nsettings.label = \"precise\"\n");
     writeFile(f.directory / "config/Input/binds.toml", "[binds]\nquit = \"Control+KeyQ\"\n"); // data
     loadProject(f, project);
@@ -803,8 +819,13 @@ TEST(Serialization_variants, Lattice::Fixture) {
     REQUIRE((nodes.exports.set(config, Value{"fast"}).ok() && settings->dt == 2.0 && settings->iterations == 8 &&
              settings->label == "mine"),
             "Another variant");
+    REQUIRE(settings->metadata.contains("temporary"), "The alternate variant adds an object member");
     REQUIRE((nodes.exports.set(config, Value{"precise"}).ok() && settings->iterations == 5),
             "A key the new variant leaves out goes back to the package's default");
+    REQUIRE((!settings->metadata.contains("temporary") && !warned(f, "metadata.temporary")),
+            "Replacing an object drops its missing members without claiming they were kept");
+    REQUIRE((settings->untouched == 7 && warned(f, "settings.untouched")),
+            "A missing standalone parameter still keeps its value and warns");
 
     // The choice is saved with the user's values and comes back with them.
     nodes.exports.set(config, Value{"fast"});
@@ -815,6 +836,110 @@ TEST(Serialization_variants, Lattice::Fixture) {
     REQUIRE(
         (nodes.exports.value(config).get<std::string>() == "fast" && settings->dt == 2.0 && settings->label == "mine"),
         "Loading the user layer restores the choice and the user's values");
+}
+
+TEST(Serialization_subtreeVariants, Lattice::Fixture) {
+    struct LayoutConfig {};
+    const auto declare = [](SerializerFixture& f) {
+        auto& nodes = f.runtime.nodes;
+        nodes.blueprints.addComposition("LayoutHost", [](NodeBuild root) { root.emplace<LayoutConfig>("layout"); });
+        nodes.blueprints.addImplementation(implementation<Backend, composeFast>("Fast"), "Layout");
+        const auto host = nodes.builder.add(f.root, nodes.blueprints.resolve("LayoutHost"), "host");
+        const auto layout = NodeBuild{host, nodes}.require<LayoutConfig>("layout").id();
+        nodes.builder.add(layout, nodes.blueprints.resolve("TestRun"), "manual");
+        return std::pair{host, layout};
+    };
+    const auto child = [](SerializerFixture& f, NodeId owner, std::string_view name) {
+        auto& nodes = f.runtime.nodes;
+        for (const auto id : nodes.registry.children(owner)) {
+            const auto& node = nodes.registry.require(id);
+            if (node.state == NodeState::Active && node.name == name) return id;
+        }
+        return InvalidNodeId;
+    };
+
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const auto [host, layout] = declare(f);
+    const auto manual = child(f, layout, "manual");
+    const auto standard = f.directory / "packages/layout/config/layouthost/layout/standard.toml";
+    const auto wide = f.directory / "config/layouthost/layout/wide.toml";
+    writeFile(standard, R"toml(
+[LayoutHost.layout.TestRun.shared.settings]
+iterations = 5
+
+[LayoutHost.layout.TestRun.shared.Fast.old_split]
+[LayoutHost.layout.TestRun.left]
+[LayoutHost.layout.TestRun.manual]
+)toml");
+    constexpr auto wideLayout = R"toml(
+[LayoutHost.layout.TestRun.shared.Fast.new_split]
+[LayoutHost.layout.TestRun.right]
+)toml";
+    writeFile(wide, wideLayout);
+    loadProject(f, project);
+    const auto choice = nodes.exports.find(host, "layout");
+    REQUIRE((choice != InvalidExportId && nodes.exports.value(choice).get<std::string>() == "standard" &&
+             nodes.exports.rules(choice).choices.size() == 2),
+            "The directory addresses one section even when its root only contains tables");
+    const auto shared = child(f, layout, "shared");
+    const auto left = child(f, layout, "left");
+    const auto oldSplit = child(f, shared, "old_split");
+    REQUIRE((shared != InvalidNodeId && left != InvalidNodeId && oldSplit != InvalidNodeId),
+            "The default declares children at both depths");
+
+    const auto settings = NodeBuild{shared, nodes}.require<Settings>("settings");
+    REQUIRE((nodes.exports.set(nodes.exports.find(settings.id(), "label"), Value{"mine"}).ok()),
+            "A user override on a shared instance");
+    writeFile(wide, "[LayoutHost.other]\nignored = true\n");
+    REQUIRE((!nodes.exports.set(choice, Value{"wide"}).ok() && child(f, layout, "left") == left),
+            "A missing section rejects the switch and leaves its previous children active");
+    writeFile(wide, wideLayout);
+
+    REQUIRE((nodes.exports.set(choice, Value{"wide"}).ok()), "Choose the other subtree");
+    REQUIRE((child(f, layout, "left") == InvalidNodeId && child(f, shared, "old_split") == InvalidNodeId &&
+             child(f, layout, "right") != InvalidNodeId && child(f, shared, "new_split") != InvalidNodeId),
+            "Only the selected variant declares children, including children of retained branches");
+    REQUIRE((child(f, layout, "shared") == shared && child(f, layout, "manual") == manual &&
+             settings->label == "mine" && settings->iterations == 5),
+            "Shared instances, existing siblings, user overrides and parameter defaults survive");
+    const auto right = child(f, layout, "right");
+    const auto rightSettings = NodeBuild{right, nodes}.require<Settings>("settings");
+    REQUIRE((nodes.exports.set(nodes.exports.find(rightSettings.id(), "label"), Value{"wide override"}).ok()),
+            "A user override on an instance of the selected variant");
+    const auto profile = f.directory / "user/runtime.yaml";
+    std::filesystem::create_directories(profile.parent_path());
+    f.action("save", profile.string());
+
+    SerializerFixture restored(project);
+    std::filesystem::copy(f.directory, restored.directory, std::filesystem::copy_options::recursive);
+    const auto [restoredHost, restoredLayout] = declare(restored);
+    loadProject(restored, project);
+    auto& restoredNodes = restored.runtime.nodes;
+    const auto restoredChoice = restoredNodes.exports.find(restoredHost, "layout");
+    const auto restoredRight = child(restored, restoredLayout, "right");
+    REQUIRE((restoredNodes.exports.value(restoredChoice).get<std::string>() == "wide" &&
+             restoredRight != InvalidNodeId && child(restored, restoredLayout, "left") == InvalidNodeId),
+            "Restart restores the selected subtree");
+    REQUIRE((NodeBuild{restoredRight, restoredNodes}.require<Settings>("settings")->label == "wide override"),
+            "The saved selection is applied before the user values inside its subtree");
+    REQUIRE((!restoredNodes.exports.set(restoredChoice, Value{"standard"}).ok() &&
+             restoredNodes.exports.value(restoredChoice).get<std::string>() == "wide"),
+            "Selecting a branch that is still retiring leaves the current choice in place");
+    restoredNodes.ops.maintain();
+    REQUIRE((restoredNodes.exports.set(restoredChoice, Value{"standard"}).ok() &&
+             child(restored, restoredLayout, "right") == InvalidNodeId &&
+             child(restored, restoredLayout, "left") != InvalidNodeId),
+            "After restart the selected subtree still owns its children and the switch can be reversed");
+
+    auto& serializer =
+        *static_cast<Serialization::Serializer*>(restoredNodes.registry.require(restored.serializer).object.ptr);
+    const auto restoredLeft = child(restored, restoredLayout, "left");
+    serializer.saveVariant("LayoutHost.layout", "saved");
+    REQUIRE((restoredNodes.exports.value(restoredChoice).get<std::string>() == "saved" &&
+             child(restored, restoredLayout, "left") == restoredLeft),
+            "Saving a subtree variant keeps its instance declarations and their types");
 }
 
 TEST(Serialization_fileVariants, Lattice::Fixture) {
@@ -894,6 +1019,48 @@ TEST(Serialization_fileVariants, Lattice::Fixture) {
     CHECK(exports.value(restoredChoice).get<std::string>() == "data");
     CHECK(restoredStyle->file == (restored.directory / "config/workspace/style/data.json").string());
     CHECK(restoredStyle->received == std::vector<std::string>{restoredStyle->file});
+}
+
+TEST(Serialization_editableFileVariants, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    auto workspace = NodeBuild{f.root, nodes}.emplace<Settings>("Workspace");
+    const auto* io = f.io;
+    NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
+        "layoutVariants", "layout", std::vector<std::string>{".toml"},
+        [io, settings = workspace.get()](const std::filesystem::path& file) -> ParamResult {
+            settings->dt = io->read(file).root().at("dt").get<double>();
+            settings->iterations = 0;
+            return {};
+        },
+        FileVariants::Editing{[settings = workspace.get()] { return Document{Object{{"dt", settings->dt}}}; },
+                              [settings = workspace.get()] { return int64_t(settings->iterations); }});
+    writeFile(f.directory / "packages/workspace/config/workspace/layout/standard.toml", "dt = 1.0\n");
+    loadProject(f, project);
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    const auto choice = nodes.exports.find(workspace.id(), "layout");
+    REQUIRE(choice != InvalidExportId);
+    REQUIRE(workspace->dt == 1.0);
+    workspace->dt = 3.0;
+    workspace->iterations = 1;
+    const auto overrides = serializer.overrides();
+    CHECK(overrides.at("params").require<Object>().at(std::to_string(choice)).get<std::string>() == "standard");
+    CHECK(overrides.at("sections").require<Object>().contains(std::to_string(workspace.id())));
+    serializer.revert(choice);
+    CHECK(workspace->dt == 1.0);
+    CHECK(nodes.exports.value(choice).get<std::string>() == "standard");
+
+    workspace->dt = 4.0;
+    serializer.saveVariant("Workspace.layout", "mine");
+    const auto saved = f.directory / "user/config/workspace/layout/mine.toml";
+    CHECK(f.io->read(saved).root().at("dt").get<double>() == 4.0);
+    CHECK(nodes.exports.value(choice).get<std::string>() == "mine");
+    workspace->dt = 6.0;
+    serializer.saveVariant("Workspace.layout", "mine");
+    CHECK(f.io->read(saved).root().at("dt").get<double>() == 6.0);
+    CHECK(workspace->dt == 6.0);
+    CHECK(workspace->iterations == 0);
 }
 
 // The user's values against the configuration: what it gives them, the way back, and a variant made of them.
@@ -1231,6 +1398,42 @@ speed = 9
              nodes.exports.find(scene, "backend") == InvalidExportId),
             "Parts of a scene are not a choice");
     REQUIRE((warned(f, "Scene.scene.Slow")), "A type with no implementation of that name is reported");
+}
+
+TEST(Serialization_autosavesChildOrder, Lattice::Fixture) {
+    const auto project = std::filesystem::current_path();
+    SerializerFixture f(project);
+    f.load(tree(Object{{"TestRun", Object{{"first", Object{}}, {"second", Object{}}}}}));
+    auto& nodes = f.runtime.nodes;
+    const auto type = nodes.blueprints.resolve("TestRun");
+    const auto first = nodes.registry.find("first", f.root, type);
+    const auto second = nodes.registry.find("second", f.root, type);
+    REQUIRE(first != InvalidNodeId);
+    REQUIRE(second != InvalidNodeId);
+    auto* serializer = static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    Serialization::Autosave autosave(*serializer);
+    autosave.interval = 0.0;
+
+    nodes.builder.move(second, f.root, first);
+    autosave.tick();
+    const auto file = f.directory / "config.yaml";
+    const auto saved = f.io->read(file);
+    const auto& instances = saved.get("Lattice")->require<Object>().at("TestRun").require<Array>();
+    REQUIRE(instances.size() == 2);
+    CHECK(instances[0].require<Object>().contains("second"));
+    CHECK(instances[1].require<Object>().contains("first"));
+
+    SerializerFixture recovered(project);
+    recovered.action("load", file.string());
+    auto& registry = recovered.runtime.nodes.registry;
+    const auto siblings = registry.children(recovered.root);
+    const auto recoveredType = recovered.runtime.blueprints.resolve("TestRun");
+    const auto firstRestored = registry.find("first", recovered.root, recoveredType);
+    const auto secondRestored = registry.find("second", recovered.root, recoveredType);
+    REQUIRE(firstRestored != InvalidNodeId);
+    REQUIRE(secondRestored != InvalidNodeId);
+    CHECK(std::ranges::find(siblings, secondRestored) < std::ranges::find(siblings, firstRestored));
+    CHECK(recovered.warnings().empty());
 }
 
 TEST(Serialization_autosaveWritesOnlyChanges, Lattice::Fixture) {

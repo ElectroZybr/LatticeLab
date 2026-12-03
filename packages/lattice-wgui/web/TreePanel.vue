@@ -1,7 +1,7 @@
 <script>
 import { ChevronRight, FolderTree, Search, X } from "lucide-vue-next";
 
-export const panel = { kind: "tree", title: "Дерево", icon: FolderTree };
+export const panel = { kind: "tree", group: "navigation", title: "Дерево", icon: FolderTree };
 </script>
 
 <script setup>

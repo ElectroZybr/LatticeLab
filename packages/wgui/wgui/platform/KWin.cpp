@@ -1,5 +1,6 @@
 #include "Placement.hpp"
 
+#include <chrono>
 #include <cstdlib>
 #include <dbus/dbus.h>
 #include <format>
@@ -7,18 +8,21 @@
 #include <sstream>
 #include <string_view>
 #include <system_error>
+#include <unordered_map>
 #include <unistd.h>
 
 namespace Wgui::Platform {
 namespace {
 namespace fs = std::filesystem;
 using Message = std::unique_ptr<DBusMessage, decltype(&dbus_message_unref)>;
+using Clock = std::chrono::steady_clock;
 
 constexpr auto Interface = "org.latticelab.Wgui";
 constexpr auto KWinService = "org.kde.KWin";
 constexpr auto ScriptingPath = "/Scripting";
 constexpr auto ScriptingInterface = "org.kde.kwin.Scripting";
 constexpr int CallTimeoutMs = 1000;
+constexpr auto WatchTimeout = std::chrono::seconds(1);
 
 bool kdeWayland() {
     const char* session = std::getenv("XDG_SESSION_TYPE");
@@ -53,6 +57,10 @@ double readNumber(DBusMessageIter& arguments) {
         dbus_message_iter_get_basic(&arguments, &value);
     } else if (dbus_message_iter_get_arg_type(&arguments) == DBUS_TYPE_INT32) {
         dbus_int32_t integer = 0;
+        dbus_message_iter_get_basic(&arguments, &integer);
+        value = integer;
+    } else if (dbus_message_iter_get_arg_type(&arguments) == DBUS_TYPE_UINT32) {
+        dbus_uint32_t integer = 0;
         dbus_message_iter_get_basic(&arguments, &integer);
         value = integer;
     }
@@ -102,6 +110,15 @@ public:
     void poll() override {
         dbus_connection_read_write(connection_, 0);
         while (DBusMessage* raw = dbus_connection_pop_message(connection_)) handle(Message(raw, dbus_message_unref));
+        const auto now = Clock::now();
+        for (auto& [name, position] : positions_) {
+            if (!position.watch) continue;
+            refresh(name, position);
+            auto& watch = *position.watch;
+            if (watch.after == position.revision && now < watch.until) continue;
+            sendPosition(watch.message, position, watch.after != position.revision);
+            position.watch.reset();
+        }
     }
 
 private:
@@ -110,26 +127,65 @@ private:
     std::string plugin_;
     PlacementCallbacks callbacks_;
 
-    void handle(const Message& message) {
-        const bool position = dbus_message_is_method_call(message.get(), Interface, "position");
-        if (!position && !dbus_message_is_method_call(message.get(), Interface, "moved")) return;
+    struct Watch {
+        Message message;
+        dbus_uint32_t after;
+        Clock::time_point until;
+    };
+    struct Position {
+        std::optional<WindowBox> box;
+        dbus_uint32_t revision = 0;
+        std::optional<Watch> watch;
+    };
+    std::unordered_map<std::string, Position> positions_;
+
+    void refresh(const std::string& name, Position& position) {
+        const auto saved = callbacks_.saved(name);
+        if (saved.has_value() != position.box.has_value() ||
+            (saved && (saved->x != position.box->x || saved->y != position.box->y)))
+            ++position.revision;
+        position.box = saved;
+    }
+
+    void sendPosition(const Message& request, const Position& position, bool changed) {
+        Message reply(dbus_message_new_method_return(request.get()), dbus_message_unref);
+        const dbus_bool_t found = changed && position.box.has_value();
+        const auto box = position.box.value_or(WindowBox{});
+        dbus_message_append_args(reply.get(), DBUS_TYPE_BOOLEAN, &found, DBUS_TYPE_DOUBLE, &box.x, DBUS_TYPE_DOUBLE,
+                                 &box.y, DBUS_TYPE_DOUBLE, &box.width, DBUS_TYPE_DOUBLE, &box.height, DBUS_TYPE_UINT32,
+                                 &position.revision, DBUS_TYPE_INVALID);
+        dbus_connection_send(connection_, reply.get(), nullptr);
+    }
+
+    void handle(Message message) {
+        const bool initial = dbus_message_is_method_call(message.get(), Interface, "position");
+        const bool watch = dbus_message_is_method_call(message.get(), Interface, "watchPosition");
+        if (!initial && !watch && !dbus_message_is_method_call(message.get(), Interface, "moved")) return;
 
         DBusMessageIter arguments;
         dbus_message_iter_init(message.get(), &arguments);
         const std::string name = readString(arguments);
-        Message reply(dbus_message_new_method_return(message.get()), dbus_message_unref);
-        if (position) {
-            const auto saved = callbacks_.saved(name);
-            const dbus_bool_t found = saved.has_value();
-            const auto box = saved.value_or(WindowBox{});
-            dbus_message_append_args(reply.get(), DBUS_TYPE_BOOLEAN, &found, DBUS_TYPE_DOUBLE, &box.x, DBUS_TYPE_DOUBLE,
-                                     &box.y, DBUS_TYPE_DOUBLE, &box.width, DBUS_TYPE_DOUBLE, &box.height,
-                                     DBUS_TYPE_INVALID);
-        } else {
-            const double x = readNumber(arguments);
-            const double y = readNumber(arguments);
-            callbacks_.moved(name, x, y);
+        auto& position = positions_[name];
+        refresh(name, position);
+        if (initial) {
+            sendPosition(message, position, true);
+            return;
         }
+        if (watch) {
+            const auto after = readNumber(arguments);
+            if (after != position.revision)
+                sendPosition(message, position, true);
+            else
+                position.watch = Watch{std::move(message), position.revision, Clock::now() + WatchTimeout};
+            return;
+        }
+        const double x = readNumber(arguments);
+        const double y = readNumber(arguments);
+        if (readNumber(arguments) == position.revision) {
+            callbacks_.moved(name, x, y);
+            position.box = callbacks_.saved(name);
+        }
+        Message reply(dbus_message_new_method_return(message.get()), dbus_message_unref);
         dbus_connection_send(connection_, reply.get(), nullptr);
     }
 };

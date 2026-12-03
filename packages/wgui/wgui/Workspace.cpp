@@ -8,7 +8,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <lattice-tools/Exception.hpp>
-#include <stdio/IOSubsystem.hpp>
 #include <string_view>
 #include <thread>
 
@@ -34,9 +33,7 @@ fs::path findElectron() {
 }
 }
 
-Workspace::Workspace(Bridge& bridge, IOSubsystem& io) : bridge_(bridge) {
-    bridge_.setComposition(io.read(moduleRoot() / "composition.toml").root());
-}
+Workspace::Workspace(Bridge& bridge) : bridge_(bridge) {}
 
 void Workspace::run(const std::function<void()>& idle) {
     if (stopping_) return;
@@ -74,5 +71,4 @@ void Workspace::run(const std::function<void()>& idle) {
     const auto deadline = std::chrono::steady_clock::now() + StopTimeout;
     while (electron.running() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(Poll);
 }
-
 }

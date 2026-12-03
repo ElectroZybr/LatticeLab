@@ -1,10 +1,10 @@
 <script setup>
 import { computed, reactive, ref, watch } from "vue";
 import { dragSensitivity, dragStep, FloatingPanel, formatValue, stepUnits } from "wgui";
-import { paramSliderStep } from "./paramInput.js";
+import { axes, isScalar, paramSliderStep } from "./paramInput.js";
 
 const props = defineProps({
-  anchor: Object, title: String, type: String, rules: Object, value: Number, settings: Object, fields: Object,
+  anchor: Object, title: String, type: String, rules: Object, value: [Number, Array], settings: Object, fields: Object,
   save: Function, setRange: Function, revert: Function,
 });
 const emit = defineEmits(["dismiss"]);
@@ -13,16 +13,20 @@ const min = ref(props.rules.min ?? "");
 const max = ref(props.rules.max ?? "");
 const pending = ref(false);
 const error = ref(null);
-const bounded = computed(() => props.rules.min != null && props.rules.max != null);
+const bounded = computed(() => isScalar(props.type) && props.rules.min != null && props.rules.max != null);
 const canUseLog = computed(() => props.rules.min > 0 && props.rules.min < props.rules.max);
 const drafts = reactive({ step: null, sensitivity: null });
 const displayed = computed(() => {
   const integer = props.type === "int";
   const step = bounded.value ? paramSliderStep(props.rules, props.settings, integer) :
     dragStep(props.settings, integer);
+  const components = Array.isArray(props.value) ? props.value : [props.value];
+  const sensitivities = components.map((value) => dragSensitivity(value, props.settings, integer));
+  const commonSensitivity = sensitivities.every((value) => value === sensitivities[0]) ? sensitivities[0] : null;
   return {
-    step: formatValue(step || null, "float"),
-    sensitivity: formatValue(dragSensitivity(props.value, props.settings, integer), "float"),
+    step: formatValue(step, "float"),
+    sensitivity: formatValue(commonSensitivity, "float"),
+    axisSensitivity: commonSensitivity === null ? sensitivities.map((value) => formatValue(value, "float")) : [],
   };
 });
 
@@ -63,7 +67,7 @@ function saveNumber(name, input) {
     let next = Number(draft);
     if (input.validity.badInput || !Number.isFinite(next) || next < 0)
       throw { message: "Введите неотрицательное число" };
-    if (draft !== "" && next === Number(displayed.value[name])) {
+    if (draft !== "" && displayed.value[name] !== "" && next === Number(displayed.value[name])) {
       drafts[name] = null;
       return;
     }
@@ -104,11 +108,11 @@ function saveScale(next) {
     </template>
     <div class="editor-settings" :aria-busy="pending">
       <template v-if="bounded">
-        <label title="Применить границы по Enter">Мин
-          <input v-model.number="min" type="number" step="any" @keydown.enter.prevent="saveRange" />
+        <label :title="setRange ? 'Применить границы по Enter' : 'Граница текущей раскладки'">Мин
+          <input v-model.number="min" type="number" step="any" :readonly="!setRange" @keydown.enter.prevent="setRange && saveRange()" />
         </label>
-        <label title="Применить границы по Enter">Макс
-          <input v-model.number="max" type="number" step="any" @keydown.enter.prevent="saveRange" />
+        <label :title="setRange ? 'Применить границы по Enter' : 'Граница текущей раскладки'">Макс
+          <input v-model.number="max" type="number" step="any" :readonly="!setRange" @keydown.enter.prevent="setRange && saveRange()" />
         </label>
       </template>
       <label>{{ bounded ? "Шаг, %" : "Шаг" }}
@@ -124,8 +128,12 @@ function saveScale(next) {
       </label>
       <label v-else title="Изменение значения за пиксель">Чувствительность
         <input :value="drafts.sensitivity ?? displayed.sensitivity" type="number" min="0" step="any"
+          :placeholder="displayed.axisSensitivity.length ? 'Задать для всех осей' : undefined"
           @input="drafts.sensitivity = $event.target.value" @keydown.enter.prevent="saveNumber('sensitivity', $event.target)"
           @blur="saveNumber('sensitivity', $event.target)" />
+        <span v-if="displayed.axisSensitivity.length" class="axis-sensitivity">
+          <span v-for="(rate, index) in displayed.axisSensitivity" :key="axes[index]">{{ axes[index] }} {{ rate }}</span>
+        </span>
       </label>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
     </div>

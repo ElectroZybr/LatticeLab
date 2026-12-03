@@ -1,7 +1,7 @@
 // One connection to the runtime, shared by every panel; state outside React survives moving a panel.
 const Protocol = 2;
 const ReconnectMs = 1000;
-const WatchHz = 5;
+const WatchHz = 30;
 
 function connectionFromLocation() {
   const parameters = new URLSearchParams(location.hash.slice(1));
@@ -13,6 +13,7 @@ class Client {
   #nextRequest = 1;
   #requests = new Map();
   #watchers = new Map();
+  #pendingWatches = null;
   #listeners = new Set();
   #streams = new Map(); // area → { area, width, height, hz, onFrame, id }
   #streamIds = new Map();
@@ -23,7 +24,7 @@ class Client {
   // of each newer stream waits for it — the first frame of a reopened view is not lost.
   #early = new Map();
 
-  state = { connected: false, nodes: [], pending: [], revision: 0, selected: null, error: null, composition: null, panels: [], panelSets: null, windows: [], styleFile: null };
+  state = { connected: false, nodes: [], pending: [], revision: 0, selected: null, error: null, panels: [], panelSets: null, windows: [], groups: [], layout: null, layoutEdits: 0, layoutStructureEdit: 0, styleFile: null, snapPx: 0 };
 
   constructor() {
     // A shared frame arrives as a VideoFrame, owned by its stream's view: it closes it when it no longer shows it.
@@ -55,23 +56,36 @@ class Client {
     return this.#send(op, fields);
   }
 
-  // One subscription per export however many panels show it. `callback(value, link)`: `link` — the export it follows
-  // (`{name, broken}`), null when it has none, undefined until the runtime tells.
+  // One subscription per export however many panels show it. The callback receives the value, its outgoing link
+  // (null when it has none), and the reference count when reported by the runtime.
   watch(id, callback) {
     let entry = this.#watchers.get(id);
     if (!entry) {
-      entry = { callbacks: new Set(), value: undefined, link: undefined };
+      entry = { callbacks: new Set(), value: undefined, link: undefined, referenceCount: undefined };
       this.#watchers.set(id, entry);
-      if (this.state.connected) this.#send("watch", { ids: [id], hz: WatchHz }).catch(() => {});
+      if (this.state.connected) this.#watchTogether(id);
     }
     entry.callbacks.add(callback);
-    if (entry.value !== undefined) callback(entry.value, entry.link);
+    if (entry.value !== undefined) callback(entry.value, entry.link, entry.referenceCount);
     return () => {
       entry.callbacks.delete(callback);
       if (entry.callbacks.size) return;
       this.#watchers.delete(id);
       if (this.state.connected) this.#send("unwatch", { ids: [id] }).catch(() => {});
     };
+  }
+
+  #watchTogether(id) {
+    if (this.#pendingWatches) {
+      this.#pendingWatches.add(id);
+      return;
+    }
+    this.#pendingWatches = new Set([id]);
+    queueMicrotask(() => {
+      const ids = [...this.#pendingWatches].filter((id) => this.#watchers.has(id));
+      this.#pendingWatches = null;
+      if (this.state.connected && ids.length) this.#send("watch", { ids, hz: WatchHz }).catch(() => {});
+    });
   }
 
   // Frames of an area — the layer under a window or a panel, by its name — pushed by the runtime every tick of its
@@ -158,7 +172,7 @@ class Client {
   async #hello() {
     try {
       const reply = await this.#send("hello", { protocol: Protocol });
-      this.#update({ connected: true, error: null, composition: reply.composition });
+      this.#update({ connected: true, error: null });
       this.#applySnapshot(reply.snapshot);
       const ids = [...this.#watchers.keys()];
       if (ids.length) await this.#send("watch", { ids, hz: WatchHz });
@@ -183,12 +197,12 @@ class Client {
   }
 
   #applySnapshot(snapshot) {
-    if (snapshot?.nodes) this.#update({ nodes: snapshot.nodes, pending: snapshot.pending, panels: snapshot.panels, panelSets: snapshot.panelSets, windows: snapshot.windows, styleFile: snapshot.styleFile ?? null, revision: snapshot.revision });
+    if (snapshot?.nodes) this.#update({ nodes: snapshot.nodes, pending: snapshot.pending, panels: snapshot.panels, panelSets: snapshot.panelSets, windows: snapshot.windows, groups: snapshot.groups ?? [], layout: snapshot.layout ?? null, layoutEdits: snapshot.layoutEdits ?? 0, layoutStructureEdit: snapshot.layoutStructureEdit ?? 0, styleFile: snapshot.styleFile ?? null, revision: snapshot.revision, snapPx: snapshot.snapPx ?? 0 });
   }
 
   #receive(message) {
     if (message.event === "tree") return this.#applySnapshot(message.snapshot);
-    if (message.event === "values") return this.#applyValues(message.values, message.links ?? {});
+    if (message.event === "values") return this.#applyValues(message.values, message.links ?? {}, message.referenceCounts ?? {});
     const pending = this.#requests.get(message.req);
     if (!pending) return;
     this.#requests.delete(message.req);
@@ -196,7 +210,7 @@ class Client {
     else pending.reject(message.error);
   }
 
-  #applyValues(values, links) {
+  #applyValues(values, links, referenceCounts) {
     const touched = new Set();
     for (const [id, value] of Object.entries(values)) {
       const entry = this.#watchers.get(Number(id));
@@ -210,7 +224,14 @@ class Client {
       entry.link = link;
       touched.add(entry);
     }
-    for (const entry of touched) for (const callback of entry.callbacks) callback(entry.value, entry.link);
+    for (const [id, count] of Object.entries(referenceCounts)) {
+      const entry = this.#watchers.get(Number(id));
+      if (!entry) continue;
+      entry.referenceCount = count;
+      touched.add(entry);
+    }
+    for (const entry of touched)
+      for (const callback of entry.callbacks) callback(entry.value, entry.link, entry.referenceCount);
   }
 }
 
