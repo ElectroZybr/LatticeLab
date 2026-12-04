@@ -2,20 +2,29 @@
 name = "English"
 
 [messages]
+"menu.view" = "View"
+"menu.panels" = "Panels"
+"menu.add-instance" = "New instance of {name}"
+"menu.workspace" = "Workspace"
+"menu.appearance" = "Appearance"
+"menu.palette" = "Color theme"
+"menu.style" = "Interface style"
+"menu.snippets" = "CSS snippets"
+"menu.layout" = "Layout"
+"menu.language" = "Language"
+"menu.layout-preset" = "Layout preset"
 "connection.no_address" = "No runtime address: launch the interface from LatticeLab"
 "connection.offline" = "Offline"
 "connection.online" = "Runtime · {count}"
 
 "window.open_panel" = "Open panel"
 "window.add_panel" = "+ Panel"
-"window.return_panels" = "Return panels to main window"
 "window.minimize" = "Minimize"
 "window.maximize" = "Maximize"
 "window.close" = "Close"
 
 "panel.close" = "Close"
 "panel.popout" = "Open in separate window"
-"panel.popout_aria" = "Open group in separate window"
 
 "area.sash_title" = "Drag to resize · Ctrl to detach highlighted panels · Shift across junctions"
 "area.corner_title" = "Drag to move both lines"

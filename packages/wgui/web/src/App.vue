@@ -1,8 +1,9 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowReactive, watch, watchEffect } from "vue";
 import { DockviewVue, getPanelData, themeAbyss } from "dockview-vue";
-import { loadPanels, panels, panelsLoaded, PanelMinimum, setPanelRevealer } from "./registry.js";
+import { loadViews, panels, panelsLoaded, PanelMinimum, setPanelRevealer, titleBarWidgets } from "./registry.js";
 import WindowFrame from "./WindowFrame.vue";
+import WindowControls from "./WindowControls.vue";
 import PanelTab from "./PanelTab.vue";
 import AreaLayer from "./AreaLayer.vue";
 import ContextMenu from "./controls/ContextMenu.vue";
@@ -44,12 +45,13 @@ const MinimumWindowWidth = 420;
 const MinimumWindowHeight = 320;
 let nextId = 1;
 let composed = false;
-let loadingPanels = null;
-let appliedPanelViews = "";
+let loadingViews = null;
 let arranging = false;
+let unloading = false;
+let closingFromTree = false;
 let appliedLayout = "";
 let appliedEdits = 0;
-let tabStyles = {};
+const tabStyles = reactive({});
 // The opened windows by name and how many empty places every window has, the main one too.
 const popouts = reactive(new Map());
 const popoutDocks = shallowReactive(new Map());
@@ -77,14 +79,19 @@ function groupName(id) {
   return id.startsWith("layout-group-") ? id.slice("layout-group-".length) : viewGroups.get(id);
 }
 
+function nameGroup(id, panel = api.value.getGroup(id)?.panels.find((item) => !isHole(item.id))) {
+  const existing = groupName(id);
+  if (existing) return existing;
+  // Area links use the same persistent names that arrangeTree uses for group membership.
+  const preferred = panel && (state.value.panels.find(({ name }) => name === panel.id)?.group ?? defaultGroup(panel.api.component));
+  const taken = preferred && api.value.groups.some((other) => other.id !== id && groupName(other.id) === preferred);
+  const name = preferred && !taken ? preferred : `group-${crypto.randomUUID()}`;
+  viewGroups.set(id, name);
+  return name;
+}
+
 function addPanelNode(panel, kind) {
-  let group = groupName(panel.group.id);
-  if (!group) {
-    const preferred = defaultGroup(kind);
-    const taken = api.value.groups.some((other) => other.id !== panel.group.id && groupName(other.id) === preferred);
-    group = taken ? `group-${crypto.randomUUID()}` : preferred;
-    viewGroups.set(panel.group.id, group);
-  }
+  const group = nameGroup(panel.group.id, panel);
   const windowName = nameOfWindow(windowOfGroup(panel.group)) ?? MainWindow;
   client.request("addPanel", { name: panel.id, kind, group, window: windowName }).catch((failure) => {
     console.warn("panel was not created", failure.message);
@@ -137,11 +144,14 @@ function createAreaPanel(kind, options) {
   return panel;
 }
 
-function reveal(kind, { open: shouldOpen = true, focus = false } = {}) {
+function reveal(kind, { open: shouldOpen = true, focus = false, target = mainWindow } = {}) {
   if (!api.value || !panels[kind]) return;
   const previousGroup = api.value.activeGroup;
-  let panel = api.value.panels.find((candidate) => !isHole(candidate.id) && candidate.api.component === kind) ?? null;
+  const matching = api.value.panels.filter((candidate) => !isHole(candidate.id) && candidate.api.component === kind);
+  let panel = matching.find((candidate) => windowOfGroup(candidate.group) === target) ?? matching[0] ?? null;
   if (panel) {
+    const owner = windowOfGroup(panel.group);
+    if (owner !== target) owner?.focus();
     if (focus) {
       if (panel.group.activePanel !== panel) panel.api.setActive();
     } else if (panel.group.activePanel !== panel) {
@@ -149,14 +159,18 @@ function reveal(kind, { open: shouldOpen = true, focus = false } = {}) {
       else panel.api.setActive();
     }
   } else if (shouldOpen) {
-    const groupKey = defaultGroup(kind);
-    const targetGroup = api.value.groups.find((group) => groupName(group.id) === groupKey);
-    if (targetGroup) {
-      panel = createAreaPanel(kind, { position: { referenceGroup: targetGroup } });
-      viewGroups.set(panel.group.id, groupKey);
-      scheduleSave();
+    if (target !== mainWindow) {
+      panel = open(kind, undefined, target);
     } else {
-      panel = open(kind);
+      const groupKey = defaultGroup(kind);
+      const targetGroup = api.value.groups.find((group) => groupName(group.id) === groupKey);
+      if (targetGroup) {
+        panel = createAreaPanel(kind, { position: { referenceGroup: targetGroup } });
+        viewGroups.set(panel.group.id, groupKey);
+        scheduleSave();
+      } else {
+        panel = open(kind);
+      }
     }
   }
   if (!panel) return;
@@ -169,14 +183,20 @@ function reveal(kind, { open: shouldOpen = true, focus = false } = {}) {
     };
     if (tabStyles[group.id]?.collapsed) void dockFor(view)?.toggle(group, false)?.then(() => nextTick(enter));
     else nextTick(enter);
-  } else if (previousGroup && previousGroup !== panel.group && api.value.groups.includes(previousGroup) && api.value.activeGroup !== previousGroup) {
-    (previousGroup.activePanel ?? previousGroup).api.setActive();
+  } else {
+    const group = panel.group;
+    const view = windowOfGroup(group);
+    if (tabStyles[group.id]?.collapsed) void dockFor(view)?.toggle(group, false);
+    if (previousGroup && previousGroup !== group && windowOfGroup(previousGroup) === view &&
+        api.value.groups.includes(previousGroup) && api.value.activeGroup !== previousGroup) {
+      (previousGroup.activePanel ?? previousGroup).api.setActive();
+    }
   }
 }
 
 const areaOptions = {
   dock: () => api.value,
-  nameOf: groupName,
+  nameOf: nameGroup,
   snapReach: () => state.value.snapPx,
   styles: () => tabStyles,
   restyle: styleTabs,
@@ -188,6 +208,38 @@ const areaDock = createAreaDock({
   ...areaOptions,
   stage: () => stage.value,
   onGaps: (count) => (count ? gaps.set(MainWindow, count) : gaps.delete(MainWindow)),
+});
+
+const titleBars = computed(() => new Map(state.value.windows.flatMap(({ name, titleBar }) => {
+  if (!titleBar) return [];
+  const { categories, widgets } = titleBar;
+  const views = widgets.flatMap(({ id }) => titleBarWidgets[id] ? [{ ...titleBarWidgets[id], id }] : []);
+  return categories.length || views.length ? [[name, { categories, widgets: views }]] : [];
+})));
+
+function windowChrome(name, target, dock) {
+  const titleBar = titleBars.value.get(name);
+  if (titleBar) return { titleBar, className: "" };
+  if (!target.wguiWindow) return { className: "window-without-header" };
+  const area = dock?.areas.value.reduce((right, candidate) =>
+    candidate.y === 0 && (!right || candidate.x > right.x) ? candidate : right, null);
+  const tabs = tabStyles[area?.group];
+  // The top-right tab strip keeps the window controls when a split creates another group.
+  if (area?.group && area.w >= PanelMinimum.width && !area.collapsed && (tabs?.edge ?? "top") === "top" && tabs?.tabs !== "none")
+    return { tabGroup: area.group, className: "window-without-header" };
+  return { className: "window-with-compact-header" };
+}
+
+const mainChrome = computed(() => windowChrome(MainWindow, window, areaDock));
+const popoutChrome = computed(() => new Map([...popouts].map(([name, target]) =>
+  [name, windowChrome(name, target, popoutDocks.get(name))])));
+const tabWindowControls = computed(() => {
+  const controls = new Map();
+  if (mainChrome.value.tabGroup) controls.set(mainChrome.value.tabGroup, window);
+  for (const [name, chrome] of popoutChrome.value) {
+    if (chrome.tabGroup) controls.set(chrome.tabGroup, popouts.get(name));
+  }
+  return controls;
 });
 
 function dockFor(target) {
@@ -289,11 +341,6 @@ function nativeWindowGeometry({ position, placed = true, size, state } = {}) {
   };
 }
 
-function placement(saved) {
-  const { x = 0, y = 0 } = nativeWindowGeometry(saved);
-  return { left: x, top: y };
-}
-
 function arrangeTree(placements, active, geometry = new Map(), layoutChanges, foldMetrics) {
   const windows = [...placements].map(([name, groups]) => ({
     name, groups: [...groups].map(([name, panels]) => ({
@@ -343,6 +390,7 @@ function renderWindows(windows, live, active) {
   const popoutGroups = windows.filter(({ name }) => name !== MainWindow).map((windowLayout) => {
     const { name, monitor } = windowLayout;
     const saved = state.value.windows.find((entry) => entry.name === name);
+    const { x = window.screenX + 32, y = window.screenY + 48 } = nativeWindowGeometry(saved);
     const { width, height } = dimensions(name, saved);
     const before = names.length;
     const rectangles = windowLayout.rectangles ?? presetBoxes(windowLayout, width, height);
@@ -353,7 +401,7 @@ function renderWindows(windows, live, active) {
     for (const view of names.slice(before)) savedPopouts.set(view, plan);
     return {
       grid, url: popoutUrl, gridReferenceGroup: saved?.reference || undefined,
-      position: { ...(saved ? placement(saved) : { left: window.screenX + 32, top: window.screenY + 48 }), width, height },
+      position: { left: x, top: y, width, height },
     };
   });
   const serialized = panelStates(names);
@@ -362,7 +410,7 @@ function renderWindows(windows, live, active) {
   }
   const grid = { root: { type: "branch", data: [], size: height }, width, height, orientation: "HORIZONTAL" };
   api.value.fromJSON({ grid, panels: serialized, floatingGroups, popoutGroups, activeGroup: previous.activeGroup }, { reuseExistingPanels: true });
-  tabStyles = {};
+  for (const id of Object.keys(tabStyles)) delete tabStyles[id];
   for (const group of api.value.groups) {
     const style = styles.get(group.id);
     if (!style) continue;
@@ -470,18 +518,20 @@ async function applySelectedLayout() {
 async function arrange() {
   arranging = true;
   const main = state.value.windows.find((window) => window.name === MainWindow);
+  const { width: savedWidth } = nativeWindowGeometry(main);
   appliedLayout = layoutSignature.value;
   appliedEdits = state.value.layoutEdits;
   try {
     if (state.value.groups.some(({ left, top, right, bottom }) => right > left && bottom > top)) restoreGroups();
     else {
-      const opened = !main && !state.value.panels.length ? await openInitialPanels() : [];
+      // A title bar can declare the main window before its first native bounds are saved.
+      const opened = !savedWidth && !state.value.panels.length ? await openInitialPanels() : [];
       await applyLayout(opened);
     }
   } catch (failure) {
     console.warn("saved layout was not restored", failure);
     api.value.clear();
-    tabStyles = {};
+    for (const id of Object.keys(tabStyles)) delete tabStyles[id];
     areaDock.adopt([]);
   }
   finishArranging(true);
@@ -492,8 +542,17 @@ async function applyTreeEdits() {
       appliedLayout !== layoutSignature.value || appliedEdits === state.value.layoutEdits) return;
   if (movingDivider()) return;
   clearTimeout(saveTimer);
-  if (state.value.layoutStructureEdit <= appliedEdits) {
+  const structureChanged = state.value.layoutStructureEdit > appliedEdits;
+  if (!structureChanged || panelGroupsAreOpen()) {
     appliedEdits = state.value.layoutEdits;
+    if (structureChanged) {
+      closeRemovedPanels();
+      showUnplacedPanels();
+      for (const { active } of state.value.groups) {
+        const panel = api.value.getPanel(active);
+        if (panel && panel.group.activePanel !== panel) panel.api.setActive();
+      }
+    }
     updateAreas();
     saveTimer = setTimeout(() => saveLayout(false), SaveDelayMs);
     return;
@@ -507,6 +566,25 @@ async function applyTreeEdits() {
   } catch (failure) {
     console.warn("workspace edit was not displayed", failure);
     finishArranging();
+  }
+}
+
+function panelGroupsAreOpen() {
+  const { groups, panels: saved } = state.value;
+  const destinations = new Map(groups.map(({ name, window }) => [name, window]));
+  const visible = new Map(api.value.groups.map((group) => [groupName(group.id), nameOfWindow(windowOfGroup(group))]));
+  const desired = new Map(saved.filter(({ kind }) => panels[kind]).map(({ name, group }) => [name, group]));
+  return [...desired.values()].every((group) => visible.has(group) && visible.get(group) === destinations.get(group)) &&
+    api.value.panels.every((panel) => isHole(panel.id) || !desired.has(panel.id) || desired.get(panel.id) === groupName(panel.group.id));
+}
+
+function closeRemovedPanels() {
+  const saved = new Set(state.value.panels.map(({ name }) => name));
+  closingFromTree = true;
+  try {
+    for (const panel of [...api.value.panels]) if (!isHole(panel.id) && !saved.has(panel.id)) panel.api.close();
+  } finally {
+    closingFromTree = false;
   }
 }
 
@@ -611,18 +689,10 @@ function dockMembership() {
   if (state.value.layout) layoutWindows(state.value.layout, [], placements);
   const active = new Map();
   const rendered = api.value.groups.filter((group) => group.panels.some((panel) => !isHole(panel.id)));
-  const used = new Set(rendered.map(({ id }) => groupName(id)).filter(Boolean));
-  const known = new Map(state.value.panels.map(({ name, group }) => [name, group]));
   const placed = new Set();
   for (const view of rendered) {
     const tabs = view.panels.filter(({ id }) => !isHole(id));
-    let group = groupName(view.id);
-    if (!group) {
-      const preferred = known.get(tabs[0].id) ?? defaultGroup(tabs[0].api.component);
-      group = used.has(preferred) ? `group-${crypto.randomUUID()}` : preferred;
-      used.add(group);
-      viewGroups.set(view.id, group);
-    }
+    const group = nameGroup(view.id, tabs[0]);
     for (const groups of placements.values()) groups.delete(group);
     const name = nameOfWindow(windowOfGroup(view)) ?? MainWindow;
     if (!placements.has(name)) placements.set(name, new Map());
@@ -721,18 +791,18 @@ watch(layoutSignature, () => {
   if (appliedLayout) applySelectedLayout();
 });
 
-// The layout names panels by kind, so it waits until every package's panels are known.
-watch(
-  () => state.value.panelViews,
-  (views) => {
-    if (!views) return;
-    const signature = JSON.stringify(views);
-    if (signature === appliedPanelViews) return;
-    appliedPanelViews = signature;
-    loadingPanels = (loadingPanels ?? Promise.resolve()).then(() => loadPanels(views));
-  },
-  { immediate: true },
-);
+// Panels and title bar widgets use the same package modules.
+const viewSignature = computed(() => {
+  const { panelViews, windows } = state.value;
+  if (!panelViews) return null;
+  return JSON.stringify([panelViews, windows.flatMap(({ titleBar }) => titleBar?.widgets ?? [])]);
+});
+watch(viewSignature, (signature) => {
+  if (!signature) return;
+  loadingViews = (loadingViews ?? Promise.resolve())
+    .catch((failure) => console.warn("Workspace views were not loaded", failure))
+    .then(() => loadViews(...JSON.parse(signature)));
+}, { immediate: true });
 
 watch(
   [api, () => state.value.connected, panelsLoaded, localeLoaded],
@@ -744,12 +814,14 @@ watch(
       if (event.kind === "edge" && overTabStrip(event.nativeEvent)) event.preventDefault();
       markTabStripEnd(event);
     });
-    // Only the panels return to the main window: the empty places go with the window.
     ready.onWillClosePopoutWindow(({ window: closing }) => {
       if (activeContextMenu.value?.view === closing) closeContextMenu();
       const name = [...popouts].find(([, opened]) => opened === closing)?.[0];
       if (!name) return;
-      if (!arranging) {
+      if (!arranging && !unloading) {
+        // Dockview returns whatever remains in the closing document. Close its tabs through the usual panel path.
+        const tabs = ready.panels.filter((panel) => panel.group.element.ownerDocument.defaultView === closing);
+        for (const panel of tabs) panel.api.close();
         gaps.delete(name);
       }
       popouts.delete(name);
@@ -757,12 +829,15 @@ watch(
       popoutObservers.get(name)?.disconnect();
       popoutObservers.delete(name);
       if (trackedWindows.get(name) === closing) trackedWindows.delete(name);
-      if (!arranging) setTimeout(() => areaDock.adoptStrays());
+      if (!arranging && !unloading) setTimeout(() => areaDock.adoptStrays());
     });
     ready.onDidAddPopoutGroup(({ group, window: opened }) => {
       // The name outlives the run, unlike the group id: it is what the saved position is found by.
       areaDock.poppedOut(group);
       const saved = savedPopouts.get(group.panels[0]?.id);
+      if (saved) {
+        for (const [panel, plan] of savedPopouts) if (plan === saved) savedPopouts.delete(panel);
+      }
       const name = saved?.name ?? `popout-${crypto.randomUUID().slice(0, 8)}`;
       popouts.set(name, opened);
       themeWindow(opened);
@@ -809,13 +884,16 @@ watch(
       stageObserver = new ResizeObserver(() => areaDock.resized());
       stageObserver.observe(stage.value);
       ready.onDidRemovePanel((panel) => {
-        if (!arranging && !isHole(panel.id)) client.request("removePanel", { name: panel.id }).catch(() => {});
+        if (!arranging && !closingFromTree && !isHole(panel.id)) client.request("removePanel", { name: panel.id }).catch(() => {});
       });
       trackWindow(MainWindow, window);
       watchEffect(() => {
         for (const [name, opened] of popouts) {
           opened.document.body.classList.toggle("layered", gaps.has(name));
           opened.document.body.classList.toggle("dragging", dragging.value);
+          const mode = popoutChrome.value.get(name)?.className;
+          opened.document.body.classList.toggle("window-without-header", mode === "window-without-header");
+          opened.document.body.classList.toggle("window-with-compact-header", mode === "window-with-compact-header");
         }
       });
       window.wguiWindow?.show();
@@ -834,17 +912,25 @@ function unwatchDrags(target) {
   Object.entries(listeners).forEach(([name, listener]) => target.removeEventListener(name, listener, true));
 }
 
-// The window takes the size of the panel. Drags start in every window, so each one reports them.
-function popOut(item) {
-  const bounds = (item.element ?? item.group.element).getBoundingClientRect();
-  const titlebar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--titlebar-height"));
+function canDetach(panel) {
+  const target = windowOfGroup(panel.group);
+  return target === window || api.value.panels.some((other) =>
+    other.id !== panel.id && !isHole(other.id) && windowOfGroup(other.group) === target);
+}
+
+// Detach a tab relative to its source window, keeping its panel instance in Dockview.
+function popOut(panel) {
+  if (!canDetach(panel)) return;
+  const { element } = panel.group;
+  const bounds = element.getBoundingClientRect();
+  const target = element.ownerDocument.defaultView;
   const position = {
-    left: window.screenX + bounds.left,
-    top: window.screenY + bounds.top,
+    left: target.screenX + bounds.left,
+    top: target.screenY + bounds.top,
     width: Math.max(bounds.width, MinimumWindowWidth),
-    height: Math.max(bounds.height + titlebar, MinimumWindowHeight),
+    height: Math.max(bounds.height, MinimumWindowHeight),
   };
-  api.value.addPopoutGroup(item, { popoutUrl, position });
+  api.value.addPopoutGroup(panel, { popoutUrl, position });
 }
 
 watch([api, localeRevision], ([ready]) => {
@@ -857,14 +943,13 @@ watch([api, localeRevision], ([ready]) => {
 });
 
 // A collapsed group keeps the tabs its strip needs until it opens again.
-function tabMenu({ group }) {
+function tabMenu({ group, panel }) {
   const emptySides = ["left", "right", "top", "bottom"].map((side) => ({
     label: t(`tabs.empty.${side}`),
-    action: () => areaDock.splitEmpty(group, side),
+    action: () => dockFor(windowOfGroup(group))?.splitEmpty(group, side),
   }));
-  const standard = windowOfGroup(group) === window
-    ? ["popout", "separator", "close", "closeOthers", "separator", ...emptySides]
-    : ["float", "popout", "maximize", "separator", "close", "closeOthers"];
+  const detach = { label: t("panel.popout"), action: () => popOut(panel), disabled: !canDetach(panel) };
+  const standard = [detach, "separator", "close", "closeOthers", "separator", ...emptySides];
   const current = tabStyles[group.id] ?? { tabs: "standard", edge: "top" };
   if (current.collapsed) return standard;
   const item = (label, chosen, tabs, edge) => ({ label: `${chosen ? "✓ " : "\u2003"}${label}`, action: () => applyTabs(group, tabs, edge) });
@@ -920,6 +1005,7 @@ function trackPosition(event) {
 function stopDragging() {
   dragging.value = false;
   areaDock.hovered.value = null;
+  for (const dock of popoutDocks.values()) dock.hovered.value = null;
   for (const view of [window, ...popouts.values()]) view.document.body.classList.remove("strip-end-across", "strip-end-along");
 }
 
@@ -930,8 +1016,7 @@ function endDrag(event) {
   const released = !dropped && (outside || nearEdge || beyond);
   const panel = released && draggedPanel ? api.value.panels.find((candidate) => candidate.id === draggedPanel) : null;
   draggedPanel = null;
-  const aloneInWindow = panel?.group.api.location.type === "popout" && panel.group.size === 1;
-  if (panel && !aloneInWindow) popOut(panel);
+  if (panel) popOut(panel);
 }
 
 const leaveWindow = (event) => {
@@ -1225,6 +1310,7 @@ let stopWebKeybinds = null;
 let stopWindowFocus = null;
 const followCtrl = (event) => (areaDock.tearing.value = event.ctrlKey);
 const releaseCtrl = () => (areaDock.tearing.value = false);
+const markUnloading = () => (unloading = true);
 onMounted(() => {
   setPanelRevealer(reveal);
   watchInput(window);
@@ -1235,6 +1321,7 @@ onMounted(() => {
   window.addEventListener("keydown", followCtrl, true);
   window.addEventListener("keyup", followCtrl, true);
   window.addEventListener("blur", releaseCtrl);
+  window.addEventListener("beforeunload", markUnloading, true);
   watchDrags(document);
 });
 onUnmounted(() => {
@@ -1251,21 +1338,22 @@ onUnmounted(() => {
   window.removeEventListener("keydown", followCtrl, true);
   window.removeEventListener("keyup", followCtrl, true);
   window.removeEventListener("blur", releaseCtrl);
+  window.removeEventListener("beforeunload", markUnloading, true);
   unwatchDrags(document);
   stageObserver?.disconnect();
 });
 </script>
 
 <template>
-  <main class="workspace areas-mode" :class="{ layered: gaps.has(MainWindow), dragging }">
+  <main class="workspace areas-mode" :class="[mainChrome.className, { layered: gaps.has(MainWindow), dragging }]">
     <WindowFrame
       :target="mainWindow"
       :name="MainWindow"
-      main
-      :ready="Boolean(api)"
+      :title-bar="mainChrome.titleBar"
+      :controls-in-tabs="Boolean(mainChrome.tabGroup)"
+      :ready="Boolean(api) && panelsLoaded"
       :show-underlay="gaps.has(MainWindow)"
       :connection="connection"
-      @open="open($event, undefined, mainWindow)"
     />
     <section ref="stage" class="stage" @pointerdown.capture="areaDock.holdGroups($event)">
       <DockviewVue class="dock" :theme="theme" dnd-strategy="html5" :dnd-edges="false" :popout-url="popoutUrl" :get-tab-context-menu-items="tabMenu" @ready="api = $event.api">
@@ -1280,7 +1368,7 @@ onUnmounted(() => {
           <PanelTab :api="tab" :icon="panels[tab.component]?.icon" @toggle="dockFor(windowOfGroup(tab.group))?.toggle(tab.group, $event)" />
         </template>
         <template #rightHeaderActions="{ group }">
-          <button v-if="group.api.location.type !== 'popout'" class="header-action" :title="t('panel.popout')" :aria-label="t('panel.popout_aria')" @click="popOut(group)">⧉</button>
+          <WindowControls v-if="tabWindowControls.has(group.id)" :target="tabWindowControls.get(group.id)" class="tab-window-controls" />
         </template>
       </DockviewVue>
       <AreaLayer :dock="areaDock" />
@@ -1289,10 +1377,11 @@ onUnmounted(() => {
       <WindowFrame
         :target="target"
         :name="name"
+        :title-bar="popoutChrome.get(name)?.titleBar"
+        :controls-in-tabs="Boolean(popoutChrome.get(name)?.tabGroup)"
         ready
         :show-underlay="gaps.has(name)"
-        @open="open($event, undefined, target)"
-        @return="target.close()"
+        :connection="connection"
       />
       <div v-if="popoutDocks.has(name)" class="popout-area-stage">
         <AreaLayer :dock="popoutDocks.get(name)" />

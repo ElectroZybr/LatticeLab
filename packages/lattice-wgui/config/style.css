@@ -1,3 +1,31 @@
+.runtime-search { position: relative; width: clamp(112px, calc(50vw - 120px), 740px); max-width: 100%; height: 100%; font-size: 12px; }
+.runtime-search-field {
+  display: flex; align-items: center; gap: 6px; padding: 0 8px; height: 100%; box-sizing: border-box;
+  background: transparent; color: var(--text-secondary);
+}
+:where(:root:not([data-input-mode="keyboard"])) .runtime-search-field:hover { background: var(--bg-tertiary); }
+.runtime-search-field:focus-within { background: var(--accent-drop); }
+.runtime-search-field svg, .runtime-search-list svg { flex: none; color: var(--text-secondary); }
+.runtime-search-field input {
+  width: 100%; min-width: 0; padding: 0; border: 0; background: transparent;
+  color: var(--text); font: inherit; outline: none;
+}
+.runtime-search-popup {
+  position: absolute; z-index: 3; inset-block-start: 100%; inset-inline: 0; box-sizing: border-box;
+  max-height: 45vh; overflow-y: auto; overflow-x: hidden; scrollbar-width: none;
+  background: var(--bg-secondary); box-shadow: 0 6px 18px #0005;
+}
+.runtime-search-popup::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.runtime-search-message { padding: 6px 8px; color: var(--text-secondary); }
+.runtime-search-list button {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.5fr); align-items: center;
+  gap: 7px; padding: 5px 7px; width: 100%; border: 0; border-radius: 0;
+  background: transparent; color: var(--text); text-align: start; transition: none;
+}
+.runtime-search-list button[aria-selected="true"] { background: var(--accent-drop); color: var(--text); }
+.runtime-search-list :is(span, code) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runtime-search-list code { color: var(--text-muted); }
+
 .tree-panel { height: 100%; color: var(--text); box-sizing: border-box; }
 .tree-panel {
   --tree-step: 16px;
@@ -79,6 +107,10 @@
 .row .error, .row .readonly { grid-column: 1 / -1; }
 .row .param-label { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
 .row .param-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+.row .param-source { padding: 0; border: 0; background: transparent; color: var(--heading); }
+:where(:root:not([data-input-mode="keyboard"])) .row .param-source:hover {
+  border-color: transparent; background: transparent; color: var(--heading); text-decoration: underline;
+}
 .row .reference-count {
   display: inline-flex; gap: 3px; min-height: 22px; padding: 0 4px;
   color: var(--heading); font-variant-numeric: tabular-nums;

@@ -1,0 +1,8 @@
+[messages]
+label = "Search workspace"
+loading = "Searching…"
+empty = "No matches"
+unavailable = "Search is unavailable"
+"kind.node" = "Node"
+"kind.param" = "Parameter"
+"kind.action" = "Command"

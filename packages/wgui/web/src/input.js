@@ -46,6 +46,7 @@ const overScene = (event) => event.target?.closest?.(".scene");
 
 function isInputBlocked(event) {
   if (isEditableElement(event.target)) return true;
+  if (event.target?.closest?.("[data-wgui-titlebar-item]")) return true;
   if (event.target?.closest?.("select")) {
     const modified = event.ctrlKey || event.metaKey || event.altKey ||
       event.key === "Control" || event.key === "Meta" || event.key === "Alt";

@@ -1,0 +1,5 @@
+[messages]
+tree = "Дерево"
+inspector = "Инспектор"
+packages = "Пакеты"
+package = "О пакете"

@@ -51,6 +51,8 @@ public:
     // Positions the windows cannot report themselves; host thread.
     std::optional<Platform::WindowBox> windowBox(const std::string& name) const;
     void moveWindow(const std::string& name, double x, double y);
+    void activatePanel(const std::string& kind, const std::string& group, const std::string& window, bool newInstance);
+    void closePanel(const std::string& name, int64_t generation);
 
     void tick();
     // Host thread, once per tick of the frame loop after tick(): the binds read the input, frame sources draw, frames

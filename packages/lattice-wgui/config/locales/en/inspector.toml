@@ -14,6 +14,7 @@ empty_exports = "This node has no available settings or actions"
 "section.actions" = "Actions"
 
 "param.link.ready" = "Value source"
+"param.link.go_to" = "Go to the source of {name}"
 "param.link.broken" = "Target unavailable, showing last value"
 "param.link.stale" = "Source changed, showing last accepted value"
 "param.link.incompatible" = "Target is outside the shared layout boundary"

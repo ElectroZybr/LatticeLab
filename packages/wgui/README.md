@@ -19,6 +19,7 @@ nlohmann/json и на Linux `libdbus-1`. Экспорты `bridge`: параме
 
 ```cpp
 struct PanelView { std::string web; std::string kind; }; // wgui/PanelView.hpp, цель Wgui.api: компонент панели пакета (модуль и kind)
+struct TitleBarWidget;                                  // wgui/TitleBarWidget.hpp, Wgui.api: отдельный веб-виджет рядом с кнопками окна
 class FrameSourceAPI;                                   // wgui/FrameSource.hpp, Wgui.api: кадры области страницы (под окном или панели) — resize, pointer, tick; share(bool) — страница берёт разделяемые буферы GPU, released(buffer) — страница отдала буфер
 class TerminalStreamAPI;                                // wgui/TerminalStream.hpp, Wgui.api: двунаправленный байтовый поток панели — write, resize, read, snapshot, closed, exitCode
 struct FrameSourceAPI::SharedBuffer;                    // кадр в буфере GPU: handle (dmabuf fd), buffer, generation, stride, offset, modifier
@@ -42,8 +43,15 @@ Wgui [service]        Workspace: процесс Electron
 ├── Bridge:bridge     запросы и подписки на host-потоке; params tick_ms, peak_ms
 ├── FileVariants:layoutVariants  загружает выбранный файл Wgui/layout
 ├── PanelCatalog:catalog
-│   └── PanelView:<пакет::панель>  путь к веб-модулю пакета и kind панели, создаёт Bridge из каталога реализаций
+│   └── PanelView:<пакет::панель>  путь к веб-модулю пакета и kind панели
 ├── Window:<имя>      логическое окно: position, size, state, reference
+│   ├── TitleBar:titlebar  необязательная композиция шапки окна
+│   │   ├── TitleBarCategory:<имя>
+│   │   │   ├── TitleBarGroup:<имя>  вложенные группы
+│   │   │   │   ├── TitleBarChoice:<имя>  params value (ссылка на строковый выбор), label, locale
+│   │   │   │   └── TitleBarToggles:<имя>  params source, locale; дочерние TitleBarToggle со ссылками на флаги
+│   │   │   └── TitleBarPanels:<имя>  подменю каталога: параметр group и ссылки действий show, add, del
+│   │   └── TitleBarWidget:<имя>  отдельный компонент рядом с кнопками окна
 │   └── Group:<имя>   left, top, right, bottom, оформление tabs и edge, состояние collapsed, активная вкладка active
 │       └── Panel:<имя>  открытая панель: kind, group и дочерние настройки
 └── FrameSourceAPI:<окно>  кадры сцены под сеткой окна, пока страница их показывает; первая реализация каталога (Graphics-wgui::Frames); у панели — FrameSourceAPI:frames-<панель> под её узлом, живёт вместе с панелью
@@ -65,8 +73,9 @@ Electron берётся из `PATH` по именам `electron43` и `electron4
 Другой исполняемый файл задаётся переменной `WGUI_ELECTRON`. Без подходящего Electron сервис
 завершается ошибкой. Вывод Electron отброшен, чтобы не мешать CLI в том же терминале.
 
-Группу панелей можно вынести в настоящее окно кнопкой в её заголовке; при закрытии окна панели
-возвращаются в раскладку. Страницы отдаются по схеме `wgui://`, потому что Dockview переносит
+Вкладку можно вынести в отдельное окно перетаскиванием за край или через её контекстное меню.
+Закрытие вынесенного окна закрывает его вкладки. При смене раскладки Wgui переносит открытые панели
+в окна выбранного варианта. Страницы отдаются по схеме `wgui://`, потому что Dockview переносит
 панели только между окнами одного origin, а у `file://` его нет.
 
 При первом запуске Wgui открывает вкладки из загруженных модулей панелей. Каждая вкладка получает начальную группу
@@ -242,7 +251,52 @@ target("Lattice-wgui")
 
 Bridge держит по узлу `PanelView:<пакет::панель>` под `catalog` на каждую реализацию, а интерфейс ждёт, пока появятся все, и только тогда
 строит раскладку. Electron отдаёт папку модуля по адресу `wgui://app/panels/<пакет>/`, и только папки, которые главная
-страница получила от runtime. Все панели одного пакета разделяют один собранный `panels.js`. Одинаковый `kind` у двух пакетов — предупреждение в консоли, панель первого остаётся.
+страница получила от runtime. Все панели одного пакета разделяют один собранный `panels.js`. Когда несколько пакетов объявляют одинаковый `kind`, оболочка берёт первую доступную реализацию из каталога.
+
+### Меню шапки
+
+Приложение задаёт `TitleBar:titlebar` под именованным `Window` через обычную конфигурацию Lattice.
+В [конфигурации приложения](../../config/Wgui.toml) главное окно объединяет язык, оформление, раскладку и панели,
+а окно `aux` из двухоконной раскладки показывает каталог панелей.
+
+```toml
+[Wgui.Window.main.TitleBar.titlebar.TitleBarCategory.view]
+TitleBarPanels.panels = { group = "workspace" }
+
+[Wgui.Window.main.TitleBar.titlebar.TitleBarCategory.workspace.TitleBarGroup.appearance]
+TitleBarChoice.language = { value = "&/Wgui/locale", label = "menu.language", locale = "wgui.shell" }
+
+[Wgui.Window.main.TitleBar.titlebar.TitleBarCategory.workspace.TitleBarGroup.appearance.TitleBarGroup.snippets]
+TitleBarToggles.theme = { source = "/Theme", locale = "titlebar" }
+```
+
+Категории, группы и пункты идут в порядке дочерних узлов Lattice. Подпись категории или группы берётся
+из локали `wgui.shell` по ключу `menu.<имя>` с именем узла по умолчанию. Пустые группы скрываются до
+появления доступных пунктов. `StdIo/save` сохраняет явные настройки в `user/runtime.yaml`.
+Логический узел окна с шапкой остаётся в дереве после закрытия нативного окна и смены раскладки.
+Размещение панелей в раскладке определяет, когда открывается дополнительное окно.
+В окне без меню и виджетов оконные кнопки размещаются в строке вкладок группы у верхнего правого края.
+Для раскладок без подходящей строки используется компактная оконная полоса.
+При переходе со старого формата перенеси `Wgui.TitleBar` в `Wgui.Window.main.TitleBar` в TOML
+и ветку `Lattice.Wgui.TitleBar` в `Lattice.Wgui.Window.main.TitleBar` в YAML, сохранив соседние настройки окна.
+Обнови абсолютные ссылки на узлы самой шапки с учётом `/Wgui/Window:main/TitleBar:titlebar`.
+
+- `TitleBarChoice` берёт варианты у конечного источника строкового `value`. `TitleBarToggle` использует ссылку
+  на `bool`. `TitleBarToggles` создаёт по такому узлу для каждого флага без `choices` на указанном узле `source`.
+  Переключение сохраняет значение у источника. Нажатие на имя связанного параметра в инспекторе открывает его источник.
+  `label` у пункта задаёт подпись, а вместе с `locale` — ключ перевода. По умолчанию используется имя узла.
+- `TitleBarPanels` собирает каталог в одно боковое подменю. Название показывает панель через `show`, а `+` создаёт экземпляр через `add`.
+  Действие `del(panel, generation)` доступно в дереве Lattice и закрывает экземпляр с указанными именем и поколением.
+
+Изменение ссылки параметра сохраняется в `user/runtime.yaml`. При обрыве ссылки пункт скрывается, а узел
+доступен в дереве. Меню и инспектор показывают варианты конечного источника и учитывают ограничения по
+цепочке ссылок. Веб-часть использует общие `watch`, `set`, `setLinked` и `invoke`.
+
+Отдельный веб-виджет регистрируется как реализация `TitleBarWidget` с экспортами `web` и `kind`.
+Веб-модуль поставляет его в массиве `titleBarWidgets` как `{ kind, view }`. Конфигурация размещает реализацию
+под шапкой нужного окна, например `"Lattice-wgui::TreeSearch".quickSearch = {}` в таблице
+`[Wgui.Window.main.TitleBar.titlebar]`. Виджеты располагаются по центру шапки и получают `context` с полями
+`windowName`, `ready`, `connection`, `widgetId`.
 
 ### Веб-API модуля `wgui`
 
@@ -262,7 +316,7 @@ Bridge держит по узлу `PanelView:<пакет::панель>` под 
 `openContextMenu(source, items, options)` и `closeContextMenu()` открывают и закрывают общее контекстное окно оболочки из панели по событию или координатам; для полей ввода и выделенного текста по правому клику открывается базовое меню редактирования (Вырезать, Копировать, Вставить, Выделить всё), если событие не обработано панелью.
 `effectiveBind(verb)` и `formatShortcut(expression, options)` возвращают действующий бинд (из `Wgui/router` или встроенных веб-умолчаний для `cut`, `copy`, `paste`, `select_all`) и строку сочетания клавиш под текущую ОС.
 `paletteColors()` возвращает цвета текущей темы, `themeVersion` реактивно инкрементируется при обновлении цветов или таблиц стилей. `useLocale(packageName, view)`, `locale`, `locales` и `panelTitle(panel)`
-предоставляют реактивную локализацию вьюх и заголовков панелей. `usePanelFocus(rootRef, { focus, search })` регистрирует вход фокуса и поиска для панели в общем механизме навигации (и автоматически переносит фокус внутрь при отложенном монтировании содержимого). `useRowNavigation(options)` реализует для списков и инспекторов roving `tabindex`, стрелочную навигацию, сохранение колонки контролов (`data-focus-slot`) и восстановление фокуса при исчезновении кнопки (например, `↺`); также экспортируются `rowControlsOf`, `stepRowControl` и `moveFocusWithin`. `revealPanel(kind, { open, focus })` показывает панель, не забирая активную группу без `focus: true`. `saveFileDialog(options)` открывает нативный диалог выбора пути сохранения в Electron. `hexColor`, `formatValue` и `parseInput`
+предоставляют реактивную локализацию вьюх и заголовков панелей. `usePanelFocus(rootRef, { focus, search })` регистрирует вход фокуса и поиска для панели в общем механизме навигации (и автоматически переносит фокус внутрь при отложенном монтировании содержимого). `useRowNavigation(options)` реализует для списков и инспекторов roving `tabindex`, стрелочную навигацию, сохранение колонки контролов (`data-focus-slot`) и восстановление фокуса при исчезновении кнопки (например, `↺`); также экспортируются `rowControlsOf`, `stepRowControl` и `moveFocusWithin`. `revealPanel(kind, { open, focus, target })` показывает панель (в указанном окне при наличии), не забирая активную группу без `focus: true`. `saveFileDialog(options)` открывает нативный диалог выбора пути сохранения в Electron. `hexColor`, `formatValue` и `parseInput`
 обрабатывают значения для полей. `stepPercent`, `stepUnits`, `sliderStep`, `dragStep` и `dragSensitivity`
 помогают перевести настройки в шаг и чувствительность контролов. Панель выбирает, какие экспорты
 передать компонентам и куда отправить их изменения.
@@ -379,7 +433,7 @@ WebSocket на `127.0.0.1` на случайном порту. Подключе�
 | `op` | Поля | Ответ |
 | --- | --- | --- |
 | `hello` | `protocol` | версия и снимок дерева |
-| `tree` | — | снимок: `nodes` (с `status`), `pending`, `revision` |
+| `tree` | — | снимок: `nodes` (с `status`), `pending`, `revision`, `windows` (с `titleBar` у настроенных окон) |
 | `node` | `id` | экспорты узла: значения, типы, правила, аргументы |
 | `references` | `id` | Входящие ссылки конечного источника. Каждый пункт содержит `id` параметра, `node`, `name` и полный `path`. |
 | `watch` / `unwatch` | `ids`, `hz` | — |
@@ -391,7 +445,8 @@ WebSocket на `127.0.0.1` на случайном порту. Подключе�
 | `rebindSide` | `id`, `path` | Привязывает сторону к допустимой цели той же оси и окна по полному пути экспорта. |
 | `unlink` | `id` | Снимает ссылку параметра и оставляет его текущее значение. |
 | `addPanel` / `removePanel` | `name`, `kind` | узел панели создан или удалён |
-| `setWindow` / `removeWindow` | `name`, `state` | узел окна создан при необходимости и обновлён |
+| `setWindow` | `name`, `state` | узел окна создан при необходимости и обновлён |
+| `removeWindow` | `name` | удаляет пустое окно или очищает его группы, если у окна настроена шапка |
 | `invoke` | `id`, `args` | вывод действия: значения; типизированный вид — как `{"view": тип}` |
 | `locale` | — | активная локаль, `fallback`, `revision`, список доступных локалей и объединённый словарь `messages` |
 | `input` | `buttons`, `move`, `wheel` | — : `{"KeyW": true}`, `[dx, dy, x, y]`, шаги колеса |

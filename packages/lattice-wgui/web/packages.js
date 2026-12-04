@@ -82,12 +82,6 @@ export function focusPackage(id) {
   revealPanel("package");
 }
 
-export function inspectNode(nodeId) {
-  if (nodeId === undefined || nodeId === null) return;
-  client.select(nodeId);
-  revealPanel("inspector");
-}
-
 function setBusy(id, active) {
   const next = new Set(packagesState.busy);
   if (active) next.add(id);

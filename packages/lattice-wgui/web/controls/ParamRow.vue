@@ -9,7 +9,7 @@ import { isNumeric } from "./paramInput.js";
 import { useNumericEditor } from "./editors.js";
 import { overrides, revert, revertRange } from "../config.js";
 
-const props = defineProps({ entry: Object, referenceTarget: Boolean, tabStop: Boolean });
+const props = defineProps({ entry: Object, tabStop: Boolean });
 const emit = defineEmits(["navigate"]);
 const { t } = useLocale("lattice-wgui", "inspector");
 const value = computed(() => props.entry.value);
@@ -24,7 +24,8 @@ const linkTitle = computed(() => {
   return `${t(`param.link.${state}`)}\n${through.value?.path ?? link.value.name}`;
 });
 const error = ref(null);
-const rules = computed(() => props.entry.rules);
+const rules = computed(() => through.value?.choices
+  ? { ...props.entry.rules, choices: through.value.choices } : props.entry.rules);
 const valueRules = computed(() => props.entry.effectiveRange
   ? { ...rules.value, min: props.entry.effectiveRange[0], max: props.entry.effectiveRange[1] }
   : rules.value);
@@ -34,7 +35,7 @@ const fieldTitle = computed(() => {
   const { min, max } = valueRules.value;
   return t("param.allowed_range", { min: formatValue(min, type), max: formatValue(max, type) });
 });
-const canEditNumber = () => isNumeric(props.entry.type) && !props.entry.rules.choices;
+const canEditNumber = () => isNumeric(props.entry.type) && !rules.value.choices;
 const editor = useNumericEditor(() => props.entry.id, canEditNumber);
 const numericSettings = computed(() => {
   const settings = editor.settings.value;
@@ -184,7 +185,7 @@ function onRowKeydown(event) {
         return;
       }
       const textInput = row.querySelector('.value input[type="text"], .value input:not([type])');
-      const fallback = rowControlsOf(row)[0];
+      const fallback = rowControlsOf(row).find((el) => el.closest(".value")) ?? rowControlsOf(row)[0];
       const control = textInput ?? fallback;
       if (control) {
         event.preventDefault();
@@ -234,11 +235,15 @@ function onRowKeydown(event) {
 </script>
 
 <template>
-  <div class="row wgui-field wgui-row" :data-export-id="entry.id" :data-param-id="entry.id" :tabindex="tabStop ? 0 : -1"
+  <div class="row wgui-field wgui-row" :data-export-id="entry.id" :tabindex="tabStop ? 0 : -1"
     :class="{ invalid: error, 'linked-param': link, 'broken-param': unavailable }"
     @keydown="onRowKeydown">
     <div class="param-label">
-      <label class="param-name" :title="fieldTitle">{{ entry.name }}</label>
+      <button v-if="through?.node !== undefined" type="button" class="param-name param-source wgui-link-btn"
+        data-focus-slot="source" :title="linkTitle"
+        :aria-label="t('param.link.go_to', { name: entry.name })"
+        @click="emit('navigate', { id: through.source, node: through.node })">{{ entry.name }}</button>
+      <label v-else class="param-name" :title="fieldTitle">{{ entry.name }}</label>
       <ParamReferences v-if="hasReferences" :id="entry.id" :name="entry.name" :count="entry.referenceCount"
         @navigate="emit('navigate', $event)" />
     </div>

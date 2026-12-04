@@ -285,6 +285,32 @@ TEST(Serialization_links, Lattice::Fixture) {
     REQUIRE((link && link->name == "iterations" && again->untouched == 7), "The link did not come back from the file");
 }
 
+TEST(Serialization_restoresLinkInsideSameNamedChild, Lattice::Fixture) {
+    const auto declare = [](SerializerFixture& fixture) {
+        auto& nodes = fixture.runtime.nodes;
+        const auto instance = nodes.builder.add(fixture.root, nodes.blueprints.resolve("TestRun"), "settings");
+        return NodeBuild{instance, nodes}.require<Settings>("settings");
+    };
+    SerializerFixture original(LAB_ROOT);
+    const auto settings = declare(original);
+    original.load(tree({}));
+    auto& nodes = original.runtime.nodes;
+    const auto source = nodes.exports.find(settings.id(), "iterations");
+    const auto alias = nodes.exports.find(settings.id(), "untouched");
+    REQUIRE(ExportsView{nodes}.set(nodes.exports.resolve(alias), Value{"&iterations"}));
+    REQUIRE(nodes.exports.set(source, Value{int64_t(7)}));
+    original.action("save");
+
+    SerializerFixture restored(LAB_ROOT);
+    const auto recovered = declare(restored);
+    restored.action("load", (original.directory / "config.yaml").string());
+    auto& loaded = restored.runtime.nodes.exports;
+    const auto* link = loaded.link(loaded.find(recovered.id(), "untouched"));
+    REQUIRE(link && link->target == loaded.find(recovered.id(), "iterations"));
+    CHECK(recovered->untouched == 7);
+    CHECK(restored.warnings().empty());
+}
+
 TEST(Serialization_unnamedBranches, Lattice::Fixture) {
     const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);

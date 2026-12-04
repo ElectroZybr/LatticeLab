@@ -6,7 +6,8 @@ export const panel = { kind: "tree", group: "navigation", title: "Tree", icon: F
 
 <script setup>
 import { computed, ref } from "vue";
-import { client, revealPanel, Select, useClient, useLocale, useRowNavigation } from "wgui";
+import { client, Select, useClient, useLocale, useRowNavigation } from "wgui";
+import { inspectNode } from "./inspect.js";
 
 const state = useClient();
 const { t } = useLocale("lattice-wgui", "tree");
@@ -187,8 +188,7 @@ function onPendingKeydown(event) {
 }
 
 function selectNode(id, { focusInspector = false } = {}) {
-  client.select(id);
-  revealPanel("inspector", { focus: focusInspector });
+  inspectNode(id, undefined, list.value?.ownerDocument.defaultView, { focus: focusInspector });
   if (!focusInspector) nav.focusRow(id);
 }
 

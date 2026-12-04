@@ -1627,13 +1627,14 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
         instances(owner, type, key, config, keys, scope);
         return true;
     };
-    // A key under a type is common to every instance when an instance has it (a param, a
-    // child, a type among its children); a table that none has names an instance.
+    // A named instance table takes precedence over an equally named child of an instance.
+    // Other keys can configure a member common to the instances.
     Object common;
     std::vector<std::string> names(order.begin(), order.end());
     if (order.empty()) {
         for (const auto& [key, value] : config) {
-            if (asObject(value) && !member(all, key))
+            const auto existing = [&](NodeId id) { return nodes_.registry.require(id).name == key; };
+            if (asObject(value) && (std::ranges::any_of(all, existing) || !member(all, key)))
                 names.push_back(key);
             else
                 common.emplace(key, value);

@@ -5,6 +5,7 @@ import FrameView from "./FrameView.vue";
 import { loadStyles } from "./theme.js";
 
 export const panels = reactive({});
+export const titleBarWidgets = reactive({});
 export const panelsLoaded = ref(false);
 
 // The panel that shows through the empty places of a window.
@@ -25,30 +26,20 @@ function framesView(source) {
   return markRaw({ props: { panel: String }, setup: (props) => () => h(FrameView, { area: props.panel, panel: true, source }) });
 }
 
-const loadedModules = new Map(); // packageName → [{ kind, ... }]
+const loadedModules = new Map();
 
 function packageOf(name) {
   const sep = name.indexOf("::");
   return sep === -1 ? name : name.slice(0, sep);
 }
 
-// `views` is [{ name, web, kind }]: each entry is a PanelView implementation; Electron serves each package's `web`
-// folder under wgui://app/panels/<packageName>/.
-export async function loadPanels(views) {
-  const activeKinds = new Map(); // kind → packageName
+// Both kinds of views use the same web module and stylesheets.
+export async function loadViews(panelViews, headerViews) {
   const modulesToLoad = new Map(); // packageName → web
-  for (const { name, web, kind } of views) {
+  for (const { name, implementation, web, kind } of [...panelViews, ...headerViews]) {
     if (!kind || !web) continue;
-    const packageName = packageOf(name);
-    activeKinds.set(kind, packageName);
+    const packageName = packageOf(implementation ?? name);
     if (!loadedModules.has(packageName)) modulesToLoad.set(packageName, web);
-  }
-
-  let changed = false;
-  for (const kind of Object.keys(panels)) {
-    if (activeKinds.has(kind)) continue;
-    delete panels[kind];
-    changed = true;
   }
 
   if (modulesToLoad.size) {
@@ -56,30 +47,48 @@ export async function loadPanels(views) {
     for (const packageName of modulesToLoad.keys()) {
       const base = new URL(`panels/${encodeURIComponent(packageName)}`, location.href).href;
       try {
-        const module = await import(/* @vite-ignore */ `${base}/panels.js`);
-        loadedModules.set(packageName, Array.isArray(module.panels) ? module.panels : []);
+        loadedModules.set(packageName, await import(/* @vite-ignore */ `${base}/panels.js`));
       } catch (failure) {
         console.warn(`panels of ${packageName} were not loaded`, failure);
       }
     }
   }
 
-  const found = [];
-  for (const [kind, packageName] of activeKinds) {
-    if (panels[kind]) continue;
-    const entry = loadedModules.get(packageName)?.find((panel) => panel.kind === kind);
-    if (!entry) {
-      console.warn(`panel '${kind}' was not found in ${packageName}/panels.js`);
+  const panelsChanged = reconcile(panels, panelViews, "panels", ({ kind }) => kind);
+  const headerChanged = reconcile(titleBarWidgets, headerViews, "titleBarWidgets", ({ id }) => String(id));
+  if (panelsChanged || headerChanged || !panelsLoaded.value) await loadStyles();
+  panelsLoaded.value = true;
+}
+
+function reconcile(registry, views, exported, keyOf) {
+  const next = new Map();
+  for (const view of views) {
+    const { name, implementation = name, kind } = view;
+    if (!kind || !view.web) continue;
+    const packageName = packageOf(implementation);
+    const key = keyOf(view);
+    if (next.has(key)) continue;
+    const entries = loadedModules.get(packageName)?.[exported];
+    const entry = Array.isArray(entries) && entries.find((candidate) => candidate.kind === kind);
+    if (!entry || (!entry.view && (exported !== "panels" || !entry.frames))) {
+      console.warn(`'${implementation}' was not found in the ${exported} export of ${packageName}/panels.js`);
       continue;
     }
-    found.push({ ...entry, packageName });
-  }
-  if (found.length) {
-    for (const panel of found.sort((a, b) => a.title.localeCompare(b.title)))
-      panels[panel.kind] = markRaw({ ...panel, view: panel.view ?? framesView(panel.frames) });
-    changed = true;
+    next.set(key, { entry, packageName });
   }
 
-  if (changed || !panelsLoaded.value) await loadStyles();
-  panelsLoaded.value = true;
+  let changed = false;
+  for (const key of Object.keys(registry)) {
+    if (next.has(key)) continue;
+    delete registry[key];
+    changed = true;
+  }
+  const ordered = exported === "panels" ? [...next].sort(([, a], [, b]) =>
+    (a.entry.title ?? a.entry.kind).localeCompare(b.entry.title ?? b.entry.kind)) : next;
+  for (const [key, { entry, packageName }] of ordered) {
+    if (registry[key]?.packageName === packageName && registry[key].kind === entry.kind) continue;
+    registry[key] = markRaw({ ...entry, packageName, view: entry.view ?? framesView(entry.frames) });
+    changed = true;
+  }
+  return changed;
 }

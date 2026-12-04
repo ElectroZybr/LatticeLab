@@ -10,13 +10,13 @@ import { computed, onBeforeUnmount, ref, shallowReactive, watch } from "vue";
 import { client, openContextMenu, saveFileDialog, useClient, useLocale, useRowNavigation } from "wgui";
 import ActionRow from "./ActionRow.vue";
 import { overrides, saveConfig } from "./config.js";
+import { focusedExport, inspectNode } from "./inspect.js";
 import ParamRow from "./controls/ParamRow.vue";
 
 const state = useClient();
 const { t } = useLocale("lattice-wgui", "inspector");
 const node = ref(null);
 const inspector = ref(null);
-const referenceTarget = ref(null);
 const error = ref(null);
 let latest = 0;
 const values = shallowReactive(new Map());
@@ -40,18 +40,14 @@ onBeforeUnmount(() => {
 });
 
 const entries = computed(() => node.value?.exports.map((entry) => ({ ...entry, ...values.get(entry.id) })) ?? []);
-const targetParam = computed(() =>
-  referenceTarget.value?.node === node.value?.id ? referenceTarget.value?.id : undefined);
+const targetExport = computed(() =>
+  focusedExport.value?.node === node.value?.id ? focusedExport.value?.id : undefined);
 
-function navigateReference(reference) {
-  referenceTarget.value = reference;
-  if (state.value.selected !== reference.node) client.select(reference.node);
-}
-
-watch([referenceTarget, targetParam], ([, id]) => {
+watch([focusedExport, targetExport, inspector], ([, id, element]) => {
   if (id === undefined) return;
-  const row = inspector.value?.querySelector(`[data-param-id="${id}"]`);
-  if (!row) return;
+  const row = element?.querySelector(`[data-export-id="${id}"]`);
+  if (!row?.checkVisibility()) return;
+  nav.focusedId.value = id;
   row.focus({ preventScroll: true });
   row.scrollIntoView({ block: "nearest", inline: "nearest" });
 }, { flush: "post" });
@@ -63,7 +59,7 @@ const caption = computed(() => {
 });
 const params = computed(() => entries.value.filter((entry) => {
   if (entry.kind !== "param") return false;
-  if (entry.id === targetParam.value) return true;
+  if (entry.id === targetExport.value) return true;
   if (panel.value && entry.name === "kind") return false;
   const choices = entry.rules?.choices;
   // A single already selected choice offers no operation. Links remain editable, and new alternatives reveal it.
@@ -198,7 +194,6 @@ watch(
   () => [state.value.selected, state.value.revision, state.value.connected, overrides.saved],
   async ([selected, , connected]) => {
     const request = ++latest;
-    if (referenceTarget.value?.node !== selected) referenceTarget.value = null;
     if (node.value?.id !== selected) {
       node.value = null;
       error.value = null;
@@ -252,8 +247,8 @@ watch(
     <section v-if="params.length" class="wgui-panel-section">
       <h4>{{ t("section.params") }}</h4>
       <ParamRow v-for="entry in params" :key="entry.id" :entry="entry"
-        :reference-target="entry.id === targetParam" :tab-stop="entry.id === nav.tabStop.value"
-        @navigate="navigateReference" />
+        :tab-stop="entry.id === nav.tabStop.value"
+        @navigate="inspectNode($event.node, $event.id, inspector?.ownerDocument.defaultView)" />
     </section>
     <section v-if="actions.length" class="wgui-panel-section">
       <h4>{{ t("section.actions") }}</h4>

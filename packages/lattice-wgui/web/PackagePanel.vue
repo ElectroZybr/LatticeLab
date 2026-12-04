@@ -8,10 +8,10 @@ export const panel = { kind: "package", group: "details", title: "Package", icon
 import { computed, ref } from "vue";
 import { ArrowUpRight, RotateCcw } from "lucide-vue-next";
 import { moveFocusWithin, useLocale, usePanelFocus } from "wgui";
+import { inspectNode } from "./inspect.js";
 import {
   dotClass,
   focusPackage,
-  inspectNode,
   isOverridden,
   packageById,
   packagesState,
@@ -103,7 +103,7 @@ function depTitle(id) {
           class="package-icon-btn wgui-icon-btn"
           :title="t('open_node')"
           :aria-label="t('open_node')"
-          @click="inspectNode(nodeEntry.nodeId)"
+          @click="inspectNode(nodeEntry.nodeId, undefined, panelEl?.ownerDocument.defaultView)"
         >
           <ArrowUpRight :size="13" aria-hidden="true" />
         </button>
@@ -188,7 +188,7 @@ function depTitle(id) {
             type="button"
             class="package-branch wgui-link-btn"
             :title="t('open_branch')"
-            @click="inspectNode(inst.node)"
+            @click="inspectNode(inst.node, undefined, panelEl?.ownerDocument.defaultView)"
           >
             <span class="package-branch-path">{{ inst.path }}</span>
             <span v-if="inst.host" class="package-tag">host</span>

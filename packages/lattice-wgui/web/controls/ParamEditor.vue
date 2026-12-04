@@ -20,6 +20,11 @@ function commitComponent(index, component) {
   emit("commit", size.value ? numbers.value.map((old, i) => (i === index ? component : old)) : component);
 }
 
+function commitChoice(choice) {
+  const literal = typeof choice === "string" && choice.startsWith("&") ? `\\${choice}` : choice;
+  emit("commit", literal);
+}
+
 const forward = (...args) => emit("commit", ...args);
 </script>
 
@@ -38,7 +43,7 @@ const forward = (...args) => emit("commit", ...args);
   <ValueInput v-else-if="unavailable" :title="linkTitle" :type="type" :value="value" :parse="parseParamInput"
     @commit="forward" @invalid="emit('invalid', $event)" />
   <Select v-else-if="rules.choices" :title="linkTitle" :model-value="value" :options="rules.choices"
-    @update:model-value="emit('commit', $event)" />
+    @update:model-value="commitChoice" />
   <input v-else-if="type === 'bool'" type="checkbox" :title="linkTitle" :checked="!!value" @change="emit('commit', $event.target.checked)" />
   <div v-else-if="isNumeric(type)" :class="{ vector: size, range: percent }">
     <NumberSlider
