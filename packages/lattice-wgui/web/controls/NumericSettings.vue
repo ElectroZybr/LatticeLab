@@ -1,6 +1,6 @@
 <script setup>
 import { computed, reactive, ref, watch } from "vue";
-import { dragSensitivity, dragStep, FloatingPanel, formatValue, stepUnits } from "wgui";
+import { dragSensitivity, dragStep, FloatingPanel, formatValue, stepUnits, useLocale } from "wgui";
 import { axes, isScalar, paramSliderStep } from "./paramInput.js";
 
 const props = defineProps({
@@ -8,6 +8,7 @@ const props = defineProps({
   save: Function, setRange: Function, revert: Function,
 });
 const emit = defineEmits(["dismiss"]);
+const { t } = useLocale("lattice-wgui", "inspector");
 const scale = ref(props.fields.scale?.value ?? "linear");
 const min = ref(props.rules.min ?? "");
 const max = ref(props.rules.max ?? "");
@@ -53,9 +54,9 @@ function saveRange() {
   return apply(async () => {
     const from = Number(min.value), to = Number(max.value);
     if (min.value === "" || max.value === "" || !Number.isFinite(from) || !Number.isFinite(to) || from > to)
-      throw { message: "Укажите минимум и максимум в порядке возрастания" };
+      throw { message: t("numeric.error.range_order", null, "Specify minimum and maximum in ascending order") };
     if (props.type === "int" && (!Number.isSafeInteger(from) || !Number.isSafeInteger(to)))
-      throw { message: "У целого параметра границы должны быть целыми" };
+      throw { message: t("numeric.error.int_bounds", null, "Bounds of an integer parameter must be integers") };
     if (from !== props.rules.min || to !== props.rules.max) await props.setRange([from, to]);
   });
 }
@@ -66,16 +67,16 @@ function saveNumber(name, input) {
   return apply(async () => {
     let next = Number(draft);
     if (input.validity.badInput || !Number.isFinite(next) || next < 0)
-      throw { message: "Введите неотрицательное число" };
+      throw { message: t("numeric.error.nonnegative", null, "Enter a non-negative number") };
     if (draft !== "" && displayed.value[name] !== "" && next === Number(displayed.value[name])) {
       drafts[name] = null;
       return;
     }
     if (name === "step" && bounded.value) {
-      if (next > 100) throw { message: "Шаг должен быть от 0 до 100 %" };
+      if (next > 100) throw { message: t("numeric.error.step_percent", null, "Step must be between 0 and 100%") };
       const units = stepUnits(next, props.rules.min, props.rules.max);
       if (!Number.isFinite(units) || (next > 0 && units === 0))
-        throw { message: "Этот шаг выходит за точность параметра" };
+        throw { message: t("numeric.error.step_precision", null, "This step exceeds parameter precision") };
       next = units;
     }
     if (next !== (props.fields[name]?.value ?? 0)) await props.save({ [name]: next });
@@ -103,32 +104,32 @@ function saveScale(next) {
   <FloatingPanel :anchor="anchor" :title="title" position-key="numeric-settings" class="numeric-settings-popup"
     @dismiss="emit('dismiss', $event)">
     <template #header-actions>
-      <button v-if="revert" class="revert" type="button" :disabled="pending" title="Вернуть настройки редактора из конфига"
-        aria-label="Вернуть настройки редактора из конфига" @pointerdown.stop.prevent @click="revertSettings">↺</button>
+      <button v-if="revert" class="revert" type="button" :disabled="pending" :title="t('numeric.revert', null, 'Revert editor settings from config')"
+        :aria-label="t('numeric.revert', null, 'Revert editor settings from config')" @pointerdown.stop.prevent @click="revertSettings">↺</button>
     </template>
     <div class="editor-settings" :aria-busy="pending">
       <template v-if="bounded">
-        <label :title="setRange ? 'Применить границы по Enter' : 'Граница текущей раскладки'">Мин
+        <label :title="setRange ? t('numeric.bounds_enter', null, 'Apply bounds on Enter') : t('numeric.bounds_layout', null, 'Current layout bound')">{{ t("numeric.min", null, "Min") }}
           <input v-model.number="min" type="number" step="any" :readonly="!setRange" @keydown.enter.prevent="setRange && saveRange()" />
         </label>
-        <label :title="setRange ? 'Применить границы по Enter' : 'Граница текущей раскладки'">Макс
+        <label :title="setRange ? t('numeric.bounds_enter', null, 'Apply bounds on Enter') : t('numeric.bounds_layout', null, 'Current layout bound')">{{ t("numeric.max", null, "Max") }}
           <input v-model.number="max" type="number" step="any" :readonly="!setRange" @keydown.enter.prevent="setRange && saveRange()" />
         </label>
       </template>
-      <label>{{ bounded ? "Шаг, %" : "Шаг" }}
+      <label>{{ bounded ? t("numeric.step_percent", null, "Step, %") : t("numeric.step", null, "Step") }}
         <input :value="drafts.step ?? displayed.step" type="number" min="0" :max="bounded ? 100 : undefined" step="any"
           @input="drafts.step = $event.target.value" @keydown.enter.prevent="saveNumber('step', $event.target)"
           @blur="saveNumber('step', $event.target)" />
       </label>
-      <label v-if="bounded">Шкала
+      <label v-if="bounded">{{ t("numeric.scale", null, "Scale") }}
         <select :value="canUseLog ? scale : 'linear'" :disabled="pending" @change="saveScale($event.target.value)">
-          <option value="linear">Линейная</option>
-          <option value="log" :disabled="!canUseLog">Логарифмическая</option>
+          <option value="linear">{{ t("numeric.scale.linear", null, "Linear") }}</option>
+          <option value="log" :disabled="!canUseLog">{{ t("numeric.scale.log", null, "Logarithmic") }}</option>
         </select>
       </label>
-      <label v-else title="Изменение значения за пиксель">Чувствительность
+      <label v-else :title="t('numeric.sensitivity_title', null, 'Value change per pixel')">{{ t("numeric.sensitivity", null, "Sensitivity") }}
         <input :value="drafts.sensitivity ?? displayed.sensitivity" type="number" min="0" step="any"
-          :placeholder="displayed.axisSensitivity.length ? 'Задать для всех осей' : undefined"
+          :placeholder="displayed.axisSensitivity.length ? t('numeric.sensitivity_all_axes', null, 'Set for all axes') : undefined"
           @input="drafts.sensitivity = $event.target.value" @keydown.enter.prevent="saveNumber('sensitivity', $event.target)"
           @blur="saveNumber('sensitivity', $event.target)" />
         <span v-if="displayed.axisSensitivity.length" class="axis-sensitivity">

@@ -14,6 +14,7 @@ import { boxesOverlap, fillGroupBoxes, layoutGrid, layoutWindows, presetBoxes, s
 import { defaultEdge, isHole } from "./dockGrid.js";
 import { useClient } from "./useClient.js";
 import { themeWindow } from "./theme.js";
+import { localeLoaded, localeRevision, localeWindow, panelTitle, useLocale } from "./locale.js";
 
 // Colors live in style.css as overrides of this theme's variables, so they follow a panel into its own window.
 const theme = { ...themeAbyss, name: "lattice", dndOverlayBorder: "2px solid var(--accent)", dndTabIndicator: "line" };
@@ -76,10 +77,12 @@ function addPanelNode(panel, kind) {
   });
 }
 
+const { t } = useLocale("wgui", "shell");
 const connection = computed(() => {
+  if (state.value.errorCode === "NoAddress") return { online: false, text: t("connection.no_address", null, state.value.error) };
   if (state.value.error) return { online: false, text: state.value.error };
-  if (!state.value.connected) return { online: false, text: "Нет связи" };
-  return { online: true, text: `Runtime · ${state.value.nodes.length}` };
+  if (!state.value.connected) return { online: false, text: t("connection.offline", null, "Offline") };
+  return { online: true, text: t("connection.online", { count: state.value.nodes.length }, "Runtime · {count}") };
 });
 
 // A panel is a node of the runtime tree; the view opens at once and leaves if the node is refused.
@@ -97,7 +100,7 @@ function open(component, position, target) {
   const place = target && groupIn(target);
   const panel = api.value.addPanel({
     id: name,
-    title: panels[component].title,
+    title: panelTitle(panels[component]),
     component,
     minimumWidth: PanelMinimum.width,
     minimumHeight: PanelMinimum.height,
@@ -108,7 +111,7 @@ function open(component, position, target) {
 }
 
 function panelOptions(name, kind, options) {
-  return { id: name, title: panels[kind]?.title ?? kind, component: kind, minimumWidth: PanelMinimum.width, minimumHeight: PanelMinimum.height, ...options };
+  return { id: name, title: panelTitle(panels[kind]) || kind, component: kind, minimumWidth: PanelMinimum.width, minimumHeight: PanelMinimum.height, ...options };
 }
 
 function createAreaPanel(kind, options) {
@@ -698,9 +701,9 @@ watch(
 );
 
 watch(
-  [api, () => state.value.connected, panelsLoaded],
-  ([ready, connected, loaded]) => {
-    if (!ready || !connected || !loaded || composed) return;
+  [api, () => state.value.connected, panelsLoaded, localeLoaded],
+  ([ready, connected, loaded, localized]) => {
+    if (!ready || !connected || !loaded || !localized || composed) return;
     composed = true;
     // The zones along the window border would take a tab that its own strip does not accept.
     ready.onWillShowOverlay((event) => {
@@ -728,6 +731,7 @@ watch(
       const name = saved?.name ?? `popout-${crypto.randomUUID().slice(0, 8)}`;
       popouts.set(name, opened);
       themeWindow(opened);
+      localeWindow(opened);
       opened.document.body.classList.add("area-popout");
       const element = opened.document.querySelector(".dv-popout-window");
       if (element) {
@@ -805,13 +809,23 @@ function popOut(item) {
   api.value.addPopoutGroup(item, { popoutUrl, position });
 }
 
-const tabKinds = { standard: "Обычные", segments: "Сегменты", title: "Заголовок", icons: "Иконки" };
-const tabEdges = { top: "Сверху", bottom: "Снизу", left: "Слева", right: "Справа" };
+watch([api, localeRevision], ([ready]) => {
+  if (!ready) return;
+  for (const panel of ready.panels) {
+    if (isHole(panel.id)) continue;
+    const descriptor = panels[panel.api.component];
+    if (descriptor) panel.api.setTitle(panelTitle(descriptor));
+  }
+});
 
 // A collapsed group keeps the tabs its strip needs until it opens again.
 function tabMenu({ group }) {
+  const emptySides = ["left", "right", "top", "bottom"].map((side) => ({
+    label: t(`tabs.empty.${side}`, null, `Empty space ${side}`),
+    action: () => areaDock.splitEmpty(group, side),
+  }));
   const standard = windowOfGroup(group) === window
-    ? ["popout", "separator", "close", "closeOthers", "separator", ...Object.entries({ left: "слева", right: "справа", top: "сверху", bottom: "снизу" }).map(([side, label]) => ({ label: `Пустое место ${label}`, action: () => areaDock.splitEmpty(group, side) }))]
+    ? ["popout", "separator", "close", "closeOthers", "separator", ...emptySides]
     : ["float", "popout", "maximize", "separator", "close", "closeOthers"];
   const current = tabStyles[group.id] ?? { tabs: "standard", edge: "top" };
   if (current.collapsed) return standard;
@@ -819,9 +833,9 @@ function tabMenu({ group }) {
   return [
     ...standard,
     "separator",
-    ...Object.entries(tabKinds).map(([tabs, label]) => item(label, tabs === current.tabs, tabs, current.edge)),
+    ...["standard", "segments", "title", "icons"].map((tabs) => item(t(`tabs.kind.${tabs}`, null, tabs), tabs === current.tabs, tabs, current.edge)),
     "separator",
-    ...Object.entries(tabEdges).map(([edge, label]) => item(label, edge === current.edge, current.tabs, edge)),
+    ...["top", "bottom", "left", "right"].map((edge) => item(t(`tabs.edge.${edge}`, null, edge), edge === current.edge, current.tabs, edge)),
   ];
 }
 
@@ -939,7 +953,7 @@ onUnmounted(() => {
           <PanelTab :api="tab" :icon="panels[tab.component]?.icon" @toggle="dockFor(windowOfGroup(tab.group))?.toggle(tab.group, $event)" />
         </template>
         <template #rightHeaderActions="{ group }">
-          <button v-if="group.api.location.type !== 'popout'" class="header-action" title="В отдельное окно" aria-label="Открыть группу в отдельном окне" @click="popOut(group)">⧉</button>
+          <button v-if="group.api.location.type !== 'popout'" class="header-action" :title="t('panel.popout', null, 'Open in separate window')" :aria-label="t('panel.popout_aria', null, 'Open group in separate window')" @click="popOut(group)">⧉</button>
         </template>
       </DockviewVue>
       <AreaLayer :dock="areaDock" />

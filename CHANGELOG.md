@@ -4,6 +4,7 @@
 
 ## Не выпущено
 
+- **добавлено** Локализация вьюх Wgui через конфиги (`packages/<пакет>/config/locales/`, `config/locales/`, `user/config/locales/`): выбор `Wgui.locale` (по умолчанию `en`), встроенные `en`/`ru` для Wgui, Lattice-wgui и Graphics-wgui, автоматическое отслеживание изменений файлов и веб-API `useLocale`.
 - **исправлено** Перетаскивание `Window.position` продолжается после перехода к захвату мыши и по умолчанию двигает окно с постоянной чувствительностью. В KDE Wayland изменение позиции сохраняет размер и режим окна.
 
 - **сломано** В `Wgui.api` заменён `PanelSet` на покомпонентный `PanelView { web, kind }` (`wgui/PanelView.hpp`): каждая панель пакета объявляется отдельным компонентом (`Lattice-wgui`: `Tree`, `Inspector`, `Packages`, `Package`; `Graphics-wgui`: `Scene`), при этом панели одного пакета по-прежнему разделяют один веб-модуль `panels.js`.

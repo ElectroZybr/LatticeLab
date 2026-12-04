@@ -1,0 +1,32 @@
+[messages]
+title = "Пакеты"
+pending_restart = "Применится после перезапуска"
+data_only = "только данные"
+missing_node = "Узел Packages не найден в runtime"
+empty = "Нет подходящих пакетов"
+
+"search.aria" = "Поиск пакетов"
+"search.placeholder" = "Пакет, автор, описание…"
+"search.clear" = "Очистить поиск"
+
+"rescan.title" = "Пересканировать каталоги пакетов"
+"rescan.aria" = "Пересканировать пакеты"
+
+"filter.aria" = "Фильтр статуса пакетов"
+"filter.all" = "Все"
+"filter.active" = "Активные"
+"filter.disabled" = "Откл."
+"filter.disabled_title" = "Отключённые пакеты"
+"filter.errors" = "Ошибки"
+
+"list.aria" = "Список пакетов"
+"switch.enable" = "Включить пакет {id}"
+"switch.disable" = "Отключить пакет {id}"
+
+"status.loaded" = "Активен"
+"status.disabled" = "Отключён"
+"status.unloading" = "Выгружается"
+"status.missing_dependency" = "Нет зависимости"
+"status.incompatible_version" = "Несовместимая версия"
+"status.dependency_cycle" = "Цикл зависимостей"
+"status.failed" = "Ошибка"

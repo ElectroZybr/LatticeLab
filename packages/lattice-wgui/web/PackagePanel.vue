@@ -1,12 +1,13 @@
 <script>
 import { Package } from "lucide-vue-next";
 
-export const panel = { kind: "package", group: "details", title: "О пакете", icon: Package };
+export const panel = { kind: "package", group: "details", title: "Package", icon: Package };
 </script>
 
 <script setup>
 import { computed } from "vue";
 import { ArrowUpRight, RotateCcw } from "lucide-vue-next";
+import { useLocale } from "wgui";
 import {
   dotClass,
   focusPackage,
@@ -18,6 +19,8 @@ import {
   runWithDeps,
   statusLabel,
 } from "./packages.js";
+
+const { t } = useLocale("lattice-wgui", "package");
 
 const pkg = computed(() => packageById(packagesState.selectedId));
 const nodeEntry = computed(() => (pkg.value ? packagesState.enabledParams.get(pkg.value.id) : null));
@@ -37,19 +40,19 @@ function depDotClass(id) {
 
 function depTitle(id) {
   const target = packageById(id);
-  return target ? `${id}: ${statusLabel(target.status)}` : `${id}: не найден`;
+  return target ? `${id}: ${statusLabel(target.status)}` : t("dep_missing", { id }, "{id}: not found");
 }
 </script>
 
 <template>
-  <p v-if="!pkg" class="hint">Выберите пакет в списке</p>
+  <p v-if="!pkg" class="hint">{{ t("empty_selection", null, "Select a package from the list") }}</p>
   <div v-else :key="pkg.id" class="package-panel wgui-panel-content">
     <header class="package-head">
       <div class="package-head-main">
         <div class="package-head-title">
           <b>{{ pkg.id }}</b>
           <span v-if="pkg.version" class="package-version">v{{ pkg.version }}</span>
-          <span v-if="overridden" class="package-overridden">изменён</span>
+          <span v-if="overridden" class="package-overridden">{{ t("overridden", null, "modified") }}</span>
         </div>
         <div v-if="pkg.name && pkg.name !== pkg.id" class="package-fullname">{{ pkg.name }}</div>
       </div>
@@ -59,8 +62,8 @@ function depTitle(id) {
           v-if="overridden"
           type="button"
           class="package-icon-btn revert"
-          title="Вернуть состояние из конфигурации"
-          aria-label="Вернуть из конфигурации"
+          :title="t('package.revert_title', null, 'Revert state from configuration')"
+          :aria-label="t('package.revert_aria', null, 'Revert from configuration')"
           :disabled="isBusy"
           @click="revertEnabled(pkg)"
         >
@@ -70,8 +73,8 @@ function depTitle(id) {
           v-if="nodeEntry"
           type="button"
           class="package-icon-btn"
-          title="Открыть узел пакета в инспекторе"
-          aria-label="Открыть узел пакета в инспекторе"
+          :title="t('open_node', null, 'Open package node in inspector')"
+          :aria-label="t('open_node', null, 'Open package node in inspector')"
           @click="inspectNode(nodeEntry.nodeId)"
         >
           <ArrowUpRight :size="13" aria-hidden="true" />
@@ -80,7 +83,7 @@ function depTitle(id) {
     </header>
 
     <p v-if="pkg.pendingRestart" class="package-warn">
-      Изменение состояния вступит в силу после перезапуска приложения.
+      {{ t("pending_restart_detail", null, "State change will take effect after restarting the application.") }}
     </p>
 
     <p v-if="pkg.reason" class="package-alert">{{ pkg.reason }}</p>
@@ -89,10 +92,10 @@ function depTitle(id) {
       <span>{{ actionError.message }}</span>
       <div v-if="actionError.canCascade || actionError.canRecursive" class="package-alert-actions">
         <button v-if="actionError.canCascade" type="button" :disabled="isBusy" @click="runWithDeps(pkg, false)">
-          Отключить с зависимыми
+          {{ t("action.disable_cascade", null, "Disable with dependents") }}
         </button>
         <button v-if="actionError.canRecursive" type="button" :disabled="isBusy" @click="runWithDeps(pkg, true)">
-          Включить с зависимостями
+          {{ t("action.enable_recursive", null, "Enable with dependencies") }}
         </button>
       </div>
     </div>
@@ -101,21 +104,21 @@ function depTitle(id) {
 
     <dl class="package-tech">
       <template v-if="pkg.author">
-        <dt>Автор</dt>
+        <dt>{{ t("field.author", null, "Author") }}</dt>
         <dd>{{ pkg.author }}</dd>
       </template>
 
       <template v-if="pkg.license">
-        <dt>Лицензия</dt>
+        <dt>{{ t("field.license", null, "License") }}</dt>
         <dd>{{ pkg.license }}</dd>
       </template>
 
       <template v-if="pkg.kernelApi">
-        <dt>API ядра</dt>
+        <dt>{{ t("field.kernel_api", null, "Kernel API") }}</dt>
         <dd><code>{{ pkg.kernelApi }}</code></dd>
       </template>
 
-      <dt>Зависимости</dt>
+      <dt>{{ t("field.dependencies", null, "Dependencies") }}</dt>
       <dd v-if="!pkg.dependencies?.length" class="muted">—</dd>
       <dd v-else class="package-chips">
         <button
@@ -132,7 +135,7 @@ function depTitle(id) {
         </button>
       </dd>
 
-      <dt>Зависимые</dt>
+      <dt>{{ t("field.dependents", null, "Dependents") }}</dt>
       <dd v-if="!pkg.requiredBy?.length" class="muted">—</dd>
       <dd v-else class="package-chips">
         <button
@@ -149,14 +152,14 @@ function depTitle(id) {
       </dd>
 
       <template v-if="pkg.instances?.length">
-        <dt>Ветки</dt>
+        <dt>{{ t("field.branches", null, "Branches") }}</dt>
         <dd class="package-sublist">
           <button
             v-for="inst in pkg.instances"
             :key="inst.node"
             type="button"
             class="package-branch"
-            title="Открыть ветку в инспекторе"
+            :title="t('open_branch', null, 'Open branch in inspector')"
             @click="inspectNode(inst.node)"
           >
             <span class="package-branch-path">{{ inst.path }}</span>
@@ -167,7 +170,7 @@ function depTitle(id) {
       </template>
 
       <template v-if="pkg.implementations?.length">
-        <dt>Компоненты</dt>
+        <dt>{{ t("field.components", null, "Components") }}</dt>
         <dd class="package-sublist">
           <div v-for="impl in pkg.implementations" :key="`${impl.api}:${impl.name}`" class="package-impl">
             <span class="impl-api">{{ impl.api }}</span><span class="muted">:</span><span>{{ impl.name }}</span>
@@ -176,7 +179,7 @@ function depTitle(id) {
       </template>
 
       <template v-if="pkg.homepage">
-        <dt>Сайт</dt>
+        <dt>{{ t("field.homepage", null, "Homepage") }}</dt>
         <dd>
           <a v-if="homepageUrl" :href="homepageUrl" target="_blank" rel="noopener noreferrer" class="package-link">
             {{ pkg.homepage }}
@@ -186,7 +189,7 @@ function depTitle(id) {
       </template>
 
       <template v-if="pkg.path">
-        <dt>Каталог</dt>
+        <dt>{{ t("field.path", null, "Directory") }}</dt>
         <dd><code :title="pkg.path">{{ pkg.path }}</code></dd>
       </template>
     </dl>

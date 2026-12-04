@@ -1,0 +1,32 @@
+[messages]
+title = "Packages"
+pending_restart = "Applies after restart"
+data_only = "data only"
+missing_node = "Packages node not found in runtime"
+empty = "No matching packages"
+
+"search.aria" = "Search packages"
+"search.placeholder" = "Package, author, description…"
+"search.clear" = "Clear search"
+
+"rescan.title" = "Rescan package directories"
+"rescan.aria" = "Rescan packages"
+
+"filter.aria" = "Package status filter"
+"filter.all" = "All"
+"filter.active" = "Active"
+"filter.disabled" = "Off"
+"filter.disabled_title" = "Disabled packages"
+"filter.errors" = "Errors"
+
+"list.aria" = "Package list"
+"switch.enable" = "Enable package {id}"
+"switch.disable" = "Disable package {id}"
+
+"status.loaded" = "Active"
+"status.disabled" = "Disabled"
+"status.unloading" = "Unloading"
+"status.missing_dependency" = "Missing dependency"
+"status.incompatible_version" = "Incompatible version"
+"status.dependency_cycle" = "Dependency cycle"
+"status.failed" = "Failed"

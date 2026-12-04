@@ -1,0 +1,13 @@
+[messages]
+"color.palette" = "Palette"
+"color.new" = "New"
+"color.revert" = "Previous — click to revert"
+"color.eyedropper" = "Eyedropper"
+"color.eyedropper_app" = "Eyedropper: app windows"
+"color.recent" = "Recent"
+
+"number_drag.release" = "Apply on release. Alt for fine, Shift for fast"
+"number_drag.live" = "Drag to change. Alt for fine, Shift for fast"
+
+"floating.attach" = "Pin to field"
+"number.invalid" = "Invalid number"

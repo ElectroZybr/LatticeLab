@@ -1,0 +1,21 @@
+[messages]
+title = "Package"
+empty_selection = "Select a package from the list"
+overridden = "modified"
+dep_missing = "{id}: not found"
+open_node = "Open package node in inspector"
+open_branch = "Open branch in inspector"
+pending_restart_detail = "State change will take effect after restarting the application."
+
+"action.disable_cascade" = "Disable with dependents"
+"action.enable_recursive" = "Enable with dependencies"
+
+"field.author" = "Author"
+"field.license" = "License"
+"field.kernel_api" = "Kernel API"
+"field.dependencies" = "Dependencies"
+"field.dependents" = "Dependents"
+"field.branches" = "Branches"
+"field.components" = "Components"
+"field.homepage" = "Homepage"
+"field.path" = "Directory"

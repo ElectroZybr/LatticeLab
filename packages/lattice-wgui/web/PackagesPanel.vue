@@ -1,13 +1,13 @@
 <script>
 import { Package } from "lucide-vue-next";
 
-export const panel = { kind: "packages", group: "navigation", title: "Пакеты", icon: Package };
+export const panel = { kind: "packages", group: "navigation", title: "Packages", icon: Package };
 </script>
 
 <script setup>
 import { computed, nextTick, ref, watch } from "vue";
 import { RefreshCw, RotateCcw, Search, X } from "lucide-vue-next";
-import { useClient } from "wgui";
+import { useClient, useLocale } from "wgui";
 import {
   dotClass,
   isOverridden,
@@ -21,6 +21,7 @@ import {
 } from "./packages.js";
 
 const state = useClient();
+const { t } = useLocale("lattice-wgui", "packages");
 const filter = ref("");
 const statusFilter = ref("all");
 const search = ref(null);
@@ -75,11 +76,11 @@ function rowSubtitle(pkg) {
   const actionError = packagesState.itemErrors.get(pkg.id);
   if (actionError) return actionError.message;
   if (pkg.reason) return pkg.reason;
-  if (pkg.pendingRestart) return "Применится после перезапуска";
+  if (pkg.pendingRestart) return t("pending_restart", null, "Applies after restart");
   if (pkg.description) return pkg.description;
   if (pkg.name && pkg.name !== pkg.id) return pkg.name;
   if (pkg.author) return pkg.author;
-  return pkg.hasLibrary ? "" : "только данные";
+  return pkg.hasLibrary ? "" : t("data_only", null, "data only");
 }
 
 function showStatusDot(pkg) {
@@ -95,7 +96,7 @@ function rowDotClass(pkg) {
 
 function rowDotTitle(pkg) {
   if (packagesState.itemErrors.has(pkg.id)) return packagesState.itemErrors.get(pkg.id).message;
-  if (pkg.pendingRestart) return "Применится после перезапуска";
+  if (pkg.pendingRestart) return t("pending_restart", null, "Applies after restart");
   return statusLabel(pkg.status);
 }
 
@@ -132,11 +133,11 @@ function onRowKeydown(event, pkg, index) {
             ref="search"
             v-model="filter"
             class="filter"
-            aria-label="Поиск пакетов"
-            placeholder="Пакет, автор, описание…"
+            :aria-label="t('search.aria', null, 'Search packages')"
+            :placeholder="t('search.placeholder', null, 'Package, author, description…')"
             @keydown.esc="clearSearch"
           />
-          <button v-if="filter" type="button" title="Очистить поиск" aria-label="Очистить поиск" @click="clearSearch">
+          <button v-if="filter" type="button" :title="t('search.clear', null, 'Clear search')" :aria-label="t('search.clear', null, 'Clear search')" @click="clearSearch">
             <X :size="13" aria-hidden="true" />
           </button>
         </div>
@@ -144,15 +145,15 @@ function onRowKeydown(event, pkg, index) {
           type="button"
           class="packages-rescan"
           :disabled="packagesState.scanning || packagesState.packagesNodeId === null"
-          title="Пересканировать каталоги пакетов"
-          aria-label="Пересканировать пакеты"
+          :title="t('rescan.title', null, 'Rescan package directories')"
+          :aria-label="t('rescan.aria', null, 'Rescan packages')"
           @click="rescanPackages"
         >
           <RefreshCw :size="13" :class="{ spinning: packagesState.scanning }" aria-hidden="true" />
         </button>
       </div>
 
-      <div class="packages-filters" role="tablist" aria-label="Фильтр статуса пакетов">
+      <div class="packages-filters" role="tablist" :aria-label="t('filter.aria', null, 'Package status filter')">
         <button
           type="button"
           role="tab"
@@ -160,7 +161,7 @@ function onRowKeydown(event, pkg, index) {
           :class="{ active: statusFilter === 'all' }"
           @click="statusFilter = 'all'"
         >
-          Все <span>{{ counts.all }}</span>
+          {{ t("filter.all", null, "All") }} <span>{{ counts.all }}</span>
         </button>
         <button
           type="button"
@@ -169,17 +170,17 @@ function onRowKeydown(event, pkg, index) {
           :class="{ active: statusFilter === 'active' }"
           @click="statusFilter = 'active'"
         >
-          Активные <span>{{ counts.active }}</span>
+          {{ t("filter.active", null, "Active") }} <span>{{ counts.active }}</span>
         </button>
         <button
           type="button"
           role="tab"
           :aria-selected="statusFilter === 'disabled'"
-          title="Отключённые пакеты"
+          :title="t('filter.disabled_title', null, 'Disabled packages')"
           :class="{ active: statusFilter === 'disabled' }"
           @click="statusFilter = 'disabled'"
         >
-          Откл. <span>{{ counts.disabled }}</span>
+          {{ t("filter.disabled", null, "Off") }} <span>{{ counts.disabled }}</span>
         </button>
         <button
           v-if="counts.errors"
@@ -190,19 +191,19 @@ function onRowKeydown(event, pkg, index) {
           :class="{ active: statusFilter === 'error' }"
           @click="statusFilter = 'error'"
         >
-          Ошибки <span>{{ counts.errors }}</span>
+          {{ t("filter.errors", null, "Errors") }} <span>{{ counts.errors }}</span>
         </button>
       </div>
     </div>
 
     <p v-if="packagesState.panelError" class="hint error packages-notice">{{ packagesState.panelError }}</p>
     <p v-else-if="packagesState.packagesNodeId === null && state.connected" class="hint packages-notice">
-      Узел Packages не найден в runtime
+      {{ t("missing_node", null, "Packages node not found in runtime") }}
     </p>
-    <p v-else-if="packagesState.loading" class="hint packages-notice">Загрузка…</p>
+    <p v-else-if="packagesState.loading" class="hint packages-notice">{{ t("loading", null, "Loading…") }}</p>
 
-    <div v-else ref="listEl" class="packages-list" role="listbox" aria-label="Список пакетов">
-      <p v-if="!visible.length" class="hint packages-notice">Нет подходящих пакетов</p>
+    <div v-else ref="listEl" class="packages-list" role="listbox" :aria-label="t('list.aria', null, 'Package list')">
+      <p v-if="!visible.length" class="hint packages-notice">{{ t("empty", null, "No matching packages") }}</p>
       <div
         v-for="(pkg, index) in visible"
         :key="pkg.id"
@@ -246,8 +247,8 @@ function onRowKeydown(event, pkg, index) {
             v-if="isOverridden(pkg.id)"
             type="button"
             class="revert"
-            title="Вернуть состояние из конфигурации"
-            aria-label="Вернуть из конфигурации"
+            :title="t('package.revert_title', null, 'Revert state from configuration')"
+            :aria-label="t('package.revert_aria', null, 'Revert from configuration')"
             :disabled="packagesState.busy.has(pkg.id)"
             @click="revertEnabled(pkg)"
           >
@@ -259,7 +260,7 @@ function onRowKeydown(event, pkg, index) {
             class="package-switch"
             :class="{ on: pkg.enabled, busy: packagesState.busy.has(pkg.id) || pkg.status === 'unloading' }"
             :aria-checked="pkg.enabled"
-            :aria-label="`${pkg.enabled ? 'Отключить' : 'Включить'} пакет ${pkg.id}`"
+            :aria-label="pkg.enabled ? t('switch.disable', { id: pkg.id }, 'Disable package {id}') : t('switch.enable', { id: pkg.id }, 'Enable package {id}')"
             :disabled="packagesState.busy.has(pkg.id) || pkg.status === 'unloading'"
             @click="toggleEnabled(pkg, !pkg.enabled)"
           >

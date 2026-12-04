@@ -1,0 +1,11 @@
+[messages]
+title = "Дерево"
+"search.aria" = "Поиск по дереву"
+"search.placeholder" = "Имя, тип или #ID"
+"search.clear" = "Очистить поиск"
+"pending.label" = "Нужен выбор: {name}"
+"pending.choose" = "выбрать…"
+empty = "Ничего не найдено"
+"list.aria" = "Узлы Lattice"
+"branch.collapse" = "Свернуть ветку"
+"branch.expand" = "Развернуть ветку"

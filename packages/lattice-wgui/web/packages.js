@@ -1,7 +1,9 @@
 // Shared state and runtime actions for the package list and package details panels.
 import { reactive } from "vue";
-import { client, revealPanel } from "wgui";
+import { client, revealPanel, useLocale } from "wgui";
 import { overrides, revert } from "./config.js";
+
+const { t } = useLocale("lattice-wgui", "packages");
 
 export const packagesState = reactive({
   items: [],
@@ -41,13 +43,13 @@ export function dotClass(status) {
 
 export function statusLabel(status) {
   switch (status) {
-    case "loaded": return "Активен";
-    case "disabled": return "Отключён";
-    case "unloading": return "Выгружается";
-    case "missing_dependency": return "Нет зависимости";
-    case "incompatible_version": return "Несовместимая версия";
-    case "dependency_cycle": return "Цикл зависимостей";
-    case "failed": return "Ошибка";
+    case "loaded": return t("status.loaded", null, "Active");
+    case "disabled": return t("status.disabled", null, "Disabled");
+    case "unloading": return t("status.unloading", null, "Unloading");
+    case "missing_dependency": return t("status.missing_dependency", null, "Missing dependency");
+    case "incompatible_version": return t("status.incompatible_version", null, "Incompatible version");
+    case "dependency_cycle": return t("status.dependency_cycle", null, "Dependency cycle");
+    case "failed": return t("status.failed", null, "Failed");
     default: return status;
   }
 }

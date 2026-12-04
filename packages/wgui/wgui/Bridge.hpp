@@ -9,6 +9,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 #include <wgui/platform/Placement.hpp>
 
 class ActionRouter;
@@ -38,6 +40,13 @@ public:
     Lattice::ParamResult loadLayout(IOSubsystem& io, const std::filesystem::path& file);
     Document captureLayout() const;
     int64_t layoutChanges() const noexcept;
+
+    // View localization catalogs across package, project, and user config layers; host thread.
+    void useLocales(IOSubsystem& io, std::string fallback = "en");
+    std::string locale() const;
+    Lattice::ParamResult setLocale(std::string_view code);
+    std::vector<std::string> localeChoices() const;
+    void reloadLocales();
 
     // Positions the windows cannot report themselves; host thread.
     std::optional<Platform::WindowBox> windowBox(const std::string& name) const;
