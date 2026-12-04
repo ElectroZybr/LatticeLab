@@ -1471,3 +1471,38 @@ TEST(Serialization_autosaveWritesOnlyChanges, Lattice::Fixture) {
     auto last = f.io->read(file);
     CHECK((params(last).at("dt").get<double>() == 0.75), "The exit saved a stale value");
 }
+
+TEST(Serialization_mutationsSuppressLoadAndGroupRevert, Lattice::Fixture) {
+    SerializerFixture f(std::filesystem::current_path());
+    std::vector<Lattice::MutationEvent> events;
+    const auto token =
+        f.runtime.nodes.mutations.observe([&](const Lattice::MutationEvent& ev) { events.push_back(ev); });
+
+    f.load(configuration(Object{{"dt", 0.5}}));
+    CHECK(events.empty(), "Serializer::load must suppress mutation recording");
+
+    auto* serializer =
+        static_cast<Serialization::Serializer*>(f.runtime.nodes.registry.require(f.serializer).object.ptr);
+    const auto dt = f.runtime.nodes.exports.find(f.settings().id(), "dt");
+    ExportsView view{f.runtime.nodes};
+    REQUIRE(view.setRange(dt, ParamRange{Value{0.1}, Value{5.0}}, Value{2.0}).ok());
+    CHECK(events.size() == 1);
+    events.clear();
+
+    serializer->revertRange(static_cast<int64_t>(dt));
+    REQUIRE(events.size() == 3);
+    CHECK(std::holds_alternative<GroupBegin>(events[0]));
+    CHECK(std::get<GroupBegin>(events[0]).label == "revertRange");
+    CHECK(std::holds_alternative<ParamMutation>(events[1]));
+    CHECK(std::holds_alternative<GroupCommit>(events[2]));
+    events.clear();
+
+    serializer->revert(static_cast<int64_t>(dt));
+    REQUIRE(events.size() == 3);
+    CHECK(std::holds_alternative<GroupBegin>(events[0]));
+    CHECK(std::get<GroupBegin>(events[0]).label == "revert");
+    CHECK(std::holds_alternative<ParamMutation>(events[1]));
+    CHECK(std::holds_alternative<GroupCommit>(events[2]));
+
+    f.runtime.nodes.mutations.unobserve(token);
+}

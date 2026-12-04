@@ -2,6 +2,7 @@
 // `key`. Typing in a field stays there; the mouse counts only over a scene (`.scene`: the layer under a window or a
 // scene panel). Plain DOM events: a browser works too.
 import { client } from "./client.js";
+import { isEditableElement } from "./controls/contextMenu.js";
 import { hasRuntimeKeyBind, isMac } from "./controls/keybinds.js";
 
 const modifiers = {
@@ -41,11 +42,20 @@ function setButton(name, down) {
   change().buttons[name] = down;
 }
 
-const editable = (target) => target?.isContentEditable || target?.closest?.("input, textarea, select");
 const overScene = (event) => event.target?.closest?.(".scene");
 
+function isInputBlocked(event) {
+  if (isEditableElement(event.target)) return true;
+  if (event.target?.closest?.("select")) {
+    const modified = event.ctrlKey || event.metaKey || event.altKey ||
+      event.key === "Control" || event.key === "Meta" || event.key === "Alt";
+    if (!modified) return true;
+  }
+  return false;
+}
+
 function key(event, down) {
-  if (event.repeat || (down && editable(event.target))) return;
+  if (event.repeat || (down && isInputBlocked(event))) return;
   if (!down && !held.has(event.code)) return;
   if (down && hasRuntimeKeyBind(event, event.view)) event.preventDefault();
   setButton(event.code, down);

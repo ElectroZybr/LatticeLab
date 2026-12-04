@@ -202,6 +202,7 @@ struct Bridge::State {
     }
 
     void recordWindow(const std::string& name, const json& observed, std::optional<uint64_t> applied = {}) {
+        auto suppress = nodes.mutations.suppress();
         struct Restore {
             bool& flag;
             bool previous;
@@ -705,7 +706,8 @@ struct Bridge::State {
         return true;
     }
 
-    bool snapBoundary(Lattice::ExportId id, Lattice::ExportId expectedSource, double value) {
+    bool snapBoundary(Lattice::ExportId id, Lattice::ExportId expectedSource, double value,
+                      const std::string& coalesce = {}) {
         if (!isGroupSide(id)) return false;
         const auto link = traceParamLink(id);
         if (link.state != LinkState::Ready || link.source != expectedSource || hasIncompatibleFollower(link.source))
@@ -750,6 +752,7 @@ struct Bridge::State {
             }
         }
         if (!target) return false;
+        auto group = nodes.mutations.group("layout", "layout", coalesce);
         if (*target != value) inspector.set(link.source, *target);
         const bool joined = joinBoundaryContacts(link.source);
         return *target != value || joined;
@@ -830,6 +833,7 @@ struct Bridge::State {
         if (source.state != LinkState::Ready) return false;
         const auto expected = edges.get<std::unordered_set<std::string>>();
         if (!matching(windowGroups(source.source), expected)) return false;
+        auto layoutScope = nodes.mutations.group("layout", "layout");
         return resizeFold(source.source, request.at("position").get<double>());
     }
 
@@ -861,6 +865,7 @@ struct Bridge::State {
                                   plan->range[1]);
             if (direction * (position - plan->threshold) < -1e-9) return false;
         }
+        auto layoutScope = nodes.mutations.group("layout", "layout");
         applyFold(source.source, *plan, position);
         return true;
     }
@@ -870,7 +875,7 @@ struct Bridge::State {
     }
 
     void setLinked(Lattice::ExportId id, Lattice::ExportId expectedSource, const json& value,
-                   std::optional<double> start) {
+                   std::optional<double> start, const std::string& coalesce = {}) {
         if (!isActiveParameter(id) || !nodes.exports.link(id))
             throw Failure(json{{"code", "Link"}, {"message", "The parameter has no link"}});
         const auto link = traceParamLink(id);
@@ -880,6 +885,13 @@ struct Bridge::State {
             throw Failure(json{{"code", "Type"}, {"message", "Expected a value for the source"}});
         if (value.is_number() && hasIncompatibleFollower(link.source))
             throw Failure(json{{"code", "Link"}, {"message", "A dependent boundary uses an incompatible link"}});
+        std::optional<Lattice::Mutations::GroupScope> group;
+        if (isGroupSide(link.source)) {
+            group.emplace(nodes.mutations.group("layout", "layout", coalesce));
+        } else if (!coalesce.empty()) {
+            const auto* entry = nodes.exports.get(link.source);
+            group.emplace(nodes.mutations.group(entry ? entry->name : "param", "param", coalesce));
+        }
         if (isGroupSide(link.source)) {
             if (!value.is_number()) throw Failure(json{{"code", "Type"}, {"message", "Expected a coordinate"}});
             if (resizeFold(link.source, value.get<double>(), start)) return;
@@ -944,7 +956,9 @@ struct Bridge::State {
         return joined;
     }
 
-    void setGroupSide(Lattice::ExportId id, const json& value, std::optional<double> start) {
+    void setGroupSide(Lattice::ExportId id, const json& value, std::optional<double> start,
+                      const std::string& coalesce = {}) {
+        auto group = nodes.mutations.group("layout", "layout", coalesce);
         const auto* next = &value;
         const bool rangeEdit = value.is_object() && value.contains("range") && value.contains("value");
         if (rangeEdit) next = &value.at("value");
@@ -1123,6 +1137,12 @@ struct Bridge::State {
         return std::nullopt;
     }
 
+    static std::string gestureKey(const json& request) {
+        if (const auto key = request.find("gesture"); key != request.end() && key->is_string())
+            return key->get<std::string>();
+        return {};
+    }
+
     json dispatch(uint64_t id, Client& client, const json& request) {
         const std::string op = request.value("op", "");
         if (op == "hello") {
@@ -1155,7 +1175,10 @@ struct Bridge::State {
             if (request.value("layoutEdits", layoutEdits) != layoutEdits ||
                 request.value("layoutRevision", layoutRevision) != layoutRevision)
                 throw Failure(json{{"code", "StaleLayout"}, {"message", "The workspace has changed"}});
-            arrangeTree(request.at("windows"));
+            {
+                auto layoutScope = nodes.mutations.group("layout", "layout");
+                arrangeTree(request.at("windows"));
+            }
             if (const auto metrics = request.find("foldMetrics"); metrics != request.end()) recordFoldMetrics(*metrics);
             if (const auto changes = request.find("layoutChanges"); changes != request.end())
                 layoutChanges = std::max<int64_t>(0, changes->get<int64_t>());
@@ -1165,7 +1188,8 @@ struct Bridge::State {
         if (op == "toggleFold") return toggleFold(request);
         if (op == "snapBoundary")
             return snapBoundary(request.at("id").get<Lattice::ExportId>(),
-                                request.at("source").get<Lattice::ExportId>(), request.at("value").get<double>());
+                                request.at("source").get<Lattice::ExportId>(), request.at("value").get<double>(),
+                                gestureKey(request));
         if (op == "setWindow") {
             const auto name = request.at("name").get<std::string>();
             if (!instances.has("Window", name)) instances.add("Window", name);
@@ -1246,7 +1270,7 @@ struct Bridge::State {
         }
         if (op == "setLinked") {
             setLinked(request.at("id").get<Lattice::ExportId>(), request.at("source").get<Lattice::ExportId>(),
-                      request.at("value"), gestureStart(request));
+                      request.at("value"), gestureStart(request), gestureKey(request));
             return nullptr;
         }
         if (op == "rebindSide") {
@@ -1262,10 +1286,17 @@ struct Bridge::State {
         if (op == "set") {
             const auto exportId = request.at("id").get<Lattice::ExportId>();
             const auto& value = request.at("value");
-            if (isGroupSide(exportId))
-                setGroupSide(exportId, value, gestureStart(request));
-            else
+            const auto gesture = gestureKey(request);
+            if (isGroupSide(exportId)) {
+                setGroupSide(exportId, value, gestureStart(request), gesture);
+            } else {
+                std::optional<Lattice::Mutations::GroupScope> editScope;
+                if (!gesture.empty()) {
+                    const auto* entry = nodes.exports.get(exportId);
+                    editScope.emplace(nodes.mutations.group(entry ? entry->name : "param", "param", gesture));
+                }
                 inspector.set(exportId, value);
+            }
             return nullptr;
         }
         if (op == "reset") {

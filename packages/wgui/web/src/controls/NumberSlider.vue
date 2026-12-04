@@ -1,9 +1,9 @@
 <script setup>
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { numberScale } from "./numberScale.js";
 
 const props = defineProps({ value: Number, min: Number, max: Number, stepPercent: Number, scale: String, integer: Boolean, commitOnRelease: Boolean });
-const emit = defineEmits(["commit"]);
+const emit = defineEmits(["commit", "gesture-start", "gesture-end"]);
 const axis = computed(() => numberScale(props.min, props.max, props.stepPercent, props.scale, props.integer));
 const slider = ref(null);
 const pointer = shallowRef(null);
@@ -27,6 +27,7 @@ function start(event) {
   const initial = input.valueAsNumber;
   pointer.value = { id: event.pointerId, left: left + thumb / 2, width: Math.max(1, width - thumb),
     axis: axis.value, initial, position: initial, deferred: props.commitOnRelease };
+  emit("gesture-start");
   move(event);
 }
 
@@ -49,21 +50,35 @@ function finishPointer(event) {
     if (gesture.deferred && gesture.position !== gesture.initial) emit("commit", gesture.axis.value(gesture.position));
   }
   pointer.value = null;
+  emit("gesture-end");
 }
 
 function slide(event) {
   if (pointer.value || !axis.value) return;
-  keyboardEditing = true;
+  if (!keyboardEditing) {
+    keyboardEditing = true;
+    emit("gesture-start");
+  }
   if (!props.commitOnRelease) emit("commit", axis.value.value(event.currentTarget.valueAsNumber));
 }
 
 function finishSlide(event) {
-  if (keyboardEditing && props.commitOnRelease && axis.value) {
+  if (!keyboardEditing) return;
+  if (props.commitOnRelease && axis.value) {
     if (event.type === "change") emit("commit", axis.value.value(event.currentTarget.valueAsNumber));
     else event.currentTarget.value = axis.value.position(props.value);
   }
   keyboardEditing = false;
+  emit("gesture-end");
 }
+
+onBeforeUnmount(() => {
+  if (pointer.value || keyboardEditing) {
+    pointer.value = null;
+    keyboardEditing = false;
+    emit("gesture-end");
+  }
+});
 </script>
 
 <template>

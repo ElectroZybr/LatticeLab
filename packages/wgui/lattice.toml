@@ -1,5 +1,6 @@
 # Closing the Electron window ends the application: Wgui is the host of this configuration.
 [Startup]
 StdIo = "on"
+History = "on"
 Theme = "on"
 Wgui = ["on", "host"]

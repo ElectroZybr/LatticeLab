@@ -8,7 +8,7 @@ const props = defineProps({
   type: String, rules: Object, value: null, settings: Object, commitOnRelease: Boolean,
   relativePointer: Boolean, linkTitle: String, source: Number, unavailable: Boolean,
 });
-const emit = defineEmits(["commit", "invalid"]);
+const emit = defineEmits(["commit", "invalid", "gesture-start", "gesture-end"]);
 
 const size = computed(() => vectorSize(props.type));
 const integer = computed(() => props.type === "int");
@@ -36,6 +36,8 @@ const forward = (...args) => emit("commit", ...args);
     :unavailable="unavailable"
     @commit="forward"
     @invalid="emit('invalid', $event)"
+    @gesture-start="emit('gesture-start')"
+    @gesture-end="emit('gesture-end')"
   />
   <ValueInput v-else-if="unavailable" :title="linkTitle" :type="type" :value="value" :parse="parseParamInput"
     @commit="forward" @invalid="emit('invalid', $event)" />
@@ -55,6 +57,8 @@ const forward = (...args) => emit("commit", ...args);
       :commit-on-release="commitOnRelease"
       :title="linkTitle"
       @commit="emit('commit', $event)"
+      @gesture-start="emit('gesture-start')"
+      @gesture-end="emit('gesture-end')"
     />
     <NumberDrag
       v-for="(number, index) in numbers"
@@ -72,6 +76,8 @@ const forward = (...args) => emit("commit", ...args);
       :relative-pointer="relativePointer"
       @commit="commitComponent(index, $event)"
       @invalid="emit('invalid', $event)"
+      @gesture-start="emit('gesture-start')"
+      @gesture-end="emit('gesture-end')"
     />
   </div>
   <code v-else-if="type === 'array' || type === 'object'" class="readonly" :title="linkTitle">{{ JSON.stringify(value) }}</code>

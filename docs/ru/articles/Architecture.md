@@ -74,6 +74,7 @@ Root
 | --- | --- |
 | [StdIo](../../../packages/stdio/README.md) | Ввод-вывод документов: парсеры по расширению, IO-сервис, сериализатор конфигурации |
 | [Serialization](../../../packages/serialization/README.md) | Слои конфигурации дерева: проект (`config/`, тип и экземпляры, выборы, дети, таблицы) и пользователь (`user/`, явные записи); модуль ветки StdIo |
+| [History](../../../packages/history/README.md) | Журнал undo/redo поверх `Lattice::Mutations` с категориями и фильтрацией по поддереву `NodeId` |
 | [Nodes](../../../packages/nodes/README.md) | Ресурсы машины: узел и его устройства (CPU по узлам NUMA, GPU) с их памятью |
 | [ClassicMD](../../../packages/classicmd/README.md) | Классическая молекулярная динамика: частицы, сосуд, интегратор, шаг |
 | [Shell](../../../packages/shell/README.md) | Приложение: окно, ввод, кейбинды, цикл окна; вкладывает ветку рендера |

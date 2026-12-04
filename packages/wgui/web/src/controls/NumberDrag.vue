@@ -11,7 +11,7 @@ const props = defineProps({
   sensitivity: { type: Number, required: true }, label: String, parse: Function, commitOnRelease: Boolean,
   relativePointer: Boolean,
 });
-const emit = defineEmits(["commit", "invalid"]);
+const emit = defineEmits(["commit", "invalid", "gesture-start", "gesture-end"]);
 const preview = ref(null);
 let drag = null;
 let frame = null;
@@ -81,6 +81,7 @@ function move(event) {
   if (!drag.moved) {
     if (Math.abs(delta) < DragThreshold) return;
     drag.moved = true;
+    emit("gesture-start");
     if (drag.input) drag.target.blur();
     if (props.relativePointer && event.pointerType === "mouse" && event.type === "pointermove") lockPointer(drag);
   }
@@ -114,12 +115,14 @@ function finish(event) {
 
 function stop(commit) {
   if (frame !== null) drag.view.cancelAnimationFrame(frame);
-  if (commit && drag.moved) publish();
+  const hadMoved = drag.moved;
+  if (commit && hadMoved) publish();
   frame = null;
   const { unlock } = drag;
   drag = null;
   preview.value = null;
   unlock?.();
+  if (hadMoved) emit("gesture-end");
 }
 
 onBeforeUnmount(() => {

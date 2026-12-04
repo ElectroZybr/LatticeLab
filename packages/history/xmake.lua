@@ -1,0 +1,16 @@
+target("History.core")
+    set_kind("static")
+    add_files("history/*.cpp")
+    add_includedirs(".", {public = true})
+    add_deps("Lattice", {public = true})
+
+target("History")
+    set_kind("shared")
+    add_files("compose.cpp")
+    add_deps("History.core")
+
+target("History.tests")
+    add_rules("lab.test")
+    add_files("tests/*.cpp")
+    add_deps("History.core")
+    add_deps("History", {inherit = false})

@@ -36,7 +36,7 @@ const { t } = useLocale("wgui", "controls");
 // past the window's edge): saturation and brightness, hue, was and is, HSB, RGB and hex, the eyedropper, the palette
 // and recent colors. Moves commit at most once per frame, or on close if live updates are disabled.
 const props = defineProps({ color: String, colors: { type: Array, default: () => [] }, live: { type: Boolean, default: true } });
-const emit = defineEmits(["open", "pick", "cancel"]);
+const emit = defineEmits(["open", "pick", "cancel", "close"]);
 
 const swatch = ref(null);
 const open = ref(false);
@@ -105,7 +105,8 @@ function toggle() {
 
 // Closes keeping the color, or (`keep` false) going back to the one it opened with.
 function close(keep = true) {
-  if (open.value) {
+  const wasOpen = open.value;
+  if (wasOpen) {
     if (pending !== null) cancelAnimationFrame(pending);
     pending = null;
     if (keep) {
@@ -115,6 +116,7 @@ function close(keep = true) {
   }
   open.value = false;
   sampling.value = null;
+  if (wasOpen) emit("close");
 }
 onBeforeUnmount(() => close());
 

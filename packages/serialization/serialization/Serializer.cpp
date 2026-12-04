@@ -344,6 +344,7 @@ void Serializer::built() {
     if (!loaded_ || applying_) return;
     const auto* root = nodes_.registry.get(root_);
     if (!root || root->state != NodeState::Active || nodes_.registry.generation(root_) != generation_) return;
+    auto suppress = nodes_.mutations.suppress();
     const auto since = seen_;
     added_ = false;
     try {
@@ -526,6 +527,7 @@ ParamResult Serializer::choose(const std::string& path, const std::string& name)
             removed.push_back(id);
         }
     }
+    auto suppress = nodes_.mutations.suppress();
     section->chosen = name;
     project_ = std::move(selected);
     for (const auto id : removed) {
@@ -580,8 +582,11 @@ ParamResult Serializer::chooseFile(const Choice& choice, const std::string& name
     const auto source = std::ranges::find(section->sources, name, &Variants::Source::name);
     if (source == section->sources.end())
         return reject(ParamError::Choice, std::format("no variant '{}'", name), 0, 0, variants_.options(choice.path));
-    if (!deferFiles_ && (reload || receiver->selected() != source->file))
+    if (!deferFiles_ && (reload || receiver->selected() != source->file)) {
+        std::optional<Lattice::Mutations::SuppressScope> suppress;
+        if (!reload) suppress.emplace(nodes_.mutations.suppress());
         if (auto result = receiver->select(source->file); !result) return result;
+    }
     section->chosen = source->name;
     return {};
 }
@@ -822,6 +827,7 @@ Object Serializer::overrides() const {
 
 void Serializer::revert(int64_t id) {
     checkRoot();
+    auto group = nodes_.mutations.group("revert", "param");
     const auto param = ExportId(id);
     if (const auto found = choices_.find(param); found != choices_.end()) {
         const auto* receiver = fileReceiver(found->second);
@@ -858,6 +864,7 @@ void Serializer::revert(int64_t id) {
 
 void Serializer::revertRange(int64_t id) {
     checkRoot();
+    auto group = nodes_.mutations.group("revertRange", "param");
     const auto param = ExportId(id);
     const auto base = baseline_.find(param);
     const auto user = overrides_.find(param);
@@ -1008,6 +1015,7 @@ void Serializer::checkRoot() const {
 
 void Serializer::load(std::optional<std::string> path) {
     checkRoot();
+    auto suppress = nodes_.mutations.suppress();
     warnings_.clear();
     warned_.clear();
     waiting_.clear();

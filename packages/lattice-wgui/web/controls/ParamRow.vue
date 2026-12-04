@@ -101,13 +101,28 @@ async function write(op, fields = {}) {
 }
 
 let gesture = null;
+let gestureSeq = 0;
+let editGesture = null;
+const nextGestureId = () => `g:${props.entry.id}:${++gestureSeq}`;
+function startGesture() {
+  if (!editGesture) editGesture = nextGestureId();
+}
+function endGesture() {
+  editGesture = null;
+}
+
 function beginBoundaryDrag(event) {
   if (event.button !== 0 || !props.entry.effectiveRange || !Number.isFinite(value.value)) return;
   if (!event.target.closest(".number-drag, .number-slider")) return;
   endBoundaryDrag();
   const view = event.target.ownerDocument.defaultView;
   const listeners = new view.AbortController();
-  gesture = { pointer: event.pointerId, start: value.value, source: through.value?.source ?? props.entry.id, listeners };
+  const gestureId = editGesture ?? nextGestureId();
+  editGesture = gestureId;
+  gesture = {
+    pointer: event.pointerId, start: value.value, source: through.value?.source ?? props.entry.id,
+    gestureId, listeners,
+  };
   for (const name of ["pointerup", "pointercancel", "lostpointercapture", "blur"])
     view.addEventListener(name, endBoundaryDrag, { signal: listeners.signal });
 }
@@ -116,14 +131,20 @@ function endBoundaryDrag(event) {
   if (event && event.type !== "blur" && event.pointerId !== gesture?.pointer) return;
   const ended = gesture;
   gesture = null;
+  if (editGesture === ended?.gestureId) editGesture = null;
   ended?.listeners.abort();
   if (event?.type === "pointerup" && ended?.last !== undefined) {
     // The editor flushes its final value before pointerup bubbles to the window.
-    void client.request("snapBoundary", { id: props.entry.id, source: ended.source, value: ended.last })
-      .catch((failure) => { error.value = failure; });
+    void client.request("snapBoundary", {
+      id: props.entry.id, source: ended.source, value: ended.last,
+      ...(ended.gestureId ? { gesture: ended.gestureId } : {}),
+    }).catch((failure) => { error.value = failure; });
   }
 }
-onBeforeUnmount(() => endBoundaryDrag());
+onBeforeUnmount(() => {
+  endBoundaryDrag();
+  editGesture = null;
+});
 
 function commit(next, initialSource) {
   const source = through.value?.source ?? null;
@@ -140,7 +161,8 @@ function commit(next, initialSource) {
     if (gesture.source !== (source ?? props.entry.id)) return;
     gesture.last = next;
   }
-  const fields = { value: next, gestureStart: gesture?.start };
+  const gestureId = editGesture ?? gesture?.gestureId;
+  const fields = { value: next, gestureStart: gesture?.start, ...(gestureId ? { gesture: gestureId } : {}) };
   if (!link.value) return write("set", fields);
   return write("setLinked", { source, ...fields });
 }
@@ -177,7 +199,7 @@ function commit(next, initialSource) {
       <ParamEditor :key="through?.source ?? entry.id" :type="entry.type" :rules="valueRules" :value="value" :settings="numericSettings"
         :commit-on-release="entry.commitOnRelease" :relative-pointer="entry.relativePointer"
         :link-title="linkTitle || undefined" :source="through?.source" :unavailable="unavailable"
-        @commit="commit" @invalid="error = $event" />
+        @commit="commit" @invalid="error = $event" @gesture-start="startGesture" @gesture-end="endGesture" />
       <button
         v-if="editor.available.value"
         ref="settingsButton"

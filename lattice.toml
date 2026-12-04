@@ -1,5 +1,6 @@
 [Startup]
 StdIo = "on"
+History = "on"
 Theme = "on"
 ParamSettings = "on"
 Nodes = "on"
