@@ -6,7 +6,7 @@ export const panel = { kind: "tree", group: "navigation", title: "Дерево",
 
 <script setup>
 import { computed, ref } from "vue";
-import { client, useClient } from "wgui";
+import { client, revealPanel, useClient } from "wgui";
 
 const state = useClient();
 const expanded = ref(new Map());
@@ -79,6 +79,7 @@ function focusNode(id) {
 
 function selectNode(id) {
   client.select(id);
+  revealPanel("inspector");
   focusNode(id);
 }
 

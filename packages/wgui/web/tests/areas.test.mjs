@@ -35,8 +35,9 @@ test("empty places fill what the panels leave free", () => {
   assert.deepEqual(areas.filter((area) => area.group === null).map(box), [[300, 0, 700, 500]]);
 });
 
-test("a plain drag moves the glued edges, a cross ends the line", () => {
-  const grab = grabAt(cross(), size, "x", 500, 100);
+test("a plain drag at a cross follows the stored links", () => {
+  const source = ({ id }) => ["A", "D"].includes(id) ? "upper" : "lower";
+  const grab = grabAt(cross(), size, "x", 500, 100, "line", undefined, source);
   assert.deepEqual(grab.edges.map((edge) => edge.id).sort(), ["A", "D"]);
   const { panels, applied } = move(cross(), grab, 60);
   assert.equal(applied, 60);
@@ -45,18 +46,19 @@ test("a plain drag moves the glued edges, a cross ends the line", () => {
   tiles(settle(panels), 1000, 800);
 });
 
-test("edges brought in line are one line, unless it is a cross", () => {
+test("geometric lines extend across coincident endpoints", () => {
   const stacked = [
     { id: "T", x: 0, y: 0, w: 300, h: 400, group: "T" },
     { id: "B", x: 0, y: 400, w: 300, h: 400, group: "B" },
   ];
   const line = grabAt(stacked, size, "x", 300, 100);
   assert.deepEqual([line.start, line.end, line.edges.length], [0, 800, 2]);
-  assert.equal(grabAt(cross(), size, "x", 500, 100).end, 400);
+  assert.equal(grabAt(cross(), size, "x", 500, 100).end, 800);
 });
 
 test("Shift takes the line through the cross", () => {
-  const { panels } = move(cross(), grabAt(cross(), size, "x", 500, 100, "through"), 60);
+  const source = ({ id }) => ["A", "D"].includes(id) ? "upper" : "lower";
+  const { panels } = move(cross(), grabAt(cross(), size, "x", 500, 100, "through", undefined, source), 60);
   assert.equal(byId(panels, "B").w, 560);
 });
 
@@ -191,12 +193,14 @@ test("contact holds the neighbor until release, then the linked sides move toget
   assert.equal(moved.blocker.id, "R");
 });
 
-test("the snap threshold excludes corner-only contact", () => {
+test("release snaps end to end but leaves separated spans independent", () => {
   const panels = [
     { id: "L", x: 0, y: 0, w: 300, h: 400, group: "L" },
     { id: "R", x: 306, y: 400, w: 694, h: 400, group: "R" },
   ];
-  assert.equal(snap(panels, grabAt(panels, size, "x", 300, 100), 0, 8), 0);
+  const grab = grabAt(panels, size, "x", 300, 100);
+  assert.equal(snap(panels, grab, 0, 8), 6);
+  assert.equal(snap([panels[0], { ...panels[1], y: 401, h: 399 }], grab, 0, 8), 0);
 });
 
 test("an edge with what it faces within its side: they follow it", () => {

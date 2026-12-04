@@ -49,7 +49,7 @@ void Instances::add(std::string_view type, const std::string& name) const {
 void Instances::addEach(std::string_view type, Lattice::BlueprintId api) const {
     if (api == Lattice::InvalidBlueprintId) return;
     for (const auto implementation : nodes_.blueprints.implementations(api)) {
-        const std::string name(nodes_.blueprints.get(implementation)->namespaceName());
+        const std::string name(nodes_.blueprints.get(implementation)->name);
         if (!has(type, name)) nodes_.builder.add(owner_, implementation, name);
     }
 }
@@ -57,7 +57,7 @@ void Instances::addEach(std::string_view type, Lattice::BlueprintId api) const {
 bool Instances::hasEach(std::string_view type, Lattice::BlueprintId api) const {
     if (api == Lattice::InvalidBlueprintId) return true;
     return std::ranges::all_of(nodes_.blueprints.implementations(api), [&](auto implementation) {
-        return has(type, std::string(nodes_.blueprints.get(implementation)->namespaceName()));
+        return has(type, std::string(nodes_.blueprints.get(implementation)->name));
     });
 }
 

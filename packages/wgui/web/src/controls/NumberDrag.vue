@@ -102,6 +102,8 @@ function schedulePublish() {
 
 function finish(event) {
   if (event.pointerId !== drag?.id) return;
+  // Pointer lock replaces pointer capture. The locked target still receives the rest of the gesture.
+  if (event.type === "lostpointercapture" && drag.target.ownerDocument.pointerLockElement === drag.target) return;
   const released = event.type === "pointerup";
   if (released && !drag.locked) move(event);
   stop(live() || released);

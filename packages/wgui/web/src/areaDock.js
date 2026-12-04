@@ -1,19 +1,18 @@
 // Puts the groups of Dockview where the areas say: every group floats at the exact rectangle of its area.
 import { computed, ref, shallowRef } from "vue";
 import { getPanelData } from "dockview-vue";
-import { drag, edgeGrab, fitAreas, grabAt, linesOf, panelsOf, removeArea, snap, splitArea, tearsOf, withEmpties } from "./areas.js";
+import { drag, fitAreas, grabAt, linesOf, panelsOf, removeArea, snap, splitArea, tearsOf, withEmpties } from "./areas.js";
 import { areaSides, inferAreaLinks, sideOf, sideSource, updateAreaLinks } from "./areaLinks.js";
 import { isHole } from "./dockGrid.js";
-import { pinContent, tween, unpinContent } from "./motion.js";
+import { tween } from "./motion.js";
 import { PanelMinimum } from "./registry.js";
 
 const GapMinimum = 40;
-const CompactFactor = 1.5;
 const StripVariable = "--dv-tabs-and-actions-container-height";
 const sides = { left: "left", right: "right", top: "top", bottom: "bottom", above: "top", below: "bottom" };
 const rectOf = ({ x, y, w, h }) => ({ left: x, top: y, width: w, height: h });
 
-export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, createGroup, styles, restyle, createPanel, onChange, onGaps, snapReach }) {
+export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, createGroup, styles, restyle, createPanel, onChange, onGaps, snapReach, requestFold }) {
   const areas = shallowRef([]);
   const rigid = (area, axis) => area.collapsed?.axis === axis;
   let size = { width: 0, height: 0 };
@@ -133,8 +132,18 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     size = stageSize();
     const previous = new Map(panelsOf(areas.value).map((area) => [area.group, area.id]));
     const placed = named(rectangles.map(({ id, x, y, w, h, collapsed, links }) => {
-      if (collapsed?.axis) dock().getGroup(id)?.element.classList.add("collapsed");
-      return { id: previous.get(id) ?? newId(), group: id, x, y, w, h, links, collapsed: collapsed?.axis ? collapsed : undefined };
+      let fold = collapsed?.axis ? collapsed : undefined;
+      if (!fold && (collapsed?.letter === "h" || collapsed?.letter === "v")) {
+        const axis = collapsed.letter === "h" ? "x" : "y";
+        const from = axis === "x" ? x : y;
+        const to = axis === "x" ? x + w : y + h;
+        const extent = axis === "x" ? size.width : size.height;
+        const edge = styles()[id]?.edge;
+        const trailing = from === 0 || (to !== extent && (edge === "left" || edge === "top"));
+        fold = { axis, size: collapsed.size, trailing, before: collapsed.before };
+      }
+      dock()?.getGroup?.(id)?.element.classList.toggle("collapsed", Boolean(fold));
+      return { id: previous.get(id) ?? newId(), group: id, x, y, w, h, links, collapsed: fold };
     }));
     areas.value = settle(inferLinks ? inferAreaLinks(placed, size) : updateAreaLinks(placed, placed, false));
     place();
@@ -225,95 +234,56 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     transition(splitArea(areas.value, area.id, side, amount, { id: newId(), group: null }));
   }
 
-  const stripOf = (group) => parseFloat(getComputedStyle(group.element).getPropertyValue(StripVariable));
+  const stripOf = (group) => parseFloat(group.element.ownerDocument.defaultView.getComputedStyle(group.element).getPropertyValue(StripVariable));
   const areaOf = (group) => areas.value.find((candidate) => candidate.group === group.id);
 
-  // The group's content stays where it is while the moving edge covers it, behind the strip of tabs.
-  function pin(group, axis, amount, trailing, strip) {
-    const edge = styles()[group.id]?.edge;
-    if (axis === "x") return pinContent(group, { width: `${amount}px`, top: "0", bottom: "0", [trailing ? "right" : "left"]: "0" });
-    const below = edge === "bottom";
-    pinContent(group, { height: `${amount}px`, left: "0", right: "0", ...(trailing ? { bottom: below ? `${strip}px` : "0" } : { top: below ? "0" : `${strip}px` }) });
-  }
-
-  function foldEdge(area, axis, edge) {
-    const trailingFirst = edge === "left" || edge === "top";
-    for (const trailing of [trailingFirst, !trailingFirst]) if (edgeGrab(areas.value, size, area.id, axis, trailing, source)) return trailing;
-    return null;
-  }
-
-  // An area folds into the strip of its tabs by moving one of its edges; the panels it faces there follow.
-  // `forced` is the edge a dragged sash has already pressed; the tabs then move across that direction if they have to.
-  function collapse(area, expanded, forced) {
-    const group = dock().getGroup(area.group);
-    const style = styles()[group.id] ?? { tabs: "standard", edge: "top" };
-    if (style.tabs === "none" || area.collapsed || busy) return false;
-    const sideways = style.edge === "left" || style.edge === "right";
-    let axis = forced?.axis ?? (sideways ? "x" : "y");
-    let trailing = forced ? (edgeGrab(areas.value, size, area.id, axis, forced.trailing, source) ? forced.trailing : null) : foldEdge(area, axis, style.edge);
-    if (trailing === null && forced) return false;
-    if (trailing === null) {
-      axis = sideways ? "y" : "x";
-      trailing = foldEdge(area, axis, style.edge);
-      if (trailing === null) return false;
+  function foldMetrics(window) {
+    const strips = {};
+    for (const area of panelsOf(areas.value)) {
+      const group = dock().getGroup(area.group);
+      const style = styles()[area.group];
+      if (!group?.element.parentElement || !style) continue;
+      const current = Math.round(stripOf(group));
+      let sideways = current;
+      if (style.edge !== "left" && style.edge !== "right" && style.tabs !== "icons") {
+        const probe = group.element.ownerDocument.createElement(group.element.localName);
+        probe.className = group.element.className;
+        probe.classList.remove("tabs-" + style.tabs, "tabs-edge-" + style.edge, "collapsed");
+        probe.classList.add("tabs-icons", "tabs-edge-left");
+        probe.hidden = true;
+        group.element.parentElement.append(probe);
+        sideways = Math.round(parseFloat(probe.ownerDocument.defaultView.getComputedStyle(probe).getPropertyValue(StripVariable)));
+        probe.remove();
+      }
+      if (Number.isFinite(current) && Number.isFinite(sideways)) strips[area.name] = [sideways, current];
     }
-    let before;
-    if ((axis === "x") !== sideways) {
-      before = style;
-      if (axis === "x") restyle(group, "icons", trailing ? "left" : "right");
-      else restyle(group, style.tabs, trailing ? "top" : "bottom");
-    }
-    const strip = Math.round(stripOf(group));
-    const extent = axis === "x" ? area.w : area.h;
-    const shrinkOnly = (candidate, along) => (candidate.id === area.id ? strip : minimum(candidate, along));
-    const delta = trailing ? strip - extent : extent - strip;
-    const grab = edgeGrab(areas.value, size, area.id, axis, trailing, source);
-    const moved = drag(areas.value, grab, delta, shrinkOnly, { size, rigid, push: false });
-    if (!delta || moved.applied !== delta) {
-      if (before) restyle(group, before.tabs, before.edge);
-      return false;
-    }
-    pin(group, axis, extent - strip, trailing, strip);
-    const next = moved.panels.map((candidate) => (candidate.id === area.id ? { ...candidate, collapsed: { axis, size: expanded ?? extent, trailing, before } } : candidate));
-    transition(next, () => {
-      group.element.classList.add("collapsed");
-      unpinContent(group);
-    });
-    return true;
+    return { window, extent: [size.width, size.height], minimum: [PanelMinimum.width, PanelMinimum.height], strips };
   }
 
-  function expand(area) {
-    if (busy) return;
-    const group = dock().getGroup(area.group);
-    const { axis, size: open, trailing, before } = area.collapsed;
-    const current = axis === "x" ? area.w : area.h;
-    const grab = edgeGrab(areas.value, size, area.id, axis, trailing, source);
-    if (!grab) return;
-    const unfolded = areas.value.map((candidate) => (candidate.id === area.id ? { ...candidate, collapsed: undefined } : candidate));
-    const moved = drag(unfolded, grab, trailing ? open - current : current - open, minimum, { size, rigid, push: false });
-    const actual = moved.panels.find((candidate) => candidate.id === area.id);
-    if (!moved.applied || (axis === "x" ? actual.w : actual.h) < minimum(area, axis)) return;
-    const strip = stripOf(group);
-    group.element.classList.remove("collapsed");
-    pin(group, axis, open - strip, trailing, strip);
-    const next = moved.panels.map((candidate) => {
-      if (candidate.id !== area.id) return candidate;
-      const { collapsed, ...rest } = candidate;
-      return rest;
-    });
-    transition(next, () => {
-      unpinContent(group);
-      if (before) restyle(group, before.tabs, before.edge);
-    });
-  }
-
-  function toggle(group, wasSelected) {
+  async function toggle(group, wasSelected) {
     const area = areaOf(group);
-    if (!area || busy) return;
-    if (area.collapsed) expand(area);
-    else if (wasSelected) collapse(area);
+    if (!area || busy || held.value || !requestFold) return;
+    if (!area.collapsed && !wasSelected) return;
+    const style = styles()[group.id] ?? { tabs: "standard", edge: "top" };
+    if (!area.collapsed && style.tabs === "none") return;
+    busy = true;
+    try {
+      if (area.collapsed) {
+        const { axis, trailing } = area.collapsed;
+        await requestFold("toggleFold", { group: area.name, side: sideOf(axis, trailing) });
+        return;
+      }
+      const sideways = style.edge === "left" || style.edge === "right";
+      const preferred = style.edge === "left" || style.edge === "top";
+      for (const axis of sideways ? ["x", "y"] : ["y", "x"]) {
+        for (const trailing of [preferred, !preferred]) {
+          if (await requestFold("toggleFold", { group: area.name, side: sideOf(axis, trailing) })) return;
+        }
+      }
+    } finally {
+      busy = false;
+    }
   }
-
 
   // What is being dragged lands in `area`, which is already in the model; whole groups keep their tabs.
   function land(area, panel, group) {
@@ -391,73 +361,130 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     return off ? drag(base, grab, moved.applied + off, minimum, options) : moved;
   }
 
-  // A plain drag moves the glued edges of a line, Ctrl only the panels at the cursor, Shift the line through its crosses.
-  // What moves is taken at the press; every step starts again from the layout of the press, in either direction.
+  // Ask the layout for the transitions of a held line. Its membership may change with the direction of a tear.
+  function boundaryMotion(base, grab, options, reach, refresh, from) {
+    const { axis } = grab;
+    const extent = axis === "x" ? options.size.width : options.size.height;
+    const byName = new Map(base.map((area) => [area.name, area]));
+    const byArea = new Map(base.map((area) => [area.id, area.name]));
+    let plans;
+    const active = (increasing) => grab.edges
+      .filter(({ trailing }) => !grab.part || trailing !== increasing)
+      .map(({ id, trailing }) => byArea.get(id) + "." + sideOf(axis, trailing));
+    const first = grab.edges[0];
+    const ready = requestFold?.("foldBoundary", {
+      group: byArea.get(first.id), side: sideOf(axis, first.trailing), start: grab.pos / extent, preview: true,
+      edges: { increasing: active(true), decreasing: active(false) },
+    }).then((result) => {
+      plans = result;
+      refresh();
+    });
+
+    function project(panels, delta, release) {
+      const moved = drag(panels, grab, delta, minimum, options);
+      const plan = plans?.[delta > 0 ? "increasing" : "decreasing"];
+      const requested = (grab.pos + delta) / extent;
+      if (plan && Math.sign(delta) * (requested - plan.threshold) > 1e-9) {
+        const folds = plan.groups.map((entry) => ({ ...entry, id: byName.get(entry.group)?.id }));
+        const toFold = new Map(folds.map((entry) => [entry.id, entry.collapsed]));
+        if (folds.every(({ id }) => id && panels.some((area) => area.id === id && !area.collapsed))) {
+          const target = Math.round(plan.position * extent) - grab.pos;
+          const compactMinimum = (panel, along) => {
+            if (!toFold.has(panel.id)) return minimum(panel, along);
+            const width = axis === "x" ? panel.w : panel.h;
+            return width - Math.abs(target);
+          };
+          const compact = drag(panels, grab, target, compactMinimum, options);
+          if (compact.applied === target)
+            return {
+              ...compact, folds,
+              panels: compact.panels.map((panel) => toFold.has(panel.id) ? { ...panel, collapsed: toFold.get(panel.id) } : panel),
+            };
+        }
+      }
+      return { ...(release && delta ? snapOnRelease(panels, grab, moved, reach, options, from) : moved), folds: [] };
+    }
+    const contacts = (delta) => delta && from === undefined ? active(delta > 0) : [];
+    return { ready, project, contacts };
+  }
+
+  function foldPreview(base) {
+    const views = new Map(base.filter(({ group }) => group !== null).map(({ id, group }) => [id, group]));
+    const shown = new Map();
+    return (folds) => {
+      const next = new Map(folds.map((fold) => [fold.id, fold]));
+      for (const [id, { view, style, plan }] of shown) {
+        const fold = next.get(id);
+        if (fold && fold.tabs === plan.tabs && fold.edge === plan.edge) {
+          next.delete(id);
+          continue;
+        }
+        if (style) restyle?.(view, style.tabs, style.edge);
+        view.element.classList.remove("collapsed");
+        shown.delete(id);
+      }
+      for (const [id, plan] of next) {
+        const view = dock().getGroup(views.get(id));
+        if (!view) continue;
+        shown.set(id, { view, style: styles()[view.id], plan });
+        restyle?.(view, plan.tabs, plan.edge);
+        view.element.classList.add("collapsed");
+      }
+    };
+  }
+
+  // A plain drag moves the glued line, Ctrl takes its sides at the cursor, Shift takes the line through crosses.
+  // Every projection starts at the geometry of the press.
   function startSash(sash, event) {
     if (busy || held.value || event.button !== 0) return;
     event.preventDefault();
     const { axis } = sash;
     const client = axis === "x" ? "clientX" : "clientY";
     const box = stage().getBoundingClientRect();
-    const offset = axis === "x" ? box.left : box.top;
     const at = axis === "x" ? event.clientY - box.top : event.clientX - box.left;
     const mode = event.ctrlKey ? "tear" : event.shiftKey ? "through" : "line";
     const grab = grabAt(areas.value, size, axis, sash.pos, at, mode, rigid, source) ?? sash;
     const base = areas.value;
     const options = { size, rigid, push: false };
-    const reach = snapReach();
     const origin = event[client];
     let delta = 0;
-    let moved = null;
-    let folded = null;
+    let finished = false;
+    const showFolds = foldPreview(base);
     held.value = { axis, pos: grab.pos, at };
-    const finish = (released) => {
-      held.value = null;
-      // A facing edge joins on release; a torn piece does not go back to its starting line.
-      if (released && moved && !folded) {
-        moved = snapOnRelease(base, grab, moved, reach, options, mode === "tear" ? grab.pos : undefined);
-        const pressed = mode !== "tear" && !moved.applied && delta
-          ? grab.edges.filter(({ trailing }) => trailing === (delta > 0)).map(({ id, trailing }) =>
-              `${byId.value.get(id).name}.${sideOf(axis, trailing)}`)
-          : [];
-        areas.value = settle(updateAreaLinks(base, moved.panels, true, pressed));
-      }
-      if (!released && !folded) areas.value = base;
-      finishGeometry();
-    };
-    function move(event) {
-      if (folded) {
-        const here = event[client] - offset;
-        const back = folded.forward ? here < folded.limit : here > folded.limit;
-        const area = areas.value.find((candidate) => candidate.id === folded.id);
-        if (back && area?.collapsed && !busy) {
-          expand(area);
-          end(true);
-        }
-        return;
-      }
-      // Whole pixels: with a fractional display scale the pointer is not, and borders have to meet exactly.
-      delta = Math.round(event[client] - origin);
-      moved = drag(base, grab, delta, minimum, options);
+    const motion = boundaryMotion(base, grab, options, snapReach(), () => {
+      if (!finished && delta) preview();
+    }, mode === "tear" ? grab.pos : undefined);
+
+    function preview() {
+      const moved = motion.project(base, delta, false);
+      showFolds(moved.folds);
       areas.value = settle(moved.panels);
       held.value = { axis, pos: grab.pos + moved.applied, at };
       place();
-      // Pressed on past half its minimum, a panel folds into the strip of its tabs.
-      const pressed = Math.abs(delta) - Math.abs(moved.applied);
-      const full = moved.blocker;
-      if (!full || pressed <= minimum(full, axis) / 2) return;
-      const extent = axis === "x" ? "w" : "h";
-      const start = axis === "x" ? full.x : full.y;
-      const floor = axis === "x" ? PanelMinimum.width : PanelMinimum.height;
-      const before = base.find((area) => area.id === full.id);
-      const limit = delta > 0 ? start + full[extent] - minimum(full, axis) : start + minimum(full, axis);
-      const area = areas.value.find((candidate) => candidate.id === full.id);
-      if (collapse(area, Math.min(before[extent], Math.round(floor * CompactFactor)), { axis, trailing: delta < 0 })) folded = { id: full.id, limit, forward: delta > 0 };
     }
-    const end = followDivider(event, move, finish);
+
+    async function finish(released) {
+      finished = true;
+      if (released && delta) {
+        await motion.ready;
+        const moved = motion.project(base, delta, true);
+        showFolds(moved.folds);
+        areas.value = settle(updateAreaLinks(base, moved.panels, true, motion.contacts(delta)));
+      } else {
+        showFolds([]);
+        areas.value = base;
+      }
+      held.value = null;
+      finishGeometry();
+    }
+
+    followDivider(event, (event) => {
+      delta = Math.round(event[client] - origin);
+      preview();
+    }, finish);
   }
 
-  // A corner moves the two lines that meet there; each stops at its own walls.
+  // A corner projects the same motion along each axis, checking the second against the first's geometry.
   function startCorner({ x, y }, event) {
     if (busy || held.value || event.button !== 0) return;
     event.preventDefault();
@@ -468,27 +495,44 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     const originY = event.clientY;
     let deltaX = 0;
     let deltaY = 0;
+    let finished = false;
+    const showFolds = foldPreview(base);
     held.value = { axis: "corner", pos: 0, at: 0 };
-    function cornerPanels(release) {
-      const along = (panels, grab, delta) => {
-        const moved = drag(panels, grab, delta, minimum, options);
-        return (release ? snapOnRelease(panels, grab, moved, reach, options) : moved).panels;
-      };
-      return along(along(base, x, deltaX), y, deltaY);
+    const refresh = () => { if (!finished && (deltaX || deltaY)) preview(); };
+    const horizontal = boundaryMotion(base, x, options, reach, refresh);
+    const vertical = boundaryMotion(base, y, options, reach, refresh);
+
+    function project(released) {
+      const first = horizontal.project(base, deltaX, released);
+      const second = vertical.project(first.panels, deltaY, released);
+      showFolds([...first.folds, ...second.folds]);
+      return second.panels;
     }
-    const finish = (released) => {
-      held.value = null;
-      if (released && (deltaX || deltaY)) areas.value = settle(updateAreaLinks(base, cornerPanels(true)));
-      else if (!released) areas.value = base;
-      finishGeometry();
-    };
-    function move(event) {
-      deltaX = Math.round(event.clientX - originX);
-      deltaY = Math.round(event.clientY - originY);
-      areas.value = settle(cornerPanels(false));
+
+    function preview() {
+      areas.value = settle(project(false));
       place();
     }
-    followDivider(event, move, finish);
+
+    async function finish(released) {
+      finished = true;
+      if (released && (deltaX || deltaY)) {
+        await Promise.all([horizontal.ready, vertical.ready]);
+        const contacts = [...horizontal.contacts(deltaX), ...vertical.contacts(deltaY)];
+        areas.value = settle(updateAreaLinks(base, project(true), true, contacts));
+      } else {
+        showFolds([]);
+        areas.value = base;
+      }
+      held.value = null;
+      finishGeometry();
+    }
+
+    followDivider(event, (event) => {
+      deltaX = Math.round(event.clientX - originX);
+      deltaY = Math.round(event.clientY - originY);
+      preview();
+    }, finish);
   }
 
   function followDivider(event, move, finish) {
@@ -534,5 +578,5 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     if (event.shiftKey || (header && !event.target.closest(".dv-tab, button"))) event.preventDefault();
   }
 
-  return { areas, sashes, dividers, corners, sashKey, isHeld, startCorner, held, tearing, hovered, empties, adopt, geometry, resized, groupRemoved, willDrop, dropInto, startSash, freePlace, openIn, holdGroups, toggle, splitEmpty, poppedOut, adoptStrays };
+  return { areas, sashes, dividers, corners, sashKey, isHeld, startCorner, held, tearing, hovered, empties, adopt, geometry, foldMetrics, resized, groupRemoved, willDrop, dropInto, startSash, freePlace, openIn, holdGroups, toggle, splitEmpty, poppedOut, adoptStrays };
 }

@@ -14,16 +14,3 @@ export function tween(view, frame, done) {
   };
   view.requestAnimationFrame(step);
 }
-
-// The content keeps its size while its group changes; `style` says where it stays attached.
-export function pinContent(group, style) {
-  const content = group.element.querySelector(".dv-content-container");
-  group.element.classList.add("sliding");
-  for (const [property, value] of Object.entries(style)) content.style.setProperty(property, value, "important");
-}
-
-export function unpinContent(group) {
-  const { style } = group.element.querySelector(".dv-content-container");
-  group.element.classList.remove("sliding");
-  for (const property of ["width", "height", "top", "bottom", "left", "right"]) style.removeProperty(property);
-}

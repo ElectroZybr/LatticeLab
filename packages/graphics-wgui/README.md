@@ -9,7 +9,7 @@
 (разделяемые буферы кадров, адаптер `graphics-wgui/platform/`).
 
 ```text
-PanelSet:Graphics-wgui   в ветке Wgui; param web
+PanelView:Graphics-wgui::Scene  в ветке Wgui/catalog; params web, kind
 FrameSourceAPI:<область>  Graphics-wgui::Frames, строит Wgui на поток кадров области: SceneFrames; params delivery, drawn, fps, frame_ms
 └→ Viewport:wgui-<узел>  под общей сценой (Scene); удаляется вместе с источником, а восстановленный конфигурацией берётся как есть
 web/ScenePanel.vue       панель scene: FrameView Wgui и поверх кадра camera своего вьюпорта; под окном (underlay) — только кадры

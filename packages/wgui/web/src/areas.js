@@ -50,6 +50,13 @@ function edgesAt(panels, axis, pos) {
   return edges;
 }
 
+// Coincident endpoints extend a line. An overlapping span joins only when the sides face each other.
+export function sharesBoundary(a, b) {
+  const start = Math.max(a.start, b.start);
+  const end = Math.min(a.end, b.end);
+  return start === end || (start < end && a.trailing !== b.trailing);
+}
+
 const positionsOf = (panels, axis, size, includeBorders = false) => {
   const { place, size: length } = fieldsOf(axis);
   const extent = extentOf(axis, size);
@@ -59,9 +66,7 @@ const positionsOf = (panels, axis, size, includeBorders = false) => {
 
 const grabOf = (axis, pos, edges) => ({ axis, pos, start: Math.min(...edges.map((edge) => edge.start)), end: Math.max(...edges.map((edge) => edge.end)), edges: edges.map(({ id, trailing }) => ({ id, trailing })) });
 
-// What a plain drag takes: edges glued across the line (a panel's edge with the ones it faces), and the edges glued
-// to those. Edges of one side meeting end to end are one line too, unless the other side has an end there as well —
-// a cross; `through` joins those as well.
+// A plain drag takes the linked run. `through` follows the geometric line regardless of links.
 export function linesOf(areas, size, { through = false, rigid = () => false, source, includeBorders = false } = {}) {
   const panels = panelsOf(areas);
   const lines = [];
@@ -72,15 +77,9 @@ export function linesOf(areas, size, { through = false, rigid = () => false, sou
       const find = (index) => (root[index] === index ? index : (root[index] = find(root[index])));
       for (let i = 0; i < edges.length; i++) {
         for (let j = i + 1; j < edges.length; j++) {
-          const shared = Math.min(edges[i].end, edges[j].end) - Math.max(edges[i].start, edges[j].start);
           const [a, b] = [edges[i], edges[j]];
-          if (source && !through) {
-            if (source(a, axis) === source(b, axis)) root[find(i)] = find(j);
-            continue;
-          }
-          const point = shared === 0 ? (a.end === b.start ? a.end : a.start) : null;
-          const cross = point !== null && edges.some((edge) => edge.trailing !== a.trailing && (edge.start === point || edge.end === point));
-          if ((a.trailing !== b.trailing && shared > 0) || (through && shared >= 0) || (a.trailing === b.trailing && point !== null && !cross)) root[find(i)] = find(j);
+          const connected = source && !through ? source(a, axis) === source(b, axis) : sharesBoundary(a, b);
+          if (connected) root[find(i)] = find(j);
         }
       }
       const groups = new Map();
@@ -193,12 +192,14 @@ export function drag(areas, grab, delta, minimum, { size, rigid = () => false, p
   return { panels, applied, blocker };
 }
 
-// The nearest reachable facing edge or window border on release. `from` is the line a piece was torn from.
+// The nearest facing edge, continuation, or window border on release. `from` is the line a piece was torn from.
 export function snap(areas, grab, applied, reach, { size, from, min = -Infinity, max = Infinity } = {}) {
   const { place, size: length, along, length: across } = fieldsOf(grab.axis);
   const panels = panelsOf(areas);
   const moving = grab.edges.filter(({ trailing }) => !grab.part || trailing !== (applied > 0));
   const grabbed = new Set(grab.edges.map((edge) => edge.id));
+  const positionOf = (panel, trailing) => panel[place] + (trailing ? panel[length] : 0);
+  const span = (panel, trailing) => ({ trailing, start: panel[along], end: panel[along] + panel[across] });
   const pos = grab.pos + applied;
   let best = null;
   const consider = (edge) => {
@@ -210,9 +211,12 @@ export function snap(areas, grab, applied, reach, { size, from, min = -Infinity,
   for (const { id, trailing } of moving) {
     const own = panels.find((panel) => panel.id === id);
     if (!own) continue;
+    const ownSpan = span(own, trailing);
     for (const panel of panels) {
-      if (grabbed.has(panel.id) || overlap(own, panel, { along, length: across }) <= 0) continue;
-      consider(trailing ? panel[place] : panel[place] + panel[length]);
+      if (grabbed.has(panel.id)) continue;
+      for (const edge of [trailing, !trailing]) {
+        if (sharesBoundary(ownSpan, span(panel, edge))) consider(positionOf(panel, edge));
+      }
     }
     if (size) consider(trailing ? extentOf(grab.axis, size) : 0);
     if (best === 0) return 0;

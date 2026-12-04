@@ -33,8 +33,12 @@ inline bool overlapsAcross(const GroupBounds& a, const GroupBounds& b, int axis)
     return std::min(a.sides[across + 2], b.sides[across + 2]) > std::max(a.sides[across], b.sides[across]);
 }
 
-inline bool touchesSide(const GroupBounds& a, const GroupBounds& b, int side) {
-    return a.sides[side] == b.sides[(side + 2) % 4] && overlapsAcross(a, b, side % 2);
+// Coincident endpoints extend a line. An overlapping span joins only when the sides face each other.
+inline bool sharesBoundary(const GroupBounds& a, int side, const GroupBounds& b, int target) {
+    const auto across = 1 - side % 2;
+    const auto start = std::max(a.sides[across], b.sides[across]);
+    const auto end = std::min(a.sides[across + 2], b.sides[across + 2]);
+    return start == end || (start < end && side != target);
 }
 
 inline void limitGroupSide(std::array<double, 2>& range, std::span<const GroupBounds> groups, const GroupBounds& group,

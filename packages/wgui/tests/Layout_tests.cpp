@@ -96,13 +96,22 @@ TEST(Wgui_LayoutSideRangeIgnoresCornerContact, Lattice::Fixture) {
     CHECK(max == 1.0);
 }
 
-TEST(Wgui_LayoutSideContactRequiresAFacingSpanAtTheSameCoordinate, Lattice::Fixture) {
-    const Wgui::GroupBounds left{{0, 0, 0.6, 0.6}, {}};
-    const Wgui::GroupBounds adjacent{{0.6, 0.3, 1, 1}, {}};
-    const Wgui::GroupBounds corner{{0.6, 0.6, 1, 1}, {}};
-    const Wgui::GroupBounds gap{{0.61, 0.3, 1, 1}, {}};
-    CHECK(Wgui::touchesSide(left, adjacent, 2));
-    CHECK(Wgui::touchesSide(adjacent, left, 0));
-    CHECK(!Wgui::touchesSide(left, corner, 2));
-    CHECK(!Wgui::touchesSide(left, gap, 2));
+TEST(Wgui_LayoutJoinsFacingSpansAndCoincidentEndpointsOnBothAxes, Lattice::Fixture) {
+    for (const auto axis : {0, 1}) {
+        const auto bounds = [axis](double lead, double start, double trail, double end) -> Wgui::GroupBounds {
+            return axis == 0 ? Wgui::GroupBounds{{lead, start, trail, end}, {}}
+                             : Wgui::GroupBounds{{start, lead, end, trail}, {}};
+        };
+        const auto moving = bounds(0, 0, 0.6, 0.5);
+        const auto facing = bounds(0.61, 0.25, 1, 1);
+        const auto continuation = bounds(0, 0.5, 0.61, 1);
+        const auto diagonal = bounds(0.61, 0.5, 1, 1);
+        const auto separated = bounds(0.61, 0.51, 1, 1);
+        CHECK(Wgui::sharesBoundary(moving, axis + 2, facing, axis));
+        CHECK(!Wgui::sharesBoundary(moving, axis + 2, facing, axis + 2));
+        CHECK(Wgui::sharesBoundary(moving, axis + 2, continuation, axis + 2));
+        CHECK(Wgui::sharesBoundary(moving, axis + 2, diagonal, axis));
+        CHECK(Wgui::sharesBoundary(diagonal, axis, moving, axis + 2));
+        CHECK(!Wgui::sharesBoundary(moving, axis + 2, separated, axis));
+    }
 }

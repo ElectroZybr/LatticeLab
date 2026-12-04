@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, shallowReactive, watch, watchEffect } from "vue";
 import { DockviewVue, getPanelData, themeAbyss } from "dockview-vue";
-import { loadPanels, panels, panelsLoaded, PanelMinimum } from "./registry.js";
+import { loadPanels, panels, panelsLoaded, PanelMinimum, setPanelRevealer } from "./registry.js";
 import WindowFrame from "./WindowFrame.vue";
 import PanelTab from "./PanelTab.vue";
 import AreaLayer from "./AreaLayer.vue";
@@ -11,8 +11,7 @@ import { watchInput } from "./input.js";
 import { areaSides, inferAreaLinks, updateAreaLinks } from "./areaLinks.js";
 import { scaleAreas } from "./areas.js";
 import { boxesOverlap, fillGroupBoxes, layoutGrid, layoutWindows, presetBoxes, sideBox } from "./layout.js";
-import { createCollapse } from "./collapse.js";
-import { defaultEdge, holeIdOf, isHole } from "./dockGrid.js";
+import { defaultEdge, isHole } from "./dockGrid.js";
 import { useClient } from "./useClient.js";
 import { themeWindow } from "./theme.js";
 
@@ -30,6 +29,7 @@ const Unplaced = -1e9;
 let nextId = 1;
 let composed = false;
 let loadingPanels = null;
+let appliedPanelViews = "";
 let arranging = false;
 let appliedLayout = "";
 let appliedEdits = 0;
@@ -40,8 +40,6 @@ const popoutDocks = shallowReactive(new Map());
 const popoutObservers = new Map();
 const popoutLayouts = new WeakSet();
 const gaps = reactive(new Map());
-const windowOfGap = new Map();
-let nextGap = 1;
 const savedPopouts = new Map();
 const viewGroups = new Map();
 const trackedWindows = new Map();
@@ -120,12 +118,32 @@ function createAreaPanel(kind, options) {
   return panel;
 }
 
+function reveal(kind, { open: shouldOpen = true } = {}) {
+  if (!api.value || !panels[kind]) return;
+  const existing = api.value.panels.find((panel) => !isHole(panel.id) && panel.api.component === kind);
+  if (existing) {
+    if (existing.group.activePanel !== existing) existing.api.setActive();
+    return;
+  }
+  if (!shouldOpen) return;
+  const groupKey = defaultGroup(kind);
+  const targetGroup = api.value.groups.find((group) => groupName(group.id) === groupKey);
+  if (targetGroup) {
+    const panel = createAreaPanel(kind, { position: { referenceGroup: targetGroup } });
+    viewGroups.set(panel.group.id, groupKey);
+    scheduleSave();
+  } else {
+    open(kind);
+  }
+}
+
 const areaOptions = {
   dock: () => api.value,
   nameOf: groupName,
   snapReach: () => state.value.snapPx,
   styles: () => tabStyles,
   restyle: styleTabs,
+  requestFold,
   createPanel: createAreaPanel,
   onChange: () => scheduleSave(),
 };
@@ -158,8 +176,6 @@ function placePopoutGroup(area) {
   group.layout(area.w, area.h);
 }
 
-const collapse = createCollapse({ dock: () => api.value, styles: () => tabStyles, restyle: styleTabs, removeGap, addGap: addGapBeside, insertGap });
-
 function styleTabs(group, tabs, edge = defaultEdge(tabs)) {
   const previous = tabStyles[group.id];
   if (previous) group.element.classList.remove(`tabs-${previous.tabs}`, `tabs-edge-${previous.edge}`);
@@ -184,53 +200,6 @@ function nameOfWindow(target) {
   return target === window ? MainWindow : [...popouts].find(([, opened]) => opened === target)?.[0];
 }
 
-function countGap(id, name) {
-  windowOfGap.set(id, name);
-  gaps.set(name, (gaps.get(name) ?? 0) + 1);
-}
-
-// An empty place of the grid: it shows what lies under the window, can be split, but takes no tabs.
-function addGap(name, position) {
-  const id = `${holeIdOf(name)}-n${nextGap++}`;
-  countGap(id, name);
-  const { group } = api.value.addPanel({ id, title: "", component: "hole", ...(position ? { position } : {}) });
-  dressHole(group);
-  return group;
-}
-
-function addGapBeside(group, direction) {
-  const name = nameOfWindow(windowOfGroup(group));
-  if (!name) return null;
-  const gap = addGap(name, { referenceGroup: group, direction });
-  scheduleSave();
-  return gap;
-}
-
-// Between two columns the public api has no place to put a group: it can only split one of them. Popouts keep their own tree.
-function insertGap(path, neighbour) {
-  if (neighbour.api.location.type !== "grid") return null;
-  const place = api.value.component.createGroupAtLocation(path, HoleMinimum);
-  const gap = addGap(MainWindow, { referenceGroup: place });
-  scheduleSave();
-  return gap;
-}
-
-function removeGap(group) {
-  const panel = group.panels.find((candidate) => isHole(candidate.id));
-  if (!panel) return;
-  forgetGap(panel.id);
-  panel.api.close();
-  scheduleSave();
-}
-
-function forgetGap(id) {
-  const name = windowOfGap.get(id);
-  windowOfGap.delete(id);
-  const count = (gaps.get(name) ?? 1) - 1;
-  if (count > 0) gaps.set(name, count);
-  else gaps.delete(name);
-}
-
 function dressHole(group) {
   group.api.setConstraints({ minimumWidth: HoleMinimum, minimumHeight: HoleMinimum });
   group.element.classList.add("background-hole");
@@ -240,7 +209,6 @@ function dressHole(group) {
 
 function clearGaps() {
   gaps.clear();
-  windowOfGap.clear();
 }
 
 async function openInitialPanels() {
@@ -289,13 +257,22 @@ function placement(saved) {
   return { left: x, top: y };
 }
 
-function arrangeTree(placements, active, geometry = new Map(), layoutChanges) {
+function arrangeTree(placements, active, geometry = new Map(), layoutChanges, foldMetrics) {
   const windows = [...placements].map(([name, groups]) => ({
     name, groups: [...groups].map(([name, panels]) => ({
       name, panels, active: active.get(name) ?? panels[0] ?? "", geometry: geometry.get(name),
     })),
   }));
-  return client.request("arrangeTree", { windows, layoutEdits: appliedEdits, layoutRevision: state.value.layout?.revision ?? 0, layoutChanges });
+  return client.request("arrangeTree", { windows, layoutEdits: appliedEdits, layoutRevision: state.value.layout?.revision ?? 0, layoutChanges, foldMetrics });
+}
+
+async function requestFold(op, fields) {
+  try {
+    return await client.request(op, { ...fields, layoutEdits: appliedEdits, layoutRevision: state.value.layout?.revision ?? 0 });
+  } catch (failure) {
+    console.warn("workspace group could not be folded", failure.message);
+    return false;
+  }
 }
 
 function dimensions(name, saved) {
@@ -353,7 +330,6 @@ function renderWindows(windows, live, active) {
     const style = styles.get(group.id);
     if (!style) continue;
     styleTabs(group, style.tabs, style.edge);
-    if (style.collapsed?.size && !style.collapsed.axis) collapse.adopt(group, style.collapsed);
   }
   for (const hole of api.value.panels.filter((panel) => isHole(panel.id))) dressHole(hole.group);
   areaDock.adopt(rectangles, main.inferLinks ?? !main.rects);
@@ -509,7 +485,15 @@ function updateAreas() {
       const box = group && group.window === name && sideBox(group, element.clientWidth, element.clientHeight);
       if (box && !rectangles.some((other) => boxesOverlap(box, other))) rectangles.push({ ...group, ...box, id: area.group });
     }
-    if (rectangles.length === dock.areas.value.filter((area) => area.group !== null).length) dock.adopt(rectangles);
+    if (rectangles.length === dock.areas.value.filter((area) => area.group !== null).length) {
+      for (const { id, tabs, edge } of rectangles) {
+        if (tabStyles[id]?.tabs !== tabs || tabStyles[id]?.edge !== edge) {
+          const group = api.value.getGroup(id);
+          if (group) styleTabs(group, tabs, edge);
+        }
+      }
+      dock.adopt(rectangles);
+    }
   }
 }
 
@@ -654,7 +638,6 @@ function movingDivider() {
 
 async function saveLayout(writeBounds = true) {
   if (movingDivider() || appliedEdits !== state.value.layoutEdits) return;
-  collapse.expandMoved();
   const signature = layoutSignature.value;
   const geometry = new Map();
   const remember = ({ id, collapsed, ...bounds }) => {
@@ -668,7 +651,9 @@ async function saveLayout(writeBounds = true) {
     for (const dock of popoutDocks.values()) dock.adoptStrays();
     for (const dock of [areaDock, ...popoutDocks.values()]) for (const area of dock.geometry()) remember(area);
     const popoutGroups = api.value.toJSON().popoutGroups ?? [];
-    await arrangeTree(membership.placements, membership.active, writeBounds ? geometry : new Map(), countLayoutChanges(membership.placements, geometry));
+    const foldMetrics = [[MainWindow, areaDock], ...popoutDocks].map(([name, dock]) => dock.foldMetrics(name));
+    await arrangeTree(membership.placements, membership.active, writeBounds ? geometry : new Map(),
+      countLayoutChanges(membership.placements, geometry), foldMetrics);
     if (arranging || signature !== layoutSignature.value || appliedEdits !== state.value.layoutEdits) return;
     for (const entry of popoutGroups) {
       const name = nameOfPopout(entry);
@@ -701,9 +686,13 @@ watch(layoutSignature, () => {
 
 // The layout names panels by kind, so it waits until every package's panels are known.
 watch(
-  () => state.value.panelSets,
-  (sets) => {
-    if (sets && !loadingPanels) loadingPanels = loadPanels(sets);
+  () => state.value.panelViews,
+  (views) => {
+    if (!views) return;
+    const signature = JSON.stringify(views);
+    if (signature === appliedPanelViews) return;
+    appliedPanelViews = signature;
+    loadingPanels = (loadingPanels ?? Promise.resolve()).then(() => loadPanels(views));
   },
   { immediate: true },
 );
@@ -723,11 +712,7 @@ watch(
       const name = [...popouts].find(([, opened]) => opened === closing)?.[0];
       if (!name) return;
       if (!arranging) {
-        for (const [id, owner] of [...windowOfGap]) {
-          if (owner !== name) continue;
-          forgetGap(id);
-          api.value.panels.find((panel) => panel.id === id)?.api.close();
-        }
+        gaps.delete(name);
       }
       popouts.delete(name);
       popoutDocks.delete(name);
@@ -909,24 +894,23 @@ const markDropped = () => {
 const clearStaleDrag = () => dragging.value && stopDragging();
 
 const listeners = { dragstart: startDrag, dragover: trackPosition, dragleave: leaveWindow, drop: markDropped, dragend: endDrag, pointermove: clearStaleDrag };
-let unwatchSashes = null;
 let stageObserver = null;
 const followCtrl = (event) => (areaDock.tearing.value = event.ctrlKey);
 const releaseCtrl = () => (areaDock.tearing.value = false);
 onMounted(() => {
+  setPanelRevealer(reveal);
   watchInput(window);
   window.addEventListener("keydown", followCtrl, true);
   window.addEventListener("keyup", followCtrl, true);
   window.addEventListener("blur", releaseCtrl);
   watchDrags(document);
-  unwatchSashes = collapse.watchSashes(document);
 });
 onUnmounted(() => {
+  setPanelRevealer(null);
   window.removeEventListener("keydown", followCtrl, true);
   window.removeEventListener("keyup", followCtrl, true);
   window.removeEventListener("blur", releaseCtrl);
   unwatchDrags(document);
-  unwatchSashes?.();
   stageObserver?.disconnect();
 });
 </script>

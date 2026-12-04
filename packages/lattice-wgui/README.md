@@ -1,21 +1,21 @@
 # Lattice-wgui
 
-Панели Lattice для Wgui: дерево узлов и инспектор экспортов. Работают с любым runtime, потому что опираются только на
-дерево, экспорты и правила параметров, которые Wgui передаёт по протоколу.
+Панели Lattice для Wgui: дерево узлов, инспектор экспортов и менеджер пакетов. Работают с любым runtime, потому что опираются только на
+дерево, экспорты, правила параметров и системный узел `Packages`, которые Wgui передаёт по протоколу.
 
 ## Граница
 
-Слой — инфраструктурные пакеты. Зависит от **Wgui** (`Wgui.api` — заголовок `PanelSet`, `Wgui.web` — сборка модуля) и
-Lattice. Нативного кода нет: `compose.cpp` только объявляет реализацию `PanelSet`.
+Слой — инфраструктурные пакеты. Зависит от **Wgui** (`Wgui.api` — заголовок `PanelView`, `Wgui.web` — сборка модуля) и
+Lattice. Нативного кода нет: `compose.cpp` только объявляет реализации `PanelView` (`Tree`, `Inspector`, `Packages`, `Package`).
 Инспектор через общий клиент Wgui читает настройки [ParamSettings](../param-settings/README.md)
 и переопределения [Serialization](../serialization/README.md). Привязка к экспортам, выбор поля,
 откат и сохранение вариантов находятся в этом пакете.
 
 ```text
-PanelSet:Lattice-wgui   в ветке Wgui; param web
-web/panels.js           панели tree и inspector
+PanelView:Lattice-wgui::*  в ветке Wgui/catalog (`Tree`, `Inspector`, `Packages`, `Package`); params web, kind
+web/panels.js           панели tree, inspector, packages и package
 web/controls/           редакторы экспортов и окно их настроек
-config/style.css        стили дерева и инспектора поверх общих стилей Wgui
+config/style.css        стили дерева, инспектора и панелей пакетов поверх общих стилей Wgui
 ```
 
 Сборка — `xmake build -y Lattice-wgui`, модуль собирает `Wgui.web` в `packages/lattice-wgui/web` корня приложения ([Wgui](../wgui/README.md#панели-пакетов)).

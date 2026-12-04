@@ -8,7 +8,7 @@
 #include "Layout.hpp"
 #include "Panel.hpp"
 #include "PageInput.hpp"
-#include "PanelSet.hpp"
+#include "PanelView.hpp"
 #include "Transport.hpp"
 
 #include <actions/ActionRouter.hpp>
@@ -24,6 +24,7 @@
 #include <iterator>
 #include <random>
 #include <ranges>
+#include <span>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -107,7 +108,8 @@ struct Bridge::State {
     Lattice::NodeSystem& nodes;
     ActionRouter& router;
     PageInput& input;
-    bool panelSetsAdded = false;
+    uint64_t panelViewsRevision = 0;
+    bool panelViewsInitialized = false;
     bool rulesChanged = false;
     std::unordered_set<Lattice::ExportId> changedParams;
     bool recordingLayout = false;
@@ -124,6 +126,12 @@ struct Bridge::State {
         std::array<double, 2> size;
     };
     std::unordered_map<NodeId, GroupMinimum> groupMinimum;
+    struct FoldMetrics {
+        uint64_t generation;
+        std::array<double, 2> extent;
+        std::unordered_map<std::string, std::array<double, 2>> strips;
+    };
+    std::unordered_map<NodeId, FoldMetrics> foldMetrics;
     uint64_t geometryRevision = 0;
     bool observingWindow = false;
     uint64_t parameterObserver;
@@ -298,23 +306,44 @@ struct Bridge::State {
     }
 
     struct GroupGeometry {
+        NodeId owner = Lattice::InvalidNodeId;
         GroupBounds bounds{};
         std::array<Lattice::ExportId, 4> sides{};
         bool occupied = false;
     };
 
-    std::vector<GroupGeometry> windowGroups(Lattice::ExportId source) const {
+    struct FoldChange {
+        NodeId owner;
+        int side;
+        double threshold;
+        double strip;
+        double extent;
+        double minimum;
+        bool opening;
+    };
+
+    struct FoldPlan {
+        std::vector<FoldChange> changes;
+        double threshold;
+        double strip;
+        bool opening;
+        std::array<double, 2> range;
+    };
+
+    std::vector<GroupGeometry> windowGroups(Lattice::ExportId source,
+                                            const std::unordered_set<std::string>* moved = nullptr) const {
         const auto window = nodes.registry.require(nodes.exports.get(source)->owner).parent;
         const auto groupType = nodes.blueprints.find<Group>();
         const auto panelType = nodes.blueprints.find<Panel>();
         std::vector<GroupGeometry> result;
         for (const auto group : children(window, groupType)) {
             auto& geometry = result.emplace_back();
+            geometry.owner = group;
             for (size_t index = 0; index < GroupSides.size(); ++index) {
                 const auto id = nodes.exports.find(group, GroupSides[index]);
                 geometry.sides[index] = id;
                 geometry.bounds.sides[index] = nodes.exports.value(id).get<double>();
-                geometry.bounds.moves[index] = followsSide(id, source);
+                geometry.bounds.moves[index] = moved ? moved->contains(sideAddress(id)) : followsSide(id, source);
             }
             const auto [left, top, right, bottom] = geometry.bounds.sides;
             geometry.occupied = left < right && top < bottom && !children(group, panelType).empty();
@@ -322,16 +351,29 @@ struct Bridge::State {
         return result;
     }
 
-    std::array<double, 2> sideRange(Lattice::ExportId source, bool includeOwnRules = true) const {
-        const auto axis = sideAxis(nodes.exports.get(source)->name);
-        const auto window = nodes.registry.require(nodes.exports.get(source)->owner).parent;
-        auto minimum = 0.0;
+    double openMinimum(NodeId window, int axis) const {
         if (const auto found = groupMinimum.find(window);
             found != groupMinimum.end() && found->second.generation == nodes.registry.generation(window))
-            minimum = found->second.size[axis];
+            return found->second.size[axis];
+        return 0.0;
+    }
+
+    json foldedState(NodeId group) const { return inspector.value(nodes.exports.find(group, "collapsed")); }
+
+    static bool foldedAlong(const json& state, int axis) {
+        if (!state.is_object()) return false;
+        if (state.contains("axis")) return state.value("axis", "") == (axis == 0 ? "x" : "y");
+        return state.value("letter", "") == (axis == 0 ? "h" : "v");
+    }
+
+    std::array<double, 2> sideRange(Lattice::ExportId source, std::span<const GroupGeometry> groups,
+                                    std::span<const FoldChange> changes, bool includeOwnRules = true) const {
+        const auto axis = sideAxis(nodes.exports.get(source)->name);
+        const auto window = nodes.registry.require(nodes.exports.get(source)->owner).parent;
+        const auto minimum = openMinimum(window, axis);
         std::vector<GroupBounds> rectangles;
         std::array<double, 2> range{0.0, 1.0};
-        for (const auto& group : windowGroups(source)) {
+        for (const auto& group : groups) {
             if (group.occupied) rectangles.push_back(group.bounds);
             for (size_t index = 0; index < GroupSides.size(); ++index) {
                 const auto id = group.sides[index];
@@ -341,8 +383,26 @@ struct Bridge::State {
                 range[1] = std::min(range[1], rules.max.value_or(1.0));
             }
         }
-        const auto [min, max] = groupSideRange(rectangles, axis, minimum);
-        return {std::max(range[0], min), std::min(range[1], max)};
+        for (const auto& group : groups) {
+            if (!group.occupied || (!group.bounds.moves[axis] && !group.bounds.moves[axis + 2])) continue;
+            const auto change = std::ranges::find(changes, group.owner, &FoldChange::owner);
+            const auto rigid = change == changes.end() && foldedAlong(foldedState(group.owner), axis);
+            for (const auto side : {axis, axis + 2}) {
+                if (!group.bounds.moves[side]) continue;
+                if (rigid) {
+                    range[0] = std::max(range[0], group.bounds.sides[side]);
+                    range[1] = std::min(range[1], group.bounds.sides[side]);
+                } else {
+                    limitGroupSide(range, rectangles, group.bounds, side,
+                                   change == changes.end() ? minimum : change->minimum);
+                }
+            }
+        }
+        return range;
+    }
+
+    std::array<double, 2> sideRange(Lattice::ExportId source, bool includeOwnRules = true) const {
+        return sideRange(source, windowGroups(source), {}, includeOwnRules);
     }
 
     Lattice::ExportId sideRoot(Lattice::ExportId side) const {
@@ -449,7 +509,7 @@ struct Bridge::State {
     void describeGroupSide(json& entry, Lattice::ExportId id) const {
         const auto& link = entry.at("link");
         const auto source = link.is_null() ? id : link.at("through").value("source", id);
-        entry["effectiveRange"] = sideRange(source);
+        entry["effectiveRange"] = resizeRange(source);
     }
 
     bool hasIncompatibleFollower(Lattice::ExportId source) const {
@@ -473,11 +533,334 @@ struct Bridge::State {
         return value >= range[0] && value <= range[1];
     }
 
+    std::optional<FoldChange> foldCandidate(const GroupGeometry& group, int side, bool opening) const {
+        const auto axis = side % 2;
+        if (!group.occupied || !group.bounds.moves[side] || group.bounds.moves[(side + 2) % 4]) return std::nullopt;
+        const auto window = nodes.registry.require(group.owner).parent;
+        const auto found = foldMetrics.find(window);
+        if (found == foldMetrics.end() || found->second.generation != nodes.registry.generation(window))
+            return std::nullopt;
+        const auto& [generation, extents, strips] = found->second;
+        const auto measured = strips.find(nodes.registry.require(group.owner).name);
+        if (measured == strips.end()) return std::nullopt;
+        const auto state = foldedState(group.owner);
+        if (opening ? !foldedAlong(state, axis) : !state.empty()) return std::nullopt;
+        if (!opening && nodes.exports.value(nodes.exports.find(group.owner, "tabs")).get<std::string>() == "none")
+            return std::nullopt;
+        const auto minimum = openMinimum(window, axis);
+        const auto width = measured->second[axis] / extents[axis];
+        if (width <= 0 || width >= minimum) return std::nullopt;
+        const auto fixed = group.bounds.sides[(side + 2) % 4];
+        const auto direction = side < 2 ? -1 : 1;
+        const auto strip = fixed + direction * width;
+        const auto threshold = fixed + direction * minimum;
+        return FoldChange{group.owner, side, threshold, strip, extents[axis], width, opening};
+    }
+
+    std::optional<FoldPlan> boundaryFold(Lattice::ExportId source, bool increasing,
+                                         std::span<const GroupGeometry> groups,
+                                         std::optional<NodeId> preferred = std::nullopt) const {
+        const auto axis = sideAxis(nodes.exports.get(source)->name);
+        const auto expands = increasing ? axis + 2 : axis;
+        const auto shrinks = (expands + 2) % 4;
+        const auto further = [increasing](double a, double b) { return increasing ? a > b : a < b; };
+        std::vector<FoldChange> opening, closing;
+        for (const auto& group : groups) {
+            if (auto change = foldCandidate(group, expands, true)) opening.push_back(*change);
+            if (auto change = foldCandidate(group, shrinks, false)) closing.push_back(*change);
+        }
+        if (!opening.empty() && (!preferred || std::ranges::contains(opening, *preferred, &FoldChange::owner))) {
+            auto threshold = opening.front().threshold;
+            for (const auto& change : opening)
+                if (further(change.threshold, threshold)) threshold = change.threshold;
+            const auto range = sideRange(source, groups, opening);
+            if (inSideRange(threshold, range)) return FoldPlan{std::move(opening), threshold, threshold, true, range};
+        }
+        std::optional<FoldPlan> nearest;
+        for (const auto& candidate : closing) {
+            if (preferred && candidate.owner != *preferred) continue;
+            std::vector<FoldChange> changes;
+            auto threshold = candidate.threshold;
+            // Groups sharing one line can fold together when their strips end at the same coordinate.
+            for (const auto& change : closing) {
+                if (std::abs(change.strip - candidate.strip) > 1e-9) continue;
+                changes.push_back(change);
+                if (further(change.threshold, threshold)) threshold = change.threshold;
+            }
+            const auto range = sideRange(source, groups, changes);
+            if (!inSideRange(candidate.strip, range)) continue;
+            if (!nearest || further(nearest->threshold, threshold))
+                nearest = FoldPlan{std::move(changes), threshold, candidate.strip, false, range};
+        }
+        return nearest;
+    }
+
+    std::optional<FoldPlan> boundaryFold(Lattice::ExportId source, bool increasing) const {
+        return boundaryFold(source, increasing, windowGroups(source));
+    }
+
+    std::array<double, 2> resizeRange(Lattice::ExportId source) const {
+        auto range = sideRange(source);
+        for (const bool increasing : {false, true}) {
+            if (const auto change = boundaryFold(source, increasing)) {
+                const int limit = increasing ? 1 : 0;
+                range[limit] = change->opening ? change->range[limit] : change->strip;
+            }
+        }
+        return range;
+    }
+
+    json describeFold(const FoldChange& change, std::optional<double> gestureStart = std::nullopt) const {
+        const auto& group = nodes.registry.require(change.owner);
+        const auto axis = change.side % 2;
+        const auto trailing = change.side >= 2;
+        const auto previous =
+            nodes.exports.value(nodes.exports.find(change.owner, GroupSides[change.side])).get<double>();
+        const auto opposite = nodes.exports.find(change.owner, GroupSides[(change.side + 2) % 4]);
+        const auto fixed = nodes.exports.value(opposite).get<double>();
+        const auto currentSize = std::abs(previous - fixed);
+        const auto start = gestureStart.value_or(previous);
+        const auto startingSize = (start - fixed) * (trailing ? 1 : -1);
+        const auto floor = openMinimum(group.parent, axis);
+        const auto restoreSize = (inSideRange(start, {0.0, 1.0}) && startingSize >= std::max(currentSize, floor) - 1e-9)
+                                     ? startingSize
+                                     : currentSize;
+        const auto previousEdge = inspector.value(nodes.exports.find(change.owner, "edge")).get<std::string>();
+        const auto previousTabs = inspector.value(nodes.exports.find(change.owner, "tabs"));
+        json result{{"group", group.name},  {"threshold", change.threshold}, {"position", change.strip},
+                    {"tabs", previousTabs}, {"edge", previousEdge},          {"collapsed", json::object()}};
+        if (change.opening) {
+            const auto saved = foldedState(change.owner);
+            if (const auto before = saved.find("before"); before != saved.end()) {
+                result["tabs"] = before->at("tabs");
+                result["edge"] = before->at("edge");
+            }
+            return result;
+        }
+        json next{{"axis", axis == 0 ? "x" : "y"}, {"size", restoreSize * change.extent}, {"trailing", trailing}};
+        const bool sideways = previousEdge == "left" || previousEdge == "right";
+        if ((axis == 0) != sideways) {
+            next["before"] = {{"tabs", previousTabs}, {"edge", previousEdge}};
+            if (axis == 0) result["tabs"] = "icons";
+            result["edge"] = axis == 0 ? (trailing ? "left" : "right") : (trailing ? "top" : "bottom");
+        }
+        result["collapsed"] = std::move(next);
+        return result;
+    }
+
+    json describeFoldPlan(const FoldPlan& plan) const {
+        json groups = json::array();
+        for (const auto& change : plan.changes) groups.push_back(describeFold(change));
+        return {{"threshold", plan.threshold}, {"position", plan.strip}, {"groups", std::move(groups)}};
+    }
+
+    void applyFold(Lattice::ExportId source, const FoldPlan& plan, double position,
+                   std::optional<double> gestureStart = std::nullopt) {
+        std::vector<json> descriptions;
+        for (const auto& change : plan.changes) descriptions.push_back(describeFold(change, gestureStart));
+        struct Restore {
+            bool& flag;
+            bool previous;
+            ~Restore() { flag = previous; }
+        } restore{recordingLayout, std::exchange(recordingLayout, true)};
+        inspector.set(source, position);
+        for (size_t i = 0; i < plan.changes.size(); ++i) {
+            for (const auto name : {"tabs", "edge", "collapsed"}) {
+                const auto target = nodes.exports.find(plan.changes[i].owner, name);
+                if (const auto& next = descriptions[i].at(name); inspector.value(target) != next)
+                    inspector.set(target, next);
+            }
+        }
+        ++layoutEdits;
+        nextStructure = {};
+    }
+
+    bool resizeFold(Lattice::ExportId source, double value, std::optional<double> gestureStart = std::nullopt) {
+        if (!inSideRange(value, {0.0, 1.0})) return false;
+        const auto previous = nodes.exports.value(source).get<double>();
+        if (value == previous) return false;
+        const auto increasing = value > previous;
+        const auto change = boundaryFold(source, increasing);
+        if (!change) return false;
+        const auto fromThreshold = (increasing ? value - change->threshold : change->threshold - value);
+        constexpr double tolerance = 1e-9;
+        if (hasIncompatibleFollower(source)) return false;
+        if (change->opening) {
+            if (!inSideRange(value, change->range)) return false;
+            if (fromThreshold < -tolerance) return true;
+        } else if (fromThreshold <= tolerance) {
+            return false;
+        }
+        applyFold(source, *change, change->opening ? value : change->strip, gestureStart);
+        return true;
+    }
+
+    bool snapBoundary(Lattice::ExportId id, Lattice::ExportId expectedSource, double value) {
+        if (!isGroupSide(id)) return false;
+        const auto link = traceParamLink(id);
+        if (link.state != LinkState::Ready || link.source != expectedSource || hasIncompatibleFollower(link.source))
+            return false;
+        // A refused write, a fold, or another editor may have changed where the gesture ended.
+        if (nodes.exports.value(link.source).get<double>() != value) return false;
+        const auto reach = nodes.exports.value(nodes.exports.find(instances.id(), "snap_px")).get<int64_t>();
+        const auto& source = *nodes.exports.get(link.source);
+        const auto axis = sideAxis(source.name);
+        const auto window = nodes.registry.require(source.owner).parent;
+        const auto metrics = foldMetrics.find(window);
+        if (metrics == foldMetrics.end() || metrics->second.generation != nodes.registry.generation(window))
+            return false;
+        const auto range = sideRange(link.source);
+        const auto groups = windowGroups(link.source);
+        const auto extent = metrics->second.extent[axis];
+        auto distance = static_cast<double>(reach) + 1e-9;
+        std::optional<double> target;
+        const auto consider = [&](double edge) {
+            const auto gap = std::abs(value - edge) * extent;
+            if ((reach == 0 && gap != 0) || gap > distance || !inSideRange(edge, range)) return;
+            if (target && gap >= std::abs(value - *target) * extent) return;
+            target = edge;
+            distance = gap;
+        };
+        for (const auto& group : groups) {
+            if (!group.occupied) continue;
+            for (const auto side : {axis, axis + 2}) {
+                if (!group.bounds.moves[side]) continue;
+                const auto facing = (side + 2) % 4;
+                for (const auto& neighbor : groups) {
+                    if (neighbor.owner == group.owner || !neighbor.occupied) continue;
+                    const auto overlaps = overlapsAcross(group.bounds, neighbor.bounds, axis);
+                    for (const auto otherSide : {facing, side}) {
+                        const auto edge = neighbor.bounds.sides[otherSide];
+                        if (neighbor.bounds.moves[otherSide] || (overlaps && (side >= 2 ? edge < value : edge > value)))
+                            continue;
+                        if (sharesBoundary(group.bounds, side, neighbor.bounds, otherSide)) consider(edge);
+                    }
+                }
+                consider(side >= 2 ? 1.0 : 0.0);
+            }
+        }
+        if (!target) return false;
+        if (*target != value) inspector.set(link.source, *target);
+        const bool joined = joinBoundaryContacts(link.source);
+        return *target != value || joined;
+    }
+
+    void recordFoldMetrics(const json& metrics) {
+        for (const auto& item : metrics) {
+            const auto window = instances.child("Window", item.at("window").get<std::string>());
+            if (!window) continue;
+            const auto extent = item.at("extent").get<std::array<double, 2>>();
+            const auto minimum = item.at("minimum").get<std::array<double, 2>>();
+            const auto positive = [](double value) { return std::isfinite(value) && value > 0; };
+            if (!std::ranges::all_of(extent, positive) || !std::ranges::all_of(minimum, positive)) continue;
+            const std::array normalized{minimum[0] / extent[0], minimum[1] / extent[1]};
+            const auto generation = nodes.registry.generation(*window);
+            FoldMetrics updated{generation, extent, {}};
+            for (const auto& [group, strip] : item.at("strips").items()) {
+                if (const auto value = strip.get<std::array<double, 2>>(); std::ranges::all_of(value, positive))
+                    updated.strips.emplace(group, value);
+            }
+            auto& previous = foldMetrics[*window];
+            auto& previousMinimum = groupMinimum[*window];
+            if (previous.generation == generation && previous.extent == updated.extent &&
+                previous.strips == updated.strips && previousMinimum.size == normalized)
+                continue;
+            previous = std::move(updated);
+            previousMinimum = {generation, normalized};
+            rulesChanged = true;
+            nextStructure = {};
+        }
+    }
+
+    json foldGesture(const json& request) {
+        if (request.at("layoutEdits").get<uint64_t>() != layoutEdits ||
+            request.at("layoutRevision").get<uint64_t>() != layoutRevision)
+            return false;
+        const auto group = findGroup(request.at("group").get<std::string>());
+        if (!group) return false;
+        const auto id = nodes.exports.find(group->id(), request.at("side").get<std::string>());
+        if (!isGroupSide(id)) return false;
+        const auto axis = sideAxis(nodes.exports.get(id)->name);
+        const auto window = nodes.registry.require(group->id()).parent;
+        const auto metrics = foldMetrics.find(window);
+        if (metrics == foldMetrics.end() || metrics->second.generation != nodes.registry.generation(window))
+            return false;
+        const auto start = request.at("start").get<double>();
+        const auto tolerance = 0.5001 / metrics->second.extent[axis];
+        const auto& edges = request.at("edges");
+        const auto matching = [&](const auto& groups, const auto& expected) {
+            size_t moving = 0;
+            for (const auto& group : groups) {
+                if (!group.occupied) continue;
+                for (const auto side : {axis, axis + 2}) {
+                    if (!group.bounds.moves[side]) continue;
+                    if (!expected.contains(sideAddress(group.sides[side])) ||
+                        std::abs(group.bounds.sides[side] - start) > tolerance)
+                        return false;
+                    ++moving;
+                }
+            }
+            return moving != 0 && moving == expected.size();
+        };
+        if (request.value("preview", false)) {
+            json preview = json::object();
+            for (const bool increasing : {false, true}) {
+                const auto direction = increasing ? "increasing" : "decreasing";
+                const auto expected =
+                    (edges.is_object() ? edges.at(direction) : edges).get<std::unordered_set<std::string>>();
+                const auto groups = windowGroups(id, &expected);
+                if (!matching(groups, expected)) continue;
+                if (const auto plan = boundaryFold(id, increasing, groups); plan && !plan->opening)
+                    preview[direction] = describeFoldPlan(*plan);
+            }
+            return preview;
+        }
+
+        const auto source = traceParamLink(id);
+        if (source.state != LinkState::Ready) return false;
+        const auto expected = edges.get<std::unordered_set<std::string>>();
+        if (!matching(windowGroups(source.source), expected)) return false;
+        return resizeFold(source.source, request.at("position").get<double>());
+    }
+
+    bool toggleFold(const json& request) {
+        if (request.at("layoutEdits").get<uint64_t>() != layoutEdits ||
+            request.at("layoutRevision").get<uint64_t>() != layoutRevision)
+            return false;
+        const auto group = findGroup(request.at("group").get<std::string>());
+        if (!group) return false;
+        const auto target = nodes.exports.find(group->id(), request.at("side").get<std::string>());
+        if (!isGroupSide(target)) return false;
+        const auto axis = sideAxis(nodes.exports.get(target)->name);
+        const auto source = traceParamLink(target);
+        if (source.state != LinkState::Ready || hasIncompatibleFollower(source.source)) return false;
+        const auto state = foldedState(group->id());
+        const auto opening = foldedAlong(state, axis);
+        const auto groups = windowGroups(source.source);
+        const auto geometry = std::ranges::find(groups, group->id(), &GroupGeometry::owner);
+        if (geometry == groups.end()) return false;
+        const bool trailing = target == geometry->sides[axis + 2];
+        const auto plan = boundaryFold(source.source, trailing == opening, groups, group->id());
+        if (!plan || plan->opening != opening) return false;
+        auto position = plan->strip;
+        if (opening) {
+            const auto& change = *std::ranges::find(plan->changes, group->id(), &FoldChange::owner);
+            const auto direction = trailing ? 1 : -1;
+            const auto fixed = geometry->bounds.sides[(change.side + 2) % 4];
+            position = std::clamp(fixed + direction * state.at("size").get<double>() / change.extent, plan->range[0],
+                                  plan->range[1]);
+            if (direction * (position - plan->threshold) < -1e-9) return false;
+        }
+        applyFold(source.source, *plan, position);
+        return true;
+    }
+
     [[noreturn]] static void rejectSideRange() {
         throw Failure(json{{"code", "Range"}, {"message", "Value is outside the layout range"}});
     }
 
-    void setLinked(Lattice::ExportId id, Lattice::ExportId expectedSource, const json& value) {
+    void setLinked(Lattice::ExportId id, Lattice::ExportId expectedSource, const json& value,
+                   std::optional<double> start) {
         if (!isActiveParameter(id) || !nodes.exports.link(id))
             throw Failure(json{{"code", "Link"}, {"message", "The parameter has no link"}});
         const auto link = traceParamLink(id);
@@ -489,11 +872,13 @@ struct Bridge::State {
             throw Failure(json{{"code", "Link"}, {"message", "A dependent boundary uses an incompatible link"}});
         if (isGroupSide(link.source)) {
             if (!value.is_number()) throw Failure(json{{"code", "Type"}, {"message", "Expected a coordinate"}});
+            if (resizeFold(link.source, value.get<double>(), start)) return;
             if (!inSideRange(value.get<double>(), sideRange(link.source))) rejectSideRange();
         } else if (value.is_object() && value.contains("range") && inspector.value(link.source).is_number()) {
             throw Failure(json{{"code", "Type"}, {"message", "Expected a value for the source"}});
         }
         inspector.set(link.source, value);
+        if (!start && isGroupSide(link.source)) joinBoundaryContacts(link.source);
     }
 
     void rebindSide(Lattice::ExportId id, std::string_view path) {
@@ -517,38 +902,52 @@ struct Bridge::State {
         throw Failure(json{{"code", "Link"}, {"message", "Choose a side of the same axis in this window"}});
     }
 
-    void joinContact(Lattice::ExportId source, const GroupGeometry& group, int side,
+    bool joinContact(Lattice::ExportId source, const GroupGeometry& group, int side,
                      const std::vector<GroupGeometry>& groups) {
-        if (!group.bounds.moves[side]) return;
+        if (!group.bounds.moves[side]) return false;
+        bool joined = false;
         for (const auto& neighbor : groups) {
-            if (&neighbor == &group || !neighbor.occupied || !touchesSide(group.bounds, neighbor.bounds, side))
-                continue;
-            const auto facing = neighbor.sides[(side + 2) % 4];
-            const auto root = sideRoot(facing);
-            if (root != source) linkSide(root, source);
+            if (&neighbor == &group || !neighbor.occupied) continue;
+            for (const auto otherSide : {(side + 2) % 4, side}) {
+                if (group.bounds.sides[side] != neighbor.bounds.sides[otherSide] ||
+                    !sharesBoundary(group.bounds, side, neighbor.bounds, otherSide))
+                    continue;
+                const auto root = sideRoot(neighbor.sides[otherSide]);
+                if (root != source && !hasIncompatibleFollower(root)) {
+                    linkSide(root, source);
+                    joined = true;
+                }
+            }
         }
+        return joined;
     }
 
-    void setGroupSide(Lattice::ExportId id, const json& value) {
+    bool joinBoundaryContacts(Lattice::ExportId source) {
+        const auto axis = sideAxis(nodes.exports.get(source)->name);
+        const auto groups = windowGroups(source);
+        bool joined = false;
+        for (const auto& group : groups) {
+            if (!group.occupied) continue;
+            joined |= joinContact(source, group, axis, groups);
+            joined |= joinContact(source, group, axis + 2, groups);
+        }
+        return joined;
+    }
+
+    void setGroupSide(Lattice::ExportId id, const json& value, std::optional<double> start) {
         const auto* next = &value;
         const bool rangeEdit = value.is_object() && value.contains("range") && value.contains("value");
         if (rangeEdit) next = &value.at("value");
         bool joins = false;
         if (next->is_number()) {
-            const auto [min, max] = sideRange(id, !rangeEdit);
             const auto coordinate = next->get<double>();
+            if (!rangeEdit && !nodes.exports.link(id) && resizeFold(id, coordinate, start)) return;
+            const auto [min, max] = sideRange(id, !rangeEdit);
             if (!inSideRange(coordinate, {min, max})) rejectSideRange();
-            joins = !rangeEdit && (coordinate == min || coordinate == max) && !nodes.exports.link(id);
+            joins = !start && !rangeEdit && !nodes.exports.link(id);
         }
         inspector.set(id, value);
-        if (!joins) return;
-        const auto axis = sideAxis(nodes.exports.get(id)->name);
-        const auto groups = windowGroups(id);
-        for (const auto& group : groups) {
-            if (!group.occupied) continue;
-            joinContact(id, group, axis, groups);
-            joinContact(id, group, axis + 2, groups);
-        }
+        if (joins) joinBoundaryContacts(id);
     }
 
     json panelTree(json& groups) const {
@@ -708,6 +1107,12 @@ struct Bridge::State {
         nextStructure = {};
     }
 
+    static std::optional<double> gestureStart(const json& request) {
+        if (const auto start = request.find("gestureStart"); start != request.end() && start->is_number())
+            return start->get<double>();
+        return std::nullopt;
+    }
+
     json dispatch(uint64_t id, Client& client, const json& request) {
         const std::string op = request.value("op", "");
         if (op == "hello") {
@@ -741,10 +1146,16 @@ struct Bridge::State {
                 request.value("layoutRevision", layoutRevision) != layoutRevision)
                 throw Failure(json{{"code", "StaleLayout"}, {"message", "The workspace has changed"}});
             arrangeTree(request.at("windows"));
+            if (const auto metrics = request.find("foldMetrics"); metrics != request.end()) recordFoldMetrics(*metrics);
             if (const auto changes = request.find("layoutChanges"); changes != request.end())
                 layoutChanges = std::max<int64_t>(0, changes->get<int64_t>());
             return nullptr;
         }
+        if (op == "foldBoundary") return foldGesture(request);
+        if (op == "toggleFold") return toggleFold(request);
+        if (op == "snapBoundary")
+            return snapBoundary(request.at("id").get<Lattice::ExportId>(),
+                                request.at("source").get<Lattice::ExportId>(), request.at("value").get<double>());
         if (op == "setWindow") {
             const auto name = request.at("name").get<std::string>();
             if (!instances.has("Window", name)) instances.add("Window", name);
@@ -759,11 +1170,15 @@ struct Bridge::State {
                 const auto window = *instances.child("Window", name);
                 if (std::ranges::all_of(limits, [](double value) { return std::isfinite(value) && value > 0; })) {
                     const auto generation = nodes.registry.generation(window);
-                    auto& previous = groupMinimum[window];
-                    if (previous.generation != generation || previous.size != limits) {
-                        previous = {generation, limits};
-                        rulesChanged = true;
-                        nextStructure = {};
+                    const auto metrics = foldMetrics.find(window);
+                    // Once reported, a viewport and its minima follow the same saved geometry.
+                    if (metrics == foldMetrics.end() || metrics->second.generation != generation) {
+                        auto& previous = groupMinimum[window];
+                        if (previous.generation != generation || previous.size != limits) {
+                            previous = {generation, limits};
+                            rulesChanged = true;
+                            nextStructure = {};
+                        }
                     }
                 }
             }
@@ -821,7 +1236,7 @@ struct Bridge::State {
         }
         if (op == "setLinked") {
             setLinked(request.at("id").get<Lattice::ExportId>(), request.at("source").get<Lattice::ExportId>(),
-                      request.at("value"));
+                      request.at("value"), gestureStart(request));
             return nullptr;
         }
         if (op == "rebindSide") {
@@ -838,7 +1253,7 @@ struct Bridge::State {
             const auto exportId = request.at("id").get<Lattice::ExportId>();
             const auto& value = request.at("value");
             if (isGroupSide(exportId))
-                setGroupSide(exportId, value);
+                setGroupSide(exportId, value, gestureStart(request));
             else
                 inspector.set(exportId, value);
             return nullptr;
@@ -1012,7 +1427,7 @@ struct Bridge::State {
         json next{{"nodes", std::move(tree)},
                   {"pending", inspector.pending()},
                   {"panels", std::move(panels)},
-                  {"panelSets", panelSets()},
+                  {"panelViews", panelViews()},
                   {"windows", windowStates()},
                   {"styleFile", std::move(stylesheet)},
                   {"layout", layout},
@@ -1044,14 +1459,18 @@ struct Bridge::State {
         return nullptr;
     }
 
-    // Null until every package with panels has its child: the interface waits for all of them before the layout.
-    json panelSets() {
+    // Null until every package panel view has its child: the interface waits for all of them before the layout.
+    json panelViews() {
         const auto catalog = instances.under("PanelCatalog", "catalog");
         if (!catalog) return json::array();
-        const auto api = nodes.blueprints.find<PanelSet>();
-        if (!panelSetsAdded) catalog->addEach("PanelSet", api);
-        panelSetsAdded = true;
-        return catalog->hasEach("PanelSet", api) ? catalog->list("PanelSet") : json(nullptr);
+        const auto api = nodes.blueprints.find<PanelView>();
+        const uint64_t rev = nodes.blueprints.revision();
+        if (!panelViewsInitialized || rev != panelViewsRevision) {
+            catalog->addEach("PanelView", api);
+            panelViewsRevision = rev;
+            panelViewsInitialized = true;
+        }
+        return catalog->hasEach("PanelView", api) ? catalog->list("PanelView") : json(nullptr);
     }
 
     json readLink(Lattice::ExportId id) {

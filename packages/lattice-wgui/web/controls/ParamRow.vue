@@ -1,6 +1,6 @@
 <script setup>
 import { SlidersHorizontal, Unlink2 } from "lucide-vue-next";
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { client, formatValue } from "wgui";
 import NumericSettings from "./NumericSettings.vue";
 import ParamEditor from "./ParamEditor.vue";
@@ -37,10 +37,15 @@ const fieldTitle = computed(() => {
 });
 const canEditNumber = () => isNumeric(props.entry.type) && !props.entry.rules.choices;
 const editor = useNumericEditor(() => props.entry.id, canEditNumber);
-const numericSettings = computed(() => ({
-  ...editor.settings.value,
-  configuredStep: editor.entries.value.step?.value,
-}));
+const numericSettings = computed(() => {
+  const settings = editor.settings.value;
+  const screenPixels = props.entry.relativePointer && (!settings || settings.relativeSensitivity);
+  return {
+    ...settings,
+    ...(screenPixels ? { sensitivity: 1, relativeSensitivity: false } : {}),
+    configuredStep: editor.entries.value.step?.value,
+  };
+});
 const configuring = ref(false);
 const settingsButton = ref(null);
 const editedSettings = computed(() => Object.values(editor.entries.value).filter(({ id }) => overrides.params.has(id)));
@@ -96,6 +101,31 @@ async function write(op, fields = {}) {
   }
 }
 
+let gesture = null;
+function beginBoundaryDrag(event) {
+  if (event.button !== 0 || !props.entry.effectiveRange || !Number.isFinite(value.value)) return;
+  if (!event.target.closest(".number-drag, .number-slider")) return;
+  endBoundaryDrag();
+  const view = event.target.ownerDocument.defaultView;
+  const listeners = new view.AbortController();
+  gesture = { pointer: event.pointerId, start: value.value, source: through.value?.source ?? props.entry.id, listeners };
+  for (const name of ["pointerup", "pointercancel", "lostpointercapture", "blur"])
+    view.addEventListener(name, endBoundaryDrag, { signal: listeners.signal });
+}
+
+function endBoundaryDrag(event) {
+  if (event && event.type !== "blur" && event.pointerId !== gesture?.pointer) return;
+  const ended = gesture;
+  gesture = null;
+  ended?.listeners.abort();
+  if (event?.type === "pointerup" && ended?.last !== undefined) {
+    // The editor flushes its final value before pointerup bubbles to the window.
+    void client.request("snapBoundary", { id: props.entry.id, source: ended.source, value: ended.last })
+      .catch((failure) => { error.value = failure; });
+  }
+}
+onBeforeUnmount(() => endBoundaryDrag());
+
 function commit(next, initialSource) {
   const source = through.value?.source ?? null;
   if (initialSource !== undefined && initialSource !== source) return;
@@ -103,9 +133,17 @@ function commit(next, initialSource) {
     if (props.entry.effectiveRange) return write("rebindSide", { path: next.slice(1) });
     return write("set", { value: next });
   }
-  if (!link.value) return write("set", { value: next });
-  if (!unavailable.value) return write("setLinked", { source, value: next });
-  error.value = { message: "Укажите новый путь ссылки или отвяжите параметр" };
+  if (unavailable.value) {
+    error.value = { message: "Укажите новый путь ссылки или отвяжите параметр" };
+    return;
+  }
+  if (gesture && Number.isFinite(next)) {
+    if (gesture.source !== (source ?? props.entry.id)) return;
+    gesture.last = next;
+  }
+  const fields = { value: next, gestureStart: gesture?.start };
+  if (!link.value) return write("set", fields);
+  return write("setLinked", { source, ...fields });
 }
 </script>
 
@@ -117,7 +155,7 @@ function commit(next, initialSource) {
       <ParamReferences v-if="hasReferences" :id="entry.id" :name="entry.name" :count="entry.referenceCount"
         @navigate="emit('navigate', $event)" />
     </div>
-    <div class="value">
+    <div class="value" @pointerdown.capture="beginBoundaryDrag">
       <span class="param-action">
         <button
           v-if="link"

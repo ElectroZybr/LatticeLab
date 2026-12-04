@@ -1,23 +1,32 @@
 #include <Lattice/Composition.hpp>
-#include <wgui/PanelSet.hpp>
+#include <wgui/PanelView.hpp>
 
-// The panels of the Lattice tree: tree and inspector: only its web module, Wgui shows it.
+// The panels of the Lattice tree: tree, inspector, package list and package details.
 namespace {
-auto composePanels(NodeBuild& node) {
-    auto panels = node.construct<PanelSet>(PanelSet{WGUI_PANELS});
-    panels.param("web", &PanelSet::web);
-    return panels;
+auto makePanel(NodeBuild& node, std::string_view kind) {
+    auto view = node.construct<PanelView>(PanelView{WGUI_PANELS, std::string(kind)});
+    view.param("web", &PanelView::web);
+    view.param("kind", &PanelView::kind);
+    return view;
 }
 
+auto composeTree(NodeBuild& node) { return makePanel(node, "tree"); }
+auto composeInspector(NodeBuild& node) { return makePanel(node, "inspector"); }
+auto composePackages(NodeBuild& node) { return makePanel(node, "packages"); }
+auto composePackage(NodeBuild& node) { return makePanel(node, "package"); }
+
 constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<PanelSet, composePanels>("Panels"),
+    Lattice::implementation<PanelView, composeTree>("Tree"),
+    Lattice::implementation<PanelView, composeInspector>("Inspector"),
+    Lattice::implementation<PanelView, composePackages>("Packages"),
+    Lattice::implementation<PanelView, composePackage>("Package"),
 };
 }
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "Lattice-wgui",
     .name = "Lattice panels",
-    .description = "Core Wgui panels for any Lattice runtime: node tree and export inspector",
+    .description = "Core Wgui panels for any Lattice runtime: node tree, inspector, and package manager",
     .author = "ElectroZybr",
     .license = "MIT",
     .homepage = "https://latticelab.dev",

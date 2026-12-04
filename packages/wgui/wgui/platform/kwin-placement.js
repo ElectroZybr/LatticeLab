@@ -16,26 +16,18 @@ function isMaximized(window) {
     return window.frameGeometry.width === area.width && window.frameGeometry.height === area.height;
 }
 
-function onScreen(x, y, width) {
-    return workspace.screens.some((screen) => {
+function screenFor(x, y, width, height) {
+    const screens = workspace.screens;
+    const visible = screens.find((screen) => {
         const area = screen.geometry;
         return x < area.x + area.width && x + width > area.x && y >= area.y && y < area.y + area.height;
     });
-}
-
-// A maximized or fullscreen window is moved in its normal state, which also picks its screen.
-// The size is the saved one: a window leaving the maximized state has not shrunk yet.
-function place(window, x, y, width, height) {
-    if (!onScreen(x, y, width)) return false;
-    const fullScreen = window.fullScreen;
-    const maximized = isMaximized(window);
-    if (fullScreen) window.fullScreen = false;
-    if (maximized) window.setMaximize(false, false);
-    const actual = window.frameGeometry;
-    window.frameGeometry = { x, y, width: width > 0 ? width : actual.width, height: height > 0 ? height : actual.height };
-    if (maximized) window.setMaximize(true, true);
-    if (fullScreen) window.fullScreen = true;
-    return true;
+    if (!visible) return null;
+    const centerX = x + width / 2;
+    const centerY = y + height / 2;
+    return screens.find(({ geometry: area }) =>
+        centerX >= area.x && centerX < area.x + area.width &&
+        centerY >= area.y && centerY < area.y + area.height) ?? visible;
 }
 
 function track(window) {
@@ -45,15 +37,28 @@ function track(window) {
     let closed = false;
     let revision = 0;
     let settling = false;
+    let pendingPosition = null;
 
     const report = () => {
-        if (placed && !settling && !window.fullScreen && !isMaximized(window))
+        if (!placed || closed || window.fullScreen || isMaximized(window)) return;
+        if (pendingPosition) {
+            const { x, y } = pendingPosition;
+            const actual = window.frameGeometry;
+            pendingPosition = null;
+            if (x !== actual.x || y !== actual.y) {
+                // Electron owns the size. Retain the frame's current extent while moving it.
+                settling = true;
+                window.frameGeometry = { x, y, width: actual.width, height: actual.height };
+            }
+        }
+        if (!settling)
             callDBus(service, path, iface, "moved", name, window.frameGeometry.x, window.frameGeometry.y, revision);
     };
     const identify = () => {
         const next = nameOf(window);
         if (!next || next === name) return;
         name = next;
+        pendingPosition = null;
         const receive = (found, x, y, width, height, current) => {
             if (closed || name !== next) return;
             revision = current;
@@ -61,8 +66,12 @@ function track(window) {
             settling = false;
             if (found) {
                 placed = false;
-                // Wayland can deliver the old geometry while the requested rectangle is still settling.
-                settling = place(window, x, y, width, height);
+                const actual = window.frameGeometry;
+                const screen = screenFor(x, y, width > 0 ? width : actual.width, height > 0 ? height : actual.height);
+                pendingPosition = screen ? { x, y } : null;
+                // Keep the requested normal position until a frame in normal mode is available.
+                if (screen && (window.fullScreen || isMaximized(window)) && screen !== window.output)
+                    workspace.sendClientToScreen(window, screen);
             }
             placed = true;
             if (shouldReport) report();
@@ -75,6 +84,8 @@ function track(window) {
     window.captionChanged.connect(identify);
     window.closed.connect(() => { closed = true; });
     window.frameGeometryChanged.connect(report);
+    window.fullScreenChanged.connect(report);
+    window.maximizedChanged.connect(report);
     window.interactiveMoveResizeFinished.connect(report);
     identify();
 }

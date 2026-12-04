@@ -1,4 +1,4 @@
-import { linesOf, panelsOf } from "./areas.js";
+import { linesOf, panelsOf, sharesBoundary } from "./areas.js";
 
 export function sideOf(axis, trailing) {
   return axis === "x" ? (trailing ? "right" : "left") : (trailing ? "bottom" : "top");
@@ -13,7 +13,7 @@ export function sideSource(area, axis, trailing) {
   return area.links?.[side] ?? `${area.name}.${side}`;
 }
 
-// A split preset establishes complete dividers, including collinear sides that end at a T junction.
+// A split preset establishes complete dividers along contiguous edges.
 export function inferAreaLinks(areas, size) {
   const linked = panelsOf(areas).map((area) => ({ ...area, links: {} }));
   const byId = new Map(linked.map((area) => [area.id, area]));
@@ -38,12 +38,13 @@ function edges(areas) {
   return result;
 }
 
-const touching = (a, b) => a && b && a.axis === b.axis && a.trailing !== b.trailing &&
-  a.position === b.position && Math.min(a.end, b.end) > Math.max(a.start, b.start);
+function touching(a, b) {
+  return a && b && a.axis === b.axis && a.position === b.position && sharesBoundary(a, b);
+}
 
 // A local edit keeps links for sides that still move together. A new contact joins the two sides.
-// A deliberate push can also join edges that were touching when the divider was grabbed.
-export function updateAreaLinks(before, after, join = true, pressed = []) {
+// A released divider can also join edges that were touching when it was grabbed.
+export function updateAreaLinks(before, after, join = true, released = []) {
   const old = edges(before);
   const next = edges(after);
   const result = new Map(panelsOf(after).map((area) => [area.id, { ...area, links: {} }]));
@@ -69,10 +70,19 @@ export function updateAreaLinks(before, after, join = true, pressed = []) {
   }
   if (join) {
     const entries = [...next];
-    const push = new Set(pressed);
+    const active = new Set(released);
     for (let i = 0; i < entries.length; ++i) for (let j = i + 1; j < entries.length; ++j) {
       const [a, first] = entries[i], [b, second] = entries[j];
-      if (touching(first, second) && (push.has(a) || push.has(b) || !touching(old.get(a), old.get(b)))) link(b, a);
+      if (!touching(first, second)) continue;
+      const beforeA = old.get(a), beforeB = old.get(b);
+      const deliberate = active.has(a) || active.has(b);
+      // Bringing two outer sides into line is a join on that axis. An edit across the seam may
+      // incidentally put already aligned sides end to end, but leaves their links alone.
+      const endToEnd = Math.min(first.end, second.end) === Math.max(first.start, second.start);
+      if (endToEnd && !deliberate &&
+          (!beforeA || !beforeB || beforeA.position === beforeB.position))
+        continue;
+      if (deliberate || !touching(beforeA, beforeB)) link(b, a);
     }
   }
   for (const [key, { area, side }] of next) {

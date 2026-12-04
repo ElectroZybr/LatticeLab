@@ -4,15 +4,16 @@
 #include <graphics-wgui/SceneFrames.hpp>
 #include <graphics/Scene.hpp>
 #include <wgui/FrameSource.hpp>
-#include <wgui/PanelSet.hpp>
+#include <wgui/PanelView.hpp>
 
 // The scene of Graphics in the workspace: its web module and the frames Wgui shows through the empty places of a
 // window.
 namespace {
-auto composePanels(NodeBuild& node) {
-    auto panels = node.construct<PanelSet>(PanelSet{WGUI_PANELS});
-    panels.param("web", &PanelSet::web);
-    return panels;
+auto composeScene(NodeBuild& node) {
+    auto view = node.construct<PanelView>(PanelView{WGUI_PANELS, "scene"});
+    view.param("web", &PanelView::web);
+    view.param("kind", &PanelView::kind);
+    return view;
 }
 
 // Frames of an area of Wgui: a viewport under the scene, named after the source, removed with it. The configuration
@@ -43,7 +44,7 @@ auto composeFrames(NodeBuild& node) {
 }
 
 constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<PanelSet, composePanels>("Panels"),
+    Lattice::implementation<PanelView, composeScene>("Scene"),
     Lattice::implementation<FrameSourceAPI, composeFrames>("Frames"),
 };
 }
