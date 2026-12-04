@@ -18,6 +18,7 @@ extern "C" constinit const Lattice::Package lattice_package{
     .license = "MIT",
     .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
+    .lifecycle = Lattice::PackageLifecycle::RestartRequired,
 };
 
 // The branch object is the shared IO over its parsers; the serializer is built on it.

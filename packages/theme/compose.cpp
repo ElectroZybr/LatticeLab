@@ -13,6 +13,7 @@ extern "C" constinit const Lattice::Package lattice_package{
     .license = "MIT",
     .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
+    .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}},
 };
 
 extern "C" void compose(NodeBuild root) {
