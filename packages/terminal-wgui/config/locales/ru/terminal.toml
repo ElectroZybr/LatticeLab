@@ -1,0 +1,9 @@
+[messages]
+title = "Терминал"
+"context.copy" = "Копировать"
+"context.paste" = "Вставить"
+"context.select_all" = "Выделить всё"
+"context.clear" = "Очистить"
+"context.restart" = "Перезапустить оболочку"
+"closed.message" = "Оболочка завершилась (код {code})"
+"closed.restart" = "Перезапустить"

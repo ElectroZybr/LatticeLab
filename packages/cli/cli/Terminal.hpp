@@ -22,6 +22,7 @@ namespace Console {
 
 class Terminal {
     std::atomic<bool> attached_{false};
+    std::atomic<bool> logs_{true};
     Lattice::NodeId current_ = Lattice::InvalidNodeId;
     TerminalStyle style_;
 
@@ -30,6 +31,10 @@ public:
 
     const TerminalStyle& style() const noexcept { return style_; }
     TerminalStyle& style() noexcept { return style_; }
+    bool receiveLogs() const noexcept { return logs_.load(); }
+    void setReceiveLogs(bool enabled) noexcept { logs_.store(enabled); }
+    virtual std::string initialPath() const { return {}; }
+    virtual bool detachable() const { return false; }
 
     struct Input {
         std::optional<std::string> line;

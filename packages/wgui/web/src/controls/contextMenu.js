@@ -67,6 +67,10 @@ export function boundaryMenuIndex(items, fromEnd = false) {
   return -1;
 }
 
+export function isTerminalElement(element) {
+  return Boolean(element?.closest?.("[data-wgui-terminal]"));
+}
+
 export function isEditableElement(element) {
   if (!element) return null;
   const field = element.closest?.("textarea, input") ?? (element.tagName === "TEXTAREA" || element.tagName === "INPUT" ? element : null);
@@ -179,6 +183,7 @@ export function performSelectAll(editable, doc) {
 
 export function defaultContextMenuItems(event, t = (key) => key) {
   const target = event?.target ?? null;
+  if (isTerminalElement(target)) return [];
   const doc = target?.ownerDocument ?? event?.view?.document ?? null;
   const view = doc?.defaultView ?? event?.view ?? null;
   const editable = isEditableElement(target);

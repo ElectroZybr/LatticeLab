@@ -236,3 +236,85 @@ test("WebNavVerbs have defaults, are skipped by hasRuntimeKeyBind, and invoke wa
   stop();
   routerBinds.value = new Map();
 });
+
+test("terminal elements bypass WebEditVerbs, focus_search, and defaultContextMenuItems while keeping focus navigation", () => {
+  closeContextMenu();
+  const doc = { activeElement: null, getSelection: () => ({ toString: () => "" }) };
+  const view = { navigator: { userAgent: "Linux" } };
+  doc.defaultView = view;
+
+  const terminalTextarea = {
+    tagName: "TEXTAREA",
+    value: "",
+    ownerDocument: doc,
+    closest: (selector) => {
+      if (selector.includes("[data-wgui-terminal]")) return terminalTextarea;
+      if (selector.includes("textarea")) return terminalTextarea;
+      return null;
+    },
+  };
+
+  assert.deepEqual(defaultContextMenuItems({ target: terminalTextarea }), []);
+
+  const navActions = [];
+  const listeners = new Map();
+  const fakeWindow = {
+    navigator: { userAgent: "Linux" },
+    addEventListener: (name, fn, capture) => listeners.set(`${name}:${capture}`, fn),
+    removeEventListener: (name, _fn, capture) => listeners.delete(`${name}:${capture}`),
+  };
+  const stop = watchWebKeybinds(fakeWindow, (verb) => {
+    navActions.push(verb);
+    return true;
+  });
+  const onKeydown = listeners.get("keydown:true");
+
+  // Ctrl+C must not be prevented/intercepted as WebEditVerb copy inside terminal.
+  let copyPrevented = false;
+  onKeydown({
+    code: "KeyC",
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    target: terminalTextarea,
+    view,
+    preventDefault: () => { copyPrevented = true; },
+    stopPropagation: () => {},
+  });
+  assert.equal(copyPrevented, false);
+
+  // Ctrl+F must not be intercepted as focus_search inside terminal.
+  let searchPrevented = false;
+  onKeydown({
+    code: "KeyF",
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    target: terminalTextarea,
+    view,
+    preventDefault: () => { searchPrevented = true; },
+    stopPropagation: () => {},
+  });
+  assert.equal(searchPrevented, false);
+  assert.deepEqual(navActions, []);
+
+  // F6 (focus_next_panel) still navigates out of the terminal.
+  let f6Prevented = false;
+  onKeydown({
+    code: "F6",
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    target: terminalTextarea,
+    view,
+    preventDefault: () => { f6Prevented = true; },
+    stopPropagation: () => {},
+  });
+  assert.equal(f6Prevented, true);
+  assert.deepEqual(navActions, ["focus_next_panel"]);
+
+  stop();
+});

@@ -2,6 +2,7 @@ import { shallowRef } from "vue";
 import {
   isContextMenuOpen,
   isEditableElement,
+  isTerminalElement,
   performCopy,
   performCut,
   performPaste,
@@ -184,12 +185,14 @@ function handleWebKeydown(event, onAction) {
   const view = event.view ?? event.target?.ownerDocument?.defaultView ?? globalThis.window;
   if (event.repeat || event.defaultPrevented || isContextMenuOpen(view)) return;
   const mac = isMac(view);
+  const terminal = isTerminalElement(event.target);
   const nav = WebNavVerbs.find((verb) => matchesExpression(event, effectiveBind(verb), { mac }));
-  if (nav && onAction?.(nav, event)) {
+  if (nav && !(terminal && nav === "focus_search") && onAction?.(nav, event)) {
     event.preventDefault();
     event.stopPropagation();
     return;
   }
+  if (terminal) return;
   const doc = event.target?.ownerDocument ?? view?.document ?? null;
   const editable = isEditableElement(event.target);
   const state = selectionState(event.target, editable, doc);

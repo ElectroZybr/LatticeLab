@@ -20,6 +20,7 @@ nlohmann/json и на Linux `libdbus-1`. Экспорты `bridge`: параме
 ```cpp
 struct PanelView { std::string web; std::string kind; }; // wgui/PanelView.hpp, цель Wgui.api: компонент панели пакета (модуль и kind)
 class FrameSourceAPI;                                   // wgui/FrameSource.hpp, Wgui.api: кадры области страницы (под окном или панели) — resize, pointer, tick; share(bool) — страница берёт разделяемые буферы GPU, released(buffer) — страница отдала буфер
+class TerminalStreamAPI;                                // wgui/TerminalStream.hpp, Wgui.api: двунаправленный байтовый поток панели — write, resize, read, snapshot, closed, exitCode
 struct FrameSourceAPI::SharedBuffer;                    // кадр в буфере GPU: handle (dmabuf fd), buffer, generation, stride, offset, modifier
 void Workspace::run(const std::function<void()>& idle); // Запускает Electron и ждёт его; завершается с закрытием окна.
 void Workspace::requestStop() noexcept;                 // Любой поток: закрыть окно и выйти из run.
@@ -260,7 +261,7 @@ Bridge держит по узлу `PanelView:<пакет::панель>` под 
 
 `openContextMenu(source, items, options)` и `closeContextMenu()` открывают и закрывают общее контекстное окно оболочки из панели по событию или координатам; для полей ввода и выделенного текста по правому клику открывается базовое меню редактирования (Вырезать, Копировать, Вставить, Выделить всё), если событие не обработано панелью.
 `effectiveBind(verb)` и `formatShortcut(expression, options)` возвращают действующий бинд (из `Wgui/router` или встроенных веб-умолчаний для `cut`, `copy`, `paste`, `select_all`) и строку сочетания клавиш под текущую ОС.
-`paletteColors()` возвращает цвета текущей темы. `useLocale(packageName, view)`, `locale`, `locales` и `panelTitle(panel)`
+`paletteColors()` возвращает цвета текущей темы, `themeVersion` реактивно инкрементируется при обновлении цветов или таблиц стилей. `useLocale(packageName, view)`, `locale`, `locales` и `panelTitle(panel)`
 предоставляют реактивную локализацию вьюх и заголовков панелей. `usePanelFocus(rootRef, { focus, search })` регистрирует вход фокуса и поиска для панели в общем механизме навигации (и автоматически переносит фокус внутрь при отложенном монтировании содержимого). `useRowNavigation(options)` реализует для списков и инспекторов roving `tabindex`, стрелочную навигацию, сохранение колонки контролов (`data-focus-slot`) и восстановление фокуса при исчезновении кнопки (например, `↺`); также экспортируются `rowControlsOf`, `stepRowControl` и `moveFocusWithin`. `revealPanel(kind, { open, focus })` показывает панель, не забирая активную группу без `focus: true`. `saveFileDialog(options)` открывает нативный диалог выбора пути сохранения в Electron. `hexColor`, `formatValue` и `parseInput`
 обрабатывают значения для полей. `stepPercent`, `stepUnits`, `sliderStep`, `dragStep` и `dragSensitivity`
 помогают перевести настройки в шаг и чувствительность контролов. Панель выбирает, какие экспорты
@@ -398,9 +399,15 @@ WebSocket на `127.0.0.1` на случайном порту. Подключе�
 | `shown` | `area` | — : страница показала кадр |
 | `pointer` | `area`, `x`, `y` | — : курсор над областью кадров, пиксели устройства; вне всех вьюпортов — отрицательные |
 | `stopFrames` | `area` | — : поток закрыт; источник окна удаляется, источник панели остаётся с панелью |
+| `streamOpen` | `panel`, `source`, `cols`, `rows` | `{"stream": n, "snapshot": base64, "closed": bool, "exitCode": n}`: открывает или переподключает байтовый поток `TerminalStreamAPI` панели (`terminal-<panel>` под узлом панели) |
+| `streamWrite` | `panel`, `data` | — : отправляет байты ввода (base64) в поток панели |
+| `streamResize` | `panel`, `cols`, `rows` | — : передаёт размер сетки потока в ячейках |
+| `streamClose` | `panel` | — : отключает клиента от потока, сохраняя узел `TerminalStreamAPI` и процесс под панелью |
 
 События без `req`: `{"event": "tree", "snapshot"}` при изменении дерева, статусов и `pending`;
-`{"event": "values", "values": {id: значение}, "links": {id: ссылка}}` при первом отчёте подписки и при изменениях.
+`{"event": "values", "values": {id: значение}, "links": {id: ссылка}}` при первом отчёте подписки и при изменениях;
+`{"event": "streamData", "stream": n, "data": base64}` при поступлении вывода потока;
+`{"event": "streamClosed", "stream": n, "exitCode": n}` при завершении потока.
 Открытый инспектор подписывается на параметры выбранного узла одной группой. Записи экспортов попадают в отчёт
 на ближайшем такте host, значения, меняющиеся внутри объектов, считываются по общей подписке на 30 Гц.
 `links` содержит `{"name", "broken"}` или `null` при первом отчёте и когда ссылка поставлена, снята или оборвалась (ссылки экспортов ядра;

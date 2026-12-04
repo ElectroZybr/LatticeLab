@@ -5,10 +5,12 @@
 
 ```text
 CLI ● up                       сервис: точка — его статус (up, stalled, failed, left); params param_color, action_color —
-│                              цвета меток <param>, <action>; по умолчанию ссылки на ok, wrn палитры (config/cli.toml)
+│                              цвета меток <param>, <action>; по умолчанию ссылки на ok, wrn палитры (config/cli.toml); param socket — адрес IPC для подключения
 ├── KeyBindings:keys           таблица клавиш строки ввода (Lattice::Table: столбцы verb, triggers; view, addRow, edit)
 ├── FileVariants:bindsVariants загружает выбранный файл CLI/binds (packages/cli/config/cli/binds/standard.toml) и сохраняет варианты
-└── LocalTerminal:local        Terminal → keys; params prompt, prompt_color, path_color
+├── LocalTerminal:local        Terminal → keys; params prompt, prompt_color, path_color
+├── AttachHost:attach          слушатель локальных подключений LATTICE_CLI (Unix socket / Named Pipe)
+└── StreamTerminal:session-N   динамическая сессия CLI::Attached (подключается через lcli); params prompt, prompt_color, path_color, logs
 ```
 
 Цвета вывода — общая палитра `TextTheme::system()`; править её параметрами — пакет [Theme](../theme/README.md).
@@ -89,3 +91,18 @@ xmake build CLI.tests && xmake run CLI.tests
 передаваемое через `ExportsView::set`. `reset <параметр>` или `reset #<exportId>`
 удаляет переопределение из слоя Serialization, сохраняя текущее значение поля.
 Исходное значение вернётся при новой сборке ветки без переопределения.
+
+## Подключение из терминала (`lcli`)
+
+`CLI` поднимает локальный IPC-сервер (`AttachServer`: Unix domain socket с правами `0600` на Linux/macOS, Named Pipe на Windows) и выставляет адрес в переменную окружения `LATTICE_CLI` и параметр `CLI/socket`. Когда `CLI` запущен не как `host`-сервис (например, рядом с `Wgui`), он не завершается при закрытом `stdin`, а продолжает обслуживать подключения.
+
+Утилита `lcli` (собирается рядом с `LatticeLab`, без зависимости от runtime) подключается к работающему процессу из любого терминала ОС или из панели `Terminal-wgui`:
+
+```sh
+lcli                           # подключиться в корень дерева (Root) через $LATTICE_CLI или автопоиск
+lcli /ClassicMD/Universe1      # стартовать с указанного узла (--path / -p)
+lcli --no-logs                 # не печатать общие логи LogSystem в этой сессии
+lcli --socket <addr>           # явный адрес, если запущено несколько экземпляров
+```
+
+Каждое подключение создаёт отдельный узел `Terminal:session-N` под `CLI` со своим контекстом навигации (`cd`), историей ввода, автодополнением, меню выбора и параметром `logs`. Команда `exit` (когда не активна удалённая сессия `Nodes`) или `Ctrl+D` на пустой строке завершает сессию и возвращает управление в оболочку терминала.

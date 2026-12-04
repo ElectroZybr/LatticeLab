@@ -2,6 +2,23 @@
 const Protocol = 2;
 const ReconnectMs = 1000;
 const WatchHz = 30;
+const utf8Encoder = new TextEncoder();
+
+function encodeBase64(bytes) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let binary = "";
+  for (let i = 0; i < data.length; i += 0x8000)
+    binary += String.fromCharCode(...data.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+function decodeBase64(text) {
+  if (!text) return new Uint8Array(0);
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; ++i) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
 
 function connectionFromLocation() {
   if (typeof location === "undefined") return { url: null, token: null };
@@ -18,6 +35,8 @@ class Client {
   #listeners = new Set();
   #streams = new Map(); // area → { area, width, height, hz, onFrame, id }
   #streamIds = new Map();
+  #terminalStreams = new Map(); // panel → { panel, source, cols, rows, onSnapshot, onData, onClosed, id, opened }
+  #terminalStreamIds = new Map();
   #connection = connectionFromLocation();
   #sharedFrames = false; // Electron takes frames in shared GPU buffers (window.wguiFrames)
   #lastStream = 0; // the newest stream id a reply named
@@ -136,6 +155,51 @@ class Client {
       .catch(() => {});
   }
 
+  // Bidirectional byte stream for a panel (e.g. PTY terminal). Survives tab moves and reconnects; closed when the
+  // panel itself is removed or `close()` is called.
+  stream(panel, { source, cols = 80, rows = 24, onSnapshot, onData, onClosed } = {}) {
+    const entry = { panel, source, cols, rows, onSnapshot, onData, onClosed, id: 0, opened: false };
+    this.#terminalStreams.set(panel, entry);
+    if (this.state.connected) this.#openTerminalStream(entry);
+    return {
+      write: (data) => {
+        if (this.#terminalStreams.get(panel) !== entry || !this.state.connected || !entry.opened) return;
+        const payload = encodeBase64(typeof data === "string" ? utf8Encoder.encode(data) : data);
+        this.#send("streamWrite", { panel, data: payload }).catch(() => {});
+      },
+      resize: (nextCols, nextRows) => {
+        entry.cols = nextCols;
+        entry.rows = nextRows;
+        if (this.#terminalStreams.get(panel) === entry && this.state.connected && entry.opened)
+          this.#send("streamResize", { panel, cols: nextCols, rows: nextRows }).catch(() => {});
+      },
+      close: () => {
+        if (this.#terminalStreams.get(panel) !== entry) return;
+        this.#terminalStreams.delete(panel);
+        if (entry.id) this.#terminalStreamIds.delete(entry.id);
+        if (this.state.connected && entry.opened) this.#send("streamClose", { panel }).catch(() => {});
+        entry.opened = false;
+        entry.id = 0;
+      },
+    };
+  }
+
+  #openTerminalStream(entry) {
+    if (!this.state.connected || this.#terminalStreams.get(entry.panel) !== entry) return;
+    entry.opened = true;
+    const { panel, source, cols, rows } = entry;
+    this.#send("streamOpen", { panel, source, cols, rows })
+      .then((reply) => {
+        if (this.#terminalStreams.get(panel) !== entry) return;
+        if (entry.id) this.#terminalStreamIds.delete(entry.id);
+        entry.id = reply.stream;
+        this.#terminalStreamIds.set(reply.stream, entry);
+        entry.onSnapshot?.(decodeBase64(reply.snapshot));
+        if (reply.closed) entry.onClosed?.(reply.exitCode ?? 0);
+      })
+      .catch(() => {});
+  }
+
   // u32 stream, width, height, 0; u64 number; then the pixels.
   #receiveFrame(buffer) {
     const header = new DataView(buffer, 0, 24);
@@ -183,6 +247,12 @@ class Client {
         stream.id = 0;
         this.#openFrames(stream);
       }
+      this.#terminalStreamIds.clear();
+      for (const entry of this.#terminalStreams.values()) {
+        entry.id = 0;
+        entry.opened = false;
+        this.#openTerminalStream(entry);
+      }
     } catch (error) {
       this.#update({ error: error.message });
     }
@@ -193,6 +263,11 @@ class Client {
     this.#requests.clear();
     for (const { video } of this.#early.values()) video.close();
     this.#early.clear();
+    for (const entry of this.#terminalStreams.values()) {
+      entry.id = 0;
+      entry.opened = false;
+    }
+    this.#terminalStreamIds.clear();
     this.#update({ connected: false });
     setTimeout(() => this.#open(), ReconnectMs);
   }
@@ -204,6 +279,16 @@ class Client {
   #receive(message) {
     if (message.event === "tree") return this.#applySnapshot(message.snapshot);
     if (message.event === "values") return this.#applyValues(message.values, message.links ?? {}, message.referenceCounts ?? {});
+    if (message.event === "streamData") {
+      const entry = this.#terminalStreamIds.get(message.stream);
+      entry?.onData?.(decodeBase64(message.data));
+      return;
+    }
+    if (message.event === "streamClosed") {
+      const entry = this.#terminalStreamIds.get(message.stream);
+      entry?.onClosed?.(message.exitCode ?? 0);
+      return;
+    }
     const pending = this.#requests.get(message.req);
     if (!pending) return;
     this.#requests.delete(message.req);

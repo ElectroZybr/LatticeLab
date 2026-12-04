@@ -240,9 +240,21 @@ void CLI::setTerminals(std::vector<Terminal*> terminals) {
     });
     for (Terminal* terminal : terminals) {
         if (std::ranges::find(sessions_, terminal, &Session::terminal) != sessions_.end()) continue;
-        terminal->setCurrent(root_, rootPath_);
-        sessions_.push_back(
-            Session{.id = nextSession_++, .terminal = terminal, .current = root_, .greeted = terminal->greeted()});
+        Lattice::NodeId initial = root_;
+        std::string warning;
+        if (const auto requested = terminal->initialPath(); !requested.empty()) {
+            const auto resolved = Console::resolveTreePath(tree_, root_, requested);
+            if (resolved != Lattice::InvalidNodeId)
+                initial = resolved;
+            else
+                warning = TextFormatter::format(theme_, "<wrn>Path '{}' not found; starting at Root</>\n",
+                                                Lattice::TextMarkup::escape(requested))
+                              .render();
+        }
+        terminal->setCurrent(initial, tree_.path(initial));
+        Session session{.id = nextSession_++, .terminal = terminal, .current = initial, .greeted = terminal->greeted()};
+        if (!warning.empty()) session.replies.push_back({.text = std::move(warning)});
+        sessions_.push_back(std::move(session));
     }
 }
 
@@ -678,8 +690,10 @@ void CLI::run(const std::function<void()>& idle) {
             lines.swap(output->lines);
         }
         std::lock_guard lock(mutex_);
-        for (auto& session : sessions_)
+        for (auto& session : sessions_) {
+            if (!session.terminal->receiveLogs()) continue;
             for (const auto& line : lines) session.terminal->write(line);
+        }
     };
     while (!stop_) {
         // All runtime access is in processCommands(), called by the host's maintain.
@@ -688,7 +702,7 @@ void CLI::run(const std::function<void()>& idle) {
         flushLogs();
         {
             std::lock_guard lock(mutex_);
-            if (!pollTerminals()) break;
+            if (!pollTerminals() && !stayOpen_.load()) break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
     }
@@ -757,12 +771,16 @@ bool CLI::pollTerminals() {
         } else if (!session.closed) {
             auto input = terminal.poll();
             if (input.line) {
-                requests_.push_back({session.id, std::move(*input.line)});
-                ++session.pending;
+                if (terminal.detachable() && trim(*input.line) == "exit") {
+                    session.closed = true;
+                } else {
+                    requests_.push_back({session.id, std::move(*input.line)});
+                    ++session.pending;
+                }
             }
-            if (input.complete)
+            if (input.complete && !session.closed)
                 requests_.push_back({.session = session.id, .line = std::move(*input.complete), .complete = true});
-            session.closed = input.closed;
+            session.closed = session.closed || input.closed;
         }
         // Drain accepted commands, replies and the end of a forwarded session before handling EOF.
         if (session.closed && !session.pending && !session.forward)

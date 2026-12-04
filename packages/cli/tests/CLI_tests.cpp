@@ -19,10 +19,14 @@
 #include <filesystem>
 #include <fstream>
 
+#include <lattice-logger/Logger.hpp>
+#include <cli/AttachProtocol.hpp>
+#include <cli/AttachServer.hpp>
 #include <cli/CLI.hpp>
 #include <cli/Command.hpp>
 #include <cli/Filter.hpp>
 #include <cli/ValueParser.hpp>
+#include <cli/platform/Attach.hpp>
 
 using namespace Lattice;
 static_assert(!std::is_base_of_v<ServiceAPI, Console::CLI>);
@@ -761,6 +765,122 @@ TEST(CLI_formatsPackageListAndInfo, Lattice::Fixture) {
                 "info must show description, author, license and homepage");
         REQUIRE((plain.find("data-only") != std::string::npos), "info must describe package kind");
         REQUIRE((plain.find("hasComposition") == std::string::npos), "raw object keys must not leak to terminal");
+    }
+    runtime.nodes.ops.destroyBranch(rootId);
+}
+
+TEST(CLI_attachServerServesIndependentClients, Lattice::Fixture) {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+#ifdef _WIN32
+    const std::string addr = Console::Platform::defaultSocketAddress() + "-" + std::to_string(stamp);
+#else
+    const std::string addr = (std::filesystem::path(Console::Platform::socketDirectory()) /
+                              ("latticelab-cli-test-" + std::to_string(stamp) + ".sock"))
+                                 .string();
+#endif
+
+    Console::AttachServer server(addr, false);
+    REQUIRE(server.listening());
+
+    auto c1 = Console::Platform::connectAttach(addr);
+    auto c2 = Console::Platform::connectAttach(addr);
+    REQUIRE((c1 && c1->valid() && c2 && c2->valid()));
+
+    REQUIRE(c1->writeAll(Console::Attach::encodeHello({"folder", true, 80, 24})));
+    REQUIRE(c2->writeAll(Console::Attach::encodeHello({"", false, 80, 24})));
+    c1->flush();
+    c2->flush();
+
+    std::vector<Console::AttachServer::PendingSession> accepted;
+    waitFor(
+        [&] {
+            server.poll();
+            while (auto next = server.takePending()) accepted.push_back(std::move(*next));
+            return accepted.size() == 2;
+        },
+        "attach server did not accept both clients");
+
+    Context runtime;
+    const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
+    {
+        ::NodeBuild root{rootId, runtime.nodes};
+        auto folder = root.branch("folder");
+        auto keys = root.emplace<Console::KeyBindings, Lattice::Table>("keys");
+        auto t1 = root.emplace<Console::StreamTerminal, Console::Terminal>("s1", keys, std::move(accepted[0]));
+        auto t2 = root.emplace<Console::StreamTerminal, Console::Terminal>("s2", keys, std::move(accepted[1]));
+        auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
+        cli.globalAction("ls", &Console::CLI::showList);
+        cli.globalAction("cd", &Console::CLI::changeDirectory, {"path"});
+        cli->setStayOpen(true);
+        cli->setTerminals({t1.get(), t2.get()});
+        cli.onMaintain(&Console::CLI::processCommands);
+
+        RunningCLI worker{*cli};
+        waitFor([&] { return t1->attached() && t2->attached(); }, "attached terminals did not attach");
+
+        CHECK(t1->current() == folder.id());
+        CHECK(t2->current() == rootId);
+
+        const auto sendLine = [](Console::Platform::AttachConnection& conn, std::string_view text) {
+            REQUIRE(conn.writeAll(Console::Attach::encodeFrame(Console::Attach::FrameType::Data, text)));
+            conn.flush();
+        };
+        const auto drainData = [](Console::Platform::AttachConnection& conn, std::string& rx, std::string& out,
+                                  bool& closed) {
+            char buf[4096];
+            while (true) {
+                const int n = conn.read(buf, sizeof(buf));
+                if (n > 0) {
+                    rx.append(buf, static_cast<size_t>(n));
+                    continue;
+                }
+                if (n < 0) closed = true;
+                break;
+            }
+            Console::Attach::FrameType type{};
+            std::string payload;
+            while (Console::Attach::tryDecodeFrame(rx, type, payload) == Console::Attach::DecodeStatus::Ok) {
+                if (type == Console::Attach::FrameType::Data)
+                    out.append(payload);
+                else if (type == Console::Attach::FrameType::Close)
+                    closed = true;
+            }
+        };
+
+        std::string rx1, out1, rx2, out2;
+        bool closed1 = false, closed2 = false;
+
+        Logger::info("Test", "log_marker_xyz");
+        sendLine(*c2, "ls\r");
+        waitFor(
+            [&] {
+                runtime.nodes.ops.maintain();
+                drainData(*c1, rx1, out1, closed1);
+                drainData(*c2, rx2, out2, closed2);
+                return out1.find("log_marker_xyz") != std::string::npos && out2.find("folder") != std::string::npos;
+            },
+            "expected log delivery on client 1 and ls output on client 2");
+        CHECK(out2.find("log_marker_xyz") == std::string::npos);
+
+        // Exiting client 1 closes only client 1; client 2 stays active.
+        sendLine(*c1, "exit\r");
+        waitFor(
+            [&] {
+                runtime.nodes.ops.maintain();
+                drainData(*c1, rx1, out1, closed1);
+                return t1->done() && closed1;
+            },
+            "exit did not detach client 1");
+        CHECK(!t2->done());
+
+        cli->setTerminals({t2.get()});
+        sendLine(*c2, "cd folder\r");
+        waitFor(
+            [&] {
+                runtime.nodes.ops.maintain();
+                return t2->current() == folder.id();
+            },
+            "client 2 could not continue after client 1 exited");
     }
     runtime.nodes.ops.destroyBranch(rootId);
 }

@@ -1,9 +1,11 @@
 // The look of the application from the package Theme. Its palette, shared with the console: every color becomes
 // `--palette-<name>` on the root of every window, modules' own ones too, and the roles below also take their variables
 // of the standard stylesheet. The selected theme and snippets can override the standard appearance.
-import { shallowReactive } from "vue";
+import { ref, shallowReactive } from "vue";
 import { client } from "./client.js";
 import { hexColor } from "./controls/format.js";
+
+export const themeVersion = ref(0);
 
 const Roles = {
   bg: "--bg",
@@ -79,6 +81,7 @@ export async function loadStyles() {
   sheets = files;
   ++version;
   await Promise.all([...windows].map(link));
+  ++themeVersion.value;
 }
 window.wguiStyles?.onChange(loadStyles);
 
@@ -98,6 +101,7 @@ function receive(variable, value) {
     view.document.documentElement.style.setProperty(variable, found);
     if (variable === "--bg") view.document.documentElement.style.setProperty("color-scheme", colors.get("color-scheme"));
   }
+  ++themeVersion.value;
 }
 
 async function watchExports(id, take) {

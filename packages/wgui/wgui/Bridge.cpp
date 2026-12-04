@@ -10,6 +10,7 @@
 #include "Panel.hpp"
 #include "PageInput.hpp"
 #include "PanelView.hpp"
+#include "TerminalStream.hpp"
 #include "Transport.hpp"
 
 #include <actions/ActionRouter.hpp>
@@ -80,11 +81,71 @@ struct Stream {
 };
 
 constexpr std::string_view SourceType = "FrameSourceAPI";
+constexpr std::string_view TerminalType = "TerminalStreamAPI";
 // Frames the page may be behind by: one on the way, one waiting for its screen.
 constexpr int MaxUnshown = 2;
 constexpr auto IdlePeriod = std::chrono::milliseconds(16);
 // A frame message: u32 stream, width, height, 0; u64 number; then the pixels (little-endian).
 constexpr size_t FrameHeader = 24;
+
+std::string base64Encode(std::string_view input) {
+    constexpr std::string_view Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((input.size() + 2) / 3) * 4);
+    for (size_t i = 0; i < input.size(); i += 3) {
+        const uint32_t b0 = static_cast<unsigned char>(input[i]);
+        const bool has1 = i + 1 < input.size();
+        const bool has2 = i + 2 < input.size();
+        const uint32_t b1 = has1 ? static_cast<unsigned char>(input[i + 1]) : 0;
+        const uint32_t b2 = has2 ? static_cast<unsigned char>(input[i + 2]) : 0;
+        const uint32_t chunk = (b0 << 16) | (b1 << 8) | b2;
+        out.push_back(Alphabet[(chunk >> 18) & 63]);
+        out.push_back(Alphabet[(chunk >> 12) & 63]);
+        out.push_back(has1 ? Alphabet[(chunk >> 6) & 63] : '=');
+        out.push_back(has2 ? Alphabet[chunk & 63] : '=');
+    }
+    return out;
+}
+
+std::optional<std::string> base64Decode(std::string_view input) {
+    if (input.size() % 4 != 0) return std::nullopt;
+    std::string out;
+    out.reserve((input.size() / 4) * 3);
+    auto value = [](unsigned char ch) -> int {
+        if (ch >= 'A' && ch <= 'Z') return ch - 'A';
+        if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
+        if (ch >= '0' && ch <= '9') return ch - '0' + 52;
+        if (ch == '+') return 62;
+        if (ch == '/') return 63;
+        return -1;
+    };
+    for (size_t i = 0; i < input.size(); i += 4) {
+        const int v0 = value(static_cast<unsigned char>(input[i]));
+        const int v1 = value(static_cast<unsigned char>(input[i + 1]));
+        const bool pad2 = input[i + 2] == '=';
+        const bool pad3 = input[i + 3] == '=';
+        if (pad2 && !pad3) return std::nullopt;
+        const int v2 = pad2 ? 0 : value(static_cast<unsigned char>(input[i + 2]));
+        const int v3 = pad3 ? 0 : value(static_cast<unsigned char>(input[i + 3]));
+        if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) return std::nullopt;
+        if ((pad2 || pad3) && i + 4 != input.size()) return std::nullopt;
+        const uint32_t chunk = (uint32_t(v0) << 18) | (uint32_t(v1) << 12) | (uint32_t(v2) << 6) | uint32_t(v3);
+        out.push_back(static_cast<char>((chunk >> 16) & 0xff));
+        if (!pad2) out.push_back(static_cast<char>((chunk >> 8) & 0xff));
+        if (!pad3) out.push_back(static_cast<char>(chunk & 0xff));
+    }
+    return out;
+}
+
+struct TerminalLink {
+    uint64_t client = 0;
+    uint32_t id = 0;
+    uint32_t cols = 80;
+    uint32_t rows = 24;
+    Lattice::BlueprintId implementation = Lattice::InvalidBlueprintId;
+    bool initialized = false;
+    bool closedSent = false;
+};
 }
 
 struct Bridge::State {
@@ -98,6 +159,8 @@ struct Bridge::State {
     std::unordered_map<uint64_t, Client> clients;
     std::unordered_map<std::string, Stream> streams;
     uint32_t nextStream = 1;
+    std::unordered_map<std::string, TerminalLink> terminalStreams;
+    uint32_t nextTerminalStream = 1;
     uint64_t revision = 0;
     std::string structure;
     json snapshot = json::object();
@@ -1244,6 +1307,29 @@ struct Bridge::State {
             closeFrames(request.at("area").get<std::string>());
             return nullptr;
         }
+        if (op == "streamOpen") return openTerminalStream(id, request);
+        if (op == "streamWrite") {
+            const auto panel = request.at("panel").get<std::string>();
+            const auto decoded = base64Decode(request.at("data").get_ref<const std::string&>());
+            if (!decoded) throw Failure(json{{"code", "Protocol"}, {"message", "Invalid base64 stream data"}});
+            if (auto* source = terminalSource(panel)) source->write(*decoded);
+            return nullptr;
+        }
+        if (op == "streamResize") {
+            const auto panel = request.at("panel").get<std::string>();
+            const auto cols = std::clamp<uint32_t>(request.at("cols").get<uint32_t>(), 1, 1024);
+            const auto rows = std::clamp<uint32_t>(request.at("rows").get<uint32_t>(), 1, 512);
+            if (const auto found = terminalStreams.find(panel); found != terminalStreams.end()) {
+                found->second.cols = cols;
+                found->second.rows = rows;
+                if (auto* source = terminalSource(panel, found->second)) source->resize(cols, rows);
+            }
+            return nullptr;
+        }
+        if (op == "streamClose") {
+            terminalStreams.erase(request.at("panel").get<std::string>());
+            return nullptr;
+        }
         if (op == "node") {
             const auto id = request.at("id").get<NodeId>();
             auto description = inspector.node(id);
@@ -1381,6 +1467,88 @@ struct Bridge::State {
     FrameSourceAPI* frameSource(const std::string& area) const {
         const auto found = streams.find(area);
         return found == streams.end() ? nullptr : frameSource(area, found->second);
+    }
+
+    Lattice::BlueprintId terminalImplementation(const std::string& name) const {
+        const auto api = nodes.blueprints.find<TerminalStreamAPI>();
+        if (api != Lattice::InvalidBlueprintId)
+            for (const auto implementation : nodes.blueprints.implementations(api))
+                if (name.empty() || nodes.blueprints.get(implementation)->name == name) return implementation;
+        throw Failure(json{{"code", "NotFound"},
+                           {"message", name.empty() ? std::string("No package provides terminal streams")
+                                                    : std::format("No terminal stream '{}'", name)}});
+    }
+
+    TerminalStreamAPI* terminalSource(const std::string& panel, const TerminalLink& link, bool build = false) const {
+        const auto at = findPanel(panel);
+        if (!at) return nullptr;
+        const auto api = nodes.blueprints.find<TerminalStreamAPI>();
+        const std::string name = "terminal-" + panel;
+        if (build && !at->has(TerminalType, name)) at->addImplementation(link.implementation, name);
+        return static_cast<TerminalStreamAPI*>(at->object(TerminalType, name, api));
+    }
+
+    TerminalStreamAPI* terminalSource(const std::string& panel) const {
+        const auto found = terminalStreams.find(panel);
+        return found == terminalStreams.end() ? nullptr : terminalSource(panel, found->second);
+    }
+
+    json openTerminalStream(uint64_t client, const json& request) {
+        const auto panel = request.at("panel").get<std::string>();
+        const auto implementation = terminalImplementation(request.value("source", std::string{}));
+        auto [found, opened] = terminalStreams.try_emplace(panel);
+        auto& link = found->second;
+        if (opened) link.id = nextTerminalStream++;
+        link.client = client;
+        link.implementation = implementation;
+        link.cols = std::clamp<uint32_t>(request.value("cols", 80u), 1, 1024);
+        link.rows = std::clamp<uint32_t>(request.value("rows", 24u), 1, 512);
+        link.initialized = false;
+        link.closedSent = false;
+
+        std::string snapshotBytes;
+        bool isClosed = false;
+        int code = 0;
+        if (auto* source = terminalSource(panel, link, true)) {
+            source->resize(link.cols, link.rows);
+            (void)source->read();
+            snapshotBytes = source->snapshot();
+            isClosed = source->closed();
+            code = source->exitCode();
+            link.initialized = true;
+            link.closedSent = isClosed;
+        }
+        return json{
+            {"stream", link.id}, {"snapshot", base64Encode(snapshotBytes)}, {"closed", isClosed}, {"exitCode", code}};
+    }
+
+    void pushTerminalStreams() {
+        for (auto& [panel, link] : terminalStreams) {
+            auto* source = terminalSource(panel, link, true);
+            if (!source) continue;
+            if (!link.initialized) {
+                source->resize(link.cols, link.rows);
+                (void)source->read();
+                const auto snapshotBytes = source->snapshot();
+                if (!snapshotBytes.empty())
+                    send(link.client,
+                         json{{"event", "streamData"}, {"stream", link.id}, {"data", base64Encode(snapshotBytes)}});
+                link.initialized = true;
+            } else {
+                const auto chunk = source->read();
+                if (!chunk.empty())
+                    send(link.client,
+                         json{{"event", "streamData"}, {"stream", link.id}, {"data", base64Encode(chunk)}});
+            }
+            const bool isClosed = source->closed();
+            if (isClosed && !link.closedSent) {
+                link.closedSent = true;
+                send(link.client,
+                     json{{"event", "streamClosed"}, {"stream", link.id}, {"exitCode", source->exitCode()}});
+            } else if (!isClosed && link.closedSent) {
+                link.closedSent = false;
+            }
+        }
     }
 
     // The source of a window goes with its stream; that of a panel stays with the panel, keeping its settings (the
@@ -1719,6 +1887,8 @@ void Bridge::tick() {
                 if (!entry.second.panel) state_->instances.remove(SourceType, entry.first);
                 return true;
             });
+            std::erase_if(state_->terminalStreams,
+                          [&](const auto& entry) { return entry.second.client == event.client; });
             if (state_->clients.empty()) state_->input.releaseAll();
         } else if (const auto client = state_->clients.find(event.client); client != state_->clients.end()) {
             if (state_->snapshot.empty()) state_->publishStructure(start, snapPx);
@@ -1732,6 +1902,7 @@ void Bridge::tick() {
         }
         state_->publishStructure(start, snapPx);
         state_->publishValues(start);
+        state_->pushTerminalStreams();
     }
 
     tickMs = std::chrono::duration<double, std::milli>(Clock::now() - start).count();

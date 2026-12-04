@@ -49,9 +49,10 @@ public:
     /// Host: `remotes` goes away; its sessions end, their terminals come back here.
     void forget(Remotes& remotes);
 
-    /// Serve terminals until stopped or all terminals close. `idle` is called each poll.
+    /// Serve terminals until stopped or all terminals close (unless stayOpen is enabled). `idle` is called each poll.
     void run(const std::function<void()>& idle);
     void requestStop() { stop_ = true; }
+    void setStayOpen(bool stay) noexcept { stayOpen_ = stay; }
     /// Host checkpoint: execute queued lines, returning replies to the I/O thread.
     void processCommands();
 
@@ -77,6 +78,7 @@ private:
     bool pollTerminals();
 
     std::atomic<bool> stop_{false};
+    std::atomic<bool> stayOpen_{false};
     struct Reply {
         std::string text;
         Lattice::NodeId current = Lattice::InvalidNodeId;
