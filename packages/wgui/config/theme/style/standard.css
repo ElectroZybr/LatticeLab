@@ -201,6 +201,27 @@
     background: var(--bg-secondary); border-bottom: 1px solid var(--border);
     font-size: 12px; color: var(--text-secondary);
   }
+  .wgui-context-menu {
+    padding: 0; gap: 0;
+    background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
+    font-size: var(--list-row-font-size); color: var(--text);
+  }
+  .wgui-context-menu-item {
+    padding: 4px 12px; border: 0; border-radius: 0;
+    background: transparent; color: var(--text);
+  }
+  .wgui-context-menu-item:hover:not(:disabled),
+  .wgui-context-menu-item.active:not(:disabled) {
+    background: var(--accent-dim); color: var(--accent-hover);
+  }
+  .wgui-context-menu-item.danger:hover:not(:disabled),
+  .wgui-context-menu-item.danger.active:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger);
+  }
+  .wgui-context-menu-item:disabled { opacity: 0.45; }
+  .wgui-context-menu-shortcut { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .wgui-context-menu-separator { margin: 0; background: var(--border); }
   @media (forced-colors: active) {
     .number-slider, .number-slider:hover {
       --range-thumb-color: Highlight;

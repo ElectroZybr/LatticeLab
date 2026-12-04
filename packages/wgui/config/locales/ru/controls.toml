@@ -11,3 +11,9 @@
 
 "floating.attach" = "Привязать к полю"
 "number.invalid" = "Некорректное число"
+
+"context_menu.aria" = "Контекстное меню"
+"context_menu.cut" = "Вырезать"
+"context_menu.copy" = "Копировать"
+"context_menu.paste" = "Вставить"
+"context_menu.select_all" = "Выделить всё"

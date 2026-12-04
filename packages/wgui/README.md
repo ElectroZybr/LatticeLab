@@ -253,8 +253,10 @@ Bridge держит по узлу `PanelView:<пакет::панель>` под 
 | `NumberDrag` | `value`, `min`, `max`, `step`, `sensitivity` в единицах за пиксель, `integer`, `parse` → `commit`, `invalid` |
 | `ValueInput` | `value`, `type`, `width`, `text`, необязательный разбор `parse(text, type)` → `commit`, `invalid` по Enter или при выходе из поля |
 | `ColorSwatch` | `color`, список цветов `colors`, `live` → `open`, `pick`, `cancel` |
+| `ContextMenu` | `x`, `y`, `items` (`{ label, action, disabled, shortcut, checked, danger }` или `"separator"`), `target`, `label` → `select`, `dismiss` |
 | `FloatingPanel` | `anchor`, `title`, `positionKey` → `dismiss`. Основной слот и `header-actions` |
 
+`openContextMenu(source, items, options)` и `closeContextMenu()` открывают и закрывают общее контекстное окно оболочки из панели по событию или координатам; для полей ввода и выделенного текста по правому клику открывается базовое меню редактирования (Вырезать, Копировать, Вставить, Выделить всё), если событие не обработано панелью.
 `paletteColors()` возвращает цвета текущей темы. `useLocale(packageName, view)`, `locale`, `locales` и `panelTitle(panel)`
 предоставляют реактивную локализацию вьюх и заголовков панелей. `hexColor`, `formatValue` и `parseInput`
 обрабатывают значения для полей. `stepPercent`, `stepUnits`, `sliderStep`, `dragStep` и `dragSensitivity`
@@ -281,7 +283,7 @@ Bridge держит по узлу `PanelView:<пакет::панель>` под 
 ```
 
 Wgui оборачивает панель в `.wgui-panel` с `data-wgui-panel` по её `kind` и `data-wgui-package`
-по имени набора панелей. `FloatingPanel` получает те же атрибуты от кнопки-якоря. Прикладные
+по имени набора панелей. `FloatingPanel` и `ContextMenu` получают те же атрибуты от якоря или цели клика. Прикладные
 селекторы пакета можно положить в `config/style.css`. Wgui ограничивает эту таблицу его панелями
 и всплывашками через CSS `@scope`. `:scope` внутри файла задаёт свойства корня.
 

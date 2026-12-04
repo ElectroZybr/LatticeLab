@@ -43,3 +43,10 @@ contextBridge.exposeInMainWorld("wguiColor", {
   pixel: (x, y) => ipcRenderer.invoke("wgui-pixel", { x, y }),
   screen: process.env.XDG_SESSION_TYPE !== "wayland",
 });
+
+contextBridge.exposeInMainWorld("wguiEdit", {
+  cut: () => ipcRenderer.send("wgui-edit", "cut"),
+  copy: () => ipcRenderer.send("wgui-edit", "copy"),
+  paste: () => ipcRenderer.send("wgui-edit", "paste"),
+  selectAll: () => ipcRenderer.send("wgui-edit", "selectAll"),
+});

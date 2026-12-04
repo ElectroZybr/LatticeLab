@@ -11,3 +11,9 @@
 
 "floating.attach" = "Pin to field"
 "number.invalid" = "Invalid number"
+
+"context_menu.aria" = "Context menu"
+"context_menu.cut" = "Cut"
+"context_menu.copy" = "Copy"
+"context_menu.paste" = "Paste"
+"context_menu.select_all" = "Select All"

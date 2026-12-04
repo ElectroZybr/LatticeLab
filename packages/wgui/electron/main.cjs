@@ -54,6 +54,11 @@ ipcMain.on("wgui-window", (event, command) => {
 // KWin tells the windows by this title.
 ipcMain.on("wgui-window-name", (event, name) => BrowserWindow.fromWebContents(event.sender)?.setTitle(`${title} · ${name}`));
 
+const EditActions = new Set(["cut", "copy", "paste", "selectAll"]);
+ipcMain.on("wgui-edit", (event, action) => {
+  if (EditActions.has(action)) event.sender[action]();
+});
+
 function onScreen(x, y, width) {
   return screen.getAllDisplays().some(({ workArea: area }) => x < area.x + area.width && x + width > area.x && y >= area.y && y < area.y + area.height);
 }

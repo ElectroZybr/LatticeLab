@@ -5,6 +5,8 @@ import { loadPanels, panels, panelsLoaded, PanelMinimum, setPanelRevealer } from
 import WindowFrame from "./WindowFrame.vue";
 import PanelTab from "./PanelTab.vue";
 import AreaLayer from "./AreaLayer.vue";
+import ContextMenu from "./controls/ContextMenu.vue";
+import { activeContextMenu, closeContextMenu, watchContextMenu } from "./controls/contextMenu.js";
 import { client } from "./client.js";
 import { createAreaDock } from "./areaDock.js";
 import { watchInput } from "./input.js";
@@ -78,6 +80,7 @@ function addPanelNode(panel, kind) {
 }
 
 const { t } = useLocale("wgui", "shell");
+const { t: tControls } = useLocale("wgui", "controls");
 const connection = computed(() => {
   if (state.value.errorCode === "NoAddress") return { online: false, text: t("connection.no_address", null, state.value.error) };
   if (state.value.error) return { online: false, text: state.value.error };
@@ -712,6 +715,7 @@ watch(
     });
     // Only the panels return to the main window: the empty places go with the window.
     ready.onWillClosePopoutWindow(({ window: closing }) => {
+      if (activeContextMenu.value?.view === closing) closeContextMenu();
       const name = [...popouts].find(([, opened]) => opened === closing)?.[0];
       if (!name) return;
       if (!arranging) {
@@ -752,6 +756,7 @@ watch(
       if (saved) opened.wguiWindow?.restore({ state: saved.state, monitor: saved.monitor });
       watchDrags(opened.document);
       watchInput(opened);
+      watchContextMenu(opened, tControls);
       opened.addEventListener("keydown", (event) => { const dock = dockFor(opened); if (dock) dock.tearing.value = event.ctrlKey; }, true);
       opened.addEventListener("keyup", (event) => { const dock = dockFor(opened); if (dock) dock.tearing.value = event.ctrlKey; }, true);
       trackWindow(name, opened);
@@ -909,11 +914,13 @@ const clearStaleDrag = () => dragging.value && stopDragging();
 
 const listeners = { dragstart: startDrag, dragover: trackPosition, dragleave: leaveWindow, drop: markDropped, dragend: endDrag, pointermove: clearStaleDrag };
 let stageObserver = null;
+let stopContextMenu = null;
 const followCtrl = (event) => (areaDock.tearing.value = event.ctrlKey);
 const releaseCtrl = () => (areaDock.tearing.value = false);
 onMounted(() => {
   setPanelRevealer(reveal);
   watchInput(window);
+  stopContextMenu = watchContextMenu(window, tControls);
   window.addEventListener("keydown", followCtrl, true);
   window.addEventListener("keyup", followCtrl, true);
   window.addEventListener("blur", releaseCtrl);
@@ -921,6 +928,9 @@ onMounted(() => {
 });
 onUnmounted(() => {
   setPanelRevealer(null);
+  stopContextMenu?.();
+  stopContextMenu = null;
+  closeContextMenu();
   window.removeEventListener("keydown", followCtrl, true);
   window.removeEventListener("keyup", followCtrl, true);
   window.removeEventListener("blur", releaseCtrl);
@@ -971,5 +981,14 @@ onUnmounted(() => {
         <AreaLayer :dock="popoutDocks.get(name)" />
       </div>
     </Teleport>
+    <ContextMenu
+      v-if="activeContextMenu"
+      :x="activeContextMenu.x"
+      :y="activeContextMenu.y"
+      :items="activeContextMenu.items"
+      :target="activeContextMenu.target"
+      :label="activeContextMenu.label"
+      @dismiss="closeContextMenu"
+    />
   </main>
 </template>

@@ -6,6 +6,7 @@ const positions = new Map();
 import { Link2 } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useLocale } from "../locale.js";
+import { isContextMenuOpen } from "./contextMenu.js";
 
 const { t } = useLocale("wgui", "controls");
 
@@ -78,11 +79,12 @@ function attach() {
 
 function outside(event) {
   const path = event.composedPath();
+  if (path.some((node) => node?.classList?.contains?.("wgui-context-menu"))) return;
   if (!path.includes(panel.value) && !path.includes(props.anchor)) emit("dismiss", "outside");
 }
 
 function keys(event) {
-  if (event.key !== "Escape") return;
+  if (event.key !== "Escape" || isContextMenuOpen(view)) return;
   event.preventDefault();
   event.stopPropagation();
   emit("dismiss", "escape");
