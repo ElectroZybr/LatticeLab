@@ -4,6 +4,7 @@
 
 ## Не выпущено
 
+- **добавлено** Значок сохранения в заголовке инспектора `Lattice-wgui` (вместо баннера `variant`): сразу открывает нативный диалог сохранения (`saveFileDialog` в `Wgui`) и через `Serializer.saveConfig` экспортирует любую ветку, поддерево, весь `Root` (`[Lattice]`) или редактируемые `FileVariants` (`layout`/`binds` на `Wgui`) с переиндексацией вариантов при сохранении в `user/config/`.
 - **добавлено** Пакет [History](packages/history/README.md) с глобальными действиями `undo`/`redo`/`history` и фильтрацией по категории и поддереву `NodeId`, интеграция `Mutations::suppress` / `Mutations::group` в `Serialization` (`load`, `built`, `choose`, `revert`, `revertRange`) и `Wgui` (`recordWindow`, раскладка с категорией `"layout"`, бинды `Mod+KeyZ` / `Mod+Shift+KeyZ`).
 - **сломано** Бинды `CLI` (`CLI/keys`) переведены с 27 отдельных параметров и `config/CLI.toml` на таблицу `Lattice::Table` (`verb`, `triggers`, действие `edit`) и `FileVariants` (`CLI.binds` в `packages/cli/config/cli/binds/standard.toml`, раздел `[binds]`, зависимость `CLI --> StdIo`) в едином стиле с `Wgui` и `Shell`.
 - **исправлено** В `Wgui` убран внутренний сентинел `Window::Unplaced` (`-1e9`): вместо него хранится флаг `placed`, поэтому неразмещённые окна показывают `[0, 0]` вместо `-1000000000`; в `KWin.cpp` добавлены логирование ошибок `loadScript`/`run`/`D-Bus`, сброс буфера отправки (`dbus_connection_flush`) и поддержка `INT64`/`UINT64`.

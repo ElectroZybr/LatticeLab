@@ -50,3 +50,7 @@ contextBridge.exposeInMainWorld("wguiEdit", {
   paste: () => ipcRenderer.send("wgui-edit", "paste"),
   selectAll: () => ipcRenderer.send("wgui-edit", "selectAll"),
 });
+
+contextBridge.exposeInMainWorld("wguiDialog", {
+  save: (options) => ipcRenderer.invoke("wgui-save-dialog", options),
+});

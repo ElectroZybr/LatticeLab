@@ -51,7 +51,10 @@ public:
     const std::vector<std::string>& warnings() const { return warnings_; }
 
     /// Configured values of modified params in `params`, configured ranges in `ranges`, each by export id.
-    /// `sections` maps the node of a section with variants to its `{path, count}` of modified params.
+    /// `sections` maps the node of a section with variants to its `{path, count}` of modified params;
+    /// `modified` maps each node with modified descendants to its total count;
+    /// `targets` maps each node with variant/resource save targets to an array of `{section, name, resource, count,
+    /// defaultPath, extensions}`.
     Lattice::Object overrides() const;
     /// Restore the configured value, keeping the active range.
     void revert(int64_t id);
@@ -60,6 +63,10 @@ public:
     /// The user's values of a section and its chosen variant as a new variant in `user/config/`, chosen: the values
     /// are the configuration's now, no longer the user's. The same name again rewrites that variant.
     void saveVariant(std::string path, std::string name);
+    /// Save any node subtree (or the whole Root under `[Lattice]`, or an editable FileVariants section) to `path`.
+    /// When written inside `user/config/`, re-indexes variants, selects the saved variant if applicable, and updates
+    /// baselines.
+    void saveConfig(int64_t node, std::string path, std::optional<std::string> section = std::nullopt);
     /// Grows with every change of the user's values or of what the configuration gives them.
     uint64_t changes() const noexcept { return revision() + baselines_; }
 
@@ -158,8 +165,14 @@ private:
     /// Nodes of a section with variants: the owners of its choice params.
     std::unordered_set<Lattice::NodeId> sectionNodes(const std::string& path) const;
     bool below(Lattice::ExportId id, const std::unordered_set<Lattice::NodeId>& owners) const;
-    /// Every param of a node and its children, as a configuration writes them (choices left out).
-    Lattice::Object snapshot(Lattice::NodeId owner) const;
+    /// Every param of a node and its children, as a configuration writes them (variant choices left out unless
+    /// requested).
+    Lattice::Object snapshot(Lattice::NodeId owner, bool includeResourceChoices = false) const;
+    std::vector<std::string> nodeKeys(Lattice::NodeId target) const;
+    Document captureResource(const std::string& path, bool requireToml) const;
+    void reindexVariants();
+    void applySavedVariant(const std::string& path, const std::string& name, bool resource,
+                           const std::vector<Lattice::ExportId>& mine);
     void apply(const Layer& layer, Since since, bool deferFiles = false);
     /// The choice of a section with variants, named after the section's last key: on the node it addresses, or on its
     /// parent when that node is a child of a branch (as a slot's choice).

@@ -1,11 +1,20 @@
 // The user's values against the configuration, from the package Serialization by agreement (no build dependency):
-// its node (type `Serializer`) exports `changes`, `overrides`, `revert`, `revertRange` and `saveVariant`.
+// its node (type `Serializer`) exports `changes`, `overrides`, `revert`, `revertRange`, `saveVariant` and `saveConfig`.
 import { reactive } from "vue";
 import { client } from "wgui";
 
-// params and ranges: export → what the configuration gives it; sections: node → {path, count} of modified params.
-// saved: grows with every variant saved here, its choice has one more option.
-export const overrides = reactive({ params: new Map(), ranges: new Map(), sections: new Map(), available: false, saved: 0 });
+// params and ranges: export → what the configuration gives it; sections: node → {path, count} of modified params;
+// modified: node → aggregated count under the node; targets: node → variant/resource save targets.
+// saved: grows with every config/variant saved here.
+export const overrides = reactive({
+  params: new Map(),
+  ranges: new Map(),
+  sections: new Map(),
+  modified: new Map(),
+  targets: new Map(),
+  available: false,
+  saved: 0,
+});
 
 let followed = null; // the Serializer node
 let actions = {}; // name → export id
@@ -20,6 +29,8 @@ async function refresh() {
   overrides.params = new Map(Object.entries(result.params ?? {}).map(([id, value]) => [Number(id), value]));
   overrides.ranges = new Map(Object.entries(result.ranges ?? {}).map(([id, range]) => [Number(id), range]));
   overrides.sections = new Map(Object.entries(result.sections ?? {}).map(([id, section]) => [Number(id), section]));
+  overrides.modified = new Map(Object.entries(result.modified ?? {}).map(([id, count]) => [Number(id), count]));
+  overrides.targets = new Map(Object.entries(result.targets ?? {}).map(([id, list]) => [Number(id), list]));
 }
 
 async function follow(serializer) {
@@ -31,6 +42,8 @@ async function follow(serializer) {
   overrides.params = new Map();
   overrides.ranges = new Map();
   overrides.sections = new Map();
+  overrides.modified = new Map();
+  overrides.targets = new Map();
   overrides.available = false;
   if (!serializer) return;
   const node = await client.request("node", { id: serializer.id }).catch(() => null);
@@ -55,6 +68,14 @@ export async function revertRange(id) {
 /// The user's values of a section as a new variant of it, chosen.
 export async function saveVariant(path, name) {
   await client.request("invoke", { id: actions.saveVariant, args: [path, name] });
+  ++overrides.saved;
+  await refresh();
+}
+
+/// Export any node subtree, full Root, or variant section to a chosen file path.
+export async function saveConfig(nodeId, filePath, section = null) {
+  const args = section ? [nodeId, filePath, section] : [nodeId, filePath];
+  await client.request("invoke", { id: actions.saveConfig, args });
   ++overrides.saved;
   await refresh();
 }

@@ -51,6 +51,11 @@ bool atOrBelow(std::string_view path, std::string_view branch) {
     return path == branch || (path.starts_with(branch) && path[branch.size()] == '.');
 }
 
+bool isWithin(const std::filesystem::path& file, const std::filesystem::path& folder) {
+    const auto rel = file.lexically_normal().lexically_relative(folder.lexically_normal());
+    return !rel.empty() && !rel.is_absolute() && *rel.begin() != "..";
+}
+
 void collectTables(const Object& tree, const std::string& keys, std::unordered_set<std::string>& tables) {
     for (const auto& [key, value] : tree) {
         if (const auto* child = asObject(value)) {
@@ -800,7 +805,17 @@ Object Serializer::overrides() const {
         if (rangeChanged) ranges.emplace(std::to_string(id), copy(baselineBounds));
         if (valueChanged || rangeChanged) modified.push_back(id);
     }
+
+    std::unordered_map<NodeId, int64_t> counts;
+    const auto addAncestors = [&](NodeId start, int64_t delta) {
+        for (auto owner = start; owner != InvalidNodeId; owner = nodes_.registry.require(owner).parent)
+            counts[owner] += delta;
+    };
+    for (const auto id : modified)
+        if (!choices_.contains(id)) addAncestors(nodes_.exports.get(id)->owner, 1);
+
     Object sections;
+    std::unordered_map<NodeId, std::vector<Object>> nodeTargets;
     for (const auto& [choice, section] : choices_) {
         if (section.receiver != InvalidNodeId) {
             const auto* receiver = fileReceiver(section);
@@ -808,21 +823,61 @@ Object Serializer::overrides() const {
             if (!receiver || !receiver->editable() || !selected) continue;
             const auto id = std::to_string(choice);
             params.erase(id);
-            if (const auto count = receiver->changes(); count > 0) {
+            const auto count = receiver->changes();
+            if (count > 0) {
                 params.emplace(id, selected->chosen);
                 sections.emplace(std::to_string(section.node), Object{{"path", section.path}, {"count", count}});
+                addAncestors(section.node, count);
             }
+            const std::string ext =
+                std::ranges::contains(receiver->extensions, ".toml") ? ".toml" : receiver->extensions.front();
+            Array exts;
+            for (const auto& item : receiver->extensions) exts.emplace_back(item);
+            const auto defaultPath =
+                (std::filesystem::path("user/config") / Variants::folder(section.path) / ("custom" + ext))
+                    .generic_string();
+            nodeTargets[section.node].push_back(Object{{"section", section.path},
+                                                       {"name", receiver->name},
+                                                       {"resource", true},
+                                                       {"count", count},
+                                                       {"defaultPath", defaultPath},
+                                                       {"extensions", std::move(exts)}});
             continue;
         }
         const auto* entry = nodes_.exports.get(choice);
-        if (!entry || entry->owner == InvalidNodeId || !nodes_.registry.get(section.node)) continue;
+        const auto* selected = variants_.find(section.path);
+        if (!entry || entry->owner == InvalidNodeId || !nodes_.registry.get(section.node) || !selected) continue;
         const std::unordered_set<NodeId> node{section.node};
         int64_t count = 0;
         for (const auto param : modified)
             if (!choices_.contains(param) && below(param, node)) ++count;
         if (count) sections.emplace(std::to_string(section.node), Object{{"path", section.path}, {"count", count}});
+        const auto defaultPath =
+            (std::filesystem::path("user/config") / Variants::folder(section.path) / "custom.toml").generic_string();
+        nodeTargets[section.node].push_back(Object{{"section", section.path},
+                                                   {"name", selected->keys.back()},
+                                                   {"resource", false},
+                                                   {"count", count},
+                                                   {"defaultPath", defaultPath},
+                                                   {"extensions", Array{".toml", ".yaml", ".json"}}});
     }
-    return Object{{"params", std::move(params)}, {"ranges", std::move(ranges)}, {"sections", std::move(sections)}};
+
+    Object modifiedCounts;
+    for (const auto& [nodeId, count] : counts)
+        if (count > 0) modifiedCounts.emplace(std::to_string(nodeId), count);
+    Object targets;
+    for (auto& [nodeId, list] : nodeTargets) {
+        std::ranges::sort(list, {}, [](const Object& item) { return item.at("name").get<std::string>(); });
+        Array entries;
+        entries.reserve(list.size());
+        for (auto& item : list) entries.emplace_back(std::move(item));
+        targets.emplace(std::to_string(nodeId), std::move(entries));
+    }
+    return Object{{"params", std::move(params)},
+                  {"ranges", std::move(ranges)},
+                  {"sections", std::move(sections)},
+                  {"modified", std::move(modifiedCounts)},
+                  {"targets", std::move(targets)}};
 }
 
 void Serializer::revert(int64_t id) {
@@ -907,6 +962,44 @@ ParamResult Serializer::writeConfigured(ExportId id, const Value& value) {
     return write(id, value);
 }
 
+Document Serializer::captureResource(const std::string& path, bool requireToml) const {
+    const auto binding = std::ranges::find_if(choices_, [&](const auto& entry) { return entry.second.path == path; });
+    const auto* receiver = binding == choices_.end() ? nullptr : fileReceiver(binding->second);
+    if (!receiver || !receiver->editable() || (requireToml && !std::ranges::contains(receiver->extensions, ".toml")))
+        throw Error("'{}' cannot capture file variants", path);
+    return receiver->capture();
+}
+
+void Serializer::reindexVariants() {
+    std::map<std::string, std::string> kept;
+    for (const auto& [where, known] : variants_.sections()) kept.emplace(where, known.chosen);
+    std::vector<std::string> warnings;
+    indexVariants(warnings);
+    for (const auto& [where, choice] : kept)
+        if (auto* known = variants_.find(where); known && std::ranges::contains(variants_.options(where), choice))
+            known->chosen = choice;
+    for (auto& warning : warnings) warn(std::move(warning));
+}
+
+void Serializer::applySavedVariant(const std::string& path, const std::string& name, bool resource,
+                                   const std::vector<ExportId>& mine) {
+    // Choose it as the user would: the choice is the user's, the values are the variant's now.
+    for (const auto& [choice, chosenPath] : choices_)
+        if (chosenPath.path == path) {
+            const auto* section = variants_.find(path);
+            const auto alreadyChosen = section && section->chosen == name;
+            if (alreadyChosen && !resource) break;
+            const auto result = alreadyChosen ? chooseFile(chosenPath, name, true) : write(choice, Value{name});
+            if (!result) throw Error("'{}' not chosen: {}", name, result.rejection().message);
+            break;
+        }
+    for (const auto id : mine) {
+        if (overrides_.erase(id)) ++revision_;
+        if (nodes_.exports.get(id)) baseline_.insert_or_assign(id, captureBaseline(id));
+    }
+    ++baselines_;
+}
+
 void Serializer::saveVariant(std::string path, std::string name) {
     checkRoot();
     auto* section = variants_.find(path);
@@ -925,12 +1018,7 @@ void Serializer::saveVariant(std::string path, std::string name) {
     Document document;
     const auto resource = section->resource;
     if (resource) {
-        const auto binding =
-            std::ranges::find_if(choices_, [&](const auto& entry) { return entry.second.path == path; });
-        const auto* receiver = binding == choices_.end() ? nullptr : fileReceiver(binding->second);
-        if (!receiver || !receiver->editable() || !std::ranges::contains(receiver->extensions, ".toml"))
-            throw Error("'{}' cannot capture file variants", path);
-        document = receiver->capture();
+        document = captureResource(path, true);
     } else {
         const auto owners = sectionNodes(path);
         if (owners.empty()) throw Error("'{}' has no node to save", path);
@@ -946,56 +1034,152 @@ void Serializer::saveVariant(std::string path, std::string name) {
     std::filesystem::create_directories(file.parent_path());
     io_.write(file, document);
 
-    // The new file among the variants, every choice kept.
-    std::map<std::string, std::string> kept;
-    for (const auto& [where, known] : variants_.sections()) kept.emplace(where, known.chosen);
-    std::vector<std::string> warnings;
-    indexVariants(warnings);
-    for (const auto& [where, choice] : kept)
-        if (auto* known = variants_.find(where); known && std::ranges::contains(variants_.options(where), choice))
-            known->chosen = choice;
-    for (auto& warning : warnings) warn(std::move(warning));
-
-    // Choose it as the user would: the choice is the user's, the values are the variant's now.
-    for (const auto& [choice, chosenPath] : choices_)
-        if (chosenPath.path == path) {
-            // Saved again under the chosen name: its values are already applied.
-            const auto alreadyChosen = variants_.find(path)->chosen == name;
-            if (alreadyChosen && !resource) break;
-            const auto result = alreadyChosen ? chooseFile(chosenPath, name, true) : write(choice, Value{name});
-            if (!result) throw Error("'{}' not chosen: {}", name, result.rejection().message);
-            break;
-        }
-    for (const auto id : mine) {
-        if (overrides_.erase(id)) ++revision_;
-        if (nodes_.exports.get(id)) baseline_.insert_or_assign(id, captureBaseline(id));
-    }
-    ++baselines_;
+    reindexVariants();
+    applySavedVariant(path, name, resource, mine);
 }
 
-Object Serializer::snapshot(NodeId owner) const {
+std::vector<std::string> Serializer::nodeKeys(NodeId target) const {
+    std::vector<std::string> keys;
+    for (auto node = target; node != InvalidNodeId && node != root_; node = nodes_.registry.require(node).parent) {
+        const auto& entry = nodes_.registry.require(node);
+        if (entry.kind == NodeKind::Slot) {
+            if (entry.choice != InvalidBlueprintId) keys.push_back(typeName(entry.choice));
+            if (!entry.name.empty()) keys.push_back(entry.name);
+            continue;
+        }
+        auto [type, name] = key(node);
+        if (!name.empty()) keys.push_back(std::move(name));
+        if (!type.empty()) keys.push_back(std::move(type));
+    }
+    std::ranges::reverse(keys);
+    return keys;
+}
+
+void Serializer::saveConfig(int64_t nodeId, std::string path, std::optional<std::string> section) {
+    checkRoot();
+    if (path.empty()) throw Error("Save path cannot be empty");
+    const auto output = std::filesystem::absolute(std::filesystem::path(path)).lexically_normal();
+    const auto target = NodeId(nodeId);
+    const auto* entry = nodes_.registry.get(target);
+    if (!entry || entry->state != NodeState::Active) throw Error("Node #{} is not active", nodeId);
+
+    const auto userRoot = std::filesystem::absolute(userConfigDirectory_).lexically_normal();
+    const auto writeOutput = [&](const Document& document) {
+        if (!output.parent_path().empty()) std::filesystem::create_directories(output.parent_path());
+        io_.write(output, document);
+    };
+
+    const auto* known = section ? variants_.find(*section) : nullptr;
+    if (section && !known) throw Error("'{}' is no section with variants", *section);
+    if (known && known->resource) {
+        writeOutput(captureResource(*section, false));
+        if (!isWithin(output, userRoot)) return;
+        reindexVariants();
+        if (const auto* updated = variants_.find(*section)) {
+            const auto found = std::ranges::find_if(
+                updated->sources, [&](const Variants::Source& src) { return src.file.lexically_normal() == output; });
+            if (found != updated->sources.end()) applySavedVariant(*section, found->name, true, {});
+        }
+        return;
+    }
+
+    if (target == root_) {
+        Object tree = snapshot(root_, true);
+        writeOutput(Document{Object{{"Lattice", Value{std::make_shared<Object>(std::move(tree))}}}});
+        return;
+    }
+
+    const auto keys = known ? known->keys : nodeKeys(target);
+    if (keys.empty()) throw Error("Node #{} has no configuration path", nodeId);
+    const auto owners = known ? sectionNodes(*section) : std::unordered_set<NodeId>{target};
+    const auto& trackedOwners = owners.empty() ? std::unordered_set<NodeId>{target} : owners;
+    std::vector<ExportId> mine;
+    for (const auto& [id, value] : overrides_)
+        if (!choices_.contains(id) && below(id, trackedOwners)) mine.push_back(id);
+
+    Object tree;
+    if (known) {
+        for (const auto owner : trackedOwners)
+            for (auto& [k, val] : snapshot(owner, false)) tree.insert_or_assign(k, std::move(val));
+    } else {
+        tree = snapshot(target, true);
+    }
+    for (auto key = keys.rbegin(); key != keys.rend(); ++key)
+        tree = Object{{*key, Value{std::make_shared<Object>(std::move(tree))}}};
+    writeOutput(Document{std::move(tree)});
+
+    if (!isWithin(output, userRoot)) return;
+    reindexVariants();
+    std::string dottedPath;
+    if (section)
+        dottedPath = *section;
+    else
+        for (const auto& k : keys) dottedPath = join(dottedPath, k);
+    if (const auto* updated = variants_.find(dottedPath)) {
+        const auto found = std::ranges::find_if(
+            updated->sources, [&](const Variants::Source& src) { return src.file.lexically_normal() == output; });
+        if (found != updated->sources.end()) {
+            if (variants_.options(dottedPath).size() > 1) choice(target, dottedPath);
+            applySavedVariant(dottedPath, found->name, false, mine);
+        }
+    }
+}
+
+Object Serializer::snapshot(NodeId owner, bool includeResourceChoices) const {
     Object result;
     for (const auto id : nodes_.exports.owned(owner)) {
         const auto* entry = nodes_.exports.get(id);
-        if (!entry || entry->kind != ExportKind::Param ||
-            entry->accessor && (choices_.contains(id) || nodes_.exports.rules(id).choices.empty()))
+        if (!entry || entry->kind != ExportKind::Param) continue;
+        const auto choiceEntry = choices_.find(id);
+        if (choiceEntry != choices_.end()) {
+            if (!includeResourceChoices || choiceEntry->second.receiver == InvalidNodeId) continue;
+        } else if (entry->accessor && nodes_.exports.rules(id).choices.empty()) {
             continue;
+        }
         try {
             result.insert_or_assign(entry->name, captureBaseline(id).setting);
         } catch (const std::exception&) {} // unreadable: not saved
     }
+    const auto fvType = nodes_.blueprints.find<FileVariants>();
     for (const auto child : nodes_.registry.children(owner)) {
         const auto& node = nodes_.registry.require(child);
-        if (node.state != NodeState::Active || node.name.empty()) continue;
-        auto inner = snapshot(child);
+        if (node.state != NodeState::Active) continue;
+        if (fvType != InvalidBlueprintId && isType(child, fvType)) continue;
+        auto inner = snapshot(child, includeResourceChoices);
+        const auto written = tables_.find(child);
+        const bool filled = written != tables_.end() && written->second.first == nodes_.registry.generation(child);
         const auto instance = projectInstances_.find(child);
-        if (instance != projectInstances_.end() && instance->second.generation == nodes_.registry.generation(child)) {
-            auto& type = result.try_emplace(instance->second.type, Object{}).first->second;
-            if (!asObject(type)) throw Error("Configuration key '{}' collides with a parameter", instance->second.type);
-            std::get<ObjectPtr>(type)->insert_or_assign(node.name, std::move(inner));
-        } else if (!inner.empty()) {
-            result.insert_or_assign(node.name, std::move(inner));
+        const bool isProjectInstance = instance != projectInstances_.end() && !node.name.empty() &&
+                                       instance->second.generation == nodes_.registry.generation(child);
+        if (inner.empty() && !isProjectInstance && !declared(child) && !filled) continue;
+        Value entry = filled && inner.empty() ? copy(written->second.second) : Value{std::move(inner)};
+        if (node.kind == NodeKind::Slot) {
+            if (nodes_.exports.find(owner, node.name) != InvalidExportId) {
+                const auto found = result.find(node.name);
+                if (found != result.end() && found->second.is<std::string>()) {
+                    const auto implementation = found->second.require<std::string>();
+                    found->second = Object{{implementation, std::move(entry)}};
+                } else if (found == result.end()) {
+                    result.emplace(node.name, std::move(entry));
+                }
+                continue;
+            }
         }
+        if (isProjectInstance) {
+            auto [group, created] = result.try_emplace(instance->second.type, Object{});
+            if (asObject(group->second))
+                std::get<ObjectPtr>(group->second)->insert_or_assign(node.name, std::move(entry));
+            continue;
+        }
+        const auto [type, name] = key(child);
+        if (type.empty() && name.empty()) continue;
+        if (type.empty() || name.empty()) {
+            const auto& k = type.empty() ? name : type;
+            result.try_emplace(k, std::move(entry));
+            continue;
+        }
+        auto [group, created] = result.try_emplace(type, Object{});
+        if (asObject(group->second)) std::get<ObjectPtr>(group->second)->try_emplace(name, std::move(entry));
     }
     return result;
 }

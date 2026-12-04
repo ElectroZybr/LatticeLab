@@ -9,7 +9,7 @@
 Lattice. Нативного кода нет: `compose.cpp` только объявляет реализации `PanelView` (`Tree`, `Inspector`, `Packages`, `Package`).
 Инспектор через общий клиент Wgui читает настройки [ParamSettings](../param-settings/README.md)
 и переопределения [Serialization](../serialization/README.md). Привязка к экспортам, выбор поля,
-откат и сохранение вариантов находятся в этом пакете.
+откат и сохранение ветки или `FileVariants` через нативный диалог находятся в этом пакете (значок сохранения в заголовке инспектора работает для любой ветки, поддерева или всего `Root`).
 
 ```text
 PanelView:Lattice-wgui::*  в ветке Wgui/catalog (`Tree`, `Inspector`, `Packages`, `Package`); params web, kind

@@ -1,5 +1,5 @@
 // Electron main process of Wgui: the local workspace pages under their own origin, no remote content.
-const { app, BrowserWindow, ipcMain, Menu, net, protocol, screen, session, sharedTexture } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, session, sharedTexture } = require("electron");
 const fs = require("fs");
 const path = require("path");
 const { pathToFileURL } = require("url");
@@ -358,6 +358,51 @@ ipcMain.handle("wgui-pixel", async (event, { x, y }) => {
   if (image.isEmpty()) return null;
   const [b, g, r] = image.resize({ width: 1, height: 1 }).toBitmap();
   return `#${[r, g, b].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+});
+
+function ensureUserDir(dir) {
+  const userRoot = path.join(root, "user");
+  const rel = path.relative(userRoot, dir);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) return [];
+  const created = [];
+  let current = userRoot;
+  const parts = rel ? rel.split(path.sep).filter(Boolean) : [];
+  for (const part of ["", ...parts]) {
+    if (part) current = path.join(current, part);
+    if (!fs.existsSync(current)) {
+      fs.mkdirSync(current);
+      created.push(current);
+    }
+  }
+  return created;
+}
+
+ipcMain.handle("wgui-save-dialog", async (event, options = {}) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const defaultPath = typeof options?.defaultPath === "string" && options.defaultPath
+    ? (path.isAbsolute(options.defaultPath) ? options.defaultPath : path.resolve(root, options.defaultPath))
+    : undefined;
+  const filters = Array.isArray(options?.filters)
+    ? options.filters
+        .filter((f) => f && typeof f.name === "string" && Array.isArray(f.extensions) && f.extensions.length)
+        .map((f) => ({ name: f.name, extensions: f.extensions.map((ext) => String(ext).replace(/^\./, "")) }))
+    : undefined;
+  const created = defaultPath ? ensureUserDir(path.dirname(defaultPath)) : [];
+  try {
+    const dialogOptions = {
+      ...(typeof options?.title === "string" && options.title ? { title: options.title } : {}),
+      ...(defaultPath ? { defaultPath } : {}),
+      ...(filters?.length ? { filters } : {}),
+    };
+    const result = win ? await dialog.showSaveDialog(win, dialogOptions) : await dialog.showSaveDialog(dialogOptions);
+    return { canceled: Boolean(result.canceled), filePath: result.filePath || null };
+  } finally {
+    for (const dir of created.reverse()) {
+      try {
+        fs.rmdirSync(dir);
+      } catch {}
+    }
+  }
 });
 
 app.whenReady().then(async () => {

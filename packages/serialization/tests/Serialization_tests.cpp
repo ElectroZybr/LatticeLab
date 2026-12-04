@@ -1506,3 +1506,133 @@ TEST(Serialization_mutationsSuppressLoadAndGroupRevert, Lattice::Fixture) {
 
     f.runtime.nodes.mutations.unobserve(token);
 }
+
+TEST(Serialization_saveConfigSubtreeAndRoot, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const auto run = nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "first");
+    auto unnamed = NodeBuild{f.root, nodes}.emplace<Settings>("");
+    unnamed.param("dt", &Settings::dt);
+    unnamed->dt = 4.5;
+    writeFile(f.directory / "packages/run/config/default.toml", "[TestRun]\nsettings.dt = 1.0\n");
+    loadProject(f, project);
+
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    const auto settings = NodeBuild{run, nodes}.require<Settings>("settings");
+    const auto dtId = nodes.exports.find(settings.id(), "dt");
+    REQUIRE(nodes.exports.set(dtId, Value{2.25}).ok());
+
+    // External subtree export leaves overrides untouched.
+    const auto exportedYaml = f.directory / "exports/settings.yaml";
+    serializer.saveConfig(static_cast<int64_t>(settings.id()), exportedYaml.string());
+    const auto exportedDoc = f.io->read(exportedYaml);
+    CHECK(exportedDoc.get("TestRun")
+              ->require<Object>()
+              .at("first")
+              .require<Object>()
+              .at("settings")
+              .require<Object>()
+              .at("dt")
+              .require<Object>()
+              .at("value")
+              .get<double>() == 2.25);
+    CHECK(serializer.overrides().at("params").require<Object>().contains(std::to_string(dtId)));
+
+    // Full Root export writes `[Lattice]` including nameless children and round-trips via load.
+    const auto rootYaml = f.directory / "exports/full-root.yaml";
+    serializer.saveConfig(static_cast<int64_t>(f.root), rootYaml.string());
+    const auto rootDoc = f.io->read(rootYaml);
+    const auto* lattice = rootDoc.get("Lattice");
+    REQUIRE(lattice != nullptr);
+    const auto& rootObj = lattice->require<Object>();
+    CHECK(rootObj.at("Settings").require<Object>().at("dt").get<double>() == 4.5);
+    CHECK(rootObj.at("TestRun")
+              .require<Object>()
+              .at("first")
+              .require<Object>()
+              .at("settings")
+              .require<Object>()
+              .at("dt")
+              .require<Object>()
+              .at("value")
+              .get<double>() == 2.25);
+
+    SerializerFixture clean(project);
+    auto& cleanNodes = clean.runtime.nodes;
+    cleanNodes.builder.add(clean.root, cleanNodes.blueprints.resolve("TestRun"), "first");
+    auto cleanUnnamed = NodeBuild{clean.root, cleanNodes}.emplace<Settings>("");
+    cleanUnnamed.param("dt", &Settings::dt);
+    clean.load(rootDoc);
+    CHECK(cleanUnnamed->dt == 4.5);
+    const auto cleanRun = cleanNodes.registry.find("first", clean.root, cleanNodes.blueprints.resolve("TestRun"));
+    const auto cleanSettings = NodeBuild{cleanRun, cleanNodes}.require<Settings>("settings");
+    CHECK(cleanSettings->dt == 2.25);
+
+    // Saving a subtree into user/config/ indexes it as a variant and clears matching overrides.
+    const auto variantFile = f.directory / "user/config/testrun/settings/custom.toml";
+    serializer.saveConfig(static_cast<int64_t>(settings.id()), variantFile.string(), "TestRun.settings");
+    REQUIRE(std::filesystem::exists(variantFile));
+    CHECK(nodes.exports.value(nodes.exports.find(run, "settings")).get<std::string>() == "custom");
+    CHECK(!serializer.overrides().at("params").require<Object>().contains(std::to_string(dtId)));
+}
+
+TEST(Serialization_saveConfigMultipleFileVariantsAndAggregatedModified, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    auto workspace = NodeBuild{f.root, nodes}.emplace<Settings>("Workspace");
+    const auto* io = f.io;
+    NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
+        "layoutVariants", "layout", std::vector<std::string>{".toml"},
+        [io, settings = workspace.get()](const std::filesystem::path& file) -> ParamResult {
+            settings->dt = io->read(file).root().at("dt").get<double>();
+            settings->iterations = 0;
+            return {};
+        },
+        FileVariants::Editing{[settings = workspace.get()] { return Document{Object{{"dt", settings->dt}}}; },
+                              [settings = workspace.get()] { return int64_t(settings->iterations); }});
+    NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
+        "bindsVariants", "binds", std::vector<std::string>{".toml"},
+        [io, settings = workspace.get()](const std::filesystem::path& file) -> ParamResult {
+            settings->untouched = int(io->read(file).root().at("binds").get<int64_t>());
+            return {};
+        },
+        FileVariants::Editing{
+            [settings = workspace.get()] { return Document{Object{{"binds", int64_t(settings->untouched)}}}; },
+            [settings = workspace.get()] { return settings->enabled ? int64_t(1) : int64_t(0); }});
+    workspace->enabled = false;
+
+    writeFile(f.directory / "packages/workspace/config/workspace/layout/standard.toml", "dt = 1.0\n");
+    writeFile(f.directory / "packages/workspace/config/workspace/binds/standard.toml", "binds = 7\n");
+    loadProject(f, project);
+
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    const auto initialTargets =
+        serializer.overrides().at("targets").require<Object>().at(std::to_string(workspace.id())).require<Array>();
+    REQUIRE(initialTargets.size() == 2);
+    CHECK(initialTargets[0].require<Object>().at("name").get<std::string>() == "binds");
+    CHECK(initialTargets[0].require<Object>().at("count").get<int64_t>() == 0);
+    CHECK(initialTargets[1].require<Object>().at("name").get<std::string>() == "layout");
+    CHECK(initialTargets[1].require<Object>().at("count").get<int64_t>() == 0);
+
+    workspace->dt = 3.5;
+    workspace->iterations = 2;
+    workspace->enabled = true;
+    const auto modified = serializer.overrides().at("modified").require<Object>();
+    CHECK(modified.at(std::to_string(workspace.id())).get<int64_t>() == 3);
+    CHECK(modified.at(std::to_string(f.root)).get<int64_t>() == 3);
+
+    const auto externalLayout = f.directory / "exports/my-layout.toml";
+    serializer.saveConfig(static_cast<int64_t>(workspace.id()), externalLayout.string(), "Workspace.layout");
+    CHECK(f.io->read(externalLayout).root().at("dt").get<double>() == 3.5);
+    CHECK(nodes.exports.value(nodes.exports.find(workspace.id(), "layout")).get<std::string>() == "standard");
+
+    const auto userLayout = f.directory / "user/config/workspace/layout/mine.toml";
+    serializer.saveConfig(static_cast<int64_t>(workspace.id()), userLayout.string(), "Workspace.layout");
+    CHECK(nodes.exports.value(nodes.exports.find(workspace.id(), "layout")).get<std::string>() == "mine");
+    CHECK(workspace->iterations == 0);
+    CHECK(workspace->dt == 3.5);
+    CHECK(serializer.overrides().at("modified").require<Object>().at(std::to_string(workspace.id())).get<int64_t>() ==
+          1);
+}

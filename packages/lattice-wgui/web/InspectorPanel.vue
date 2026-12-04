@@ -5,10 +5,11 @@ export const panel = { kind: "inspector", group: "details", title: "Inspector", 
 </script>
 
 <script setup>
+import { Save } from "lucide-vue-next";
 import { computed, onBeforeUnmount, ref, shallowReactive, watch } from "vue";
-import { client, useClient, useLocale } from "wgui";
+import { client, openContextMenu, saveFileDialog, useClient, useLocale } from "wgui";
 import ActionRow from "./ActionRow.vue";
-import { overrides, saveVariant } from "./config.js";
+import { overrides, saveConfig } from "./config.js";
 import ParamRow from "./controls/ParamRow.vue";
 
 const state = useClient();
@@ -71,20 +72,88 @@ const params = computed(() => entries.value.filter((entry) => {
 }));
 const actions = computed(() => entries.value.filter((entry) => entry.kind === "action"));
 
-// A section with variants with the user's values below it: they can become a variant of their own.
-const section = computed(() => (node.value ? overrides.sections.get(node.value.id) : null));
-const variantName = ref(null); // the name being typed, null while not saving
+const isRoot = computed(() => state.value.nodes.find((entry) => entry.id === node.value?.id)?.depth === 0);
+const nodeTargets = computed(() => (node.value ? (overrides.targets.get(node.value.id) ?? []) : []));
+const fileTargets = computed(() => nodeTargets.value.filter((item) => item.resource));
+const sectionTarget = computed(() => nodeTargets.value.find((item) => !item.resource) ?? null);
+const modifiedCount = computed(() => (node.value ? (overrides.modified.get(node.value.id) ?? 0) : 0));
+const saveTitle = computed(() =>
+  modifiedCount.value > 0
+    ? t("save.button_modified", { count: modifiedCount.value }, "Save config… ({count} modified)")
+    : t("save.button", null, "Save config…"),
+);
+
+const saving = ref(false);
 const saveError = ref(null);
-async function save() {
-  const name = variantName.value?.trim();
-  if (!name) return;
+
+function defaultPathFor(target) {
+  if (target?.defaultPath) return target.defaultPath;
+  if (isRoot.value) return "user/configs/config.yaml";
+  const parts = String(node.value?.path ?? "")
+    .split("/")
+    .slice(1)
+    .flatMap((segment) => segment.split(":"))
+    .filter(Boolean)
+    .map((segment) => segment.toLowerCase());
+  return parts.length ? `user/config/${parts.join("/")}/custom.toml` : "user/config/custom.toml";
+}
+
+function filtersFor(target) {
+  if (target?.resource && target.extensions?.length) {
+    const exts = target.extensions.map((ext) => String(ext).replace(/^\./, ""));
+    return [{ name: `${target.name} (${exts.map((e) => `*.${e}`).join(", ")})`, extensions: exts }];
+  }
+  const yaml = { name: "YAML", extensions: ["yaml", "yml"] };
+  const toml = { name: "TOML", extensions: ["toml"] };
+  const json = { name: "JSON", extensions: ["json"] };
+  return isRoot.value ? [yaml, toml, json] : [toml, yaml, json];
+}
+
+async function saveToFile(target) {
+  if (!node.value) return;
+  const picked = await saveFileDialog({
+    title: t("save.dialog_title", null, "Save configuration"),
+    defaultPath: defaultPathFor(target),
+    filters: filtersFor(target),
+  });
+  if (!picked || picked.canceled || !picked.filePath) return;
+  saving.value = true;
+  saveError.value = null;
   try {
-    await saveVariant(section.value.path, name);
-    variantName.value = null;
-    saveError.value = null;
+    await saveConfig(node.value.id, picked.filePath, target?.section ?? null);
   } catch (failure) {
     saveError.value = failure.message;
+  } finally {
+    saving.value = false;
   }
+}
+
+function onSaveClick(event) {
+  if (!fileTargets.value.length) {
+    saveToFile(sectionTarget.value);
+    return;
+  }
+  const button = event.currentTarget;
+  const rect = button.getBoundingClientRect();
+  const branchName = node.value.name || (isRoot.value ? "root" : node.value.type);
+  const items = [
+    ...fileTargets.value.map((target) => ({
+      label: target.count > 0
+        ? t("save.target_modified", { name: target.name, count: target.count }, "{name} ({count} modified)")
+        : target.name,
+      action: () => saveToFile(target),
+    })),
+    "separator",
+    {
+      label: t("save.branch", { name: branchName }, "Branch: {name}"),
+      action: () => saveToFile(sectionTarget.value),
+    },
+  ];
+  openContextMenu(
+    { x: rect.right, y: rect.bottom + 4, target: button },
+    items,
+    { label: t("save.menu", null, "Save configuration") },
+  );
 }
 
 watch(
@@ -95,6 +164,7 @@ watch(
     if (node.value?.id !== selected) {
       node.value = null;
       error.value = null;
+      saveError.value = null;
     }
     if (selected === null || !connected) return;
     try {
@@ -118,21 +188,27 @@ watch(
   <p v-else-if="!node" class="hint">{{ t("loading", null, "Loading…") }}</p>
   <div v-else :key="node.id" ref="inspector" class="inspector wgui-panel-content">
     <header>
-      <b>{{ node.name || "root" }}</b>
-      <span>{{ caption }}</span>
+      <div class="inspector-head-row">
+        <div class="inspector-head-title">
+          <b>{{ node.name || "root" }}</b>
+          <span>{{ caption }}</span>
+        </div>
+        <button
+          v-if="overrides.available"
+          type="button"
+          class="inspector-save"
+          :class="{ modified: modifiedCount > 0 }"
+          :title="saveTitle"
+          :aria-label="saveTitle"
+          :disabled="saving"
+          @click="onSaveClick"
+        >
+          <Save :size="13" aria-hidden="true" />
+        </button>
+      </div>
       <code>{{ node.path }}</code>
+      <p v-if="saveError" class="inspector-save-error error">{{ saveError }}</p>
     </header>
-    <div v-if="section" class="variant">
-      <span>{{ t("variant.changed", { count: section.count }, "Modified: {count} — not in config") }}</span>
-      <template v-if="variantName === null">
-        <button @click="variantName = ''">{{ t("variant.save_as", null, "Save as variant…") }}</button>
-      </template>
-      <form v-else class="wgui-panel-toolbar" @submit.prevent="save">
-        <input v-model="variantName" :placeholder="t('variant.name_placeholder', null, 'variant name')" autofocus @keydown.esc="variantName = null" />
-        <button type="submit" :disabled="!variantName.trim()">{{ t("variant.save", null, "Save") }}</button>
-      </form>
-      <p v-if="saveError" class="error">{{ saveError }}</p>
-    </div>
     <section v-if="params.length" class="wgui-panel-section">
       <h4>{{ t("section.params", null, "Parameters") }}</h4>
       <ParamRow v-for="entry in params" :key="entry.id" :entry="entry" :reference-target="entry.id === targetParam"
