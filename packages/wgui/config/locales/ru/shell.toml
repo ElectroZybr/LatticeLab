@@ -1,0 +1,37 @@
+[meta]
+name = "Русский"
+fallback = "en"
+
+[messages]
+"connection.no_address" = "Нет адреса runtime: запустите интерфейс из LatticeLab"
+"connection.offline" = "Нет связи"
+"connection.online" = "Runtime · {count}"
+
+"window.open_panel" = "Открыть панель"
+"window.add_panel" = "+ Панель"
+"window.return_panels" = "Вернуть панели в главное окно"
+"window.minimize" = "Свернуть"
+"window.maximize" = "Развернуть"
+"window.close" = "Закрыть"
+
+"panel.close" = "Закрыть"
+"panel.popout" = "В отдельное окно"
+"panel.popout_aria" = "Открыть группу в отдельном окне"
+
+"area.sash_title" = "Тянуть — двигать край · Ctrl — оторвать подсвеченные панели · Shift — через стыки"
+"area.corner_title" = "Тянуть — двигать обе линии"
+
+"tabs.empty.left" = "Пустое место слева"
+"tabs.empty.right" = "Пустое место справа"
+"tabs.empty.top" = "Пустое место сверху"
+"tabs.empty.bottom" = "Пустое место снизу"
+
+"tabs.kind.standard" = "Обычные"
+"tabs.kind.segments" = "Сегменты"
+"tabs.kind.title" = "Заголовок"
+"tabs.kind.icons" = "Иконки"
+
+"tabs.edge.top" = "Сверху"
+"tabs.edge.bottom" = "Снизу"
+"tabs.edge.left" = "Слева"
+"tabs.edge.right" = "Справа"

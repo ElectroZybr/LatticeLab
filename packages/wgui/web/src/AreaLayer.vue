@@ -1,5 +1,8 @@
 <script setup>
+import { useLocale } from "./locale.js";
+
 defineProps({ dock: Object });
+const { t } = useLocale("wgui", "shell");
 </script>
 
 <template>
@@ -27,14 +30,14 @@ defineProps({ dock: Object });
       class="area-sash"
       :class="[chain.axis, { held: dock.isHeld(chain) }]"
       :style="chain.axis === 'x' ? { left: `${chain.pos - 2}px`, top: `${chain.start}px`, height: `${chain.end - chain.start}px` } : { top: `${chain.pos - 2}px`, left: `${chain.start}px`, width: `${chain.end - chain.start}px` }"
-      title="Тянуть — двигать край · Ctrl — оторвать подсвеченные панели · Shift — через стыки"
+      :title="t('area.sash_title', null, 'Drag to resize · Ctrl to detach highlighted panels · Shift across junctions')"
       @pointerdown="dock.startSash(chain, $event)"
     />
     <div
       v-for="corner in dock.corners.value"
       :key="`${corner.x.pos},${corner.y.pos}`"
       class="area-corner"
-      title="Тянуть — двигать обе линии"
+      :title="t('area.corner_title', null, 'Drag to move both lines')"
       :style="{ left: `${corner.x.pos - 5}px`, top: `${corner.y.pos - 5}px` }"
       @pointerdown="dock.startCorner(corner, $event)"
     />

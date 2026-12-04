@@ -1,7 +1,7 @@
 <script setup>
 import { SlidersHorizontal, Unlink2 } from "lucide-vue-next";
 import { computed, ref, watch } from "vue";
-import { client, formatValue } from "wgui";
+import { client, formatValue, useLocale } from "wgui";
 import NumericSettings from "./NumericSettings.vue";
 import ParamEditor from "./ParamEditor.vue";
 import ParamReferences from "./ParamReferences.vue";
@@ -11,19 +11,18 @@ import { overrides, revert, revertRange } from "../config.js";
 
 const props = defineProps({ entry: Object, referenceTarget: Boolean });
 const emit = defineEmits(["navigate"]);
+const { t } = useLocale("lattice-wgui", "inspector");
 const value = computed(() => props.entry.value);
 const link = computed(() => props.entry.link ?? null);
 const hasReferences = computed(() => !link.value && props.entry.referenceCount > 0);
 const through = computed(() => link.value?.through);
 const unavailable = computed(() => Boolean(link.value && through.value?.state !== "ready"));
-const linkStatus = {
-  ready: "Источник значения",
-  broken: "Цель недоступна, показано последнее значение",
-  stale: "Источник изменился, показано последнее принятое значение",
-  incompatible: "Цель находится вне общей границы раскладки",
-};
-const linkTitle = computed(() => link.value &&
-  `${linkStatus[through.value?.state] ?? linkStatus.broken}\n${through.value?.path ?? link.value.name}`);
+const linkTitle = computed(() => {
+  if (!link.value) return null;
+  const state = through.value?.state ?? "broken";
+  const status = t(`param.link.${state}`, null, t("param.link.broken", null, "Target unavailable, showing last value"));
+  return `${status}\n${through.value?.path ?? link.value.name}`;
+});
 const error = ref(null);
 const rules = computed(() => props.entry.rules);
 const valueRules = computed(() => props.entry.effectiveRange
@@ -33,7 +32,7 @@ const fieldTitle = computed(() => {
   const { id, type, effectiveRange } = props.entry;
   if (!effectiveRange) return `#${id} · ${type}`;
   const { min, max } = valueRules.value;
-  return `Допустимый диапазон ${formatValue(min, type)}…${formatValue(max, type)}`;
+  return t("param.allowed_range", { min: formatValue(min, type), max: formatValue(max, type) }, "Allowed range {min}…{max}");
 });
 const canEditNumber = () => isNumeric(props.entry.type) && !props.entry.rules.choices;
 const editor = useNumericEditor(() => props.entry.id, canEditNumber);
@@ -51,7 +50,7 @@ async function setRange(range) {
   const current = value.value;
   const next = Math.max(range[0], Math.min(range[1], current));
   const clamp = Number.isFinite(current) && next !== current;
-  if (clamp && link.value) throw { message: "Значение связанного параметра выходит за новые границы" };
+  if (clamp && link.value) throw { message: t("param.error.linked_out_of_range", null, "Linked parameter value is outside the new bounds") };
   await client.request("set", { id: props.entry.id, value: { range, ...(clamp ? { value: next } : {}) } });
   await editor.refresh();
 }
@@ -105,7 +104,7 @@ function commit(next, initialSource) {
   }
   if (!link.value) return write("set", { value: next });
   if (!unavailable.value) return write("setLinked", { source, value: next });
-  error.value = { message: "Укажите новый путь ссылки или отвяжите параметр" };
+  error.value = { message: t("param.error.rebind_or_unlink", null, "Enter a new link path or unlink the parameter") };
 }
 </script>
 
@@ -123,15 +122,15 @@ function commit(next, initialSource) {
           v-if="link"
           type="button"
           class="revert unlink"
-          :title="`Отвязать и оставить текущее значение\n${linkTitle}`"
-          aria-label="Отвязать и оставить текущее значение"
+          :title="`${t('param.unlink', null, 'Unlink and keep current value')}\n${linkTitle}`"
+          :aria-label="t('param.unlink', null, 'Unlink and keep current value')"
           @click="write('unlink')"
         ><Unlink2 :size="14" aria-hidden="true" /></button>
         <button
           v-else-if="overrides.available && configured"
           type="button"
           class="revert"
-          :title="`Вернуть значение из конфига: ${configuredText}`"
+          :title="t('param.revert', { value: configuredText }, 'Revert to config value: {value}')"
           @click="back"
         >
           ↺
@@ -146,8 +145,8 @@ function commit(next, initialSource) {
         ref="settingsButton"
         type="button"
         class="number-settings"
-        title="Настройки числового редактора"
-        aria-label="Настройки числового редактора"
+        :title="t('param.numeric_settings', null, 'Numeric editor settings')"
+        :aria-label="t('param.numeric_settings', null, 'Numeric editor settings')"
         aria-haspopup="dialog"
         :aria-expanded="configuring"
         @click="configuring = !configuring"
@@ -168,7 +167,7 @@ function commit(next, initialSource) {
       @dismiss="closeSettings"
     />
     <div v-if="error && error.code !== 'Range'" class="error">
-      {{ error.message }}<template v-if="error.expected?.length"> · ожидается: {{ error.expected.join(", ") }}</template>
+      {{ error.message }}<template v-if="error.expected?.length"> · {{ t("param.expected", { list: error.expected.join(", ") }, "expected: {list}") }}</template>
     </div>
   </div>
 </template>

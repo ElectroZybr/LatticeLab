@@ -1,6 +1,8 @@
 <script setup>
+import { computed } from "vue";
 import { Undo2 } from "lucide-vue-next";
 import { panels, underlay } from "./registry.js";
+import { locale, panelTitle, useLocale } from "./locale.js";
 import FrameView from "./FrameView.vue";
 import WindowControls from "./WindowControls.vue";
 
@@ -15,20 +17,27 @@ defineProps({
   connection: { type: Object, default: null },
 });
 defineEmits(["open", "return"]);
+
+const { t } = useLocale("wgui", "shell");
+const panelList = computed(() =>
+  Object.entries(panels)
+    .map(([kind, panel]) => ({ kind, title: panelTitle(panel) }))
+    .sort((a, b) => a.title.localeCompare(b.title, locale.value)),
+);
 </script>
 
 <template>
   <header class="titlebar">
     <div v-if="main" class="brand">Lattice<span>Lab</span></div>
     <nav v-if="main" class="menu">
-      <button v-for="(panel, kind) in panels" :key="kind" :disabled="!ready" @click="$emit('open', kind)">{{ panel.title }}</button>
+      <button v-for="entry in panelList" :key="entry.kind" :disabled="!ready" @click="$emit('open', entry.kind)">{{ entry.title }}</button>
     </nav>
-    <select v-else class="menu-select compact" aria-label="Открыть панель" value="" @change="$emit('open', $event.target.value); $event.target.value = ''">
-      <option value="">+ Панель</option>
-      <option v-for="(panel, kind) in panels" :key="kind" :value="kind">{{ panel.title }}</option>
+    <select v-else class="menu-select compact" :aria-label="t('window.open_panel', null, 'Open panel')" value="" @change="$emit('open', $event.target.value); $event.target.value = ''">
+      <option value="">{{ t("window.add_panel", null, "+ Panel") }}</option>
+      <option v-for="entry in panelList" :key="entry.kind" :value="entry.kind">{{ entry.title }}</option>
     </select>
     <nav v-if="!main" class="menu">
-      <button title="Вернуть панели в главное окно" aria-label="Вернуть панели в главное окно" @click="$emit('return')"><Undo2 :size="14" /></button>
+      <button :title="t('window.return_panels', null, 'Return panels to main window')" :aria-label="t('window.return_panels', null, 'Return panels to main window')" @click="$emit('return')"><Undo2 :size="14" /></button>
     </nav>
     <div class="drag-space" />
     <span v-if="connection" class="connection" :class="connection.online ? 'online' : 'offline'">{{ connection.text }}</span>

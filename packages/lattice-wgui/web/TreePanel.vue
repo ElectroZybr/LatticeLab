@@ -1,14 +1,15 @@
 <script>
 import { ChevronRight, FolderTree, Search, X } from "lucide-vue-next";
 
-export const panel = { kind: "tree", group: "navigation", title: "Дерево", icon: FolderTree };
+export const panel = { kind: "tree", group: "navigation", title: "Tree", icon: FolderTree };
 </script>
 
 <script setup>
 import { computed, ref } from "vue";
-import { client, useClient } from "wgui";
+import { client, useClient, useLocale } from "wgui";
 
 const state = useClient();
+const { t } = useLocale("lattice-wgui", "tree");
 const expanded = ref(new Map());
 const filter = ref("");
 const choiceError = ref(null);
@@ -125,23 +126,23 @@ function choose(param, value) {
   <div class="tree-panel">
     <div class="tree-search">
       <Search :size="14" aria-hidden="true" />
-      <input ref="search" v-model="filter" class="filter" aria-label="Поиск по дереву" placeholder="Имя, тип или #ID" @keydown.esc="clearSearch" />
-      <button v-if="filter" type="button" title="Очистить поиск" aria-label="Очистить поиск" @click="clearSearch">
+      <input ref="search" v-model="filter" class="filter" :aria-label="t('search.aria', null, 'Search tree')" :placeholder="t('search.placeholder', null, 'Name, type, or #ID')" @keydown.esc="clearSearch" />
+      <button v-if="filter" type="button" :title="t('search.clear', null, 'Clear search')" :aria-label="t('search.clear', null, 'Clear search')" @click="clearSearch">
         <X :size="14" aria-hidden="true" />
       </button>
     </div>
     <div v-if="state.pending.length" class="pending">
       <label v-for="choice in state.pending" :key="choice.param">
-        <span>Нужен выбор: {{ choice.name }}</span>
+        <span>{{ t("pending.label", { name: choice.name }, "Choice required: {name}") }}</span>
         <select @change="choose(choice.param, $event.target.value)">
-          <option value="" selected disabled>выбрать…</option>
+          <option value="" selected disabled>{{ t("pending.choose", null, "choose…") }}</option>
           <option v-for="option in choice.options" :key="option">{{ option }}</option>
         </select>
       </label>
       <div v-if="choiceError" class="error">{{ choiceError }}</div>
     </div>
-    <div v-if="needle && !visible.length" class="tree-empty" role="status">Ничего не найдено</div>
-    <div ref="list" class="tree-list" role="tree" aria-label="Узлы Lattice">
+    <div v-if="needle && !visible.length" class="tree-empty" role="status">{{ t("empty", null, "Nothing found") }}</div>
+    <div ref="list" class="tree-list" role="tree" :aria-label="t('list.aria', null, 'Lattice nodes')">
       <div
         v-for="(row, index) in visible"
         :key="row.node.id"
@@ -170,7 +171,7 @@ function choose(param, value) {
             class="twisty"
             :class="{ open: row.open }"
             tabindex="-1"
-            :aria-label="row.open ? 'Свернуть ветку' : 'Развернуть ветку'"
+            :aria-label="row.open ? t('branch.collapse', null, 'Collapse branch') : t('branch.expand', null, 'Expand branch')"
             @mousedown.prevent
             @click.stop="toggle(row)"
           >

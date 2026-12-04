@@ -114,6 +114,7 @@ extern "C" void compose(NodeBuild root) {
         {"path"});
 
     auto bridge = root.emplace<Wgui::Bridge>("bridge", *io.ref().runtime(), root.id(), router, input);
+    bridge->useLocales(*io.ref().get());
     bridge.param("tick_ms", bridge->tickMs);
     bridge.param("peak_ms", bridge->peakMs);
     bridge.onMaintain(&Wgui::Bridge::tick);
@@ -131,6 +132,11 @@ extern "C" void compose(NodeBuild root) {
     workspace.param("snap_px", bridge->snapPx).setter([view = bridge.get()](int64_t px) {
         return view->setSnapPx(px);
     });
+    workspace.runtime()->exports.accessor<std::string>(
+        root.id(), "locale", [view = bridge.get()] { return view->locale(); },
+        [view = bridge.get()](const std::string& code) { return view->setLocale(code); },
+        [view = bridge.get()] { return view->localeChoices(); });
+    workspace.action("reload_locales", [view = bridge.get()](Wgui::Workspace&) { view->reloadLocales(); });
     workspace.service(&Wgui::Workspace::run, &Wgui::Workspace::requestStop);
 }
 

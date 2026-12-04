@@ -2,18 +2,19 @@
 import { Box } from "lucide-vue-next";
 
 const Source = "Graphics-wgui::Frames";
-export const panel = { kind: "scene", title: "Сцена", icon: Box, underlay: true, frames: Source };
+export const panel = { kind: "scene", title: "Scene", icon: Box, underlay: true, frames: Source };
 </script>
 
 <script setup>
 import { computed, ref, watch } from "vue";
-import { client, FrameView, useClient } from "wgui";
+import { client, FrameView, useClient, useLocale } from "wgui";
 
 // The scene in a panel: its frames and, over them, the camera of its viewport. Graphics-wgui depends on Graphics, so
 // the panel may know the viewport: the source of the panel is `frames-<panel>` (Wgui), its viewport under the scene
 // `wgui-<source>` (compose.cpp of this package).
 const props = defineProps({ panel: { type: String, required: true } });
 const state = useClient();
+const { t } = useLocale("graphics-wgui", "scene");
 const viewport = computed(() => state.value.nodes.find((node) => node.name === `wgui-frames-${props.panel}` && node.type === "Viewport")?.id);
 const camera = ref(null);
 const value = ref(null);
@@ -51,7 +52,7 @@ async function choose(event) {
 <template>
   <FrameView :area="props.panel" panel :source="Source">
     <label v-if="camera?.rules?.choices?.length">
-      {{ camera.name }}
+      {{ t("camera", null, camera.name) }}
       <select :value="value ?? ''" @change="choose">
         <option v-for="choice in camera.rules.choices" :key="choice">{{ choice }}</option>
       </select>

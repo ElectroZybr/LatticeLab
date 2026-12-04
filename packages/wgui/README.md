@@ -15,6 +15,7 @@ nlohmann/json и на Linux `libdbus-1`. Экспорты `bridge`: параме
 клиентов на host-потоке, последнего тика и самого долгого за секунду.
 Неотрицательное целое `Wgui.snap_px` задаёт расстояние притягивания при отпускании
 в CSS-пикселях, по умолчанию 8. При 0 для склейки требуется точное касание.
+Параметр `Wgui.locale` выбирает язык интерфейса из найденных локалей (по умолчанию `en`), действие `Wgui.reload_locales` принудительно перечитывает конфиги локалей.
 
 ```cpp
 struct PanelSet { std::string web; };                   // wgui/PanelSet.hpp, цель Wgui.api: папка собранного модуля панелей пакета
@@ -242,7 +243,8 @@ Bridge держит по узлу `PanelSet:<пакет>` под `catalog` на 
 | `ColorSwatch` | `color`, список цветов `colors`, `live` → `open`, `pick`, `cancel` |
 | `FloatingPanel` | `anchor`, `title`, `positionKey` → `dismiss`. Основной слот и `header-actions` |
 
-`paletteColors()` возвращает цвета текущей темы. `hexColor`, `formatValue` и `parseInput`
+`paletteColors()` возвращает цвета текущей темы. `useLocale(packageName, view)`, `locale`, `locales` и `panelTitle(panel)`
+предоставляют реактивную локализацию вьюх и заголовков панелей. `hexColor`, `formatValue` и `parseInput`
 обрабатывают значения для полей. `stepPercent`, `stepUnits`, `sliderStep`, `dragStep` и `dragSensitivity`
 помогают перевести настройки в шаг и чувствительность контролов. Панель выбирает, какие экспорты
 передать компонентам и куда отправить их изменения.
@@ -301,6 +303,21 @@ Serialization выбирает файл в `Theme/style`, мост переда�
 тем же способом. Сеть из CSS закрыта политикой страницы
 (`default-src 'self'`). В браузере сборка использует базовый CSS Wgui и `standard.css`.
 
+## Локализация
+
+Каждая вьюха держит свой набор строк в конфигах `config/locales/` своего пакета (встроенные `en` и `ru`); новые локали
+и переопределения добавляются обычными конфигами (`.toml`, `.yaml`, `.yml`, `.json` через `StdIo`) в `config/locales/`
+или `user/config/locales/` — папкой `<lang>/<пакет>/<вьюха>.toml` или одним файлом `<lang>.toml`.
+
+Секция `[messages]` хранит строки и таблицы множественного числа (`one`, `few`, `many`, `other`), секция `[meta]` —
+необязательные `name` и `fallback`. Префикс ключей выводится из пути файла: `packages/lattice-wgui/config/locales/ru/tree.toml`
+и `user/config/locales/ru/lattice-wgui/tree.toml` оба заполняют `lattice-wgui.tree.*`. Слои накладываются по приоритету
+`пакет < config/ < user/config/`, а недостающие ключи добираются по цепочке `meta.fallback` до `en`.
+
+`LocaleCatalog` периодически отслеживает изменения файлов и автоматически обновляет словарь, `Wgui.locale` и заголовки
+открытых вкладок во всех окнах без перезапуска. Вьюха обращается к строкам через `const { t } = useLocale("<пакет>", "<вьюха>")`
+(с откатом к `<пакет>.common.<ключ>` и к встроенному тексту), поддерживаются подстановки `{name}` и `Intl.PluralRules`.
+
 ## Горячие клавиши
 
 Клавиши и мышь страницы работают с экспортами через те же бинды, что и окно Shell (`config/Input/binds.toml`).
@@ -341,6 +358,7 @@ WebSocket на `127.0.0.1` на случайном порту. Подключе�
 | `addPanel` / `removePanel` | `name`, `kind` | узел панели создан или удалён |
 | `setWindow` / `removeWindow` | `name`, `state` | узел окна создан при необходимости и обновлён |
 | `invoke` | `id`, `args` | вывод действия: значения; типизированный вид — как `{"view": тип}` |
+| `locale` | — | активная локаль, `fallback`, `revision`, список доступных локалей и объединённый словарь `messages` |
 | `input` | `buttons`, `move`, `wheel` | — : `{"KeyW": true}`, `[dx, dy, x, y]`, шаги колеса |
 | `frames` | `area`, `panel`, `source`, `shared`, `width`, `height`, `hz` | `{"stream": n}`: поток кадров области открыт или изменён (пиксели устройства, частота экрана); `area` — имя окна (слой под сеткой) или панели (`panel: true`); `source` — реализация `FrameSourceAPI`, без него первая в каталоге; `shared` — страница берёт кадры в разделяемых буферах GPU; источник панели строится, когда появится её узел |
 | `shown` | `area` | — : страница показала кадр |

@@ -5,6 +5,9 @@ const positions = new Map();
 <script setup>
 import { Link2 } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { useLocale } from "../locale.js";
+
+const { t } = useLocale("wgui", "controls");
 
 defineOptions({ inheritAttrs: false });
 const props = defineProps({
@@ -162,8 +165,8 @@ function finish(event) {
       >
         <span :title="title">{{ title }}</span>
         <slot name="header-actions" />
-        <button v-if="fixed" class="floating-panel-attach" type="button" title="Привязать к полю"
-          aria-label="Привязать к полю" @click="attach"><Link2 :size="15" /></button>
+        <button v-if="fixed" class="floating-panel-attach" type="button" :title="t('floating.attach', null, 'Pin to field')"
+          :aria-label="t('floating.attach', null, 'Pin to field')" @click="attach"><Link2 :size="15" /></button>
       </header>
       <slot />
     </div>

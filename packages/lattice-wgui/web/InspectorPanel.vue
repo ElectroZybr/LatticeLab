@@ -1,17 +1,18 @@
 <script>
 import { SlidersHorizontal } from "lucide-vue-next";
 
-export const panel = { kind: "inspector", group: "details", title: "Инспектор", icon: SlidersHorizontal };
+export const panel = { kind: "inspector", group: "details", title: "Inspector", icon: SlidersHorizontal };
 </script>
 
 <script setup>
 import { computed, onBeforeUnmount, ref, shallowReactive, watch } from "vue";
-import { client, useClient } from "wgui";
+import { client, useClient, useLocale } from "wgui";
 import ActionRow from "./ActionRow.vue";
 import { overrides, saveVariant } from "./config.js";
 import ParamRow from "./controls/ParamRow.vue";
 
 const state = useClient();
+const { t } = useLocale("lattice-wgui", "inspector");
 const node = ref(null);
 const inspector = ref(null);
 const referenceTarget = ref(null);
@@ -112,9 +113,9 @@ watch(
 </script>
 
 <template>
-  <p v-if="state.selected === null" class="hint">Выберите узел в дереве</p>
+  <p v-if="state.selected === null" class="hint">{{ t("empty_selection", null, "Select a node in the tree") }}</p>
   <p v-else-if="error" class="hint error">{{ error }}</p>
-  <p v-else-if="!node" class="hint">Загрузка…</p>
+  <p v-else-if="!node" class="hint">{{ t("loading", null, "Loading…") }}</p>
   <div v-else :key="node.id" ref="inspector" class="inspector wgui-panel-content">
     <header>
       <b>{{ node.name || "root" }}</b>
@@ -122,25 +123,25 @@ watch(
       <code>{{ node.path }}</code>
     </header>
     <div v-if="section" class="variant">
-      <span>Изменено: {{ section.count }} — не в конфиге</span>
+      <span>{{ t("variant.changed", { count: section.count }, "Modified: {count} — not in config") }}</span>
       <template v-if="variantName === null">
-        <button @click="variantName = ''">Сохранить как вариант…</button>
+        <button @click="variantName = ''">{{ t("variant.save_as", null, "Save as variant…") }}</button>
       </template>
       <form v-else class="wgui-panel-toolbar" @submit.prevent="save">
-        <input v-model="variantName" placeholder="имя варианта" autofocus @keydown.esc="variantName = null" />
-        <button type="submit" :disabled="!variantName.trim()">Сохранить</button>
+        <input v-model="variantName" :placeholder="t('variant.name_placeholder', null, 'variant name')" autofocus @keydown.esc="variantName = null" />
+        <button type="submit" :disabled="!variantName.trim()">{{ t("variant.save", null, "Save") }}</button>
       </form>
       <p v-if="saveError" class="error">{{ saveError }}</p>
     </div>
     <section v-if="params.length" class="wgui-panel-section">
-      <h4>Параметры</h4>
+      <h4>{{ t("section.params", null, "Parameters") }}</h4>
       <ParamRow v-for="entry in params" :key="entry.id" :entry="entry" :reference-target="entry.id === targetParam"
         @navigate="navigateReference" />
     </section>
     <section v-if="actions.length" class="wgui-panel-section">
-      <h4>Действия</h4>
+      <h4>{{ t("section.actions", null, "Actions") }}</h4>
       <ActionRow v-for="entry in actions" :key="entry.id" :entry="entry" />
     </section>
-    <p v-if="!params.length && !actions.length" class="hint">У узла нет доступных настроек и действий</p>
+    <p v-if="!params.length && !actions.length" class="hint">{{ t("empty_exports", null, "This node has no available settings or actions") }}</p>
   </div>
 </template>

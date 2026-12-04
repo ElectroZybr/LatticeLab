@@ -1,5 +1,7 @@
 import { onBeforeUnmount, shallowRef, watch } from "vue";
-import { client, useClient } from "wgui";
+import { client, useClient, useLocale } from "wgui";
+
+const { t } = useLocale("lattice-wgui", "inspector");
 
 const defaults = { step: 0, scale: "linear", sensitivity: 0 };
 let provider;
@@ -89,7 +91,7 @@ export function useNumericEditor(id, enabled) {
     const hasEdits = edits.some(([name, value]) => value !== defaults[name]);
     if (!hasEdits && !Object.keys(entries.value).length) return;
     const profile = await resolve(id(), true);
-    if (!profile?.owner) throw { message: "Настройки редактора недоступны" };
+    if (!profile?.owner) throw { message: t("numeric.error.unavailable", null, "Editor settings are unavailable") };
     const editable = await fields(profile.owner);
     for (const [name, value] of edits) {
       const field = editable[name];

@@ -6,6 +6,7 @@
 #include "Instances.hpp"
 #include "Json.hpp"
 #include "Layout.hpp"
+#include "Locale.hpp"
 #include "Panel.hpp"
 #include "PageInput.hpp"
 #include "PanelSet.hpp"
@@ -40,6 +41,7 @@ constexpr int ProtocolVersion = 2;
 constexpr double DefaultHz = 5;
 constexpr double MaxHz = 60;
 constexpr auto StructurePeriod = std::chrono::milliseconds(250);
+constexpr auto LocalePollPeriod = std::chrono::milliseconds(500);
 constexpr auto PeakPeriod = std::chrono::seconds(1);
 
 std::string randomToken() {
@@ -102,7 +104,9 @@ struct Bridge::State {
     uint64_t layoutRevision = 0;
     int64_t layoutChanges = 0;
     Clock::time_point nextStructure{};
+    Clock::time_point nextLocalePoll{};
     Clock::time_point peakStart = Clock::now();
+    std::unique_ptr<LocaleCatalog> locales;
 
     Lattice::NodeSystem& nodes;
     ActionRouter& router;
@@ -849,6 +853,14 @@ struct Bridge::State {
         }
         if (op == "invoke")
             return inspector.invoke(request.at("id").get<Lattice::ExportId>(), request.value("args", json::array()));
+        if (op == "locale") {
+            if (locales) return locales->payload();
+            return json{{"locale", "en"},
+                        {"fallback", "en"},
+                        {"revision", 0},
+                        {"locales", json::array()},
+                        {"messages", json::object()}};
+        }
         throw Failure(json{{"code", "Protocol"}, {"message", std::format("Unknown op '{}'", op)}});
     }
 
@@ -1015,6 +1027,8 @@ struct Bridge::State {
                   {"panelSets", panelSets()},
                   {"windows", windowStates()},
                   {"styleFile", std::move(stylesheet)},
+                  {"locale", locales ? locales->current() : std::string("en")},
+                  {"localeRevision", locales ? locales->revision() : uint64_t{0}},
                   {"layout", layout},
                   {"snapPx", snapPx},
                   {"groups", std::move(groups)},
@@ -1167,6 +1181,32 @@ Document Bridge::captureLayout() const {
 
 int64_t Bridge::layoutChanges() const noexcept { return state_->layoutChanges; }
 
+void Bridge::useLocales(IOSubsystem& io, std::string fallback) {
+    state_->locales = std::make_unique<LocaleCatalog>(io, std::move(fallback));
+    state_->nextLocalePoll = {};
+    state_->nextStructure = {};
+}
+
+std::string Bridge::locale() const { return state_->locales ? state_->locales->current() : std::string("en"); }
+
+Lattice::ParamResult Bridge::setLocale(std::string_view code) {
+    if (!state_->locales) return Lattice::reject(Lattice::ParamError::Invalid, "Locales are not configured");
+    if (auto result = state_->locales->select(code); !result) return result;
+    state_->nextStructure = {};
+    return {};
+}
+
+std::vector<std::string> Bridge::localeChoices() const {
+    return state_->locales ? state_->locales->choices() : std::vector<std::string>{"en"};
+}
+
+void Bridge::reloadLocales() {
+    if (!state_->locales) return;
+    state_->locales->reload();
+    state_->rulesChanged = true;
+    state_->nextStructure = {};
+}
+
 std::optional<Platform::WindowBox> Bridge::windowBox(const std::string& name) const {
     const auto id = state_->instances.child("Window", name);
     if (!id) return std::nullopt;
@@ -1198,6 +1238,13 @@ std::chrono::steady_clock::duration Bridge::period() const {
 
 void Bridge::tick() {
     const auto start = Clock::now();
+    if (state_->locales && start >= state_->nextLocalePoll) {
+        state_->nextLocalePoll = start + LocalePollPeriod;
+        if (state_->locales->poll()) {
+            state_->rulesChanged = true;
+            state_->nextStructure = {};
+        }
+    }
     for (auto& event : state_->transport.receive()) {
         if (event.kind == Transport::Event::Kind::Connected) {
             if (state_->clients.empty()) state_->dropStaleSources();

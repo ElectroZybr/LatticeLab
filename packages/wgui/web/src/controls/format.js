@@ -1,8 +1,10 @@
+import { translate } from "../locale.js";
+
 export function parseInput(text, type) {
   if (type === "string") return text;
   const number = Number(text);
   if (text.trim() === "" || !Number.isFinite(number) || (type === "int" && !Number.isInteger(number)))
-    throw { message: "Некорректное число" };
+    throw { message: translate("wgui.controls", "number.invalid", null, "Invalid number") };
   return number;
 }
 

@@ -2,6 +2,9 @@
 import { onBeforeUnmount, ref } from "vue";
 import ValueInput from "./ValueInput.vue";
 import { roundGesture } from "./format.js";
+import { useLocale } from "../locale.js";
+
+const { t } = useLocale("wgui", "controls");
 
 const props = defineProps({
   value: Number, min: Number, max: Number, integer: Boolean, step: { type: Number, default: 0 },
@@ -124,7 +127,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="number-drag" :class="{ dragging: preview !== null }"
-    :title="commitOnRelease ? 'Применить при отпускании. Alt — точнее, Shift — быстрее' : 'Потяните для изменения. Alt — точнее, Shift — быстрее'"
+    :title="commitOnRelease ? t('number_drag.release', null, 'Apply on release. Alt for fine, Shift for fast') : t('number_drag.live', null, 'Drag to change. Alt for fine, Shift for fast')"
     @pointerdown="start" @pointermove="move" @pointerup="finish" @pointercancel="finish" @lostpointercapture="finish">
     <span v-if="label" class="number-drag-handle" aria-hidden="true">{{ label }}</span>
     <ValueInput

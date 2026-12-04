@@ -9,5 +9,6 @@ export { default as ValueInput } from "../controls/ValueInput.vue";
 export { formatValue, hexColor, parseInput } from "../controls/format.js";
 export { dragSensitivity, dragStep, sliderStep, stepPercent, stepUnits } from "../controls/numberScale.js";
 export { paletteColors } from "../theme.js";
+export { locale, locales, panelTitle, useLocale } from "../locale.js";
 // The frames of a source drawn on the GPU, with its settings over them.
 export { default as FrameView } from "../FrameView.vue";
