@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { headerDirectionAction, headerNavigationAction, moveFocusWithin, pickCyclicTarget, pickDirectionalTarget } from "../src/panelFocus.js";
+
+function rect(left, top, width, height) {
+  return { left, top, right: left + width, bottom: top + height, width, height };
+}
+
+test("pickDirectionalTarget chooses nearest aligned group or scene across directions", () => {
+  const targets = [
+    { id: "tree", rect: rect(0, 0, 260, 400) },
+    { id: "inspector", rect: rect(0, 400, 260, 400) },
+    { id: "scene", rect: rect(260, 0, 740, 620) },
+    { id: "activity", rect: rect(260, 620, 740, 180) },
+  ];
+
+  assert.equal(pickDirectionalTarget(targets, "tree", "down")?.id, "inspector");
+  assert.equal(pickDirectionalTarget(targets, "inspector", "up")?.id, "tree");
+  assert.equal(pickDirectionalTarget(targets, "tree", "right")?.id, "scene");
+  assert.equal(pickDirectionalTarget(targets, "inspector", "right")?.id, "scene");
+  assert.equal(pickDirectionalTarget(targets, "scene", "down")?.id, "activity");
+  assert.equal(pickDirectionalTarget(targets, "activity", "up")?.id, "scene");
+  assert.equal(pickDirectionalTarget(targets, "scene", "left")?.id, "tree");
+  assert.equal(pickDirectionalTarget(targets, "activity", "left")?.id, "inspector");
+  assert.equal(pickDirectionalTarget(targets, "tree", "left"), null);
+  assert.equal(pickDirectionalTarget(targets, "scene", "right"), null);
+});
+
+test("pickDirectionalTarget prefers overlapping neighbors over diagonal ones", () => {
+  const targets = [
+    { id: "leftTop", rect: rect(0, 0, 200, 300) },
+    { id: "leftBottom", rect: rect(0, 300, 200, 300) },
+    { id: "center", rect: rect(200, 150, 400, 300) },
+  ];
+  assert.equal(pickDirectionalTarget(targets, "leftBottom", "right")?.id, "center");
+  assert.equal(pickDirectionalTarget(targets, "leftTop", "right")?.id, "center");
+});
+
+test("pickCyclicTarget walks targets in reading order forward and backward", () => {
+  const targets = [
+    { id: "activity", rect: rect(260, 620, 740, 180) },
+    { id: "scene", rect: rect(260, 0, 740, 620) },
+    { id: "inspector", rect: rect(0, 400, 260, 400) },
+    { id: "tree", rect: rect(0, 0, 260, 400) },
+  ];
+
+  assert.equal(pickCyclicTarget(targets, null, 1)?.id, "tree");
+  assert.equal(pickCyclicTarget(targets, null, -1)?.id, "activity");
+  assert.equal(pickCyclicTarget(targets, "tree", 1)?.id, "scene");
+  assert.equal(pickCyclicTarget(targets, "scene", 1)?.id, "inspector");
+  assert.equal(pickCyclicTarget(targets, "inspector", 1)?.id, "activity");
+  assert.equal(pickCyclicTarget(targets, "activity", 1)?.id, "tree");
+  assert.equal(pickCyclicTarget(targets, "tree", -1)?.id, "activity");
+});
+
+test("headerNavigationAction maps strip edges and inward arrow across all four sides", () => {
+  assert.equal(headerNavigationAction("top", "ArrowLeft"), "prev");
+  assert.equal(headerNavigationAction("top", "ArrowRight"), "next");
+  assert.equal(headerNavigationAction("top", "ArrowDown"), "enter");
+  assert.equal(headerNavigationAction("top", "ArrowUp"), null);
+
+  assert.equal(headerNavigationAction("bottom", "ArrowLeft"), "prev");
+  assert.equal(headerNavigationAction("bottom", "ArrowRight"), "next");
+  assert.equal(headerNavigationAction("bottom", "ArrowUp"), "enter");
+  assert.equal(headerNavigationAction("bottom", "ArrowDown"), null);
+
+  assert.equal(headerNavigationAction("left", "ArrowUp"), "prev");
+  assert.equal(headerNavigationAction("left", "ArrowDown"), "next");
+  assert.equal(headerNavigationAction("left", "ArrowRight"), "enter");
+  assert.equal(headerNavigationAction("left", "ArrowLeft"), null);
+
+  assert.equal(headerNavigationAction("right", "ArrowUp"), "prev");
+  assert.equal(headerNavigationAction("right", "ArrowDown"), "next");
+  assert.equal(headerNavigationAction("right", "ArrowLeft"), "enter");
+  assert.equal(headerNavigationAction("right", "ArrowRight"), null);
+
+  assert.equal(headerNavigationAction("left", "Home"), "first");
+  assert.equal(headerNavigationAction("top", "End"), "last");
+  assert.equal(headerDirectionAction("top", "down"), "enter");
+  assert.equal(headerDirectionAction("left", "down"), "next");
+  assert.equal(headerDirectionAction("left", "up"), "prev");
+});
+
+test("pickDirectionalTarget moves between panel headers and content targets seamlessly", () => {
+  const targets = [
+    { id: "tree:header", kind: "header", rect: rect(0, 0, 260, 30) },
+    { id: "tree:content", kind: "group", rect: rect(0, 30, 260, 370) },
+    { id: "inspector:header", kind: "header", rect: rect(0, 400, 260, 30) },
+    { id: "inspector:content", kind: "group", rect: rect(0, 430, 260, 370) },
+    { id: "scene", kind: "scene", rect: rect(260, 0, 740, 800) },
+  ];
+
+  assert.equal(pickDirectionalTarget(targets, "tree:content", "up")?.id, "tree:header");
+  assert.equal(pickDirectionalTarget(targets, "tree:header", "down")?.id, "tree:content");
+  assert.equal(pickDirectionalTarget(targets, "tree:content", "down")?.id, "inspector:header");
+  assert.equal(pickDirectionalTarget(targets, "inspector:header", "up")?.id, "tree:content");
+  assert.equal(pickDirectionalTarget(targets, "inspector:header", "down")?.id, "inspector:content");
+  assert.equal(pickDirectionalTarget(targets, "tree:header", "right")?.id, "scene");
+});
+
+test("moveFocusWithin moves focus across 2D logical controls inside a container", () => {
+  const focused = [];
+  const item = (name, x, y, w = 80, h = 24) => {
+    const el = {
+      name,
+      isConnected: true,
+      offsetParent: {},
+      disabled: false,
+      getBoundingClientRect: () => rect(x, y, w, h),
+      focus: () => focused.push(el),
+      scrollIntoView: () => {},
+    };
+    return el;
+  };
+  const chipA = item("chipA", 100, 120);
+  const chipB = item("chipB", 190, 120);
+  const branch = item("branch", 100, 170, 120, 22);
+  const items = [chipA, chipB, branch];
+  const container = {
+    contains: (el) => items.includes(el),
+    querySelectorAll: () => items,
+  };
+
+  assert.equal(moveFocusWithin(container, chipA, "right"), true);
+  assert.equal(focused.at(-1), chipB);
+  assert.equal(moveFocusWithin(container, chipB, "left"), true);
+  assert.equal(focused.at(-1), chipA);
+  assert.equal(moveFocusWithin(container, chipA, "down"), true);
+  assert.equal(focused.at(-1), branch);
+  assert.equal(moveFocusWithin(container, branch, "up"), true);
+  assert.equal(focused.at(-1), chipA);
+  assert.equal(moveFocusWithin(container, branch, "down"), false);
+});
+
+test("pickDirectionalTarget uses recency, skips headers, and defaults to top-most stacked panel", () => {
+  const targets = [
+    { id: "tree:header", kind: "header", rect: rect(0, 0, 260, 30) },
+    { id: "tree:content", kind: "group", rect: rect(0, 30, 260, 290) },
+    { id: "inspector:header", kind: "header", rect: rect(0, 320, 260, 30) },
+    { id: "inspector:content", kind: "group", rect: rect(0, 350, 260, 450) },
+    { id: "scene", kind: "scene", rect: rect(260, 0, 740, 800) },
+  ];
+
+  assert.equal(pickDirectionalTarget(targets, "scene", "left")?.id, "tree:content");
+
+  const inspectorRecent = new Map([
+    ["tree:content", 1],
+    ["inspector:content", 5],
+  ]);
+  assert.equal(pickDirectionalTarget(targets, "scene", "left", { recency: inspectorRecent })?.id, "inspector:content");
+
+  const treeRecent = new Map([
+    ["tree:content", 6],
+    ["inspector:content", 5],
+  ]);
+  assert.equal(pickDirectionalTarget(targets, "scene", "left", { recency: treeRecent })?.id, "tree:content");
+
+  const grazingTargets = [
+    { id: "bottomLeft", kind: "group", rect: rect(0, 300, 260, 300) },
+    { id: "topRight", kind: "group", rect: rect(260, 0, 400, 310) },
+    { id: "bottomRight", kind: "group", rect: rect(260, 310, 400, 290) },
+  ];
+  assert.equal(pickDirectionalTarget(grazingTargets, "bottomLeft", "right")?.id, "bottomRight");
+});

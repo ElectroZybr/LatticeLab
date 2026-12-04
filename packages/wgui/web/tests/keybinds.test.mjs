@@ -10,6 +10,7 @@ import {
   routerBinds,
   syncRouterBinds,
   watchWebKeybinds,
+  WebNavVerbs,
 } from "../src/controls/keybinds.js";
 
 test("parseTriggerExpression and matchesKeyEvent handle Mod alias, lists, and layout-independent codes", () => {
@@ -165,6 +166,72 @@ test("syncRouterBinds mirrors snapshot binds and clears on disconnect or stop", 
   emit();
   assert.equal(routerBinds.value.size, 0);
   assert.equal(effectiveBind("copy"), "Mod+KeyC");
+
+  stop();
+  routerBinds.value = new Map();
+});
+
+test("WebNavVerbs have defaults, are skipped by hasRuntimeKeyBind, and invoke watchWebKeybinds callback", () => {
+  closeContextMenu();
+  routerBinds.value = new Map([
+    ["focus_right", "Alt+ArrowRight"],
+    ["focus_next_panel", "F6"],
+    ["focus_search", "Mod+KeyF"],
+    ["quit", "Mod+KeyQ"],
+  ]);
+  assert.equal(WebNavVerbs.includes("focus_right"), true);
+  assert.equal(effectiveBind("focus_left"), "Alt+ArrowLeft");
+  assert.equal(effectiveBind("focus_next_panel"), "F6");
+  assert.equal(
+    hasRuntimeKeyBind({ code: "ArrowRight", altKey: true, ctrlKey: false, shiftKey: false, metaKey: false }, { navigator: { userAgent: "Linux" } }),
+    false,
+  );
+  assert.equal(
+    hasRuntimeKeyBind({ code: "F6", altKey: false, ctrlKey: false, shiftKey: false, metaKey: false }, { navigator: { userAgent: "Linux" } }),
+    false,
+  );
+
+  const actions = [];
+  const listeners = new Map();
+  const fakeWindow = {
+    navigator: { userAgent: "Linux" },
+    addEventListener: (name, fn, capture) => listeners.set(`${name}:${capture}`, fn),
+    removeEventListener: (name, _fn, capture) => listeners.delete(`${name}:${capture}`),
+  };
+  const stop = watchWebKeybinds(fakeWindow, (verb) => {
+    actions.push(verb);
+    return true;
+  });
+  const onKeydown = listeners.get("keydown:true");
+
+  let prevented = false;
+  let stopped = false;
+  onKeydown({
+    code: "F6",
+    altKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    metaKey: false,
+    view: fakeWindow,
+    preventDefault: () => { prevented = true; },
+    stopPropagation: () => { stopped = true; },
+  });
+  assert.deepEqual(actions, ["focus_next_panel"]);
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+
+  routerBinds.value = new Map([["focus_next_panel", ""]]);
+  onKeydown({
+    code: "F6",
+    altKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    metaKey: false,
+    view: fakeWindow,
+    preventDefault: () => {},
+    stopPropagation: () => {},
+  });
+  assert.deepEqual(actions, ["focus_next_panel"]);
 
   stop();
   routerBinds.value = new Map();

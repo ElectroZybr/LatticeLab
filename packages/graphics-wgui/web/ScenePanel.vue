@@ -52,7 +52,7 @@ async function choose(event) {
 <template>
   <FrameView :area="props.panel" panel :source="Source">
     <label v-if="camera?.rules?.choices?.length">
-      {{ t("camera", null, camera.name) }}
+      {{ t("camera") }}
       <select :value="value ?? ''" @change="choose">
         <option v-for="choice in camera.rules.choices" :key="choice">{{ choice }}</option>
       </select>

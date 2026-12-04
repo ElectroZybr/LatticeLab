@@ -132,7 +132,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="number-drag" :class="{ dragging: preview !== null }"
-    :title="commitOnRelease ? t('number_drag.release', null, 'Apply on release. Alt for fine, Shift for fast') : t('number_drag.live', null, 'Drag to change. Alt for fine, Shift for fast')"
+    :title="commitOnRelease ? t('number_drag.release') : t('number_drag.live')"
     @pointerdown="start" @pointermove="move" @pointerup="finish" @pointercancel="finish" @lostpointercapture="finish">
     <span v-if="label" class="number-drag-handle" aria-hidden="true">{{ label }}</span>
     <ValueInput

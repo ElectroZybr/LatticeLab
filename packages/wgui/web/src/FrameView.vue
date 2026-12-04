@@ -196,7 +196,7 @@ onUnmounted(() => {
 
 <template>
   <div class="overlaid">
-    <canvas ref="canvas" class="scene" :style="shown ? undefined : { opacity: 0 }" @pointermove="move" @pointerleave="leave" />
+    <canvas ref="canvas" tabindex="-1" class="scene" :style="shown ? undefined : { opacity: 0 }" @pointerdown="canvas?.focus({ preventScroll: true })" @pointermove="move" @pointerleave="leave" />
     <div v-if="$slots.default" class="overlay-bar"><slot /></div>
   </div>
 </template>

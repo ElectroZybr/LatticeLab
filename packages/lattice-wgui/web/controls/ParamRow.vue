@@ -1,7 +1,7 @@
 <script setup>
 import { SlidersHorizontal, Unlink2 } from "lucide-vue-next";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { client, formatValue, useLocale } from "wgui";
+import { client, formatValue, rowControlsOf, useLocale } from "wgui";
 import NumericSettings from "./NumericSettings.vue";
 import ParamEditor from "./ParamEditor.vue";
 import ParamReferences from "./ParamReferences.vue";
@@ -9,7 +9,7 @@ import { isNumeric } from "./paramInput.js";
 import { useNumericEditor } from "./editors.js";
 import { overrides, revert, revertRange } from "../config.js";
 
-const props = defineProps({ entry: Object, referenceTarget: Boolean });
+const props = defineProps({ entry: Object, referenceTarget: Boolean, tabStop: Boolean });
 const emit = defineEmits(["navigate"]);
 const { t } = useLocale("lattice-wgui", "inspector");
 const value = computed(() => props.entry.value);
@@ -17,11 +17,11 @@ const link = computed(() => props.entry.link ?? null);
 const hasReferences = computed(() => !link.value && props.entry.referenceCount > 0);
 const through = computed(() => link.value?.through);
 const unavailable = computed(() => Boolean(link.value && through.value?.state !== "ready"));
+const LinkStates = new Set(["ready", "broken", "stale", "incompatible"]);
 const linkTitle = computed(() => {
   if (!link.value) return null;
-  const state = through.value?.state ?? "broken";
-  const status = t(`param.link.${state}`, null, t("param.link.broken", null, "Target unavailable, showing last value"));
-  return `${status}\n${through.value?.path ?? link.value.name}`;
+  const state = LinkStates.has(through.value?.state) ? through.value.state : "broken";
+  return `${t(`param.link.${state}`)}\n${through.value?.path ?? link.value.name}`;
 });
 const error = ref(null);
 const rules = computed(() => props.entry.rules);
@@ -32,7 +32,7 @@ const fieldTitle = computed(() => {
   const { id, type, effectiveRange } = props.entry;
   if (!effectiveRange) return `#${id} · ${type}`;
   const { min, max } = valueRules.value;
-  return t("param.allowed_range", { min: formatValue(min, type), max: formatValue(max, type) }, "Allowed range {min}…{max}");
+  return t("param.allowed_range", { min: formatValue(min, type), max: formatValue(max, type) });
 });
 const canEditNumber = () => isNumeric(props.entry.type) && !props.entry.rules.choices;
 const editor = useNumericEditor(() => props.entry.id, canEditNumber);
@@ -55,7 +55,7 @@ async function setRange(range) {
   const current = value.value;
   const next = Math.max(range[0], Math.min(range[1], current));
   const clamp = Number.isFinite(current) && next !== current;
-  if (clamp && link.value) throw { message: t("param.error.linked_out_of_range", null, "Linked parameter value is outside the new bounds") };
+  if (clamp && link.value) throw { message: t("param.error.linked_out_of_range") };
   await client.request("set", { id: props.entry.id, value: { range, ...(clamp ? { value: next } : {}) } });
   await editor.refresh();
 }
@@ -154,7 +154,7 @@ function commit(next, initialSource) {
     return write("set", { value: next });
   }
   if (unavailable.value) {
-    error.value = { message: t("param.error.rebind_or_unlink", null, "Enter a new link path or unlink the parameter") };
+    error.value = { message: t("param.error.rebind_or_unlink") };
     return;
   }
   if (gesture && Number.isFinite(next)) {
@@ -166,11 +166,77 @@ function commit(next, initialSource) {
   if (!link.value) return write("set", fields);
   return write("setLinked", { source, ...fields });
 }
+function onRowKeydown(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const row = event.currentTarget;
+  if (event.target === row) {
+    if (event.key === "Enter") {
+      const checkbox = row.querySelector('.value input[type="checkbox"]');
+      if (checkbox) {
+        event.preventDefault();
+        checkbox.click();
+        return;
+      }
+      const select = row.querySelector(".value .wgui-select");
+      if (select) {
+        event.preventDefault();
+        select.click();
+        return;
+      }
+      const textInput = row.querySelector('.value input[type="text"], .value input:not([type])');
+      const fallback = rowControlsOf(row)[0];
+      const control = textInput ?? fallback;
+      if (control) {
+        event.preventDefault();
+        control.focus({ preventScroll: true });
+        control.select?.();
+      }
+      return;
+    }
+    if (event.key === " ") {
+      const checkbox = row.querySelector('.value input[type="checkbox"]');
+      if (checkbox) {
+        event.preventDefault();
+        checkbox.click();
+        return;
+      }
+      const select = row.querySelector(".value .wgui-select");
+      if (select) {
+        event.preventDefault();
+        select.click();
+        return;
+      }
+      const slider = row.querySelector('.value input[type="range"]');
+      if (slider) {
+        event.preventDefault();
+        slider.focus({ preventScroll: true });
+        return;
+      }
+      const swatch = row.querySelector(".value button.swatch");
+      if (swatch) {
+        event.preventDefault();
+        swatch.click();
+        return;
+      }
+      const input = row.querySelector('.value input:not([type="hidden"])');
+      if (input) {
+        event.preventDefault();
+        input.focus({ preventScroll: true });
+        input.select?.();
+      }
+    }
+    return;
+  }
+  if (event.key === "Enter" && event.target.matches?.('input[type="text"]')) {
+    queueMicrotask(() => row.focus({ preventScroll: true }));
+  }
+}
 </script>
 
 <template>
-  <div class="row wgui-field" :data-param-id="entry.id" :tabindex="referenceTarget ? -1 : undefined"
-    :class="{ invalid: error, 'linked-param': link, 'broken-param': unavailable }">
+  <div class="row wgui-field wgui-row" :data-export-id="entry.id" :data-param-id="entry.id" :tabindex="tabStop ? 0 : -1"
+    :class="{ invalid: error, 'linked-param': link, 'broken-param': unavailable }"
+    @keydown="onRowKeydown">
     <div class="param-label">
       <label class="param-name" :title="fieldTitle">{{ entry.name }}</label>
       <ParamReferences v-if="hasReferences" :id="entry.id" :name="entry.name" :count="entry.referenceCount"
@@ -181,16 +247,18 @@ function commit(next, initialSource) {
         <button
           v-if="link"
           type="button"
-          class="revert unlink"
-          :title="`${t('param.unlink', null, 'Unlink and keep current value')}\n${linkTitle}`"
-          :aria-label="t('param.unlink', null, 'Unlink and keep current value')"
+          class="revert unlink wgui-ghost-btn"
+          data-focus-slot="revert"
+          :title="`${t('param.unlink')}\n${linkTitle}`"
+          :aria-label="t('param.unlink')"
           @click="write('unlink')"
         ><Unlink2 :size="14" aria-hidden="true" /></button>
         <button
           v-else-if="overrides.available && configured"
           type="button"
-          class="revert"
-          :title="t('param.revert', { value: configuredText }, 'Revert to config value: {value}')"
+          class="revert wgui-ghost-btn"
+          data-focus-slot="revert"
+          :title="t('param.revert', { value: configuredText })"
           @click="back"
         >
           ↺
@@ -204,9 +272,10 @@ function commit(next, initialSource) {
         v-if="editor.available.value"
         ref="settingsButton"
         type="button"
-        class="number-settings"
-        :title="t('param.numeric_settings', null, 'Numeric editor settings')"
-        :aria-label="t('param.numeric_settings', null, 'Numeric editor settings')"
+        class="number-settings wgui-ghost-btn"
+        data-focus-slot="settings"
+        :title="t('param.numeric_settings')"
+        :aria-label="t('param.numeric_settings')"
         aria-haspopup="dialog"
         :aria-expanded="configuring"
         @click="configuring = !configuring"
@@ -227,7 +296,7 @@ function commit(next, initialSource) {
       @dismiss="closeSettings"
     />
     <div v-if="error && error.code !== 'Range'" class="error">
-      {{ error.message }}<template v-if="error.expected?.length"> · {{ t("param.expected", { list: error.expected.join(", ") }, "expected: {list}") }}</template>
+      {{ error.message }}<template v-if="error.expected?.length"> · {{ t("param.expected", { list: error.expected.join(", ") }) }}</template>
     </div>
   </div>
 </template>

@@ -250,17 +250,18 @@ Bridge держит по узлу `PanelView:<пакет::панель>` под 
 
 | Компонент | Свойства и события |
 | --- | --- |
+| `Select` | `modelValue`, `options`, `placeholder`, `disabled`, `title`, `ariaLabel` → `update:modelValue`, `change` |
 | `NumberSlider` | `value`, `min`, `max`, `stepPercent`, `scale`, `integer` → `commit` при движении |
 | `NumberDrag` | `value`, `min`, `max`, `step`, `sensitivity` в единицах за пиксель, `integer`, `parse` → `commit`, `invalid` |
 | `ValueInput` | `value`, `type`, `width`, `text`, необязательный разбор `parse(text, type)` → `commit`, `invalid` по Enter или при выходе из поля |
 | `ColorSwatch` | `color`, список цветов `colors`, `live` → `open`, `pick`, `cancel` |
-| `ContextMenu` | `x`, `y`, `items` (`{ label, action, disabled, shortcut, checked, danger }` или `"separator"`), `target`, `label` → `select`, `dismiss` |
+| `ContextMenu` | `x`, `y`, `items` (`{ label, action, disabled, shortcut, checked, danger }` или `"separator"`), `target`, `label`, `minWidth`, `initialIndex`, `anchor` → `select`, `dismiss` |
 | `FloatingPanel` | `anchor`, `title`, `positionKey` → `dismiss`. Основной слот и `header-actions` |
 
 `openContextMenu(source, items, options)` и `closeContextMenu()` открывают и закрывают общее контекстное окно оболочки из панели по событию или координатам; для полей ввода и выделенного текста по правому клику открывается базовое меню редактирования (Вырезать, Копировать, Вставить, Выделить всё), если событие не обработано панелью.
 `effectiveBind(verb)` и `formatShortcut(expression, options)` возвращают действующий бинд (из `Wgui/router` или встроенных веб-умолчаний для `cut`, `copy`, `paste`, `select_all`) и строку сочетания клавиш под текущую ОС.
 `paletteColors()` возвращает цвета текущей темы. `useLocale(packageName, view)`, `locale`, `locales` и `panelTitle(panel)`
-предоставляют реактивную локализацию вьюх и заголовков панелей. `saveFileDialog(options)` открывает нативный диалог выбора пути сохранения в Electron. `hexColor`, `formatValue` и `parseInput`
+предоставляют реактивную локализацию вьюх и заголовков панелей. `usePanelFocus(rootRef, { focus, search })` регистрирует вход фокуса и поиска для панели в общем механизме навигации (и автоматически переносит фокус внутрь при отложенном монтировании содержимого). `useRowNavigation(options)` реализует для списков и инспекторов roving `tabindex`, стрелочную навигацию, сохранение колонки контролов (`data-focus-slot`) и восстановление фокуса при исчезновении кнопки (например, `↺`); также экспортируются `rowControlsOf`, `stepRowControl` и `moveFocusWithin`. `revealPanel(kind, { open, focus })` показывает панель, не забирая активную группу без `focus: true`. `saveFileDialog(options)` открывает нативный диалог выбора пути сохранения в Electron. `hexColor`, `formatValue` и `parseInput`
 обрабатывают значения для полей. `stepPercent`, `stepUnits`, `sliderStep`, `dragStep` и `dragSensitivity`
 помогают перевести настройки в шаг и чувствительность контролов. Панель выбирает, какие экспорты
 передать компонентам и куда отправить их изменения.
@@ -269,7 +270,8 @@ Bridge держит по узлу `PanelView:<пакет::панель>` под 
 
 Для содержимого панели используйте `wgui-panel-content`, для группы полей — `wgui-panel-section`,
 для строки с подписью — `wgui-field`. `wgui-panel-toolbar` раскладывает кнопки и поля в строку
-с переносом. `hint` и `error` дают общие стили подсказок и ошибок. Инспектор `Lattice-wgui`
+с переносом. `wgui-row` (+ `.selected`), `wgui-icon-btn`, `wgui-ghost-btn`, `wgui-switch` (с `.wgui-switch-thumb`),
+`wgui-chip`, `wgui-segments` и `wgui-link-btn` дают готовые элементы с темами и раздельным hover/focus для мыши и клавиатуры. `hint` и `error` дают общие стили подсказок и ошибок. Инспектор `Lattice-wgui`
 использует этот же каркас.
 
 ```vue
@@ -332,7 +334,7 @@ Serialization выбирает файл в `Theme/style`, мост переда�
 
 `LocaleCatalog` периодически отслеживает изменения файлов и автоматически обновляет словарь, `Wgui.locale` и заголовки
 открытых вкладок во всех окнах без перезапуска. Вьюха обращается к строкам через `const { t } = useLocale("<пакет>", "<вьюха>")`
-(с откатом к `<пакет>.common.<ключ>` и к встроенному тексту), поддерживаются подстановки `{name}` и `Intl.PluralRules`.
+(с откатом к `<пакет>.common.<ключ>`, без перевода возвращается сам ключ), поддерживаются подстановки `{name}` и `Intl.PluralRules`.
 
 ## Горячие клавиши
 
@@ -340,12 +342,13 @@ Serialization выбирает файл в `Theme/style`, мост переда�
 `verb`, `triggers`, `mode`, `op`, `delta`) и действиями `add` / `edit` / `remove`. Набор биндов
 управляется через `FileVariants` (`Wgui.binds` — `packages/wgui/config/wgui/binds/standard.toml`,
 `config/wgui/binds/*.toml`, `user/config/wgui/binds/*.toml`, с откатом и сохранением варианта).
-Стандартные веб-бинды редактирования (`cut`, `copy`, `paste`, `select_all`) объявлены в
+Стандартные веб-бинды редактирования (`cut`, `copy`, `paste`, `select_all`) и навигации фокуса (`focus_left`, `focus_right`,
+`focus_up`, `focus_down`, `focus_next_panel`, `focus_prev_panel`, `next_tab`, `prev_tab`, `focus_search`) объявлены в
 `packages/wgui/config/wgui/binds/standard.toml` (при пустой строке `""` сочетание отвязывается и
-подавляется, а без подключения к runtime действуют те же веб-умолчания `Mod+KeyX/C/V/A`).
+подавляется, а без подключения к runtime действуют те же веб-умолчания: `Mod+KeyX/C/V/A`, `Alt+Arrow*`, `F6`/`Shift+F6`, `Mod+PageUp/PageDown`, `Mod+KeyF`).
 `Bridge` передаёт живую карту `binds` в снимке состояния; `web/src/controls/keybinds.js`
-синхронизирует её со страницы, обновляет подписи в `ContextMenu` и исполняет редактирование
-синхронно на `keydown`.
+синхронизирует её со страницы, обновляет подписи в `ContextMenu` и исполняет редактирование и навигацию между панелями и сценой
+синхронно на `keydown`. `web/src/panelFocus.js` запоминает последний сфокусированный элемент каждой панели и выбирает ближайшую цель по геометрии групп; шапка группы и контент панели образуют отдельные зоны фокуса (`Esc` поднимает фокус на вкладки, где стрелки по оси полосы, `Space`, `Enter` и `Delete` переключают, сворачивают, раскрывают или закрывают вкладки, включая свёрнутые полоски).
 
 Клавиши и мышь страницы работают с экспортами через те же бинды (`Wgui/binds`).
 Страница (`web/src/input.js`) слушает обычные события DOM — в браузере это работает так же — и отправляет командой

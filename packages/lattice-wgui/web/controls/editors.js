@@ -91,7 +91,7 @@ export function useNumericEditor(id, enabled) {
     const hasEdits = edits.some(([name, value]) => value !== defaults[name]);
     if (!hasEdits && !Object.keys(entries.value).length) return;
     const profile = await resolve(id(), true);
-    if (!profile?.owner) throw { message: t("numeric.error.unavailable", null, "Editor settings are unavailable") };
+    if (!profile?.owner) throw { message: t("numeric.error.unavailable") };
     const editable = await fields(profile.owner);
     for (const [name, value] of edits) {
       const field = editable[name];

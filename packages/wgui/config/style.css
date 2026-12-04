@@ -47,10 +47,17 @@
   .dv-groupview.background-hole { box-shadow: none; --dv-group-view-background-color: transparent; background: transparent; }
   .dv-groupview.background-hole .dv-content-container, .dv-groupview.background-hole .dv-vue-part { background: transparent; }
   .layered:not(.dragging) :is(.dock, .dv-popout-window) :is(.background-hole, .background-hole *) { pointer-events: none; }
+  .dv-groupview { position: relative; }
+  .wgui-panel:focus, .scene:focus { outline: none; }
   .dv-tab { position: relative; padding: 0; }
   /* Dockview pads a tab by its header position; the padding belongs to .panel-tab. */
   .dv-groupview .dv-tabs-container .dv-tab { padding: 0; }
-  .panel-tab { display: flex; align-items: center; height: 100%; box-sizing: border-box; white-space: nowrap; }
+  .panel-tab { position: relative; display: flex; align-items: center; height: 100%; box-sizing: border-box; white-space: nowrap; }
+  .panel-tab:focus { outline: none; }
+  .panel-tab::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
+    background: transparent; pointer-events: none;
+  }
   .panel-tab-icon { flex: none; }
   .panel-tab-close { all: unset; display: grid; place-items: center; width: 16px; height: 16px; visibility: hidden; }
   .dv-tab:hover .panel-tab-close, .dv-active-tab .panel-tab-close { visibility: visible; }
@@ -61,7 +68,6 @@
   .sliding { position: relative; overflow: hidden; }
   .sliding .dv-content-container { position: absolute; }
   .sliding .dv-tabs-and-actions-container { position: relative; z-index: 1; }
-  .dv-tab.dv-active-tab::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; }
   .header-action { all: unset; display: grid; place-items: center; width: 26px; height: 100%; cursor: pointer; }
 
   .areas-mode .dv-resize-container { border: none; border-radius: 0; box-shadow: none; }
@@ -85,14 +91,14 @@
 
   .tabs-segments .dv-tabs-and-actions-container { box-sizing: border-box; }
   .tabs-segments .dv-tab { margin-right: 2px; }
-  .tabs-segments .dv-tab.dv-active-tab::before { display: none; }
-  .tabs-title .dv-tab.dv-active-tab::before { display: none; }
+  .tabs-segments .panel-tab::before,
+  .tabs-title .panel-tab::before { display: none; }
   .tabs-icons .panel-tab { writing-mode: horizontal-tb; justify-content: center; padding: 0; }
   .tabs-icons .panel-tab-title { display: none; }
   :is(.tabs-edge-left, .tabs-edge-right) .header-action { width: 100%; height: 32px; }
-  .tabs-edge-left .dv-tab.dv-active-tab::before { left: 0; top: 0; bottom: 0; right: auto; width: 2px; height: auto; }
-  .tabs-edge-right .dv-tab.dv-active-tab::before { right: 0; top: 0; bottom: 0; left: auto; width: 2px; height: auto; }
-  .tabs-edge-bottom .dv-tab.dv-active-tab::before { bottom: 0; top: auto; }
+  .tabs-edge-left .panel-tab::before { left: 0; top: 0; bottom: 0; right: auto; width: 2px; height: auto; }
+  .tabs-edge-right .panel-tab::before { right: 0; top: 0; bottom: 0; left: auto; width: 2px; height: auto; }
+  .tabs-edge-bottom .panel-tab::before { bottom: 0; top: auto; }
   :is(.tabs-edge-left, .tabs-edge-right) .dv-content-container { flex: 1; width: auto !important; min-width: 0; }
 
   .wgui-panel { width: 100%; height: 100%; min-width: 0; min-height: 0; }
@@ -105,6 +111,32 @@
     gap: var(--field-row-gap) var(--field-column-gap); min-height: var(--field-height);
   }
   .wgui-field > label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wgui-row { position: relative; box-sizing: border-box; border-radius: 0; outline: none; }
+  .wgui-row:focus { outline: none; }
+  .wgui-icon-btn { display: grid; place-items: center; flex: none; padding: 0; cursor: pointer; }
+  .wgui-ghost-btn { display: inline-grid; place-items: center; flex: none; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  .wgui-switch {
+    position: relative; flex: none; display: inline-flex; align-items: center;
+    width: 28px; height: 16px; padding: 0; box-sizing: border-box; border-radius: 999px; cursor: pointer;
+  }
+  .wgui-switch-thumb { width: 10px; height: 10px; border-radius: 50%; transform: translateX(2px); }
+  .wgui-switch.on .wgui-switch-thumb { transform: translateX(14px); }
+  .wgui-chip { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .wgui-segments { display: flex; gap: 2px; padding: 2px; }
+  .wgui-segments button {
+    flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    min-width: 0; white-space: nowrap; cursor: pointer;
+  }
+  .wgui-link-btn {
+    display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 0;
+    border: 0; border-radius: 0; background: transparent; text-align: start; cursor: pointer;
+  }
+  .wgui-select {
+    display: inline-flex; align-items: center; justify-content: space-between; gap: 6px;
+    min-width: 0; width: 100%; box-sizing: border-box; text-align: start;
+  }
+  .wgui-select-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .wgui-select-chevron { flex: none; opacity: 0.7; }
 
   .number-slider {
     --range-thumb-width: 10px;
@@ -136,7 +168,7 @@
   .floating-panel-attach { flex: none; display: grid; place-items: center; cursor: pointer; }
   .wgui-context-menu {
     position: fixed; z-index: 10000; display: flex; flex-direction: column; min-width: 170px;
-    max-width: calc(100vw - 8px); max-height: calc(100vh - 8px); overflow: auto;
+    max-width: calc(100vw - 8px); max-height: min(280px, 50vh); overflow: auto;
     box-sizing: border-box; pointer-events: auto; user-select: none;
   }
   .wgui-context-menu-item {

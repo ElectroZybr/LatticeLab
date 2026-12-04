@@ -10,7 +10,7 @@ const anchor = ref(null);
 const open = ref(false);
 const references = ref(null);
 const error = ref(null);
-const title = computed(() => t("references.show", { count: props.count }, "Show links ({count})"));
+const title = computed(() => t("references.show", { count: props.count }));
 
 watch([open, () => props.count], async ([show], _, onCleanup) => {
   if (!show) return;
@@ -38,18 +38,18 @@ function navigate(reference) {
 </script>
 
 <template>
-  <button ref="anchor" type="button" class="reference-count" :title="title" :aria-label="title"
+  <button ref="anchor" type="button" class="reference-count wgui-ghost-btn" data-focus-slot="references" :title="title" :aria-label="title"
     aria-haspopup="dialog" :aria-expanded="open" @click="open = !open">
     <Link2 :size="14" aria-hidden="true" />{{ count }}
   </button>
-  <FloatingPanel v-if="open && anchor" :anchor="anchor" :title="t('references.title', { name }, 'Links to {name}')"
+  <FloatingPanel v-if="open && anchor" :anchor="anchor" :title="t('references.title', { name })"
     position-key="param-references" class="param-references-popup" @dismiss="close">
     <p v-if="error" class="error">{{ error }}</p>
-    <p v-else-if="!references" class="hint" role="status">{{ t("loading", null, "Loading…") }}</p>
-    <p v-else-if="!references.length" class="hint">{{ t("references.empty", null, "No links") }}</p>
+    <p v-else-if="!references" class="hint" role="status">{{ t("loading") }}</p>
+    <p v-else-if="!references.length" class="hint">{{ t("references.empty") }}</p>
     <ul v-else class="param-reference-list">
       <li v-for="reference in references" :key="reference.id">
-        <button type="button" :title="reference.path" @click="navigate(reference)">
+        <button type="button" class="wgui-row" :title="reference.path" @click="navigate(reference)">
           <span>{{ reference.name }}</span>
           <code>{{ reference.path.slice(0, reference.path.lastIndexOf("/")) || "/" }}</code>
         </button>

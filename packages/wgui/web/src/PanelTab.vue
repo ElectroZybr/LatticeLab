@@ -8,6 +8,7 @@ const props = defineProps({ api: { type: Object, required: true }, icon: { type:
 const emit = defineEmits(["toggle"]);
 const { t } = useLocale("wgui", "shell");
 const title = computed(() => panelTitle(panels[props.api.component]) || props.api.title);
+const active = computed(() => props.api.group.activePanel?.id === props.api.id);
 let selected = false;
 
 // Dockview selects the tab on pointerdown, so by the click it is always the selected one.
@@ -17,9 +18,18 @@ function remember() {
 </script>
 
 <template>
-  <div class="panel-tab" :title="title" @pointerdown.capture="remember" @click="emit('toggle', selected)">
+  <div
+    class="panel-tab"
+    role="tab"
+    tabindex="-1"
+    :aria-selected="active"
+    :data-panel-id="api.id"
+    :title="title"
+    @pointerdown.capture="remember"
+    @click="emit('toggle', selected)"
+  >
     <component :is="icon" v-if="icon" class="panel-tab-icon" :size="14" />
     <span class="panel-tab-title">{{ title }}</span>
-    <button class="panel-tab-close" :aria-label="t('panel.close', null, 'Close')" @pointerdown.stop @click.stop="api.close()"><X :size="12" /></button>
+    <button class="panel-tab-close" tabindex="-1" :aria-label="t('panel.close')" @pointerdown.stop @click.stop="api.close()"><X :size="12" /></button>
   </div>
 </template>

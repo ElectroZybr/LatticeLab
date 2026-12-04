@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { Undo2 } from "lucide-vue-next";
 import { panels, underlay } from "./registry.js";
 import { locale, panelTitle, useLocale } from "./locale.js";
+import Select from "./controls/Select.vue";
 import FrameView from "./FrameView.vue";
 import WindowControls from "./WindowControls.vue";
 
@@ -24,6 +25,7 @@ const panelList = computed(() =>
     .map(([kind, panel]) => ({ kind, title: panelTitle(panel) }))
     .sort((a, b) => a.title.localeCompare(b.title, locale.value)),
 );
+const panelOptions = computed(() => panelList.value.map((entry) => ({ value: entry.kind, label: entry.title })));
 </script>
 
 <template>
@@ -32,12 +34,16 @@ const panelList = computed(() =>
     <nav v-if="main" class="menu">
       <button v-for="entry in panelList" :key="entry.kind" :disabled="!ready" @click="$emit('open', entry.kind)">{{ entry.title }}</button>
     </nav>
-    <select v-else class="menu-select compact" :aria-label="t('window.open_panel', null, 'Open panel')" value="" @change="$emit('open', $event.target.value); $event.target.value = ''">
-      <option value="">{{ t("window.add_panel", null, "+ Panel") }}</option>
-      <option v-for="entry in panelList" :key="entry.kind" :value="entry.kind">{{ entry.title }}</option>
-    </select>
+    <Select
+      v-else
+      class="menu-select compact"
+      :options="panelOptions"
+      :placeholder="t('window.add_panel')"
+      :aria-label="t('window.open_panel')"
+      @update:model-value="$emit('open', $event)"
+    />
     <nav v-if="!main" class="menu">
-      <button :title="t('window.return_panels', null, 'Return panels to main window')" :aria-label="t('window.return_panels', null, 'Return panels to main window')" @click="$emit('return')"><Undo2 :size="14" /></button>
+      <button :title="t('window.return_panels')" :aria-label="t('window.return_panels')" @click="$emit('return')"><Undo2 :size="14" /></button>
     </nav>
     <div class="drag-space" />
     <span v-if="connection" class="connection" :class="connection.online ? 'online' : 'offline'">{{ connection.text }}</span>

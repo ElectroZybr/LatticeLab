@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from "vue";
-import { dragSensitivity, dragStep, hexColor, NumberDrag, NumberSlider, ValueInput } from "wgui";
+import { dragSensitivity, dragStep, hexColor, NumberDrag, NumberSlider, Select, ValueInput } from "wgui";
 import ColorInput from "./ColorInput.vue";
 import { axes, isNumeric, isScalar, paramSliderStep, parseParamInput, vectorSize } from "./paramInput.js";
 
@@ -20,10 +20,6 @@ function commitComponent(index, component) {
   emit("commit", size.value ? numbers.value.map((old, i) => (i === index ? component : old)) : component);
 }
 
-function commitChoice(text) {
-  emit("commit", isScalar(props.type) ? Number(text) : text);
-}
-
 const forward = (...args) => emit("commit", ...args);
 </script>
 
@@ -41,9 +37,8 @@ const forward = (...args) => emit("commit", ...args);
   />
   <ValueInput v-else-if="unavailable" :title="linkTitle" :type="type" :value="value" :parse="parseParamInput"
     @commit="forward" @invalid="emit('invalid', $event)" />
-  <select v-else-if="rules.choices" :title="linkTitle" :value="String(value ?? '')" @change="commitChoice($event.target.value)">
-    <option v-for="choice in rules.choices" :key="String(choice)">{{ choice }}</option>
-  </select>
+  <Select v-else-if="rules.choices" :title="linkTitle" :model-value="value" :options="rules.choices"
+    @update:model-value="emit('commit', $event)" />
   <input v-else-if="type === 'bool'" type="checkbox" :title="linkTitle" :checked="!!value" @change="emit('commit', $event.target.checked)" />
   <div v-else-if="isNumeric(type)" :class="{ vector: size, range: percent }">
     <NumberSlider

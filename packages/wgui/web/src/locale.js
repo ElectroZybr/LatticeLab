@@ -1,5 +1,5 @@
 // Reactive view localization fed by the Wgui Bridge (`op: "locale"`).
-// Each view resolves keys in `<package>.<view>.<key>`, then `<package>.common.<key>`, then inline fallback / key.
+// Each view resolves keys in `<package>.<view>.<key>`, then `<package>.common.<key>`, otherwise returns the key.
 import { ref, shallowRef } from "vue";
 import { client } from "./client.js";
 
@@ -59,7 +59,7 @@ export function applyLocalePayload(payload) {
   for (const view of windows) applyLang(view);
 }
 
-export function translate(scope, key, vars, fallback) {
+export function translate(scope, key, vars) {
   const dict = messages.value;
   const full = scope ? `${scope}.${key}` : key;
   let template = dict.get(full);
@@ -67,7 +67,7 @@ export function translate(scope, key, vars, fallback) {
     const dot = scope.indexOf(".");
     if (dot > 0) template = dict.get(`${scope.slice(0, dot)}.common.${key}`);
   }
-  if (template === undefined) template = fallback ?? key;
+  if (template === undefined) return key;
   return formatMessage(template, vars, locale.value);
 }
 
@@ -76,7 +76,7 @@ export function useLocale(pkgOrScope, view) {
   return {
     locale,
     locales,
-    t: (key, vars, fallback) => translate(scope, key, vars, fallback),
+    t: (key, vars) => translate(scope, key, vars),
   };
 }
 
@@ -84,7 +84,11 @@ export function panelTitle(panel) {
   if (!panel) return "";
   const pkg = panel.packageName?.toLowerCase();
   const scope = pkg ? `${pkg}.${panel.kind}` : panel.kind;
-  return translate(scope, "title", null, panel.title ?? panel.kind);
+  const dict = messages.value;
+  let template = dict.get(`${scope}.title`);
+  if (template === undefined && pkg) template = dict.get(`${pkg}.common.title`);
+  if (template === undefined) return panel.kind ?? "title";
+  return formatMessage(template, null, locale.value);
 }
 
 async function fetchLocale(revision) {

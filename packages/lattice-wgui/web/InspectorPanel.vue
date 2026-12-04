@@ -7,7 +7,7 @@ export const panel = { kind: "inspector", group: "details", title: "Inspector", 
 <script setup>
 import { Save } from "lucide-vue-next";
 import { computed, onBeforeUnmount, ref, shallowReactive, watch } from "vue";
-import { client, openContextMenu, saveFileDialog, useClient, useLocale } from "wgui";
+import { client, openContextMenu, saveFileDialog, useClient, useLocale, useRowNavigation } from "wgui";
 import ActionRow from "./ActionRow.vue";
 import { overrides, saveConfig } from "./config.js";
 import ParamRow from "./controls/ParamRow.vue";
@@ -71,6 +71,44 @@ const params = computed(() => entries.value.filter((entry) => {
     choices?.length !== 1 || entry.value !== choices[0];
 }));
 const actions = computed(() => entries.value.filter((entry) => entry.kind === "action"));
+const allExportIds = computed(() => [...params.value.map((entry) => entry.id), ...actions.value.map((entry) => entry.id)]);
+
+function focusSaveButton() {
+  const saveButton = inspector.value?.querySelector(".inspector-save:not(:disabled)");
+  if (!saveButton) return false;
+  saveButton.focus({ preventScroll: true });
+  return true;
+}
+
+const nav = useRowNavigation({
+  panelRoot: inspector,
+  container: inspector,
+  rowSelector: "[data-export-id]",
+  ids: allExportIds,
+  idOf: (el) => Number(el.dataset.exportId),
+  onExitTop: focusSaveButton,
+  fallbackFocus: focusSaveButton,
+});
+
+function onInspectorKeydown(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.target?.classList?.contains("inspector-save")) {
+    const ids = allExportIds.value;
+    if (event.key === "ArrowDown" && ids.length) {
+      event.preventDefault();
+      event.stopPropagation();
+      nav.resetSlot();
+      nav.focusRow(ids[0]);
+    } else if (event.key === "End" && ids.length) {
+      event.preventDefault();
+      event.stopPropagation();
+      nav.resetSlot();
+      nav.focusRow(ids.at(-1));
+    }
+    return;
+  }
+  nav.onKeydown(event);
+}
 
 const isRoot = computed(() => state.value.nodes.find((entry) => entry.id === node.value?.id)?.depth === 0);
 const nodeTargets = computed(() => (node.value ? (overrides.targets.get(node.value.id) ?? []) : []));
@@ -79,8 +117,8 @@ const sectionTarget = computed(() => nodeTargets.value.find((item) => !item.reso
 const modifiedCount = computed(() => (node.value ? (overrides.modified.get(node.value.id) ?? 0) : 0));
 const saveTitle = computed(() =>
   modifiedCount.value > 0
-    ? t("save.button_modified", { count: modifiedCount.value }, "Save config… ({count} modified)")
-    : t("save.button", null, "Save config…"),
+    ? t("save.button_modified", { count: modifiedCount.value })
+    : t("save.button"),
 );
 
 const saving = ref(false);
@@ -112,7 +150,7 @@ function filtersFor(target) {
 async function saveToFile(target) {
   if (!node.value) return;
   const picked = await saveFileDialog({
-    title: t("save.dialog_title", null, "Save configuration"),
+    title: t("save.dialog_title"),
     defaultPath: defaultPathFor(target),
     filters: filtersFor(target),
   });
@@ -139,20 +177,20 @@ function onSaveClick(event) {
   const items = [
     ...fileTargets.value.map((target) => ({
       label: target.count > 0
-        ? t("save.target_modified", { name: target.name, count: target.count }, "{name} ({count} modified)")
+        ? t("save.target_modified", { name: target.name, count: target.count })
         : target.name,
       action: () => saveToFile(target),
     })),
     "separator",
     {
-      label: t("save.branch", { name: branchName }, "Branch: {name}"),
+      label: t("save.branch", { name: branchName }),
       action: () => saveToFile(sectionTarget.value),
     },
   ];
   openContextMenu(
     { x: rect.right, y: rect.bottom + 4, target: button },
     items,
-    { label: t("save.menu", null, "Save configuration") },
+    { label: t("save.menu") },
   );
 }
 
@@ -165,6 +203,8 @@ watch(
       node.value = null;
       error.value = null;
       saveError.value = null;
+      nav.focusedId.value = null;
+      nav.resetSlot();
     }
     if (selected === null || !connected) return;
     try {
@@ -183,10 +223,10 @@ watch(
 </script>
 
 <template>
-  <p v-if="state.selected === null" class="hint">{{ t("empty_selection", null, "Select a node in the tree") }}</p>
+  <p v-if="state.selected === null" class="hint">{{ t("empty_selection") }}</p>
   <p v-else-if="error" class="hint error">{{ error }}</p>
-  <p v-else-if="!node" class="hint">{{ t("loading", null, "Loading…") }}</p>
-  <div v-else :key="node.id" ref="inspector" class="inspector wgui-panel-content">
+  <p v-else-if="!node" class="hint">{{ t("loading") }}</p>
+  <div v-else :key="node.id" ref="inspector" class="inspector wgui-panel-content" @pointerdown="nav.onPointerDown" @focusin="nav.onFocusIn" @keydown="onInspectorKeydown">
     <header>
       <div class="inspector-head-row">
         <div class="inspector-head-title">
@@ -196,7 +236,7 @@ watch(
         <button
           v-if="overrides.available"
           type="button"
-          class="inspector-save"
+          class="inspector-save wgui-icon-btn"
           :class="{ modified: modifiedCount > 0 }"
           :title="saveTitle"
           :aria-label="saveTitle"
@@ -210,14 +250,16 @@ watch(
       <p v-if="saveError" class="inspector-save-error error">{{ saveError }}</p>
     </header>
     <section v-if="params.length" class="wgui-panel-section">
-      <h4>{{ t("section.params", null, "Parameters") }}</h4>
-      <ParamRow v-for="entry in params" :key="entry.id" :entry="entry" :reference-target="entry.id === targetParam"
+      <h4>{{ t("section.params") }}</h4>
+      <ParamRow v-for="entry in params" :key="entry.id" :entry="entry"
+        :reference-target="entry.id === targetParam" :tab-stop="entry.id === nav.tabStop.value"
         @navigate="navigateReference" />
     </section>
     <section v-if="actions.length" class="wgui-panel-section">
-      <h4>{{ t("section.actions", null, "Actions") }}</h4>
-      <ActionRow v-for="entry in actions" :key="entry.id" :entry="entry" />
+      <h4>{{ t("section.actions") }}</h4>
+      <ActionRow v-for="entry in actions" :key="entry.id" :entry="entry"
+        :tab-stop="entry.id === nav.tabStop.value" />
     </section>
-    <p v-if="!params.length && !actions.length" class="hint">{{ t("empty_exports", null, "This node has no available settings or actions") }}</p>
+    <p v-if="!params.length && !actions.length" class="hint">{{ t("empty_exports") }}</p>
   </div>
 </template>

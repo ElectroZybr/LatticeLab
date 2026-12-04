@@ -1,16 +1,29 @@
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref, shallowReactive, watch, watchEffect } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowReactive, watch, watchEffect } from "vue";
 import { DockviewVue, getPanelData, themeAbyss } from "dockview-vue";
 import { loadPanels, panels, panelsLoaded, PanelMinimum, setPanelRevealer } from "./registry.js";
 import WindowFrame from "./WindowFrame.vue";
 import PanelTab from "./PanelTab.vue";
 import AreaLayer from "./AreaLayer.vue";
 import ContextMenu from "./controls/ContextMenu.vue";
-import { activeContextMenu, closeContextMenu, watchContextMenu } from "./controls/contextMenu.js";
+import { activeContextMenu, closeContextMenu, isContextMenuOpen, isEditableElement, watchContextMenu } from "./controls/contextMenu.js";
 import { syncRouterBinds, watchWebKeybinds } from "./controls/keybinds.js";
 import { client } from "./client.js";
 import { createAreaDock } from "./areaDock.js";
 import { watchInput } from "./input.js";
+import {
+  findActivePanelElement,
+  focusGroupHeader,
+  focusPanelElement,
+  headerDirectionAction,
+  headerEdgeOf,
+  headerItemsOf,
+  headerNavigationAction,
+  pickCyclicTarget,
+  pickDirectionalTarget,
+  rememberPanelFocus,
+  triggerPanelSearch,
+} from "./panelFocus.js";
 import { areaSides, inferAreaLinks, updateAreaLinks } from "./areaLinks.js";
 import { scaleAreas } from "./areas.js";
 import { boxesOverlap, fillGroupBoxes, layoutGrid, layoutWindows, presetBoxes, sideBox } from "./layout.js";
@@ -82,10 +95,10 @@ function addPanelNode(panel, kind) {
 const { t } = useLocale("wgui", "shell");
 const { t: tControls } = useLocale("wgui", "controls");
 const connection = computed(() => {
-  if (state.value.errorCode === "NoAddress") return { online: false, text: t("connection.no_address", null, state.value.error) };
+  if (state.value.errorCode === "NoAddress") return { online: false, text: t("connection.no_address") };
   if (state.value.error) return { online: false, text: state.value.error };
-  if (!state.value.connected) return { online: false, text: t("connection.offline", null, "Offline") };
-  return { online: true, text: t("connection.online", { count: state.value.nodes.length }, "Runtime · {count}") };
+  if (!state.value.connected) return { online: false, text: t("connection.offline") };
+  return { online: true, text: t("connection.online", { count: state.value.nodes.length }) };
 });
 
 // A panel is a node of the runtime tree; the view opens at once and leaves if the node is refused.
@@ -124,22 +137,40 @@ function createAreaPanel(kind, options) {
   return panel;
 }
 
-function reveal(kind, { open: shouldOpen = true } = {}) {
+function reveal(kind, { open: shouldOpen = true, focus = false } = {}) {
   if (!api.value || !panels[kind]) return;
-  const existing = api.value.panels.find((panel) => !isHole(panel.id) && panel.api.component === kind);
-  if (existing) {
-    if (existing.group.activePanel !== existing) existing.api.setActive();
-    return;
+  const previousGroup = api.value.activeGroup;
+  let panel = api.value.panels.find((candidate) => !isHole(candidate.id) && candidate.api.component === kind) ?? null;
+  if (panel) {
+    if (focus) {
+      if (panel.group.activePanel !== panel) panel.api.setActive();
+    } else if (panel.group.activePanel !== panel) {
+      if (typeof panel.group.model?.openPanel === "function") panel.group.model.openPanel(panel, { skipSetGroupActive: true });
+      else panel.api.setActive();
+    }
+  } else if (shouldOpen) {
+    const groupKey = defaultGroup(kind);
+    const targetGroup = api.value.groups.find((group) => groupName(group.id) === groupKey);
+    if (targetGroup) {
+      panel = createAreaPanel(kind, { position: { referenceGroup: targetGroup } });
+      viewGroups.set(panel.group.id, groupKey);
+      scheduleSave();
+    } else {
+      panel = open(kind);
+    }
   }
-  if (!shouldOpen) return;
-  const groupKey = defaultGroup(kind);
-  const targetGroup = api.value.groups.find((group) => groupName(group.id) === groupKey);
-  if (targetGroup) {
-    const panel = createAreaPanel(kind, { position: { referenceGroup: targetGroup } });
-    viewGroups.set(panel.group.id, groupKey);
-    scheduleSave();
-  } else {
-    open(kind);
+  if (!panel) return;
+  if (focus) {
+    const group = panel.group;
+    const view = windowOfGroup(group);
+    const enter = () => {
+      if (api.value?.activeGroup !== group) (group.activePanel ?? group).api.setActive();
+      focusPanelElement(group.element?.querySelector?.(".wgui-panel"));
+    };
+    if (tabStyles[group.id]?.collapsed) void dockFor(view)?.toggle(group, false)?.then(() => nextTick(enter));
+    else nextTick(enter);
+  } else if (previousGroup && previousGroup !== panel.group && api.value.groups.includes(previousGroup) && api.value.activeGroup !== previousGroup) {
+    (previousGroup.activePanel ?? previousGroup).api.setActive();
   }
 }
 
@@ -756,7 +787,8 @@ watch(
       if (saved) opened.wguiWindow?.restore({ state: saved.state, monitor: saved.monitor });
       watchDrags(opened.document);
       watchInput(opened);
-      watchWebKeybinds(opened);
+      watchWebKeybinds(opened, (verb) => handleNavVerb(verb, opened));
+      watchWindowFocus(opened);
       watchContextMenu(opened, tControls);
       opened.addEventListener("keydown", (event) => { const dock = dockFor(opened); if (dock) dock.tearing.value = event.ctrlKey; }, true);
       opened.addEventListener("keyup", (event) => { const dock = dockFor(opened); if (dock) dock.tearing.value = event.ctrlKey; }, true);
@@ -827,7 +859,7 @@ watch([api, localeRevision], ([ready]) => {
 // A collapsed group keeps the tabs its strip needs until it opens again.
 function tabMenu({ group }) {
   const emptySides = ["left", "right", "top", "bottom"].map((side) => ({
-    label: t(`tabs.empty.${side}`, null, `Empty space ${side}`),
+    label: t(`tabs.empty.${side}`),
     action: () => areaDock.splitEmpty(group, side),
   }));
   const standard = windowOfGroup(group) === window
@@ -839,9 +871,9 @@ function tabMenu({ group }) {
   return [
     ...standard,
     "separator",
-    ...["standard", "segments", "title", "icons"].map((tabs) => item(t(`tabs.kind.${tabs}`, null, tabs), tabs === current.tabs, tabs, current.edge)),
+    ...["standard", "segments", "title", "icons"].map((tabs) => item(t(`tabs.kind.${tabs}`), tabs === current.tabs, tabs, current.edge)),
     "separator",
-    ...["top", "bottom", "left", "right"].map((edge) => item(t(`tabs.edge.${edge}`, null, edge), edge === current.edge, current.tabs, edge)),
+    ...["top", "bottom", "left", "right"].map((edge) => item(t(`tabs.edge.${edge}`), edge === current.edge, current.tabs, edge)),
   ];
 }
 
@@ -913,18 +945,292 @@ const markDropped = () => {
 // Pointer events do not arrive during a drag, so one arriving means the drag is over.
 const clearStaleDrag = () => dragging.value && stopDragging();
 
+const DirectionOfVerb = {
+  focus_left: "left",
+  focus_right: "right",
+  focus_up: "up",
+  focus_down: "down",
+};
+
+let focusSeq = 0;
+const targetRecency = new Map();
+const recordTargetFocus = (id) => {
+  if (id) targetRecency.set(id, ++focusSeq);
+};
+
+function watchWindowFocus(view) {
+  const doc = view.document;
+  doc.documentElement.dataset.inputMode = "pointer";
+  let lastPointer = null;
+  const setInputMode = (mode) => {
+    if (doc.documentElement.dataset.inputMode !== mode) doc.documentElement.dataset.inputMode = mode;
+  };
+  const onPointerMove = (event) => {
+    if (!lastPointer) {
+      lastPointer = { x: event.clientX, y: event.clientY };
+      if (doc.documentElement.dataset.inputMode !== "keyboard") setInputMode("pointer");
+      return;
+    }
+    if (Math.hypot(event.clientX - lastPointer.x, event.clientY - lastPointer.y) < 3) return;
+    lastPointer = { x: event.clientX, y: event.clientY };
+    setInputMode("pointer");
+  };
+  const onPointerDown = (event) => {
+    lastPointer = { x: event.clientX, y: event.clientY };
+    setInputMode("pointer");
+  };
+  const onKeyDownCapture = (event) => {
+    if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
+    setInputMode("keyboard");
+  };
+  const onFocusIn = (event) => {
+    const target = event.target;
+    rememberPanelFocus(target);
+    const groupEl = target?.closest?.(".dv-groupview") ?? null;
+    const inHeader = Boolean(target?.closest?.(".dv-tabs-and-actions-container"));
+    const isScene = Boolean(target?.matches?.(".background-layer .scene"));
+    if (groupEl) {
+      const group = api.value?.groups.find((entry) => entry.element === groupEl);
+      if (group) {
+        recordTargetFocus(`${group.id}:${inHeader ? "header" : "content"}`);
+        if (api.value.activeGroup !== group) group.api.setActive();
+      }
+    } else if (isScene) {
+      recordTargetFocus("scene");
+    }
+    doc.body.classList.toggle("wgui-scene-focused", isScene);
+  };
+  const enterGroupContent = async (group) => {
+    if (tabStyles[group.id]?.collapsed) await dockFor(view)?.toggle(group, false);
+    await nextTick();
+    focusPanelElement(group.element?.querySelector?.(".wgui-panel"));
+  };
+  const onKeydown = async (event) => {
+    const target = event.target;
+    if (event.altKey || event.ctrlKey || event.metaKey || isContextMenuOpen(view)) return;
+    const groupEl = target?.closest?.(".dv-groupview");
+    if (!groupEl) return;
+    const group = api.value?.groups.find((entry) => entry.element === groupEl);
+    if (!group) return;
+
+    if (target.closest(".dv-tabs-and-actions-container")) {
+      const action = headerNavigationAction(headerEdgeOf(groupEl), event.key);
+      if (action) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (action === "enter") {
+          const tab = target.closest(".panel-tab");
+          const panel = tab?.dataset?.panelId && group.panels.find((entry) => entry.id === tab.dataset.panelId);
+          if (panel && group.activePanel !== panel) panel.api.setActive();
+          await enterGroupContent(group);
+          return;
+        }
+        const items = headerItemsOf(groupEl);
+        if (!items.length) return;
+        const current = target.closest(".panel-tab, .header-action");
+        const index = items.indexOf(current);
+        let nextIndex = 0;
+        if (action === "first") nextIndex = 0;
+        else if (action === "last") nextIndex = items.length - 1;
+        else nextIndex = ((index < 0 ? 0 : index) + (action === "next" ? 1 : -1) + items.length) % items.length;
+        items[nextIndex]?.focus({ preventScroll: true });
+        return;
+      }
+      const tab = target.closest(".panel-tab");
+      if (!tab) return;
+      const panel = tab.dataset?.panelId && group.panels.find((entry) => entry.id === tab.dataset.panelId);
+      if (!panel) return;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (group.activePanel !== panel) panel.api.setActive();
+        await enterGroupContent(group);
+      } else if (event.key === " ") {
+        event.preventDefault();
+        event.stopPropagation();
+        const wasSelected = group.activePanel?.id === panel.id;
+        if (!wasSelected) {
+          panel.api.setActive();
+          if (tabStyles[group.id]?.collapsed) await dockFor(view)?.toggle(group, false);
+        } else {
+          await dockFor(view)?.toggle(group, true);
+        }
+        nextTick(() => focusGroupHeader(group));
+      } else if (event.key === "Delete" || event.key === "Backspace") {
+        event.preventDefault();
+        event.stopPropagation();
+        panel.api.close();
+        nextTick(() => focusGroupHeader(group));
+      }
+      return;
+    }
+
+    if (target.closest(".wgui-panel") && event.key === "Escape" && !event.defaultPrevented && !isEditableElement(target)) {
+      if (focusGroupHeader(group)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
+  };
+  doc.addEventListener("pointermove", onPointerMove, { passive: true });
+  doc.addEventListener("pointerdown", onPointerDown, true);
+  doc.addEventListener("keydown", onKeyDownCapture, true);
+  doc.addEventListener("focusin", onFocusIn);
+  doc.addEventListener("keydown", onKeydown);
+  return () => {
+    doc.removeEventListener("pointermove", onPointerMove);
+    doc.removeEventListener("pointerdown", onPointerDown, true);
+    doc.removeEventListener("keydown", onKeyDownCapture, true);
+    doc.removeEventListener("focusin", onFocusIn);
+    doc.removeEventListener("keydown", onKeydown);
+  };
+}
+
+function collectWindowTargets(view, { includeHeaders = false } = {}) {
+  const ready = api.value;
+  if (!ready) return [];
+  const targets = [];
+  for (const group of ready.groups) {
+    if (windowOfGroup(group) !== view) continue;
+    const active = group.activePanel;
+    if (!active || isHole(active.id)) continue;
+    const collapsed = Boolean(tabStyles[group.id]?.collapsed);
+    if (includeHeaders) {
+      const headerRect = group.element?.querySelector?.(".dv-tabs-and-actions-container")?.getBoundingClientRect();
+      if (headerRect && headerRect.width > 1 && headerRect.height > 1) {
+        targets.push({ id: `${group.id}:header`, kind: "header", group, rect: headerRect });
+      }
+      if (!collapsed) {
+        const contentRect = group.element?.querySelector?.(".dv-content-container")?.getBoundingClientRect();
+        if (contentRect && contentRect.width > 1 && contentRect.height > 1) {
+          targets.push({ id: `${group.id}:content`, kind: "group", group, rect: contentRect });
+        }
+      }
+    } else {
+      const rect = group.element?.getBoundingClientRect();
+      if (rect && rect.width > 1 && rect.height > 1) {
+        targets.push({ id: group.id, kind: collapsed ? "header" : "group", group, rect });
+      }
+    }
+  }
+  const sceneCanvas = view.document.querySelector(".background-layer .scene");
+  if (sceneCanvas) {
+    let bestRect = null;
+    let bestArea = 0;
+    for (const empty of view.document.querySelectorAll(".area-empty")) {
+      const rect = empty.getBoundingClientRect();
+      const area = rect.width * rect.height;
+      if (rect.width > 1 && rect.height > 1 && area > bestArea) {
+        bestArea = area;
+        bestRect = rect;
+      }
+    }
+    if (bestRect) targets.push({ id: "scene", kind: "scene", element: sceneCanvas, rect: bestRect });
+  }
+  return targets;
+}
+
+function currentFocusTargetId(view, targets, includeHeaders = false) {
+  const active = view.document.activeElement;
+  if (active?.matches?.(".background-layer .scene")) return "scene";
+  const groupEl = active?.closest?.(".dv-groupview");
+  if (groupEl) {
+    if (includeHeaders) {
+      const inHeader = Boolean(active.closest(".dv-tabs-and-actions-container"));
+      const preferred = targets.find((target) => target.group?.element === groupEl && target.kind === (inHeader ? "header" : "group"));
+      const fallback = preferred ?? targets.find((target) => target.group?.element === groupEl);
+      if (fallback) return fallback.id;
+    } else {
+      const matched = targets.find((target) => target.group?.element === groupEl);
+      if (matched) return matched.id;
+    }
+  }
+  const fallback = api.value?.activeGroup?.id;
+  if (includeHeaders) {
+    const matched = targets.find((target) => target.group?.id === fallback);
+    return matched ? matched.id : null;
+  }
+  return targets.some((target) => target.id === fallback) ? fallback : null;
+}
+
+function handleNavVerb(verb, view) {
+  const ready = api.value;
+  if (!ready) return false;
+  if (verb === "focus_search") {
+    const groupEl = view.document.activeElement?.closest?.(".dv-groupview");
+    const group = (groupEl && ready.groups.find((entry) => entry.element === groupEl)) ??
+      (windowOfGroup(ready.activeGroup) === view ? ready.activeGroup : null);
+    triggerPanelSearch(findActivePanelElement(view.document, group));
+    return true;
+  }
+  if (verb === "next_tab" || verb === "prev_tab") {
+    const groupEl = view.document.activeElement?.closest?.(".dv-groupview");
+    const group = (groupEl && ready.groups.find((entry) => entry.element === groupEl)) ??
+      (windowOfGroup(ready.activeGroup) === view ? ready.activeGroup : null);
+    if (!group || group.panels.length < 2) return true;
+    const inHeader = Boolean(view.document.activeElement?.closest?.(".dv-tabs-and-actions-container"));
+    const step = verb === "next_tab" ? 1 : -1;
+    const index = group.panels.indexOf(group.activePanel);
+    const next = group.panels[(Math.max(0, index) + step + group.panels.length) % group.panels.length];
+    next.api.setActive();
+    nextTick(() => (inHeader ? focusGroupHeader(group) : focusPanelElement(group.element?.querySelector?.(".wgui-panel"))));
+    return true;
+  }
+  const direction = DirectionOfVerb[verb];
+  if (direction) {
+    const active = view.document.activeElement;
+    const headerGroupEl = active?.closest?.(".dv-tabs-and-actions-container")?.closest?.(".dv-groupview");
+    const headerGroup = headerGroupEl && ready.groups.find((entry) => entry.element === headerGroupEl);
+    if (headerGroup) {
+      const action = headerDirectionAction(headerEdgeOf(headerGroupEl), direction);
+      if (action === "prev" || action === "next") {
+        const items = headerItemsOf(headerGroupEl);
+        const index = items.indexOf(active.closest(".panel-tab, .header-action"));
+        const nextIndex = index + (action === "next" ? 1 : -1);
+        if (index >= 0 && nextIndex >= 0 && nextIndex < items.length) {
+          items[nextIndex].focus({ preventScroll: true });
+          return true;
+        }
+      } else if (action === "enter" && !tabStyles[headerGroup.id]?.collapsed) {
+        focusPanelElement(headerGroupEl.querySelector(".wgui-panel"));
+        return true;
+      }
+    }
+  }
+  const includeHeaders = Boolean(direction);
+  const targets = collectWindowTargets(view, { includeHeaders });
+  const currentId = currentFocusTargetId(view, targets, includeHeaders);
+  const target = direction
+    ? pickDirectionalTarget(targets, currentId, direction, { recency: targetRecency })
+    : pickCyclicTarget(targets, currentId, verb === "focus_next_panel" ? 1 : -1);
+  if (!target) return true;
+  if (target.kind === "scene") {
+    target.element.focus({ preventScroll: true });
+    return true;
+  }
+  if (ready.activeGroup !== target.group) (target.group.activePanel ?? target.group).api.setActive();
+  if (target.kind === "header") {
+    nextTick(() => focusGroupHeader(target.group));
+    return true;
+  }
+  nextTick(() => focusPanelElement(target.group.element?.querySelector?.(".wgui-panel")));
+  return true;
+}
+
 const listeners = { dragstart: startDrag, dragover: trackPosition, dragleave: leaveWindow, drop: markDropped, dragend: endDrag, pointermove: clearStaleDrag };
 let stageObserver = null;
 let stopContextMenu = null;
 let stopSyncBinds = null;
 let stopWebKeybinds = null;
+let stopWindowFocus = null;
 const followCtrl = (event) => (areaDock.tearing.value = event.ctrlKey);
 const releaseCtrl = () => (areaDock.tearing.value = false);
 onMounted(() => {
   setPanelRevealer(reveal);
   watchInput(window);
   stopSyncBinds = syncRouterBinds(client);
-  stopWebKeybinds = watchWebKeybinds(window);
+  stopWebKeybinds = watchWebKeybinds(window, (verb) => handleNavVerb(verb, window));
+  stopWindowFocus = watchWindowFocus(window);
   stopContextMenu = watchContextMenu(window, tControls);
   window.addEventListener("keydown", followCtrl, true);
   window.addEventListener("keyup", followCtrl, true);
@@ -935,6 +1241,8 @@ onUnmounted(() => {
   setPanelRevealer(null);
   stopContextMenu?.();
   stopContextMenu = null;
+  stopWindowFocus?.();
+  stopWindowFocus = null;
   stopWebKeybinds?.();
   stopWebKeybinds = null;
   stopSyncBinds?.();
@@ -962,7 +1270,7 @@ onUnmounted(() => {
     <section ref="stage" class="stage" @pointerdown.capture="areaDock.holdGroups($event)">
       <DockviewVue class="dock" :theme="theme" dnd-strategy="html5" :dnd-edges="false" :popout-url="popoutUrl" :get-tab-context-menu-items="tabMenu" @ready="api = $event.api">
         <template v-for="(panel, kind) in panels" #[`panel-${kind}`]="{ api: view }">
-          <div class="wgui-panel" :data-wgui-package="panel.packageName" :data-wgui-panel="kind">
+          <div tabindex="-1" class="wgui-panel" :data-wgui-package="panel.packageName" :data-wgui-panel="kind">
             <component :is="panel.view" :panel="view.id" />
           </div>
         </template>
@@ -972,7 +1280,7 @@ onUnmounted(() => {
           <PanelTab :api="tab" :icon="panels[tab.component]?.icon" @toggle="dockFor(windowOfGroup(tab.group))?.toggle(tab.group, $event)" />
         </template>
         <template #rightHeaderActions="{ group }">
-          <button v-if="group.api.location.type !== 'popout'" class="header-action" :title="t('panel.popout', null, 'Open in separate window')" :aria-label="t('panel.popout_aria', null, 'Open group in separate window')" @click="popOut(group)">⧉</button>
+          <button v-if="group.api.location.type !== 'popout'" class="header-action" :title="t('panel.popout')" :aria-label="t('panel.popout_aria')" @click="popOut(group)">⧉</button>
         </template>
       </DockviewVue>
       <AreaLayer :dock="areaDock" />
@@ -997,7 +1305,10 @@ onUnmounted(() => {
       :items="activeContextMenu.items"
       :target="activeContextMenu.target"
       :label="activeContextMenu.label"
-      @dismiss="closeContextMenu"
+      :min-width="activeContextMenu.minWidth"
+      :initial-index="activeContextMenu.initialIndex"
+      :anchor="activeContextMenu.anchor"
+      @dismiss="closeContextMenu($event)"
     />
   </main>
 </template>

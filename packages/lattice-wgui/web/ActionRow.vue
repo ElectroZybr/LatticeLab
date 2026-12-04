@@ -2,7 +2,7 @@
 import { ref } from "vue";
 import { client, parseInput } from "wgui";
 
-const props = defineProps({ entry: Object });
+const props = defineProps({ entry: Object, tabStop: Boolean });
 const texts = ref(props.entry.arguments.map(() => ""));
 const busy = ref(false);
 const output = ref(null);
@@ -22,13 +22,29 @@ async function run() {
     busy.value = false;
   }
 }
+function onRowKeydown(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const row = event.currentTarget;
+  if (event.target === row && (event.key === "Enter" || event.key === " ")) {
+    event.preventDefault();
+    if (props.entry.arguments.length) {
+      const input = row.querySelector(".arguments input");
+      input?.focus({ preventScroll: true });
+      input?.select?.();
+    } else {
+      run();
+    }
+  }
+}
 </script>
 
 <template>
-  <div class="row action wgui-field">
-    <button :disabled="busy" @click="run">{{ entry.name }}</button>
+  <div class="row action wgui-field wgui-row" :data-export-id="entry.id" :tabindex="tabStop ? 0 : -1"
+    @keydown="onRowKeydown">
+    <button data-focus-slot="action" :disabled="busy" @click="run">{{ entry.name }}</button>
     <div class="arguments">
-      <input v-for="(argument, index) in entry.arguments" :key="argument.name" v-model="texts[index]" :placeholder="argument.name" />
+      <input v-for="(argument, index) in entry.arguments" :key="argument.name" v-model="texts[index]"
+        :placeholder="argument.name" @keydown.enter.prevent="run" />
     </div>
     <div v-if="error" class="error">{{ error }}</div>
     <code v-if="output?.length" class="readonly">{{ JSON.stringify(output) }}</code>

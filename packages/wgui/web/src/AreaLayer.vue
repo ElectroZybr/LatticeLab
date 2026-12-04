@@ -30,14 +30,14 @@ const { t } = useLocale("wgui", "shell");
       class="area-sash"
       :class="[chain.axis, { held: dock.isHeld(chain) }]"
       :style="chain.axis === 'x' ? { left: `${chain.pos - 2}px`, top: `${chain.start}px`, height: `${chain.end - chain.start}px` } : { top: `${chain.pos - 2}px`, left: `${chain.start}px`, width: `${chain.end - chain.start}px` }"
-      :title="t('area.sash_title', null, 'Drag to resize · Ctrl to detach highlighted panels · Shift across junctions')"
+      :title="t('area.sash_title')"
       @pointerdown="dock.startSash(chain, $event)"
     />
     <div
       v-for="corner in dock.corners.value"
       :key="`${corner.x.pos},${corner.y.pos}`"
       class="area-corner"
-      :title="t('area.corner_title', null, 'Drag to move both lines')"
+      :title="t('area.corner_title')"
       :style="{ left: `${corner.x.pos - 5}px`, top: `${corner.y.pos - 5}px` }"
       @pointerdown="dock.startCorner(corner, $event)"
     />

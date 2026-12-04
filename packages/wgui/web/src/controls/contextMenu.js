@@ -177,7 +177,7 @@ export function performSelectAll(editable, doc) {
   }
 }
 
-export function defaultContextMenuItems(event, t = (_key, _vars, fallback) => fallback) {
+export function defaultContextMenuItems(event, t = (key) => key) {
   const target = event?.target ?? null;
   const doc = target?.ownerDocument ?? event?.view?.document ?? null;
   const view = doc?.defaultView ?? event?.view ?? null;
@@ -188,16 +188,16 @@ export function defaultContextMenuItems(event, t = (_key, _vars, fallback) => fa
 
   if (state.editable) {
     return [
-      { id: "cut", label: t("context_menu.cut", null, "Cut"), shortcut: shortcut("cut"), disabled: state.readOnly || !state.hasSelection, action: () => performCut(editable, state.selectedText, doc, view) },
-      { id: "copy", label: t("context_menu.copy", null, "Copy"), shortcut: shortcut("copy"), disabled: !state.hasSelection, action: () => performCopy(editable, state.selectedText, doc, view) },
-      { id: "paste", label: t("context_menu.paste", null, "Paste"), shortcut: shortcut("paste"), disabled: state.readOnly, action: () => performPaste(editable, doc, view) },
+      { id: "cut", label: t("context_menu.cut"), shortcut: shortcut("cut"), disabled: state.readOnly || !state.hasSelection, action: () => performCut(editable, state.selectedText, doc, view) },
+      { id: "copy", label: t("context_menu.copy"), shortcut: shortcut("copy"), disabled: !state.hasSelection, action: () => performCopy(editable, state.selectedText, doc, view) },
+      { id: "paste", label: t("context_menu.paste"), shortcut: shortcut("paste"), disabled: state.readOnly, action: () => performPaste(editable, doc, view) },
       "separator",
-      { id: "selectAll", label: t("context_menu.select_all", null, "Select All"), shortcut: shortcut("select_all"), disabled: !state.hasContent, action: () => performSelectAll(editable, doc) },
+      { id: "selectAll", label: t("context_menu.select_all"), shortcut: shortcut("select_all"), disabled: !state.hasContent, action: () => performSelectAll(editable, doc) },
     ];
   }
   if (state.hasSelection) {
     return [
-      { id: "copy", label: t("context_menu.copy", null, "Copy"), shortcut: shortcut("copy"), disabled: false, action: () => performCopy(null, state.selectedText, doc, view) },
+      { id: "copy", label: t("context_menu.copy"), shortcut: shortcut("copy"), disabled: false, action: () => performCopy(null, state.selectedText, doc, view) },
     ];
   }
   return [];
@@ -206,7 +206,7 @@ export function defaultContextMenuItems(event, t = (_key, _vars, fallback) => fa
 export function openContextMenu(source, items, options = {}) {
   const normalized = normalizeMenuItems(items);
   if (!normalized.length) {
-    closeContextMenu();
+    closeContextMenu("empty");
     return false;
   }
   source?.preventDefault?.();
@@ -214,12 +214,25 @@ export function openContextMenu(source, items, options = {}) {
   const y = source?.clientY ?? source?.y ?? 0;
   const target = source?.target ?? null;
   const view = target?.ownerDocument?.defaultView ?? source?.view ?? globalThis.window ?? null;
-  activeContextMenu.value = { x, y, items: normalized, target, label: options.label ?? "", view };
+  activeContextMenu.value = {
+    x,
+    y,
+    items: normalized,
+    target,
+    label: options.label ?? "",
+    view,
+    minWidth: options.minWidth ?? null,
+    initialIndex: options.initialIndex ?? -1,
+    anchor: options.anchor ?? null,
+    onDismiss: options.onDismiss ?? null,
+  };
   return true;
 }
 
-export function closeContextMenu() {
+export function closeContextMenu(reason = "close") {
+  const current = activeContextMenu.value;
   activeContextMenu.value = null;
+  current?.onDismiss?.(reason);
 }
 
 export function isContextMenuOpen(view) {
@@ -234,7 +247,7 @@ export function watchContextMenu(target, t) {
       return;
     }
     const items = defaultContextMenuItems(event, t);
-    if (items.length) openContextMenu(event, items, { label: t?.("context_menu.aria", null, "Context menu") ?? "Context menu" });
+    if (items.length) openContextMenu(event, items, { label: t?.("context_menu.aria") ?? "context_menu.aria" });
     else closeContextMenu();
   };
   target.addEventListener("contextmenu", onContextMenu);

@@ -8,8 +8,8 @@ const { t } = useLocale("wgui", "shell");
 
 <template>
   <div v-if="target.wguiWindow" class="window-controls">
-    <button :aria-label="t('window.minimize', null, 'Minimize')" @click="controls().minimize()">–</button>
-    <button :aria-label="t('window.maximize', null, 'Maximize')" @click="controls().maximize()">□</button>
-    <button class="close" :aria-label="t('window.close', null, 'Close')" @click="controls().close()">×</button>
+    <button :aria-label="t('window.minimize')" @click="controls().minimize()">–</button>
+    <button :aria-label="t('window.maximize')" @click="controls().maximize()">□</button>
+    <button class="close" :aria-label="t('window.close')" @click="controls().close()">×</button>
   </div>
 </template>

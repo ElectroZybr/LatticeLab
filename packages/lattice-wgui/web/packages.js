@@ -43,13 +43,13 @@ export function dotClass(status) {
 
 export function statusLabel(status) {
   switch (status) {
-    case "loaded": return t("status.loaded", null, "Active");
-    case "disabled": return t("status.disabled", null, "Disabled");
-    case "unloading": return t("status.unloading", null, "Unloading");
-    case "missing_dependency": return t("status.missing_dependency", null, "Missing dependency");
-    case "incompatible_version": return t("status.incompatible_version", null, "Incompatible version");
-    case "dependency_cycle": return t("status.dependency_cycle", null, "Dependency cycle");
-    case "failed": return t("status.failed", null, "Failed");
+    case "loaded": return t("status.loaded");
+    case "disabled": return t("status.disabled");
+    case "unloading": return t("status.unloading");
+    case "missing_dependency": return t("status.missing_dependency");
+    case "incompatible_version": return t("status.incompatible_version");
+    case "dependency_cycle": return t("status.dependency_cycle");
+    case "failed": return t("status.failed");
     default: return status;
   }
 }
@@ -71,9 +71,9 @@ export function isOverridden(id) {
   return Boolean(entry && overrides.params.has(entry.exportId));
 }
 
-export function selectPackage(id, { reveal = true } = {}) {
+export function selectPackage(id, { reveal = true, focus = false } = {}) {
   packagesState.selectedId = id;
-  if (reveal && id) revealPanel("package");
+  if (reveal && id) revealPanel("package", { focus });
 }
 
 export function focusPackage(id) {

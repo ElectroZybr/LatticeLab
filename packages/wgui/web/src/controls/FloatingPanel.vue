@@ -167,8 +167,8 @@ function finish(event) {
       >
         <span :title="title">{{ title }}</span>
         <slot name="header-actions" />
-        <button v-if="fixed" class="floating-panel-attach" type="button" :title="t('floating.attach', null, 'Pin to field')"
-          :aria-label="t('floating.attach', null, 'Pin to field')" @click="attach"><Link2 :size="15" /></button>
+        <button v-if="fixed" class="floating-panel-attach" type="button" :title="t('floating.attach')"
+          :aria-label="t('floating.attach')" @click="attach"><Link2 :size="15" /></button>
       </header>
       <slot />
     </div>

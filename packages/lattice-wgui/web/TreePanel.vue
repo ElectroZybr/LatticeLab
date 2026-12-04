@@ -6,16 +6,17 @@ export const panel = { kind: "tree", group: "navigation", title: "Tree", icon: F
 
 <script setup>
 import { computed, ref } from "vue";
-import { client, revealPanel, useClient, useLocale } from "wgui";
+import { client, revealPanel, Select, useClient, useLocale, useRowNavigation } from "wgui";
 
 const state = useClient();
 const { t } = useLocale("lattice-wgui", "tree");
 const expanded = ref(new Map());
 const filter = ref("");
 const choiceError = ref(null);
+const panelEl = ref(null);
 const list = ref(null);
 const search = ref(null);
-const focused = ref(null);
+const clearButton = ref(null);
 
 const needle = computed(() => filter.value.trim().toLowerCase());
 const entries = computed(() => state.value.nodes.map((node) => {
@@ -61,58 +62,139 @@ const visible = computed(() => {
   append(children.get(null) ?? [], []);
   return rows;
 });
-const tabStop = computed(() => {
-  const rows = visible.value;
-  return (rows.find(({ node }) => node.id === focused.value)
-    ?? rows.find(({ node }) => node.id === state.value.selected)
-    ?? rows[0])?.node.id;
-});
+const visibleIds = computed(() => visible.value.map((entry) => entry.node.id));
 
 function clearSearch() {
   filter.value = "";
   search.value?.focus();
 }
 
-function focusNode(id) {
-  focused.value = id;
-  list.value?.querySelector(`[data-node-id="${id}"]`)?.focus();
+function focusSearch() {
+  if (!search.value) return false;
+  search.value.focus({ preventScroll: true });
+  search.value.select?.();
+  return true;
 }
 
-function selectNode(id) {
+function focusBeforeTree() {
+  const pendingSelect = panelEl.value?.querySelector?.(".pending .wgui-select");
+  if (pendingSelect) {
+    pendingSelect.focus({ preventScroll: true });
+    return;
+  }
+  focusSearch();
+}
+
+const nav = useRowNavigation({
+  panelRoot: panelEl,
+  container: list,
+  rowSelector: "[data-node-id]",
+  ids: visibleIds,
+  idOf: (el) => Number(el.dataset.nodeId),
+  selectedId: computed(() => state.value.selected),
+  horizontalControls: false,
+  onExitTop: focusBeforeTree,
+  onPanelSearch: focusSearch,
+  fallbackFocus: focusSearch,
+  onRowKeydown: (event, { id, index, focusRow }) => {
+    const row = visible.value[index];
+    if (!row) return false;
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (row.open) {
+        const next = visible.value[index + 1];
+        if (next) focusRow(next.node.id);
+      } else if (row.expandable) toggle(row);
+      return true;
+    }
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (row.open && !needle.value) toggle(row);
+      else if (row.node.depth) focusRow(row.node.parent);
+      return true;
+    }
+    if (event.key === " ") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (row.expandable && !needle.value) toggle(row);
+      return true;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      selectNode(id, { focusInspector: true });
+      return true;
+    }
+    return false;
+  },
+});
+
+function focusAfterSearch() {
+  const pendingSelect = panelEl.value?.querySelector?.(".pending .wgui-select");
+  if (pendingSelect) {
+    pendingSelect.focus({ preventScroll: true });
+    return;
+  }
+  if (visible.value.length) nav.focusRow(visible.value[0].node.id);
+}
+
+function onSearchKeydown(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    if (filter.value) filter.value = "";
+    else nav.focusCurrent();
+  } else if (event.key === "ArrowRight" && clearButton.value &&
+             search.value.selectionStart === search.value.value.length &&
+             search.value.selectionEnd === search.value.value.length) {
+    event.preventDefault();
+    event.stopPropagation();
+    clearButton.value.focus({ preventScroll: true });
+  } else if (event.key === "ArrowDown" || event.key === "Enter") {
+    event.preventDefault();
+    event.stopPropagation();
+    focusAfterSearch();
+  }
+}
+
+function onClearKeydown(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    event.stopPropagation();
+    focusSearch();
+  } else if (event.key === "ArrowDown") {
+    event.preventDefault();
+    event.stopPropagation();
+    focusAfterSearch();
+  }
+}
+
+function onPendingKeydown(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === "Escape" || event.key === "ArrowUp") {
+    event.preventDefault();
+    event.stopPropagation();
+    focusSearch();
+  } else if (event.key === "ArrowDown") {
+    event.preventDefault();
+    event.stopPropagation();
+    if (visible.value.length) nav.focusRow(visible.value[0].node.id);
+  }
+}
+
+function selectNode(id, { focusInspector = false } = {}) {
   client.select(id);
-  revealPanel("inspector");
-  focusNode(id);
+  revealPanel("inspector", { focus: focusInspector });
+  if (!focusInspector) nav.focusRow(id);
 }
 
 function toggle(row) {
   expanded.value.set(row.node.id, !row.open);
-  focusNode(row.node.id);
-}
-
-function navigate(event, row, index) {
-  if (event.altKey || event.ctrlKey || event.metaKey) return;
-  const rows = visible.value;
-  let target;
-  switch (event.key) {
-    case "ArrowUp": target = rows[index - 1]; break;
-    case "ArrowDown": target = rows[index + 1]; break;
-    case "Home": target = rows[0]; break;
-    case "End": target = rows.at(-1); break;
-    case "ArrowRight":
-      if (row.open) target = rows[index + 1];
-      else if (row.expandable) toggle(row);
-      break;
-    case "ArrowLeft":
-      if (row.open && !needle.value) toggle(row);
-      else if (row.node.depth) focusNode(row.node.parent);
-      break;
-    case " ":
-    case "Enter": selectNode(row.node.id); break;
-    default: return;
-  }
-  event.preventDefault();
-  event.stopPropagation();
-  if (target) focusNode(target.node.id);
+  nav.focusRow(row.node.id);
 }
 
 function choose(param, value) {
@@ -124,34 +206,32 @@ function choose(param, value) {
 </script>
 
 <template>
-  <div class="tree-panel">
+  <div ref="panelEl" class="tree-panel">
     <div class="tree-search">
       <Search :size="14" aria-hidden="true" />
-      <input ref="search" v-model="filter" class="filter" :aria-label="t('search.aria', null, 'Search tree')" :placeholder="t('search.placeholder', null, 'Name, type, or #ID')" @keydown.esc="clearSearch" />
-      <button v-if="filter" type="button" :title="t('search.clear', null, 'Clear search')" :aria-label="t('search.clear', null, 'Clear search')" @click="clearSearch">
+      <input ref="search" v-model="filter" class="filter" :aria-label="t('search.aria')" :placeholder="t('search.placeholder')" @keydown="onSearchKeydown" />
+      <button v-if="filter" ref="clearButton" type="button" :title="t('search.clear')" :aria-label="t('search.clear')" @click="clearSearch" @keydown="onClearKeydown">
         <X :size="14" aria-hidden="true" />
       </button>
     </div>
     <div v-if="state.pending.length" class="pending">
       <label v-for="choice in state.pending" :key="choice.param">
-        <span>{{ t("pending.label", { name: choice.name }, "Choice required: {name}") }}</span>
-        <select @change="choose(choice.param, $event.target.value)">
-          <option value="" selected disabled>{{ t("pending.choose", null, "choose…") }}</option>
-          <option v-for="option in choice.options" :key="option">{{ option }}</option>
-        </select>
+        <span>{{ t("pending.label", { name: choice.name }) }}</span>
+        <Select :options="choice.options" :placeholder="t('pending.choose')"
+          @update:model-value="choose(choice.param, $event)" @keydown="onPendingKeydown" />
       </label>
       <div v-if="choiceError" class="error">{{ choiceError }}</div>
     </div>
-    <div v-if="needle && !visible.length" class="tree-empty" role="status">{{ t("empty", null, "Nothing found") }}</div>
-    <div ref="list" class="tree-list" role="tree" :aria-label="t('list.aria', null, 'Lattice nodes')">
+    <div v-if="needle && !visible.length" class="tree-empty" role="status">{{ t("empty") }}</div>
+    <div ref="list" class="tree-list" role="tree" :aria-label="t('list.aria')" @pointerdown="nav.onPointerDown" @focusin="nav.onFocusIn" @keydown="nav.onKeydown">
       <div
-        v-for="(row, index) in visible"
+        v-for="row in visible"
         :key="row.node.id"
         role="treeitem"
-        class="tree-row"
+        class="tree-row wgui-row"
         :class="{ selected: state.selected === row.node.id, retiring: row.node.retiring }"
         :data-node-id="row.node.id"
-        :tabindex="row.node.id === tabStop ? 0 : -1"
+        :tabindex="row.node.id === nav.tabStop.value ? 0 : -1"
         :aria-selected="state.selected === row.node.id"
         :aria-expanded="row.expandable ? row.open : undefined"
         :aria-level="row.node.depth + 1"
@@ -159,9 +239,7 @@ function choose(param, value) {
         :aria-setsize="row.count"
         :aria-label="row.label"
         :aria-description="row.node.status?.detail || row.node.status?.state"
-        @focus="focused = row.node.id"
         @click="selectNode(row.node.id)"
-        @keydown="navigate($event, row, index)"
       >
         <span v-for="(continued, level) in row.guides" :key="level" class="tree-guide" :class="{ continued }" aria-hidden="true" />
         <span v-if="row.node.depth" class="tree-guide elbow" :class="{ last: row.last }" aria-hidden="true" />
@@ -169,10 +247,10 @@ function choose(param, value) {
           <button
             v-if="row.expandable && !needle"
             type="button"
-            class="twisty"
+            class="twisty wgui-ghost-btn"
             :class="{ open: row.open }"
             tabindex="-1"
-            :aria-label="row.open ? t('branch.collapse', null, 'Collapse branch') : t('branch.expand', null, 'Expand branch')"
+            :aria-label="row.open ? t('branch.collapse') : t('branch.expand')"
             @mousedown.prevent
             @click.stop="toggle(row)"
           >

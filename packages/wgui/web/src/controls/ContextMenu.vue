@@ -12,6 +12,9 @@ const props = defineProps({
   items: { type: Array, required: true },
   target: { type: Object, default: null },
   label: { type: String, default: "" },
+  minWidth: { type: Number, default: null },
+  initialIndex: { type: Number, default: -1 },
+  anchor: { type: Object, default: null },
 });
 const emit = defineEmits(["select", "dismiss"]);
 
@@ -46,7 +49,9 @@ function activate(item) {
 }
 
 function handleOutside(event) {
-  if (!menu.value || event.composedPath().includes(menu.value)) return;
+  const path = event.composedPath();
+  if (!menu.value || path.includes(menu.value)) return;
+  if (props.anchor && path.includes(props.anchor)) return;
   emit("dismiss", "outside");
 }
 
@@ -80,11 +85,16 @@ function handleKeys(event) {
   }
 }
 
-watch([() => props.x, () => props.y, normalized], () => {
-  activeIndex.value = -1;
+watch([() => props.x, () => props.y, normalized, () => props.initialIndex], () => {
+  const candidate = normalized.value[props.initialIndex];
+  activeIndex.value = candidate && !candidate.separator && !candidate.disabled ? props.initialIndex : -1;
   position.value = null;
   void nextTick(fit);
 }, { immediate: true });
+
+watch(activeIndex, () => {
+  menu.value?.querySelector?.(".wgui-context-menu-item.active")?.scrollIntoView?.({ block: "nearest" });
+}, { flush: "post" });
 
 watch([menu, hostDocument], ([element, doc], _, onCleanup) => {
   if (!element || !doc) return;
@@ -119,8 +129,11 @@ watch([menu, hostDocument], ([element, doc], _, onCleanup) => {
       :data-wgui-package="owner?.dataset.wguiPackage"
       :data-wgui-panel="owner?.dataset.wguiPanel"
       role="menu"
-      :aria-label="label || t('context_menu.aria', null, 'Context menu')"
-      :style="position ? { left: `${position.left}px`, top: `${position.top}px` } : { left: `${x}px`, top: `${y}px`, visibility: 'hidden' }"
+      :aria-label="label || t('context_menu.aria')"
+      :style="[
+        position ? { left: `${position.left}px`, top: `${position.top}px` } : { left: `${x}px`, top: `${y}px`, visibility: 'hidden' },
+        minWidth ? { minWidth: `${minWidth}px` } : null,
+      ]"
       @mousedown.prevent
       @contextmenu.prevent.stop
     >

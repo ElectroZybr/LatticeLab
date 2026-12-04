@@ -42,8 +42,9 @@ test("useLocale resolves view scope, package common scope, interpolation, plural
   assert.equal(t("items", { count: 1 }), "1 узел");
   assert.equal(t("items", { count: 3 }), "3 узла");
   assert.equal(t("items", { count: 5 }), "5 узлов");
-  assert.equal(t("missing", null, "Fallback text"), "Fallback text");
+  assert.equal(t("missing"), "missing");
   assert.equal(panelTitle({ packageName: "Lattice-wgui", kind: "tree", title: "Tree" }), "Дерево");
+  assert.equal(panelTitle({ packageName: "Lattice-wgui", kind: "unknown", title: "Ignored" }), "unknown");
 
   applyLocalePayload({
     locale: "en",

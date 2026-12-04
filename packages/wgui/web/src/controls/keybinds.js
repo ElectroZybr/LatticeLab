@@ -14,9 +14,22 @@ export const DefaultWebBinds = Object.freeze({
   copy: "Mod+KeyC",
   paste: "Mod+KeyV",
   select_all: "Mod+KeyA",
+  focus_left: "Alt+ArrowLeft",
+  focus_right: "Alt+ArrowRight",
+  focus_up: "Alt+ArrowUp",
+  focus_down: "Alt+ArrowDown",
+  focus_next_panel: "F6",
+  focus_prev_panel: "Shift+F6",
+  next_tab: "Mod+PageDown",
+  prev_tab: "Mod+PageUp",
+  focus_search: "Mod+KeyF",
 });
 
 export const WebEditVerbs = Object.freeze(["cut", "copy", "paste", "select_all"]);
+export const WebNavVerbs = Object.freeze([
+  "focus_left", "focus_right", "focus_up", "focus_down",
+  "focus_next_panel", "focus_prev_panel", "next_tab", "prev_tab", "focus_search",
+]);
 
 const ModifierMap = Object.freeze({
   Control: "ctrl",
@@ -141,7 +154,7 @@ export function effectiveBind(verb) {
 export function hasRuntimeKeyBind(event, view = event?.view) {
   const mac = isMac(view);
   for (const [verb, expression] of routerBinds.value) {
-    if (WebEditVerbs.includes(verb)) continue;
+    if (WebEditVerbs.includes(verb) || WebNavVerbs.includes(verb)) continue;
     if (matchesExpression(event, expression, { mac })) return true;
   }
   return false;
@@ -167,10 +180,16 @@ function runWebEditVerb(verb, event, editable, state, doc, view) {
   return false;
 }
 
-function handleWebKeydown(event) {
+function handleWebKeydown(event, onAction) {
   const view = event.view ?? event.target?.ownerDocument?.defaultView ?? globalThis.window;
   if (event.repeat || event.defaultPrevented || isContextMenuOpen(view)) return;
   const mac = isMac(view);
+  const nav = WebNavVerbs.find((verb) => matchesExpression(event, effectiveBind(verb), { mac }));
+  if (nav && onAction?.(nav, event)) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
   const doc = event.target?.ownerDocument ?? view?.document ?? null;
   const editable = isEditableElement(event.target);
   const state = selectionState(event.target, editable, doc);
@@ -192,9 +211,10 @@ function handleWebKeydown(event) {
   }
 }
 
-export function watchWebKeybinds(target) {
-  target.addEventListener("keydown", handleWebKeydown, true);
-  return () => target.removeEventListener("keydown", handleWebKeydown, true);
+export function watchWebKeybinds(target, onAction = null) {
+  const listener = (event) => handleWebKeydown(event, onAction);
+  target.addEventListener("keydown", listener, true);
+  return () => target.removeEventListener("keydown", listener, true);
 }
 
 export function syncRouterBinds(clientInstance) {

@@ -166,9 +166,9 @@ async function take(event) {
 </script>
 
 <template>
-  <button ref="swatch" class="swatch" :style="{ background: open ? hex : color }" :title="open ? hex : color"
+  <button ref="swatch" type="button" class="swatch" data-focus-slot="swatch" :style="{ background: open ? hex : color }" :title="open ? hex : color"
     aria-haspopup="dialog" :aria-expanded="open" @click="toggle" />
-  <FloatingPanel v-if="open" :anchor="swatch" :title="t('color.palette', null, 'Palette')" position-key="palette" class="picker" :class="{ sampling }"
+  <FloatingPanel v-if="open" :anchor="swatch" :title="t('color.palette')" position-key="palette" class="picker" :class="{ sampling }"
     @dismiss="dismiss" @keydown.enter.self.prevent="dismiss('close')">
       <div class="sv" :style="{ backgroundColor: `hsl(${hsv.h} 100% 50%)` }" @pointerdown="dragSv">
         <span class="knob" :style="{ left: `${hsv.s * 100}%`, top: `${(1 - hsv.v) * 100}%`, background: hex }" />
@@ -178,8 +178,8 @@ async function take(event) {
       </div>
       <div class="side">
         <div class="compare">
-          <span :style="{ background: hex }" :title="t('color.new', null, 'New')" />
-          <span :style="{ background: initial }" :title="t('color.revert', null, 'Previous — click to revert')" @click="pickHex(initial)" />
+          <span :style="{ background: hex }" :title="t('color.new')" />
+          <span :style="{ background: initial }" :title="t('color.revert')" @click="pickHex(initial)" />
         </div>
         <div class="channels">
           <ColorNumber label="H" :value="hsv.h" :max="360" @change="pick({ ...hsv, h: $event })" />
@@ -201,7 +201,7 @@ async function take(event) {
           <button
             v-if="screenPicker() || windowPicker()"
             class="dropper"
-            :title="screenPicker() ? t('color.eyedropper', null, 'Eyedropper') : t('color.eyedropper_app', null, 'Eyedropper: app windows')"
+            :title="screenPicker() ? t('color.eyedropper') : t('color.eyedropper_app')"
             @click="eyedropper"
           >
             <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4">
@@ -210,10 +210,10 @@ async function take(event) {
           </button>
         </div>
       </div>
-      <div v-if="palette.length" class="swatches" :title="t('color.palette', null, 'Palette')">
+      <div v-if="palette.length" class="swatches" :title="t('color.palette')">
         <button v-for="color in palette" :key="color" :style="{ background: color }" :title="color" @click="pickHex(color)" />
       </div>
-      <div v-if="recent.length" class="swatches" :title="t('color.recent', null, 'Recent')">
+      <div v-if="recent.length" class="swatches" :title="t('color.recent')">
         <button v-for="color in recent" :key="color" :style="{ background: color }" :title="color" @click="pickHex(color)" />
       </div>
       <div v-if="sampling" class="eyedropper" @pointermove="sample" @pointerdown.stop="take">
