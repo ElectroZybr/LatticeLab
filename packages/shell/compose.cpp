@@ -1,9 +1,9 @@
-#include <optional>
 #include <string>
 
 #include <Lattice/Composition.hpp>
 #include <actions/BindsLoader.hpp>
 #include <actions/InputTargetAPI.hpp>
+#include <stdio/FileVariants.hpp>
 #include <shell/FrameAPI.hpp>
 #include <shell/GlfwKeyboard.hpp>
 #include <shell/GlfwMouse.hpp>
@@ -42,22 +42,19 @@ extern "C" constinit const Lattice::Package lattice_package{
 
 extern "C" void compose(NodeBuild root) {
     auto io = root.mount<IOSubsystem>();
-    auto router = root.emplace<ActionRouter>("router", root.exports(), root.id());
+    auto router = root.emplace<ActionRouter, Lattice::Table>("router", root.exports(), root.id());
+    Lattice::exportTable(router);
+    router.action("add", &ActionRouter::add, {"verb", "triggers", "mode", "op", "delta"});
+    router.action("edit", &ActionRouter::edit, {"verb", "triggers", "mode", "op", "delta"});
+    router.action("remove", &ActionRouter::remove, {"verb"});
 
-    auto binds = root.emplace<BindsLoader, LoaderAPI>("binds", router, io.ref());
-    const auto load = binds.action("load", &BindsLoader::loadFile, {"path"});
-    // Startup calls load on the composition root; forward through Exports so a
-    // retired loader rejects the call instead of using a stale pointer.
-    root.action<std::optional<std::string>>(
-        "load",
-        [exports = &binds.runtime()->exports, load](Lattice::ActionContext& context, std::optional<std::string> path) {
-            if (path) {
-                const Lattice::Value argument{*path};
-                exports->invoke(load, context, {&argument, 1});
-            } else
-                exports->invoke(load, context);
-        },
-        {"path"});
+    auto binds = root.emplace<BindsLoader, LoaderAPI>("bindsLoader", router, io.ref());
+    binds.action("load", &BindsLoader::loadFile, {"path"});
+    root.emplace<FileVariants>(
+        "bindsVariants", "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
+        [loader = binds.get()](const std::filesystem::path& file) { return loader->loadPreset(file); },
+        FileVariants::Editing{[loader = binds.get()] { return loader->capture(); },
+                              [target = router.get()] { return target->changes(); }});
 
     root.addSlot<WindowAPI>("window");               // filled from the implementations of WindowAPI
     root.compose("Graphics::WindowFrame", "render"); // the frame of the window: a viewport of the scene

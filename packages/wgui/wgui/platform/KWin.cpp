@@ -5,6 +5,7 @@
 #include <dbus/dbus.h>
 #include <format>
 #include <fstream>
+#include <lattice-logger/Logger.hpp>
 #include <sstream>
 #include <string_view>
 #include <system_error>
@@ -46,6 +47,8 @@ Message call(DBusConnection* connection, const Message& request) {
     dbus_error_init(&error);
     Message reply(dbus_connection_send_with_reply_and_block(connection, request.get(), CallTimeoutMs, &error),
                   dbus_message_unref);
+    if (!reply && dbus_error_is_set(&error))
+        Logger::warning("Wgui", "KWin D-Bus call failed: {}", error.message ? error.message : "unknown error");
     dbus_error_free(&error);
     return reply;
 }
@@ -53,16 +56,25 @@ Message call(DBusConnection* connection, const Message& request) {
 // KWin passes a JavaScript number as whichever type fits it.
 double readNumber(DBusMessageIter& arguments) {
     double value = 0;
-    if (dbus_message_iter_get_arg_type(&arguments) == DBUS_TYPE_DOUBLE) {
+    const int type = dbus_message_iter_get_arg_type(&arguments);
+    if (type == DBUS_TYPE_DOUBLE) {
         dbus_message_iter_get_basic(&arguments, &value);
-    } else if (dbus_message_iter_get_arg_type(&arguments) == DBUS_TYPE_INT32) {
+    } else if (type == DBUS_TYPE_INT32) {
         dbus_int32_t integer = 0;
         dbus_message_iter_get_basic(&arguments, &integer);
         value = integer;
-    } else if (dbus_message_iter_get_arg_type(&arguments) == DBUS_TYPE_UINT32) {
+    } else if (type == DBUS_TYPE_UINT32) {
         dbus_uint32_t integer = 0;
         dbus_message_iter_get_basic(&arguments, &integer);
         value = integer;
+    } else if (type == DBUS_TYPE_INT64) {
+        dbus_int64_t integer = 0;
+        dbus_message_iter_get_basic(&arguments, &integer);
+        value = static_cast<double>(integer);
+    } else if (type == DBUS_TYPE_UINT64) {
+        dbus_uint64_t integer = 0;
+        dbus_message_iter_get_basic(&arguments, &integer);
+        value = static_cast<double>(integer);
     }
     dbus_message_iter_next(&arguments);
     return value;
@@ -101,10 +113,17 @@ public:
         dbus_message_append_args(load.get(), DBUS_TYPE_STRING, &filePath, DBUS_TYPE_STRING, &plugin, DBUS_TYPE_INVALID);
         const auto loaded = call(connection_, load);
         dbus_int32_t id = -1;
-        if (!loaded || !dbus_message_get_args(loaded.get(), nullptr, DBUS_TYPE_INT32, &id, DBUS_TYPE_INVALID) || id < 0)
+        if (!loaded || !dbus_message_get_args(loaded.get(), nullptr, DBUS_TYPE_INT32, &id, DBUS_TYPE_INVALID) ||
+            id < 0) {
+            Logger::warning("Wgui", "KWin placement: failed to load script '{}'", filePath);
             return false;
+        }
         const std::string path = std::format("/Scripting/Script{}", id);
-        return call(connection_, methodCall(path.c_str(), "org.kde.kwin.Script", "run")) != nullptr;
+        if (!call(connection_, methodCall(path.c_str(), "org.kde.kwin.Script", "run"))) {
+            Logger::warning("Wgui", "KWin placement: failed to run '{}'", path);
+            return false;
+        }
+        return true;
     }
 
     void poll() override {
@@ -155,6 +174,7 @@ private:
                                  &box.y, DBUS_TYPE_DOUBLE, &box.width, DBUS_TYPE_DOUBLE, &box.height, DBUS_TYPE_UINT32,
                                  &position.revision, DBUS_TYPE_INVALID);
         dbus_connection_send(connection_, reply.get(), nullptr);
+        dbus_connection_flush(connection_);
     }
 
     void handle(Message message) {
@@ -187,24 +207,44 @@ private:
         }
         Message reply(dbus_message_new_method_return(message.get()), dbus_message_unref);
         dbus_connection_send(connection_, reply.get(), nullptr);
+        dbus_connection_flush(connection_);
     }
 };
 }
 
 // Without the session, KWin or its scripting the windows simply open where the compositor puts them.
 std::unique_ptr<Placement> startPlacement(const fs::path& script, int pid, PlacementCallbacks callbacks) {
+    if (!kdeWayland()) return nullptr;
     const char* runtimeDirectory = std::getenv("XDG_RUNTIME_DIR");
     std::ifstream source(script);
-    if (!kdeWayland() || !runtimeDirectory || !source) return nullptr;
+    if (!runtimeDirectory || !source) {
+        Logger::warning("Wgui", "KWin placement skipped (XDG_RUNTIME_DIR or '{}' missing)", script.string());
+        return nullptr;
+    }
 
-    DBusConnection* connection = dbus_bus_get_private(DBUS_BUS_SESSION, nullptr);
-    if (!connection) return nullptr;
+    DBusError error;
+    dbus_error_init(&error);
+    DBusConnection* connection = dbus_bus_get_private(DBUS_BUS_SESSION, &error);
+    if (!connection) {
+        Logger::warning("Wgui", "KWin placement: session D-Bus unavailable: {}",
+                        error.message ? error.message : "unknown error");
+        dbus_error_free(&error);
+        return nullptr;
+    }
+    dbus_error_free(&error);
     dbus_connection_set_exit_on_disconnect(connection, false);
+
+    const char* uniqueName = dbus_bus_get_unique_name(connection);
+    if (!uniqueName) {
+        Logger::warning("Wgui", "KWin placement: D-Bus connection has no unique name");
+        dbus_connection_close(connection);
+        dbus_connection_unref(connection);
+        return nullptr;
+    }
 
     std::stringstream text;
     text << source.rdbuf();
-    const auto filled =
-        replaced(replaced(text.str(), "@SERVICE@", dbus_bus_get_unique_name(connection)), "@PID@", std::to_string(pid));
+    const auto filled = replaced(replaced(text.str(), "@SERVICE@", uniqueName), "@PID@", std::to_string(pid));
     const auto stem = std::format("lattice-wgui-placement-{}", pid);
     auto file = fs::path(runtimeDirectory) / (stem + ".js");
     std::ofstream(file) << filled;

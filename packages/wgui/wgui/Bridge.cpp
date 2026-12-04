@@ -114,6 +114,7 @@ struct Bridge::State {
     PageInput& input;
     uint64_t panelViewsRevision = 0;
     bool panelViewsInitialized = false;
+    uint64_t lastBindsRevision = 0;
     bool rulesChanged = false;
     std::unordered_set<Lattice::ExportId> changedParams;
     bool recordingLayout = false;
@@ -208,6 +209,8 @@ struct Bridge::State {
         } restore{observingWindow, std::exchange(observingWindow, true)};
         if (!instances.has("Window", name)) instances.add("Window", name);
         const auto id = *instances.child("Window", name);
+        auto* windowObj = static_cast<Window*>(nodes.registry.require(id).object.ptr);
+        const bool wasPlaced = windowObj && windowObj->placed;
         auto request = geometryRequests.find(id);
         if (applied && request != geometryRequests.end() &&
             request->second.generation == nodes.registry.generation(id)) {
@@ -222,7 +225,8 @@ struct Bridge::State {
             if (parameter == Lattice::InvalidExportId || nodes.exports.link(parameter)) continue;
             const auto current = nodes.exports.value(parameter);
             const auto next = fromJson(*entry, current);
-            if (next && StdIo::toJson(current) != StdIo::toJson(*next)) geometry[entry.key()] = *entry;
+            if (next && (StdIo::toJson(current) != StdIo::toJson(*next) || (entry.key() == "position" && !wasPlaced)))
+                geometry[entry.key()] = *entry;
         }
         instances.set("Window", name, geometry);
     }
@@ -236,6 +240,8 @@ struct Bridge::State {
         auto windows = instances.list("Window");
         for (auto& window : windows) {
             const auto id = *instances.child("Window", window.at("name").get<std::string>());
+            const auto* windowObj = static_cast<const Window*>(nodes.registry.require(id).object.ptr);
+            window["placed"] = windowObj && windowObj->placed;
             if (const auto found = geometryRequests.find(id); found != geometryRequests.end())
                 window["geometryRequest"] = {{"revision", found->second.revision}, {"values", found->second.values}};
         }
@@ -1429,6 +1435,13 @@ struct Bridge::State {
         send(id, reply);
     }
 
+    json routerBinds() const {
+        json result = json::object();
+        for (const auto& entry : router.bindings())
+            if (!entry.verb.empty()) result[entry.verb] = entry.triggers;
+        return result;
+    }
+
     void publishStructure(Clock::time_point now, int64_t snapPx) {
         if (now < nextStructure) return;
         nextStructure = now + StructurePeriod;
@@ -1444,6 +1457,8 @@ struct Bridge::State {
                   {"styleFile", std::move(stylesheet)},
                   {"locale", locales ? locales->current() : std::string("en")},
                   {"localeRevision", locales ? locales->revision() : uint64_t{0}},
+                  {"binds", routerBinds()},
+                  {"bindsRevision", router.revision()},
                   {"layout", layout},
                   {"snapPx", snapPx},
                   {"groups", std::move(groups)},
@@ -1629,12 +1644,9 @@ void Bridge::reloadLocales() {
 std::optional<Platform::WindowBox> Bridge::windowBox(const std::string& name) const {
     const auto id = state_->instances.child("Window", name);
     if (!id) return std::nullopt;
-    const auto& exports = state_->nodes.exports;
-    const auto pair = [&](std::string_view field) { return exports.value(exports.find(*id, field)).get<glm::vec2>(); };
-    const auto position = pair("position");
-    if (position.x == Window::Unplaced || position.y == Window::Unplaced) return std::nullopt;
-    const auto size = pair("size");
-    return Platform::WindowBox{position.x, position.y, size.x, size.y};
+    const auto* window = static_cast<const Window*>(state_->nodes.registry.require(*id).object.ptr);
+    if (!window || !window->placed) return std::nullopt;
+    return Platform::WindowBox{window->position.x, window->position.y, window->size.x, window->size.y};
 }
 
 void Bridge::moveWindow(const std::string& name, double x, double y) {
@@ -1683,6 +1695,10 @@ void Bridge::tick() {
         }
     }
     if (!state_->clients.empty()) {
+        if (state_->router.revision() != state_->lastBindsRevision) {
+            state_->lastBindsRevision = state_->router.revision();
+            state_->nextStructure = {};
+        }
         state_->publishStructure(start, snapPx);
         state_->publishValues(start);
     }

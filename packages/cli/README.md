@@ -6,7 +6,8 @@
 ```text
 CLI ● up                       сервис: точка — его статус (up, stalled, failed, left); params param_color, action_color —
 │                              цвета меток <param>, <action>; по умолчанию ссылки на ok, wrn палитры (config/cli.toml)
-├── KeyBindings:keys           param на каждое намерение строки ввода: copy, cut, …
+├── KeyBindings:keys           таблица клавиш строки ввода (Lattice::Table: столбцы verb, triggers; view, addRow, edit)
+├── FileVariants:bindsVariants загружает выбранный файл CLI/binds (packages/cli/config/cli/binds/standard.toml) и сохраняет варианты
 └── LocalTerminal:local        Terminal → keys; params prompt, prompt_color, path_color
 ```
 
@@ -61,16 +62,17 @@ xmake build CLI.tests && xmake run CLI.tests
 с путём к ним; `exports <шаблон>` — экспорты с шаблоном в имени и все экспорты узлов с ним
 в имени. Регистр не важен.
 
-Клавиши строки ввода — намерения (`copy`, `delete_word_back`, `select_word_left`, …), у каждого
-свой параметр узла `keys`: `copy = Ctrl+C`, `delete_word_back = Ctrl+Backspace, Ctrl+W, Alt+Backspace`.
-По умолчанию как в полях ввода: Ctrl+C/X/V, Ctrl+A, Shift и Ctrl+Shift со стрелками,
-Ctrl+Backspace, Ctrl+стрелки. Все привязки — в [config/CLI.toml](../../config/CLI.toml), раздел
-`[CLI.keys]`; неперечисленные намерения сохраняют свои клавиши, `""` снимает привязку. Из CLI —
-как любой параметр: `exports keys`, затем `#<id> Ctrl+Shift+C`. Клавиша нескольких намерений
-пробует их по порядку, пока одно не сработает. Ctrl+C только копирует выделение, очистка
-строки — Ctrl+U. Копирование уходит и в системный буфер (OSC 52, если терминал его понимает);
-Ctrl+V вставляет из своего буфера, системная вставка терминала (Ctrl+Shift+V) работает как ввод.
-Терминал различает не все сочетания: Ctrl+Shift+буква приходит как Ctrl+буква, Ctrl+цифра — никак.
+Клавиши строки ввода — таблица намерений (`copy`, `delete_word_back`, `select_word_left`, …) в узле `keys`
+(`Lattice::Table`, столбцы `verb` и `triggers`; действия `view`, `addRow`, `edit`). По умолчанию как в
+полях ввода: Ctrl+C/X/V, Ctrl+A, Shift и Ctrl+Shift со стрелками, Ctrl+Backspace, Ctrl+стрелки.
+Варианты раскладки управляются через `FileVariants` (`CLI.binds` — штатный пресет
+[standard.toml](config/cli/binds/standard.toml) с разделом `[binds]`, плюс `config/cli/binds/*.toml` и
+`user/config/cli/binds/*.toml`); неперечисленные намерения сохраняют свои клавиши, `""` снимает
+привязку. Из CLI — действием `keys/edit copy "Ctrl+Shift+C"` или выбором варианта `binds`.
+Клавиша нескольких намерений пробует их по порядку, пока одно не сработает. Ctrl+C только копирует
+выделение, очистка строки — Ctrl+U. Копирование уходит и в системный буфер (OSC 52, если терминал
+его понимает); Ctrl+V вставляет из своего буфера, системная вставка терминала (Ctrl+Shift+V) работает
+как ввод. Терминал различает не все сочетания: Ctrl+Shift+буква приходит как Ctrl+буква, Ctrl+цифра — никак.
 
 Подсказки: по набранному началу терминал показывает тусклое продолжение, Tab или → в конце
 строки его принимает. Кандидаты — view над деревом и экспортами, разбор тот же, что у

@@ -34,9 +34,10 @@ void Bridge::moveWindow(const std::string& name, double x, double y);           
 
 ```text
 Wgui [service]        Workspace: процесс Electron
-├── ActionRouter:router  бинды страницы к экспортам (модуль Actions)
+├── ActionRouter:router  бинды страницы к экспортам (`Lattice::Table`, действия `add`/`edit`/`remove`, модуль Actions)
 ├── PageInput:input   клавиши и мышь страницы по протоколу (InputAPI)
-├── BindsLoader:binds → router, io; action load (и load ветки); config/Input/binds.toml
+├── BindsLoader:bindsLoader → router, io; action load (и load ветки)
+├── FileVariants:bindsVariants  загружает выбранный файл `Wgui/binds` (`packages/wgui/config/wgui/binds/standard.toml`) и сохраняет пользовательские варианты
 ├── Bridge:bridge     запросы и подписки на host-потоке; params tick_ms, peak_ms
 ├── FileVariants:layoutVariants  загружает выбранный файл Wgui/layout
 ├── PanelCatalog:catalog
@@ -257,6 +258,7 @@ Bridge держит по узлу `PanelView:<пакет::панель>` под 
 | `FloatingPanel` | `anchor`, `title`, `positionKey` → `dismiss`. Основной слот и `header-actions` |
 
 `openContextMenu(source, items, options)` и `closeContextMenu()` открывают и закрывают общее контекстное окно оболочки из панели по событию или координатам; для полей ввода и выделенного текста по правому клику открывается базовое меню редактирования (Вырезать, Копировать, Вставить, Выделить всё), если событие не обработано панелью.
+`effectiveBind(verb)` и `formatShortcut(expression, options)` возвращают действующий бинд (из `Wgui/router` или встроенных веб-умолчаний для `cut`, `copy`, `paste`, `select_all`) и строку сочетания клавиш под текущую ОС.
 `paletteColors()` возвращает цвета текущей темы. `useLocale(packageName, view)`, `locale`, `locales` и `panelTitle(panel)`
 предоставляют реактивную локализацию вьюх и заголовков панелей. `hexColor`, `formatValue` и `parseInput`
 обрабатывают значения для полей. `stepPercent`, `stepUnits`, `sliderStep`, `dragStep` и `dragSensitivity`
@@ -334,9 +336,21 @@ Serialization выбирает файл в `Theme/style`, мост переда�
 
 ## Горячие клавиши
 
-Клавиши и мышь страницы работают с экспортами через те же бинды, что и окно Shell (`config/Input/binds.toml`).
+Бинды `ActionRouter` (`Wgui/router`) представлены таблицей `Lattice::Table` (`view`, `addRow`, столбцы
+`verb`, `triggers`, `mode`, `op`, `delta`) и действиями `add` / `edit` / `remove`. Набор биндов
+управляется через `FileVariants` (`Wgui.binds` — `packages/wgui/config/wgui/binds/standard.toml`,
+`config/wgui/binds/*.toml`, `user/config/wgui/binds/*.toml`, с откатом и сохранением варианта).
+Стандартные веб-бинды редактирования (`cut`, `copy`, `paste`, `select_all`) объявлены в
+`packages/wgui/config/wgui/binds/standard.toml` (при пустой строке `""` сочетание отвязывается и
+подавляется, а без подключения к runtime действуют те же веб-умолчания `Mod+KeyX/C/V/A`).
+`Bridge` передаёт живую карту `binds` в снимке состояния; `web/src/controls/keybinds.js`
+синхронизирует её со страницы, обновляет подписи в `ContextMenu` и исполняет редактирование
+синхронно на `keydown`.
+
+Клавиши и мышь страницы работают с экспортами через те же бинды (`Wgui/binds`).
 Страница (`web/src/input.js`) слушает обычные события DOM — в браузере это работает так же — и отправляет командой
-`input` то, что изменилось: клавишу по `code`, модификатор любой стороны по `key`. Нажатия в поле ввода остаются в
+`input` то, что изменилось: клавишу по `code`, модификатор любой стороны по `key`, предварительно вызывая
+`preventDefault()` для активных биндов `Wgui/router`. Нажатия в поле ввода остаются в
 поле, мышь учитывается только над сценой — элементом с классом темы `scene` (слой под сеткой окна, панель сцены). `Bridge::tick` раскладывает события в `PageInput`, затем вызывает
 `router.tick()`; нажатие короче тика всё равно доходит до роутера. Закрытая страница отпускает всё нажатое.
 Цель биндов — `Focus<InputTargetAPI>` узла Wgui (контроллер камеры сцены), а пока его нет или выбор не

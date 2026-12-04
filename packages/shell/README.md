@@ -4,8 +4,9 @@
 
 ```text
 Shell [service]               WindowSystem
-├── ActionRouter:router         роутер ввода (модуль Actions)
-├── BindsLoader:binds           → router, io (mount); action load; config/Input/binds.toml (модуль Actions)
+├── ActionRouter:router         роутер ввода и таблица биндов (`Lattice::Table`, действия `add`/`edit`/`remove`, `модуль Actions`)
+├── BindsLoader:bindsLoader     → router, io (mount); action `load` (`модуль Actions`)
+├── FileVariants:bindsVariants  загружает выбранный файл `Shell/binds` (`packages/shell/config/shell/binds/standard.toml`) и сохраняет пользовательские варианты
 ├── Slot<WindowAPI>:window      choice Shell::Glfw: GlfwWindow на самом слоте
 │   ├── GlfwKeyboard:keyboard   клавиши — имена `code` W3C UI Events (KeyW, ControlLeft), модификаторы — `key` (Control)
 │   └── GlfwMouse:mouse

@@ -1,85 +1,44 @@
 #pragma once
 
-#include <functional>
-
+#include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
-#include <lattice-tools/ObjectRegistry.hpp>
 #include <Lattice/kernel/Consts.hpp>
 #include <Lattice/kernel/Exports.hpp>
 #include <Lattice/kernel/NodeViews.hpp>
+#include <lattice-tools/TableAPI.hpp>
 
 #include "InputAPI.hpp"
 
-namespace Lattice {
-class Node;
-}
-
 enum class ActionMode { OnPress, OnHold, OnRelease };
-enum class Target { Action, Toggle, Add, Axis };
+enum class Target { Action, Toggle, Add, Axis, Axis2 };
 
-/// Routes input triggers to runtime exports (actions and params).
+/// Routes input triggers to runtime exports (actions and params) and exposes bindings as a Lattice::Table.
 /// Infrastructure object: receives the runtime exports view through its constructor.
-class ActionRouter final {
-private:
-    struct Binding;
-
-    struct BindKey {
-        Lattice::RoleId role;
-        TriggerId source;
-        std::vector<TriggerId> modifiers;
-
-        bool operator==(const BindKey&) const = default;
-    };
-
-    struct BindKeyHash {
-        size_t operator()(const BindKey& key) const noexcept {
-            size_t h = std::hash<uint32_t>{}(key.role);
-            h ^= std::hash<uint32_t>{}(key.source) + 0x9e3779b9 + (h << 6) + (h >> 2);
-            for (auto id : key.modifiers) h ^= std::hash<uint32_t>{}(id) + 0x9e3779b9 + (h << 6) + (h >> 2);
-            return h;
-        }
-    };
-
-    using BindId = uint32_t;
-    using BindRegistry = Lattice::ObjectRegistry<Binding, BindId, BindKey, BindKeyHash>;
-
+class ActionRouter final : public Lattice::Table {
+public:
     struct TriggerChain {
         TriggerId source = InvalidTriggerId;
-        std::vector<TriggerId> modifiers;
+        std::vector<TriggerId> triggers;
     };
 
-    static bool sameTrigger(const TriggerChain& a, const TriggerChain& b) {
-        return a.source == b.source && a.modifiers == b.modifiers;
-    }
-
-    enum BindingFlags : uint8_t { WasDown = 1 << 0, Down = 1 << 1, Pressed = 1 << 2, Released = 1 << 3 };
-
-    static BindKey bindKey(Lattice::RoleId role, const TriggerChain& chain) {
-        return {role, chain.source, chain.modifiers};
-    }
-    static bool hasFlag(const Binding& b, BindingFlags f) { return (b.flags & f) != 0; }
-    static void setFlag(Binding& b, BindingFlags f, bool value) {
-        if (value)
-            b.flags |= f;
-        else
-            b.flags &= ~f;
-    }
-
-    struct Binding {
+    struct BindEntry {
+        std::string verb;
         Lattice::RoleId role = Lattice::InvalidRoleId;
-        TriggerChain trigger;
+        std::string triggers;
+        std::vector<TriggerChain> chains;
         ActionMode mode = ActionMode::OnPress;
         Target target = Target::Action;
-        double delta = 0;
+        double delta = 0.0;
         uint8_t flags = 0;
-
         Lattice::ResolvedExport resolved;
     };
 
-public:
     /// @param context node reported to invoked actions through ActionContext.
     ActionRouter(ExportsView exports, Lattice::NodeId context, std::vector<InputAPI*> inputs = {});
 
@@ -88,7 +47,7 @@ public:
     /// The router is shared: an input owner must unregister before it is destroyed.
     void unregisterInput(InputAPI& input);
 
-    void resolve(Binding& binding);
+    void resolve(BindEntry& entry);
     void resolveBindings();
 
     /// Node from which bindings resolve exports: its own and its ancestors' local exports
@@ -97,33 +56,96 @@ public:
     void setTarget(Lattice::NodeId node);
     Lattice::NodeId target() const noexcept { return target_; }
 
-    /// A name no input has registered yet becomes a trigger of `kind` (Button for modifiers): devices
-    /// that report triggers by name, like the keys of a web page, need no list of their own.
-    std::optional<ActionRouter::TriggerChain> parseTriggerChain(std::string_view expression,
-                                                                InputKind kind = InputKind::Button);
+    /// Parses one trigger chain (`A+Shift`, `Mod+KeyQ`); names no input registered become triggers.
+    std::optional<TriggerChain> parseTriggerChain(std::string_view expression, InputKind kind = InputKind::Button);
+    Lattice::ParamResult parseTriggerList(std::string_view expression, InputKind kind, std::vector<TriggerChain>& out);
 
-    /// output слой
+    /// Base bindings (from config/composition).
     void bind(std::string_view verb, std::string_view trigger, ActionMode mode = ActionMode::OnPress);
-    void bindToggle(std::string_view param, std::string_view trigger, ActionMode mode = ActionMode::OnPress);
-    void bindAdd(std::string_view param, std::string_view trigger, double delta, ActionMode mode = ActionMode::OnPress);
-    void bindAxis(std::string_view param, std::string_view trigger);
-    void bindAxis2(std::string_view param, std::string_view trigger);
+    void bindToggle(std::string_view verb, std::string_view trigger, ActionMode mode = ActionMode::OnPress);
+    void bindAdd(std::string_view verb, std::string_view trigger, double delta, ActionMode mode = ActionMode::OnPress);
+    void bindAxis(std::string_view verb, std::string_view trigger);
+    void bindAxis2(std::string_view verb, std::string_view trigger);
 
-    /// input слой
-    bool down(Lattice::RoleId role) const { return any(role, BindingFlags::Down); }
-    bool pressed(Lattice::RoleId role) const { return any(role, BindingFlags::Pressed); }
-    bool released(Lattice::RoleId role) const { return any(role, BindingFlags::Released); }
+    /// Runtime editing operations.
+    Lattice::ParamResult setTriggers(std::string_view verb, std::string_view expression);
+    Lattice::ParamResult addBind(std::string_view verb, std::string_view expression,
+                                 ActionMode mode = ActionMode::OnPress, Target target = Target::Action,
+                                 double delta = 0.0);
+    Lattice::ParamResult editBind(std::string_view verb, std::optional<std::string_view> expression,
+                                  std::optional<ActionMode> mode, std::optional<Target> target,
+                                  std::optional<double> delta);
+    Lattice::ParamResult removeBind(std::string_view verb);
 
-    void clearBinds() { bindings_.clear(); }
+    /// String-parameterized actions bound in composition.
+    void add(std::string verb, std::string triggers, std::optional<std::string> mode = std::nullopt,
+             std::optional<std::string> op = std::nullopt, std::optional<double> delta = std::nullopt);
+    void edit(std::string verb, std::optional<std::string> triggers = std::nullopt,
+              std::optional<std::string> mode = std::nullopt, std::optional<std::string> op = std::nullopt,
+              std::optional<double> delta = std::nullopt);
+    void remove(std::string verb);
+
+    const BindEntry* findBind(std::string_view verb) const;
+    const std::vector<BindEntry>& bindings() const noexcept { return bindings_; }
+    uint64_t revision() const noexcept { return revision_; }
+    int64_t changes() const noexcept { return changes_; }
+    void markClean() noexcept { changes_ = 0; }
+
+    /// Input queries by role.
+    bool down(Lattice::RoleId role) const { return any(role, Down); }
+    bool pressed(Lattice::RoleId role) const { return any(role, Pressed); }
+    bool released(Lattice::RoleId role) const { return any(role, Released); }
+
+    void clearBinds();
+
+    static std::string_view modeName(ActionMode mode) noexcept;
+    static std::optional<ActionMode> parseMode(std::string_view name) noexcept;
+    static std::string_view targetName(Target target) noexcept;
+    static std::optional<Target> parseTarget(std::string_view name) noexcept;
+
+    // Lattice::Table contract
+    using Lattice::Table::column;
+    size_t rows() const noexcept override { return bindings_.size(); }
+    size_t columns() const noexcept override { return 5; }
+    Lattice::ColumnView column(size_t index) const override;
+    void resize(size_t rows) override;
+
+protected:
+    void* mutableElement(size_t column, size_t row) override;
+    void writeElement(size_t column, size_t row, const void* value) override;
+    void written(size_t column, size_t row) override;
 
 private:
+    enum BindingFlags : uint8_t { WasDown = 1 << 0, Down = 1 << 1, Pressed = 1 << 2, Released = 1 << 3 };
+
     ExportsView exports;
     Lattice::NodeId context_ = Lattice::InvalidNodeId;
     Lattice::NodeId target_ = Lattice::InvalidNodeId;
     std::vector<InputAPI*> inputs_;
-    BindRegistry bindings_;
+    std::vector<BindEntry> bindings_;
+    std::unordered_map<std::string, size_t> byVerb_;
+    std::vector<std::string> colVerb_;
+    std::vector<std::string> colTriggers_;
+    std::vector<std::string> colMode_;
+    std::vector<std::string> colOp_;
+    std::vector<double> colDelta_;
     TriggerRegistry triggers_;
+    uint64_t revision_ = 0;
+    int64_t changes_ = 0;
+
+    static InputKind inputKindFor(Target target) noexcept;
+    static bool hasFlag(const BindEntry& entry, BindingFlags flag) { return (entry.flags & flag) != 0; }
+    static void setFlag(BindEntry& entry, BindingFlags flag, bool value);
 
     bool any(Lattice::RoleId role, BindingFlags flag) const;
-    void upsert(std::string_view verb, std::string_view trigger, ActionMode mode, Target target, double delta);
+    bool triggerDown(TriggerId trigger) const;
+    bool chainMatches(const TriggerChain& chain) const;
+    bool chainEnabled(const TriggerChain& chain, bool isAxis) const;
+    void tickAxis(BindEntry& entry);
+    void tickButton(BindEntry& entry);
+    void syncRow(size_t row);
+    void rebuildIndex();
+    void upsert(std::string_view verb, std::string_view expression, ActionMode mode, Target target, double delta);
+    Lattice::ParamResult parseSingleChain(std::string_view expression, size_t offset, InputKind kind,
+                                          TriggerChain& out);
 };

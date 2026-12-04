@@ -1,25 +1,34 @@
 # Actions: маршрутизация ввода
 
 Модуль без своей ветки (`Actions.core`, без `compose.cpp`). `ActionRouter` связывает
-триггеры устройств ввода с runtime-экспортами (действия и параметры), `BindsLoader` читает
-бинды из раздела `[binds]` документа (`config/Input/binds.toml`). Зависит от StdIo (`LoaderAPI`,
-`IOSubsystem`) и Lattice. Роутер имеет смысл только в контексте окна, поэтому его создаёт
-пакет окна в своей ветке — Shell или Wgui:
+триггеры устройств ввода с runtime-экспортами (действия и параметры) и реализует
+`Lattice::Table` (строки `verb`, `triggers`, `mode`, `op`, `delta`), `BindsLoader` читает
+и снимает раздел `[binds]` документов через `IOSubsystem`. Зависит от StdIo (`LoaderAPI`,
+`IOSubsystem`, `Document`) и Lattice. Роутер имеет смысл только в контексте окна, поэтому его
+создаёт пакет окна в своей ветке — Shell или Wgui:
 
 ```text
 Shell / Wgui
-├── ActionRouter:router
-└── BindsLoader:binds
+├── ActionRouter:router       Lattice::Table, view/addRow, add/edit/remove
+├── BindsLoader:bindsLoader   → router, io; action load
+└── FileVariants:bindsVariants  варианты binds (standard и пользовательские) через Serialization
 ```
 
-Устройства ничем не выделены: каждое само называет свои триггеры. Чтобы один файл биндов
-подходил к любому окну, имена берутся из открытых стандартов: клавиши — значения `code` из
-W3C UI Events (`KeyW`, `ControlLeft`, `Digit1`), модификатор любой стороны — значение `key`
-(`Control`, `Shift`, `Alt`, `Meta`), мышь — `MouseLeft`, `MouseDelta`, `MouseWheel`, `MousePos`.
-Имя, которого ещё не зарегистрировало ни одно устройство, бинд создаёт сам: устройству,
+Сам `Actions` ничего не знает о конкретных устройствах, ОС и клавиатурных модификаторах:
+любое сочетание `A+B` для него — неупорядоченное множество триггеров (для осей первый токен
+задаёт ось, остальные — кнопки-условия). Чтобы один файл биндов подходил к любому окну,
+адаптеры клавиатуры (`GlfwKeyboard` в Shell, `input.js` в Wgui) публикуют единые имена:
+клавиши — значения `code` из W3C UI Events (`KeyW`, `ControlLeft`, `Digit1`), модификатор любой
+стороны — `Control`, `Shift`, `Alt`, `Meta` и кроссплатформенный `Mod` (`Meta` на macOS,
+`Control` на Linux/Windows), мышь — `MouseLeft`, `MouseDelta`, `MouseWheel`, `MousePos`.
+Имена, которых ещё не зарегистрировало ни одно устройство, бинд создаёт сам: устройству,
 сообщающему триггеры по имени (клавиши веб-страницы), свой список не нужен; опечатка
 ничего не связывает и видна в логе бинда. `InputState` — состояние кнопок и осей для
 реализаций устройств.
+
+Композиция пакета-потребителя размещает `ActionRouter` с контрактом `Lattice::Table`
+(`Lattice::exportTable(router)` + действия `add`, `edit`, `remove`) и при необходимости
+подключает `FileVariants` к `BindsLoader::loadPreset` / `capture` и `ActionRouter::changes`.
 
 Shell передаёт роутер кейбиндам и циклу окна, а цикл вызывает `tick()` (glfw опрашивается
 в главном потоке):

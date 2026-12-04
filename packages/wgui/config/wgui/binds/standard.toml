@@ -1,0 +1,16 @@
+[binds]
+cut = "Mod+KeyX"
+copy = "Mod+KeyC"
+paste = "Mod+KeyV"
+select_all = "Mod+KeyA"
+quit = "Mod+KeyQ"
+forward = ["KeyW", "hold"]
+backward = ["KeyS", "hold"]
+left = ["KeyA", "hold"]
+right = ["KeyD", "hold"]
+up = ["KeyE", "hold"]
+down = ["KeyQ", "hold"]
+look = ["MouseDelta+MouseLeft", "axis2"]
+pan = ["MouseDelta+MouseMiddle", "axis2"]
+zoom = ["MouseWheel", "axis"]
+cursor = ["MousePos", "axis2"]

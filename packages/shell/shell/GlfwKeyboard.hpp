@@ -3,6 +3,7 @@
 #include <actions/InputState.hpp>
 #include <array>
 #include <GLFW/glfw3.h>
+#include "platform/ModKey.hpp"
 
 class GlfwKeyboard final : public InputAPI {
 public:
@@ -60,8 +61,6 @@ public:
             if (key != virtualKey.left && key != virtualKey.right) continue;
 
             state_.button(virtualKey.id, state_.down(keys_[virtualKey.left]) || state_.down(keys_[virtualKey.right]));
-
-            break;
         }
     }
 
@@ -81,10 +80,13 @@ private:
     };
 
     // Either side of a modifier, named as the `key` values of W3C UI Events.
-    static constexpr VirtualKeyDesc kVirtualKeys[] = {{"Control", GLFW_KEY_LEFT_CONTROL, GLFW_KEY_RIGHT_CONTROL},
-                                                      {"Shift", GLFW_KEY_LEFT_SHIFT, GLFW_KEY_RIGHT_SHIFT},
-                                                      {"Alt", GLFW_KEY_LEFT_ALT, GLFW_KEY_RIGHT_ALT},
-                                                      {"Meta", GLFW_KEY_LEFT_SUPER, GLFW_KEY_RIGHT_SUPER}};
+    static constexpr VirtualKeyDesc kVirtualKeys[] = {
+        {"Control", GLFW_KEY_LEFT_CONTROL, GLFW_KEY_RIGHT_CONTROL},
+        {"Shift", GLFW_KEY_LEFT_SHIFT, GLFW_KEY_RIGHT_SHIFT},
+        {"Alt", GLFW_KEY_LEFT_ALT, GLFW_KEY_RIGHT_ALT},
+        {"Meta", GLFW_KEY_LEFT_SUPER, GLFW_KEY_RIGHT_SUPER},
+        {"Mod", Shell::Platform::PrimaryModifierIsSuper ? GLFW_KEY_LEFT_SUPER : GLFW_KEY_LEFT_CONTROL,
+         Shell::Platform::PrimaryModifierIsSuper ? GLFW_KEY_RIGHT_SUPER : GLFW_KEY_RIGHT_CONTROL}};
 
     std::array<VirtualKey, std::size(kVirtualKeys)> virtualKeys_{};
 

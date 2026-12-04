@@ -2,6 +2,7 @@
 // `key`. Typing in a field stays there; the mouse counts only over a scene (`.scene`: the layer under a window or a
 // scene panel). Plain DOM events: a browser works too.
 import { client } from "./client.js";
+import { hasRuntimeKeyBind, isMac } from "./controls/keybinds.js";
 
 const modifiers = {
   Control: ["ControlLeft", "ControlRight"],
@@ -46,9 +47,12 @@ const overScene = (event) => event.target?.closest?.(".scene");
 function key(event, down) {
   if (event.repeat || (down && editable(event.target))) return;
   if (!down && !held.has(event.code)) return;
+  if (down && hasRuntimeKeyBind(event, event.view)) event.preventDefault();
   setButton(event.code, down);
   for (const [name, sides] of Object.entries(modifiers))
     if (sides.includes(event.code)) setButton(name, sides.some((side) => held.has(side)));
+  const modSides = isMac(event.view) ? modifiers.Meta : modifiers.Control;
+  if (modSides.includes(event.code)) setButton("Mod", modSides.some((side) => held.has(side)));
 }
 
 function moved(event) {

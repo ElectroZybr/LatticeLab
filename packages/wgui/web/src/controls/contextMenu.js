@@ -1,4 +1,5 @@
 import { shallowRef } from "vue";
+import { effectiveBind, formatShortcut, isMac } from "./keybinds.js";
 
 const NonTextInputTypes = new Set([
   "button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit",
@@ -120,7 +121,8 @@ function insertText(editable, doc, view, text) {
   doc?.execCommand?.("insertText", false, text);
 }
 
-function performCopy(editable, selectedText, doc, view) {
+export function performCopy(editable, selectedText, doc, view) {
+  focusEditable(editable, doc);
   if (view?.wguiEdit && (!editable || doc?.activeElement === editable)) {
     view.wguiEdit.copy();
     return;
@@ -132,7 +134,7 @@ function performCopy(editable, selectedText, doc, view) {
   doc?.execCommand?.("copy");
 }
 
-function performCut(editable, selectedText, doc, view) {
+export function performCut(editable, selectedText, doc, view) {
   focusEditable(editable, doc);
   if (view?.wguiEdit) {
     view.wguiEdit.cut();
@@ -147,7 +149,7 @@ function performCut(editable, selectedText, doc, view) {
   doc?.execCommand?.("cut");
 }
 
-function performPaste(editable, doc, view) {
+export function performPaste(editable, doc, view) {
   focusEditable(editable, doc);
   if (view?.wguiEdit) {
     view.wguiEdit.paste();
@@ -160,7 +162,7 @@ function performPaste(editable, doc, view) {
   doc?.execCommand?.("paste");
 }
 
-function performSelectAll(editable, doc) {
+export function performSelectAll(editable, doc) {
   focusEditable(editable, doc);
   if (typeof editable?.select === "function") {
     editable.select();
@@ -181,20 +183,21 @@ export function defaultContextMenuItems(event, t = (_key, _vars, fallback) => fa
   const view = doc?.defaultView ?? event?.view ?? null;
   const editable = isEditableElement(target);
   const state = selectionState(target, editable, doc);
-  const mod = /mac/i.test(view?.navigator?.userAgent ?? "") ? "⌘" : "Ctrl+";
+  const mac = isMac(view);
+  const shortcut = (verb) => formatShortcut(effectiveBind(verb), { mac }) || undefined;
 
   if (state.editable) {
     return [
-      { id: "cut", label: t("context_menu.cut", null, "Cut"), shortcut: `${mod}X`, disabled: state.readOnly || !state.hasSelection, action: () => performCut(editable, state.selectedText, doc, view) },
-      { id: "copy", label: t("context_menu.copy", null, "Copy"), shortcut: `${mod}C`, disabled: !state.hasSelection, action: () => performCopy(editable, state.selectedText, doc, view) },
-      { id: "paste", label: t("context_menu.paste", null, "Paste"), shortcut: `${mod}V`, disabled: state.readOnly, action: () => performPaste(editable, doc, view) },
+      { id: "cut", label: t("context_menu.cut", null, "Cut"), shortcut: shortcut("cut"), disabled: state.readOnly || !state.hasSelection, action: () => performCut(editable, state.selectedText, doc, view) },
+      { id: "copy", label: t("context_menu.copy", null, "Copy"), shortcut: shortcut("copy"), disabled: !state.hasSelection, action: () => performCopy(editable, state.selectedText, doc, view) },
+      { id: "paste", label: t("context_menu.paste", null, "Paste"), shortcut: shortcut("paste"), disabled: state.readOnly, action: () => performPaste(editable, doc, view) },
       "separator",
-      { id: "selectAll", label: t("context_menu.select_all", null, "Select All"), shortcut: `${mod}A`, disabled: !state.hasContent, action: () => performSelectAll(editable, doc) },
+      { id: "selectAll", label: t("context_menu.select_all", null, "Select All"), shortcut: shortcut("select_all"), disabled: !state.hasContent, action: () => performSelectAll(editable, doc) },
     ];
   }
   if (state.hasSelection) {
     return [
-      { id: "copy", label: t("context_menu.copy", null, "Copy"), shortcut: `${mod}C`, disabled: false, action: () => performCopy(null, state.selectedText, doc, view) },
+      { id: "copy", label: t("context_menu.copy", null, "Copy"), shortcut: shortcut("copy"), disabled: false, action: () => performCopy(null, state.selectedText, doc, view) },
     ];
   }
   return [];

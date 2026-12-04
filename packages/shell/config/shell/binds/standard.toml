@@ -1,5 +1,5 @@
 [binds]
-quit = "Control+KeyQ"
+quit = "Mod+KeyQ"
 forward = ["KeyW", "hold"]
 backward = ["KeyS", "hold"]
 left = ["KeyA", "hold"]

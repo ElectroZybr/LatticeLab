@@ -5,6 +5,7 @@ export { revealPanel } from "../registry.js";
 export { default as ColorSwatch } from "../controls/ColorSwatch.vue";
 export { default as ContextMenu } from "../controls/ContextMenu.vue";
 export { activeContextMenu, closeContextMenu, openContextMenu } from "../controls/contextMenu.js";
+export { effectiveBind, formatShortcut } from "../controls/keybinds.js";
 export { default as FloatingPanel } from "../controls/FloatingPanel.vue";
 export { default as NumberDrag } from "../controls/NumberDrag.vue";
 export { default as NumberSlider } from "../controls/NumberSlider.vue";

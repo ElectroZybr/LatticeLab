@@ -56,7 +56,7 @@ flowchart TD
     Serialization -. цикл .- StdIo
     Shell --> Actions
     Actions --> StdIo
-    StdIo & CLI & Checks & ParamSettings --> Lattice
+    StdIo & Checks & ParamSettings --> Lattice
     Theme --> StdIo
     Wgui --> Actions
     Wgui -. договорённость .-> Theme
@@ -64,7 +64,7 @@ flowchart TD
     Lattice-wgui -. договорённость .-> ParamSettings
     Lattice-wgui & CLI -. договорённость .-> Serialization
     Graphics-wgui --> Wgui & Graphics
-    CLI --> Async
+    CLI --> Async & StdIo
 
     %% симуляция над пакетами, инфраструктурные пакеты над библиотеками
     ClassicMD ~~~ Graphics & Nodes

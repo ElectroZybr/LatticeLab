@@ -2,6 +2,8 @@
 #include <cli/CLI.hpp>
 #include <cli/LocalTerminal.hpp>
 #include <lattice-tools/TextTheme.hpp>
+#include <stdio/FileVariants.hpp>
+#include <stdio/IOSubsystem.hpp>
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "CLI",
@@ -11,6 +13,7 @@ extern "C" constinit const Lattice::Package lattice_package{
     .license = "MIT",
     .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
+    .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}},
 };
 
 namespace {
@@ -23,9 +26,18 @@ void exportStyle(Lattice::ObjectBuild<Console::LocalTerminal>& terminal) {
 }
 
 extern "C" void compose(NodeBuild root) {
-    auto keys = root.emplace<Console::KeyBindings>("keys");
-    for (size_t intent = 0; intent < Console::IntentNames.size(); ++intent)
-        keys.param(Console::IntentNames[intent], keys->keys(Console::Intent(intent)));
+    auto io = root.mount<IOSubsystem>();
+    auto keys = root.emplace<Console::KeyBindings, Lattice::Table>("keys");
+    Lattice::exportTable(keys);
+    keys.action("edit", &Console::KeyBindings::edit, {"verb", "triggers"});
+    root.emplace<FileVariants>(
+        "bindsVariants", "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
+        [target = keys.get(), files = io.ref().get()](const std::filesystem::path& file) {
+            return target->loadPreset(*files, file);
+        },
+        FileVariants::Editing{[target = keys.get()] { return target->capture(); },
+                              [target = keys.get()] { return target->changes(); }});
+
     auto local = root.emplace<Console::LocalTerminal, Console::Terminal>("local", keys);
     exportStyle(local);
 

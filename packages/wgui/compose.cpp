@@ -1,7 +1,6 @@
 #include <Lattice/Composition.hpp>
 #include <actions/BindsLoader.hpp>
 #include <actions/InputTargetAPI.hpp>
-#include <optional>
 #include <stdio/FileVariants.hpp>
 #include <stdio/IOSubsystem.hpp>
 #include <wgui/Bridge.hpp>
@@ -67,7 +66,11 @@ auto composeGroup(NodeBuild& node) {
 
 auto composeWindow(NodeBuild& node) {
     auto window = node.construct<Window>();
-    window.param("position", &Window::position);
+    window.param("position", &Window::position).setter([target = window.get()](const glm::vec2& pos) {
+        target->position = pos;
+        target->placed = true;
+        return Lattice::ParamResult{};
+    });
     window.param("size", &Window::size);
     window.param("state", &Window::state).choices({"normal", "maximized", "fullscreen"});
     window.param("reference", &Window::reference);
@@ -97,21 +100,20 @@ extern "C" void compose(NodeBuild root) {
     auto io = root.mount<IOSubsystem>();
 
     // The page's keys and mouse drive the exports through the binds, as in the window of Shell.
-    auto router = root.emplace<ActionRouter>("router", root.exports(), root.id());
+    auto router = root.emplace<ActionRouter, Lattice::Table>("router", root.exports(), root.id());
+    Lattice::exportTable(router);
+    router.action("add", &ActionRouter::add, {"verb", "triggers", "mode", "op", "delta"});
+    router.action("edit", &ActionRouter::edit, {"verb", "triggers", "mode", "op", "delta"});
+    router.action("remove", &ActionRouter::remove, {"verb"});
+
     auto input = root.emplace<Wgui::PageInput, InputAPI>("input");
-    auto binds = root.emplace<BindsLoader, LoaderAPI>("binds", router, io.ref());
-    const auto load = binds.action("load", &BindsLoader::loadFile, {"path"});
-    // Startup calls load on the composition root; through Exports a retired loader rejects the call.
-    root.action<std::optional<std::string>>(
-        "load",
-        [exports = &binds.runtime()->exports, load](Lattice::ActionContext& context, std::optional<std::string> path) {
-            if (path) {
-                const Lattice::Value argument{*path};
-                exports->invoke(load, context, {&argument, 1});
-            } else
-                exports->invoke(load, context);
-        },
-        {"path"});
+    auto binds = root.emplace<BindsLoader, LoaderAPI>("bindsLoader", router, io.ref());
+    binds.action("load", &BindsLoader::loadFile, {"path"});
+    root.emplace<FileVariants>(
+        "bindsVariants", "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
+        [loader = binds.get()](const std::filesystem::path& file) { return loader->loadPreset(file); },
+        FileVariants::Editing{[loader = binds.get()] { return loader->capture(); },
+                              [target = router.get()] { return target->changes(); }});
 
     auto bridge = root.emplace<Wgui::Bridge>("bridge", *io.ref().runtime(), root.id(), router, input);
     bridge->useLocales(*io.ref().get());

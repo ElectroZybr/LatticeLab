@@ -7,6 +7,7 @@ import PanelTab from "./PanelTab.vue";
 import AreaLayer from "./AreaLayer.vue";
 import ContextMenu from "./controls/ContextMenu.vue";
 import { activeContextMenu, closeContextMenu, watchContextMenu } from "./controls/contextMenu.js";
+import { syncRouterBinds, watchWebKeybinds } from "./controls/keybinds.js";
 import { client } from "./client.js";
 import { createAreaDock } from "./areaDock.js";
 import { watchInput } from "./input.js";
@@ -28,7 +29,6 @@ const stage = ref(null);
 const mainWindow = window;
 const MinimumWindowWidth = 420;
 const MinimumWindowHeight = 320;
-const Unplaced = -1e9;
 let nextId = 1;
 let composed = false;
 let loadingPanels = null;
@@ -248,11 +248,11 @@ function firstGroupId(entry) {
   return node.data.id;
 }
 
-function nativeWindowGeometry({ position, size, state } = {}) {
+function nativeWindowGeometry({ position, placed = true, size, state } = {}) {
   const [x, y] = position ?? [];
   const [width, height] = size ?? [];
   return {
-    ...(Number.isFinite(x) && Number.isFinite(y) && x !== Unplaced && y !== Unplaced ? { x, y } : {}),
+    ...(placed && Number.isFinite(x) && Number.isFinite(y) ? { x, y } : {}),
     ...(width > 0 && height > 0 ? { width, height } : {}),
     ...(state ? { state } : {}),
   };
@@ -756,6 +756,7 @@ watch(
       if (saved) opened.wguiWindow?.restore({ state: saved.state, monitor: saved.monitor });
       watchDrags(opened.document);
       watchInput(opened);
+      watchWebKeybinds(opened);
       watchContextMenu(opened, tControls);
       opened.addEventListener("keydown", (event) => { const dock = dockFor(opened); if (dock) dock.tearing.value = event.ctrlKey; }, true);
       opened.addEventListener("keyup", (event) => { const dock = dockFor(opened); if (dock) dock.tearing.value = event.ctrlKey; }, true);
@@ -915,11 +916,15 @@ const clearStaleDrag = () => dragging.value && stopDragging();
 const listeners = { dragstart: startDrag, dragover: trackPosition, dragleave: leaveWindow, drop: markDropped, dragend: endDrag, pointermove: clearStaleDrag };
 let stageObserver = null;
 let stopContextMenu = null;
+let stopSyncBinds = null;
+let stopWebKeybinds = null;
 const followCtrl = (event) => (areaDock.tearing.value = event.ctrlKey);
 const releaseCtrl = () => (areaDock.tearing.value = false);
 onMounted(() => {
   setPanelRevealer(reveal);
   watchInput(window);
+  stopSyncBinds = syncRouterBinds(client);
+  stopWebKeybinds = watchWebKeybinds(window);
   stopContextMenu = watchContextMenu(window, tControls);
   window.addEventListener("keydown", followCtrl, true);
   window.addEventListener("keyup", followCtrl, true);
@@ -930,6 +935,10 @@ onUnmounted(() => {
   setPanelRevealer(null);
   stopContextMenu?.();
   stopContextMenu = null;
+  stopWebKeybinds?.();
+  stopWebKeybinds = null;
+  stopSyncBinds?.();
+  stopSyncBinds = null;
   closeContextMenu();
   window.removeEventListener("keydown", followCtrl, true);
   window.removeEventListener("keyup", followCtrl, true);

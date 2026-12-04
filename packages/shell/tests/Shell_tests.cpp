@@ -78,17 +78,23 @@ TEST(Shell_contracts, Lattice::Fixture) {
         root.globalParam("look", look);
         root.globalParam("zoom", zoom);
         root.globalParam("cursor", cursor);
+        int modQuit = 0;
+        root.globalAction("modQuit", [&] { ++modQuit; });
         binds.load(Value{Object{{"forward", Array{"KeyW", "hold"}},
+                                {"modQuit", "Mod+KeyQ"},
                                 {"look", Array{"MouseDelta+MouseRight", "axis2"}},
                                 {"zoom", Array{"MouseWheel", "axis"}},
                                 {"cursor", Array{"MousePos", "axis2"}}}});
         keyboard.onKey(GLFW_KEY_W, GLFW_PRESS);
+        keyboard.onKey(Shell::Platform::PrimaryModifierIsSuper ? GLFW_KEY_LEFT_SUPER : GLFW_KEY_LEFT_CONTROL,
+                       GLFW_PRESS);
+        keyboard.onKey(GLFW_KEY_Q, GLFW_PRESS);
         mouse.onMove(100, 100);
         mouse.onMove(104, 106);
         mouse.onButton(GLFW_MOUSE_BUTTON_RIGHT, GLFW_PRESS);
         mouse.onScroll(0, 2);
         router.tick();
-        REQUIRE((forward == 1 && look == glm::vec2(4, 6) && zoom == 2),
+        REQUIRE((forward == 1 && modQuit == 1 && look == glm::vec2(4, 6) && zoom == 2),
                 "keyboard/mouse bindings reach runtime exports");
         mouse.beginFrame();
         mouse.onButton(GLFW_MOUSE_BUTTON_RIGHT, GLFW_RELEASE);

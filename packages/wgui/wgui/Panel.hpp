@@ -20,10 +20,9 @@ struct Group {
 
 // A window of the workspace.
 struct Window {
-    static constexpr float Unplaced = -1e9f; // no position saved yet: 0 is a real one
-
-    glm::vec2 position{Unplaced}; // screen coordinates in pixels
-    glm::vec2 size{0.f};          // normal window size in pixels
+    glm::vec2 position{0.f}; // screen coordinates in pixels
+    bool placed = false;     // true once position is set or observed
+    glm::vec2 size{0.f};     // normal window size in pixels
     std::string state = "normal";
     std::string reference; // the group of the main window this one returns to
 };

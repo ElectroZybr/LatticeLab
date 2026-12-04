@@ -25,7 +25,7 @@ class Client {
   // of each newer stream waits for it — the first frame of a reopened view is not lost.
   #early = new Map();
 
-  state = { connected: false, nodes: [], pending: [], revision: 0, selected: null, error: null, errorCode: null, panels: [], panelViews: null, windows: [], groups: [], layout: null, layoutEdits: 0, layoutStructureEdit: 0, styleFile: null, locale: "en", localeRevision: 0, snapPx: 0 };
+  state = { connected: false, nodes: [], pending: [], revision: 0, selected: null, error: null, errorCode: null, panels: [], panelViews: null, windows: [], groups: [], layout: null, layoutEdits: 0, layoutStructureEdit: 0, styleFile: null, locale: "en", localeRevision: 0, binds: {}, bindsRevision: 0, snapPx: 0 };
 
   constructor() {
     // A shared frame arrives as a VideoFrame, owned by its stream's view: it closes it when it no longer shows it.
@@ -198,7 +198,7 @@ class Client {
   }
 
   #applySnapshot(snapshot) {
-    if (snapshot?.nodes) this.#update({ nodes: snapshot.nodes, pending: snapshot.pending, panels: snapshot.panels, panelViews: snapshot.panelViews, windows: snapshot.windows, groups: snapshot.groups ?? [], layout: snapshot.layout ?? null, layoutEdits: snapshot.layoutEdits ?? 0, layoutStructureEdit: snapshot.layoutStructureEdit ?? 0, styleFile: snapshot.styleFile ?? null, locale: snapshot.locale ?? "en", localeRevision: snapshot.localeRevision ?? 0, revision: snapshot.revision, snapPx: snapshot.snapPx ?? 0 });
+    if (snapshot?.nodes) this.#update({ nodes: snapshot.nodes, pending: snapshot.pending, panels: snapshot.panels, panelViews: snapshot.panelViews, windows: snapshot.windows, groups: snapshot.groups ?? [], layout: snapshot.layout ?? null, layoutEdits: snapshot.layoutEdits ?? 0, layoutStructureEdit: snapshot.layoutStructureEdit ?? 0, styleFile: snapshot.styleFile ?? null, locale: snapshot.locale ?? "en", localeRevision: snapshot.localeRevision ?? 0, binds: snapshot.binds ?? {}, bindsRevision: snapshot.bindsRevision ?? 0, revision: snapshot.revision, snapPx: snapshot.snapPx ?? 0 });
   }
 
   #receive(message) {

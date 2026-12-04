@@ -1,15 +1,19 @@
 #pragma once
 
+#include <filesystem>
+#include <format>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
+
 #include <lattice-tools/Exception.hpp>
 #include <lattice-tools/Value.hpp>
+#include <stdio/Document.hpp>
+#include <stdio/IOSubsystem.hpp>
+#include <stdio/LoaderAPI.hpp>
 
 #include "ActionRouter.hpp"
-#include <stdio/LoaderAPI.hpp>
-#include <stdio/IOSubsystem.hpp>
-#include <optional>
 
 // Binds of any trigger (keys, mouse, other devices) to exports, from the [binds] section of a document.
 class BindsLoader final : public LoaderAPI {
@@ -19,20 +23,57 @@ class BindsLoader final : public LoaderAPI {
 public:
     BindsLoader(ActionRouter& actionMap, IOSubsystem& io) : actionMap_(actionMap), io_(io) {}
 
-    void loadFile(std::optional<std::string> path) {
-        auto document = io_.read(path.value_or("config/Input/binds.toml"));
+    void loadFile(std::string path) {
+        auto document = io_.read(path);
         if (const auto* bindings = document.section(section())) load(*bindings);
+    }
+
+    Lattice::ParamResult loadPreset(const std::filesystem::path& file) {
+        try {
+            const auto document = io_.read(file);
+            const auto* bindings = document.section(section());
+            if (!bindings || !bindings->is<Lattice::Object>())
+                return Lattice::reject(Lattice::ParamError::Invalid, "document has no [binds] section");
+
+            std::vector<ParsedBind> parsed;
+            parseObject(bindings->require<Lattice::Object>(), "", parsed);
+            actionMap_.clearBinds();
+            for (const auto& entry : parsed) applyParsed(entry);
+            actionMap_.markClean();
+            return {};
+        } catch (const std::exception& error) {
+            return Lattice::reject(Lattice::ParamError::Invalid,
+                                   std::format("{}: {}", file.filename().string(), error.what()));
+        }
+    }
+
+    Document capture() const {
+        Lattice::Object binds;
+        for (const auto& entry : actionMap_.bindings()) {
+            if (entry.verb.empty()) continue;
+            binds.insert_or_assign(entry.verb, encodeEntry(entry));
+        }
+        return Document{Lattice::Object{{"binds", Lattice::Value{std::move(binds)}}}};
     }
 
     std::string_view section() const override { return "binds"; }
 
     void load(const Lattice::Value& section) override {
         if (!section.is<Lattice::Object>()) return;
-
-        loadTable(section.require<Lattice::Object>(), "");
+        std::vector<ParsedBind> parsed;
+        parseObject(section.require<Lattice::Object>(), "", parsed);
+        for (const auto& entry : parsed) applyParsed(entry);
     }
 
 private:
+    struct ParsedBind {
+        std::string verb;
+        std::string triggers;
+        ActionMode mode = ActionMode::OnPress;
+        Target target = Target::Action;
+        double delta = 0.0;
+    };
+
     static bool isOp(std::string_view name) { return name == "add" || name == "sub" || name == "toggle"; }
 
     static bool asNumber(const Lattice::Value& value, double& out) {
@@ -40,84 +81,102 @@ private:
             out = value.get<double>();
             return true;
         }
-
         if (value.is<int64_t>()) {
             out = static_cast<double>(value.get<int64_t>());
             return true;
         }
-
         return false;
     }
 
     static std::pair<std::string, std::string> splitVerb(std::string path) {
         const auto pos = path.rfind('.');
         if (pos == std::string::npos || pos + 1 >= path.size()) return {std::move(path), "action"};
-
         std::string last = path.substr(pos + 1);
         if (!isOp(last)) return {std::move(path), "action"};
-
         path.resize(pos);
         return {std::move(path), std::move(last)};
     }
 
-    void loadTable(const Lattice::Object& table, const std::string& prefix) {
+    static InputKind inputKindFor(Target target) noexcept {
+        if (target == Target::Axis) return InputKind::Axis;
+        if (target == Target::Axis2) return InputKind::Axis2;
+        return InputKind::Button;
+    }
+
+    static Lattice::Value encodeEntry(const ActionRouter::BindEntry& entry) {
+        if (entry.target == Target::Action && entry.mode == ActionMode::OnPress) return Lattice::Value{entry.triggers};
+        Lattice::Array row;
+        row.emplace_back(entry.triggers);
+        if (entry.target != Target::Action) row.emplace_back(std::string(ActionRouter::targetName(entry.target)));
+        if (entry.target == Target::Add) row.emplace_back(entry.delta);
+        if (entry.target != Target::Axis && entry.target != Target::Axis2 && entry.mode != ActionMode::OnPress)
+            row.emplace_back(std::string(ActionRouter::modeName(entry.mode)));
+        return Lattice::Value{std::move(row)};
+    }
+
+    void parseObject(const Lattice::Object& table, const std::string& prefix, std::vector<ParsedBind>& out) {
         for (const auto& [key, value] : table) {
             const std::string path = prefix.empty() ? key : prefix + "." + key;
-
             if (value.is<Lattice::Object>()) {
-                loadTable(value.require<Lattice::Object>(), path);
+                parseObject(value.require<Lattice::Object>(), path, out);
                 continue;
             }
-
-            bindEntry(path, value);
+            if (!path.empty()) out.push_back(parseBind(path, value));
         }
     }
 
-    void bindEntry(std::string path, const Lattice::Value& value) {
+    ParsedBind parseBind(std::string path, const Lattice::Value& value) {
         auto [verb, op] = splitVerb(std::move(path));
-        if (verb.empty()) return;
+        if (verb.empty()) throw Lattice::Exception<BindsLoader>("bind verb cannot be empty");
 
         Lattice::Array args;
         if (value.is<Lattice::Array>())
             args = value.get<Lattice::Array>();
         else
             args.push_back(value);
-
         if (args.empty() || !args[0].is<std::string>())
             throw Lattice::Exception<BindsLoader>("bind '{}' needs a trigger string", verb);
 
-        const auto trigger = args[0].get<std::string>();
-        ActionMode mode = ActionMode::OnPress;
-        double delta = 0.0;
+        ParsedBind entry{.verb = std::move(verb), .triggers = args[0].get<std::string>()};
+        for (size_t i = 1; i < args.size(); ++i) applyToken(args[i], op, entry);
 
-        for (size_t i = 1; i < args.size(); ++i) {
-            const auto& arg = args[i];
+        entry.target = resolveTarget(op, entry.verb);
+        if (op == "sub") entry.delta = -entry.delta;
 
-            if (arg.is<std::string>()) {
-                const auto token = arg.get<std::string>();
+        std::vector<ActionRouter::TriggerChain> chains;
+        if (auto res = actionMap_.parseTriggerList(entry.triggers, inputKindFor(entry.target), chains); !res)
+            throw Lattice::Exception<BindsLoader>("bind '{}': {}", entry.verb, res.rejection().message);
+        return entry;
+    }
 
-                if (isOp(token) || token == "axis" || token == "axis2")
-                    op = token;
-                else if (token == "hold")
-                    mode = ActionMode::OnHold;
-                else if (token == "press")
-                    mode = ActionMode::OnPress;
-                else if (token == "release")
-                    mode = ActionMode::OnRelease;
-            } else {
-                asNumber(arg, delta);
-            }
+    static void applyToken(const Lattice::Value& arg, std::string& op, ParsedBind& entry) {
+        if (arg.is<std::string>()) {
+            const auto token = arg.get<std::string>();
+            if (isOp(token) || token == "action" || token == "axis" || token == "axis2")
+                op = token;
+            else if (const auto mode = ActionRouter::parseMode(token))
+                entry.mode = *mode;
+            else
+                throw Lattice::Exception<BindsLoader>("unknown bind attribute '{}' for '{}'", token, entry.verb);
+            return;
         }
+        if (!asNumber(arg, entry.delta))
+            throw Lattice::Exception<BindsLoader>("unexpected bind argument for '{}'", entry.verb);
+    }
 
-        if (op == "axis")
-            actionMap_.bindAxis(verb, trigger);
-        else if (op == "axis2")
-            actionMap_.bindAxis2(verb, trigger);
-        else if (op == "toggle")
-            actionMap_.bindToggle(verb, trigger, mode);
-        else if (op == "add" || op == "sub")
-            actionMap_.bindAdd(verb, trigger, op == "sub" ? -delta : delta, mode);
-        else
-            actionMap_.bind(verb, trigger, mode);
+    static Target resolveTarget(std::string_view op, std::string_view verb) {
+        if (op == "sub") return Target::Add;
+        if (const auto target = ActionRouter::parseTarget(op)) return *target;
+        throw Lattice::Exception<BindsLoader>("unknown bind op '{}' for '{}'", op, verb);
+    }
+
+    void applyParsed(const ParsedBind& entry) {
+        switch (entry.target) {
+        case Target::Action: actionMap_.bind(entry.verb, entry.triggers, entry.mode); break;
+        case Target::Toggle: actionMap_.bindToggle(entry.verb, entry.triggers, entry.mode); break;
+        case Target::Add: actionMap_.bindAdd(entry.verb, entry.triggers, entry.delta, entry.mode); break;
+        case Target::Axis: actionMap_.bindAxis(entry.verb, entry.triggers); break;
+        case Target::Axis2: actionMap_.bindAxis2(entry.verb, entry.triggers); break;
+        }
     }
 };
