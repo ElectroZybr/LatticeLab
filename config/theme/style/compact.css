@@ -22,6 +22,8 @@
 .tabs-icons .panel-tab { width: 30px; height: 30px; }
 .tabs-icons .panel-tab-icon { width: 15px; height: 15px; }
 .panel-tab { padding-inline: 8px; gap: 4px; }
-button { padding: 2px 8px; }
-input[type="text"], input:not([type]), select { padding: 2px 6px; }
-.menu button { padding: 2px 7px; }
+@layer wgui-base {
+  button { padding: 2px 8px; }
+  input[type="text"], input:not([type]), select { padding: 2px 6px; }
+  .menu button { padding: 2px 7px; }
+}

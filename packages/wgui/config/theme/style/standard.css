@@ -62,6 +62,7 @@
     transition: border-color 0.12s;
   }
   input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  select option { background: var(--bg-secondary); color: var(--text); }
   input[type="checkbox"] { accent-color: var(--accent); }
   code { font-family: var(--font-mono); }
   ::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -145,7 +146,14 @@
   .tabs-segments .dv-tab { border-radius: var(--radius-sm); }
   .tabs-segments .dv-tab.dv-active-tab { background: var(--bg-tertiary); }
 
-  .tabs-title .dv-tab { font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; color: var(--text-secondary); background: transparent; }
+  .tabs-title .dv-tab { font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; color: var(--text-muted); background: transparent; }
+  .tabs-title .dv-tab:hover { color: var(--text-secondary); }
+  .tabs-title .dv-tab.dv-active-tab { color: var(--text-secondary); }
+  .tabs-title .dv-tabs-container:has(.dv-tab:nth-child(2)) .dv-tab.dv-active-tab { color: var(--text); }
+  .tabs-title .dv-tabs-container:has(.dv-tab:nth-child(2)) .dv-tab.dv-active-tab::after {
+    content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px;
+    border-radius: 1px; background: var(--accent);
+  }
 
   .tabs-icons {
     --dv-tabs-and-actions-container-height: 38px;

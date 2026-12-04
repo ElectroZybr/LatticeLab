@@ -5,10 +5,12 @@
   --bg-tertiary: color-mix(in oklab, var(--bg), var(--text) 6%);
 }
 .dockview-theme-abyss { --dv-tabs-and-actions-container-height: 34px; }
-button { border-radius: 999px; padding: 6px 16px; border-color: transparent; }
-button:hover:not(:disabled) { border-color: transparent; }
-input[type="text"], input:not([type]), select { border-radius: 10px; padding: 6px 10px; border-color: transparent; background: var(--bg-tertiary); }
-input:focus, select:focus { border-color: var(--accent); }
+@layer wgui-base {
+  button { border-radius: 999px; padding: 6px 16px; border-color: transparent; }
+  button:hover:not(:disabled) { border-color: transparent; }
+  input[type="text"], input:not([type]), select { border-radius: 10px; padding: 6px 10px; border-color: transparent; background: var(--bg-tertiary); }
+  input:focus, select:focus { border-color: var(--accent); }
+}
 .dv-tab.dv-active-tab::before { left: 30%; right: 30%; height: 2px; border-radius: 0 0 2px 2px; }
 .tabs-segments .dv-tab { border-radius: 999px; }
 .panel-tab { padding-inline: 14px; }

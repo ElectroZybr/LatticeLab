@@ -13,7 +13,12 @@
 .dv-tab.dv-active-tab::before { display: none; }
 .dv-active-group .dv-tab.dv-active-tab .panel-tab-title::before { content: "["; color: var(--accent); }
 .dv-active-group .dv-tab.dv-active-tab .panel-tab-title::after { content: "]"; color: var(--accent); }
-button { background: none; border-style: dashed; }
-input[type="text"], input:not([type]), select { background: none; border-style: dashed; }
+@layer wgui-base {
+  button { background: none; border-style: dashed; }
+  input[type="text"], input:not([type]) { background: none; border-style: dashed; }
+  select { background: var(--bg); border-style: dashed; }
+  select option { background: var(--bg); color: var(--text); }
+}
+.package-switch, .package-switch-thumb { border-radius: 0; }
 .tree-row.selected > .tree-content::before { background: var(--accent-dim); }
 .inspector h4::before { content: "## "; }
