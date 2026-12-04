@@ -347,10 +347,19 @@ void Serializer::built() {
     const auto since = seen_;
     added_ = false;
     try {
+        std::erase_if(choices_, [this](const auto& entry) { return !nodes_.exports.get(entry.first); });
+        for (const auto id : nodes_.registry.children(root_)) {
+            const auto& node = nodes_.registry.require(id);
+            if (node.state == NodeState::Active && packageRoot(node.bp) &&
+                nodes_.registry.generation(id) > since.generation)
+                startupBranches_.insert_or_assign(id, nodes_.registry.generation(id));
+        }
+        bindNewFileVariants(since);
         retryWaiting();
         apply(project_, since);
         remember(since.exports);
         apply(user_, since);
+        applyInitialFiles();
     } catch (const std::exception& error) { warn(std::format("configuration of new nodes: {}", error.what())); }
     seen_ = {nodes_.registry.lastGeneration(), nodes_.exports.size()};
 }
@@ -586,6 +595,26 @@ void Serializer::applyInitialFiles() {
         if (auto result = chooseFile(choice, section->chosen); !result)
             warn(std::format("'{}' variant '{}' not applied: {}", choice.path, section->chosen,
                              result.rejection().message));
+    }
+}
+
+void Serializer::bindNewFileVariants(Since since) {
+    const auto files = fileSections();
+    bool needsReindex = false;
+    for (const auto& [folder, file] : files) {
+        if (file.extensions.empty()) continue;
+        if (nodes_.registry.generation(file.receiver) <= since.generation) continue;
+        std::string address;
+        for (const auto& key : file.keys) address = join(address, key);
+        if (auto* section = variants_.find(address); section && section->resource)
+            choice(nodes_.registry.require(file.receiver).parent, address, file.receiver);
+        else
+            needsReindex = true;
+    }
+    if (needsReindex) {
+        std::vector<std::string> warnings;
+        indexVariants(warnings);
+        for (auto& warning : warnings) warn(std::move(warning));
     }
 }
 

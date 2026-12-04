@@ -168,6 +168,7 @@ private:
     Lattice::ParamResult chooseFile(const Choice& choice, const std::string& name, bool reload = false);
     FileVariants* fileReceiver(const Choice& choice) const;
     void applyInitialFiles();
+    void bindNewFileVariants(Since since);
     void applyVariant(const Lattice::Object& tree, const std::unordered_set<std::string>& projectTables,
                       std::vector<std::string>& kept);
 
