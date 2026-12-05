@@ -54,6 +54,7 @@ void SceneFrames::released(uint32_t buffer) {
 }
 
 void SceneFrames::count(Clock::time_point now) {
+    everHanded_ = true;
     ++handed_;
     if (now - second_ >= std::chrono::seconds(1)) {
         fps = handed_ / std::chrono::duration<double>(now - second_).count();
@@ -69,16 +70,18 @@ FrameSourceAPI::Frame SceneFrames::tickShared(bool draw) {
         render_.frame(0);
         if (auto* texture = target_->texture(); texture && ring_->push(*texture, uint64_t(drawn) + 1)) ++drawn;
     };
-    // As with pixels, the first frame of a (re)opened stream comes in this tick.
-    if (draw && fresh_) push();
-    auto frame = ring_->ready(fresh_ ? 50 : 0);
+    const bool wasFresh = fresh_;
+    const bool syncFirst = wasFresh && !everHanded_;
+    // Wait synchronously only on the very first frame of the stream; live resizes stay non-blocking on the host thread.
+    if (draw && wasFresh) push();
+    auto frame = ring_->ready(syncFirst ? 50 : 0);
     if (!frame) {
-        if (draw && !fresh_) push();
+        if (draw && !wasFresh) push();
         return {};
     }
     fresh_ = false;
     count(now);
-    if (draw) push();
+    if (draw && !wasFresh) push();
     return *frame;
 }
 
@@ -93,9 +96,8 @@ FrameSourceAPI::Frame SceneFrames::tick(bool draw) {
         switchPath(false);
     }
     const auto now = Clock::now();
-    // The first frame of a (re)opened stream is drawn and read back within this tick: until it comes the page shows
-    // a picture from before, so a tick of delay is a visible jump.
-    if (draw && fresh_) {
+    // Wait synchronously only for the very first frame before any picture was shown.
+    if (draw && fresh_ && !everHanded_) {
         finish();
         this->draw(now);
         finish();

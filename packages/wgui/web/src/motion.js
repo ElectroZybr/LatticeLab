@@ -6,11 +6,16 @@ const easeOut = (progress) => 1 - (1 - progress) ** 3;
 export function tween(view, frame, done) {
   const duration = view.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : SlideMs;
   const started = view.performance.now();
+  let pending;
   const step = () => {
     const progress = duration ? Math.min((view.performance.now() - started) / duration, 1) : 1;
     frame(easeOut(progress));
-    if (progress < 1) return view.requestAnimationFrame(step);
+    if (progress < 1) {
+      pending = view.requestAnimationFrame(step);
+      return;
+    }
     done?.();
   };
-  view.requestAnimationFrame(step);
+  pending = view.requestAnimationFrame(step);
+  return () => view.cancelAnimationFrame(pending);
 }

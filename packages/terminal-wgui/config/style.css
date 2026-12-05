@@ -51,9 +51,9 @@
 /* Core xterm.js layout and helper styles scoped to Terminal-wgui. */
 .xterm {
   cursor: text;
-  position: relative;
-  width: 100%;
-  height: 100%;
+  /* FitAddon uses whole rows. Leave the remaining pixels above the terminal. */
+  position: absolute;
+  inset: auto 0 0;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -108,6 +108,7 @@
 
 .xterm .xterm-screen {
   position: relative;
+  translate: 0 var(--terminal-content-offset, 0%);
 }
 
 .xterm .xterm-screen canvas {

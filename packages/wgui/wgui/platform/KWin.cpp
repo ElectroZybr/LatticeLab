@@ -119,11 +119,15 @@ public:
             return false;
         }
         const std::string path = std::format("/Scripting/Script{}", id);
-        if (!call(connection_, methodCall(path.c_str(), "org.kde.kwin.Script", "run"))) {
-            Logger::warning("Wgui", "KWin placement: failed to run '{}'", path);
-            return false;
-        }
-        return true;
+        call(connection_, methodCall(path.c_str(), "org.kde.kwin.Script", "run"));
+        poll();
+        if (ready_) return true;
+
+        // KWin can reuse an occupied script ID after unloading an earlier script.
+        // The named script is loaded, but run() can reach the script already registered at that path.
+        if (call(connection_, methodCall(ScriptingPath, ScriptingInterface, "start"))) return true;
+        Logger::warning("Wgui", "KWin placement: failed to start '{}'", plugin_);
+        return false;
     }
 
     void poll() override {
@@ -157,6 +161,13 @@ private:
         std::optional<Watch> watch;
     };
     std::unordered_map<std::string, Position> positions_;
+    bool ready_ = false;
+
+    void acknowledge(const Message& request) {
+        Message reply(dbus_message_new_method_return(request.get()), dbus_message_unref);
+        dbus_connection_send(connection_, reply.get(), nullptr);
+        dbus_connection_flush(connection_);
+    }
 
     void refresh(const std::string& name, Position& position) {
         const auto saved = callbacks_.saved(name);
@@ -178,6 +189,11 @@ private:
     }
 
     void handle(Message message) {
+        if (dbus_message_is_method_call(message.get(), Interface, "ready")) {
+            ready_ = true;
+            acknowledge(message);
+            return;
+        }
         const bool initial = dbus_message_is_method_call(message.get(), Interface, "position");
         const bool watch = dbus_message_is_method_call(message.get(), Interface, "watchPosition");
         if (!initial && !watch && !dbus_message_is_method_call(message.get(), Interface, "moved")) return;
@@ -205,9 +221,7 @@ private:
             callbacks_.moved(name, x, y);
             position.box = callbacks_.saved(name);
         }
-        Message reply(dbus_message_new_method_return(message.get()), dbus_message_unref);
-        dbus_connection_send(connection_, reply.get(), nullptr);
-        dbus_connection_flush(connection_);
+        acknowledge(message);
     }
 };
 }

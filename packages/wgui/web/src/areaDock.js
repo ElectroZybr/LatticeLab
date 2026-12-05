@@ -14,6 +14,8 @@ const rectOf = ({ x, y, w, h }) => ({ left: x, top: y, width: w, height: h });
 
 export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, createGroup, styles, restyle, createPanel, onChange, onGaps, snapReach, requestFold }) {
   const areas = shallowRef([]);
+  const animatedAreas = shallowRef(null);
+  const visibleAreas = computed(() => animatedAreas.value ?? areas.value);
   const rigid = (area, axis) => area.collapsed?.axis === axis;
   let size = { width: 0, height: 0 };
   // With Ctrl held a handle is what tears off: the panels at that point, so the one that will go shows on hover.
@@ -25,10 +27,10 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
   const isHeld = (sash) => holds(sash) && !sashes.value.some((other) => other !== sash && holds(other) && other.end - other.start < sash.end - sash.start);
   const byId = computed(() => new Map(areas.value.map((area) => [area.id, area])));
   const source = (edge, axis) => sideSource(byId.value.get(edge.id), axis, edge.trailing);
-  const lines = computed(() => linesOf(areas.value, size, { rigid, source }));
-  const sashes = computed(() => (tearing.value ? tearsOf(areas.value, size, { rigid }) : lines.value));
+  const lines = computed(() => linesOf(visibleAreas.value, size, { rigid, source }));
+  const sashes = computed(() => (tearing.value ? tearsOf(visibleAreas.value, size, { rigid }) : lines.value));
   // The drawn borders of the panels: a group's own outline would lie under the neighbour that floats above it.
-  const dividers = computed(() => linesOf(areas.value, size));
+  const dividers = computed(() => linesOf(visibleAreas.value, size));
   // Where two lines meet both can be dragged at once.
   const corners = computed(() => {
     const across = lines.value.filter((line) => line.axis === "x");
@@ -41,9 +43,10 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     }
     return [...found.values()];
   });
-  const empties = computed(() => areas.value.filter((area) => area.group === null));
+  const empties = computed(() => visibleAreas.value.filter((area) => area.group === null));
   let nextArea = 1;
   let busy = false;
+  let stopAnimation;
   const newId = () => `area-${nextArea++}`;
   const minimum = (area, axis) => (area.group === null ? 0 : axis === "x" ? PanelMinimum.width : PanelMinimum.height);
   // Only panels are kept; the empty places are what they leave free.
@@ -57,14 +60,14 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     followed.add(entry);
     const layout = entry.gridview.layout.bind(entry.gridview);
     entry.gridview.layout = (width, height) => {
-      const area = areas.value.find((candidate) => candidate.group === entry.group.id);
+      const area = visibleAreas.value.find((candidate) => candidate.group === entry.group.id);
       layout(area?.w ?? width, area?.h ?? height);
     };
   }
 
   function place() {
     const floating = placeGroup ? [] : dock().component.floatingGroups;
-    for (const area of areas.value) {
+    for (const area of visibleAreas.value) {
       if (area.group === null) continue;
       if (placeGroup) {
         placeGroup(area);
@@ -92,28 +95,53 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     onChange();
   }
 
-  // Everything that keeps an area moves there together with the rest of the frame.
-  function transition(next, done) {
-    next = settle(updateAreaLinks(areas.value, named(next)));
-    const from = new Map(areas.value.map((area) => [area.id, area]));
+  // Draw intermediate bounds separately. Geometry and saved links come from the completed layout.
+  function animatePlacement(from, done) {
+    const view = stage().ownerDocument.defaultView;
+    const previous = new Map(from.map((area) => [area.id, area]));
     const between = (a, b, eased) => Math.round(a + (b - a) * eased);
-    busy = true;
-    tween(stage().ownerDocument.defaultView, (eased) => {
-      areas.value = next.map((area) => {
-        const start = from.get(area.id);
+    const finish = () => {
+      stopAnimation = undefined;
+      animatedAreas.value = null;
+      done?.();
+      place();
+    };
+    animatedAreas.value = from;
+    place();
+    const cancel = tween(view, (eased) => {
+      animatedAreas.value = settle(panelsOf(areas.value).map((area) => {
+        const start = previous.get(area.id);
         if (!start) return area;
         const x = between(start.x, area.x, eased);
         const y = between(start.y, area.y, eased);
         const right = between(start.x + start.w, area.x + area.w, eased);
         const bottom = between(start.y + start.h, area.y + area.h, eased);
         return { ...area, x, y, w: right - x, h: bottom - y };
-      });
+      }));
       place();
-    }, () => {
-      areas.value = next;
+    }, finish);
+    stopAnimation = () => {
+      cancel();
+      finish();
+    };
+  }
+
+  function transition(next) {
+    const from = visibleAreas.value;
+    stopAnimation?.();
+    areas.value = settle(updateAreaLinks(areas.value, named(next)));
+    busy = true;
+    animatePlacement(from, () => {
       busy = false;
-      done?.();
       finishGeometry();
+    });
+  }
+
+  function animateFold(from, groups) {
+    stopAnimation?.();
+    for (const group of groups) group.element.classList.add("sliding");
+    animatePlacement(from, () => {
+      for (const group of groups) group.element.classList.remove("sliding");
     });
   }
 
@@ -128,26 +156,34 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
   }
 
   // Dockview already owns the views. Adopt their new rectangles without reopening the panels.
-  function adopt(rectangles, inferLinks = false) {
+  function adopt(rectangles, inferLinks = false, animateFolds = false) {
+    if (!animateFolds) stopAnimation?.();
+    const from = visibleAreas.value;
     size = stageSize();
-    const previous = new Map(panelsOf(areas.value).map((area) => [area.group, area.id]));
-    const placed = named(rectangles.map(({ id, x, y, w, h, collapsed, links }) => {
+    const previous = new Map(panelsOf(areas.value).map((area) => [area.group, area]));
+    const changed = [];
+    const placed = named(rectangles.map(({ id, x, y, w, h, collapsed, links, tabs, edge = styles()[id]?.edge }) => {
+      const group = dock()?.getGroup?.(id);
+      const style = styles()[id];
+      if (animateFolds && group && (style?.tabs !== tabs || style?.edge !== edge)) restyle?.(group, tabs, edge);
       let fold = collapsed?.axis ? collapsed : undefined;
       if (!fold && (collapsed?.letter === "h" || collapsed?.letter === "v")) {
         const axis = collapsed.letter === "h" ? "x" : "y";
         const from = axis === "x" ? x : y;
         const to = axis === "x" ? x + w : y + h;
         const extent = axis === "x" ? size.width : size.height;
-        const edge = styles()[id]?.edge;
         const trailing = from === 0 || (to !== extent && (edge === "left" || edge === "top"));
         fold = { axis, size: collapsed.size, trailing, before: collapsed.before };
       }
-      dock()?.getGroup?.(id)?.element.classList.toggle("collapsed", Boolean(fold));
-      return { id: previous.get(id) ?? newId(), group: id, x, y, w, h, links, collapsed: fold };
+      const old = previous.get(id);
+      if (animateFolds && group && old && Boolean(old.collapsed) !== Boolean(fold)) changed.push(group);
+      group?.element.classList.toggle("collapsed", Boolean(fold));
+      return { id: old?.id ?? newId(), group: id, x, y, w, h, links, collapsed: fold };
     }));
     areas.value = settle(inferLinks ? inferAreaLinks(placed, size) : updateAreaLinks(placed, placed, false));
-    place();
     remember();
+    if (changed.length) animateFold(from, changed);
+    else place();
   }
 
   function geometry() {
@@ -413,6 +449,7 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     const shown = new Map();
     return (folds) => {
       const next = new Map(folds.map((fold) => [fold.id, fold]));
+      const changed = new Set();
       for (const [id, { view, style, plan }] of shown) {
         const fold = next.get(id);
         if (fold && fold.tabs === plan.tabs && fold.edge === plan.edge) {
@@ -421,6 +458,7 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
         }
         if (style) restyle?.(view, style.tabs, style.edge);
         view.element.classList.remove("collapsed");
+        changed.add(view);
         shown.delete(id);
       }
       for (const [id, plan] of next) {
@@ -429,14 +467,16 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
         shown.set(id, { view, style: styles()[view.id], plan });
         restyle?.(view, plan.tabs, plan.edge);
         view.element.classList.add("collapsed");
+        changed.add(view);
       }
+      return [...changed];
     };
   }
 
   // A plain drag moves the glued line, Ctrl takes its sides at the cursor, Shift takes the line through crosses.
   // Every projection starts at the geometry of the press.
   function startSash(sash, event) {
-    if (busy || held.value || event.button !== 0) return;
+    if (busy || held.value || stopAnimation || event.button !== 0) return;
     event.preventDefault();
     const { axis } = sash;
     const client = axis === "x" ? "clientX" : "clientY";
@@ -456,25 +496,30 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     }, mode === "tear" ? grab.pos : undefined);
 
     function preview() {
+      const from = visibleAreas.value;
       const moved = motion.project(base, delta, false);
-      showFolds(moved.folds);
+      const changed = showFolds(moved.folds);
       areas.value = settle(moved.panels);
       held.value = { axis, pos: grab.pos + moved.applied, at };
-      place();
+      if (changed.length) animateFold(from, changed);
+      else place();
     }
 
     async function finish(released) {
       finished = true;
+      if (released && delta) await motion.ready;
+      const from = visibleAreas.value;
+      let changed;
       if (released && delta) {
-        await motion.ready;
         const moved = motion.project(base, delta, true);
-        showFolds(moved.folds);
+        changed = showFolds(moved.folds);
         areas.value = settle(updateAreaLinks(base, moved.panels, true, motion.contacts(delta)));
       } else {
-        showFolds([]);
+        changed = showFolds([]);
         areas.value = base;
       }
       held.value = null;
+      if (changed.length) animateFold(from, changed);
       finishGeometry();
     }
 
@@ -486,7 +531,7 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
 
   // A corner projects the same motion along each axis, checking the second against the first's geometry.
   function startCorner({ x, y }, event) {
-    if (busy || held.value || event.button !== 0) return;
+    if (busy || held.value || stopAnimation || event.button !== 0) return;
     event.preventDefault();
     const base = areas.value;
     const options = { size, rigid, push: false };
@@ -505,26 +550,34 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     function project(released) {
       const first = horizontal.project(base, deltaX, released);
       const second = vertical.project(first.panels, deltaY, released);
-      showFolds([...first.folds, ...second.folds]);
-      return second.panels;
+      return { panels: second.panels, folds: [...first.folds, ...second.folds] };
     }
 
     function preview() {
-      areas.value = settle(project(false));
-      place();
+      const from = visibleAreas.value;
+      const moved = project(false);
+      const changed = showFolds(moved.folds);
+      areas.value = settle(moved.panels);
+      if (changed.length) animateFold(from, changed);
+      else place();
     }
 
     async function finish(released) {
       finished = true;
+      if (released && (deltaX || deltaY)) await Promise.all([horizontal.ready, vertical.ready]);
+      const from = visibleAreas.value;
+      let changed;
       if (released && (deltaX || deltaY)) {
-        await Promise.all([horizontal.ready, vertical.ready]);
         const contacts = [...horizontal.contacts(deltaX), ...vertical.contacts(deltaY)];
-        areas.value = settle(updateAreaLinks(base, project(true), true, contacts));
+        const moved = project(true);
+        changed = showFolds(moved.folds);
+        areas.value = settle(updateAreaLinks(base, moved.panels, true, contacts));
       } else {
-        showFolds([]);
+        changed = showFolds([]);
         areas.value = base;
       }
       held.value = null;
+      if (changed.length) animateFold(from, changed);
       finishGeometry();
     }
 
@@ -578,5 +631,5 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     if (event.shiftKey || (header && !event.target.closest(".dv-tab, button"))) event.preventDefault();
   }
 
-  return { areas, sashes, dividers, corners, sashKey, isHeld, startCorner, held, tearing, hovered, empties, adopt, geometry, foldMetrics, resized, groupRemoved, willDrop, dropInto, startSash, freePlace, openIn, holdGroups, toggle, splitEmpty, poppedOut, adoptStrays };
+  return { areas, visibleAreas, sashes, dividers, corners, sashKey, isHeld, startCorner, held, tearing, hovered, empties, adopt, geometry, foldMetrics, resized, groupRemoved, willDrop, dropInto, startSash, freePlace, openIn, holdGroups, toggle, splitEmpty, poppedOut, adoptStrays };
 }

@@ -30,6 +30,18 @@ function screenFor(x, y, width, height) {
         centerY >= area.y && centerY < area.y + area.height) ?? visible;
 }
 
+function positionOnScreen(box, from, to) {
+    const { x, y, width, height } = to.geometry;
+    const offsetX = from ? box.x - from.geometry.x : (width - box.width) / 2;
+    const offsetY = from ? box.y - from.geometry.y : (height - box.height) / 2;
+    return {
+        x: x + Math.min(Math.max(0, offsetX), Math.max(0, width - box.width)),
+        y: y + Math.min(Math.max(0, offsetY), Math.max(0, height - box.height)),
+        width: box.width,
+        height: box.height,
+    };
+}
+
 function track(window) {
     if (window.pid !== pid || !window.normalWindow) return;
     let name = null;
@@ -37,10 +49,26 @@ function track(window) {
     let closed = false;
     let revision = 0;
     let settling = false;
+    let normalBox = null;
     let pendingPosition = null;
+    let restoringOutput = null;
 
     const report = () => {
-        if (!placed || closed || window.fullScreen || isMaximized(window)) return;
+        if (!placed || closed) return;
+        if (restoringOutput) {
+            if (window.output !== restoringOutput) return;
+            restoringOutput = null;
+        }
+        if (window.fullScreen || isMaximized(window)) {
+            const box = normalBox ?? window.frameGeometry;
+            const source = screenFor(box.x, box.y, box.width, box.height);
+            if (!window.output || (normalBox && source === window.output)) return;
+            // Save a normal position on the new output while KWin owns the expanded frame.
+            normalBox = positionOnScreen(box, source, window.output);
+            if (pendingPosition) pendingPosition = normalBox;
+            callDBus(service, path, iface, "moved", name, normalBox.x, normalBox.y, revision);
+            return;
+        }
         if (pendingPosition) {
             const { x, y } = pendingPosition;
             const actual = window.frameGeometry;
@@ -51,27 +79,35 @@ function track(window) {
                 window.frameGeometry = { x, y, width: actual.width, height: actual.height };
             }
         }
-        if (!settling)
-            callDBus(service, path, iface, "moved", name, window.frameGeometry.x, window.frameGeometry.y, revision);
+        if (!settling) {
+            normalBox = window.frameGeometry;
+            callDBus(service, path, iface, "moved", name, normalBox.x, normalBox.y, revision);
+        }
     };
     const identify = () => {
         const next = nameOf(window);
         if (!next || next === name) return;
         name = next;
+        normalBox = null;
         pendingPosition = null;
+        restoringOutput = null;
         const receive = (found, x, y, width, height, current) => {
             if (closed || name !== next) return;
             revision = current;
             const shouldReport = !placed || settling || found;
             settling = false;
+            restoringOutput = null;
             if (found) {
                 placed = false;
                 const actual = window.frameGeometry;
-                const screen = screenFor(x, y, width > 0 ? width : actual.width, height > 0 ? height : actual.height);
-                pendingPosition = screen ? { x, y } : null;
+                normalBox = { x, y, width: width > 0 ? width : actual.width, height: height > 0 ? height : actual.height };
+                const screen = screenFor(x, y, normalBox.width, normalBox.height);
+                pendingPosition = screen ? normalBox : null;
                 // Keep the requested normal position until a frame in normal mode is available.
-                if (screen && (window.fullScreen || isMaximized(window)) && screen !== window.output)
+                if (screen && (window.fullScreen || isMaximized(window)) && screen !== window.output) {
+                    restoringOutput = screen;
                     workspace.sendClientToScreen(window, screen);
+                }
             }
             placed = true;
             if (shouldReport) report();
@@ -84,6 +120,9 @@ function track(window) {
     window.captionChanged.connect(identify);
     window.closed.connect(() => { closed = true; });
     window.frameGeometryChanged.connect(report);
+    window.outputChanged.connect(() => {
+        if (window.fullScreen || isMaximized(window)) report();
+    });
     window.fullScreenChanged.connect(report);
     window.maximizedChanged.connect(report);
     window.interactiveMoveResizeFinished.connect(report);
@@ -92,3 +131,4 @@ function track(window) {
 
 workspace.windowAdded.connect(track);
 workspace.windowList().forEach(track);
+callDBus(service, path, iface, "ready");

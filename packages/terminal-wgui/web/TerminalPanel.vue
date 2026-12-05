@@ -45,7 +45,6 @@ let term = null;
 let fitAddon = null;
 let stream = null;
 let resizeObserver = null;
-let fitFrame = 0;
 
 function readDocumentStyle(name) {
   const doc = rootRef.value?.ownerDocument ?? document;
@@ -60,21 +59,36 @@ function applyTheme() {
   term.options.theme = next.theme;
   term.options.fontFamily = next.fontFamily;
   term.options.fontSize = next.fontSize;
-  scheduleFit();
+  fitToHost();
 }
 
-function scheduleFit() {
-  if (!term || !fitAddon || !hostRef.value) return;
-  const view = rootRef.value?.ownerDocument?.defaultView ?? window;
-  if (fitFrame) view.cancelAnimationFrame(fitFrame);
-  fitFrame = view.requestAnimationFrame(() => {
-    fitFrame = 0;
-    if (!term || !fitAddon || !hostRef.value) return;
-    const rect = hostRef.value.getBoundingClientRect();
-    if (rect.width < 16 || rect.height < 16) return;
-    fitAddon.fit();
-    stream?.resize(term.cols, term.rows);
-  });
+function fitToHost() {
+  const host = hostRef.value;
+  if (!host || host.clientWidth < 16 || host.clientHeight < 16) return;
+  fitAddon?.fit();
+}
+
+function hasContent(line, cell) {
+  const columns = Math.min(term.cols, line?.length ?? 0);
+  for (let column = 0; column < columns; ++column) {
+    line.getCell(column, cell);
+    if (cell.getCode() || !cell.isAttributeDefault()) return true;
+  }
+  return false;
+}
+
+function alignContent() {
+  const buffer = term.buffer.active;
+  let last = term.rows - 1;
+  if (buffer.type === "normal" && buffer.viewportY === buffer.baseY) {
+    const cell = buffer.getNullCell();
+    while (last > buffer.cursorY && !hasContent(buffer.getLine(buffer.baseY + last), cell)) --last;
+  }
+  // Only move the rendered screen. The buffer and PTY retain all their rows.
+  const offset = `${100 * (term.rows - 1 - last) / term.rows}%`;
+  const { style } = term.element;
+  if (style.getPropertyValue("--terminal-content-offset") !== offset)
+    style.setProperty("--terminal-content-offset", offset);
 }
 
 function decodeBase64Bytes(text) {
@@ -157,6 +171,12 @@ onMounted(() => {
   fitAddon = new FitAddon();
   term.loadAddon(fitAddon);
   term.open(hostRef.value);
+  term.onRender(alignContent);
+  term.onResize(({ cols, rows }) => {
+    alignContent();
+    stream?.resize(cols, rows);
+  });
+  fitToHost();
 
   term.parser.registerOscHandler(52, (data) => {
     const sep = data.indexOf(";");
@@ -221,15 +241,12 @@ onMounted(() => {
     },
   });
 
-  resizeObserver = new ResizeObserver(() => scheduleFit());
+  // ResizeObserver runs before paint, so fit the grid in the same frame as the panel.
+  resizeObserver = new ResizeObserver(fitToHost);
   resizeObserver.observe(hostRef.value);
-  scheduleFit();
 });
 
 onBeforeUnmount(() => {
-  const view = rootRef.value?.ownerDocument?.defaultView ?? window;
-  if (fitFrame) view.cancelAnimationFrame(fitFrame);
-  fitFrame = 0;
   resizeObserver?.disconnect();
   resizeObserver = null;
   stream?.close();

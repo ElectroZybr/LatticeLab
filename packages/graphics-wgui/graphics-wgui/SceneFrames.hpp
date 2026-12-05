@@ -58,6 +58,7 @@ private:
     bool ready_ = false;
     uint64_t epoch_ = 0; // frames drawn before the last resize are dropped
     bool fresh_ = false; // no frame handed since the last resize
+    bool everHanded_ = false;
     Clock::time_point second_{};
     int handed_ = 0;
 };

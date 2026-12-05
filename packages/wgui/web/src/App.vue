@@ -256,7 +256,7 @@ function placePopoutGroup(area) {
     const layout = group.layout.bind(group);
     group.layout = (width, height) => {
       const target = windowOfGroup(group);
-      const bounds = target !== window && dockFor(target)?.areas.value.find((entry) => entry.group === group.id);
+      const bounds = target !== window && dockFor(target)?.visibleAreas.value.find((entry) => entry.group === group.id);
       layout(bounds?.w ?? width, bounds?.h ?? height);
     };
   }
@@ -669,15 +669,8 @@ function updateAreas() {
       const box = group && group.window === name && sideBox(group, element.clientWidth, element.clientHeight);
       if (box && !rectangles.some((other) => boxesOverlap(box, other))) rectangles.push({ ...group, ...box, id: area.group });
     }
-    if (rectangles.length === dock.areas.value.filter((area) => area.group !== null).length) {
-      for (const { id, tabs, edge } of rectangles) {
-        if (tabStyles[id]?.tabs !== tabs || tabStyles[id]?.edge !== edge) {
-          const group = api.value.getGroup(id);
-          if (group) styleTabs(group, tabs, edge);
-        }
-      }
-      dock.adopt(rectangles);
-    }
+    if (rectangles.length === dock.areas.value.filter((area) => area.group !== null).length)
+      dock.adopt(rectangles, false, true);
   }
 }
 

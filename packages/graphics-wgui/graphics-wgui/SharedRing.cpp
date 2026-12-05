@@ -65,22 +65,34 @@ void SharedRing::resize(glm::uvec2 size) {
     if (size == size_) return;
     size_ = size;
     ++generation_;
-    // Buffers the page holds go when it gives them back; the rest go now.
+    // Buffers in flight or held by the page stay until their fence signals or the page returns them.
     std::erase_if(buffers_, [&](Buffer& buffer) {
-        if (buffer.state == State::WithPage) return false;
+        if (buffer.state != State::Free) return false;
         drop(buffer);
         return true;
     });
 }
 
-// Stale buffers whose copy is done are free again.
+// Stale buffers whose copy is done are free again (or dropped if from an older size).
 void SharedRing::recycle() {
-    for (auto& buffer : buffers_) {
-        if (buffer.state != State::Drawing || !buffer.stale) continue;
-        if (buffer.fence >= 0 && !Platform::signaled(buffer.fence)) continue;
-        if (buffer.fence >= 0) Platform::closeHandle(std::exchange(buffer.fence, -1));
-        buffer.stale = false;
-        buffer.state = State::Free;
+    for (auto it = buffers_.begin(); it != buffers_.end();) {
+        if (it->state != State::Drawing || !it->stale) {
+            ++it;
+            continue;
+        }
+        if (it->fence >= 0 && !Platform::signaled(it->fence)) {
+            ++it;
+            continue;
+        }
+        if (it->fence >= 0) Platform::closeHandle(std::exchange(it->fence, -1));
+        it->stale = false;
+        if (it->generation != generation_) {
+            drop(*it);
+            it = buffers_.erase(it);
+            continue;
+        }
+        it->state = State::Free;
+        ++it;
     }
 }
 
