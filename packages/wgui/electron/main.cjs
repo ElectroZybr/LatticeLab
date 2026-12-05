@@ -325,7 +325,12 @@ function fileOf(pathname) {
 // No HTTP cache: after a build or an update a cached index.html would load assets that are gone. V8 still keeps
 // compiled code (codeCache), checked against the source.
 async function serveFile(request) {
-  const pathname = decodeURIComponent(new URL(request.url).pathname);
+  let pathname;
+  try {
+    pathname = decodeURIComponent(new URL(request.url).pathname);
+  } catch {
+    return new Response("Not found", { status: 404 });
+  }
   const file = fileOf(pathname);
   if (!file) return new Response("Not found", { status: 404 });
   const response = await net.fetch(pathToFileURL(file).toString());

@@ -18,6 +18,7 @@ public:
     explicit IOSubsystem(std::vector<ParserAPI*> parsers = {});
     Document read(const std::filesystem::path& path) const;
     void write(const std::filesystem::path& path, const Document& document) const;
+    bool supports(const std::filesystem::path& path) const;
 
     void setParsers(std::vector<ParserAPI*> parsers);
 

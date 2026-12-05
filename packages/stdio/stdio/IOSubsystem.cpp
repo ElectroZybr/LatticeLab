@@ -1,4 +1,5 @@
 #include "IOSubsystem.hpp"
+#include <algorithm>
 #include <mutex>
 #include <utility>
 #include <lattice-tools/Exception.hpp>
@@ -24,6 +25,12 @@ Document IOSubsystem::read(const std::filesystem::path& path) const {
 void IOSubsystem::write(const std::filesystem::path& path, const Document& document) const {
     std::shared_lock lock(mutex_);
     requireParser(path).writeFile(path, document);
+}
+
+bool IOSubsystem::supports(const std::filesystem::path& path) const {
+    std::shared_lock lock(mutex_);
+    const auto extension = path.extension().string();
+    return std::ranges::any_of(parsers_, [&](const ParserAPI* parser) { return parser->supportsExtension(extension); });
 }
 
 ParserAPI& IOSubsystem::requireParser(const std::filesystem::path& path) const {

@@ -1,4 +1,5 @@
 #include "Locale.hpp"
+#include "platform/Platform.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -21,11 +22,6 @@ std::string lowercase(std::string value) {
 bool validLocaleCode(std::string_view code) {
     if (code.empty()) return false;
     return std::ranges::all_of(code, [](unsigned char c) { return std::isalnum(c) || c == '-' || c == '_'; });
-}
-
-bool supportedExtension(const std::filesystem::path& file) {
-    const auto ext = lowercase(file.extension().string());
-    return ext == ".toml" || ext == ".yaml" || ext == ".yml" || ext == ".json";
 }
 
 bool isPluralCategory(std::string_view key) {
@@ -71,7 +67,7 @@ std::vector<std::string> pathParts(const std::filesystem::path& relative) {
 
 LocaleCatalog::LocaleCatalog(IOSubsystem& io, std::string fallback, std::vector<Root> roots)
     : io_(io), fallback_(std::move(fallback)), explicitRoots_(std::move(roots)),
-      appRoot_(std::filesystem::current_path()), current_(fallback_) {
+      appRoot_(Platform::applicationDirectory()), current_(fallback_) {
     const auto entries = scan();
     syncCodes(entries);
     lastEntries_ = entries;
@@ -105,10 +101,15 @@ std::vector<LocaleCatalog::Entry> LocaleCatalog::scan() const {
         if (!std::filesystem::is_directory(root.folder, error)) continue;
         const auto options = std::filesystem::directory_options::follow_directory_symlink |
                              std::filesystem::directory_options::skip_permission_denied;
-        for (const auto& item : std::filesystem::recursive_directory_iterator(root.folder, options, error)) {
-            if (!item.is_regular_file(error)) continue;
+        for (std::filesystem::recursive_directory_iterator it(root.folder, options, error), end; !error && it != end;
+             it.increment(error)) {
+            const auto& item = *it;
+            if (!item.is_regular_file(error) || error) {
+                error.clear();
+                continue;
+            }
             const auto& file = item.path();
-            if (!supportedExtension(file)) continue;
+            if (!io_.supports(file)) continue;
             auto parts = pathParts(file.lexically_relative(root.folder));
             if (parts.empty()) continue;
 

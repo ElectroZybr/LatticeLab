@@ -1,5 +1,6 @@
 #include "BarCatalog.hpp"
 #include "TitleBarWidget.hpp"
+#include "platform/Platform.hpp"
 
 #include <Lattice/kernel/NodeViews.hpp>
 #include <algorithm>
@@ -22,11 +23,6 @@ using nlohmann::json;
 std::string lowercase(std::string value) {
     std::ranges::transform(value, value.begin(), [](unsigned char c) { return char(std::tolower(c)); });
     return value;
-}
-
-bool supportedExtension(const std::filesystem::path& file) {
-    const auto ext = lowercase(file.extension().string());
-    return ext == ".toml" || ext == ".yaml" || ext == ".yml" || ext == ".json";
 }
 
 size_t pathDepth(const std::filesystem::path& relative) {
@@ -294,7 +290,7 @@ json projectPanelsMenu(const std::string& itemId, const std::string& key, const 
 }
 
 BarCatalog::BarCatalog(IOSubsystem& io, std::vector<std::filesystem::path> roots)
-    : io_(io), appRoot_(std::filesystem::current_path()) {
+    : io_(io), appRoot_(Platform::applicationDirectory()) {
     for (auto& folder : roots) explicitRoots_.push_back({std::move(folder)});
     reload();
 }
@@ -327,10 +323,15 @@ std::vector<BarCatalog::FileEntry> BarCatalog::scan() const {
         if (!std::filesystem::is_directory(root.folder, error)) continue;
         const auto options = std::filesystem::directory_options::follow_directory_symlink |
                              std::filesystem::directory_options::skip_permission_denied;
-        for (const auto& item : std::filesystem::recursive_directory_iterator(root.folder, options, error)) {
-            if (!item.is_regular_file(error)) continue;
+        for (std::filesystem::recursive_directory_iterator it(root.folder, options, error), end; !error && it != end;
+             it.increment(error)) {
+            const auto& item = *it;
+            if (!item.is_regular_file(error) || error) {
+                error.clear();
+                continue;
+            }
             const auto& file = item.path();
-            if (!supportedExtension(file)) continue;
+            if (!io_.supports(file)) continue;
             const auto depth = pathDepth(file.lexically_relative(root.folder));
             const auto size = item.file_size(error);
             const auto mtime = item.last_write_time(error).time_since_epoch().count();

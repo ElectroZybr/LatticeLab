@@ -1,4 +1,5 @@
 #include "IconCatalog.hpp"
+#include "platform/Platform.hpp"
 
 #include <algorithm>
 #include <array>
@@ -94,7 +95,7 @@ std::string assetUrlPath(const std::filesystem::path& file, const std::filesyste
 
 }
 
-IconCatalog::IconCatalog(std::vector<std::filesystem::path> roots) : appRoot_(std::filesystem::current_path()) {
+IconCatalog::IconCatalog(std::vector<std::filesystem::path> roots) : appRoot_(Platform::applicationDirectory()) {
     for (auto& folder : roots) explicitRoots_.push_back({std::move(folder)});
     reload();
 }
@@ -128,8 +129,13 @@ std::vector<IconCatalog::FileEntry> IconCatalog::scan() const {
         if (!std::filesystem::is_directory(folder, error)) continue;
         const auto options = std::filesystem::directory_options::follow_directory_symlink |
                              std::filesystem::directory_options::skip_permission_denied;
-        for (const auto& item : std::filesystem::recursive_directory_iterator(folder, options, error)) {
-            if (!item.is_regular_file(error)) continue;
+        for (std::filesystem::recursive_directory_iterator it(folder, options, error), end; !error && it != end;
+             it.increment(error)) {
+            const auto& item = *it;
+            if (!item.is_regular_file(error) || error) {
+                error.clear();
+                continue;
+            }
             const auto& file = item.path();
             if (!isImageExtension(file.extension().string())) continue;
             const auto depth = pathDepth(file.lexically_relative(folder));

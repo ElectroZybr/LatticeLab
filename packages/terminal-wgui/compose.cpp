@@ -8,16 +8,20 @@
 
 namespace {
 
-Lattice::NodeId findWguiRoot(Lattice::NodeSystem& runtime, Lattice::NodeId from) {
-    const Lattice::TreeView tree{runtime};
+Lattice::ExportId findExport(const ExportsView& exports, Lattice::NodeId node, std::string_view name) {
+    for (const auto id : exports.owned(node))
+        if (exports.name(id) == name) return id;
+    return Lattice::InvalidExportId;
+}
+
+Lattice::NodeId findWguiRoot(const Lattice::TreeView& tree, const ExportsView& exports, Lattice::NodeId from) {
     for (auto node = from; node != Lattice::InvalidNodeId; node = tree.parent(node)) {
-        if (runtime.exports.find(node, "open_panel") != Lattice::InvalidExportId) return node;
+        if (findExport(exports, node, "open_panel") != Lattice::InvalidExportId) return node;
     }
     return Lattice::InvalidNodeId;
 }
 
-Lattice::NodeId findPanelNode(Lattice::NodeSystem& runtime, Lattice::NodeId wguiId, std::string_view panelName) {
-    const Lattice::TreeView tree{runtime};
+Lattice::NodeId findPanelNode(const Lattice::TreeView& tree, Lattice::NodeId wguiId, std::string_view panelName) {
     const auto isType = [](const Lattice::TreeNodeInfo& info, std::string_view type) {
         return info.state == Lattice::NodeState::Active &&
                (info.type == type || info.type.ends_with("::" + std::string(type)));
@@ -37,6 +41,85 @@ Lattice::NodeId findPanelNode(Lattice::NodeSystem& runtime, Lattice::NodeId wgui
     return Lattice::InvalidNodeId;
 }
 
+Lattice::NodeId findChildByName(const Lattice::TreeView& tree, Lattice::NodeId parent, std::string_view name) {
+    for (const auto child : tree.children(parent)) {
+        const auto info = tree.info(child);
+        if (info.state == Lattice::NodeState::Active && info.name == name) return child;
+    }
+    return Lattice::InvalidNodeId;
+}
+
+void setParam(const ExportsView& exports, Lattice::NodeId node, std::string_view name, const Lattice::Value& value) {
+    const auto id = findExport(exports, node, name);
+    if (id == Lattice::InvalidExportId) return;
+    if (const auto result = exports.set(exports.resolveExport(id), value); !result)
+        throw Lattice::Exception<PanelView>("Failed to set '{}': {}", name, result.rejection().message);
+}
+
+void openTerminal(Lattice::NodeSystem& runtime, Lattice::NodeId selfId, Lattice::ActionContext& context,
+                  const std::string& command, const Lattice::Value& argsValue, const std::string& cwd,
+                  const std::string& title, const std::string& group, const std::string& window) {
+    const Lattice::TreeView tree{runtime};
+    const ExportsView exports{runtime};
+    const auto wguiId = findWguiRoot(tree, exports, selfId);
+    if (wguiId == Lattice::InvalidNodeId)
+        throw Lattice::Exception<PanelView>("Terminal-wgui is outside a Wgui workspace");
+    const auto openId = findExport(exports, wguiId, "open_panel");
+    if (openId == Lattice::InvalidExportId) throw Lattice::Exception<PanelView>("Wgui/open_panel action not found");
+
+    Lattice::ActionContext openCall;
+    const auto resolved = exports.resolveExport(openId);
+    const std::array<Lattice::Value, 3> openArgs{Lattice::Value{"terminal"}, Lattice::Value{group},
+                                                 Lattice::Value{window}};
+    resolved.invoke(resolved.object, openCall, openArgs);
+    std::string panelName;
+    for (const auto& item : openCall.output()) {
+        if (const auto* val = std::get_if<Lattice::Value>(&item); val && val->is<std::string>()) {
+            panelName = val->require<std::string>();
+            break;
+        }
+    }
+    if (panelName.empty()) throw Lattice::Exception<PanelView>("Wgui/open_panel returned no panel name");
+
+    const auto panelId = findPanelNode(tree, wguiId, panelName);
+    if (panelId == Lattice::InvalidNodeId)
+        throw Lattice::Exception<PanelView>("Panel '{}' was not found after creation", panelName);
+
+    const std::string streamName = "terminal-" + panelName;
+    auto streamId = findChildByName(tree, panelId, streamName);
+    if (streamId == Lattice::InvalidNodeId)
+        streamId = runtime.builder.add(panelId, runtime.blueprints.resolve("Terminal-wgui::Pty"), streamName);
+
+    Lattice::Array normalizedArgs;
+    if (argsValue.is<Lattice::Array>())
+        normalizedArgs = argsValue.require<Lattice::Array>();
+    else if (argsValue.is<std::string>() && !argsValue.require<std::string>().empty())
+        normalizedArgs.push_back(argsValue);
+
+    setParam(exports, streamId, "command", Lattice::Value{command});
+    setParam(exports, streamId, "args", Lattice::Value{std::move(normalizedArgs)});
+    setParam(exports, streamId, "cwd", Lattice::Value{cwd});
+    setParam(exports, streamId, "title", Lattice::Value{title});
+    context.emit(Lattice::Value{panelName});
+}
+
+void restartTerminal(Lattice::NodeSystem& runtime, Lattice::NodeId selfId, const std::string& panelName) {
+    if (panelName.empty()) return;
+    const Lattice::TreeView tree{runtime};
+    const ExportsView exports{runtime};
+    const auto wguiId = findWguiRoot(tree, exports, selfId);
+    if (wguiId == Lattice::InvalidNodeId) return;
+    const auto panelId = findPanelNode(tree, wguiId, panelName);
+    if (panelId == Lattice::InvalidNodeId) return;
+    const auto streamId = findChildByName(tree, panelId, "terminal-" + panelName);
+    if (streamId == Lattice::InvalidNodeId) return;
+    const auto restartId = findExport(exports, streamId, "restart");
+    if (restartId == Lattice::InvalidExportId) return;
+    Lattice::ActionContext call;
+    const auto resolved = exports.resolveExport(restartId);
+    resolved.invoke(resolved.object, call, {});
+}
+
 auto composeTerminal(NodeBuild& node) {
     auto view = node.construct<PanelView>(PanelView{WGUI_PANELS, "terminal"});
     view.param("web", &PanelView::web);
@@ -49,68 +132,13 @@ auto composeTerminal(NodeBuild& node) {
         [&runtime, selfId](Lattice::ActionContext& context, const std::string& command, const Lattice::Value& argsValue,
                            const std::string& cwd, const std::string& title, const std::string& group,
                            const std::string& window) {
-            const auto wguiId = findWguiRoot(runtime, selfId);
-            if (wguiId == Lattice::InvalidNodeId)
-                throw Lattice::Exception<PanelView>("Terminal-wgui is outside a Wgui workspace");
-            const ExportsView exports{runtime};
-            const auto openId = runtime.exports.find(wguiId, "open_panel");
-            if (openId == Lattice::InvalidExportId)
-                throw Lattice::Exception<PanelView>("Wgui/open_panel action not found");
-
-            Lattice::ActionContext openCall;
-            const auto resolved = exports.resolveExport(openId);
-            const std::array<Lattice::Value, 3> openArgs{Lattice::Value{"terminal"}, Lattice::Value{group},
-                                                         Lattice::Value{window}};
-            resolved.invoke(resolved.object, openCall, openArgs);
-            std::string panelName;
-            for (const auto& item : openCall.output()) {
-                if (const auto* val = std::get_if<Lattice::Value>(&item); val && val->is<std::string>()) {
-                    panelName = val->require<std::string>();
-                    break;
-                }
-            }
-            if (panelName.empty()) throw Lattice::Exception<PanelView>("Wgui/open_panel returned no panel name");
-
-            const auto panelId = findPanelNode(runtime, wguiId, panelName);
-            if (panelId == Lattice::InvalidNodeId)
-                throw Lattice::Exception<PanelView>("Panel '{}' was not found after creation", panelName);
-
-            const auto streamApi = runtime.blueprints.find<TerminalStreamAPI>();
-            const std::string streamName = "terminal-" + panelName;
-            auto streamId = runtime.registry.find(streamName, panelId, streamApi);
-            if (streamId == Lattice::InvalidNodeId)
-                streamId = runtime.builder.add(panelId, runtime.blueprints.resolve("Terminal-wgui::Pty"), streamName);
-            auto* stream = static_cast<TerminalStreamAPI*>(runtime.factory.resolve(streamId, streamApi));
-            if (auto* session = dynamic_cast<TerminalWgui::PtySession*>(stream)) {
-                session->command = command;
-                if (argsValue.is<Lattice::Array>())
-                    session->args = argsValue.require<Lattice::Array>();
-                else if (argsValue.is<std::string>() && !argsValue.require<std::string>().empty())
-                    session->args = {argsValue};
-                else
-                    session->args.clear();
-                session->cwd = cwd;
-                session->title = title;
-            }
-            context.emit(Lattice::Value{panelName});
+            openTerminal(runtime, selfId, context, command, argsValue, cwd, title, group, window);
         },
         {"command", "args", "cwd", "title", "group", "window"});
 
     node.action<std::string>("restart",
                              [&runtime, selfId](Lattice::ActionContext&, const std::string& panelName) {
-                                 if (panelName.empty()) return;
-                                 const auto wguiId = findWguiRoot(runtime, selfId);
-                                 if (wguiId == Lattice::InvalidNodeId) return;
-                                 const auto panelId = findPanelNode(runtime, wguiId, panelName);
-                                 if (panelId == Lattice::InvalidNodeId) return;
-                                 const auto streamApi = runtime.blueprints.find<TerminalStreamAPI>();
-                                 const auto streamId =
-                                     runtime.registry.find("terminal-" + panelName, panelId, streamApi);
-                                 if (streamId == Lattice::InvalidNodeId) return;
-                                 auto* stream =
-                                     static_cast<TerminalStreamAPI*>(runtime.factory.resolve(streamId, streamApi));
-                                 if (auto* session = dynamic_cast<TerminalWgui::PtySession*>(stream))
-                                     session->restart();
+                                 restartTerminal(runtime, selfId, panelName);
                              },
                              {"panel"});
     return view;
