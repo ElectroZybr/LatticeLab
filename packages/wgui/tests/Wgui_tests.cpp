@@ -14,12 +14,20 @@
 #include <Lattice/kernel/Context.hpp>
 #include <actions/ActionRouter.hpp>
 #include <nlohmann/json.hpp>
+#include <fstream>
+#include <stdio/IOSubsystem.hpp>
 #include <stdio/Json.hpp>
+#include <stdio/JsonParser.hpp>
+#include <stdio/TomlParser.hpp>
+#include <stdio/YamlParser.hpp>
+#include <wgui/BarCatalog.hpp>
 #include <wgui/Bridge.hpp>
 #include <wgui/Json.hpp>
 #include <wgui/PageInput.hpp>
 #include <wgui/Panel.hpp>
+#include <wgui/PanelView.hpp>
 #include <wgui/TerminalStream.hpp>
+#include <wgui/TitleBarWidget.hpp>
 #include <wgui/Transport.hpp>
 
 using namespace std::chrono_literals;
@@ -321,6 +329,394 @@ TEST(Wgui_BridgeStreamsTerminalBytesAndKeepsNodeUntilPanelRemoved, Lattice::Fixt
     REQUIRE(waitReply(7).at("ok") == true);
     runtime.nodes.ops.maintain();
     CHECK(destroyed == 1);
+
+    peer.socket.stop();
+    runtime.nodes.ops.destroyBranch(rootId);
+}
+
+namespace {
+struct PanelCatalog {};
+
+auto composeTestPanelCatalog(NodeBuild& node) { return node.construct<PanelCatalog>(); }
+auto composeTestPanelView(NodeBuild& node) {
+    auto view = node.construct<PanelView>(PanelView{"packages/test/web", "terminal"});
+    view.param("web", &PanelView::web);
+    view.param("kind", &PanelView::kind);
+    return view;
+}
+auto composeTestTitleBarWidget(NodeBuild& node) {
+    auto widget = node.construct<TitleBarWidget>(TitleBarWidget{"packages/test/web", "mock-widget"});
+    widget.param("web", &TitleBarWidget::web);
+    widget.param("kind", &TitleBarWidget::kind);
+    return widget;
+}
+
+struct BarTempDir {
+    std::filesystem::path root;
+
+    explicit BarTempDir(std::string_view tag) {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        root = std::filesystem::temp_directory_path() / ("wgui-bars-" + std::string(tag) + "-" + std::to_string(stamp));
+        std::filesystem::create_directories(root);
+    }
+
+    ~BarTempDir() {
+        std::error_code error;
+        std::filesystem::remove_all(root, error);
+    }
+
+    std::filesystem::path write(const std::filesystem::path& relative, std::string_view content) const {
+        const auto path = root / relative;
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << content;
+        return path;
+    }
+};
+
+struct BarTestIO {
+    TomlParser toml;
+    YamlParser yaml;
+    JsonParser json;
+    IOSubsystem io{{&toml, &yaml, &json}};
+};
+}
+
+TEST(Wgui_BarCatalogLayersItemsAndPolling, Lattice::Fixture) {
+    Lattice::Context runtime;
+    runtime.nodes.blueprints.addImplementation(
+        Lattice::implementation<PanelCatalog, composeTestPanelCatalog>("PanelCatalog"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<PanelView, composeTestPanelView>("Terminal"),
+                                               "Test");
+    runtime.nodes.blueprints.addImplementation(
+        Lattice::implementation<TitleBarWidget, composeTestTitleBarWidget>("MockWidget"), "Mock");
+
+    const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
+    const auto wguiId = runtime.nodes.factory.folder(rootId, "Wgui");
+    const auto targetId = runtime.nodes.factory.folder(rootId, "Target");
+    const auto catalogId =
+        runtime.nodes.builder.add(wguiId, runtime.nodes.blueprints.resolve("Wgui::PanelCatalog"), "catalog");
+    const auto widgetId =
+        runtime.nodes.builder.add(catalogId, runtime.nodes.blueprints.resolve("Mock::MockWidget"), "Mock::MockWidget");
+
+    std::string mode = "a";
+    bool flagA = true;
+    bool flagB = false;
+    bool choiceFlag = true;
+    int64_t count = 1;
+    {
+        ::NodeBuild wguiBuild{wguiId, runtime.nodes};
+        wguiBuild.action<std::string>("run", [](Lattice::ActionContext&, const std::string&) {}, {"arg"});
+        wguiBuild.action<std::string, std::string, std::string>(
+            "show_panel", [](Lattice::ActionContext&, const std::string&, const std::string&, const std::string&) {},
+            {"kind", "group", "window"});
+        wguiBuild.action<std::string, std::string, std::string>(
+            "open_panel", [](Lattice::ActionContext&, const std::string&, const std::string&, const std::string&) {},
+            {"kind", "group", "window"});
+
+        ::NodeBuild targetBuild{targetId, runtime.nodes};
+        targetBuild.param("mode", mode).choices({"a", "b"});
+        targetBuild.param("beta", flagB);
+        targetBuild.param("alpha", flagA);
+        targetBuild.param("choiceFlag", choiceFlag).choices({true, false});
+        targetBuild.param("count", count);
+    }
+
+    BarTempDir dir("merge");
+    BarTestIO files;
+
+    dir.write("pkg-a/main.toml", R"(
+[window.main.file]
+kind = "menu"
+zone = "left"
+order = 1
+
+[window.main.new]
+menu = "file"
+order = 1
+action = "/Wgui/run"
+args = ["new"]
+
+[window.main.view]
+kind = "menu"
+zone = "left"
+order = 2
+
+[window.main.palette]
+menu = "view/appearance"
+order = 1
+choice = "/Target/mode"
+label = "palette"
+
+[window.main.flag]
+menu = "view"
+order = 1
+toggle = "/Target/alpha"
+label = "flag"
+
+[window.main.flags]
+menu = "view/extras"
+order = 1
+toggles = "/Target"
+locale = "test"
+
+[window.main.panels]
+menu = "view"
+order = 2
+panels = "workspace"
+
+[window.main.history]
+zone = "center"
+order = 1
+when = "/Target"
+enabledBy = "/Target/count"
+action = "/Wgui/run"
+args = ["undo"]
+
+[window.main.search]
+zone = "center"
+order = 3
+widget = "Mock::MockWidget"
+
+[panel.terminal.new-term]
+order = 1
+action = "/Wgui/run"
+args = ["term"]
+
+[panel.terminal.restart]
+order = 3
+action = "/Wgui/run"
+args = ["restart"]
+)");
+
+    dir.write("pkg-b/extra.toml", R"(
+[window.main.plugin-export]
+menu = "file"
+order = 2
+action = "/Wgui/run"
+args = ["export"]
+
+[panel.terminal.new-cli]
+order = 2
+when = "/Target"
+action = "/Wgui/run"
+args = ["$selectedPath"]
+
+[panel.terminal.bad-args]
+action = "/Wgui/run"
+
+[panel.terminal.hidden-when]
+when = "/MissingNode"
+action = "/Wgui/run"
+args = ["x"]
+
+[window.default.close]
+zone = "right"
+order = 2
+tone = "danger"
+icon = "close"
+action = "/Wgui/run"
+args = ["close"]
+
+[window.default.min]
+zone = "right"
+order = 1
+icon = "minimize"
+action = "/Wgui/run"
+args = ["min"]
+)");
+
+    const auto userFile = dir.write("user/override.toml", R"(
+[window.main.plugin-export]
+order = 0
+
+[panel.terminal.restart]
+enabled = false
+)");
+
+    Wgui::BarCatalog catalog(files.io, {dir.root / "pkg-a", dir.root / "pkg-b", dir.root / "user"});
+    const nlohmann::json panelViews = nlohmann::json::array({{{"name", "Test::Terminal"}, {"kind", "terminal"}}});
+
+    const auto mainBar = catalog.project(runtime.nodes, wguiId, "window", "main", panelViews);
+    REQUIRE(mainBar.is_object());
+    const auto& left = mainBar.at("zones").at("left");
+    REQUIRE(left.size() == 2);
+    CHECK(left[0].at("fallback") == "file");
+    REQUIRE(left[0].at("items").size() == 2);
+    CHECK(left[0].at("items")[0].at("fallback") == "plugin-export");
+    CHECK(left[0].at("items")[1].at("fallback") == "new");
+
+    CHECK(left[1].at("fallback") == "view");
+    const auto& viewItems = left[1].at("items");
+    REQUIRE(viewItems.size() == 4);
+    CHECK(viewItems[0].at("fallback") == "appearance");
+    CHECK(viewItems[0].at("items")[0].at("kind") == "choice");
+    CHECK(viewItems[1].at("fallback") == "extras");
+    REQUIRE(viewItems[1].at("items").size() == 2);
+    CHECK(viewItems[1].at("items")[0].at("label") == "alpha");
+    CHECK(viewItems[1].at("items")[1].at("label") == "beta");
+    CHECK(viewItems[2].at("kind") == "toggle");
+    CHECK(viewItems[3].at("submenu") == true);
+
+    const auto& center = mainBar.at("zones").at("center");
+    REQUIRE(center.size() == 2);
+    CHECK(center[0].at("fallback") == "history");
+    CHECK(center[0].contains("enabledBy"));
+    CHECK(center[1].at("kind") == "widget");
+    CHECK(center[1].at("id") == widgetId);
+    CHECK(center[1].at("widgetKind") == "mock-widget");
+
+    const auto defaultWin = catalog.project(runtime.nodes, wguiId, "window", "default", panelViews);
+    REQUIRE(defaultWin.is_object());
+    const auto& winRight = defaultWin.at("zones").at("right");
+    REQUIRE(winRight.size() == 2);
+    CHECK(winRight[0].at("fallback") == "min");
+    CHECK(winRight[1].at("fallback") == "close");
+    CHECK(winRight[1].at("tone") == "danger");
+
+    auto panelBars = catalog.projectPanels(runtime.nodes, wguiId, panelViews);
+    REQUIRE(panelBars.contains("terminal"));
+    auto termRight = panelBars.at("terminal").at("zones").at("right");
+    REQUIRE(termRight.size() == 2);
+    CHECK(termRight[0].at("fallback") == "new-term");
+    CHECK(termRight[1].at("fallback") == "new-cli");
+    CHECK(termRight[1].at("args") == nlohmann::json::array({"$selectedPath"}));
+
+    // Editing the user override file must be detected by poll().
+    dir.write("user/override.toml", R"(
+[window.main.plugin-export]
+order = 0
+
+[panel.terminal.restart]
+enabled = true
+)");
+    REQUIRE(catalog.poll());
+    panelBars = catalog.projectPanels(runtime.nodes, wguiId, panelViews);
+    termRight = panelBars.at("terminal").at("zones").at("right");
+    REQUIRE(termRight.size() == 3);
+    CHECK(termRight[2].at("fallback") == "restart");
+
+    runtime.nodes.ops.destroyBranch(rootId);
+}
+
+TEST(Wgui_BridgeBarCatalogSelectionAndWindowCommand, Lattice::Fixture) {
+    Lattice::Context runtime;
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Panel, composeTestPanel>("Panel"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Group, composeTestGroup>("Group"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Window, composeTestWindow>("Window"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(
+        Lattice::implementation<PanelCatalog, composeTestPanelCatalog>("PanelCatalog"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<PanelView, composeTestPanelView>("Terminal"),
+                                               "Test");
+    runtime.nodes.blueprints.addImplementation(
+        Lattice::implementation<TitleBarWidget, composeTestTitleBarWidget>("MockWidget"), "Mock");
+
+    const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
+    const auto wguiId = runtime.nodes.factory.folder(rootId, "Wgui");
+    const auto targetId = runtime.nodes.factory.folder(rootId, "Target");
+    runtime.nodes.builder.add(wguiId, runtime.nodes.blueprints.resolve("Wgui::PanelCatalog"), "catalog");
+    runtime.nodes.builder.add(wguiId, runtime.nodes.blueprints.resolve("Wgui::Window"), "main");
+    {
+        ::NodeBuild wguiBuild{wguiId, runtime.nodes};
+        wguiBuild.action<std::string>("act", [](Lattice::ActionContext&, const std::string&) {}, {"arg"});
+    }
+
+    BarTempDir dir("bridge");
+    BarTestIO files;
+    dir.write("bars/bars.toml", R"(
+[window.default.close]
+zone = "right"
+order = 1
+tone = "danger"
+icon = "close"
+action = "/Wgui/act"
+args = ["$window"]
+
+[window.main.search]
+zone = "center"
+order = 1
+widget = "Mock::MockWidget"
+
+[panel.terminal.new-term]
+action = "/Wgui/act"
+args = ["$selectedPath"]
+)");
+
+    ActionRouter router(ExportsView(runtime.nodes), wguiId);
+    Wgui::PageInput input;
+    Wgui::Bridge bridge(runtime.nodes, wguiId, router, input);
+    bridge.useBars(files.io, {dir.root / "bars"});
+
+    const std::string url = bridge.url();
+    const uint16_t port = static_cast<uint16_t>(std::stoul(url.substr(url.rfind(':') + 1)));
+    Peer peer(port, bridge.token());
+    REQUIRE(eventually([&] {
+        bridge.tick();
+        return peer.open.load();
+    }));
+
+    const auto sendReq = [&](nlohmann::json msg) { peer.socket.sendText(msg.dump()); };
+    const auto waitReply = [&](int reqId) {
+        nlohmann::json found;
+        REQUIRE(eventually([&] {
+            bridge.tick();
+            for (const auto& msg : peer.takeJson()) {
+                if (msg.contains("req") && msg["req"] == reqId) {
+                    found = msg;
+                    return true;
+                }
+            }
+            return false;
+        }));
+        return found;
+    };
+
+    sendReq({{"req", 1}, {"op", "hello"}, {"protocol", 2}});
+    const auto hello = waitReply(1);
+    REQUIRE(hello.at("ok") == true);
+    const auto& snap = hello.at("result").at("snapshot");
+    REQUIRE(snap.at("windowBar").is_object());
+    CHECK(snap.at("windowBar").at("zones").at("right").size() == 1);
+    CHECK(snap.at("windowBar").at("zones").at("right")[0].at("tone") == "danger");
+    REQUIRE(snap.at("panelBars").contains("terminal"));
+    CHECK(snap.at("panelBars").at("terminal").at("zones").at("right")[0].at("fallback") == "new-term");
+    REQUIRE(snap.at("windows").size() == 1);
+    CHECK(snap.at("windows")[0].at("titleBar").at("zones").at("center")[0].at("widgetKind") == "mock-widget");
+
+    CHECK(!bridge.hasSelected());
+    CHECK(bridge.selectedPath().empty());
+
+    sendReq({{"req", 2}, {"op", "select"}, {"id", targetId}});
+    REQUIRE(waitReply(2).at("ok") == true);
+    CHECK(bridge.hasSelected());
+    CHECK(bridge.selectedPath() == "/Target");
+
+    sendReq({{"req", 3}, {"op", "select"}, {"id", nullptr}});
+    REQUIRE(waitReply(3).at("ok") == true);
+    CHECK(!bridge.hasSelected());
+    CHECK(bridge.selectedPath().empty());
+
+    for (std::string_view cmd : {"minimize", "maximize", "close"}) {
+        bridge.windowCommand("main", cmd);
+        bool gotEvent = false;
+        REQUIRE(eventually([&] {
+            bridge.tick();
+            for (const auto& msg : peer.takeJson()) {
+                if (msg.value("event", "") == "windowCommand" && msg.value("window", "") == "main" &&
+                    msg.value("command", "") == cmd) {
+                    gotEvent = true;
+                    return true;
+                }
+            }
+            return false;
+        }));
+        CHECK(gotEvent);
+    }
+    bool unknownThrew = false;
+    try {
+        bridge.windowCommand("missing-window", "close");
+    } catch (const std::invalid_argument&) { unknownThrew = true; }
+    CHECK(unknownThrew);
 
     peer.socket.stop();
     runtime.nodes.ops.destroyBranch(rootId);

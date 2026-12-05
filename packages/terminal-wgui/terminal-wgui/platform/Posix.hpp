@@ -81,9 +81,10 @@ public:
     Pty(const Pty&) = delete;
     Pty& operator=(const Pty&) = delete;
 
-    void start(const std::string& shell, const std::string& cwd, uint32_t cols, uint32_t rows) {
+    void start(const std::string& shell, const std::string& command, const std::vector<std::string>& args,
+               const std::string& cwd, uint32_t cols, uint32_t rows) {
         close();
-        const std::string resolvedShell = shell.empty() ? defaultShell() : shell;
+        const std::string program = !command.empty() ? command : (shell.empty() ? defaultShell() : shell);
 
         winsize ws{};
         ws.ws_col = static_cast<unsigned short>(std::clamp<uint32_t>(cols, 1, 1024));
@@ -133,8 +134,12 @@ public:
 
             if (!cwd.empty()) ::chdir(cwd.c_str());
 
-            const char* argv[] = {resolvedShell.c_str(), nullptr};
-            ::execvp(resolvedShell.c_str(), const_cast<char* const*>(argv));
+            std::vector<char*> argv;
+            argv.reserve(args.size() + 2);
+            argv.push_back(const_cast<char*>(program.c_str()));
+            for (const auto& arg : args) argv.push_back(const_cast<char*>(arg.c_str()));
+            argv.push_back(nullptr);
+            ::execvp(program.c_str(), argv.data());
             ::_exit(127);
         }
 

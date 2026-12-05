@@ -10,12 +10,17 @@
 class PtySession final : public TerminalStreamAPI; // terminal-wgui/PtySession.hpp, цель Terminal-wgui.core: PTY-сессия с кольцевым буфером snapshot() и действием restart()
 ```
 
-Узел `PanelView:Terminal-wgui::Terminal` объявляет панель `kind = "terminal"` (группа по умолчанию `activity`). На открытую панель Wgui создаёт дочерний узел `TerminalStreamAPI:terminal-<панель>` с реализацией `Terminal-wgui::Pty`:
+Узел `PanelView:Terminal-wgui::Terminal` объявляет панель `kind = "terminal"` (группа по умолчанию `activity`) и действия:
 
-- параметры: `shell`, `cwd`, `cols`, `rows`, `running`;
-- действие: `restart` (перезапускает оболочку и сбрасывает буфер снимка).
+- `open(command, args, cwd, title, group, window)` — открывает новую панель терминала, сразу создаёт узел `Terminal-wgui::Pty` с заданными командой/аргументами/каталогом/заголовком и возвращает имя панели;
+- `restart(panel)` — перезапускает PTY-сессию указанной панели.
 
-При переносе панели в другое окно или вкладку узел `TerminalStreamAPI` сохраняет процесс оболочки и буфер вывода, а при удалении панели процесс корректно завершается.
+На открытую панель Wgui создаёт дочерний узел `TerminalStreamAPI:terminal-<панель>` с реализацией `Terminal-wgui::Pty`:
+
+- параметры: `shell`, `command`, `args`, `cwd`, `title`, `cols`, `rows`, `running`;
+- действие: `restart` (перезапускает оболочку или команду и сбрасывает буфер снимка).
+
+Вкладка панели обновляет заголовок из `title`/`command` и OSC 0/2 (`term.onTitleChange`), а при завершении процесса показывает статус на вкладке и баннер перезапуска. Кнопки шапки (`new-terminal`, `restart`) задаются в [bars/terminal.toml](config/wgui/bars/terminal.toml). При переносе панели в другое окно или вкладку узел `TerminalStreamAPI` сохраняет процесс и буфер вывода, а при удалении панели процесс корректно завершается.
 
 ## Сборка и тесты
 

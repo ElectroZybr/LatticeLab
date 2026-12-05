@@ -70,3 +70,32 @@ TEST(TerminalWgui_PtyRunsCommandsAndCapturesSnapshot, Lattice::Fixture) {
     }));
     CHECK(session.exitCode() == 0);
 }
+
+TEST(TerminalWgui_PtyRunsDirectCommandWithArgs, Lattice::Fixture) {
+    TerminalWgui::PtySession session;
+#ifdef _WIN32
+    session.command = "cmd.exe";
+    session.args = {Lattice::Value{"/C"}, Lattice::Value{"echo arg_ok:hello_world"}};
+#else
+    session.command = "/bin/sh";
+    session.args = {Lattice::Value{"-c"}, Lattice::Value{"printf 'arg_ok:%s\\n' \"$1\""}, Lattice::Value{"sh"},
+                    Lattice::Value{"hello world"}};
+#endif
+    session.title = "Custom Title";
+    session.resize(100, 30);
+
+    std::string output;
+    REQUIRE(eventually([&] {
+        output += session.read();
+        return output.find("arg_ok:hello world") != std::string::npos && session.closed();
+    }));
+    CHECK(session.exitCode() == 0);
+
+    session.restart();
+    std::string restarted;
+    REQUIRE(eventually([&] {
+        restarted += session.read();
+        return restarted.find("arg_ok:hello world") != std::string::npos && session.closed();
+    }));
+    CHECK(session.exitCode() == 0);
+}

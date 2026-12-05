@@ -1,13 +1,14 @@
 <script setup>
 import { computed } from "vue";
 import { X } from "lucide-vue-next";
-import { panels } from "./registry.js";
+import { panels, panelStatuses, panelTitles } from "./registry.js";
 import { panelTitle, useLocale } from "./locale.js";
 
 const props = defineProps({ api: { type: Object, required: true }, icon: { type: [Object, Function], default: null } });
 const emit = defineEmits(["toggle"]);
 const { t } = useLocale("wgui", "shell");
-const title = computed(() => panelTitle(panels[props.api.component]) || props.api.title);
+const title = computed(() => panelTitles[props.api.id] || panelTitle(panels[props.api.component]) || props.api.title);
+const status = computed(() => panelStatuses[props.api.id] || null);
 const active = computed(() => props.api.group.activePanel?.id === props.api.id);
 let selected = false;
 
@@ -30,6 +31,7 @@ function remember() {
   >
     <component :is="icon" v-if="icon" class="panel-tab-icon" :size="14" />
     <span class="panel-tab-title">{{ title }}</span>
+    <span v-if="status === 'exited'" class="panel-tab-status exited" aria-hidden="true" />
     <button class="panel-tab-close" tabindex="-1" :aria-label="t('panel.close')" @pointerdown.stop @click.stop="api.close()"><X :size="12" /></button>
   </div>
 </template>

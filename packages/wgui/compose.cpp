@@ -10,161 +10,10 @@
 #include <wgui/Bridge.hpp>
 #include <wgui/PageInput.hpp>
 #include <wgui/Panel.hpp>
-#include <wgui/TitleBarMenu.hpp>
 #include <wgui/Workspace.hpp>
-
-struct TitleBar {};
-struct TitleBarCategory {};
-struct TitleBarGroup {};
-struct TitleBarPresentation {
-    std::string label;
-    std::string locale;
-};
-struct TitleBarChoice : TitleBarPresentation { std::string value; };
-struct TitleBarToggle : TitleBarPresentation { bool value = false; };
-struct TitleBarAction : TitleBarPresentation {
-    std::string action;
-    std::string enabledBy;
-    std::string icon;
-};
-struct TitleBarToggles {
-    std::string source;
-    std::string locale;
-    std::string previousSource;
-    std::string scannedSource;
-    uint64_t generation = 0;
-    size_t exportCount = 0;
-};
-struct TitleBarPanels { std::string group = "workspace"; };
 
 namespace {
 struct PanelCatalog {};
-
-template<class T>
-auto composeMenuBranch(NodeBuild& node) {
-    return node.construct<T>();
-}
-
-template<class T>
-auto composeTitleBarParameter(NodeBuild& node) {
-    auto parameter = node.construct<T>();
-    parameter.param("value", &T::value);
-    parameter.param("label", &TitleBarPresentation::label);
-    parameter.param("locale", &TitleBarPresentation::locale);
-    return parameter;
-}
-
-auto composeTitleBarAction(NodeBuild& node) {
-    auto button = node.construct<TitleBarAction>();
-    button.param("action", &TitleBarAction::action);
-    button.param("enabledBy", &TitleBarAction::enabledBy);
-    button.param("icon", &TitleBarAction::icon);
-    button.param("label", &TitleBarPresentation::label);
-    button.param("locale", &TitleBarPresentation::locale);
-    return button;
-}
-
-void linkDefaultToggle(Lattice::NodeSystem& nodes, Lattice::ExportId value, Lattice::ExportId target,
-                       const std::string& path) {
-    // The collection supplies the link as configuration. Reset records no user override and keeps the link live.
-    auto suppress = nodes.mutations.suppress();
-    if (nodes.exports.link(value, target, path)) nodes.exports.reset(value);
-}
-
-auto composeTitleBarToggle(NodeBuild& node) {
-    auto toggle = composeTitleBarParameter<TitleBarToggle>(node);
-    auto& nodes = *toggle.runtime();
-    const auto parent = nodes.registry.require(toggle.id()).parent;
-    const auto* collection =
-        static_cast<const TitleBarToggles*>(nodes.query.resolve(parent, nodes.blueprints.find<TitleBarToggles>()));
-    if (collection) {
-        const auto source = Wgui::resolveTitleBarNode(Lattice::TreeView{nodes}, toggle.id(), collection->source);
-        if (source != Lattice::InvalidNodeId) {
-            const std::string name(node.name());
-            const auto target = nodes.exports.find(source, name);
-            linkDefaultToggle(nodes, nodes.exports.find(toggle.id(), "value"), target, collection->source + "/" + name);
-        }
-    }
-    return toggle;
-}
-
-void populateTitleBarToggles(Lattice::NodeSystem& nodes, Lattice::NodeId owner, TitleBarToggles& collection) {
-    const auto generation = nodes.registry.lastGeneration();
-    const auto exports = nodes.exports.size();
-    if (collection.scannedSource == collection.source && collection.generation == generation &&
-        collection.exportCount == exports)
-        return;
-    collection.scannedSource = collection.source;
-    collection.generation = generation;
-    collection.exportCount = exports;
-    const auto source = Wgui::resolveTitleBarNode(Lattice::TreeView{nodes}, owner, collection.source);
-    if (source == Lattice::InvalidNodeId) return;
-    auto suppress = nodes.mutations.suppress();
-    const auto type = nodes.blueprints.id<TitleBarToggle>();
-    std::unordered_set<std::string> names;
-    for (const auto id : nodes.exports.owned(source)) {
-        const auto* parameter = nodes.exports.get(id);
-        if (!parameter || parameter->kind != Lattice::ExportKind::Param || !nodes.exports.value(id).is<bool>() ||
-            !nodes.exports.rules(id).choices.empty())
-            continue;
-        const std::string name = parameter->name;
-        const auto path = collection.source + "/" + name;
-        names.insert(name);
-        const auto child = nodes.registry.find(name, owner, type);
-        if (child == Lattice::InvalidNodeId) {
-            nodes.builder.add(owner, nodes.blueprints.resolve("Wgui::TitleBarToggle"), name);
-        } else if (nodes.registry.require(child).state == Lattice::NodeState::Active) {
-            const auto value = nodes.exports.find(child, "value");
-            const auto* link = nodes.exports.link(value);
-            const auto prior = collection.previousSource + "/" + name;
-            if (link && link->target != id && (link->name == path || link->name == prior))
-                linkDefaultToggle(nodes, value, id, path);
-        }
-    }
-    const auto members = nodes.registry.children(owner);
-    for (const auto child : std::vector(members.begin(), members.end())) {
-        const auto& node = nodes.registry.require(child);
-        if (node.state == Lattice::NodeState::Active && node.type() == type && !names.contains(node.name))
-            nodes.builder.del(owner, child);
-    }
-    collection.previousSource = collection.source;
-}
-
-auto composeTitleBarToggles(NodeBuild& node) {
-    auto collection = node.construct<TitleBarToggles>();
-    collection.param("source", &TitleBarToggles::source);
-    collection.param("locale", &TitleBarToggles::locale);
-    collection.onMaintain([runtime = collection.runtime(), id = collection.id()](TitleBarToggles& toggles) {
-        populateTitleBarToggles(*runtime, id, toggles);
-    });
-    return collection;
-}
-
-auto composeTitleBarPanels(NodeBuild& node) {
-    auto panels = node.construct<TitleBarPanels>();
-    panels.param("group", &TitleBarPanels::group);
-    const auto unavailable = [](Lattice::ActionContext&, const auto&...) {
-        throw std::invalid_argument("The panel command has no target");
-    };
-    const auto show =
-        node.action<std::string, std::string, std::string>("show", unavailable, {"kind", "group", "window"});
-    const auto add =
-        node.action<std::string, std::string, std::string>("add", unavailable, {"kind", "group", "window"});
-    const auto del = node.action<std::string, int64_t>("del", unavailable, {"panel", "generation"});
-    auto& nodes = *panels.runtime();
-    const Lattice::TreeView tree{nodes};
-    auto workspace = tree.parent(panels.id());
-    while (workspace != Lattice::InvalidNodeId &&
-           nodes.exports.find(workspace, "show_panel") == Lattice::InvalidExportId)
-        workspace = tree.parent(workspace);
-    if (workspace == Lattice::InvalidNodeId) throw std::invalid_argument("Panel commands are outside a Wgui workspace");
-    const auto base = tree.path(workspace).substr(tree.path(tree.root(workspace)).size());
-    for (const auto& [id, name] :
-         {std::pair{show, "show_panel"}, std::pair{add, "open_panel"}, std::pair{del, "close_panel"}})
-        if (const auto result = nodes.exports.link(id, nodes.exports.find(workspace, name), base + "/" + name); !result)
-            throw std::invalid_argument(result.rejection().message);
-    return panels;
-}
 
 auto composePanel(NodeBuild& node) {
     auto panel = node.construct<Panel>();
@@ -236,14 +85,6 @@ constinit const Lattice::Implementation implementations[] = {
     Lattice::implementation<Panel, composePanel>("Panel"),
     Lattice::implementation<Group, composeGroup>("Group"),
     Lattice::implementation<Window, composeWindow>("Window"),
-    Lattice::implementation<TitleBar, composeMenuBranch<TitleBar>>("TitleBar"),
-    Lattice::implementation<TitleBarCategory, composeMenuBranch<TitleBarCategory>>("TitleBarCategory"),
-    Lattice::implementation<TitleBarGroup, composeMenuBranch<TitleBarGroup>>("TitleBarGroup"),
-    Lattice::implementation<TitleBarChoice, composeTitleBarParameter<TitleBarChoice>>("TitleBarChoice"),
-    Lattice::implementation<TitleBarToggle, composeTitleBarToggle>("TitleBarToggle"),
-    Lattice::implementation<TitleBarAction, composeTitleBarAction>("TitleBarAction"),
-    Lattice::implementation<TitleBarToggles, composeTitleBarToggles>("TitleBarToggles"),
-    Lattice::implementation<TitleBarPanels, composeTitleBarPanels>("TitleBarPanels"),
 };
 }
 
@@ -280,6 +121,7 @@ extern "C" void compose(NodeBuild root) {
 
     auto bridge = root.emplace<Wgui::Bridge>("bridge", *io.ref().runtime(), root.id(), router, input);
     bridge->useLocales(*io.ref().get());
+    bridge->useBars(*io.ref().get());
     bridge.param("tick_ms", bridge->tickMs);
     bridge.param("peak_ms", bridge->peakMs);
     bridge.onMaintain(&Wgui::Bridge::tick);
@@ -301,17 +143,41 @@ extern "C" void compose(NodeBuild root) {
         root.id(), "locale", [view = bridge.get()] { return view->locale(); },
         [view = bridge.get()](const std::string& code) { return view->setLocale(code); },
         [view = bridge.get()] { return view->localeChoices(); });
+    workspace.runtime()->exports.accessor<bool>(
+        root.id(), "selected", [view = bridge.get()] { return view->hasSelected(); },
+        [](bool) { return Lattice::reject(Lattice::ParamError::Invalid, "selected is read-only"); });
+    workspace.runtime()->exports.accessor<std::string>(
+        root.id(), "selected_path", [view = bridge.get()] { return view->selectedPath(); },
+        [](const std::string&) { return Lattice::reject(Lattice::ParamError::Invalid, "selected_path is read-only"); });
     workspace.action("reload_locales", [view = bridge.get()](Wgui::Workspace&) { view->reloadLocales(); });
+    workspace.action("reload_bars", [view = bridge.get()](Wgui::Workspace&) { view->reloadBars(); });
     workspace.action("new_window", [view = bridge.get()](Wgui::Workspace&) { view->newWindow(); });
+    root.action<std::string>("minimize_window",
+                             [view = bridge.get()](Lattice::ActionContext&, const std::string& window) {
+                                 view->windowCommand(window, "minimize");
+                             },
+                             {"window"});
+    root.action<std::string>("maximize_window",
+                             [view = bridge.get()](Lattice::ActionContext&, const std::string& window) {
+                                 view->windowCommand(window, "maximize");
+                             },
+                             {"window"});
+    root.action<std::string>("close_window",
+                             [view = bridge.get()](Lattice::ActionContext&, const std::string& window) {
+                                 view->windowCommand(window, "close");
+                             },
+                             {"window"});
     root.action<std::string, std::string, std::string>(
         "show_panel",
         [view = bridge.get()](Lattice::ActionContext&, const std::string& kind, const std::string& group,
-                              const std::string& window) { view->activatePanel(kind, group, window, false); },
+                              const std::string& window) { (void)view->activatePanel(kind, group, window, false); },
         {"kind", "group", "window"});
     root.action<std::string, std::string, std::string>(
         "open_panel",
-        [view = bridge.get()](Lattice::ActionContext&, const std::string& kind, const std::string& group,
-                              const std::string& window) { view->activatePanel(kind, group, window, true); },
+        [view = bridge.get()](Lattice::ActionContext& context, const std::string& kind, const std::string& group,
+                              const std::string& window) {
+            context.emit(Lattice::Value{view->activatePanel(kind, group, window, true)});
+        },
         {"kind", "group", "window"});
     root.action<std::string, int64_t>("close_panel",
                                       [view = bridge.get()](Lattice::ActionContext&, const std::string& name,

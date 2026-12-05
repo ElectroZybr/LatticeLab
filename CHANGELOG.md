@@ -4,6 +4,9 @@
 
 ## Не выпущено
 
+- **сломано** Конфигурация шапок перенесена из 9 типов узлов `TitleBar*` в слоистый каталог конфигов `config/wgui/bars/` (`packages/<пакет>/config/wgui/bars/` → `config/wgui/bars/` → `user/config/wgui/bars/`, действие `Wgui/reload_bars`) с плоским форматом `[<область>.<цель>.<id>]`, слиянием полей между пакетами и слоями, зонами `zone = "left|center|right"`, подменю через `menu = "a/b"`, параметром `order`, тоном `tone = "danger"` и настраиваемыми кнопками управления окном (`window.default`, действия `Wgui/minimize_window`, `Wgui/maximize_window`, `Wgui/close_window` с локальным запасным вариантом при отсутствии связи); прежний [config/Wgui.toml](config/Wgui.toml) заменён на [config/wgui/bars/main.toml](config/wgui/bars/main.toml), [packages/wgui/config/wgui/bars/window.toml](packages/wgui/config/wgui/bars/window.toml), [packages/terminal-wgui/config/wgui/bars/terminal.toml](packages/terminal-wgui/config/wgui/bars/terminal.toml) и [packages/cli-wgui/config/wgui/bars/terminal.toml](packages/cli-wgui/config/wgui/bars/terminal.toml).
+- **добавлено** Живые заголовки и статусы вкладок Wgui (`setPanelTitle`/`setPanelStatus`) и синхронизация выбранного узла (`Wgui/selected`, `Wgui/selected_path`); в `Terminal-wgui` добавлен запуск команд с аргументами (`command`, `args`, `title`), OSC 0/2 заголовки и действия `open`/`restart`, в `CLI` (`VtTerminal`) — обновление заголовка при смене ветки, а в новом пакете [CLI-wgui](packages/cli-wgui/README.md) — быстрый запуск `lcli` из шапки терминальной панели.
+
 - **добавлено** Меню «Файл» открывает пустое окно текущего рабочего пространства и включает или выключает сохранение по таймеру.
 - **добавлено** В главном окне Wgui появилось меню «Файл» с сохранением настроек и выходом через `TitleBarAction`.
 - **добавлено** Кнопки отмены и повтора в шапке главного окна через `Wgui::TitleBarAction`. Кнопки появляются при включённом History, а доступность показывает состояние журнала.

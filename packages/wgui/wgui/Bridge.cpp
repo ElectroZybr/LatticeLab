@@ -1,4 +1,5 @@
 #include "Bridge.hpp"
+#include "BarCatalog.hpp"
 #include "FrameSource.hpp"
 #include "GroupBounds.hpp"
 #include "HandleChannel.hpp"
@@ -11,7 +12,6 @@
 #include "PageInput.hpp"
 #include "PanelView.hpp"
 #include "TerminalStream.hpp"
-#include "TitleBarMenu.hpp"
 #include "TitleBarWidget.hpp"
 #include "Transport.hpp"
 
@@ -173,6 +173,7 @@ struct Bridge::State {
     Clock::time_point nextLocalePoll{};
     Clock::time_point peakStart = Clock::now();
     std::unique_ptr<LocaleCatalog> locales;
+    std::unique_ptr<BarCatalog> bars;
 
     Lattice::NodeSystem& nodes;
     ActionRouter& router;
@@ -204,6 +205,7 @@ struct Bridge::State {
     std::unordered_map<NodeId, FoldMetrics> foldMetrics;
     uint64_t geometryRevision = 0;
     bool observingWindow = false;
+    std::optional<NodeId> selectedNode;
     uint64_t parameterObserver;
 
     State(Lattice::NodeSystem& system, Inspector view, Instances children, ActionRouter& binds, PageInput& page)
@@ -305,11 +307,17 @@ struct Bridge::State {
         });
         auto windows = instances.list("Window");
         for (auto& window : windows) {
-            const auto id = *instances.child("Window", window.at("name").get<std::string>());
+            const auto windowName = window.at("name").get<std::string>();
+            const auto id = *instances.child("Window", windowName);
             const auto* windowObj = static_cast<const Window*>(nodes.registry.require(id).object.ptr);
             window["placed"] = windowObj && windowObj->placed;
             if (windowObj && windowObj->openWhenEmpty) window["openWhenEmpty"] = true;
-            if (const auto bar = windowTitleBar(id)) window["titleBar"] = titleBar(*bar, panelViews);
+            if (bars) {
+                if (auto bar = bars->project(nodes, instances.id(), "window", windowName, panelViews,
+                                             [this](Lattice::ExportId exportId) { return describeLink(exportId); });
+                    !bar.is_null())
+                    window["titleBar"] = std::move(bar);
+            }
             if (const auto found = geometryRequests.find(id); found != geometryRequests.end())
                 window["geometryRequest"] = {{"revision", found->second.revision}, {"values", found->second.values}};
         }
@@ -1064,7 +1072,7 @@ struct Bridge::State {
         if (joins) joinBoundaryContacts(id);
     }
 
-    json panelTree(json& groups) const {
+    json panelTree(json& groups, const json* panelViews = nullptr) const {
         // A pre-hierarchy profile has its panels directly under Wgui until its saved grid is restored.
         auto panels = instances.list("Panel");
         for (auto& panel : panels) {
@@ -1094,6 +1102,12 @@ struct Bridge::State {
                 }
                 group["links"] = std::move(links);
                 group["window"] = windowName;
+                if (panelViews && bars) {
+                    if (auto bar = bars->project(nodes, instances.id(), "group", name, *panelViews,
+                                                 [this](Lattice::ExportId exportId) { return describeLink(exportId); });
+                        !bar.is_null())
+                        group["titleBar"] = std::move(bar);
+                }
                 groups.push_back(std::move(group));
             }
         }
@@ -1105,14 +1119,25 @@ struct Bridge::State {
         return *owner.under(type, name);
     }
 
-    std::optional<Lattice::NodeId> windowTitleBar(NodeId window) const {
-        return Instances{nodes, window}.child("TitleBar", "titlebar");
+    bool hasSelected() const {
+        if (!selectedNode) return false;
+        const auto* node = nodes.registry.get(*selectedNode);
+        return node && node->state == NodeState::Active;
     }
 
-    // A configured window keeps its menu after the native window and its groups close.
+    std::string selectedPath() const {
+        if (!hasSelected()) return {};
+        const Lattice::TreeView tree{nodes};
+        const auto root = tree.root(instances.id());
+        const auto full = tree.path(*selectedNode);
+        const auto prefix = tree.path(root);
+        if (full.size() <= prefix.size()) return "/";
+        return full.substr(prefix.size());
+    }
+
     void removeEmptyWindow(NodeId window) {
         const auto& model = *static_cast<const Window*>(nodes.registry.require(window).object.ptr);
-        if (!model.openWhenEmpty && children(window, nodes.blueprints.id<Group>()).empty() && !windowTitleBar(window))
+        if (!model.openWhenEmpty && children(window, nodes.blueprints.id<Group>()).empty())
             nodes.builder.del(instances.id(), window);
     }
 
@@ -1123,6 +1148,12 @@ struct Bridge::State {
         const auto id = *instances.child("Window", name);
         static_cast<Window*>(nodes.registry.require(id).object.ptr)->openWhenEmpty = true;
         nextStructure = {};
+    }
+
+    void windowCommand(const std::string& name, std::string_view command) {
+        if (name.empty() || !instances.child("Window", name)) throw std::invalid_argument("Unknown window");
+        for (const auto& [id, client] : clients)
+            send(id, json{{"event", "windowCommand"}, {"window", name}, {"command", std::string(command)}});
     }
 
     void arrangeTree(const json& layout) {
@@ -1277,8 +1308,8 @@ struct Bridge::State {
         nextStructure = {};
     }
 
-    void activatePanel(const std::string& kind, const std::string& preferredGroup, const std::string& windowName,
-                       bool newInstance) {
+    std::string activatePanel(const std::string& kind, const std::string& preferredGroup, const std::string& windowName,
+                              bool newInstance) {
         const auto views = catalogViews();
         if (!std::ranges::any_of(views, [&](const auto& view) { return view.value("kind", "") == kind; }))
             throw std::invalid_argument("Unknown panel kind");
@@ -1309,7 +1340,7 @@ struct Bridge::State {
                     if (foldedAlong(fold, 0)) toggleFold(owner, trailing ? "right" : "left");
                     if (foldedAlong(fold, 1)) toggleFold(owner, trailing ? "bottom" : "top");
                 }
-                return;
+                return name;
             }
         }
 
@@ -1331,6 +1362,7 @@ struct Bridge::State {
         }
         addPanel(name, kind, groupName, windowName);
         window.set("Group", groupName, json{{"active", name}});
+        return name;
     }
 
     static std::optional<double> gestureStart(const json& request) {
@@ -1461,6 +1493,25 @@ struct Bridge::State {
         }
         if (op == "streamClose") {
             terminalStreams.erase(request.at("panel").get<std::string>());
+            return nullptr;
+        }
+        if (op == "select") {
+            const auto target = request.value("id", json(nullptr));
+            if (target.is_null()) {
+                selectedNode.reset();
+            } else {
+                const auto nodeId = target.get<NodeId>();
+                const auto* node = nodes.registry.get(nodeId);
+                if (node && node->state == NodeState::Active)
+                    selectedNode = nodeId;
+                else
+                    selectedNode.reset();
+            }
+            for (const auto name : {"selected", "selected_path"})
+                if (const auto exportId = nodes.exports.find(instances.id(), name);
+                    exportId != Lattice::InvalidExportId)
+                    changedParams.insert(exportId);
+            nextStructure = {};
             return nullptr;
         }
         if (op == "node") {
@@ -1777,16 +1828,23 @@ struct Bridge::State {
     void publishStructure(Clock::time_point now, int64_t snapPx) {
         if (now < nextStructure) return;
         nextStructure = now + StructurePeriod;
+        auto panelViews = catalogViews();
         auto tree = inspector.tree();
         auto stylesheet = styleFile(tree);
         auto groups = json::array();
-        auto panels = panelTree(groups);
-        auto panelViews = catalogViews();
+        const auto linkDesc = [this](Lattice::ExportId exportId) { return describeLink(exportId); };
+        auto panels = panelTree(groups, &panelViews);
         auto windows = windowStates(panelViews);
+        auto panelBarsJson = bars ? bars->projectPanels(nodes, instances.id(), panelViews, linkDesc) : json::object();
+        auto defaultWindowBar =
+            bars ? bars->project(nodes, instances.id(), "window", "default", panelViews, linkDesc) : json(nullptr);
         json next{{"nodes", std::move(tree)},
                   {"pending", inspector.pending()},
                   {"panels", std::move(panels)},
                   {"panelViews", std::move(panelViews)},
+                  {"panelBars", std::move(panelBarsJson)},
+                  {"windowBar", std::move(defaultWindowBar)},
+                  {"selectedPath", selectedPath()},
                   {"windows", std::move(windows)},
                   {"styleFile", std::move(stylesheet)},
                   {"locale", locales ? locales->current() : std::string("en")},
@@ -1822,36 +1880,21 @@ struct Bridge::State {
         return nullptr;
     }
 
-    // Null until every package panel view has its child: the interface waits for all of them before the layout.
+    // Null until every package panel view and header widget has its child: the interface waits before the layout.
     json catalogViews() {
         const auto catalog = instances.under("PanelCatalog", "catalog");
         if (!catalog) return json::array();
-        const auto api = nodes.blueprints.find<PanelView>();
+        const auto panelApi = nodes.blueprints.find<PanelView>();
+        const auto widgetApi = nodes.blueprints.find<TitleBarWidget>();
         const uint64_t rev = nodes.blueprints.revision();
         if (viewsRevision != rev) {
-            catalog->addEach("PanelView", api);
+            catalog->addEach("PanelView", panelApi);
+            catalog->addEach("TitleBarWidget", widgetApi);
             viewsRevision = rev;
         }
-        return catalog->hasEach("PanelView", api) ? catalog->list("PanelView") : json(nullptr);
-    }
-
-    json titleBar(NodeId bar, const json& panelViews) const {
-        auto widgets = json::array();
-        const auto api = nodes.blueprints.find<TitleBarWidget>();
-        const auto items = api == Lattice::InvalidBlueprintId ? std::vector<NodeId>{} : children(bar, api);
-        for (const auto id : items) {
-            const auto* widget = static_cast<const TitleBarWidget*>(nodes.query.resolve(id, api));
-            if (!widget) continue;
-            const auto implementation = nodes.registry.require(id).implementation();
-            widgets.push_back({{"id", id},
-                               {"implementation", nodes.blueprints.require(implementation).name},
-                               {"web", widget->web},
-                               {"kind", widget->kind}});
-        }
-        auto result =
-            titleBarContents(nodes, bar, [this](Lattice::ExportId id) { return describeLink(id); }, panelViews);
-        result["widgets"] = std::move(widgets);
-        return result;
+        return (catalog->hasEach("PanelView", panelApi) && catalog->hasEach("TitleBarWidget", widgetApi))
+                   ? catalog->list("PanelView")
+                   : json(nullptr);
     }
 
     json readLink(Lattice::ExportId id) {
@@ -1993,6 +2036,19 @@ void Bridge::reloadLocales() {
     state_->nextStructure = {};
 }
 
+void Bridge::useBars(IOSubsystem& io, std::vector<std::filesystem::path> roots) {
+    state_->bars = std::make_unique<BarCatalog>(io, std::move(roots));
+    state_->nextLocalePoll = {};
+    state_->nextStructure = {};
+}
+
+void Bridge::reloadBars() {
+    if (!state_->bars) return;
+    state_->bars->reload();
+    state_->rulesChanged = true;
+    state_->nextStructure = {};
+}
+
 std::optional<Platform::WindowBox> Bridge::windowBox(const std::string& name) const {
     const auto id = state_->instances.child("Window", name);
     if (!id) return std::nullopt;
@@ -2005,14 +2061,20 @@ void Bridge::moveWindow(const std::string& name, double x, double y) {
     state_->recordWindow(name, json{{"position", {x, y}}});
 }
 
-void Bridge::activatePanel(const std::string& kind, const std::string& group, const std::string& window,
-                           bool newInstance) {
-    state_->activatePanel(kind, group, window, newInstance);
+std::string Bridge::activatePanel(const std::string& kind, const std::string& group, const std::string& window,
+                                  bool newInstance) {
+    return state_->activatePanel(kind, group, window, newInstance);
 }
 
 void Bridge::closePanel(const std::string& name, int64_t generation) { state_->closePanel(name, generation); }
 
+bool Bridge::hasSelected() const { return state_->hasSelected(); }
+
+std::string Bridge::selectedPath() const { return state_->selectedPath(); }
+
 void Bridge::newWindow() { state_->newWindow(); }
+
+void Bridge::windowCommand(const std::string& name, std::string_view command) { state_->windowCommand(name, command); }
 
 void Bridge::frame() {
     state_->router.tick();
@@ -2030,9 +2092,11 @@ std::chrono::steady_clock::duration Bridge::period() const {
 
 void Bridge::tick() {
     const auto start = Clock::now();
-    if (state_->locales && start >= state_->nextLocalePoll) {
+    if ((state_->locales || state_->bars) && start >= state_->nextLocalePoll) {
         state_->nextLocalePoll = start + LocalePollPeriod;
-        if (state_->locales->poll()) {
+        bool reloaded = state_->locales && state_->locales->poll();
+        if (state_->bars && state_->bars->poll()) reloaded = true;
+        if (reloaded) {
             state_->rulesChanged = true;
             state_->nextStructure = {};
         }

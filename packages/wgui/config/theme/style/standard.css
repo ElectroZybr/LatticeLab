@@ -83,7 +83,8 @@
     gap: 12px; font-size: 12px;
     background: var(--bg-secondary); border-bottom: 1px solid var(--border);
   }
-  .titlebar-menu button {
+  .titlebar-menu button,
+  .titlebar-action {
     background: transparent; border: 0; border-radius: 0; color: var(--text-secondary); transition: none;
   }
   .titlebar-menu-trigger { padding-inline: 12px; }
@@ -93,11 +94,15 @@
   .titlebar-menu-list button { padding: 4px 9px; }
   .titlebar-menu-list .titlebar-menu-add { padding: 0; color: var(--text-muted); }
   .titlebar-choice-value { color: var(--text-muted); }
-  :where(:root:not([data-input-mode="keyboard"])) .titlebar-menu button:hover:not(:disabled) {
+  :where(:root:not([data-input-mode="keyboard"])) :is(.titlebar-menu button, .titlebar-action):hover:not(:disabled) {
     background: var(--bg-tertiary); color: var(--text);
   }
+  :where(:root:not([data-input-mode="keyboard"])) .titlebar-action.titlebar-action-danger:hover:not(:disabled) {
+    background: var(--danger); color: white;
+  }
   .titlebar-menu button[aria-expanded="true"]:not(.titlebar-menu-choice, :disabled),
-  :where(:root[data-input-mode="keyboard"]) .titlebar-menu button:focus-visible:not(.titlebar-menu-choice, :disabled) {
+  :where(:root[data-input-mode="keyboard"]) .titlebar-menu button:focus-visible:not(.titlebar-menu-choice, :disabled),
+  :where(:root[data-input-mode="keyboard"]) .titlebar-action:focus-visible:not(:disabled) {
     background: var(--accent-drop); color: var(--text); outline: none;
   }
   .titlebar-menu-list button.titlebar-menu-choice[aria-pressed="true"] { background: var(--accent-drop); color: var(--text); }
@@ -146,6 +151,7 @@
   .dv-groupview { box-shadow: 0 0 0 1px var(--border); }
   .dv-tab { transition: color 0.12s; }
   .panel-tab { gap: 6px; padding-inline: 10px; }
+  .panel-tab-status.exited { background: var(--text-muted); }
   :where(:root:not([data-input-mode="keyboard"])) .dv-tab:hover .panel-tab,
   :where(:root[data-input-mode="keyboard"]) .panel-tab:focus { background: var(--bg-hover); color: var(--text); }
   .panel-tab-close { border-radius: var(--radius-sm); color: var(--text-muted); }

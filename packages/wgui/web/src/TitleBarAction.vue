@@ -2,15 +2,20 @@
 import { computed, ref, watch } from "vue";
 import { client } from "./client.js";
 import { translate } from "./locale.js";
-import { actionAvailable, titleBarActionIcons } from "./titleBarActions.js";
+import { actionAvailable, resolveActionArgs, titleBarActionIcons } from "./titleBarActions.js";
 
-const props = defineProps({ action: { type: Object, required: true }, ready: Boolean });
+const props = defineProps({
+  action: { type: Object, required: true },
+  ready: Boolean,
+  context: { type: Object, default: () => ({}) },
+  size: { type: Number, default: 15 },
+});
 const icon = computed(() => titleBarActionIcons.get(props.action.icon));
 const label = computed(() => {
   const { label, locale, fallback } = props.action;
   if (!locale) return label;
   const translated = translate(locale.toLowerCase(), label);
-  return translated === label ? fallback : translated;
+  return translated === label ? (fallback ?? label) : translated;
 });
 const value = ref(null);
 const pending = ref(false);
@@ -27,8 +32,10 @@ async function invoke() {
   pending.value = true;
   error.value = "";
   try {
-    await client.request("invoke", { id: props.action.export });
+    const args = resolveActionArgs(props.action.args, props.context);
+    await client.request("invoke", args.length ? { id: props.action.export, args } : { id: props.action.export });
   } catch (failure) {
+    console.warn("titlebar action failed", props.action.label, failure);
     error.value = failure.message;
   } finally {
     pending.value = false;
@@ -37,9 +44,9 @@ async function invoke() {
 </script>
 
 <template>
-  <button type="button" class="titlebar-action wgui-ghost-btn" :data-wgui-titlebar-item="action.id"
-    :disabled="disabled" :aria-label="label" :title="error || label" @click="invoke">
-    <component :is="icon" v-if="icon" :size="15" aria-hidden="true" />
+  <button type="button" class="titlebar-action" :class="{ 'titlebar-action-danger': action.tone === 'danger' }"
+    :data-wgui-titlebar-item="action.id" :disabled="disabled" :aria-label="label" :title="error || label" @click="invoke">
+    <component :is="icon" v-if="icon" :size="size" aria-hidden="true" />
     <span v-else>{{ label }}</span>
   </button>
 </template>

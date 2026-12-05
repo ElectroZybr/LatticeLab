@@ -884,3 +884,32 @@ TEST(CLI_attachServerServesIndependentClients, Lattice::Fixture) {
     }
     runtime.nodes.ops.destroyBranch(rootId);
 }
+
+TEST(CLI_VtTerminalEmitsOscTitleOnAttachAndPathChange, Lattice::Fixture) {
+    struct FakeChannel final : Console::ByteChannel {
+        std::string output;
+        bool enter() override { return true; }
+        void leave() override {}
+        int readByte(int) override { return EndOfInput; }
+        void write(std::string_view text) override { output.append(text); }
+        void flush() override {}
+    };
+
+    Context runtime;
+    const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
+    {
+        ::NodeBuild root{rootId, runtime.nodes};
+        auto keys = root.emplace<Console::KeyBindings, Lattice::Table>("keys");
+        auto channel = std::make_unique<FakeChannel>();
+        auto* raw = channel.get();
+        auto terminal = root.emplace<Console::VtTerminal, Console::Terminal>("vt", keys, std::move(channel));
+        terminal->attach();
+        CHECK(raw->output.find("\033]0;CLI: Root\a") != std::string::npos);
+
+        raw->output.clear();
+        terminal->setCurrent(rootId, "/ClassicMD/Universe1");
+        CHECK(raw->output.find("\033]0;CLI: /ClassicMD/Universe1\a") != std::string::npos);
+        terminal->detach();
+    }
+    runtime.nodes.ops.destroyBranch(rootId);
+}

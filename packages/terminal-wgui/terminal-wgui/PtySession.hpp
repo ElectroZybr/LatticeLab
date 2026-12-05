@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <lattice-tools/Value.hpp>
 #include <string>
 #include <string_view>
 
@@ -29,7 +30,10 @@ public:
     void restart();
 
     std::string shell;
+    std::string command;
+    Lattice::Array args;
     std::string cwd;
+    std::string title;
     int64_t cols = 80;
     int64_t rows = 24;
     bool running = false;

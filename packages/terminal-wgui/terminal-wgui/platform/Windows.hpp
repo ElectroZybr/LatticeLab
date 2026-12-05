@@ -51,6 +51,31 @@ inline std::string defaultShell() {
     return "cmd.exe";
 }
 
+inline std::wstring quoteWinArg(std::wstring_view arg) {
+    if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring_view::npos) return std::wstring(arg);
+    std::wstring quoted(1, L'"');
+    for (size_t i = 0; i < arg.size(); ++i) {
+        size_t backslashes = 0;
+        while (i < arg.size() && arg[i] == L'\\') {
+            ++backslashes;
+            ++i;
+        }
+        if (i == arg.size()) {
+            quoted.append(backslashes * 2, L'\\');
+            break;
+        }
+        if (arg[i] == L'"') {
+            quoted.append(backslashes * 2 + 1, L'\\');
+            quoted.push_back(L'"');
+        } else {
+            quoted.append(backslashes, L'\\');
+            quoted.push_back(arg[i]);
+        }
+    }
+    quoted.push_back(L'"');
+    return quoted;
+}
+
 class Pty final {
 public:
     Pty() = default;
@@ -59,9 +84,11 @@ public:
     Pty(const Pty&) = delete;
     Pty& operator=(const Pty&) = delete;
 
-    void start(const std::string& shell, const std::string& cwd, uint32_t cols, uint32_t rows) {
+    void start(const std::string& shell, const std::string& commandLineProgram, const std::vector<std::string>& args,
+               const std::string& cwd, uint32_t cols, uint32_t rows) {
         close();
-        const std::string resolvedShell = shell.empty() ? defaultShell() : shell;
+        const std::string program =
+            !commandLineProgram.empty() ? commandLineProgram : (shell.empty() ? defaultShell() : shell);
 
         HANDLE inRead = nullptr, inWrite = nullptr;
         HANDLE outRead = nullptr, outWrite = nullptr;
@@ -101,7 +128,11 @@ public:
         }
 
         std::wstring envBlock = buildEnvironment();
-        std::wstring command = widen(resolvedShell);
+        std::wstring command = quoteWinArg(widen(program));
+        for (const auto& arg : args) {
+            command.push_back(L' ');
+            command.append(quoteWinArg(widen(arg)));
+        }
         std::wstring workDir = cwd.empty() ? std::wstring{} : widen(cwd);
 
         STARTUPINFOEXW startup{};
@@ -118,7 +149,7 @@ public:
             ClosePseudoConsole(hpc);
             CloseHandle(inWrite);
             CloseHandle(outRead);
-            throw Error("Failed to start shell '{}': error {}", resolvedShell, err);
+            throw Error("Failed to start command '{}': error {}", program, err);
         }
 
         CloseHandle(info.hThread);

@@ -3,7 +3,7 @@ import { ChevronRight, Plus } from "lucide-vue-next";
 import { computed, inject, nextTick, ref, toDisplayString, useId } from "vue";
 import { client } from "./client.js";
 import { translate, useLocale } from "./locale.js";
-import { actionAvailable, titleBarActionIcons } from "./titleBarActions.js";
+import { actionAvailable, resolveActionArgs, titleBarActionIcons } from "./titleBarActions.js";
 import TitleBarPopup from "./TitleBarPopup.vue";
 
 const props = defineProps({ entry: Object, context: Object, section: Boolean });
@@ -63,7 +63,8 @@ async function submit(request) {
 
 function invoke(command) {
   return submit(async () => {
-    const args = command.passWindow ? [...command.args, props.context.windowName] : command.args;
+    const resolved = resolveActionArgs(command.args, props.context);
+    const args = command.passWindow ? [...resolved, props.context.windowName] : resolved;
     await client.request("invoke", { id: command.export, args });
     emit("done");
   });

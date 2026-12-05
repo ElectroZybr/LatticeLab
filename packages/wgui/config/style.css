@@ -24,12 +24,18 @@
   .titlebar-items { display: flex; align-items: center; min-inline-size: 0; block-size: 100%; -webkit-app-region: no-drag; }
   .titlebar-left { grid-column: 1; justify-self: start; max-inline-size: 100%; }
   .titlebar-center { grid-column: 2; }
-  .titlebar-action.wgui-ghost-btn {
-    box-sizing: border-box;
-    block-size: var(--window-header-height);
-    min-inline-size: var(--window-header-height);
-    padding-inline: 4px;
-    white-space: nowrap;
+  .titlebar-right { grid-column: 3; justify-self: end; }
+  .titlebar-action {
+    display: inline-grid; place-items: center; flex: none; box-sizing: border-box;
+    block-size: 100%; min-inline-size: var(--window-header-height);
+    padding: 0 6px; border: 0; background: transparent; white-space: nowrap; cursor: pointer;
+  }
+  .titlebar-right > .titlebar-action,
+  .tab-window-controls .panel-header-action {
+    min-inline-size: var(--window-header-height); padding-inline: 0;
+  }
+  .tab-window-controls .panel-header-action {
+    min-inline-size: var(--dv-tabs-and-actions-container-height, 30px);
   }
   .titlebar-action + [data-wgui-package] { margin-inline-start: 6px; }
   .titlebar-items > div[data-wgui-titlebar-item] {
@@ -104,7 +110,20 @@
     background: transparent; pointer-events: none;
   }
   .panel-tab-icon { flex: none; }
+  .panel-tab-status { flex: none; width: 6px; height: 6px; border-radius: 50%; }
   .panel-tab-close { all: unset; display: grid; place-items: center; width: 16px; height: 16px; visibility: hidden; }
+  .panel-header-bar { display: flex; align-items: stretch; height: 100%; -webkit-app-region: no-drag; }
+  .panel-header-bar .panel-header-menu { position: relative; display: flex; align-items: stretch; height: 100%; }
+  .panel-header-bar .panel-header-action {
+    block-size: 100%; min-inline-size: var(--dv-tabs-and-actions-container-height, 30px); padding-inline: 6px;
+  }
+  .panel-header-bar .titlebar-menu-trigger {
+    block-size: 100%; padding-inline: 10px; white-space: nowrap;
+  }
+  :is(.tabs-edge-left, .tabs-edge-right) .panel-header-bar { flex-direction: column; height: auto; width: 100%; }
+  :is(.tabs-edge-left, .tabs-edge-right) .panel-header-bar .panel-header-action {
+    inline-size: 100%; min-inline-size: 0; min-block-size: var(--dv-tabs-and-actions-container-height, 30px); padding: 0;
+  }
   .dv-tab:hover .panel-tab-close, .dv-active-tab .panel-tab-close { visibility: visible; }
   .tabs-title .panel-tab-close, .tabs-icons .panel-tab-close { display: none; }
   .collapsed .dv-content-container { display: none; }

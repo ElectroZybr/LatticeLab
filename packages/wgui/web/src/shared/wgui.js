@@ -1,7 +1,7 @@
 // What panels of other packages use from the workspace: `import { client, useClient } from "wgui"`.
 export { client } from "../client.js";
 export { useClient } from "../useClient.js";
-export { revealPanel } from "../registry.js";
+export { revealPanel, setPanelStatus, setPanelTitle } from "../registry.js";
 export { default as ColorSwatch } from "../controls/ColorSwatch.vue";
 export { default as ContextMenu } from "../controls/ContextMenu.vue";
 export { activeContextMenu, closeContextMenu, openContextMenu } from "../controls/contextMenu.js";

@@ -45,16 +45,9 @@ Wgui [service]        Workspace: процесс Electron
 ├── Bridge:bridge     запросы и подписки на host-потоке; params tick_ms, peak_ms
 ├── FileVariants:layoutVariants  загружает выбранный файл Wgui/layout
 ├── PanelCatalog:catalog
-│   └── PanelView:<пакет::панель>  путь к веб-модулю пакета и kind панели
+│   ├── PanelView:<пакет::панель>  путь к веб-модулю пакета и kind панели
+│   └── TitleBarWidget:<пакет::виджет>  веб-виджет шапки и его веб-модуль
 ├── Window:<имя>      логическое окно: position, size, state, reference
-│   ├── TitleBar:titlebar  необязательная композиция шапки окна
-│   │   ├── TitleBarCategory:<имя>
-│   │   │   ├── TitleBarGroup:<имя>  вложенные группы
-│   │   │   │   ├── TitleBarChoice:<имя>  params value (ссылка на строковый выбор), label, locale
-│   │   │   │   └── TitleBarToggles:<имя>  params source, locale; дочерние TitleBarToggle со ссылками на флаги
-│   │   │   └── TitleBarPanels:<имя>  подменю каталога: параметр group и ссылки действий show, add, del
-│   │   ├── TitleBarAction:<имя>  кнопка команды: action, enabledBy, icon, label, locale
-│   │   └── TitleBarWidget:<имя>  отдельный компонент рядом с кнопками окна
 │   └── Group:<имя>   left, top, right, bottom, оформление tabs и edge, состояние collapsed, активная вкладка active
 │       └── Panel:<имя>  открытая панель: kind, group и дочерние настройки
 └── FrameSourceAPI:<окно>  кадры сцены под сеткой окна, пока страница их показывает; первая реализация каталога (Graphics-wgui::Frames); у панели — FrameSourceAPI:frames-<панель> под её узлом, живёт вместе с панелью
@@ -64,6 +57,7 @@ wgui/HandleChannel    локальный сокет разделяемых ка�
 web/                  Vue и Dockview: client.js — связь, registry.js — загрузка панелей пакетов, FrameView.vue — канвас кадров, controls/ — компоненты, shared/ — модули vue и wgui для них, collapse.js — сворачивание групп, theme.js — подключение CSS и палитры
 config/style.css      базовые стили оболочки, панелей и компонентов
 config/theme/style/standard.css  штатное оформление оболочки и общих компонентов
+config/wgui/bars/     общие элементы шапок окон по умолчанию (`window.default` в window.toml)
 web/panels.vite.js    сборка модуля пакета с панелями
 wgui/platform/        запуск процесса и поиск файлов на каждой ОС
 ```
@@ -256,59 +250,60 @@ Bridge держит по узлу `PanelView:<пакет::панель>` под 
 строит раскладку. Electron отдаёт папку модуля по адресу `wgui://app/panels/<пакет>/`, и только папки, которые главная
 страница получила от runtime. Все панели одного пакета разделяют один собранный `panels.js`. Когда несколько пакетов объявляют одинаковый `kind`, оболочка берёт первую доступную реализацию из каталога.
 
-### Меню шапки
+### Шапки окон, панелей и групп (`config/wgui/bars/`)
 
-Приложение задаёт `TitleBar:titlebar` под именованным `Window` через обычную конфигурацию Lattice.
-В [конфигурации приложения](../../config/Wgui.toml) главное окно объединяет язык, оформление, раскладку и панели,
-а окно `aux` из двухоконной раскладки показывает каталог панелей.
+Содержимое шапок описывается декларативными конфигами `.toml`/`.yaml`/`.json` в слоистом каталоге (по образцу `locales`):
+`packages/<пакет>/config/wgui/bars/` → `config/wgui/bars/` → `user/config/wgui/bars/`.
+Файлы отслеживаются автоматически (можно перечитать принудительно действием `Wgui/reload_bars`). Одноимённые секции из следующих слоёв и пакетов сливаются по полям, поэтому плагин может доложить свой пункт в существующее меню `file` или в панель `terminal`, а пользователь — изменить `zone`/`order` или отключить элемент через `enabled = false`.
+
+Плоская схема секций — `[<область>.<цель>.<id>]`:
+
+- `window.<имя|default>`: шапка окна (`window.default` задаёт общие кнопки управления окном в [window.toml](config/wgui/bars/window.toml) и используется в `tab-window-controls`; при потере связи с runtime остаётся локальный запасной вариант);
+- `panel.<kind>`: шапка активной панели указанного вида (например, `panel.terminal`);
+- `group.<имя>`: шапка конкретной группы вкладок.
 
 ```toml
-[Wgui.Window.main.TitleBar.titlebar.TitleBarCategory.view]
-TitleBarPanels.panels = { group = "workspace" }
+[window.main.file]
+kind = "menu"
+zone = "left"
+order = 1
 
-[Wgui.Window.main.TitleBar.titlebar.TitleBarCategory.workspace.TitleBarGroup.appearance]
-TitleBarChoice.language = { value = "&/Wgui/locale", label = "menu.language", locale = "wgui.shell" }
+[window.main.palette]
+menu = "view/appearance"
+order = 1
+choice = "/Theme/palette"
+label = "menu.palette"
+locale = "wgui.shell"
 
-[Wgui.Window.main.TitleBar.titlebar.TitleBarCategory.workspace.TitleBarGroup.appearance.TitleBarGroup.snippets]
-TitleBarToggles.theme = { source = "/Theme", locale = "titlebar" }
+[window.main.close]
+zone = "right"
+order = 3
+action = "/Wgui/close_window"
+args = ["$window"]
+icon = "close"
+tone = "danger"
+label = "window.close"
+locale = "wgui.shell"
 ```
 
-Категории, группы и пункты идут в порядке дочерних узлов Lattice. Подпись категории или группы берётся
-из локали `wgui.shell` по ключу `menu.<имя>` с именем узла по умолчанию. Пустые группы скрываются до
-появления доступных пунктов. `StdIo/save` сохраняет явные настройки в `user/runtime.yaml`.
-Логический узел окна с шапкой остаётся в дереве после закрытия нативного окна и смены раскладки.
-Размещение панелей в раскладке определяет, когда открывается дополнительное окно.
-В окне без меню и виджетов оконные кнопки размещаются в строке вкладок группы у верхнего правого края.
-Для раскладок без подходящей строки используется компактная оконная полоса.
-При переходе со старого формата перенеси `Wgui.TitleBar` в `Wgui.Window.main.TitleBar` в TOML
-и ветку `Lattice.Wgui.TitleBar` в `Lattice.Wgui.Window.main.TitleBar` в YAML, сохранив соседние настройки окна.
-Обнови абсолютные ссылки на узлы самой шапки с учётом `/Wgui/Window:main/TitleBar:titlebar`.
+Поля элемента:
+- `zone`: `"left"`, `"center"` или `"right"` (по умолчанию для `window.*` — `"left"` при наличии `menu` или `kind = "menu"`, иначе `"center"`; для `panel.*` и `group.*` — `"right"`).
+- `menu`: путь подменю через `/` (например, `"file"`, `"view/appearance"`, `"workspace/appearance/snippets"`); пустые меню и подменю скрываются.
+- `kind = "menu"`: настройка верхней категории или подменю (`zone`, `order`, `label`, `locale`).
+- `order`: целочисленный порядок сортировки внутри зоны/меню (по умолчанию `0`, затем категория → элемент → виджет → `id`).
+- `enabled`: `false` отключает элемент в текущем или более высоком слое; `when` — условие по пути в дереве (узел, действие или непустой/истинный параметр).
+- Полезная нагрузка (одно из полей):
+  - `action` (+ необязательные `args`, `enabledBy`, `icon`, `tone = "danger"`); в `args` подставляются `$window`, `$group`, `$panel`, `$kind`, `$selected`, `$selectedPath`; допустимые иконки: `undo`, `redo`, `plus`, `terminal`, `cli`, `rotate-cw`, `split-horizontal`, `split-vertical`, `minimize`, `maximize`, `close`;
+  - `choice`: строковый параметр со списком `choices` (прямым или через ссылку);
+  - `toggle`: одиночный `bool`-параметр;
+  - `toggles`: путь к узлу, все независимые `bool`-параметры которого без `choices` попадают в группу;
+  - `panels`: подменю каталога панелей (`group = "workspace"`, команды `/Wgui/show_panel` и `/Wgui/open_panel`);
+  - `widget`: имя реализации `TitleBarWidget` из `PanelCatalog:catalog` (например, `"Lattice-wgui::TreeSearch"`).
 
-- `TitleBarChoice` берёт варианты у конечного источника строкового `value`. `TitleBarToggle` использует ссылку
-  на `bool`. `TitleBarToggles` создаёт по такому узлу для каждого флага без `choices` на указанном узле `source`.
-  Переключение сохраняет значение у источника. Нажатие на имя связанного параметра в инспекторе открывает его источник.
-  `label` у пункта задаёт подпись, а вместе с `locale` — ключ перевода. По умолчанию используется имя узла.
-- `TitleBarPanels` собирает каталог в одно боковое подменю. Название показывает панель через `show`, а `+` создаёт экземпляр через `add`.
-  Действие `del(panel, generation)` доступно в дереве Lattice и закрывает экземпляр с указанными именем и поколением.
-
-Изменение ссылки параметра сохраняется в `user/runtime.yaml`. При обрыве ссылки пункт скрывается, а узел
-доступен в дереве. Меню и инспектор показывают варианты конечного источника и учитывают ограничения по
-цепочке ссылок. Веб-часть использует общие `watch`, `set`, `setLinked` и `invoke`.
-
-`TitleBarAction` под `TitleBar` ставит кнопку перед веб-виджетами. Под `TitleBarCategory` или
-`TitleBarGroup` тот же узел добавляет пункт меню. `action` задаёт абсолютный путь к действию,
-которое можно вызвать без аргументов. Сегменты пути пишутся как в дереве, без `Root`. При отсутствии
-действия кнопка скрыта. Если задан `enabledBy`, кнопка доступна при `true` или положительном числе
-у параметра по этому пути. `icon` принимает `undo` или `redo`, без известной иконки показывается
-`label`. Вместе с `locale` подпись служит ключом перевода. Например, проект связывает две кнопки
-с экспортами History, а меню «Файл» открывает окно, управляет автосохранением, сохраняет настройки и завершает приложение
-по [конфигурации главного окна](../../config/Wgui.toml).
+Узел `Wgui` также публикует read-only параметры `selected` (`bool`) и `selected_path` (`string`, канонический путь без `Root`) и действия `minimize_window(window)`, `maximize_window(window)`, `close_window(window)`. `open_panel` возвращает имя созданного экземпляра панели. Веб-модуль `wgui` экспортирует `setPanelTitle(panelId, title)` и `setPanelStatus(panelId, status)`.
 
 Отдельный веб-виджет регистрируется как реализация `TitleBarWidget` с экспортами `web` и `kind`.
-Веб-модуль поставляет его в массиве `titleBarWidgets` как `{ kind, view }`. Конфигурация размещает реализацию
-под шапкой нужного окна, например `"Lattice-wgui::TreeSearch".quickSearch = {}` в таблице
-`[Wgui.Window.main.TitleBar.titlebar]`. Виджеты располагаются по центру шапки и получают `context` с полями
-`windowName`, `ready`, `connection`, `widgetId`.
+Веб-модуль поставляет его в массиве `titleBarWidgets` как `{ kind, view }`. Wgui автоматически создаёт экземпляры всех `TitleBarWidget` под `PanelCatalog:catalog`, а конфиг шапки ссылается на них через `widget = "<пакет>::<виджет>"`. Виджеты получают `context` с полями `windowName`, `ready`, `connection`, `widgetId`.
 
 ### Веб-API модуля `wgui`
 
@@ -445,7 +440,8 @@ WebSocket на `127.0.0.1` на случайном порту. Подключе�
 | `op` | Поля | Ответ |
 | --- | --- | --- |
 | `hello` | `protocol` | версия и снимок дерева |
-| `tree` | — | снимок: `nodes` (с `status`), `pending`, `revision`, `windows` (с `titleBar` у настроенных окон) |
+| `tree` | — | снимок: `nodes` (с `status`), `pending`, `revision`, `panelBars`, `selectedPath`, `windows` (с `titleBar` у настроенных окон) |
+| `select` | `id` | — : сообщает серверу выбранный узел (`null` сбрасывает выбор) для `Wgui/selected` и `Wgui/selected_path` |
 | `node` | `id` | экспорты узла: значения, типы, правила, аргументы |
 | `references` | `id` | Входящие ссылки конечного источника. Каждый пункт содержит `id` параметра, `node`, `name` и полный `path`. |
 | `watch` / `unwatch` | `ids`, `hz` | — |

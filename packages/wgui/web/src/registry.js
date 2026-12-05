@@ -7,6 +7,20 @@ import { loadStyles } from "./theme.js";
 export const panels = reactive({});
 export const titleBarWidgets = reactive({});
 export const panelsLoaded = ref(false);
+export const panelTitles = reactive({});
+export const panelStatuses = reactive({});
+
+export function setPanelTitle(panelId, title) {
+  if (!panelId) return;
+  if (title) panelTitles[panelId] = title;
+  else delete panelTitles[panelId];
+}
+
+export function setPanelStatus(panelId, status) {
+  if (!panelId) return;
+  if (status) panelStatuses[panelId] = status;
+  else delete panelStatuses[panelId];
+}
 
 // The panel that shows through the empty places of a window.
 export const underlay = computed(() => Object.values(panels).find((panel) => panel.underlay));
