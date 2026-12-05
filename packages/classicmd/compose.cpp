@@ -144,7 +144,7 @@ auto composeStep(NodeBuild step, Machine::CpuDevice& host, const ObjectBuild<Cla
                                                                                                        space, memory)
         .executeOn(commands);
     publish.construct<Pipeline, PipelineAPI>();
-    return std::pair{step.construct<Pipeline, PipelineAPI>(), particles.ref()};
+    return step.construct<Pipeline, PipelineAPI>();
 }
 
 // The branch object is the loop that steps it, run as the branch service; `run <steps>` is
@@ -198,10 +198,13 @@ extern "C" void compose(NodeBuild root) {
     // Временно, до генераторов: атомы не ближе размера атома (σ 0.2) друг к другу.
     ClassicMD::fillRegion(*atoms, host->memory(), *space, AtomCount, 0.05f, 1.0f, 0.2f);
     composeInteractions(root.branch("interactions"), atoms, space, laws, commands);
-    auto [step, particles] = composeStep(root.branch("step"), *host, atoms, data, space, threads, commands);
-    Lattice::exportTable(atoms, std::make_shared<Data::TableAdapter>(atoms->parts(), host->memory(), [particles] {
-                             if (particles) particles->run();
-                         }));
+    auto step = composeStep(root.branch("step"), *host, atoms, data, space, threads, commands);
+    auto* atomsPtr = atoms.operator->();
+    auto* queuePtr = commands.operator->();
+    Lattice::exportTable(atoms, std::make_shared<Data::TableAdapter>(
+                                    atoms->parts(), host->memory(), [atomsPtr] { atomsPtr->notifyEdited(); },
+                                    std::function<void()>{},
+                                    [queuePtr](std::function<void()> task) { queuePtr->post(std::move(task)); }));
     composeLoop(root, step, commands);
 }
 
@@ -235,4 +238,9 @@ void configureProgram(const NodeConfigure& root) {
 extern "C" void configure(NodeConfigure root) {
     Lattice::configurePipelines(root);
     configureProgram(root);
+    const auto sources = root.collect<ParticleDynamics::ParticleSource<ClassicMD::DataId>>();
+    auto* publisher = sources.size() == 1 ? sources.front() : nullptr;
+    for (auto* atoms : root.collect<ClassicMD::Atoms>())
+        atoms->setOnEdited(publisher ? std::function<void()>{[publisher] { publisher->run(); }}
+                                     : std::function<void()>{});
 }

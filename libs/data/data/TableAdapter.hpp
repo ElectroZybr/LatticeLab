@@ -5,6 +5,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -29,9 +30,19 @@ class TableAdapter final : public Lattice::Table {
     using Error = Lattice::Exception<TableAdapter>;
 
 public:
+    using PostFn = std::function<void(std::function<void()>)>;
+
     explicit TableAdapter(Data::Table& table, Transfer::DomainAPI& host, std::function<void()> onWritten = {},
-                          std::function<void()> serve = {})
-        : table_(table), host_(host), onWritten_(std::move(onWritten)), serve_(std::move(serve)) {}
+                          std::function<void()> serve = {}, PostFn post = {})
+        : table_(table), host_(host), onWritten_(std::move(onWritten)), serve_(std::move(serve)),
+          post_(std::move(post)), async_(std::make_shared<AsyncState>()) {}
+
+    ~TableAdapter() override {
+        if (async_) {
+            std::scoped_lock lock(async_->mutex);
+            async_->alive = false;
+        }
+    }
 
     size_t rows() const noexcept override {
         size_t total = 0;
@@ -103,6 +114,61 @@ public:
     }
 
     bool readBinaryWindow(size_t first, size_t count, std::vector<std::byte>& out, uint64_t& stamp) const override {
+        if (!post_) return readBinaryWindowLocal(first, count, out, stamp);
+        bool schedule = false;
+        uint64_t scheduleStamp = stamp;
+        {
+            std::scoped_lock lock(async_->mutex);
+            if (!async_->supported) {
+                out.clear();
+                return false;
+            }
+            if (async_->ready && async_->readyFirst == first && async_->readyCount == count) {
+                out = std::move(async_->readyBuffer);
+                stamp = async_->readyStamp;
+                async_->ready = false;
+            } else {
+                out.clear();
+                if (async_->ready) async_->ready = false;
+            }
+            if (!async_->inFlight) {
+                async_->inFlight = true;
+                schedule = true;
+                scheduleStamp = stamp;
+            }
+        }
+        if (schedule) {
+            post_([self = this, state = async_, first, count, prevStamp = scheduleStamp]() {
+                {
+                    std::scoped_lock lock(state->mutex);
+                    if (!state->alive) {
+                        state->inFlight = false;
+                        return;
+                    }
+                }
+                std::vector<std::byte> local;
+                uint64_t nextStamp = prevStamp;
+                const bool ok = self->readBinaryWindowLocal(first, count, local, nextStamp);
+                std::scoped_lock lock(state->mutex);
+                state->inFlight = false;
+                if (!state->alive) return;
+                if (!ok) {
+                    state->supported = false;
+                    return;
+                }
+                if (!local.empty()) {
+                    state->ready = true;
+                    state->readyFirst = first;
+                    state->readyCount = count;
+                    state->readyStamp = nextStamp;
+                    state->readyBuffer = std::move(local);
+                }
+            });
+        }
+        return true;
+    }
+
+    bool readBinaryWindowLocal(size_t first, size_t count, std::vector<std::byte>& out, uint64_t& stamp) const {
         const auto fields = table_.fields();
         std::vector<Lattice::BinaryColumnType> colTypes;
         colTypes.reserve(columns());
@@ -165,10 +231,13 @@ public:
                     mix(0);
                     continue;
                 }
-                if (latest->domain() != hostDomain ||
-                    latest->produced().status() != Transfer::Completion::Status::Ready) {
+                if (latest->domain() != hostDomain) {
                     out.clear();
                     return false;
+                }
+                if (latest->produced().status() != Transfer::Completion::Status::Ready) {
+                    out.clear();
+                    return true;
                 }
                 const auto snapStamp = latest->stamp();
                 mix(snapStamp.dataset.high);
@@ -471,10 +540,24 @@ private:
         table_.setRows(part, nextRows);
     }
 
+    struct AsyncState {
+        std::mutex mutex;
+        bool alive = true;
+        bool inFlight = false;
+        bool ready = false;
+        bool supported = true;
+        size_t readyFirst = 0;
+        size_t readyCount = 0;
+        uint64_t readyStamp = 0;
+        std::vector<std::byte> readyBuffer;
+    };
+
     Data::Table& table_;
     Transfer::DomainAPI& host_;
     std::function<void()> onWritten_;
     std::function<void()> serve_;
+    PostFn post_;
+    std::shared_ptr<AsyncState> async_;
 };
 
 } // namespace Data

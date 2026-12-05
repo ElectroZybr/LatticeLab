@@ -269,6 +269,90 @@ void fill(Table& table, const Value& data) {
     }
 }
 
+void fillViaActions(NodeSystem& nodes, NodeId node, ExportId rowsAction, ExportId addRowAction, ExportId setAction,
+                    const std::vector<std::string>& colNames, const Value& data) {
+    const auto* object = asObject(data);
+    if (!object || !object->contains("columns") || !object->contains("rows") || !object->at("columns").is<Array>() ||
+        !object->at("rows").is<Array>())
+        throw Error("rows need 'columns' and 'rows' arrays");
+    std::vector<size_t> targets;
+    std::vector<std::string> resolvedNames;
+    for (const auto& name : object->at("columns").require<Array>()) {
+        if (!name.is<std::string>()) throw Error("column names must be strings");
+        const auto& wanted = name.get<std::string>();
+        size_t found = colNames.size();
+        for (size_t index = 0; index < colNames.size(); ++index)
+            if (sameName(colNames[index], wanted)) found = index;
+        if (found == colNames.size()) throw Error("the table has no column '{}'", wanted);
+        targets.push_back(found);
+        resolvedNames.push_back(colNames[found]);
+    }
+    if (targets.empty()) return;
+
+    const size_t keyCol = targets.front();
+    std::unordered_map<std::string, int64_t> rows;
+    {
+        const auto resolvedRows = nodes.exports.resolve(rowsAction);
+        int64_t first = 0;
+        constexpr int64_t Chunk = 1024;
+        while (true) {
+            ActionContext ctx{node};
+            const std::vector<Value> args{Value{first}, Value{Chunk}};
+            resolvedRows.invoke(resolvedRows.object, ctx, args);
+            const Object* obj = nullptr;
+            for (const auto& item : ctx.output())
+                if (const auto* value = std::get_if<Value>(&item))
+                    if ((obj = asObject(*value))) break;
+            if (!obj || !obj->contains("rows") || !obj->at("rows").is<Array>()) break;
+            const auto total = size_t(std::max<int64_t>(0, obj->at("total").get<int64_t>()));
+            const auto& chunk = obj->at("rows").require<Array>();
+            if (chunk.empty()) break;
+            for (size_t i = 0; i < chunk.size(); ++i) {
+                if (!chunk[i].is<Array>()) continue;
+                const auto& cells = chunk[i].require<Array>();
+                if (keyCol < cells.size() && !isNullValue(cells[keyCol]))
+                    rows.emplace(cells[keyCol].toString(), first + int64_t(i));
+            }
+            first += int64_t(chunk.size());
+            if (size_t(first) >= total) break;
+        }
+    }
+
+    const auto resolvedAdd = nodes.exports.resolve(addRowAction);
+    const auto resolvedSet = nodes.exports.resolve(setAction);
+    size_t line = 0;
+    for (const auto& item : object->at("rows").require<Array>()) {
+        ++line;
+        if (!item.is<Array>() || item.require<Array>().size() != targets.size())
+            throw Error("row {} must have {} values", line, targets.size());
+        const auto& values = item.require<Array>();
+        try {
+            const std::string keyText = values.front().toString();
+            int64_t rowIndex = -1;
+            if (const auto found = rows.find(keyText); found != rows.end()) {
+                rowIndex = found->second;
+            } else {
+                ActionContext addCtx{node};
+                resolvedAdd.invoke(resolvedAdd.object, addCtx, {});
+                for (const auto& out : addCtx.output())
+                    if (const auto* val = std::get_if<Value>(&out); val && val->is<int64_t>())
+                        rowIndex = val->get<int64_t>();
+                if (rowIndex < 0) throw Error("addRow did not return a row index");
+                ActionContext setKeyCtx{node};
+                const std::vector<Value> keyArgs{Value{rowIndex}, Value{resolvedNames[0]}, cloneValue(values.front())};
+                resolvedSet.invoke(resolvedSet.object, setKeyCtx, keyArgs);
+                rows.emplace(keyText, rowIndex);
+            }
+            for (size_t index = 1; index < values.size(); ++index) {
+                ActionContext setCtx{node};
+                const std::vector<Value> setArgs{Value{rowIndex}, Value{resolvedNames[index]},
+                                                 cloneValue(values[index])};
+                resolvedSet.invoke(resolvedSet.object, setCtx, setArgs);
+            }
+        } catch (const std::exception& error) { throw Error("row {}: {}", line, error.what()); }
+    }
+}
+
 }
 
 Serializer::Serializer(NodeSystem& nodes, NodeId root, IOSubsystem& io, std::filesystem::path project)
@@ -1895,7 +1979,13 @@ bool Serializer::value(NodeId node, const Value& supplied, const std::string& ke
                 data = root.size() == 1 && asObject(root.begin()->second) ? copy(root.begin()->second)
                                                                           : Value{copy(Value{root})};
             }
-            fill(*target, data);
+            const auto rowsAction = ownedAction(node, "rows");
+            const auto addRowAction = ownedAction(node, "addRow");
+            const auto setAction = ownedAction(node, "set");
+            if (rowsAction != InvalidExportId && addRowAction != InvalidExportId && setAction != InvalidExportId)
+                fillViaActions(nodes_, node, rowsAction, addRowAction, setAction, tableColumnNames(node), data);
+            else
+                fill(*target, data);
         } catch (const std::exception& error) {
             warn(std::format("'{}' not loaded{}: {}", keys, where(scope, keys), error.what()));
         }

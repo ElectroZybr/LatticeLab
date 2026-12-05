@@ -165,7 +165,8 @@ struct DataLink {
     uint64_t stamp = 0;
     std::vector<std::byte> buffer;
     NodeId node = Lattice::InvalidNodeId;
-    uint32_t generation = 0;
+    uint64_t generation = 0;
+    Lattice::ExportId viewExport = Lattice::InvalidExportId;
     const Lattice::Table* table = nullptr;
     uint32_t first = 0;
     uint32_t count = 0;
@@ -235,6 +236,7 @@ struct Bridge::State {
     uint64_t geometryRevision = 0;
     bool observingWindow = false;
     std::optional<NodeId> selectedNode;
+    uint64_t selectedGeneration = 0;
     uint64_t parameterObserver;
 
     State(Lattice::NodeSystem& system, Inspector view, Instances children, ActionRouter& binds, PageInput& page)
@@ -1151,7 +1153,8 @@ struct Bridge::State {
     bool hasSelected() const {
         if (!selectedNode) return false;
         const auto* node = nodes.registry.get(*selectedNode);
-        return node && node->state == NodeState::Active;
+        return node && node->state == NodeState::Active &&
+               nodes.registry.generation(*selectedNode) == selectedGeneration;
     }
 
     std::string selectedPath() const {
@@ -1547,13 +1550,17 @@ struct Bridge::State {
             const auto target = request.value("id", json(nullptr));
             if (target.is_null()) {
                 selectedNode.reset();
+                selectedGeneration = 0;
             } else {
                 const auto nodeId = target.get<NodeId>();
                 const auto* node = nodes.registry.get(nodeId);
-                if (node && node->state == NodeState::Active)
+                if (node && node->state == NodeState::Active) {
                     selectedNode = nodeId;
-                else
+                    selectedGeneration = nodes.registry.generation(nodeId);
+                } else {
                     selectedNode.reset();
+                    selectedGeneration = 0;
+                }
             }
             for (const auto name : {"selected", "selected_path"})
                 if (const auto exportId = nodes.exports.find(instances.id(), name);
@@ -1871,6 +1878,7 @@ struct Bridge::State {
             const auto* table = &view.as<Lattice::Table>();
             link.node = nodeId;
             link.generation = nodes.registry.generation(nodeId);
+            link.viewExport = viewId;
             link.table = table;
             link.first = static_cast<uint32_t>(std::max<int64_t>(0, params.value("first", int64_t{0})));
             link.count = static_cast<uint32_t>(std::max<int64_t>(0, params.value("count", int64_t{32})));
@@ -1903,8 +1911,9 @@ struct Bridge::State {
             bool ok = true;
             if (link.table) {
                 const auto* node = nodes.registry.get(link.node);
-                alive =
-                    node && node->state == NodeState::Active && nodes.registry.generation(link.node) == link.generation;
+                const auto* exp = nodes.exports.get(link.viewExport);
+                alive = node && node->state == NodeState::Active &&
+                        nodes.registry.generation(link.node) == link.generation && exp && exp->owner == link.node;
                 if (alive && link.unshown < MaxUnshown && now >= link.next) {
                     link.next = now + link.period;
                     ok = link.table->readBinaryWindow(link.first, link.count, link.buffer, link.stamp);
