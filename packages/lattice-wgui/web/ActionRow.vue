@@ -30,7 +30,6 @@ function onRowKeydown(event) {
     if (props.entry.arguments.length) {
       const input = row.querySelector(".arguments input");
       input?.focus({ preventScroll: true });
-      input?.select?.();
     } else {
       run();
     }
@@ -44,7 +43,7 @@ function onRowKeydown(event) {
     <button data-focus-slot="action" :disabled="busy" @click="run">{{ entry.name }}</button>
     <div class="arguments">
       <input v-for="(argument, index) in entry.arguments" :key="argument.name" v-model="texts[index]"
-        :placeholder="argument.name" @keydown.enter.prevent="run" />
+        :placeholder="argument.name" :aria-label="argument.name" />
     </div>
     <div v-if="error" class="error">{{ error }}</div>
     <code v-if="output?.length" class="readonly">{{ JSON.stringify(output) }}</code>

@@ -259,7 +259,7 @@ watch(
       <code>{{ node.path }}</code>
       <p v-if="saveError" class="inspector-save-error error">{{ saveError }}</p>
     </header>
-    <section v-if="params.length" class="wgui-panel-section">
+    <section v-if="params.length" class="wgui-panel-section inspector-params">
       <h4>{{ t("section.params") }}</h4>
       <ParamRow v-for="entry in params" :key="entry.id" :entry="entry"
         :tab-stop="entry.id === nav.tabStop.value"

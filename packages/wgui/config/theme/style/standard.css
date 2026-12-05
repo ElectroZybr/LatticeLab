@@ -25,7 +25,8 @@
     --accent-dim: color-mix(in srgb, var(--accent) 7%, transparent);
     --accent-drop: color-mix(in srgb, var(--accent) 20%, transparent);
     --warning-dim: color-mix(in srgb, var(--warning) 3%, transparent);
-    --scroll-thumb-hover: color-mix(in srgb, var(--text) 23%, transparent);
+    --scroll-thumb-hover: rgb(from color-mix(in srgb, var(--text) 23%, var(--bg)) r g b / 1);
+    --scroll-thumb: var(--scroll-thumb-hover);
 
     --radius: 10px;
     --radius-sm: calc(var(--radius) / 2);
@@ -74,17 +75,11 @@
     outline: 1px solid var(--accent); outline-offset: 2px; border-radius: 2px;
   }
   code { font-family: var(--font-mono); }
-  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); }
   ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
-  :is(.wgui-panel-content, .floating-panel, .wgui-context-menu, .titlebar-menu-list, .tree-list, .tree-panel .pending, .inspector, .table-frame, .terminal-viewport, textarea, pre) {
-    --scroll-thumb: transparent;
-    transition: --scroll-thumb 0.8s ease-out;
-  }
-  :is(.wgui-panel-content, .floating-panel, .wgui-context-menu, .titlebar-menu-list, .tree-list, .tree-panel .pending, .inspector, .table-frame, .terminal-viewport, textarea, pre):hover {
-    --scroll-thumb: var(--scroll-thumb-hover);
-    transition-duration: 0.3s;
-  }
-  ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 4px; }
+  ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: min(4px, var(--radius-sm)); }
+  ::-webkit-scrollbar-thumb:vertical { min-height: 24px; }
+  ::-webkit-scrollbar-thumb:horizontal { min-width: 24px; }
   .titlebar {
     gap: 12px; font-size: 12px;
     background: var(--bg-secondary); border-bottom: 1px solid var(--border);
@@ -360,11 +355,13 @@
   .swatch {
     border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: inset 0 0 0 2px var(--bg-secondary);
   }
+  :where(:root[data-input-mode="keyboard"]) button.swatch:focus-visible { outline-offset: -1px; }
   .picker .sv, .picker .hue { border-radius: var(--radius-sm); }
   .picker .knob, .picker .mark { border: 2px solid #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5); }
   .picker .knob { border-radius: 50%; }
   .picker .mark { border-radius: 3px; }
   .picker .compare { border: 1px solid var(--border); border-radius: var(--radius-sm); }
+  :where(:root[data-input-mode="keyboard"]) .picker :is(.compare, .swatches) button:focus-visible { outline-offset: -1px; }
   .picker .channel { font-size: 11px; color: var(--text-secondary); }
   .picker input[type="text"] { padding: 2px 4px; font-family: var(--font-mono); font-size: 12px; }
   .picker .dropper {

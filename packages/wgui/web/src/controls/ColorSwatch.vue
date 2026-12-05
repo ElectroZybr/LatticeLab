@@ -179,7 +179,8 @@ async function take(event) {
       <div class="side">
         <div class="compare">
           <span :style="{ background: hex }" :title="t('color.new')" />
-          <span :style="{ background: initial }" :title="t('color.revert')" @click="pickHex(initial)" />
+          <button type="button" :style="{ background: initial }" :title="t('color.revert')"
+            :aria-label="t('color.revert')" @click="pickHex(initial)" />
         </div>
         <div class="channels">
           <ColorNumber label="H" :value="hsv.h" :max="360" @change="pick({ ...hsv, h: $event })" />

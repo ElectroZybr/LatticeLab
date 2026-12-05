@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from "vue";
 
-// A channel of the picker: typed, the wheel or the arrows (Shift — by ten); clamped to [0, max].
+// A channel of the picker: typed, the wheel or Shift+Up/Down; clamped to [0, max].
 const props = defineProps({ label: String, value: Number, max: Number });
 const emit = defineEmits(["change"]);
 const draft = ref(null);
@@ -13,6 +13,7 @@ function edit(event) {
   if (text !== "" && Number.isFinite(Number(text))) set(Number(text));
 }
 function step(event, sign) {
+  if (event.target.readOnly) return;
   event.preventDefault();
   draft.value = null;
   set(Math.round(props.value) + sign * (event.shiftKey ? 10 : 1));
@@ -28,8 +29,8 @@ function step(event, sign) {
       @input="edit"
       @blur="draft = null"
       @keydown.enter="$event.target.blur()"
-      @keydown.up="step($event, 1)"
-      @keydown.down="step($event, -1)"
+      @keydown.shift.up="step($event, 1)"
+      @keydown.shift.down="step($event, -1)"
       @wheel="step($event, $event.deltaY < 0 ? 1 : -1)"
     />
   </label>

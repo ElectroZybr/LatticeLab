@@ -22,6 +22,8 @@
   @property --scroll-thumb { syntax: "<color>"; inherits: true; initial-value: transparent; }
 
   .workspace { position: relative; display: flex; flex-direction: column; height: 100%; }
+  :root { --scrollbar-size: 8px; }
+
   :is(.workspace, .area-popout) {
     --window-header-height: var(--titlebar-height);
     /* Old panel bounds can overhang during a native resize. Keep them from changing the workspace viewport. */
@@ -119,6 +121,10 @@
   .dv-groupview .dv-tabs-container .dv-tab { padding: 0; }
   .panel-tab { position: relative; display: flex; align-items: center; height: 100%; box-sizing: border-box; white-space: nowrap; }
   .panel-tab:focus { outline: none; }
+  .panel-tab[data-wgui-panel="terminal"] .panel-tab-title {
+    max-inline-size: 24ch; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis;
+    direction: rtl;
+  }
   .panel-tab::before {
     content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
     background: transparent; pointer-events: none;
@@ -253,7 +259,7 @@
   .wgui-context-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .wgui-context-menu-shortcut { flex: none; margin-inline-start: 16px; }
   .wgui-context-menu-separator { flex: none; height: 1px; }
-  .swatch { flex: none; width: 28px; height: 24px; padding: 0; cursor: pointer; }
+  .swatch { box-sizing: border-box; flex: none; width: 28px; height: 24px; padding: 0; cursor: pointer; }
   .picker {
     display: grid; width: 352px; grid-template-columns: minmax(0, 1.375fr) 14px minmax(0, 1fr); gap: 8px;
   }
@@ -270,8 +276,8 @@
   .picker .mark { left: -2px; right: -2px; height: 6px; margin-top: -3px; }
   .picker .side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
   .picker .compare { display: flex; flex-direction: column; overflow: hidden; }
-  .picker .compare span { height: 18px; }
-  .picker .compare span + span { cursor: pointer; }
+  .picker .compare > :is(span, button) { height: 18px; }
+  .picker .compare button { border: 0; border-radius: 0; padding: 0; }
   .picker .channels { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 6px; }
   .picker .channel { display: flex; align-items: center; gap: 4px; }
   .picker .channel span { width: 9px; }

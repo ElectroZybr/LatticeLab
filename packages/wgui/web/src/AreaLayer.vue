@@ -19,7 +19,7 @@ const { t } = useLocale("wgui", "shell");
     />
     <div
       v-for="line in dock.dividers.value"
-      :key="`${line.axis}|${line.pos}|${line.start}`"
+      :key="dock.sashKey(line)"
       class="area-divider"
       :class="line.axis"
       :style="line.axis === 'x' ? { left: `${line.pos}px`, top: `${line.start}px`, height: `${line.end - line.start}px` } : { top: `${line.pos}px`, left: `${line.start}px`, width: `${line.end - line.start}px` }"
@@ -35,7 +35,7 @@ const { t } = useLocale("wgui", "shell");
     />
     <div
       v-for="corner in dock.corners.value"
-      :key="`${corner.x.pos},${corner.y.pos}`"
+      :key="`${dock.sashKey(corner.x)}@${dock.sashKey(corner.y)}`"
       class="area-corner"
       :title="t('area.corner_title')"
       :style="{ left: `${corner.x.pos - 5}px`, top: `${corner.y.pos - 5}px` }"

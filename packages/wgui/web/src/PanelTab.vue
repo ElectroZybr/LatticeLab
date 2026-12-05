@@ -31,12 +31,13 @@ function remember() {
     tabindex="-1"
     :aria-selected="active"
     :data-panel-id="api.id"
+    :data-wgui-panel="api.component"
     :title="title"
     @pointerdown.capture="remember"
     @click="emit('toggle', selected)"
   >
     <Icon v-if="tabIcon" :name="tabIcon" class="panel-tab-icon" :size="14" />
-    <span class="panel-tab-title">{{ title }}</span>
+    <span class="panel-tab-title"><bdi>{{ title }}</bdi></span>
     <span v-if="status === 'exited'" class="panel-tab-status exited" aria-hidden="true" />
     <button class="panel-tab-close" tabindex="-1" :aria-label="t('panel.close')" @pointerdown.stop @click.stop="api.close()"><X :size="12" /></button>
   </div>

@@ -1,4 +1,10 @@
 .runtime-search { position: relative; width: clamp(112px, calc(50vw - 120px), 740px); max-width: 100%; height: 100%; font-size: 12px; }
+.runtime-search::before, .runtime-search::after {
+  content: ""; position: absolute; inset-block: 0; inline-size: 1px;
+  background: var(--border); pointer-events: none;
+}
+.runtime-search::before { inset-inline-start: 0; }
+.runtime-search::after { inset-inline-end: 0; }
 .runtime-search-field {
   display: flex; align-items: center; gap: 6px; padding: 0 8px; height: 100%; box-sizing: border-box;
   background: transparent; color: var(--text-secondary);
@@ -102,8 +108,17 @@
 .inspector > header code { width: 100%; color: var(--text-secondary); font-size: 11.5px; word-break: break-all; }
 .inspector-save-error { width: 100%; margin: 2px 0 0; font-size: 11.5px; color: var(--danger); }
 .inspector { container-type: inline-size; overflow-x: hidden; }
-.inspector .row:not(.action) { grid-template-columns: minmax(0, 32%) minmax(0, 1fr); }
-.row.action { grid-template-columns: auto 1fr; margin-bottom: 5px; }
+.inspector:has(> .inspector-table) { overflow-x: auto; }
+.inspector-params {
+  display: grid;
+  grid-template-columns: fit-content(min(40%, 22ch)) minmax(0, max-content) minmax(0, 1fr);
+  column-gap: var(--field-column-gap);
+}
+.inspector-params > * { grid-column: 1 / -1; }
+.inspector .inspector-params > .row { grid-template-columns: subgrid; }
+.inspector-params .param-label { grid-column: 1; }
+.inspector-params .value { grid-column: 2; }
+.row.action { grid-template-columns: max-content minmax(0, max-content); margin-bottom: 5px; }
 .row .error, .row .readonly { grid-column: 1 / -1; }
 .row .param-label { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
 .row .param-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
@@ -143,7 +158,8 @@
 .vector .number-drag-handle { flex-basis: 12px; }
 .vector input[type="text"] { padding-inline: 4px; }
 @container (width < 270px) {
-  .inspector .row:has(.vector > :nth-child(3)) { grid-template-columns: minmax(0, 1fr); }
+  .inspector .inspector-params > .row:has(.vector > :nth-child(3)) { grid-template-columns: minmax(0, 1fr); }
+  .inspector-params .row:has(.vector > :nth-child(3)) > .value { grid-column: 1; }
   .vector:has(> :nth-child(3)) input[type="text"] { padding-inline: 2px; }
 }
 
@@ -152,6 +168,11 @@
 .row .value > .number-settings {
   flex: 0 0 24px; min-height: 24px; width: 24px;
 }
+.inspector-params .value > :not(.param-action, .number-settings) { flex: 0 1 auto; max-inline-size: 100%; }
+.inspector-params .value > input[type="text"] { box-sizing: border-box; inline-size: 26ch; }
+.inspector-params .value :is(.number-drag, .number-slider, .wgui-select) { inline-size: 14ch; min-inline-size: 0; }
+.inspector-params .value :is(.vector, .range) > .number-drag { flex: 0 1 auto; }
+.inspector-params .value > .color { inline-size: calc(12ch + 34px); }
 
 :scope.param-references-popup { width: 336px; }
 .param-reference-list { display: grid; gap: 3px; padding: 6px 0 0; margin: 0; list-style: none; }
@@ -181,9 +202,9 @@
 .editor-settings .error { grid-column: 1 / -1; margin: 0; color: var(--danger); }
 
 .color :is(input[type="text"], .table-cell-value) { flex: 1; width: 0; }
-.color span.swatch { box-sizing: border-box; cursor: default; }
+.color span.swatch { cursor: default; }
 
-.arguments input { flex: 1; width: 0; }
+.arguments input { box-sizing: border-box; flex: 0 1 auto; inline-size: 26ch; min-inline-size: 0; }
 
 .packages-panel {
   display: flex; flex-direction: column; height: 100%; color: var(--text); overflow: hidden;
@@ -319,10 +340,12 @@
 /* Table node: rows of the inspector in a grid of the param editors, each column as wide as its values and names (measured); the panel scrolls them, only rows near the
    view are rendered. Every row has the same columns, so the header and rows line up. */
 .inspector-table { --table-gutter: calc(var(--panel-padding-inline) + 18px); font-variant-numeric: tabular-nums; }
-/* A table wider than the panel scrolls sideways in its frame; the frame has no height of its own to scroll, the panel
-   scrolls it up and down. The header is outside the frame to stay sticky and follows its offset. */
-.inspector-table :is(.table-frame, .table-head-frame) { margin-inline: calc(-1 * var(--panel-padding-inline)); }
-.inspector-table .table-frame { overflow-x: auto; overflow-y: hidden; }
+/* The inspector owns both scroll axes. The header and rows share the same table width. */
+.inspector-table :is(.table-frame, .table-head-frame) {
+  min-width: calc(100% + 2 * var(--panel-padding-inline));
+  margin-inline: calc(-1 * var(--panel-padding-inline));
+}
+.inspector-table .table-frame { contain: layout style; }
 .inspector-table .table-grid {
   display: grid; column-gap: 3px; align-items: center; box-sizing: border-box;
   padding-inline: var(--table-gutter) var(--panel-padding-inline); min-width: 100%;
@@ -330,16 +353,16 @@
 /* The header sticks to the very top of the panel, over its padding, as one opaque strip. Its font is the rows' font:
    the header and the rows get the same tracks. */
 .inspector-table .table-head-frame {
-  position: sticky; top: calc(-1 * var(--panel-padding-block)); z-index: 2; overflow: hidden; background: var(--bg);
+  position: sticky; top: calc(-1 * var(--panel-padding-block)); z-index: 2; background: var(--bg);
 }
 .inspector-table .table-head { height: 26px; color: var(--text-secondary); }
 .inspector-table .table-column {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 9px; font-size: 11.5px;
 }
-.inspector-table .table-body { position: relative; contain: layout style; }
+.inspector-table .table-body { position: relative; min-width: 100%; contain: layout style paint; }
 .inspector-table .table-row {
   position: absolute; top: 0; left: 0; right: 0; scroll-margin-top: 26px;
-  will-change: transform; contain: layout style;
+  contain: strict;
 }
 .inspector-table .table-row:focus-within { z-index: 1; }
 .inspector-table .table-probe { position: absolute; width: 0; padding: 0; border: 0; visibility: hidden; pointer-events: none; }
@@ -348,7 +371,7 @@
   width: 20px; height: 22px; padding: 0; color: var(--warning);
 }
 .inspector-table .table-index { color: var(--text-secondary); font-size: 11.5px; text-align: center; }
-.inspector-table .table-cell { display: flex; align-items: center; min-width: 0; height: 100%; }
+.inspector-table .table-cell { display: flex; align-items: center; min-width: 0; height: 100%; contain: layout style paint; }
 .inspector-table .table-cell > * { flex: 1; min-width: 0; }
 .inspector-table .table-cell > input[type="checkbox"] { flex: 0 0 auto; margin: 0 auto; }
 .inspector-table .table-cell .readonly {

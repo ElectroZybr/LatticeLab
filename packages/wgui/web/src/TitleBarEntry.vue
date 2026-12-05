@@ -33,9 +33,10 @@ const choiceValue = computed(() => props.entry.kind === "choice" && current.valu
   ? toDisplayString(current.value) : null);
 const addTitle = computed(() => t("menu.add-instance", { name: title.value }));
 const hasEntryIcon = computed(() => hasIcon(props.entry.icon));
-const disabled = computed(() => !props.context.ready || pending.value ||
+const unavailable = computed(() => !props.context.ready ||
   !actionAvailable(props.entry.enabledBy, values.get(props.entry.enabledBy)?.value) ||
   (exportId.value !== undefined && (current.value === undefined || (linked.value && linked.value.state !== "ready"))));
+const disabled = computed(() => unavailable.value || pending.value);
 
 const selected = (choice) => JSON.stringify(choice) === JSON.stringify(current.value);
 
@@ -101,7 +102,7 @@ function apply(value) {
       </template>
       <template v-else>
         <button v-for="choice in choices" :key="JSON.stringify(choice)" type="button" class="titlebar-menu-choice"
-          :disabled="disabled" :aria-pressed="selected(choice)" @click="apply(choice)">
+          :disabled="unavailable" :aria-disabled="pending || undefined" :aria-pressed="selected(choice)" @click="apply(choice)">
           <span>{{ choice }}</span>
         </button>
       </template>

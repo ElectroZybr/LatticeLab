@@ -21,7 +21,7 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
   // With Ctrl held a handle is what tears off: the panels at that point, so the one that will go shows on hover.
   const tearing = ref(false);
   const held = ref(null);
-  const sashKey = (sash) => `${sash.axis}|${sash.pos}|${sash.start}|${sash.end}|${sash.edges.map(({ id, trailing }) => `${id}:${trailing}`).join(",")}`;
+  const sashKey = (sash) => `${sash.axis}|${sash.edges.map(({ id, trailing }) => `${id}:${trailing}`).join(",")}`;
   // Torn pieces overlap: the held one is the shortest under the cursor, the one that was grabbed.
   const holds = (sash) => held.value?.axis === sash.axis && held.value.pos === sash.pos && held.value.at >= sash.start && held.value.at <= sash.end;
   const isHeld = (sash) => holds(sash) && !sashes.value.some((other) => other !== sash && holds(other) && other.end - other.start < sash.end - sash.start);
@@ -591,7 +591,26 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
   function followDivider(event, move, finish) {
     const { pointerId } = event;
     const view = stage().ownerDocument.defaultView;
+    let frame = 0;
+    let latestEvent = null;
+    const flush = () => {
+      frame = 0;
+      const ev = latestEvent;
+      latestEvent = null;
+      if (ev) move(ev);
+    };
     const end = (released) => {
+      if (frame) {
+        view.cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      if (released && latestEvent) {
+        const ev = latestEvent;
+        latestEvent = null;
+        move(ev);
+      } else {
+        latestEvent = null;
+      }
       view.removeEventListener("pointermove", update, true);
       view.removeEventListener("pointerup", release, true);
       view.removeEventListener("pointercancel", cancel, true);
@@ -600,8 +619,12 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     };
     const update = (event) => {
       if (event.pointerId !== pointerId) return;
-      if (event.buttons) move(event);
-      else end(true);
+      if (!event.buttons) {
+        end(true);
+        return;
+      }
+      latestEvent = event;
+      if (!frame) frame = view.requestAnimationFrame(flush);
     };
     const release = (event) => { if (event.pointerId === pointerId) end(true); };
     const cancel = (event) => { if (event.type === "blur" || event.pointerId === pointerId) end(false); };

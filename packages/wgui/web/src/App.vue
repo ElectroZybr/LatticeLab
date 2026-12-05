@@ -239,8 +239,13 @@ const windowControlsItems = computed(() => windowDefaultBar.value
 function syncGroupActivePanel(group) {
   if (!group) return;
   const panel = group.activePanel;
-  if (!panel || isHole(panel.id)) delete activePanels[group.id];
-  else activePanels[group.id] = { id: panel.id, component: panel.api.component };
+  if (!panel || isHole(panel.id)) {
+    if (group.id in activePanels) delete activePanels[group.id];
+    return;
+  }
+  const current = activePanels[group.id];
+  if (current && current.id === panel.id && current.component === panel.api.component) return;
+  activePanels[group.id] = { id: panel.id, component: panel.api.component };
 }
 
 function syncAllActivePanels() {
@@ -1029,7 +1034,7 @@ watch(
       await arrange();
       syncAllActivePanels();
       ready.onDidLayoutChange(() => {
-        syncAllActivePanels();
+        if (!movingDivider()) syncAllActivePanels();
         scheduleSave();
       });
       ready.onDidAddPanel((panel) => {

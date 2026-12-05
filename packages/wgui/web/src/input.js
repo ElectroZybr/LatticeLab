@@ -4,6 +4,7 @@
 import { client } from "./client.js";
 import { isEditableElement } from "./controls/contextMenu.js";
 import { hasRuntimeKeyBind, isMac } from "./controls/keybinds.js";
+import { watchFieldEditing } from "./fieldEditing.js";
 
 const modifiers = {
   Control: ["ControlLeft", "ControlRight"],
@@ -81,6 +82,7 @@ function releaseAll() {
 
 // The main window and every opened one: each has its own document and events.
 export function watchInput(target) {
+  watchFieldEditing(target);
   target.addEventListener("keydown", (event) => key(event, true));
   target.addEventListener("keyup", (event) => key(event, false));
   target.addEventListener("pointerdown", (event) => overScene(event) && mouseButtons[event.button] && setButton(mouseButtons[event.button], true));

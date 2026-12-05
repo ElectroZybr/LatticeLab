@@ -6,6 +6,9 @@ const positions = new Map();
 import { Link2 } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useLocale } from "../locale.js";
+import { moveFocusWithin } from "../panelFocus.js";
+import { rowControlsOf } from "../rowNavigation.js";
+import { isFieldEditing } from "../fieldEditing.js";
 import { isContextMenuOpen } from "./contextMenu.js";
 
 const { t } = useLocale("wgui", "controls");
@@ -84,10 +87,36 @@ function outside(event) {
 }
 
 function keys(event) {
-  if (event.key !== "Escape" || isContextMenuOpen(view)) return;
+  if (event.key !== "Escape" || isContextMenuOpen(view) || isFieldEditing(event.target)) return;
   event.preventDefault();
   event.stopPropagation();
   emit("dismiss", "escape");
+}
+
+const directions = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+
+function navigate(event) {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+      isContextMenuOpen(view)) return;
+  const current = event.target;
+  if (event.key === "Tab") {
+    const controls = rowControlsOf(panel.value).filter((el) => el.checkVisibility({ visibilityProperty: true }));
+    if (!controls.length) return;
+    const index = controls.indexOf(current);
+    const next = index < 0 ? (event.shiftKey ? controls.at(-1) : controls[0]) :
+      controls[(index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length];
+    event.preventDefault();
+    event.stopPropagation();
+    next.focus();
+    return;
+  }
+
+  const direction = directions[event.key];
+  if (!direction || event.shiftKey || isFieldEditing(current) || current.matches('input[type="range"]')) return;
+  if (moveFocusWithin(panel.value, current, direction)) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
 }
 
 onMounted(() => {
@@ -155,6 +184,7 @@ function finish(event) {
       tabindex="-1"
       :aria-label="title"
       :style="position ? { left: `${position.left}px`, top: `${position.top}px` } : { visibility: 'hidden' }"
+      @keydown="navigate"
     >
       <header
         class="floating-panel-header"

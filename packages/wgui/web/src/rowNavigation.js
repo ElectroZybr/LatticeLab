@@ -1,11 +1,16 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { usePanelFocus } from "./panelFocus.js";
+import { isFieldEditing } from "./fieldEditing.js";
 
 const TextFieldSelector = 'input[type="text"], input[type="number"], input:not([type])';
 const RowControlSelector = 'button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), a[href]';
 
 function isVisibleControl(el) {
   return Boolean(el && el.isConnected && el.offsetParent !== null && !el.disabled);
+}
+
+function selectEditableText(el) {
+  if (el?.matches?.(TextFieldSelector) && !el.readOnly) el.select?.();
 }
 
 export function rowControlsOf(row) {
@@ -51,14 +56,14 @@ export function focusRowTarget(row, slot = null) {
   const matched = findControlForSlot(row, slot);
   const target = matched ?? row;
   target.focus({ preventScroll: true });
-  if (matched?.matches?.(TextFieldSelector)) matched.select?.();
+  selectEditableText(matched);
   row.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   return target;
 }
 
 export function stepRowControl(row, target, direction) {
   if (!row || !target || target.matches?.('input[type="range"]')) return false;
-  if (target.matches?.(TextFieldSelector)) {
+  if (target.matches?.(TextFieldSelector) && !target.readOnly) {
     const start = target.selectionStart;
     const end = target.selectionEnd;
     if (direction === "left" && (start !== 0 || end !== 0)) return false;
@@ -70,19 +75,19 @@ export function stepRowControl(row, target, direction) {
   if (index < 0) {
     if (direction !== "right") return false;
     controls[0].focus({ preventScroll: true });
-    if (controls[0].matches?.(TextFieldSelector)) controls[0].select?.();
+    selectEditableText(controls[0]);
     return true;
   }
   if (direction === "left") {
     const prev = index > 0 ? controls[index - 1] : row;
     prev.focus({ preventScroll: true });
-    if (prev !== row && prev.matches?.(TextFieldSelector)) prev.select?.();
+    selectEditableText(prev);
     return true;
   }
   if (direction === "right" && index + 1 < controls.length) {
     const next = controls[index + 1];
     next.focus({ preventScroll: true });
-    if (next.matches?.(TextFieldSelector)) next.select?.();
+    selectEditableText(next);
     return true;
   }
   return false;
@@ -203,7 +208,8 @@ export function useRowNavigation({
   }
 
   function onKeydown(event) {
-    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.altKey || event.ctrlKey || event.metaKey ||
+        (event.key.startsWith("Arrow") && isFieldEditing(event.target))) return;
     const row = event.target?.closest?.(rowSelector);
     if (!row || !container.value?.contains(row)) return;
     const list = ids.value ?? [];

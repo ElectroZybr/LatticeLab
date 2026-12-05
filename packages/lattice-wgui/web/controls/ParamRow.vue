@@ -209,7 +209,6 @@ function onRowKeydown(event) {
       if (control) {
         event.preventDefault();
         control.focus({ preventScroll: true });
-        control.select?.();
       }
       return;
     }
@@ -242,13 +241,9 @@ function onRowKeydown(event) {
       if (input) {
         event.preventDefault();
         input.focus({ preventScroll: true });
-        input.select?.();
       }
     }
     return;
-  }
-  if (event.key === "Enter" && event.target.matches?.('input[type="text"]')) {
-    queueMicrotask(() => row.focus({ preventScroll: true }));
   }
 }
 </script>

@@ -314,7 +314,7 @@ locale = "wgui.shell"
 
 - Файл `.svg` в слое становится перекрашиваемой CSS-маской (`kind = "mask"`, цвет `currentColor` из темы `Theme`);
 - Файл `*.color.svg` и растровые изображения (`.png`, `.webp`, `.jpg`, `.jpeg`, `.gif`, `.ico`) отображаются как `<img>` (`kind = "image"`) с сохранением своих цветов;
-- В конфигах (`bars/*.toml`, компонентах) достаточно указать путь файла относительно `icons/` (с расширением или без: `"lattice.png"`, `"package/lattice-wgui.png"`, `"close.svg"`) либо простое kebab-case имя из `lucide-vue-next` (`"terminal"`, `"rocket"`, `"lucide:bug"`), если оно не перекрыто файлом в слоях.
+- В конфигах (`bars/*.toml`, компонентах) достаточно указать путь файла относительно `icons/` (с расширением или без: `"package/example.png"`, `"close.svg"`) либо простое kebab-case имя из `lucide-vue-next` (`"terminal"`, `"rocket"`, `"lucide:bug"`), если оно не перекрыто файлом в слоях.
 
 Внешние пакеты используют общий компонент `<Icon name="..." fallback="..." :size="15" />` и функции `resolveIcon`/`hasIcon`/`iconsRevision` из модуля `"wgui"`. Для перебивки иконки вкладки достаточно положить файл в `icons/panel/<kind>.svg` (или `.png`), для иконки пакета — `icons/package/<id>.png` (или `.svg`).
 

@@ -2,7 +2,7 @@
 // The rows of a table node (Lattice::exportTable) as rows of the inspector: the panel scrolls them with the rest, only
 // a fixed pool of rows near the view (plus an off-screen focused row) stays mounted, and live binary-capable tables
 // stream their visible window at 60 Hz straight into existing DOM cells via typed arrays and `textContent`.
-import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { client, formatValue, hexColor, useLocale } from "wgui";
 import { overrides, revertRow } from "./config.js";
 import ParamEditor from "./controls/ParamEditor.vue";
@@ -13,6 +13,7 @@ const { t } = useLocale("lattice-wgui", "inspector");
 
 const RowHeight = 30; // a field and a gap: fields of neighbouring rows do not touch
 const Overscan = 4;
+const PoolStep = 16; // allocate pooled rows in chunks so vertical resizes rarely reshuffle `row % regular`
 const PollMs = 400;
 const MaxWidth = 320; // px
 const MinWidth = 32; // px, the narrowest column
@@ -36,8 +37,7 @@ const BinUtf8 = 8;
 const utf8Decoder = new TextDecoder();
 
 const body = ref(null);
-const frame = ref(null); // scrolls the rows sideways
-const headFrame = ref(null); // the header, kept at the same sideways offset
+const frame = ref(null);
 const probe = ref(null); // a hidden field and a header label: the fonts the widths are measured in
 const probeLabel = ref(null);
 const total = ref(0);
@@ -56,6 +56,7 @@ const gestureCell = ref(null); // { row, col }
 const columns = computed(() => props.table?.columns ?? []);
 
 const slotRowsRefs = []; // slotIndex -> HTMLElement
+const slotCellsCache = []; // slotIndex -> { rowEl, colCount, cells: HTMLElement[] }
 let scroller = null;
 let latest = 0;
 let timer = null;
@@ -74,11 +75,13 @@ let binaryRaf = 0;
 let latestBinary = null; // { firstRow, rowCount, colTypes, cols }
 let jsonRows = new Map(); // row -> values[] (fallback for non-binary tables or edits)
 let lastScrollerHeight = -1;
+let lastScrollTop = 0;
 let configuredStart = -1;
 let configuredCount = -1;
 
 function setSlotRef(slotIndex, el) {
   slotRowsRefs[slotIndex] = el;
+  if (!el || slotCellsCache[slotIndex]?.rowEl !== el) slotCellsCache[slotIndex] = null;
 }
 
 function sameCell(a, row, col) {
@@ -96,10 +99,14 @@ function startGesture(row, col) {
 
 function endGesture(row, col) {
   editGesture = null;
-  if (sameCell(gestureCell.value, row, col)) gestureCell.value = null;
-  const active = body.value?.ownerDocument?.activeElement;
+  if (!sameCell(gestureCell.value, row, col)) return;
+  gestureCell.value = null;
+  const doc = body.value?.ownerDocument;
+  const active = doc?.activeElement;
   const cellEl = body.value?.querySelector(`[data-table-row="${row}"] [data-table-col="${col}"]`);
-  if (sameCell(editing.value, row, col) && (!cellEl || !cellEl.contains(active))) editing.value = null;
+  if (!sameCell(editing.value, row, col) || cellEl?.contains(active)) return;
+  if (cellEl && active === doc.body) finishCell(row, col, cellEl);
+  else editing.value = null;
 }
 
 function hasRowData(row) {
@@ -169,10 +176,14 @@ function onCellPointerDown(row, col) {
   editing.value = { row, col };
 }
 
+function cellFocusSlot(col, control) {
+  return `col:${col}${control.matches("button.swatch") ? ":swatch" : ""}`;
+}
+
 function onCellFocusIn(event, row, col) {
   if (row < 0) return;
-  if (event.target?.classList?.contains("table-cell-value") || event.target?.type === "checkbox") return;
-  event.target.dataset.focusSlot = `col:${col}`;
+  if (event.target.matches('.table-cell-value, .table-color-trigger, input[type="checkbox"]')) return;
+  event.target.dataset.focusSlot = cellFocusSlot(col, event.target);
   editing.value = { row, col };
 }
 
@@ -184,16 +195,18 @@ function onCellFocusOut(event, row, col) {
 
 function activateCell(row, col, triggerEl) {
   if (row < 0) return;
+  const openPalette = triggerEl.matches(".table-color-trigger");
   const rowEl = triggerEl?.closest?.("[data-table-row]");
   if (rowEl && triggerEl?.ownerDocument?.activeElement === triggerEl) rowEl.focus({ preventScroll: true });
   editing.value = { row, col };
   void nextTick(() => {
     const cellEl = body.value?.querySelector(`[data-table-row="${row}"] [data-table-col="${col}"]`);
-    const control = cellEl?.querySelector('input:not([type="hidden"]), button, .wgui-select');
+    const control = cellEl?.querySelector(openPalette ? "button.swatch" : 'input:not([type="hidden"]), button:not(.swatch)');
     if (!control) return;
-    control.dataset.focusSlot = `col:${col}`;
+    control.dataset.focusSlot = cellFocusSlot(col, control);
     control.focus({ preventScroll: true });
-    control.select?.();
+    if (openPalette) control.click();
+    else control.select?.();
   });
 }
 
@@ -205,16 +218,25 @@ function onCellButtonKeydown(event, row, col) {
   activateCell(row, col, event.currentTarget);
 }
 
+function finishCell(row, col, cellEl) {
+  const rowEl = cellEl.closest("[data-table-row]");
+  if (!rowEl) return;
+  // Moving focus commits the input via blur before its editor is replaced.
+  rowEl.focus({ preventScroll: true });
+  editing.value = null;
+  if (sameCell(hovered.value, row, col)) hovered.value = null;
+  void nextTick(() => {
+    if (rowEl.dataset.tableRow !== String(row) || rowEl.ownerDocument.activeElement !== rowEl) return;
+    cellEl.querySelector(".table-cell-value")?.focus({ preventScroll: true });
+  });
+}
+
 function onCellEditorKeydown(event, row, col) {
   if (event.key !== "Enter" || !event.target?.matches?.('input[type="text"]')) return;
   if (!sameCell(editing.value, row, col)) return;
-  const rowEl = event.currentTarget.closest?.("[data-table-row]");
-  rowEl?.focus({ preventScroll: true });
-  editing.value = null;
-  void nextTick(() => {
-    const cellBtn = body.value?.querySelector(`[data-table-row="${row}"] [data-table-col="${col}"] .table-cell-value`);
-    cellBtn?.focus({ preventScroll: true });
-  });
+  event.preventDefault();
+  event.stopPropagation();
+  finishCell(row, col, event.currentTarget);
 }
 
 function rowOverrides(row) {
@@ -389,6 +411,29 @@ function growFromBinary(decoded) {
   if (next.some((width, c) => width !== current[c])) widths.value = next;
 }
 
+function setNodeText(el, text) {
+  const firstChild = el.firstChild;
+  if (firstChild && firstChild.nodeType === 3 && !firstChild.nextSibling) {
+    if (firstChild.nodeValue !== text) firstChild.nodeValue = text;
+  } else if (el.textContent !== text) {
+    el.textContent = text;
+  }
+}
+
+function getSlotCells(slotIndex, rowEl, colCount) {
+  const cached = slotCellsCache[slotIndex];
+  if (cached && cached.rowEl === rowEl && cached.colCount === colCount) return cached.cells;
+  const cells = new Array(colCount);
+  const children = rowEl.children;
+  for (let i = 0; i < children.length; ++i) {
+    const child = children[i];
+    const colAttr = child.dataset?.tableCol;
+    if (colAttr !== undefined) cells[Number(colAttr)] = child;
+  }
+  slotCellsCache[slotIndex] = { rowEl, colCount, cells };
+  return cells;
+}
+
 // Update idle DOM cells directly inside each pooled row element to avoid reactive Vue churn at 60 Hz.
 function syncSlotDom(slotIndex) {
   const rowEl = slotRowsRefs[slotIndex];
@@ -396,28 +441,27 @@ function syncSlotDom(slotIndex) {
   if (!rowEl || row == null || row < 0 || row >= total.value) return;
   const colTypes = types.value;
   const cols = columns.value;
+  const cells = getSlotCells(slotIndex, rowEl, cols.length);
 
-  const cellEls = rowEl.children;
-  for (let childIdx = 0; childIdx < cellEls.length; ++childIdx) {
-    const cellEl = cellEls[childIdx];
-    const colAttr = cellEl.dataset?.tableCol;
-    if (colAttr === undefined) continue;
-    const c = Number(colAttr);
+  for (let c = 0; c < cols.length; ++c) {
     if (!cols[c]?.readable || isEditorActive(row, c)) continue;
+    const cellEl = cells[c];
+    const first = cellEl?.firstElementChild;
+    if (!first) continue;
     const val = cellValue(row, c);
     const colType = colTypes[c];
-    const first = cellEl.firstElementChild;
-    if (!first) continue;
     if (first.type === "checkbox") {
-      first.checked = Boolean(val);
+      const checked = Boolean(val);
+      if (first.checked !== checked) first.checked = checked;
     } else if (first.classList.contains("color")) {
       const swatch = first.firstElementChild;
       const btn = swatch?.nextElementSibling;
-      const color = hexColor(val);
-      if (swatch) swatch.style.background = color ?? "";
-      if (btn) btn.textContent = val ?? "";
+      const color = hexColor(val) ?? "";
+      if (swatch && swatch.style.background !== color) swatch.style.background = color;
+      if (swatch && swatch.title !== color) swatch.title = color;
+      if (btn) setNodeText(btn, val ?? "");
     } else {
-      first.textContent = val === undefined ? "" : formatValue(val, colType);
+      setNodeText(first, val === undefined ? "" : formatValue(val, colType));
     }
   }
 }
@@ -560,7 +604,7 @@ function measure() {
   const nextCount = Math.ceil(scroller.clientHeight / RowHeight) + 2 * Overscan;
   count.value = nextCount;
   const neededPool = Math.max(nextCount, 1) + 1;
-  if (poolSize.value < neededPool) poolSize.value = neededPool;
+  if (poolSize.value < neededPool) poolSize.value = Math.ceil(neededPool / PoolStep) * PoolStep;
 }
 
 function configureStream() {
@@ -678,21 +722,15 @@ async function commit(row, column, value) {
 }
 
 watch(total, (rows) => emit("rows", rows), { immediate: true });
-watch([slotRows, types, previewRow, editing, hovered, gestureCell], () => {
-  void nextTick(syncAllSlots);
-}, { flush: "post" });
+watch([slotRows, types, hasData, columns, previewRow, editing, hovered, gestureCell], syncAllSlots, { flush: "post" });
 
-function syncHead() {
-  if (headFrame.value && frame.value) headFrame.value.scrollLeft = frame.value.scrollLeft;
-}
 function revealCell(event) {
-  const view = frame.value;
-  if (!view || event.target === view || event.target.classList.contains("table-row")) return;
-  const box = view.getBoundingClientRect();
+  if (!scroller || event.target.classList.contains("table-row")) return;
+  const left = scroller.getBoundingClientRect().left + scroller.clientLeft;
   const cell = event.target.getBoundingClientRect();
-  const left = event.target.closest?.(".table-revert") ? box.left : box.left + indexWidth.value;
-  if (cell.left < left) view.scrollLeft -= left - cell.left;
-  else if (cell.right > box.right) view.scrollLeft += cell.right - box.right;
+  const right = left + scroller.clientWidth;
+  if (cell.left < left) scroller.scrollLeft -= left - cell.left;
+  else if (cell.right > right) scroller.scrollLeft += cell.right - right;
 }
 
 let animation = 0;
@@ -702,6 +740,12 @@ function onScroll() {
     animation = 0;
     requestLoad(false);
   });
+}
+
+function onInspectorScroll() {
+  if (lastScrollTop === scroller.scrollTop) return;
+  lastScrollTop = scroller.scrollTop;
+  onScroll();
 }
 
 function poll() {
@@ -743,11 +787,12 @@ watch(() => client.state.styleFile, () => {
 onMounted(() => {
   scroller = findScroller(frame.value);
   lastScrollerHeight = scroller?.clientHeight ?? -1;
-  scroller?.addEventListener("scroll", onScroll, { passive: true });
+  lastScrollTop = scroller?.scrollTop ?? 0;
+  scroller?.addEventListener("scroll", onInspectorScroll, { passive: true });
   const Observer = body.value?.ownerDocument.defaultView.ResizeObserver;
   if (Observer && scroller) {
-    resize = new Observer(() => {
-      const nextHeight = scroller.clientHeight;
+    resize = new Observer((entries) => {
+      const nextHeight = Math.round(entries[0]?.contentRect.height ?? scroller.clientHeight);
       if (nextHeight === lastScrollerHeight) return;
       lastScrollerHeight = nextHeight;
       onScroll();
@@ -755,9 +800,6 @@ onMounted(() => {
     resize.observe(scroller);
   }
   openStream();
-});
-onUpdated(() => {
-  syncAllSlots();
 });
 onBeforeUnmount(() => {
   alive = false;
@@ -769,7 +811,7 @@ onBeforeUnmount(() => {
     stream = null;
   }
   clearInterval(timer);
-  scroller?.removeEventListener("scroll", onScroll);
+  scroller?.removeEventListener("scroll", onInspectorScroll);
   resize?.disconnect();
   if (animation) cancelAnimationFrame(animation);
   if (binaryRaf) cancelAnimationFrame(binaryRaf);
@@ -781,14 +823,14 @@ onBeforeUnmount(() => {
     <h4>{{ t("section.table", { count: total }) }}</h4>
     <input ref="probe" class="table-probe" type="text" tabindex="-1" aria-hidden="true" />
     <span ref="probeLabel" class="table-column table-probe" aria-hidden="true" />
-    <div ref="headFrame" class="table-head-frame">
-      <div class="table-grid table-head" :style="{ gridTemplateColumns: gridColumns, width: contentWidth }">
+    <div class="table-head-frame" :style="{ width: contentWidth }">
+      <div class="table-grid table-head" :style="{ gridTemplateColumns: gridColumns }">
         <span class="table-index">#</span>
         <span v-for="column in columns" :key="column.name" class="table-column" :title="column.type">{{ column.name }}</span>
       </div>
     </div>
-    <div ref="frame" class="table-frame" @scroll="syncHead" @focusin="revealCell">
-      <div ref="body" class="table-body" :style="{ height: `${total * RowHeight}px`, width: contentWidth }">
+    <div ref="frame" class="table-frame" :style="{ width: contentWidth }" @focusin="revealCell">
+      <div ref="body" class="table-body" :style="{ height: `${total * RowHeight}px` }">
         <div
           v-for="(row, slotIndex) in slotRows"
           :key="slotIndex"
@@ -830,7 +872,7 @@ onBeforeUnmount(() => {
             @pointerdown.capture="onCellPointerDown(row, c)"
             @focusin="onCellFocusIn($event, row, c)"
             @focusout="onCellFocusOut($event, row, c)"
-            @keydown="onCellEditorKeydown($event, row, c)"
+            @keydown.capture="onCellEditorKeydown($event, row, c)"
           >
             <span v-if="!column.readable" class="readonly" :title="t('table.no_value', { type: column.type })">—</span>
             <span v-else-if="!hasData" class="readonly" />
@@ -854,7 +896,14 @@ onBeforeUnmount(() => {
               @gesture-end="endGesture(row, c)"
             />
             <div v-else-if="column.editable && isColorColumn(c, row)" class="color" :title="column.type">
-              <span class="swatch" aria-hidden="true" />
+              <button
+                type="button"
+                class="swatch table-color-trigger"
+                :data-focus-slot="`col:${c}:swatch`"
+                aria-haspopup="dialog"
+                @keydown="onCellButtonKeydown($event, row, c)"
+                @click="activateCell(row, c, $event.currentTarget)"
+              />
               <button
                 type="button"
                 class="table-cell-value"
