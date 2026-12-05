@@ -24,11 +24,20 @@ test("the client batches watches and delivers each value with its link and refer
             result: { stream: 7, snapshot: btoa("snap"), closed: false, exitCode: 0 },
           }),
         );
+      } else if (request.op === "dataOpen") {
+        queueMicrotask(() =>
+          this.receive({
+            req: request.req,
+            ok: true,
+            result: { stream: 19, supported: true },
+          }),
+        );
       } else {
         queueMicrotask(() => this.receive({ req: request.req, ok: true, result: {} }));
       }
     }
     receive(message) { this.onmessage({ data: JSON.stringify(message) }); }
+    receiveBinary(buffer) { this.onmessage({ data: buffer }); }
   };
 
   const { client } = await import("../src/client.js");
@@ -106,4 +115,54 @@ test("client.stream frames base64 I/O, decodes streamData/streamClosed, and re-o
 
   handle.close();
   assert.ok(activePeer.sent.some((r) => r.op === "streamClose" && r.panel === "term-1"));
+});
+
+test("client.dataStream dispatches binary data frames, sends dataAck, reconfigures, and re-opens on reconnect", async () => {
+  const { client } = await import("../src/client.js");
+  const received = [];
+  let closed = 0;
+  const ds = client.dataStream({
+    node: 42,
+    params: { first: 0, count: 4 },
+    hz: 60,
+    onData: (view, sequence) => received.push({ sequence, value: view.getFloat32(0, true) }),
+    onClosed: () => { closed += 1; },
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.ok(activePeer.sent.some((r) => r.op === "dataOpen" && r.node === 42));
+
+  const buf = new ArrayBuffer(32);
+  const hdr = new DataView(buf);
+  hdr.setUint32(0, 19, true);
+  hdr.setUint32(4, 4, true);
+  hdr.setUint32(12, 1, true);
+  hdr.setBigUint64(16, 5n, true);
+  hdr.setFloat32(24, 3.25, true);
+  activePeer.receiveBinary(buf);
+
+  assert.deepEqual(received, [{ sequence: 5, value: 3.25 }]);
+  assert.ok(activePeer.sent.some((r) => r.op === "dataAck" && r.stream === 19));
+
+  ds.configure({ first: 10, count: 8 }, 30);
+  await Promise.resolve();
+  assert.ok(activePeer.sent.some((r) => r.op === "dataConfigure" && r.stream === 19 && r.params.first === 10 && r.hz === 30));
+
+  const oldSetTimeout = globalThis.setTimeout;
+  let reconnect = null;
+  globalThis.setTimeout = (fn) => { reconnect = fn; };
+  try {
+    activePeer.onclose();
+    reconnect();
+    await activePeer.onopen();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.ok(activePeer.sent.some((r) => r.op === "dataOpen" && r.node === 42));
+  } finally {
+    globalThis.setTimeout = oldSetTimeout;
+  }
+
+  activePeer.receive({ event: "dataClosed", stream: 19 });
+  assert.equal(closed, 1);
+  ds.close();
 });

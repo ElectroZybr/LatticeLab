@@ -37,6 +37,8 @@ class Client {
   #streamIds = new Map();
   #terminalStreams = new Map(); // panel → { panel, source, cols, rows, onSnapshot, onData, onClosed, id, opened }
   #terminalStreamIds = new Map();
+  #dataStreams = new Set(); // { node, panel, source, params, hz, onData, onUnsupported, onClosed, id, closed }
+  #dataStreamIds = new Map();
   #connection = connectionFromLocation();
   #sharedFrames = false; // Electron takes frames in shared GPU buffers (window.wguiFrames)
   #lastStream = 0; // the newest stream id a reply named
@@ -200,9 +202,74 @@ class Client {
       .catch(() => {});
   }
 
-  // u32 stream, width, height, 0; u64 number; then the pixels.
-  #receiveFrame(buffer) {
+  // Unidirectional binary data stream (live tables, plots, telemetry): calls `onData(DataView, sequence)`.
+  dataStream({ node, panel, source, params = {}, hz = 60, onData, onUnsupported, onClosed } = {}) {
+    const entry = { node, panel, source, params, hz, onData, onUnsupported, onClosed, id: 0, closed: false };
+    this.#dataStreams.add(entry);
+    if (this.state.connected) this.#openDataStream(entry);
+    return {
+      configure: (nextParams, nextHz) => {
+        if (entry.closed) return;
+        if (nextParams !== undefined) entry.params = nextParams;
+        if (nextHz !== undefined) entry.hz = nextHz;
+        if (this.state.connected && entry.id) {
+          this.#send("dataConfigure", { stream: entry.id, params: entry.params, hz: entry.hz }).catch(() => {});
+        }
+      },
+      close: () => {
+        if (entry.closed) return;
+        entry.closed = true;
+        this.#dataStreams.delete(entry);
+        const id = entry.id;
+        entry.id = 0;
+        if (id) this.#dataStreamIds.delete(id);
+        if (this.state.connected && id) this.#send("dataClose", { stream: id }).catch(() => {});
+      },
+    };
+  }
+
+  #openDataStream(entry) {
+    if (!this.state.connected || entry.closed || !this.#dataStreams.has(entry)) return;
+    const payload = { params: entry.params, hz: entry.hz };
+    if (entry.node !== undefined) payload.node = entry.node;
+    else {
+      payload.panel = entry.panel;
+      if (entry.source) payload.source = entry.source;
+    }
+    this.#send("dataOpen", payload)
+      .then((reply) => {
+        if (entry.closed || !this.#dataStreams.has(entry)) {
+          if (reply?.stream && this.state.connected) this.#send("dataClose", { stream: reply.stream }).catch(() => {});
+          return;
+        }
+        if (!reply?.supported || !reply?.stream) {
+          entry.id = 0;
+          entry.onUnsupported?.();
+          return;
+        }
+        if (entry.id) this.#dataStreamIds.delete(entry.id);
+        entry.id = reply.stream;
+        this.#dataStreamIds.set(reply.stream, entry);
+      })
+      .catch(() => {
+        if (!entry.closed) entry.onUnsupported?.();
+      });
+  }
+
+  // u32 stream, a, b, kind (0 = frame, 1 = data); u64 number/sequence; then payload (8-byte aligned).
+  #receiveBinary(buffer) {
     const header = new DataView(buffer, 0, 24);
+    const kind = header.getUint32(12, true);
+    if (kind === 1) {
+      const id = header.getUint32(0, true);
+      const stream = this.#dataStreamIds.get(id);
+      if (!stream) return;
+      const size = header.getUint32(4, true);
+      const sequence = Number(header.getBigUint64(16, true));
+      if (this.state.connected) this.#send("dataAck", { stream: id }).catch(() => {});
+      stream.onData?.(new DataView(buffer, 24, size), sequence);
+      return;
+    }
     const stream = this.#streamIds.get(header.getUint32(0, true));
     stream?.onFrame({
       width: header.getUint32(4, true),
@@ -230,7 +297,7 @@ class Client {
     socket.binaryType = "arraybuffer";
     socket.onopen = () => this.#hello();
     socket.onmessage = (event) =>
-      typeof event.data === "string" ? this.#receive(JSON.parse(event.data)) : this.#receiveFrame(event.data);
+      typeof event.data === "string" ? this.#receive(JSON.parse(event.data)) : this.#receiveBinary(event.data);
     socket.onclose = () => this.#closed();
   }
 
@@ -253,6 +320,11 @@ class Client {
         entry.opened = false;
         this.#openTerminalStream(entry);
       }
+      this.#dataStreamIds.clear();
+      for (const entry of this.#dataStreams) {
+        entry.id = 0;
+        this.#openDataStream(entry);
+      }
     } catch (error) {
       this.#update({ error: error.message });
     }
@@ -268,6 +340,8 @@ class Client {
       entry.opened = false;
     }
     this.#terminalStreamIds.clear();
+    for (const entry of this.#dataStreams) entry.id = 0;
+    this.#dataStreamIds.clear();
     this.#update({ connected: false });
     setTimeout(() => this.#open(), ReconnectMs);
   }
@@ -287,6 +361,14 @@ class Client {
     if (message.event === "streamClosed") {
       const entry = this.#terminalStreamIds.get(message.stream);
       entry?.onClosed?.(message.exitCode ?? 0);
+      return;
+    }
+    if (message.event === "dataClosed") {
+      const entry = this.#dataStreamIds.get(message.stream);
+      if (!entry) return;
+      this.#dataStreamIds.delete(message.stream);
+      entry.id = 0;
+      entry.onClosed?.();
       return;
     }
     const pending = this.#requests.get(message.req);

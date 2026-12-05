@@ -20,10 +20,10 @@ public:
         // Positions and kinds: the working version, the next one, the published one and one being
         // delivered to readers.
         parts().add<Pos>({.buffers = 4});
-        parts().add<Vel>();
+        parts().add<Vel>({.buffers = 3});
         // The forces the step began with live to its end (Verlet's previous forces): three versions.
         parts().add<Force>({.buffers = 3});
-        parts().add<InvMass>();
+        parts().add<InvMass>({.buffers = 3});
         parts().add<DataId>({.buffers = 4});
     }
 };

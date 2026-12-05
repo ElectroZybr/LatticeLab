@@ -1,4 +1,5 @@
 #include "Bridge.hpp"
+#include "DataStream.hpp"
 #include "FrameSource.hpp"
 #include "GroupBounds.hpp"
 #include "HandleChannel.hpp"
@@ -16,6 +17,7 @@
 #include "Transport.hpp"
 
 #include <actions/ActionRouter.hpp>
+#include <lattice-tools/TableAPI.hpp>
 #include <stdio/FileVariants.hpp>
 #include <stdio/IOSubsystem.hpp>
 #include <stdio/Json.hpp>
@@ -44,6 +46,7 @@ using Clock = std::chrono::steady_clock;
 constexpr int ProtocolVersion = 2;
 constexpr double DefaultHz = 5;
 constexpr double MaxHz = 60;
+constexpr double MaxDataHz = 120;
 constexpr auto StructurePeriod = std::chrono::milliseconds(250);
 constexpr auto LocalePollPeriod = std::chrono::milliseconds(500);
 constexpr auto PeakPeriod = std::chrono::seconds(1);
@@ -84,10 +87,11 @@ struct Stream {
 
 constexpr std::string_view SourceType = "FrameSourceAPI";
 constexpr std::string_view TerminalType = "TerminalStreamAPI";
+constexpr std::string_view DataStreamType = "DataStreamAPI";
 // Frames the page may be behind by: one on the way, one waiting for its screen.
 constexpr int MaxUnshown = 2;
 constexpr auto IdlePeriod = std::chrono::milliseconds(16);
-// A frame message: u32 stream, width, height, 0; u64 number; then the pixels (little-endian).
+// A binary message: u32 stream, a, b, kind (0 = frame, 1 = data); u64 number/sequence; then payload (8-byte aligned).
 constexpr size_t FrameHeader = 24;
 
 std::string base64Encode(std::string_view input) {
@@ -148,6 +152,27 @@ struct TerminalLink {
     bool initialized = false;
     bool closedSent = false;
 };
+
+struct DataLink {
+    uint64_t client = 0;
+    uint32_t id = 0;
+    double hz = 60;
+    Clock::duration period{};
+    Clock::time_point next{};
+    int unshown = 0;
+    uint64_t sequence = 0;
+    uint64_t stamp = 0;
+    std::vector<std::byte> buffer;
+    NodeId node = Lattice::InvalidNodeId;
+    uint32_t generation = 0;
+    const Lattice::Table* table = nullptr;
+    uint32_t first = 0;
+    uint32_t count = 0;
+    std::string panel;
+    std::string source;
+    Lattice::BlueprintId implementation = Lattice::InvalidBlueprintId;
+    std::string paramsJson = "{}";
+};
 }
 
 struct Bridge::State {
@@ -163,6 +188,8 @@ struct Bridge::State {
     uint32_t nextStream = 1;
     std::unordered_map<std::string, TerminalLink> terminalStreams;
     uint32_t nextTerminalStream = 1;
+    std::unordered_map<uint32_t, DataLink> dataStreams;
+    uint32_t nextDataStream = 1;
     uint64_t revision = 0;
     std::string structure;
     json snapshot = json::object();
@@ -1463,6 +1490,25 @@ struct Bridge::State {
             terminalStreams.erase(request.at("panel").get<std::string>());
             return nullptr;
         }
+        if (op == "dataOpen") return openDataStream(id, request);
+        if (op == "dataConfigure") {
+            const auto streamId = request.at("stream").get<uint32_t>();
+            if (const auto found = dataStreams.find(streamId); found != dataStreams.end() && found->second.client == id)
+                configureDataLink(found->second, request);
+            return nullptr;
+        }
+        if (op == "dataAck") {
+            const auto streamId = request.at("stream").get<uint32_t>();
+            if (const auto found = dataStreams.find(streamId); found != dataStreams.end() && found->second.client == id)
+                found->second.unshown = std::max(0, found->second.unshown - 1);
+            return nullptr;
+        }
+        if (op == "dataClose") {
+            const auto streamId = request.at("stream").get<uint32_t>();
+            if (const auto found = dataStreams.find(streamId); found != dataStreams.end() && found->second.client == id)
+                dataStreams.erase(found);
+            return nullptr;
+        }
         if (op == "node") {
             const auto id = request.at("id").get<NodeId>();
             auto description = inspector.node(id);
@@ -1566,15 +1612,23 @@ struct Bridge::State {
         auto [found, opened] = streams.try_emplace(request.at("area").get<std::string>());
         auto& stream = found->second;
         if (opened) stream.id = nextStream++;
+        const auto width = request.at("width").get<uint32_t>();
+        const auto height = request.at("height").get<uint32_t>();
+        const bool panel = request.value("panel", false);
+        const bool shareable = request.value("shared", false);
+        const double hz = std::clamp(request.value("hz", 60.0), 10.0, 500.0);
+        const bool resized = opened || stream.client != client || stream.implementation != implementation ||
+                             stream.panel != panel || stream.shareable != shareable || stream.width != width ||
+                             stream.height != height;
         stream.implementation = implementation;
-        stream.panel = request.value("panel", false);
-        stream.shareable = request.value("shared", false);
+        stream.panel = panel;
+        stream.shareable = shareable;
         streamAreas[stream.id] = {found->first, stream.panel};
         stream.client = client;
-        stream.width = request.at("width").get<uint32_t>();
-        stream.height = request.at("height").get<uint32_t>();
-        stream.hz = std::clamp(request.value("hz", 60.0), 10.0, 500.0);
-        stream.sized = false;
+        stream.width = width;
+        stream.height = height;
+        stream.hz = hz;
+        if (resized) stream.sized = false;
         return json{{"stream", stream.id}};
     }
 
@@ -1693,6 +1747,136 @@ struct Bridge::State {
             } else if (!isClosed && link.closedSent) {
                 link.closedSent = false;
             }
+        }
+    }
+
+    Lattice::BlueprintId dataImplementation(const std::string& name) const {
+        const auto api = nodes.blueprints.find<DataStreamAPI>();
+        if (api != Lattice::InvalidBlueprintId)
+            for (const auto implementation : nodes.blueprints.implementations(api))
+                if (name.empty() || nodes.blueprints.get(implementation)->name == name) return implementation;
+        throw Failure(json{{"code", "NotFound"},
+                           {"message", name.empty() ? std::string("No package provides data streams")
+                                                    : std::format("No data stream '{}'", name)}});
+    }
+
+    DataStreamAPI* dataSource(const DataLink& link, bool build = false) const {
+        const auto at = findPanel(link.panel);
+        if (!at) return nullptr;
+        const auto api = nodes.blueprints.find<DataStreamAPI>();
+        const std::string name = link.source.empty() ? "data-" + link.panel : "data-" + link.panel + "-" + link.source;
+        if (build && !at->has(DataStreamType, name)) at->addImplementation(link.implementation, name);
+        return static_cast<DataStreamAPI*>(at->object(DataStreamType, name, api));
+    }
+
+    void configureDataLink(DataLink& link, const json& request) {
+        if (const auto hzIt = request.find("hz"); hzIt != request.end() && hzIt->is_number()) {
+            link.hz = std::clamp(hzIt->get<double>(), 1.0, MaxDataHz);
+            link.period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / link.hz));
+        }
+        const auto paramsIt = request.find("params");
+        if (paramsIt != request.end() && paramsIt->is_object()) {
+            if (link.table) {
+                if (const auto f = paramsIt->find("first"); f != paramsIt->end() && f->is_number_integer())
+                    link.first = static_cast<uint32_t>(std::max<int64_t>(0, f->get<int64_t>()));
+                if (const auto c = paramsIt->find("count"); c != paramsIt->end() && c->is_number_integer())
+                    link.count = static_cast<uint32_t>(std::max<int64_t>(0, c->get<int64_t>()));
+            } else {
+                link.paramsJson = paramsIt->dump();
+                if (auto* source = dataSource(link)) source->configure(link.paramsJson);
+            }
+        }
+        link.stamp = 0;
+        link.next = {};
+    }
+
+    json openDataStream(uint64_t client, const json& request) {
+        DataLink link;
+        link.client = client;
+        link.id = nextDataStream++;
+        link.hz = std::clamp(request.value("hz", MaxHz), 1.0, MaxDataHz);
+        link.period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / link.hz));
+        const auto params = request.value("params", json::object());
+
+        if (request.contains("node")) {
+            const auto nodeId = request.at("node").get<NodeId>();
+            const auto* node = nodes.registry.get(nodeId);
+            if (!node || node->state != NodeState::Active)
+                throw Failure(json{{"code", "NotFound"}, {"message", std::format("No node #{}", nodeId)}});
+            const auto viewId = nodes.exports.find(nodeId, "view");
+            if (viewId == Lattice::InvalidExportId) return json{{"stream", 0}, {"supported", false}};
+            Lattice::ActionContext ctx{nodeId};
+            nodes.exports.invoke(viewId, ctx, {});
+            if (ctx.output().empty() || !std::holds_alternative<Lattice::ActionView>(ctx.output().front()))
+                return json{{"stream", 0}, {"supported", false}};
+            const auto& view = std::get<Lattice::ActionView>(ctx.output().front());
+            if (!view.is<Lattice::Table>()) return json{{"stream", 0}, {"supported", false}};
+            const auto* table = &view.as<Lattice::Table>();
+            link.node = nodeId;
+            link.generation = nodes.registry.generation(nodeId);
+            link.table = table;
+            link.first = static_cast<uint32_t>(std::max<int64_t>(0, params.value("first", int64_t{0})));
+            link.count = static_cast<uint32_t>(std::max<int64_t>(0, params.value("count", int64_t{32})));
+
+            std::vector<std::byte> probe;
+            uint64_t probeStamp = 0;
+            if (!table->readBinaryWindow(link.first, std::min<uint32_t>(link.count, 1u), probe, probeStamp))
+                return json{{"stream", 0}, {"supported", false}};
+        } else {
+            link.panel = request.at("panel").get<std::string>();
+            link.source = request.value("source", std::string{});
+            link.implementation = dataImplementation(link.source);
+            link.paramsJson = params.dump();
+            if (auto* source = dataSource(link, true))
+                source->configure(link.paramsJson);
+            else
+                return json{{"stream", 0}, {"supported", false}};
+        }
+
+        const uint32_t id = link.id;
+        dataStreams.emplace(id, std::move(link));
+        return json{{"stream", id}, {"supported", true}};
+    }
+
+    void pushDataStreams() {
+        const auto now = Clock::now();
+        for (auto it = dataStreams.begin(); it != dataStreams.end();) {
+            auto& link = it->second;
+            bool alive = true;
+            bool ok = true;
+            if (link.table) {
+                const auto* node = nodes.registry.get(link.node);
+                alive =
+                    node && node->state == NodeState::Active && nodes.registry.generation(link.node) == link.generation;
+                if (alive && link.unshown < MaxUnshown && now >= link.next) {
+                    link.next = now + link.period;
+                    ok = link.table->readBinaryWindow(link.first, link.count, link.buffer, link.stamp);
+                }
+            } else {
+                auto* source = dataSource(link);
+                alive = source != nullptr;
+                if (alive && link.unshown < MaxUnshown && now >= link.next) {
+                    link.next = now + link.period;
+                    ok = source->poll(link.buffer, link.stamp);
+                }
+            }
+            if (!alive || !ok) {
+                send(link.client, json{{"event", "dataClosed"}, {"stream", link.id}});
+                it = dataStreams.erase(it);
+                continue;
+            }
+            if (!link.buffer.empty()) {
+                ++link.sequence;
+                std::string message(FrameHeader + link.buffer.size(), '\0');
+                const uint32_t header[4]{link.id, static_cast<uint32_t>(link.buffer.size()), 0u, 1u};
+                std::memcpy(message.data(), header, sizeof(header));
+                std::memcpy(message.data() + sizeof(header), &link.sequence, sizeof(link.sequence));
+                std::memcpy(message.data() + FrameHeader, link.buffer.data(), link.buffer.size());
+                transport.sendBinary(link.client, std::move(message));
+                ++link.unshown;
+                link.buffer.clear();
+            }
+            ++it;
         }
     }
 
@@ -2031,11 +2215,13 @@ void Bridge::frame() {
     state_->input.beginFrame();
     state_->returnBuffers();
     state_->pushFrames();
+    state_->pushDataStreams();
 }
 
 std::chrono::steady_clock::duration Bridge::period() const {
     double hz = 0;
     for (const auto& [name, stream] : state_->streams) hz = std::max(hz, stream.hz);
+    for (const auto& [id, stream] : state_->dataStreams) hz = std::max(hz, stream.hz);
     return hz > 0 ? std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / hz))
                   : Clock::duration(IdlePeriod);
 }
@@ -2063,6 +2249,7 @@ void Bridge::tick() {
             });
             std::erase_if(state_->terminalStreams,
                           [&](const auto& entry) { return entry.second.client == event.client; });
+            std::erase_if(state_->dataStreams, [&](const auto& entry) { return entry.second.client == event.client; });
             if (state_->clients.empty()) state_->input.releaseAll();
         } else if (const auto client = state_->clients.find(event.client); client != state_->clients.end()) {
             if (state_->snapshot.empty()) state_->publishStructure(start, snapPx);

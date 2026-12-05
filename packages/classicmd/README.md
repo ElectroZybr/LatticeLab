@@ -7,7 +7,7 @@ ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <st
 ├── Queue:commands             очередь потока симуляции
 ├── Team:threads               потоки cpu0 для стадий шага: workers (0 — по одному на ядро), grain — строк на поток
 ├── AtomData:data              Data::Rows — справочник элементов: одно поле, Table (view/addRow)
-├── Atoms:atoms                поля частей (4 части): Pos, Vel, Force, InvMass, DataId
+├── Atoms:atoms                поля частей (4 части): Pos, Vel, Force, InvMass, DataId; экспорты таблицы (TableAdapter)
 ├── space                      Boundaries::Cpu::Domain: SDF-форма сосуда (shape); коробка и периодичность — из формы
 │   └── laws                   Boundaries::Cpu::WallLaws: law ∈ {hard, soft, open}; hard — restitution [0..1], soft — stiffness, range, exponent
 ├── interactions               стадии между половинами интегратора, по порядку дерева

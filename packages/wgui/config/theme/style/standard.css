@@ -76,8 +76,14 @@
   code { font-family: var(--font-mono); }
   ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
-  * { --scroll-thumb: transparent; transition: --scroll-thumb 0.8s ease-out; }
-  *:hover { --scroll-thumb: var(--scroll-thumb-hover); transition-duration: 0.3s; }
+  :is(.wgui-panel-content, .floating-panel, .wgui-context-menu, .titlebar-menu-list, .tree-list, .tree-panel .pending, .inspector, .table-frame, .terminal-viewport, textarea, pre) {
+    --scroll-thumb: transparent;
+    transition: --scroll-thumb 0.8s ease-out;
+  }
+  :is(.wgui-panel-content, .floating-panel, .wgui-context-menu, .titlebar-menu-list, .tree-list, .tree-panel .pending, .inspector, .table-frame, .terminal-viewport, textarea, pre):hover {
+    --scroll-thumb: var(--scroll-thumb-hover);
+    transition-duration: 0.3s;
+  }
   ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: 4px; }
   .titlebar {
     gap: 12px; font-size: 12px;

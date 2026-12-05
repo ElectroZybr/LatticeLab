@@ -180,7 +180,7 @@
 }
 .editor-settings .error { grid-column: 1 / -1; margin: 0; color: var(--danger); }
 
-.color input[type="text"] { flex: 1; width: 0; }
+.color :is(input[type="text"], .table-cell-value) { flex: 1; width: 0; }
 .color span.swatch { box-sizing: border-box; cursor: default; }
 
 .arguments input { flex: 1; width: 0; }
@@ -334,8 +334,11 @@
 .inspector-table .table-column {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 9px; font-size: 11.5px;
 }
-.inspector-table .table-body { position: relative; }
-.inspector-table .table-row { position: absolute; left: 0; right: 0; scroll-margin-top: 26px; }
+.inspector-table .table-body { position: relative; contain: layout style; }
+.inspector-table .table-row {
+  position: absolute; top: 0; left: 0; right: 0; scroll-margin-top: 26px;
+  will-change: transform; contain: layout style;
+}
 .inspector-table .table-row:focus-within { z-index: 1; }
 .inspector-table .table-probe { position: absolute; width: 0; padding: 0; border: 0; visibility: hidden; pointer-events: none; }
 .inspector-table .table-revert {
@@ -349,11 +352,23 @@
 .inspector-table .table-cell .readonly {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 4px; color: var(--text-secondary);
 }
-.inspector-table .table-cell.invalid input[type="text"] { border-color: var(--danger); }
+.inspector-table .table-cell-value {
+  box-sizing: border-box; font: inherit; line-height: normal; text-align: left;
+  padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-secondary); color: var(--text); outline: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  cursor: text; transition: border-color 0.12s;
+}
+.inspector-table .table-cell-value.numeric { cursor: ew-resize; }
+:where(:root:not([data-input-mode="keyboard"])) .inspector-table .table-cell-value:hover:not(:disabled) {
+  border-color: var(--border); background: var(--bg-secondary); color: var(--text);
+}
+.inspector-table .table-cell-value:focus { border-color: var(--accent); outline: none; }
+.inspector-table .table-cell.invalid :is(input[type="text"], .table-cell-value) { border-color: var(--danger); }
 .inspector-table .table-error { margin: 4px 0 0; font-size: 11.5px; color: var(--danger); }
 
-.revert-preview :is(input[type="text"], input[type="number"], .swatch, .wgui-select),
-:is(.row .value, .inspector-table .table-cell).revert-preview :is(input[type="text"], .swatch, .wgui-select) {
+.revert-preview :is(input[type="text"], input[type="number"], .swatch, .wgui-select, .table-cell-value),
+:is(.row .value, .inspector-table .table-cell).revert-preview :is(input[type="text"], .swatch, .wgui-select, .table-cell-value) {
   border-color: var(--warning);
 }
 .revert-preview input[type="checkbox"] { outline: 1px solid var(--warning); outline-offset: 1px; }

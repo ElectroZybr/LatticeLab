@@ -54,9 +54,9 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     auto* stages = static_cast<Pipeline*>(nodes.factory.resolve(step, runtime.blueprints.id<Pipeline>()));
     REQUIRE((stages && stages->size() == 2), "configure gave the step the integrator and publication");
     // Published versions reach their replica when the CPU device is served (maintain).
-    const auto published = [&] {
+    const auto published = [&](size_t part = 0) {
         auto& publication = publisher->particles();
-        const auto latest = publication.source(publication.fields().front(), 0).latest();
+        const auto latest = publication.source(publication.fields().front(), part).latest();
         return latest ? std::optional(latest->stamp()) : std::nullopt;
     };
     nodes.ops.maintain();
@@ -81,5 +81,29 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
              writes(4 * 4) == std::vector<std::string_view>{"Force"} &&
              writes(5 * 4) == std::vector<std::string_view>{"Vel"}),
             "the first half first, pairs before the second half, the second half last");
+
+    const auto atomsNode = nodes.registry.find("atoms", branch, runtime.blueprints.id<ClassicMD::Atoms>());
+    REQUIRE(atomsNode != InvalidNodeId);
+    const auto callAtoms = [&](std::string_view name, std::vector<Value> args) {
+        ActionContext ctx{atomsNode};
+        nodes.exports.invoke(nodes.exports.find(atomsNode, name), ctx, args);
+        return std::get<Value>(ctx.output().front());
+    };
+    const auto cols = callAtoms("columns", {}).get<Array>();
+    REQUIRE((cols.size() == 11 && cols.front().get<Object>().at("name").get<std::string>() == "x" &&
+             cols.back().get<Object>().at("name").get<std::string>() == "DataId"));
+    const auto window = callAtoms("rows", {Value{int64_t{248}}, Value{int64_t{5}}}).get<Object>();
+    REQUIRE((window.at("total").get<int64_t>() == 1000 && window.at("rows").get<Array>().size() == 5));
+    const auto beforeEdit = published(1);
+    {
+        ActionContext ctx{atomsNode};
+        const std::vector<Value> args{Value{int64_t{251}}, Value{"x"}, Value{1.25}};
+        nodes.exports.invoke(nodes.exports.find(atomsNode, "set"), ctx, args);
+    }
+    nodes.ops.maintain();
+    REQUIRE((published(1) && published(1) != beforeEdit), "editing an atom publishes immediately without stepping");
+    const auto edited = callAtoms("rows", {Value{int64_t{251}}, Value{int64_t{1}}}).get<Object>();
+    REQUIRE(edited.at("rows").get<Array>()[0].get<Array>()[0].get<double>() == 1.25);
+
     nodes.ops.destroyBranch(root);
 }

@@ -1884,3 +1884,26 @@ TEST(Serialization_tableWithFileVariantsDefersAndClearsOnSwitch, Lattice::Fixtur
     CHECK(panel->cell(1, 0).get<std::string>() == "F2");
     CHECK(serializer.overrides().at("tables").require<Object>().empty());
 }
+
+TEST(Serialization_ignoresAdapterTableWithoutBlueprint, Lattice::Fixture) {
+    SerializerFixture f(LAB_ROOT);
+    auto& nodes = f.runtime.nodes;
+    struct StateOwner { int tag = 0; };
+    auto backing = std::make_shared<Lattice::BasicTable>();
+    backing->addColumn<float>("x");
+    backing->addRows(2);
+    auto stateNode = NodeBuild{f.root, nodes}.emplace<StateOwner>("atoms");
+    Lattice::exportTable(stateNode, backing);
+
+    loadProject(f, LAB_ROOT);
+    const auto setExport = nodes.exports.find(stateNode.id(), "set");
+    REQUIRE(setExport != InvalidExportId);
+    ActionContext ctx{stateNode.id()};
+    const std::vector<Value> args{Value{int64_t{0}}, Value{"x"}, Value{3.5}};
+    nodes.exports.invoke(setExport, ctx, args);
+
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    CHECK(backing->cell(0, 0).get<double>() == 3.5);
+    CHECK(serializer.overrides().at("tables").require<Object>().empty());
+    CHECK(serializer.overrides().at("modified").require<Object>().empty());
+}

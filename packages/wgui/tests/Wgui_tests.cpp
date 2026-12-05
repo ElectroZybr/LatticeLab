@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <glm/glm.hpp>
 #include <ixwebsocket/IXWebSocket.h>
 #include <memory>
@@ -43,6 +44,7 @@ struct Peer {
     std::atomic<bool> open = false, closed = false;
     std::mutex mutex;
     std::vector<std::string> messages;
+    std::vector<std::string> binaries;
 
     Peer(uint16_t port, const std::string& token, const std::string& origin = "wgui://app") {
         socket.setExtraHeaders({{"Origin", origin}});
@@ -51,9 +53,12 @@ struct Peer {
         socket.setOnMessageCallback([this](const ix::WebSocketMessagePtr& message) {
             if (message->type == ix::WebSocketMessageType::Open) open = true;
             if (message->type == ix::WebSocketMessageType::Close) closed = true;
-            if (message->type == ix::WebSocketMessageType::Message && !message->binary) {
+            if (message->type == ix::WebSocketMessageType::Message) {
                 std::lock_guard lock(mutex);
-                messages.push_back(message->str);
+                if (message->binary)
+                    binaries.push_back(message->str);
+                else
+                    messages.push_back(message->str);
             }
         });
         socket.start();
@@ -68,6 +73,15 @@ struct Peer {
         std::vector<nlohmann::json> result;
         for (const auto& text : copy) result.push_back(nlohmann::json::parse(text));
         return result;
+    }
+
+    std::vector<std::string> takeBinary() {
+        std::vector<std::string> copy;
+        {
+            std::lock_guard lock(mutex);
+            copy.swap(binaries);
+        }
+        return copy;
     }
 };
 
@@ -368,4 +382,173 @@ TEST(Wgui_BridgeStreamsTerminalBytesAndKeepsNodeUntilPanelRemoved, Lattice::Fixt
 
     peer.socket.stop();
     runtime.nodes.ops.destroyBranch(rootId);
+}
+
+TEST(Wgui_data_stream_binary_table, Lattice::Fixture) {
+    struct LiveTable final : Lattice::Table {
+        std::vector<float> values{1.0f, 2.0f, 3.0f, 4.0f};
+        uint64_t version = 1;
+        Lattice::TableType colType = Lattice::tableType<float>();
+
+        size_t rows() const noexcept override { return values.size(); }
+        size_t columns() const noexcept override { return 1; }
+        Lattice::ColumnView column(size_t index) const override {
+            if (index != 0) throw Lattice::Exception<Lattice::Table>("bad column");
+            return {"x", colType, values.data(), values.size(), false};
+        }
+        void resize(size_t n) override {
+            values.resize(n);
+            ++version;
+        }
+        bool readBinaryWindow(size_t first, size_t count, std::vector<std::byte>& out, uint64_t& stamp) const override {
+            const size_t begin = std::min(first, values.size());
+            const size_t n = std::min(count, values.size() - begin);
+            const uint64_t next = (version << 32) ^ (uint64_t(begin) << 16) ^ uint64_t(n);
+            if (stamp != 0 && stamp == next) {
+                out.clear();
+                return true;
+            }
+            stamp = next;
+            const size_t headerBytes = 24;
+            const size_t payloadBytes = ((n * sizeof(float)) + 7) & ~size_t{7};
+            out.assign(headerBytes + payloadBytes, std::byte{0});
+            const uint32_t words[4]{static_cast<uint32_t>(values.size()), static_cast<uint32_t>(begin),
+                                    static_cast<uint32_t>(n), 1u};
+            std::memcpy(out.data(), words, sizeof(words));
+            out[16] = static_cast<std::byte>(Lattice::BinaryColumnType::F32);
+            if (n > 0) std::memcpy(out.data() + headerBytes, values.data() + begin, n * sizeof(float));
+            return true;
+        }
+
+    protected:
+        void* mutableElement(size_t /*col*/, size_t row) override { return &values.at(row); }
+    };
+
+    Lattice::Context runtime;
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Panel, composeTestPanel>("Panel"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Group, composeTestGroup>("Group"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Window, composeTestWindow>("Window"), "Wgui");
+    const auto dataRoot = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Data");
+    Lattice::NodeId tableNode = Lattice::InvalidNodeId;
+    LiveTable* liveTable = nullptr;
+    {
+        ::NodeBuild parent{dataRoot, runtime.nodes};
+        auto node = parent.emplace<LiveTable, Lattice::Table>("live");
+        liveTable = node.operator->();
+        Lattice::exportTable(node);
+        tableNode = node.id();
+    }
+
+    const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Wgui");
+    ActionRouter router(ExportsView(runtime.nodes), rootId);
+    Wgui::PageInput input;
+    Wgui::Bridge bridge(runtime.nodes, rootId, router, input);
+
+    const std::string url = bridge.url();
+    const uint16_t port = static_cast<uint16_t>(std::stoul(url.substr(url.rfind(':') + 1)));
+    Peer peer(port, bridge.token());
+    REQUIRE(eventually([&] {
+        bridge.tick();
+        return peer.open.load();
+    }));
+
+    const auto sendReq = [&](nlohmann::json msg) { peer.socket.sendText(msg.dump()); };
+    const auto waitReply = [&](int reqId) {
+        nlohmann::json found;
+        REQUIRE(eventually([&] {
+            bridge.tick();
+            for (const auto& msg : peer.takeJson()) {
+                if (msg.contains("req") && msg["req"] == reqId) {
+                    found = msg;
+                    return true;
+                }
+            }
+            return false;
+        }));
+        return found;
+    };
+
+    sendReq({{"req", 1}, {"op", "hello"}, {"protocol", 2}});
+    REQUIRE(waitReply(1).at("ok") == true);
+
+    sendReq(
+        {{"req", 2}, {"op", "dataOpen"}, {"node", tableNode}, {"params", {{"first", 1}, {"count", 2}}}, {"hz", 60}});
+    const auto openReply = waitReply(2);
+    REQUIRE(openReply.at("ok") == true);
+    REQUIRE(openReply.at("result").at("supported") == true);
+    const uint32_t streamId = openReply.at("result").at("stream");
+    REQUIRE(streamId > 0);
+    CHECK(bridge.period() <= std::chrono::milliseconds(17));
+
+    // Initial binary packet arrives on frame().
+    std::vector<std::string> packets;
+    REQUIRE(eventually([&] {
+        bridge.tick();
+        bridge.frame();
+        auto next = peer.takeBinary();
+        packets.insert(packets.end(), next.begin(), next.end());
+        return !packets.empty();
+    }));
+    REQUIRE(packets.size() == 1);
+    {
+        const auto& pkt = packets[0];
+        REQUIRE(pkt.size() >= 24 + 24 + 8);
+        uint32_t hdr[4]{};
+        std::memcpy(hdr, pkt.data(), sizeof(hdr));
+        CHECK((hdr[0] == streamId && hdr[3] == 1u));
+        uint64_t seq = 0;
+        std::memcpy(&seq, pkt.data() + 16, sizeof(seq));
+        CHECK(seq == 1u);
+        float f0 = 0, f1 = 0;
+        std::memcpy(&f0, pkt.data() + 48, 4);
+        std::memcpy(&f1, pkt.data() + 52, 4);
+        CHECK((f0 == 2.0f && f1 == 3.0f));
+    }
+
+    // Unchanged stamp emits no duplicate packet.
+    std::this_thread::sleep_for(25ms);
+    bridge.tick();
+    bridge.frame();
+    CHECK(peer.takeBinary().empty());
+
+    // Ack + mutate sends updated payload.
+    sendReq({{"req", 3}, {"op", "dataAck"}, {"stream", streamId}});
+    REQUIRE(waitReply(3).at("ok") == true);
+    liveTable->values[2] = 99.5f;
+    ++liveTable->version;
+    packets.clear();
+    REQUIRE(eventually([&] {
+        bridge.tick();
+        bridge.frame();
+        auto next = peer.takeBinary();
+        packets.insert(packets.end(), next.begin(), next.end());
+        return !packets.empty();
+    }));
+    float updated = 0;
+    std::memcpy(&updated, packets[0].data() + 52, 4);
+    CHECK(updated == 99.5f);
+
+    // Reconfigure window forces fresh frame for the new window.
+    sendReq({{"req", 4}, {"op", "dataAck"}, {"stream", streamId}});
+    REQUIRE(waitReply(4).at("ok") == true);
+    sendReq({{"req", 5}, {"op", "dataConfigure"}, {"stream", streamId}, {"params", {{"first", 3}, {"count", 1}}}});
+    REQUIRE(waitReply(5).at("ok") == true);
+    packets.clear();
+    REQUIRE(eventually([&] {
+        bridge.tick();
+        bridge.frame();
+        auto next = peer.takeBinary();
+        packets.insert(packets.end(), next.begin(), next.end());
+        return !packets.empty();
+    }));
+    float row3 = 0;
+    std::memcpy(&row3, packets[0].data() + 48, 4);
+    CHECK(row3 == 4.0f);
+
+    sendReq({{"req", 6}, {"op", "dataClose"}, {"stream", streamId}});
+    REQUIRE(waitReply(6).at("ok") == true);
+
+    peer.socket.stop();
+    runtime.nodes.ops.destroyBranch(rootId);
+    runtime.nodes.ops.destroyBranch(dataRoot);
 }

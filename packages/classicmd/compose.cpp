@@ -6,6 +6,7 @@
 #include <classicmd/AtomData.hpp>
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
+#include <data/TableAdapter.hpp>
 #include <expected>
 #include <forcefieldscpu/Stages.hpp>
 #include <integrators/Stages.hpp>
@@ -134,16 +135,16 @@ auto composeStep(NodeBuild step, Machine::CpuDevice& host, const ObjectBuild<Cla
         .executeOn(commands);
     auto publish = step.branch("publish");
     auto& memory = host.memory().provider();
-    publish
-        .emplaceShared<ParticleDynamics::ParticleSource<ClassicMD::DataId>, ParticleDynamics::ParticleSourceAPI,
-                       PipelineAPI>("particles", atoms, host.memory(), &data->table())
-        .executeOn(commands);
+    auto particles =
+        publish.emplaceShared<ParticleDynamics::ParticleSource<ClassicMD::DataId>, ParticleDynamics::ParticleSourceAPI,
+                              PipelineAPI>("particles", atoms, host.memory(), &data->table());
+    particles.executeOn(commands);
     publish
         .emplaceShared<Boundaries::Cpu::BoundaryPublisher, Boundaries::BoundarySourceAPI, PipelineAPI>("boundaries",
                                                                                                        space, memory)
         .executeOn(commands);
     publish.construct<Pipeline, PipelineAPI>();
-    return step.construct<Pipeline, PipelineAPI>();
+    return std::pair{step.construct<Pipeline, PipelineAPI>(), particles.ref()};
 }
 
 // The branch object is the loop that steps it, run as the branch service; `run <steps>` is
@@ -197,7 +198,10 @@ extern "C" void compose(NodeBuild root) {
     // Временно, до генераторов: атомы не ближе размера атома (σ 0.2) друг к другу.
     ClassicMD::fillRegion(*atoms, host->memory(), *space, AtomCount, 0.05f, 1.0f, 0.2f);
     composeInteractions(root.branch("interactions"), atoms, space, laws, commands);
-    auto step = composeStep(root.branch("step"), *host, atoms, data, space, threads, commands);
+    auto [step, particles] = composeStep(root.branch("step"), *host, atoms, data, space, threads, commands);
+    Lattice::exportTable(atoms, std::make_shared<Data::TableAdapter>(atoms->parts(), host->memory(), [particles] {
+                             if (particles) particles->run();
+                         }));
     composeLoop(root, step, commands);
 }
 

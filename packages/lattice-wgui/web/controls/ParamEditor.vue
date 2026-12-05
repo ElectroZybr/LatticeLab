@@ -47,7 +47,7 @@ const forward = (...args) => emit("commit", ...args);
   <input v-else-if="type === 'bool'" type="checkbox" :title="linkTitle" :checked="!!value" @change="emit('commit', $event.target.checked)" />
   <div v-else-if="isNumeric(type)" :class="{ vector: size, range: percent }">
     <NumberSlider
-      v-if="isScalar(type)"
+      v-if="percent > 0"
       :value="value"
       :min="rules.min"
       :max="rules.max"

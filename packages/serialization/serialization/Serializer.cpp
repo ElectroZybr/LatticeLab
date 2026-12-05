@@ -455,6 +455,7 @@ void Serializer::onMutation(const MutationEvent& event) {
     const auto* node = nodes_.registry.get(cell->node);
     if (!node || node->state != NodeState::Active || nodes_.registry.generation(cell->node) != cell->generation) return;
     if (!nodes_.ops.isUnder(cell->node, root_)) return;
+    if (!table(cell->node)) return;
     if (isNullValue(cell->before) || isNullValue(cell->after)) return;
 
     auto& entry = tableOverrides_[cell->node];
