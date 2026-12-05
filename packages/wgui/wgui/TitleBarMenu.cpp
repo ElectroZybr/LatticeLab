@@ -25,6 +25,7 @@ public:
         : nodes_(nodes), tree_(nodes), exports_(nodes), describeLink_(describeLink), panelViews_(panelViews) {}
 
     json categories(NodeId bar) const;
+    json actions(NodeId bar) const;
 
 private:
     Lattice::NodeSystem& nodes_;
@@ -45,8 +46,10 @@ private:
     }
 
     json section(NodeId node, const std::string& name) const;
+    json actionButton(NodeId node, const std::string& name) const;
     json linkedParameter(NodeId node, bool toggle, const std::string& defaultLocale = {}) const;
     json panelMenu(NodeId node, const std::string& name) const;
+    Lattice::ExportId target(NodeId from, std::string_view path, Lattice::ExportKind kind) const;
 };
 
 json MenuProjection::linkedParameter(NodeId node, bool toggle, const std::string& defaultLocale) const {
@@ -101,6 +104,7 @@ json MenuProjection::panelMenu(NodeId node, const std::string& name) const {
 
 json MenuProjection::section(NodeId node, const std::string& name) const {
     const auto group = nodes_.blueprints.find("TitleBarGroup");
+    const auto action = nodes_.blueprints.find("TitleBarAction");
     const auto choice = nodes_.blueprints.find("TitleBarChoice");
     const auto toggle = nodes_.blueprints.find("TitleBarToggle");
     const auto toggles = nodes_.blueprints.find("TitleBarToggles");
@@ -114,6 +118,8 @@ json MenuProjection::section(NodeId node, const std::string& name) const {
         if (info.state != NodeState::Active) continue;
         if (info.blueprint == group) {
             append(section(child, info.name));
+        } else if (info.blueprint == action) {
+            append(actionButton(child, info.name));
         } else if (info.blueprint == choice || info.blueprint == toggle) {
             append(linkedParameter(child, info.blueprint == toggle));
         } else if (info.blueprint == toggles) {
@@ -141,11 +147,69 @@ json MenuProjection::categories(NodeId bar) const {
     return result;
 }
 
+Lattice::ExportId MenuProjection::target(NodeId from, std::string_view path, Lattice::ExportKind kind) const {
+    if (!path.starts_with('/')) return Lattice::InvalidExportId;
+    const auto slash = path.rfind('/');
+    const auto owner = slash == 0 ? tree_.root(from) : resolveTitleBarNode(tree_, from, path.substr(0, slash));
+    if (owner == Lattice::InvalidNodeId) return Lattice::InvalidExportId;
+    const auto id = nodes_.exports.find(owner, path.substr(slash + 1));
+    return exports_.kind(id) == kind ? id : Lattice::InvalidExportId;
 }
 
-json titleBarCategories(Lattice::NodeSystem& nodes, Lattice::NodeId bar, const TitleBarLinkDescription& describeLink,
-                        const json& panelViews) {
-    return MenuProjection{nodes, describeLink, panelViews}.categories(bar);
+json MenuProjection::actionButton(NodeId node, const std::string& name) const {
+    const auto action = target(node, text(node, "action"), Lattice::ExportKind::Action);
+    if (action == Lattice::InvalidExportId || exports_.requiredArguments(action) != 0) return nullptr;
+    auto label = text(node, "label");
+    if (label.empty()) label = name;
+    json button{{"id", node},
+                {"kind", "action"},
+                {"export", action},
+                {"label", std::move(label)},
+                {"fallback", name},
+                {"locale", text(node, "locale")},
+                {"icon", text(node, "icon")}};
+    if (const auto path = text(node, "enabledBy"); !path.empty()) {
+        const auto flag = target(node, path, Lattice::ExportKind::Param);
+        button["enabledBy"] = flag == Lattice::InvalidExportId ? json(nullptr) : json(flag);
+    }
+    return button;
+}
+
+json MenuProjection::actions(NodeId bar) const {
+    const auto type = nodes_.blueprints.find("TitleBarAction");
+    auto result = json::array();
+    for (const auto child : tree_.children(bar)) {
+        const auto info = tree_.info(child);
+        if (info.state != NodeState::Active || info.blueprint != type) continue;
+        if (auto item = actionButton(child, info.name); !item.is_null()) result.push_back(std::move(item));
+    }
+    return result;
+}
+
+}
+
+Lattice::NodeId resolveTitleBarNode(const Lattice::TreeView& tree, Lattice::NodeId from, std::string_view path) {
+    if (!path.starts_with('/')) return Lattice::InvalidNodeId;
+    auto node = tree.root(from);
+    while (true) {
+        path.remove_prefix(1);
+        const auto separator = path.find('/');
+        const auto segment = path.substr(0, separator);
+        const auto children = tree.children(node);
+        const auto found = std::ranges::find_if(children, [&](auto child) {
+            return tree.label(child) == segment && tree.info(child).state == NodeState::Active;
+        });
+        if (found == children.end()) return Lattice::InvalidNodeId;
+        node = *found;
+        if (separator == std::string_view::npos) return node;
+        path.remove_prefix(separator);
+    }
+}
+
+json titleBarContents(Lattice::NodeSystem& nodes, Lattice::NodeId bar, const TitleBarLinkDescription& describeLink,
+                      const json& panelViews) {
+    const MenuProjection projection{nodes, describeLink, panelViews};
+    return {{"categories", projection.categories(bar)}, {"actions", projection.actions(bar)}};
 }
 
 }

@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { underlay } from "./registry.js";
 import { useClient } from "./useClient.js";
 import FrameView from "./FrameView.vue";
+import TitleBarAction from "./TitleBarAction.vue";
 import TitleBarMenu from "./TitleBarMenu.vue";
 import WindowControls from "./WindowControls.vue";
 
@@ -60,7 +61,8 @@ watch(() => openCategory.value !== null, (open, _, cleanup) => {
           @update:expanded="setCategory(category.id, $event)" />
       </div>
     </div>
-    <div v-if="titleBar?.widgets.length" class="titlebar-items titlebar-center">
+    <div v-if="titleBar && (titleBar.actions.length || titleBar.widgets.length)" class="titlebar-items titlebar-center">
+      <TitleBarAction v-for="action in titleBar.actions" :key="action.id" :action="action" :ready="context.ready" />
       <div v-for="item in titleBar.widgets" :key="item.id" :data-wgui-package="item.packageName" :data-wgui-titlebar-item="item.id">
         <component :is="item.view" :context="{ ...context, widgetId: item.id }" />
       </div>

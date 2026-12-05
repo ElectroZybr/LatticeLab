@@ -7,7 +7,7 @@ import WindowControls from "./WindowControls.vue";
 import PanelTab from "./PanelTab.vue";
 import AreaLayer from "./AreaLayer.vue";
 import ContextMenu from "./controls/ContextMenu.vue";
-import { activeContextMenu, closeContextMenu, isContextMenuOpen, isEditableElement, watchContextMenu } from "./controls/contextMenu.js";
+import { activeContextMenu, closeContextMenu, isContextMenuOpen, isEditableElement, openContextMenu, watchContextMenu } from "./controls/contextMenu.js";
 import { syncRouterBinds, watchWebKeybinds } from "./controls/keybinds.js";
 import { client } from "./client.js";
 import { createAreaDock } from "./areaDock.js";
@@ -28,7 +28,7 @@ import {
 import { areaSides, inferAreaLinks, updateAreaLinks } from "./areaLinks.js";
 import { scaleAreas } from "./areas.js";
 import { boxesOverlap, fillGroupBoxes, layoutGrid, layoutWindows, presetBoxes, sideBox } from "./layout.js";
-import { defaultEdge, isHole } from "./dockGrid.js";
+import { defaultEdge, holeIdOf, isHole } from "./dockGrid.js";
 import { useClient } from "./useClient.js";
 import { themeWindow } from "./theme.js";
 import { localeLoaded, localeRevision, localeWindow, panelTitle, useLocale } from "./locale.js";
@@ -59,6 +59,8 @@ const popoutObservers = new Map();
 const popoutLayouts = new WeakSet();
 const gaps = reactive(new Map());
 const savedPopouts = new Map();
+const openingWindows = new Set();
+const closingWindows = new Set();
 const viewGroups = new Map();
 const trackedWindows = new Map();
 const appliedWindowRevisions = new WeakMap();
@@ -212,9 +214,9 @@ const areaDock = createAreaDock({
 
 const titleBars = computed(() => new Map(state.value.windows.flatMap(({ name, titleBar }) => {
   if (!titleBar) return [];
-  const { categories, widgets } = titleBar;
+  const { categories, widgets, actions = [] } = titleBar;
   const views = widgets.flatMap(({ id }) => titleBarWidgets[id] ? [{ ...titleBarWidgets[id], id }] : []);
-  return categories.length || views.length ? [[name, { categories, widgets: views }]] : [];
+  return categories.length || actions.length || views.length ? [[name, { categories, actions, widgets: views }]] : [];
 })));
 
 function windowChrome(name, target, dock) {
@@ -294,6 +296,68 @@ function dressHole(group) {
   group.element.classList.add("background-hole");
   group.header.hidden = true;
   group.locked = true;
+}
+
+function requestedWindow(name) {
+  return state.value.windows.find((entry) => entry.name === name && entry.openWhenEmpty);
+}
+
+function isEmptyRequestedWindow(name) {
+  return requestedWindow(name) && popoutDocks.get(name)?.areas.value.every(({ group }) => group === null);
+}
+
+function pickWindowPanel(event, target) {
+  const anchor = event.currentTarget;
+  const { left, bottom } = anchor.getBoundingClientRect();
+  const items = Object.values(panels).map((panel) => ({
+    label: panelTitle(panel), action: () => open(panel.kind, undefined, target),
+  }));
+  openContextMenu({ x: left, y: bottom, target: anchor }, items, { anchor, label: t("window.open_panel") });
+}
+
+async function removeRequestedWindow(name) {
+  closingWindows.add(name);
+  try {
+    await client.request("removeWindow", { name });
+  } catch (failure) {
+    closingWindows.delete(name);
+    console.warn("window was not removed", failure.message);
+  }
+}
+
+async function openRequestedWindow(saved) {
+  const { name } = saved;
+  openingWindows.add(name);
+  const id = holeIdOf(name);
+  try {
+    const { width, height } = dimensions(name, saved);
+    const { x = window.screenX + 32, y = window.screenY + 48 } = nativeWindowGeometry(saved);
+    const position = { left: x, top: y, width, height };
+    const hole = api.value.addPanel({ id, component: "hole", title: "", inactive: true, floating: { position } });
+    dressHole(hole.group);
+    if (await api.value.addPopoutGroup(hole, { popoutUrl, position })) return;
+    throw new Error("Dockview could not open the window");
+  } catch (failure) {
+    api.value?.getPanel(id)?.api.close();
+    if (!arranging && !unloading) {
+      console.warn("window could not be opened", failure.message);
+      await removeRequestedWindow(name);
+    }
+  } finally {
+    openingWindows.delete(name);
+  }
+}
+
+function openRequestedWindows() {
+  const { windows, connected } = state.value;
+  for (const name of closingWindows) {
+    if (!windows.some((entry) => entry.name === name)) closingWindows.delete(name);
+  }
+  if (arranging || !composed || !connected || !stage.value) return;
+  for (const saved of windows) {
+    if (saved.openWhenEmpty && !popouts.has(saved.name) && !openingWindows.has(saved.name) && !closingWindows.has(saved.name))
+      void openRequestedWindow(saved);
+  }
 }
 
 function clearGaps() {
@@ -395,7 +459,12 @@ function renderWindows(windows, live, active) {
     const before = names.length;
     const rectangles = windowLayout.rectangles ?? presetBoxes(windowLayout, width, height);
     // The Dockview grid holds the tab groups. Their visible rectangles belong to the area compositor.
-    const grid = layoutGrid({ axis: "columns", children: rectangles.map((box) => ({ ...box, weight: 1 })) }, width, height, groupState);
+    const groups = rectangles.map((box) => ({ ...box, weight: 1 }));
+    if (saved?.openWhenEmpty) {
+      const hole = holeIdOf(name);
+      groups.push({ id: hole, views: [hole], weight: 1 });
+    }
+    const grid = layoutGrid({ axis: "columns", children: groups }, width, height, groupState);
     const plan = { name, monitor, state: saved?.state, rectangles, width, height,
       inferLinks: windowLayout.inferLinks ?? !windowLayout.rects };
     for (const view of names.slice(before)) savedPopouts.set(view, plan);
@@ -621,6 +690,7 @@ function finishArranging(save = false) {
     if (save && current) saveLayout();
     if (appliedLayout !== layoutSignature.value) applySelectedLayout();
     else applyTreeEdits();
+    openRequestedWindows();
   }, SaveDelayMs));
 }
 
@@ -673,7 +743,10 @@ function applyWindowRequests(windows) {
   }
 }
 
-watch(() => state.value.windows, applyWindowRequests);
+watch(() => state.value.windows, (windows) => {
+  applyWindowRequests(windows);
+  openRequestedWindows();
+});
 
 function setWindow(name, windowState) {
   client.request("setWindow", { name, state: windowState }).catch((failure) => console.warn("window was not saved", failure.message));
@@ -823,6 +896,7 @@ watch(
         const tabs = ready.panels.filter((panel) => panel.group.element.ownerDocument.defaultView === closing);
         for (const panel of tabs) panel.api.close();
         gaps.delete(name);
+        if (requestedWindow(name)) void removeRequestedWindow(name);
       }
       popouts.delete(name);
       popoutDocks.delete(name);
@@ -838,7 +912,10 @@ watch(
       if (saved) {
         for (const [panel, plan] of savedPopouts) if (plan === saved) savedPopouts.delete(panel);
       }
-      const name = saved?.name ?? `popout-${crypto.randomUUID().slice(0, 8)}`;
+      const requested = state.value.windows.find(({ name, openWhenEmpty }) => openWhenEmpty && holeIdOf(name) === group.panels[0]?.id);
+      const name = saved?.name ?? requested?.name ?? `popout-${crypto.randomUUID().slice(0, 8)}`;
+      const hole = isHole(group.panels[0]?.id ?? "");
+      if (hole) dressHole(group);
       popouts.set(name, opened);
       themeWindow(opened);
       localeWindow(opened);
@@ -848,18 +925,21 @@ watch(
         const dock = createAreaDock({ ...areaOptions, stage: () => element,
           acceptsGroup: (candidate) => windowOfGroup(candidate) === opened,
           placeGroup: placePopoutGroup,
-          createGroup: () => api.value.addGroup({ referenceGroup: groupIn(opened), direction: "right" }),
+          createGroup: () => ready.addGroup({ referenceGroup: groupIn(opened) ?? ready.getPanel(holeIdOf(name))?.group, direction: "right" }),
           onGaps: (count) => (count ? gaps.set(name, count) : gaps.delete(name)),
         });
         popoutDocks.set(name, dock);
         const size = { width: element.clientWidth, height: element.clientHeight };
-        dock.adopt(saved ? scaleAreas(saved.rectangles, saved, size) : [{ id: group.id, x: 0, y: 0, w: size.width, h: size.height }], saved?.inferLinks);
+        const rectangles = saved ? scaleAreas(saved.rectangles, saved, size) :
+          hole ? [] : [{ id: group.id, x: 0, y: 0, w: size.width, h: size.height }];
+        dock.adopt(rectangles, saved?.inferLinks);
         const observer = new opened.ResizeObserver(dock.resized);
         observer.observe(element);
         popoutObservers.set(name, observer);
       }
       opened.wguiWindow?.setName(name);
       if (saved) opened.wguiWindow?.restore({ state: saved.state, monitor: saved.monitor });
+      else if (requested) opened.wguiWindow?.restore({ ...nativeWindowGeometry(requested), ...dimensions(name, requested) });
       watchDrags(opened.document);
       watchInput(opened);
       watchWebKeybinds(opened, (verb) => handleNavVerb(verb, opened));
@@ -1379,11 +1459,16 @@ onUnmounted(() => {
         :title-bar="popoutChrome.get(name)?.titleBar"
         :controls-in-tabs="Boolean(popoutChrome.get(name)?.tabGroup)"
         ready
-        :show-underlay="gaps.has(name)"
+        :show-underlay="gaps.has(name) && !isEmptyRequestedWindow(name)"
         :connection="connection"
       />
       <div v-if="popoutDocks.has(name)" class="popout-area-stage">
         <AreaLayer :dock="popoutDocks.get(name)" />
+        <button v-if="isEmptyRequestedWindow(name)" type="button" class="empty-window-open-panel"
+          :disabled="!state.connected || !popoutDocks.get(name).freePlace() || !Object.keys(panels).length"
+          @click="pickWindowPanel($event, target)">
+          {{ t("window.open_panel") }}
+        </button>
       </div>
     </Teleport>
     <ContextMenu

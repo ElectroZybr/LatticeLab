@@ -3,6 +3,7 @@ name = "Русский"
 fallback = "en"
 
 [messages]
+"menu.file" = "Файл"
 "menu.view" = "Вид"
 "menu.panels" = "Панели"
 "menu.add-instance" = "Новый экземпляр «{name}»"

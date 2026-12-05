@@ -1,2 +1,8 @@
 [messages]
 large-text = "Large text"
+undo = "Undo"
+redo = "Redo"
+save-settings = "Save settings"
+autosave = "Auto Save"
+new-window = "New Window"
+quit = "Quit"

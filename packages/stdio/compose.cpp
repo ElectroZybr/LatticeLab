@@ -35,6 +35,7 @@ extern "C" void compose(NodeBuild root) {
 
     auto autosave = root.emplace<Serialization::Autosave>("autosave", serializer);
     autosave.param("interval", &Serialization::Autosave::interval).range(1.0, 3600.0);
+    autosave.param("enabled", &Serialization::Autosave::enabled);
     autosave.onMaintain(&Serialization::Autosave::tick);
     autosave.service(&Serialization::Autosave::run, &Serialization::Autosave::requestStop);
 

@@ -24,6 +24,7 @@ function parameterIds(items, ids = new Set()) {
   for (const item of items) {
     if (item.kind === "group") parameterIds(item.items, ids);
     else if (item.kind === "choice" || item.kind === "toggle") ids.add(item.export);
+    else if (item.kind === "action" && item.enabledBy != null) ids.add(item.enabledBy);
   }
   return ids;
 }

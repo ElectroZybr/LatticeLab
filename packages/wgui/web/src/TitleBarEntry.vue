@@ -3,6 +3,7 @@ import { ChevronRight, Plus } from "lucide-vue-next";
 import { computed, inject, nextTick, ref, toDisplayString, useId } from "vue";
 import { client } from "./client.js";
 import { translate, useLocale } from "./locale.js";
+import { actionAvailable, titleBarActionIcons } from "./titleBarActions.js";
 import TitleBarPopup from "./TitleBarPopup.vue";
 
 const props = defineProps({ entry: Object, context: Object, section: Boolean });
@@ -29,7 +30,9 @@ const title = computed(() => {
 const choiceValue = computed(() => props.entry.kind === "choice" && current.value != null
   ? toDisplayString(current.value) : null);
 const addTitle = computed(() => t("menu.add-instance", { name: title.value }));
+const icon = computed(() => titleBarActionIcons.get(props.entry.icon));
 const disabled = computed(() => !props.context.ready || pending.value ||
+  !actionAvailable(props.entry.enabledBy, values.get(props.entry.enabledBy)?.value) ||
   (exportId.value !== undefined && (current.value === undefined || (linked.value && linked.value.state !== "ready"))));
 
 const selected = (choice) => JSON.stringify(choice) === JSON.stringify(current.value);
@@ -104,7 +107,10 @@ function apply(value) {
   </template>
   <template v-else>
     <div v-if="entry.kind === 'action'" class="titlebar-menu-action">
-      <button type="button" :disabled="disabled" @click="invoke(entry)">{{ title }}</button>
+      <button type="button" :disabled="disabled" @click="invoke(entry)">
+        <component :is="icon" v-if="icon" :size="14" aria-hidden="true" />
+        {{ title }}
+      </button>
       <button v-if="entry.add" type="button" class="titlebar-menu-add" :disabled="disabled"
         :title="addTitle" :aria-label="addTitle" @click="invoke(entry.add)">
         <Plus :size="14" aria-hidden="true" />

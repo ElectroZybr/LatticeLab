@@ -7,6 +7,7 @@
 namespace Serialization {
 
 void Autosave::tick() {
+    if (!enabled) return;
     const auto now = Clock::now();
     if (now - last_ < std::chrono::duration<double>(interval)) return;
     last_ = now;

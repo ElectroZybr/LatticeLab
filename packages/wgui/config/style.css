@@ -24,7 +24,15 @@
   .titlebar-items { display: flex; align-items: center; min-inline-size: 0; block-size: 100%; -webkit-app-region: no-drag; }
   .titlebar-left { grid-column: 1; justify-self: start; max-inline-size: 100%; }
   .titlebar-center { grid-column: 2; }
-  .titlebar-items > [data-wgui-titlebar-item] {
+  .titlebar-action.wgui-ghost-btn {
+    box-sizing: border-box;
+    block-size: var(--window-header-height);
+    min-inline-size: var(--window-header-height);
+    padding-inline: 4px;
+    white-space: nowrap;
+  }
+  .titlebar-action + [data-wgui-package] { margin-inline-start: 6px; }
+  .titlebar-items > div[data-wgui-titlebar-item] {
     display: flex; align-items: center; min-inline-size: 0; block-size: 100%;
   }
   .titlebar-menu { position: relative; block-size: 100%; min-inline-size: 0; }
@@ -60,6 +68,8 @@
   .background-layer { position: absolute; inset: var(--window-header-height) 0 0 0; }
   .dv-popout-window { z-index: 1; top: var(--window-header-height, var(--titlebar-height)) !important; height: calc(100% - var(--window-header-height, var(--titlebar-height))) !important; }
   .popout-area-stage { position: absolute; inset: var(--window-header-height) 0 0; z-index: 2; pointer-events: none; }
+  .empty-window-open-panel { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); pointer-events: auto; }
+  .dragging .empty-window-open-panel { pointer-events: none; }
   .area-popout .dv-popout-window > .dv-grid-view { position: absolute; inset: 0; }
   .area-popout .dv-popout-window > .dv-grid-view :is(.dv-branch-node, .dv-split-view-container, .dv-view-container, .dv-view) { display: contents; }
   .area-popout .dv-popout-window > .dv-grid-view .dv-sash-container { display: none; }

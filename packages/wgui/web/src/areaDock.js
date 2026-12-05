@@ -162,7 +162,7 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
 
   function fitToStage() {
     const next = stageSize();
-    if (!areas.value.length || !basis || busy || held.value || !next.width || !next.height) return false;
+    if (!basis || busy || held.value || !next.width || !next.height) return false;
     if (next.width === size.width && next.height === size.height) return false;
     size = next;
     areas.value = settle(updateAreaLinks(basis.areas, fitAreas(basis.areas, basis.size, next, minimum, rigid, source), false));

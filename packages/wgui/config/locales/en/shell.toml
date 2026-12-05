@@ -2,6 +2,7 @@
 name = "English"
 
 [messages]
+"menu.file" = "File"
 "menu.view" = "View"
 "menu.panels" = "Panels"
 "menu.add-instance" = "New instance of {name}"

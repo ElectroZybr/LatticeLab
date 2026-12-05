@@ -15,6 +15,7 @@ public:
     explicit Autosave(Serializer& serializer) : serializer_(serializer) {}
 
     double interval = 30.0; // seconds
+    bool enabled = true;
 
     // Host thread, from maintain.
     void tick();

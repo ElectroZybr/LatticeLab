@@ -10,6 +10,7 @@
 #include <wgui/Bridge.hpp>
 #include <wgui/PageInput.hpp>
 #include <wgui/Panel.hpp>
+#include <wgui/TitleBarMenu.hpp>
 #include <wgui/Workspace.hpp>
 
 struct TitleBar {};
@@ -21,6 +22,11 @@ struct TitleBarPresentation {
 };
 struct TitleBarChoice : TitleBarPresentation { std::string value; };
 struct TitleBarToggle : TitleBarPresentation { bool value = false; };
+struct TitleBarAction : TitleBarPresentation {
+    std::string action;
+    std::string enabledBy;
+    std::string icon;
+};
 struct TitleBarToggles {
     std::string source;
     std::string locale;
@@ -48,15 +54,14 @@ auto composeTitleBarParameter(NodeBuild& node) {
     return parameter;
 }
 
-Lattice::NodeId resolveMenuNode(Lattice::NodeSystem& nodes, Lattice::NodeId from, std::string_view path) {
-    if (path.empty()) return Lattice::InvalidNodeId;
-    const Lattice::TreeView tree{nodes};
-    const auto root = tree.root(from);
-    const auto prefix = tree.path(root).size();
-    for (const auto& entry : tree.subtree(root))
-        if (tree.info(entry.id).state == Lattice::NodeState::Active && tree.path(entry.id).substr(prefix) == path)
-            return entry.id;
-    return Lattice::InvalidNodeId;
+auto composeTitleBarAction(NodeBuild& node) {
+    auto button = node.construct<TitleBarAction>();
+    button.param("action", &TitleBarAction::action);
+    button.param("enabledBy", &TitleBarAction::enabledBy);
+    button.param("icon", &TitleBarAction::icon);
+    button.param("label", &TitleBarPresentation::label);
+    button.param("locale", &TitleBarPresentation::locale);
+    return button;
 }
 
 void linkDefaultToggle(Lattice::NodeSystem& nodes, Lattice::ExportId value, Lattice::ExportId target,
@@ -73,7 +78,7 @@ auto composeTitleBarToggle(NodeBuild& node) {
     const auto* collection =
         static_cast<const TitleBarToggles*>(nodes.query.resolve(parent, nodes.blueprints.find<TitleBarToggles>()));
     if (collection) {
-        const auto source = resolveMenuNode(nodes, toggle.id(), collection->source);
+        const auto source = Wgui::resolveTitleBarNode(Lattice::TreeView{nodes}, toggle.id(), collection->source);
         if (source != Lattice::InvalidNodeId) {
             const std::string name(node.name());
             const auto target = nodes.exports.find(source, name);
@@ -92,7 +97,7 @@ void populateTitleBarToggles(Lattice::NodeSystem& nodes, Lattice::NodeId owner, 
     collection.scannedSource = collection.source;
     collection.generation = generation;
     collection.exportCount = exports;
-    const auto source = resolveMenuNode(nodes, owner, collection.source);
+    const auto source = Wgui::resolveTitleBarNode(Lattice::TreeView{nodes}, owner, collection.source);
     if (source == Lattice::InvalidNodeId) return;
     auto suppress = nodes.mutations.suppress();
     const auto type = nodes.blueprints.id<TitleBarToggle>();
@@ -236,6 +241,7 @@ constinit const Lattice::Implementation implementations[] = {
     Lattice::implementation<TitleBarGroup, composeMenuBranch<TitleBarGroup>>("TitleBarGroup"),
     Lattice::implementation<TitleBarChoice, composeTitleBarParameter<TitleBarChoice>>("TitleBarChoice"),
     Lattice::implementation<TitleBarToggle, composeTitleBarToggle>("TitleBarToggle"),
+    Lattice::implementation<TitleBarAction, composeTitleBarAction>("TitleBarAction"),
     Lattice::implementation<TitleBarToggles, composeTitleBarToggles>("TitleBarToggles"),
     Lattice::implementation<TitleBarPanels, composeTitleBarPanels>("TitleBarPanels"),
 };
@@ -296,6 +302,7 @@ extern "C" void compose(NodeBuild root) {
         [view = bridge.get()](const std::string& code) { return view->setLocale(code); },
         [view = bridge.get()] { return view->localeChoices(); });
     workspace.action("reload_locales", [view = bridge.get()](Wgui::Workspace&) { view->reloadLocales(); });
+    workspace.action("new_window", [view = bridge.get()](Wgui::Workspace&) { view->newWindow(); });
     root.action<std::string, std::string, std::string>(
         "show_panel",
         [view = bridge.get()](Lattice::ActionContext&, const std::string& kind, const std::string& group,

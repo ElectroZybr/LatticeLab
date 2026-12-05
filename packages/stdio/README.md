@@ -12,7 +12,7 @@ StdIo
 ├── JsonParser:json        предоставляет ParserAPI
 ├── IOSubsystem:io         использует парсеры; общий кандидат Context
 ├── Serializer:config      конфигурация runtime поверх IO (модуль Serialization); load/save на корне ветки
-└── Autosave:autosave      запись слоя пользователя по таймеру и при выходе; param interval
+└── Autosave:autosave      запись слоя пользователя по таймеру и при выходе; params enabled, interval
 ```
 
 ```cpp

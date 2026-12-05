@@ -25,4 +25,5 @@ struct Window {
     glm::vec2 size{0.f};     // normal window size in pixels
     std::string state = "normal";
     std::string reference; // the group of the main window this one returns to
+    bool openWhenEmpty = false;
 };

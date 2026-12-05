@@ -184,6 +184,7 @@ struct Bridge::State {
     bool recordingLayout = false;
     uint64_t layoutEdits = 0;
     uint64_t layoutStructureEdit = 0;
+    uint64_t nextWindow = 1;
     struct GeometryRequest {
         uint64_t generation = 0;
         uint64_t revision = 0;
@@ -307,6 +308,7 @@ struct Bridge::State {
             const auto id = *instances.child("Window", window.at("name").get<std::string>());
             const auto* windowObj = static_cast<const Window*>(nodes.registry.require(id).object.ptr);
             window["placed"] = windowObj && windowObj->placed;
+            if (windowObj && windowObj->openWhenEmpty) window["openWhenEmpty"] = true;
             if (const auto bar = windowTitleBar(id)) window["titleBar"] = titleBar(*bar, panelViews);
             if (const auto found = geometryRequests.find(id); found != geometryRequests.end())
                 window["geometryRequest"] = {{"revision", found->second.revision}, {"values", found->second.values}};
@@ -1109,8 +1111,18 @@ struct Bridge::State {
 
     // A configured window keeps its menu after the native window and its groups close.
     void removeEmptyWindow(NodeId window) {
-        if (children(window, nodes.blueprints.id<Group>()).empty() && !windowTitleBar(window))
+        const auto& model = *static_cast<const Window*>(nodes.registry.require(window).object.ptr);
+        if (!model.openWhenEmpty && children(window, nodes.blueprints.id<Group>()).empty() && !windowTitleBar(window))
             nodes.builder.del(instances.id(), window);
+    }
+
+    void newWindow() {
+        std::string name;
+        do { name = std::format("window-{}", nextWindow++); } while (instances.has("Window", name));
+        instances.add("Window", name);
+        const auto id = *instances.child("Window", name);
+        static_cast<Window*>(nodes.registry.require(id).object.ptr)->openWhenEmpty = true;
+        nextStructure = {};
     }
 
     void arrangeTree(const json& layout) {
@@ -1406,6 +1418,7 @@ struct Bridge::State {
                         groups, [&](auto group) { return !children(group, nodes.blueprints.id<Panel>()).empty(); }))
                     throw std::invalid_argument("The window still contains panels");
                 for (const auto group : groups) nodes.builder.del(window->id(), group);
+                static_cast<Window*>(nodes.registry.require(window->id()).object.ptr)->openWhenEmpty = false;
                 removeEmptyWindow(window->id());
                 nextStructure = {};
             }
@@ -1835,9 +1848,10 @@ struct Bridge::State {
                                {"web", widget->web},
                                {"kind", widget->kind}});
         }
-        auto categories =
-            titleBarCategories(nodes, bar, [this](Lattice::ExportId id) { return describeLink(id); }, panelViews);
-        return {{"categories", std::move(categories)}, {"widgets", std::move(widgets)}};
+        auto result =
+            titleBarContents(nodes, bar, [this](Lattice::ExportId id) { return describeLink(id); }, panelViews);
+        result["widgets"] = std::move(widgets);
+        return result;
     }
 
     json readLink(Lattice::ExportId id) {
@@ -1997,6 +2011,8 @@ void Bridge::activatePanel(const std::string& kind, const std::string& group, co
 }
 
 void Bridge::closePanel(const std::string& name, int64_t generation) { state_->closePanel(name, generation); }
+
+void Bridge::newWindow() { state_->newWindow(); }
 
 void Bridge::frame() {
     state_->router.tick();
