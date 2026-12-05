@@ -9,7 +9,11 @@
   @property --scroll-thumb { syntax: "<color>"; inherits: true; initial-value: transparent; }
 
   .workspace { position: relative; display: flex; flex-direction: column; height: 100%; }
-  :is(.workspace, .area-popout) { --window-header-height: var(--titlebar-height); }
+  :is(.workspace, .area-popout) {
+    --window-header-height: var(--titlebar-height);
+    /* Old panel bounds can overhang during a native resize. Keep them from changing the workspace viewport. */
+    overflow: clip;
+  }
   .window-with-compact-header { --window-header-height: 24px; }
   .window-without-header { --window-header-height: 0px; }
   .titlebar {

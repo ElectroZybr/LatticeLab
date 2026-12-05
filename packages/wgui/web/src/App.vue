@@ -1083,7 +1083,6 @@ function watchWindowFocus(view) {
     } else if (isScene) {
       recordTargetFocus("scene");
     }
-    doc.body.classList.toggle("wgui-scene-focused", isScene);
   };
   const enterGroupContent = async (group) => {
     if (tabStyles[group.id]?.collapsed) await dockFor(view)?.toggle(group, false);

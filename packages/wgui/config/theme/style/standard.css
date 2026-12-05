@@ -144,9 +144,6 @@
   .dv-sash:not(.dv-disabled):active::after { background: var(--accent); transition-delay: 0s; }
 
   .dv-groupview { box-shadow: 0 0 0 1px var(--border); }
-  .wgui-scene-focused .area-empty {
-    box-shadow: inset 0 1px 0 0 color-mix(in srgb, var(--accent) 75%, transparent);
-  }
   .dv-tab { transition: color 0.12s; }
   .panel-tab { gap: 6px; padding-inline: 10px; }
   :where(:root:not([data-input-mode="keyboard"])) .dv-tab:hover .panel-tab,
