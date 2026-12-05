@@ -1,0 +1,27 @@
+[window.default.minimize]
+zone = "right"
+order = 1
+action = "/Wgui/minimize_window"
+args = ["$window"]
+icon = "minimize"
+label = "window.minimize"
+locale = "wgui.shell"
+
+[window.default.maximize]
+zone = "right"
+order = 2
+action = "/Wgui/maximize_window"
+args = ["$window"]
+icon = "maximize"
+label = "window.maximize"
+locale = "wgui.shell"
+
+[window.default.close]
+zone = "right"
+order = 3
+action = "/Wgui/close_window"
+args = ["$window"]
+icon = "close"
+tone = "danger"
+label = "window.close"
+locale = "wgui.shell"

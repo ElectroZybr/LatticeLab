@@ -33,6 +33,7 @@ class Client {
   #watchers = new Map();
   #pendingWatches = null;
   #listeners = new Set();
+  #windowCommandListeners = new Set();
   #streams = new Map(); // area → { area, width, height, hz, onFrame, id }
   #streamIds = new Map();
   #terminalStreams = new Map(); // panel → { panel, source, cols, rows, onSnapshot, onData, onClosed, id, opened }
@@ -46,7 +47,7 @@ class Client {
   // of each newer stream waits for it — the first frame of a reopened view is not lost.
   #early = new Map();
 
-  state = { connected: false, nodes: [], pending: [], revision: 0, selected: null, error: null, errorCode: null, panels: [], panelViews: null, windows: [], groups: [], layout: null, layoutEdits: 0, layoutStructureEdit: 0, styleFile: null, locale: "en", localeRevision: 0, binds: {}, bindsRevision: 0, snapPx: 0 };
+  state = { connected: false, nodes: [], pending: [], revision: 0, selected: null, selectedPath: "", error: null, errorCode: null, panels: [], panelViews: null, panelBars: {}, windowBar: null, windows: [], groups: [], layout: null, layoutEdits: 0, layoutStructureEdit: 0, styleFile: null, locale: "en", localeRevision: 0, iconsRevision: 0, binds: {}, bindsRevision: 0, snapPx: 0 };
 
   constructor() {
     // A shared frame arrives as a VideoFrame, owned by its stream's view: it closes it when it no longer shows it.
@@ -67,10 +68,28 @@ class Client {
     return () => this.#listeners.delete(listener);
   };
 
+  onWindowCommand = (listener) => {
+    this.#windowCommandListeners.add(listener);
+    return () => this.#windowCommandListeners.delete(listener);
+  };
+
   getState = () => this.state;
 
+  #pathOf(id) {
+    if (id === null || id === undefined) return "";
+    const byId = new Map(this.state.nodes.map((node) => [node.id, node]));
+    const parts = [];
+    for (let node = byId.get(id); node && node.depth > 0; node = byId.get(node.parent)) {
+      const type = node.type;
+      const name = node.name;
+      parts.push(type ? (name ? `${type}:${name}` : type) : name);
+    }
+    return parts.length ? `/${parts.reverse().join("/")}` : "/";
+  }
+
   select(id) {
-    this.#update({ selected: id });
+    this.#update({ selected: id, selectedPath: this.#pathOf(id) });
+    if (this.state.connected) this.#send("select", { id }).catch(() => {});
   }
 
   request(op, fields = {}) {
@@ -306,6 +325,7 @@ class Client {
       const reply = await this.#send("hello", { protocol: Protocol });
       this.#update({ connected: true, error: null, errorCode: null });
       this.#applySnapshot(reply.snapshot);
+      if (this.state.selected !== null) this.#send("select", { id: this.state.selected }).catch(() => {});
       const ids = [...this.#watchers.keys()];
       if (ids.length) await this.#send("watch", { ids, hz: WatchHz });
       this.#sharedFrames = Boolean(await window.wguiFrames?.available().catch(() => false));
@@ -347,12 +367,16 @@ class Client {
   }
 
   #applySnapshot(snapshot) {
-    if (snapshot?.nodes) this.#update({ nodes: snapshot.nodes, pending: snapshot.pending, panels: snapshot.panels, panelViews: snapshot.panelViews, windows: snapshot.windows, groups: snapshot.groups ?? [], layout: snapshot.layout ?? null, layoutEdits: snapshot.layoutEdits ?? 0, layoutStructureEdit: snapshot.layoutStructureEdit ?? 0, styleFile: snapshot.styleFile ?? null, locale: snapshot.locale ?? "en", localeRevision: snapshot.localeRevision ?? 0, binds: snapshot.binds ?? {}, bindsRevision: snapshot.bindsRevision ?? 0, revision: snapshot.revision, snapPx: snapshot.snapPx ?? 0 });
+    if (snapshot?.nodes) this.#update({ nodes: snapshot.nodes, pending: snapshot.pending, panels: snapshot.panels, panelViews: snapshot.panelViews, panelBars: snapshot.panelBars ?? {}, windowBar: snapshot.windowBar ?? null, selectedPath: snapshot.selectedPath ?? "", windows: snapshot.windows, groups: snapshot.groups ?? [], layout: snapshot.layout ?? null, layoutEdits: snapshot.layoutEdits ?? 0, layoutStructureEdit: snapshot.layoutStructureEdit ?? 0, styleFile: snapshot.styleFile ?? null, locale: snapshot.locale ?? "en", localeRevision: snapshot.localeRevision ?? 0, iconsRevision: snapshot.iconsRevision ?? 0, binds: snapshot.binds ?? {}, bindsRevision: snapshot.bindsRevision ?? 0, revision: snapshot.revision, snapPx: snapshot.snapPx ?? 0 });
   }
 
   #receive(message) {
     if (message.event === "tree") return this.#applySnapshot(message.snapshot);
     if (message.event === "values") return this.#applyValues(message.values, message.links ?? {}, message.referenceCounts ?? {});
+    if (message.event === "windowCommand") {
+      for (const listener of this.#windowCommandListeners) listener(message.window, message.command);
+      return;
+    }
     if (message.event === "streamData") {
       const entry = this.#terminalStreamIds.get(message.stream);
       entry?.onData?.(decodeBase64(message.data));

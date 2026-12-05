@@ -2,8 +2,10 @@
 import { ChevronRight, Plus } from "lucide-vue-next";
 import { computed, inject, nextTick, ref, toDisplayString, useId } from "vue";
 import { client } from "./client.js";
+import { hasIcon } from "./icons.js";
+import Icon from "./Icon.vue";
 import { translate, useLocale } from "./locale.js";
-import { actionAvailable, titleBarActionIcons } from "./titleBarActions.js";
+import { actionAvailable, resolveActionArgs } from "./titleBarActions.js";
 import TitleBarPopup from "./TitleBarPopup.vue";
 
 const props = defineProps({ entry: Object, context: Object, section: Boolean });
@@ -30,7 +32,7 @@ const title = computed(() => {
 const choiceValue = computed(() => props.entry.kind === "choice" && current.value != null
   ? toDisplayString(current.value) : null);
 const addTitle = computed(() => t("menu.add-instance", { name: title.value }));
-const icon = computed(() => titleBarActionIcons.get(props.entry.icon));
+const hasEntryIcon = computed(() => hasIcon(props.entry.icon));
 const disabled = computed(() => !props.context.ready || pending.value ||
   !actionAvailable(props.entry.enabledBy, values.get(props.entry.enabledBy)?.value) ||
   (exportId.value !== undefined && (current.value === undefined || (linked.value && linked.value.state !== "ready"))));
@@ -63,7 +65,8 @@ async function submit(request) {
 
 function invoke(command) {
   return submit(async () => {
-    const args = command.passWindow ? [...command.args, props.context.windowName] : command.args;
+    const resolved = resolveActionArgs(command.args, props.context);
+    const args = command.passWindow ? [...resolved, props.context.windowName] : resolved;
     await client.request("invoke", { id: command.export, args });
     emit("done");
   });
@@ -108,7 +111,7 @@ function apply(value) {
   <template v-else>
     <div v-if="entry.kind === 'action'" class="titlebar-menu-action">
       <button type="button" :disabled="disabled" @click="invoke(entry)">
-        <component :is="icon" v-if="icon" :size="14" aria-hidden="true" />
+        <Icon v-if="hasEntryIcon" :name="entry.icon" :size="14" />
         {{ title }}
       </button>
       <button v-if="entry.add" type="button" class="titlebar-menu-add" :disabled="disabled"

@@ -9,4 +9,5 @@ Graphics.main = "on"
 # Shell = ["on", "host"]
 Wgui = ["on", "host"]
 CLI = ["on"]
+CLI-wgui = "on"
 Checks = "on"

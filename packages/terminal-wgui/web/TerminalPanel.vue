@@ -20,6 +20,8 @@ import {
   matchesExpression,
   openContextMenu,
   paletteColors,
+  setPanelStatus,
+  setPanelTitle,
   themeVersion,
   useClient,
   useLocale,
@@ -45,6 +47,7 @@ let term = null;
 let fitAddon = null;
 let stream = null;
 let resizeObserver = null;
+let customTitle = false;
 
 function readDocumentStyle(name) {
   const doc = rootRef.value?.ownerDocument ?? document;
@@ -123,6 +126,7 @@ async function restartSession() {
     const action = description?.exports?.find((entry) => entry.kind === "action" && entry.name === "restart");
     if (!action) return;
     closedInfo.value = null;
+    setPanelStatus(props.panel, "running");
     term?.reset();
     await client.request("invoke", { id: action.id, args: [] });
     term?.focus();
@@ -156,6 +160,16 @@ usePanelFocus(rootRef, {
 watch([themeVersion, () => paletteColors()], () => {
   applyTheme();
 });
+
+watch(streamNode, async (id) => {
+  if (id === undefined) return;
+  try {
+    const description = await client.request("node", { id });
+    const paramValue = (name) => description?.exports?.find((entry) => entry.kind === "param" && entry.name === name)?.value;
+    const configuredTitle = paramValue("title") || paramValue("command");
+    if (!customTitle && configuredTitle) setPanelTitle(props.panel, configuredTitle);
+  } catch {}
+}, { immediate: true });
 
 onMounted(() => {
   const initialTheme = buildTerminalTheme(readDocumentStyle);
@@ -219,6 +233,12 @@ onMounted(() => {
     return true;
   });
 
+  term.onTitleChange((nextTitle) => {
+    if (!nextTitle) return;
+    customTitle = true;
+    setPanelTitle(props.panel, nextTitle);
+  });
+
   term.onData((data) => {
     stream?.write(data);
   });
@@ -229,15 +249,18 @@ onMounted(() => {
     rows: term.rows,
     onSnapshot: (bytes) => {
       closedInfo.value = null;
+      setPanelStatus(props.panel, "running");
       term?.reset();
       if (bytes.length) term?.write(bytes);
     },
     onData: (bytes) => {
       if (closedInfo.value) closedInfo.value = null;
+      setPanelStatus(props.panel, "running");
       if (bytes.length) term?.write(bytes);
     },
     onClosed: (exitCode) => {
       closedInfo.value = { exitCode };
+      setPanelStatus(props.panel, "exited");
     },
   });
 
@@ -247,6 +270,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  setPanelTitle(props.panel, null);
+  setPanelStatus(props.panel, null);
   resizeObserver?.disconnect();
   resizeObserver = null;
   stream?.close();

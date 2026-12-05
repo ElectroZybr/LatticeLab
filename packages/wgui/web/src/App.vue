@@ -1,9 +1,10 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowReactive, watch, watchEffect } from "vue";
 import { DockviewVue, getPanelData, themeAbyss } from "dockview-vue";
-import { loadViews, panels, panelsLoaded, PanelMinimum, setPanelRevealer, titleBarWidgets } from "./registry.js";
+import { loadViews, panels, panelsLoaded, PanelMinimum, panelStatuses, panelTitles, setPanelRevealer, titleBarWidgets } from "./registry.js";
 import WindowFrame from "./WindowFrame.vue";
 import WindowControls from "./WindowControls.vue";
+import PanelHeaderBar from "./PanelHeaderBar.vue";
 import PanelTab from "./PanelTab.vue";
 import AreaLayer from "./AreaLayer.vue";
 import ContextMenu from "./controls/ContextMenu.vue";
@@ -30,6 +31,7 @@ import { scaleAreas } from "./areas.js";
 import { boxesOverlap, fillGroupBoxes, layoutGrid, layoutWindows, presetBoxes, sideBox } from "./layout.js";
 import { defaultEdge, holeIdOf, isHole } from "./dockGrid.js";
 import { useClient } from "./useClient.js";
+import { combineWindowTitleBar, resolveTitleBar } from "./titleBarActions.js";
 import { themeWindow } from "./theme.js";
 import { localeLoaded, localeRevision, localeWindow, panelTitle, useLocale } from "./locale.js";
 
@@ -52,6 +54,7 @@ let closingFromTree = false;
 let appliedLayout = "";
 let appliedEdits = 0;
 const tabStyles = reactive({});
+const activePanels = reactive({});
 // The opened windows by name and how many empty places every window has, the main one too.
 const popouts = reactive(new Map());
 const popoutDocks = shallowReactive(new Map());
@@ -212,16 +215,85 @@ const areaDock = createAreaDock({
   onGaps: (count) => (count ? gaps.set(MainWindow, count) : gaps.delete(MainWindow)),
 });
 
+const windowDefaultBar = computed(() => resolveTitleBar(state.value.windowBar, titleBarWidgets));
+
 const titleBars = computed(() => new Map(state.value.windows.flatMap(({ name, titleBar }) => {
-  if (!titleBar) return [];
-  const { categories, widgets, actions = [] } = titleBar;
-  const views = widgets.flatMap(({ id }) => titleBarWidgets[id] ? [{ ...titleBarWidgets[id], id }] : []);
-  return categories.length || actions.length || views.length ? [[name, { categories, actions, widgets: views }]] : [];
+  const resolved = resolveTitleBar(titleBar, titleBarWidgets);
+  return resolved ? [[name, resolved]] : [];
 })));
 
+const panelBars = computed(() => new Map(Object.entries(state.value.panelBars ?? {}).flatMap(([kind, titleBar]) => {
+  const resolved = resolveTitleBar(titleBar, titleBarWidgets);
+  return resolved ? [[kind, resolved]] : [];
+})));
+
+const groupBars = computed(() => new Map(state.value.groups.flatMap(({ name, titleBar }) => {
+  const resolved = resolveTitleBar(titleBar, titleBarWidgets);
+  return resolved ? [[name, resolved]] : [];
+})));
+
+const windowControlsItems = computed(() => windowDefaultBar.value
+  ? [...windowDefaultBar.value.zones.left, ...windowDefaultBar.value.zones.center, ...windowDefaultBar.value.zones.right]
+  : []);
+
+function syncGroupActivePanel(group) {
+  if (!group) return;
+  const panel = group.activePanel;
+  if (!panel || isHole(panel.id)) delete activePanels[group.id];
+  else activePanels[group.id] = { id: panel.id, component: panel.api.component };
+}
+
+function syncAllActivePanels() {
+  const ready = api.value;
+  if (!ready) return;
+  const alive = new Set(ready.groups.map((group) => group.id));
+  for (const id of Object.keys(activePanels)) if (!alive.has(id)) delete activePanels[id];
+  for (const group of ready.groups) syncGroupActivePanel(group);
+}
+
+function groupZoneItems(group, zone) {
+  if (tabStyles[group.id]?.collapsed) return [];
+  const active = activePanels[group.id];
+  const name = groupName(group.id);
+  return [
+    ...(active ? panelBars.value.get(active.component)?.zones[zone] ?? [] : []),
+    ...(name ? groupBars.value.get(name)?.zones[zone] ?? [] : []),
+  ];
+}
+
+function windowControlsContext(target) {
+  return {
+    windowName: nameOfWindow(target) ?? MainWindow,
+    ready: Boolean(api.value) && panelsLoaded.value && state.value.connected,
+    connection: connection.value,
+  };
+}
+
+function groupHeaderContext(group) {
+  const active = activePanels[group.id];
+  const target = windowOfGroup(group);
+  return {
+    windowName: nameOfWindow(target) ?? MainWindow,
+    groupName: groupName(group.id) ?? "",
+    panelName: active?.id ?? "",
+    panelKind: active?.component ?? "",
+    selected: state.value.selected,
+    selectedPath: state.value.selectedPath ?? "",
+    ready: Boolean(api.value) && panelsLoaded.value && state.value.connected,
+    connection: connection.value,
+  };
+}
+
 function windowChrome(name, target, dock) {
-  const titleBar = titleBars.value.get(name);
-  if (titleBar) return { titleBar, className: "" };
+  const ownBar = titleBars.value.get(name);
+  const useDefaultBar = Boolean(target.wguiWindow) && state.value.connected && Boolean(windowDefaultBar.value);
+  if (ownBar) {
+    return {
+      titleBar: combineWindowTitleBar(ownBar, windowDefaultBar.value, useDefaultBar),
+      fallbackControls: Boolean(target.wguiWindow) && !useDefaultBar && !ownBar.zones.right.length,
+      className: "",
+    };
+  }
   if (!target.wguiWindow) return { className: "window-without-header" };
   const area = dock?.areas.value.reduce((right, candidate) =>
     candidate.y === 0 && (!right || candidate.x > right.x) ? candidate : right, null);
@@ -229,7 +301,11 @@ function windowChrome(name, target, dock) {
   // The top-right tab strip keeps the window controls when a split creates another group.
   if (area?.group && area.w >= PanelMinimum.width && !area.collapsed && (tabs?.edge ?? "top") === "top" && tabs?.tabs !== "none")
     return { tabGroup: area.group, className: "window-without-header" };
-  return { className: "window-with-compact-header" };
+  return {
+    titleBar: useDefaultBar ? windowDefaultBar.value : null,
+    fallbackControls: !useDefaultBar,
+    className: "window-with-compact-header",
+  };
 }
 
 const mainChrome = computed(() => windowChrome(MainWindow, window, areaDock));
@@ -488,6 +564,7 @@ function renderWindows(windows, live, active) {
   for (const hole of api.value.panels.filter((panel) => isHole(panel.id))) dressHole(hole.group);
   areaDock.adopt(rectangles, main.inferLinks ?? !main.rects);
   if (main.monitor) window.wguiWindow?.restore({ monitor: main.monitor });
+  syncAllActivePanels();
 
   const numbers = live.map(({ name }) => Number(name.split("-").at(-1))).filter(Number.isFinite);
   nextId = Math.max(nextId - 1, ...numbers) + 1;
@@ -859,9 +936,15 @@ watch(layoutSignature, () => {
 
 // Panels and title bar widgets use the same package modules.
 const viewSignature = computed(() => {
-  const { panelViews, windows } = state.value;
+  const { panelViews, windows, panelBars: bars = {}, groups = [], windowBar } = state.value;
   if (!panelViews) return null;
-  return JSON.stringify([panelViews, windows.flatMap(({ titleBar }) => titleBar?.widgets ?? [])]);
+  const widgets = [
+    ...windows.flatMap(({ titleBar }) => titleBar?.widgets ?? []),
+    ...Object.values(bars).flatMap((bar) => bar?.widgets ?? []),
+    ...groups.flatMap(({ titleBar }) => titleBar?.widgets ?? []),
+    ...(windowBar?.widgets ?? []),
+  ];
+  return JSON.stringify([panelViews, widgets]);
 });
 watch(viewSignature, (signature) => {
   if (!signature) return;
@@ -944,19 +1027,36 @@ watch(
     });
     restoreMainWindow(state.value.windows.find((candidate) => candidate.name === MainWindow)).then(async () => {
       await arrange();
-      ready.onDidLayoutChange(scheduleSave);
-      ready.onDidMovePanel(scheduleSave);
-      ready.onDidActivePanelChange(scheduleSave);
+      syncAllActivePanels();
+      ready.onDidLayoutChange(() => {
+        syncAllActivePanels();
+        scheduleSave();
+      });
+      ready.onDidAddPanel((panel) => {
+        if (panel?.group) syncGroupActivePanel(panel.group);
+      });
+      ready.onDidMovePanel(() => {
+        syncAllActivePanels();
+        scheduleSave();
+      });
+      ready.onDidActivePanelChange((panel) => {
+        if (panel?.group) syncGroupActivePanel(panel.group);
+        scheduleSave();
+      });
       ready.onWillDrop((event) => {
         if (event.group) dockFor(windowOfGroup(event.group))?.willDrop(event);
       });
       ready.onDidRemoveGroup((group) => {
+        delete activePanels[group.id];
         areaDock.groupRemoved(group);
         for (const dock of popoutDocks.values()) dock.groupRemoved(group);
       });
       stageObserver = new ResizeObserver(() => areaDock.resized());
       stageObserver.observe(stage.value);
       ready.onDidRemovePanel((panel) => {
+        delete panelTitles[panel.id];
+        delete panelStatuses[panel.id];
+        syncAllActivePanels();
         if (!arranging && !closingFromTree && !isHole(panel.id)) client.request("removePanel", { name: panel.id }).catch(() => {});
       });
       trackWindow(MainWindow, window);
@@ -1380,12 +1480,20 @@ let stopContextMenu = null;
 let stopSyncBinds = null;
 let stopWebKeybinds = null;
 let stopWindowFocus = null;
+let stopWindowCommands = null;
 const followCtrl = (event) => (areaDock.tearing.value = event.ctrlKey);
 const releaseCtrl = () => (areaDock.tearing.value = false);
 const markUnloading = () => (unloading = true);
 onMounted(() => {
   setPanelRevealer(reveal);
   watchInput(window);
+  stopWindowCommands = client.onWindowCommand((windowName, command) => {
+    const target = trackedWindows.get(windowName) ?? (windowName === MainWindow ? window : popouts.get(windowName));
+    if (!target) return;
+    if (command === "minimize") target.wguiWindow?.minimize();
+    else if (command === "maximize") target.wguiWindow?.maximize();
+    else if (command === "close") (target.wguiWindow ?? target).close();
+  });
   stopSyncBinds = syncRouterBinds(client);
   stopWebKeybinds = watchWebKeybinds(window, (verb) => handleNavVerb(verb, window));
   stopWindowFocus = watchWindowFocus(window);
@@ -1406,6 +1514,8 @@ onUnmounted(() => {
   stopWebKeybinds = null;
   stopSyncBinds?.();
   stopSyncBinds = null;
+  stopWindowCommands?.();
+  stopWindowCommands = null;
   closeContextMenu();
   window.removeEventListener("keydown", followCtrl, true);
   window.removeEventListener("keyup", followCtrl, true);
@@ -1423,6 +1533,7 @@ onUnmounted(() => {
       :name="MainWindow"
       :title-bar="mainChrome.titleBar"
       :controls-in-tabs="Boolean(mainChrome.tabGroup)"
+      :fallback-controls="Boolean(mainChrome.fallbackControls)"
       :ready="Boolean(api) && panelsLoaded"
       :show-underlay="gaps.has(MainWindow)"
       :connection="connection"
@@ -1439,8 +1550,19 @@ onUnmounted(() => {
         <template #defaultTab="{ api: tab }">
           <PanelTab :api="tab" :icon="panels[tab.component]?.icon" @toggle="dockFor(windowOfGroup(tab.group))?.toggle(tab.group, $event)" />
         </template>
+        <template #prefixHeaderActions="{ group }">
+          <PanelHeaderBar v-if="groupZoneItems(group, 'left').length" :items="groupZoneItems(group, 'left')" :context="groupHeaderContext(group)" />
+        </template>
+        <template #leftHeaderActions="{ group }">
+          <PanelHeaderBar v-if="groupZoneItems(group, 'center').length" :items="groupZoneItems(group, 'center')" :context="groupHeaderContext(group)" />
+        </template>
         <template #rightHeaderActions="{ group }">
-          <WindowControls v-if="tabWindowControls.has(group.id)" :target="tabWindowControls.get(group.id)" class="tab-window-controls" />
+          <PanelHeaderBar v-if="groupZoneItems(group, 'right').length" :items="groupZoneItems(group, 'right')" :context="groupHeaderContext(group)" />
+          <template v-if="tabWindowControls.has(group.id)">
+            <PanelHeaderBar v-if="state.connected && windowControlsItems.length" :items="windowControlsItems"
+              :context="windowControlsContext(tabWindowControls.get(group.id))" class="tab-window-controls" />
+            <WindowControls v-else :target="tabWindowControls.get(group.id)" class="tab-window-controls" />
+          </template>
         </template>
       </DockviewVue>
       <AreaLayer :dock="areaDock" />
@@ -1451,6 +1573,7 @@ onUnmounted(() => {
         :name="name"
         :title-bar="popoutChrome.get(name)?.titleBar"
         :controls-in-tabs="Boolean(popoutChrome.get(name)?.tabGroup)"
+        :fallback-controls="Boolean(popoutChrome.get(name)?.fallbackControls)"
         ready
         :show-underlay="gaps.has(name) && !isEmptyRequestedWindow(name)"
         :connection="connection"

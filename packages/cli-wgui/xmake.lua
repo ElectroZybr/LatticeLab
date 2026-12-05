@@ -1,0 +1,5 @@
+target("CLI-wgui")
+    set_kind("shared")
+    add_files("compose.cpp")
+    set_values("lab.files", "config")
+    add_deps("Lattice")

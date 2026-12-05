@@ -7,7 +7,7 @@ export const panel = { kind: "package", group: "details", title: "Package", icon
 <script setup>
 import { computed, ref } from "vue";
 import { ArrowUpRight, RotateCcw } from "lucide-vue-next";
-import { moveFocusWithin, useLocale, usePanelFocus } from "wgui";
+import { Icon, moveFocusWithin, useLocale, usePanelFocus } from "wgui";
 import { inspectNode } from "./inspect.js";
 import {
   configuredEnabled,
@@ -81,6 +81,7 @@ function depTitle(id) {
   <p v-if="!pkg" class="hint">{{ t("empty_selection") }}</p>
   <div v-else :key="pkg.id" ref="panelEl" class="package-panel wgui-panel-content" @keydown="onKeydown">
     <header class="package-head">
+      <Icon :name="`package/${pkg.id.toLowerCase()}`" fallback="package" :size="20" class="package-head-icon" />
       <div class="package-head-main">
         <div class="package-head-title">
           <b>{{ pkg.id }}</b>

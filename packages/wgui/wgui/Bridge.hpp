@@ -48,12 +48,24 @@ public:
     std::vector<std::string> localeChoices() const;
     void reloadLocales();
 
+    // Layered title/panel/group bar configs across package, project, and user layers; host thread.
+    void useBars(IOSubsystem& io, std::vector<std::filesystem::path> roots = {});
+    void reloadBars();
+
+    // Layered icon image assets across package, project, and user layers; host thread.
+    void useIcons(std::vector<std::filesystem::path> roots = {});
+    void reloadIcons();
+
     // Positions the windows cannot report themselves; host thread.
     std::optional<Platform::WindowBox> windowBox(const std::string& name) const;
     void moveWindow(const std::string& name, double x, double y);
     void newWindow();
-    void activatePanel(const std::string& kind, const std::string& group, const std::string& window, bool newInstance);
+    void windowCommand(const std::string& name, std::string_view command);
+    std::string activatePanel(const std::string& kind, const std::string& group, const std::string& window,
+                              bool newInstance);
     void closePanel(const std::string& name, int64_t generation);
+    bool hasSelected() const;
+    std::string selectedPath() const;
 
     void tick();
     // Host thread, once per tick of the frame loop after tick(): the binds read the input, frame sources draw, frames

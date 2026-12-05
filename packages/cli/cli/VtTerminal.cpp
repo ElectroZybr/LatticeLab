@@ -56,7 +56,10 @@ struct VtTerminal::Impl {
         interactive = channel && channel->enter();
 
         started = true;
-        if (interactive) redrawUnlocked();
+        if (interactive) {
+            writeTitleUnlocked();
+            redrawUnlocked();
+        }
     }
 
     void finish() {
@@ -337,9 +340,14 @@ struct VtTerminal::Impl {
         promptVisible = false;
     }
 
+    void writeTitleUnlocked() {
+        if (interactive && channel) channel->write("\033]0;CLI: " + path + "\a");
+    }
+
     void setPath(std::string value) {
         std::lock_guard lock(mutex);
         path = std::move(value);
+        if (started) writeTitleUnlocked();
         redrawUnlocked();
     }
 

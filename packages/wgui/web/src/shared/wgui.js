@@ -1,7 +1,7 @@
 // What panels of other packages use from the workspace: `import { client, useClient } from "wgui"`.
 export { client } from "../client.js";
 export { useClient } from "../useClient.js";
-export { revealPanel } from "../registry.js";
+export { revealPanel, setPanelStatus, setPanelTitle } from "../registry.js";
 export { default as ColorSwatch } from "../controls/ColorSwatch.vue";
 export { default as ContextMenu } from "../controls/ContextMenu.vue";
 export { activeContextMenu, closeContextMenu, openContextMenu } from "../controls/contextMenu.js";
@@ -15,6 +15,8 @@ export { formatValue, hexColor, parseInput } from "../controls/format.js";
 export { dragSensitivity, dragStep, sliderStep, stepPercent, stepUnits } from "../controls/numberScale.js";
 export { paletteColors, themeVersion } from "../theme.js";
 export { locale, locales, panelTitle, useLocale } from "../locale.js";
+export { default as Icon } from "../Icon.vue";
+export { hasIcon, iconsLoaded, iconsRevision, resolveIcon } from "../icons.js";
 export { moveFocusWithin, usePanelFocus } from "../panelFocus.js";
 export { rowControlsOf, stepRowControl, useRowNavigation } from "../rowNavigation.js";
 export { saveFileDialog } from "../dialog.js";

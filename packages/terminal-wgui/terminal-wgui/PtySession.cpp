@@ -16,7 +16,11 @@ void PtySession::ensureStarted() {
     started_ = true;
     const auto clampedCols = static_cast<uint32_t>(std::clamp<int64_t>(cols, 1, 1024));
     const auto clampedRows = static_cast<uint32_t>(std::clamp<int64_t>(rows, 1, 512));
-    pty_.start(shell, cwd, clampedCols, clampedRows);
+    std::vector<std::string> strArgs;
+    strArgs.reserve(args.size());
+    for (const auto& item : args)
+        strArgs.push_back(item.is<std::string>() ? item.require<std::string>() : item.toString());
+    pty_.start(shell, command, strArgs, cwd, clampedCols, clampedRows);
     running = pty_.running();
 }
 
