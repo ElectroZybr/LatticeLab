@@ -1,14 +1,16 @@
 // The user's values against the configuration, from the package Serialization by agreement (no build dependency):
-// its node (type `Serializer`) exports `changes`, `overrides`, `revert`, `revertRange`, `saveVariant` and `saveConfig`.
+// its node (type `Serializer`) exports `changes`, `overrides`, `revert`, `revertRange`, `revertRow`, `saveVariant` and
+// `saveConfig`.
 import { reactive } from "vue";
 import { client } from "wgui";
 
-// params and ranges: export → what the configuration gives it; sections: node → {path, count} of modified params;
-// modified: node → aggregated count under the node; targets: node → variant/resource save targets.
-// saved: grows with every config/variant saved here.
+// params and ranges: export → what the configuration gives it; tables: node → (row → {column: value});
+// sections: node → {path, count} of modified params; modified: node → aggregated count under the node;
+// targets: node → variant/resource save targets. saved: grows with every config/variant saved here.
 export const overrides = reactive({
   params: new Map(),
   ranges: new Map(),
+  tables: new Map(),
   sections: new Map(),
   modified: new Map(),
   targets: new Map(),
@@ -28,6 +30,10 @@ async function refresh() {
   if (request !== latest || !result) return;
   overrides.params = new Map(Object.entries(result.params ?? {}).map(([id, value]) => [Number(id), value]));
   overrides.ranges = new Map(Object.entries(result.ranges ?? {}).map(([id, range]) => [Number(id), range]));
+  overrides.tables = new Map(Object.entries(result.tables ?? {}).map(([node, rows]) => [
+    Number(node),
+    new Map(Object.entries(rows ?? {}).map(([row, cols]) => [Number(row), cols])),
+  ]));
   overrides.sections = new Map(Object.entries(result.sections ?? {}).map(([id, section]) => [Number(id), section]));
   overrides.modified = new Map(Object.entries(result.modified ?? {}).map(([id, count]) => [Number(id), count]));
   overrides.targets = new Map(Object.entries(result.targets ?? {}).map(([id, list]) => [Number(id), list]));
@@ -41,6 +47,7 @@ async function follow(serializer) {
   followed = serializer?.id ?? null;
   overrides.params = new Map();
   overrides.ranges = new Map();
+  overrides.tables = new Map();
   overrides.sections = new Map();
   overrides.modified = new Map();
   overrides.targets = new Map();
@@ -62,6 +69,11 @@ export async function revert(id) {
 
 export async function revertRange(id) {
   await client.request("invoke", { id: actions.revertRange, args: [id] });
+  await refresh();
+}
+
+export async function revertRow(node, row) {
+  await client.request("invoke", { id: actions.revertRow, args: [node, row] });
   await refresh();
 }
 

@@ -80,10 +80,29 @@ const configuredText = computed(() => {
   const value = configured.value?.value;
   return typeof value === "string" && value.startsWith("&") ? value : formatValue(value, props.entry.type);
 });
+const previewRevert = ref(false);
+const previewing = computed(() => previewRevert.value && Boolean(configured.value));
+const displayedValue = computed(() => {
+  if (!previewing.value) return value.value;
+  const target = configured.value.value;
+  if (typeof target === "string" && target.startsWith("&") && props.entry.type !== "string") return value.value;
+  return target;
+});
+const revertTargets = computed(() => {
+  const targets = {};
+  if (editedRange.value) targets.range = overrides.ranges.get(props.entry.id);
+  for (const [name, field] of Object.entries(editor.entries.value)) {
+    if (overrides.params.has(field.id)) targets[name] = overrides.params.get(field.id);
+  }
+  return targets;
+});
+watch(() => props.entry.id, () => { previewRevert.value = false; });
+watch(configured, (found) => { if (!found) previewRevert.value = false; });
 
 async function back() {
   try {
     await revert(props.entry.id);
+    previewRevert.value = false;
     error.value = null;
   } catch (failure) {
     error.value = failure;
@@ -247,7 +266,7 @@ function onRowKeydown(event) {
       <ParamReferences v-if="hasReferences" :id="entry.id" :name="entry.name" :count="entry.referenceCount"
         @navigate="emit('navigate', $event)" />
     </div>
-    <div class="value" @pointerdown.capture="beginBoundaryDrag">
+    <div class="value" :class="{ 'revert-preview': previewing }" @pointerdown.capture="beginBoundaryDrag">
       <span class="param-action">
         <button
           v-if="link"
@@ -264,12 +283,17 @@ function onRowKeydown(event) {
           class="revert wgui-ghost-btn"
           data-focus-slot="revert"
           :title="t('param.revert', { value: configuredText })"
+          :aria-label="t('param.revert', { value: configuredText })"
+          @pointerenter="previewRevert = true"
+          @pointerleave="previewRevert = false"
+          @focus="previewRevert = true"
+          @blur="previewRevert = false"
           @click="back"
         >
           ↺
         </button>
       </span>
-      <ParamEditor :key="through?.source ?? entry.id" :type="entry.type" :rules="valueRules" :value="value" :settings="numericSettings"
+      <ParamEditor :key="through?.source ?? entry.id" :type="entry.type" :rules="valueRules" :value="displayedValue" :settings="numericSettings"
         :commit-on-release="entry.commitOnRelease" :relative-pointer="entry.relativePointer"
         :link-title="linkTitle || undefined" :source="through?.source" :unavailable="unavailable"
         @commit="commit" @invalid="error = $event" @gesture-start="startGesture" @gesture-end="endGesture" />
@@ -298,6 +322,7 @@ function onRowKeydown(event) {
       :save="editor.save"
       :set-range="entry.effectiveRange ? undefined : setRange"
       :revert="editedRange || editedSettings.length ? revertEditor : undefined"
+      :revert-targets="revertTargets"
       @dismiss="closeSettings"
     />
     <div v-if="error && error.code !== 'Range'" class="error">

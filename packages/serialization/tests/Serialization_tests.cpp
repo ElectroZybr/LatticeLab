@@ -6,6 +6,7 @@
 #include <iostream>
 #include <iterator>
 #include <Lattice/Composition.hpp>
+#include <Lattice/kernel/BasicTable.hpp>
 #include <Lattice/kernel/Context.hpp>
 #include <Lattice/kernel/PackageManager.hpp>
 #include <serialization/Autosave.hpp>
@@ -1661,4 +1662,225 @@ TEST(Serialization_saveConfigMultipleFileVariantsAndAggregatedModified, Lattice:
     CHECK(workspace->dt == 3.5);
     CHECK(serializer.overrides().at("modified").require<Object>().at(std::to_string(workspace.id())).get<int64_t>() ==
           1);
+}
+
+namespace {
+
+void composeExportedTableRun(NodeBuild root) {
+    auto data = root.emplace<Elements, Data::Rows, Table>("data");
+    Lattice::exportTable(data);
+}
+
+void composePlainBasicTableRun(NodeBuild root) {
+    auto data = root.emplace<Lattice::BasicTable, Table>("data");
+    data->addColumn<std::string>("tag");
+    data->addColumn<int32_t>("weight");
+    data->addRows(2);
+    data->set(0, 0, Value{"dup"});
+    data->set(1, 0, Value{int64_t{10}});
+    data->set(0, 1, Value{"dup"});
+    data->set(1, 1, Value{int64_t{20}});
+    Lattice::exportTable(data);
+}
+
+} // namespace
+
+TEST(Serialization_tableOverridesSaveReloadAndRevertRow, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.blueprints.addComposition("ExportedTableRun", composeExportedTableRun);
+    const auto run = nodes.builder.add(f.root, nodes.blueprints.resolve("ExportedTableRun"), "first");
+    auto data = NodeBuild{run, nodes}.require<Elements>("data");
+    const auto dataId = data.id();
+    REQUIRE(dataId != InvalidNodeId);
+
+    writeFile(f.directory / "config/Data/elements.tsv", "Element\tMass\tTint\nH\t1.008\t#ffffff\nHe\t4\t#d9ffff\n");
+    writeFile(f.directory / "config/tables.toml", "[ExportedTableRun]\ndata = \"config/Data/elements.tsv\"\n");
+    loadProject(f, project);
+    REQUIRE(data->rows() == 2);
+
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    const auto setExport = nodes.exports.find(dataId, "set");
+    REQUIRE(setExport != InvalidExportId);
+    const auto setCell = [&](int64_t row, const std::string& col, Value val) {
+        ActionContext ctx{dataId};
+        const std::vector<Value> args{Value{row}, Value{col}, std::move(val)};
+        nodes.exports.invoke(setExport, ctx, args);
+    };
+
+    // 1. Edit cells -> overrides().tables & modified, and saved YAML has only edited cells by configured key.
+    setCell(0, "Mass", Value{2.5});
+    setCell(0, "Tint", Value{"#ff8000"});
+    setCell(1, "Element", Value{"Hex"});
+
+    const auto ov1 = serializer.overrides();
+    const auto& tables1 = ov1.at("tables").require<Object>();
+    REQUIRE(tables1.contains(std::to_string(dataId)));
+    const auto& rows1 = tables1.at(std::to_string(dataId)).require<Object>();
+    CHECK(rows1.at("0").require<Object>().at("Mass").get<double>() == 1.008);
+    CHECK(rows1.at("0").require<Object>().at("Tint").get<std::string>() == "#ffffff");
+    CHECK(rows1.at("1").require<Object>().at("Element").get<std::string>() == "He");
+    CHECK(ov1.at("modified").require<Object>().at(std::to_string(dataId)).get<int64_t>() == 2);
+    CHECK(ov1.at("modified").require<Object>().at(std::to_string(run)).get<int64_t>() == 2);
+
+    const auto userYaml = f.directory / "user/runtime.yaml";
+    serializer.save(userYaml.string());
+    const auto savedDoc = f.io->read(userYaml);
+    const auto& savedTable = savedDoc.get("Lattice")
+                                 ->require<Object>()
+                                 .at("ExportedTableRun")
+                                 .require<Object>()
+                                 .at("first")
+                                 .require<Object>()
+                                 .at("data")
+                                 .require<Object>();
+    REQUIRE(savedTable.contains("H"));
+    REQUIRE(savedTable.contains("He"));
+    CHECK(savedTable.at("H").require<Object>().size() == 2);
+    CHECK(savedTable.at("H").require<Object>().at("Mass").get<double>() == 2.5);
+    CHECK(savedTable.at("H").require<Object>().at("Tint").get<std::string>() == "#ff8000");
+    CHECK(savedTable.at("He").require<Object>().at("Element").get<std::string>() == "Hex");
+
+    // 2. Reload into fresh runtime -> applied + still reported in overrides().tables with project baseline.
+    {
+        SerializerFixture f2(project);
+        f2.runtime.nodes.blueprints.addComposition("ExportedTableRun", composeExportedTableRun);
+        const auto run2 =
+            f2.runtime.nodes.builder.add(f2.root, f2.runtime.blueprints.resolve("ExportedTableRun"), "first");
+        auto data2 = NodeBuild{run2, f2.runtime.nodes}.require<Elements>("data");
+        const auto dataId2 = data2.id();
+        writeFile(f2.directory / "config/Data/elements.tsv",
+                  "Element\tMass\tTint\nH\t1.008\t#ffffff\nHe\t4\t#d9ffff\n");
+        writeFile(f2.directory / "config/tables.toml", "[ExportedTableRun]\ndata = \"config/Data/elements.tsv\"\n");
+        loadProject(f2, project);
+        f2.action("load", userYaml.string());
+        REQUIRE(f2.warnings().empty());
+        CHECK(data2->at<Mass>(0) == 2.5f);
+        CHECK((data2->at<Tint>(0) == Data::Color{255, 128, 0, 255}));
+        CHECK(data2->cell(0, 1).get<std::string>() == "Hex");
+        auto& s2 =
+            *static_cast<Serialization::Serializer*>(f2.runtime.nodes.registry.require(f2.serializer).object.ptr);
+        const auto ov2 = s2.overrides();
+        const auto& rows2 = ov2.at("tables").require<Object>().at(std::to_string(dataId2)).require<Object>();
+        CHECK(rows2.at("0").require<Object>().at("Mass").get<double>() == 1.008);
+        CHECK(rows2.at("1").require<Object>().at("Element").get<std::string>() == "He");
+
+        // 3. revertRow restores baseline and removes from overrides + YAML; emits revertRow mutation group.
+        std::vector<std::string> groupCategories;
+        const auto tok = f2.runtime.nodes.mutations.observe([&](const MutationEvent& ev) {
+            if (const auto* gb = std::get_if<GroupBegin>(&ev)) groupCategories.push_back(gb->category);
+        });
+        s2.revertRow(static_cast<int64_t>(dataId2), 0);
+        s2.revertRow(static_cast<int64_t>(dataId2), 1);
+        f2.runtime.nodes.mutations.unobserve(tok);
+        CHECK(std::ranges::contains(groupCategories, std::string("table")));
+        CHECK(data2->at<Mass>(0) == 1.008f);
+        CHECK(data2->cell(0, 1).get<std::string>() == "He");
+        CHECK(s2.overrides().at("tables").require<Object>().empty());
+        s2.save(userYaml.string());
+        const auto afterRevert = f2.io->read(userYaml);
+        CHECK(!afterRevert.get("Lattice")->require<Object>().contains("ExportedTableRun"));
+    }
+}
+
+TEST(Serialization_tableUnappliedPreservedAndIndexKeyFallback, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.blueprints.addComposition("ExportedTableRun", composeExportedTableRun);
+    nodes.blueprints.addComposition("PlainTableRun", composePlainBasicTableRun);
+    const auto run = nodes.builder.add(f.root, nodes.blueprints.resolve("ExportedTableRun"), "first");
+    const auto plain = nodes.builder.add(f.root, nodes.blueprints.resolve("PlainTableRun"), "plain");
+    const auto plainDataId = NodeBuild{plain, nodes}.require<Lattice::BasicTable>("data").id();
+    auto data = NodeBuild{run, nodes}.require<Elements>("data");
+
+    writeFile(f.directory / "config/Data/elements.tsv", "Element\tMass\nH\t1.008\nHe\t4\n");
+    writeFile(f.directory / "config/tables.toml", "[ExportedTableRun]\ndata = \"config/Data/elements.tsv\"\n");
+    loadProject(f, project);
+
+    const auto userDoc = tree(Object{
+        {"ExportedTableRun", Object{{"first", Object{{"data", Object{{"H", Object{{"Mass", 3.25}, {"UnknownCol", 9}}},
+                                                                     {"MissingKey", Object{{"Mass", 5.0}}}}}}}}},
+    });
+    const auto userYaml = f.write(userDoc, "unapplied.yaml");
+    f.action("load", userYaml.string());
+
+    CHECK(data->at<Mass>(0) == 3.25f);
+    CHECK(warned(f, "UnknownCol"));
+    CHECK(warned(f, "MissingKey"));
+
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    // Duplicate col 0 values in PlainTableRun -> saved as "#1".
+    const auto plainSet = nodes.exports.find(plainDataId, "set");
+    ActionContext ctx{plainDataId};
+    const std::vector<Value> args{Value{int64_t{1}}, Value{"weight"}, Value{int64_t{77}}};
+    nodes.exports.invoke(plainSet, ctx, args);
+
+    serializer.save(userYaml.string());
+    const auto resaved = f.io->read(userYaml);
+    const auto& rootObj = resaved.get("Lattice")->require<Object>();
+    const auto& expTable =
+        rootObj.at("ExportedTableRun").require<Object>().at("first").require<Object>().at("data").require<Object>();
+    CHECK(expTable.at("H").require<Object>().at("Mass").get<double>() == 3.25);
+    CHECK(expTable.at("H").require<Object>().at("UnknownCol").get<int64_t>() == 9);
+    CHECK(expTable.at("MissingKey").require<Object>().at("Mass").get<double>() == 5.0);
+
+    const auto& plainTable =
+        rootObj.at("PlainTableRun").require<Object>().at("plain").require<Object>().at("data").require<Object>();
+    REQUIRE(plainTable.contains("#1"));
+    CHECK(plainTable.at("#1").require<Object>().at("weight").get<int64_t>() == 77);
+}
+
+TEST(Serialization_tableWithFileVariantsDefersAndClearsOnSwitch, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    auto panel = NodeBuild{f.root, nodes}.emplace<Lattice::BasicTable, Table>("Panel");
+    panel->addColumn<std::string>("verb");
+    panel->addColumn<std::string>("triggers");
+    Lattice::exportTable(panel);
+    const auto* io = f.io;
+    NodeBuild{f.root, nodes}.emplace<FileVariants>(
+        "bindsVariants", "binds", std::vector<std::string>{".toml"},
+        [io, table = panel.get()](const std::filesystem::path& file) -> ParamResult {
+            const auto doc = io->read(file);
+            table->resize(0);
+            const auto& rows = doc.root().at("rows").require<Array>();
+            table->addRows(rows.size());
+            for (size_t i = 0; i < rows.size(); ++i) {
+                const auto& r = rows[i].require<Array>();
+                table->set(0, i, r[0]);
+                table->set(1, i, r[1]);
+            }
+            return {};
+        },
+        FileVariants::Editing{[table = panel.get()] {
+                                  Array rows;
+                                  for (size_t i = 0; i < table->rows(); ++i)
+                                      rows.push_back(Array{table->cell(0, i), table->cell(1, i)});
+                                  return Document{Object{{"rows", std::move(rows)}}};
+                              },
+                              [table = panel.get()] { return int64_t(0); }});
+
+    writeFile(f.directory / "packages/panel/config/binds/default.toml", "rows = [[\"save\", \"Ctrl+S\"]]\n");
+    writeFile(f.directory / "packages/panel/config/binds/vim.toml", "rows = [[\"save\", \"F2\"]]\n");
+    const auto userYaml =
+        f.write(tree(Object{{"Panel", Object{{"save", Object{{"triggers", "Ctrl+Shift+S"}}}}}}), "binds-user.yaml");
+    loadProject(f, project);
+    f.action("load", userYaml.string());
+
+    REQUIRE(f.warnings().empty());
+    REQUIRE(panel->rows() == 1);
+    CHECK(panel->cell(1, 0).get<std::string>() == "Ctrl+Shift+S");
+
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    CHECK(serializer.overrides().at("tables").require<Object>().contains(std::to_string(panel.id())));
+    CHECK(serializer.overrides().at("modified").require<Object>().at(std::to_string(f.root)).get<int64_t>() == 1);
+
+    const auto bindsExport = nodes.exports.find(f.root, "binds");
+    REQUIRE(bindsExport != InvalidExportId);
+    REQUIRE(nodes.exports.set(bindsExport, Value{"vim"}).ok());
+    CHECK(panel->cell(1, 0).get<std::string>() == "F2");
+    CHECK(serializer.overrides().at("tables").require<Object>().empty());
 }

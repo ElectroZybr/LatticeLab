@@ -15,7 +15,9 @@
 #include <actions/ActionRouter.hpp>
 #include <nlohmann/json.hpp>
 #include <stdio/Json.hpp>
+#include <Lattice/kernel/BasicTable.hpp>
 #include <wgui/Bridge.hpp>
+#include <wgui/Inspector.hpp>
 #include <wgui/Json.hpp>
 #include <wgui/PageInput.hpp>
 #include <wgui/Panel.hpp>
@@ -142,6 +144,48 @@ TEST(Wgui_ValueFollowsShape, Lattice::Fixture) {
     CHECK(integral->is<double>());
     CHECK(!Wgui::fromJson(nlohmann::json("text"), Lattice::Value(int64_t{1})).has_value());
     CHECK(!Wgui::fromJson(nlohmann::json::array({1, 2}), Lattice::Value(glm::vec3(0.f))).has_value());
+}
+
+// A table node in the inspector: its columns with the node, a window of rows as values, a cell written in the form the
+// cell has now; a refused value comes back as a failure and leaves the cell.
+TEST(Wgui_InspectorReadsAndWritesTableCells, Lattice::Fixture) {
+    Lattice::Context runtime;
+    const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
+    Lattice::NodeId tableId = Lattice::InvalidNodeId;
+    {
+        ::NodeBuild root{rootId, runtime.nodes};
+        auto table = root.emplace<Lattice::BasicTable, Lattice::Table>("kinds");
+        table->addColumn<std::string>("name");
+        table->addColumn<float>("radius");
+        table->addColumn<glm::vec3>("offset");
+        table->addRows(2);
+        Lattice::exportTable(table);
+        tableId = table.id();
+    }
+    Wgui::Inspector inspector(ExportsView(runtime.nodes), Lattice::TreeView(runtime.nodes),
+                              Lattice::StatusView(runtime.nodes), rootId);
+
+    const auto node = inspector.node(tableId);
+    REQUIRE(node.contains("table"));
+    CHECK(node.at("table").at("columns").size() == 3);
+    CHECK(node.at("table").at("actions").size() == 4);
+
+    inspector.setCell(tableId, 1, "radius", 2);
+    inspector.setCell(tableId, 1, "offset", nlohmann::json::array({1, 2, 3}));
+    inspector.setCell(tableId, 0, "name", "C");
+    bool refused = false;
+    try {
+        inspector.setCell(tableId, 1, "radius", "wide");
+    } catch (const Wgui::Failure&) { refused = true; }
+    CHECK(refused);
+
+    const auto window = inspector.rows(tableId, 0, 10);
+    CHECK(window.at("total") == 2);
+    CHECK(window.at("types") == nlohmann::json::array({"string", "float", "vec3"}));
+    CHECK(window.at("rows")[0][0] == "C");
+    CHECK(window.at("rows")[1][1] == 2.0);
+    CHECK(window.at("rows")[1][2] == nlohmann::json::array({1.0, 2.0, 3.0}));
+    runtime.nodes.ops.destroyBranch(rootId);
 }
 
 TEST(Wgui_WrongTokenIsRefused, Lattice::Fixture) {

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <Lattice/Composition.hpp>
+#include <Lattice/kernel/BasicTable.hpp>
 #include <Lattice/kernel/Context.hpp>
 #include <Lattice/kernel/DLLoader.hpp>
 #include <Lattice/kernel/PackageManager.hpp>
@@ -395,4 +396,50 @@ TEST(History_CrossGroupCoalesceAndLimitValidation, ParamsFixture,
     REQUIRE(!history.setLimit(-1));
     REQUIRE(history.setLimit(2));
     REQUIRE(history.undoCount() == 2);
+}
+
+TEST(History_TableCellUndoRedoAndCoalesce, ParamsFixture,
+     "Изменения ячеек таблицы откатываются и повторяются с категорией table, склейкой и фильтром поддерева.") {
+    auto& nodes = fixture.run_ctx.nodes;
+    History::Manager history(nodes, fixture.root);
+
+    auto branch = fixture.build(nodes.factory.folder(fixture.root, "branch"));
+    auto table = branch.emplace<Lattice::BasicTable, Lattice::Table>("kinds");
+    table->addColumn<std::string>("name");
+    table->addColumn<float>("radius");
+    table->addRows(2);
+    table->set(0, 0, Lattice::Value{"H"});
+    table->set(1, 0, Lattice::Value{1.0});
+    Lattice::exportTable(table);
+
+    const auto setAction = nodes.exports.find(table.id(), "set");
+    REQUIRE(setAction != Lattice::InvalidExportId);
+    const auto setCell = [&](int64_t row, const std::string& col, Lattice::Value val) {
+        Lattice::ActionContext ctx{table.id()};
+        const std::vector<Lattice::Value> args{Lattice::Value{row}, Lattice::Value{col}, std::move(val)};
+        nodes.exports.invoke(setAction, ctx, args);
+    };
+
+    {
+        auto g1 = nodes.mutations.group("radius", "table", "cell:0:radius");
+        setCell(0, "radius", Lattice::Value{1.5});
+    }
+    {
+        auto g2 = nodes.mutations.group("radius", "table", "cell:0:radius");
+        setCell(0, "radius", Lattice::Value{2.25});
+    }
+    REQUIRE(history.undoCount({.subtree = branch.id(), .category = "table"}) == 1);
+    REQUIRE(table->cell(1, 0).get<double>() == 2.25);
+
+    REQUIRE(history.undo({.subtree = branch.id(), .category = "table"}));
+    REQUIRE(table->cell(1, 0).get<double>() == 1.0);
+    REQUIRE(history.redo({.subtree = branch.id(), .category = "table"}));
+    REQUIRE(table->cell(1, 0).get<double>() == 2.25);
+
+    // Drag back to initial removes no-op coalesced entry.
+    {
+        auto g3 = nodes.mutations.group("radius", "table", "cell:0:radius");
+        setCell(0, "radius", Lattice::Value{1.0});
+    }
+    REQUIRE(history.undoCount() == 0);
 }

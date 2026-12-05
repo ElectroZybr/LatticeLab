@@ -120,12 +120,87 @@ json Inspector::node(Lattice::NodeId id) const {
     const auto info = tree_.info(id);
     json exports = json::array();
     for (const auto exportId : exports_.owned(id)) exports.push_back(describe(exportId));
-    return json{{"id", id},
+    json result{{"id", id},
                 {"path", tree_.path(id)},
                 {"name", info.name},
                 {"type", info.type},
                 {"implementation", info.implementation},
                 {"exports", std::move(exports)}};
+    if (auto description = table(id); !description.is_null()) result["table"] = std::move(description);
+    return result;
+}
+
+Lattice::ExportId Inspector::ownedAction(Lattice::NodeId id, std::string_view name) const {
+    for (const auto exportId : exports_.owned(id))
+        if (exports_.kind(exportId) == Lattice::ExportKind::Action && exports_.name(exportId) == name) return exportId;
+    return Lattice::InvalidExportId;
+}
+
+Lattice::Value Inspector::call(Lattice::ExportId id, std::vector<Lattice::Value> arguments) const {
+    const auto resolved = resolve(id);
+    if (!resolved.invoke) throw failure("Type", "Not an action");
+    Lattice::ActionContext context;
+    resolved.invoke(resolved.object, context, arguments);
+    for (const auto& item : context.output())
+        if (const auto* value = std::get_if<Lattice::Value>(&item)) return *value;
+    return {};
+}
+
+json Inspector::table(Lattice::NodeId id) const {
+    const auto columns = ownedAction(id, "columns"), rows = ownedAction(id, "rows"), set = ownedAction(id, "set");
+    if (columns == Lattice::InvalidExportId || rows == Lattice::InvalidExportId) return nullptr;
+    // The table's own actions: the grid shows them, the list of actions does not.
+    json actions = json::array({columns, rows});
+    for (const auto action : {set, ownedAction(id, "view")})
+        if (action != Lattice::InvalidExportId) actions.push_back(action);
+    try {
+        auto described = StdIo::toJson(call(columns, {}));
+        if (set == Lattice::InvalidExportId)
+            for (auto& column : described) column["editable"] = false;
+        return json{{"columns", std::move(described)}, {"actions", std::move(actions)}};
+    } catch (const std::exception&) {
+        return nullptr; // a table that cannot describe itself now is shown by its exports alone
+    }
+}
+
+json Inspector::rows(Lattice::NodeId id, int64_t first, int64_t count) const {
+    if (!tree_.contains(id)) throw failure("NotFound", std::format("No node #{}", id));
+    const auto action = ownedAction(id, "rows");
+    if (action == Lattice::InvalidExportId) throw failure("Type", "Not a table");
+    const auto window = call(action, {Lattice::Value{first}, Lattice::Value{count}});
+    auto result = StdIo::toJson(window);
+    // The type of each column as a param's (`float`, `vec3`, …) from the first row: JSON alone loses int/float.
+    json types = json::array();
+    if (const auto& rows = window.require<Lattice::Object>().at("rows").require<Lattice::Array>(); !rows.empty())
+        for (const auto& cell : rows.front().require<Lattice::Array>())
+            types.push_back(cell.is<std::string>() && !std::get<Lattice::StringPtr>(cell) ? json()
+                                                                                          : json(typeName(cell)));
+    result["types"] = std::move(types);
+    return result;
+}
+
+void Inspector::setCell(Lattice::NodeId id, int64_t row, const std::string& column, const json& value) const {
+    if (!tree_.contains(id)) throw failure("NotFound", std::format("No node #{}", id));
+    const auto set = ownedAction(id, "set"), columns = ownedAction(id, "columns"), rows = ownedAction(id, "rows");
+    if (set == Lattice::InvalidExportId || columns == Lattice::InvalidExportId || rows == Lattice::InvalidExportId)
+        throw failure("Type", "Not an editable table");
+    // The cell's current value gives the form of the new one, as a param's value does.
+    const auto names = call(columns, {});
+    const auto window = call(rows, {Lattice::Value{row}, Lattice::Value{int64_t{1}}});
+    const auto& found = window.require<Lattice::Object>().at("rows").require<Lattice::Array>();
+    if (found.empty()) throw failure("Range", std::format("No row {}", row));
+    const auto& cells = found.front().require<Lattice::Array>();
+    const auto& list = names.require<Lattice::Array>();
+    std::optional<Lattice::Value> converted;
+    for (size_t index = 0; index < list.size() && index < cells.size(); ++index)
+        if (list[index].require<Lattice::Object>().at("name").get<std::string>() == column)
+            converted = fromJson(value, cells[index]);
+    if (!converted) throw failure("Type", std::format("Column '{}' does not take this value", column));
+    try {
+        call(set, {Lattice::Value{row}, Lattice::Value{column}, std::move(*converted)});
+    } catch (const Failure&) { throw; } catch (const std::exception& error) {
+        throw failure("Invalid", error.what());
+    }
 }
 
 json Inspector::link(Lattice::ExportId id) const {

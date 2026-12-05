@@ -6,12 +6,13 @@ export const panel = { kind: "inspector", group: "details", title: "Inspector", 
 
 <script setup>
 import { Save } from "lucide-vue-next";
-import { computed, onBeforeUnmount, ref, shallowReactive, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowReactive, watch } from "vue";
 import { client, openContextMenu, saveFileDialog, useClient, useLocale, useRowNavigation } from "wgui";
 import ActionRow from "./ActionRow.vue";
 import { overrides, saveConfig } from "./config.js";
 import { focusedExport, inspectNode } from "./inspect.js";
 import ParamRow from "./controls/ParamRow.vue";
+import TableSection from "./TableSection.vue";
 
 const state = useClient();
 const { t } = useLocale("lattice-wgui", "inspector");
@@ -66,8 +67,20 @@ const params = computed(() => entries.value.filter((entry) => {
   return entry.link || entry.referenceCount > 0 || overrides.params.has(entry.id) ||
     choices?.length !== 1 || entry.value !== choices[0];
 }));
-const actions = computed(() => entries.value.filter((entry) => entry.kind === "action"));
-const allExportIds = computed(() => [...params.value.map((entry) => entry.id), ...actions.value.map((entry) => entry.id)]);
+// A table node shows its rows as a grid; its own actions (columns, rows, set, view) are the grid's.
+const table = computed(() => node.value?.table ?? null);
+const tableActions = computed(() => new Set(table.value?.actions ?? []));
+const actions = computed(() => entries.value.filter((entry) => entry.kind === "action" && !tableActions.value.has(entry.id)));
+// Rows of the navigation: params, actions, then the rows of a table (`row:<index>`), the table last so the rest stays
+// at hand above a long one.
+const tableRows = ref(0);
+watch(() => node.value?.id, () => { tableRows.value = 0; });
+const allExportIds = computed(() => [
+  ...params.value.map((entry) => entry.id),
+  ...actions.value.map((entry) => entry.id),
+  ...Array.from({ length: table.value ? tableRows.value : 0 }, (_, row) => `row:${row}`),
+]);
+const tableRowOf = (id) => (typeof id === "string" && id.startsWith("row:") ? Number(id.slice(4)) : null);
 
 function focusSaveButton() {
   const saveButton = inspector.value?.querySelector(".inspector-save:not(:disabled)");
@@ -79,9 +92,11 @@ function focusSaveButton() {
 const nav = useRowNavigation({
   panelRoot: inspector,
   container: inspector,
-  rowSelector: "[data-export-id]",
+  rowSelector: "[data-export-id], [data-table-row]",
   ids: allExportIds,
-  idOf: (el) => Number(el.dataset.exportId),
+  idOf: (el) => (el.dataset.tableRow !== undefined ? `row:${el.dataset.tableRow}` : Number(el.dataset.exportId)),
+  // A table renders a row out of view once it is focused.
+  revealRow: () => nextTick(),
   onExitTop: focusSaveButton,
   fallbackFocus: focusSaveButton,
 });
@@ -255,6 +270,8 @@ watch(
       <ActionRow v-for="entry in actions" :key="entry.id" :entry="entry"
         :tab-stop="entry.id === nav.tabStop.value" />
     </section>
-    <p v-if="!params.length && !actions.length" class="hint">{{ t("empty_exports") }}</p>
+    <TableSection v-if="table" :node="node.id" :table="table" :focused="tableRowOf(nav.focusedId.value)"
+      :tab-stop="tableRowOf(nav.tabStop.value)" @rows="tableRows = $event" />
+    <p v-if="!params.length && !actions.length && !table" class="hint">{{ t("empty_exports") }}</p>
   </div>
 </template>

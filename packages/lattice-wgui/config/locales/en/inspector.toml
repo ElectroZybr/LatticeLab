@@ -12,6 +12,10 @@ empty_exports = "This node has no available settings or actions"
 
 "section.params" = "Parameters"
 "section.actions" = "Actions"
+"section.table" = "Table ({count} rows)"
+"table.no_value" = "No value form: {type}"
+"table.error" = "Row {row}, '{column}': {message}"
+"table.revert" = "Revert row to config: {values}"
 
 "param.link.ready" = "Value source"
 "param.link.go_to" = "Go to the source of {name}"

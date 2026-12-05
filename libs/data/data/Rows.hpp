@@ -108,6 +108,7 @@ public:
         return row;
     }
     using Lattice::Table::column;
+    using Lattice::Table::set;
 
     template<class Tag>
     std::span<const typename Tag::type> span() const {

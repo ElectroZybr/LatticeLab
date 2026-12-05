@@ -18,7 +18,10 @@ struct ReplayGuard {
 };
 
 Lattice::Value cloneValue(const Lattice::Value& value) {
-    if (value.is<std::string>()) return Lattice::Value{value.require<std::string>()};
+    if (value.is<std::string>()) {
+        const auto ptr = std::get<Lattice::StringPtr>(value);
+        return ptr ? Lattice::Value{*ptr} : Lattice::Value{};
+    }
     if (value.is<Lattice::Array>()) {
         Lattice::Array out;
         const auto& src = value.require<Lattice::Array>();
@@ -36,7 +39,12 @@ Lattice::Value cloneValue(const Lattice::Value& value) {
 
 bool valuesEqual(const Lattice::Value& a, const Lattice::Value& b) {
     if (a.index() != b.index()) return false;
-    if (a.is<std::string>()) return a.require<std::string>() == b.require<std::string>();
+    if (a.is<std::string>()) {
+        const auto ptrA = std::get<Lattice::StringPtr>(a);
+        const auto ptrB = std::get<Lattice::StringPtr>(b);
+        if (!ptrA || !ptrB) return ptrA == ptrB;
+        return *ptrA == *ptrB;
+    }
     if (a.is<Lattice::Array>()) {
         const auto& lhs = a.require<Lattice::Array>();
         const auto& rhs = b.require<Lattice::Array>();
@@ -179,6 +187,32 @@ void mergeParamStep(std::vector<Step>& steps, size_t floor, ParamStep incoming) 
     if (!snapshotsEqual(incoming.before, incoming.after)) steps.push_back(std::move(incoming));
 }
 
+Lattice::NodeId resolveTableNode(const Lattice::NodeSystem& nodes, Lattice::NodeId root, const TableCellStep& step) {
+    if (isAlive(nodes, step.node, step.generation)) return step.node;
+    const auto fallback = resolveNodePath(nodes, root, step.fallbackPath);
+    if (fallback == Lattice::InvalidNodeId) return Lattice::InvalidNodeId;
+    const auto* node = nodes.registry.get(fallback);
+    return (node && node->state == Lattice::NodeState::Active) ? fallback : Lattice::InvalidNodeId;
+}
+
+bool sameTableCellTarget(const TableCellStep& a, const TableCellStep& b) {
+    if (a.row != b.row || a.column != b.column) return false;
+    if (a.node == b.node && a.generation == b.generation) return true;
+    return !a.fallbackPath.empty() && a.fallbackPath == b.fallbackPath;
+}
+
+void mergeTableCellStep(std::vector<Step>& steps, size_t floor, TableCellStep incoming) {
+    for (size_t i = steps.size(); i > floor; --i) {
+        auto* existing = std::get_if<TableCellStep>(&steps[i - 1]);
+        if (!existing) break;
+        if (!sameTableCellTarget(*existing, incoming)) continue;
+        existing->after = std::move(incoming.after);
+        if (valuesEqual(existing->before, existing->after)) steps.erase(steps.begin() + static_cast<ptrdiff_t>(i - 1));
+        return;
+    }
+    if (!valuesEqual(incoming.before, incoming.after)) steps.push_back(std::move(incoming));
+}
+
 bool stepsOverlap(const std::vector<Step>& a, const std::vector<Step>& b) {
     for (const auto& sa : a) {
         for (const auto& sb : b) {
@@ -188,6 +222,8 @@ bool stepsOverlap(const std::vector<Step>& a, const std::vector<Step>& b) {
                 if (const auto* mb = std::get_if<TreeMoveStep>(&sb);
                     mb && ma->node == mb->node && ma->generation == mb->generation)
                     return true;
+            } else if (const auto* ta = std::get_if<TableCellStep>(&sa); ta) {
+                if (const auto* tb = std::get_if<TableCellStep>(&sb); tb && sameTableCellTarget(*ta, *tb)) return true;
             }
         }
     }
@@ -195,8 +231,9 @@ bool stepsOverlap(const std::vector<Step>& a, const std::vector<Step>& b) {
 }
 
 bool isNoOpParam(const Step& step) {
-    const auto* param = std::get_if<ParamStep>(&step);
-    return param && snapshotsEqual(param->before, param->after);
+    if (const auto* param = std::get_if<ParamStep>(&step)) return snapshotsEqual(param->before, param->after);
+    if (const auto* cell = std::get_if<TableCellStep>(&step)) return valuesEqual(cell->before, cell->after);
+    return false;
 }
 
 bool applyParamStep(Lattice::NodeSystem& nodes, Lattice::NodeId root, const ParamStep& param, bool undoMode) {
@@ -242,6 +279,30 @@ bool applyTreeMoveStep(Lattice::NodeSystem& nodes, const TreeMoveStep& move, boo
         return true;
     } catch (const std::exception& error) {
         Logger::warning("History", "Failed to replay move of #{}: {}", move.node, error.what());
+        return false;
+    }
+}
+
+bool applyTableCellStep(Lattice::NodeSystem& nodes, Lattice::NodeId root, const TableCellStep& cell, bool undoMode) {
+    const Lattice::NodeId node = resolveTableNode(nodes, root, cell);
+    if (node == Lattice::InvalidNodeId) {
+        Logger::warning("History", "Table node '{}' is no longer available", cell.fallbackPath);
+        return false;
+    }
+    const Lattice::ExportId setAction = nodes.exports.find(node, "set");
+    if (setAction == Lattice::InvalidExportId) {
+        Logger::warning("History", "Table node '{}' has no 'set' action", cell.fallbackPath);
+        return false;
+    }
+    const auto& value = undoMode ? cell.before : cell.after;
+    try {
+        Lattice::ActionContext ctx{node};
+        const std::vector<Lattice::Value> args{Lattice::Value{cell.row}, Lattice::Value{cell.column},
+                                               cloneValue(value)};
+        nodes.exports.invoke(setAction, ctx, args);
+        return true;
+    } catch (const std::exception& error) {
+        Logger::warning("History", "Failed to apply table cell {}[{}]: {}", cell.column, cell.row, error.what());
         return false;
     }
 }
@@ -334,6 +395,20 @@ void Manager::onMutation(const Lattice::MutationEvent& event) {
         pushStep(std::move(step), "move", "tree");
         return;
     }
+    if (const auto* cell = std::get_if<Lattice::TableCellMutation>(&event)) {
+        TableCellStep step{
+            .node = cell->node,
+            .generation = cell->generation,
+            .fallbackPath = captureNodePath(*nodes_, root_, cell->node),
+            .row = cell->row,
+            .column = cell->column,
+            .before = cloneValue(cell->before),
+            .after = cloneValue(cell->after),
+        };
+        if (valuesEqual(step.before, step.after)) return;
+        pushStep(std::move(step), cell->column, "table");
+        return;
+    }
     if (const auto* custom = std::get_if<Lattice::CustomMutation>(&event)) {
         std::string category = custom->category.empty() ? "action" : custom->category;
         std::string label = custom->label.empty() ? category : custom->label;
@@ -356,6 +431,8 @@ void Manager::pushStep(Step step, std::string defaultLabel, std::string defaultC
         const size_t floor = openGroup_->savepoints.empty() ? 0 : openGroup_->savepoints.back();
         if (auto* param = std::get_if<ParamStep>(&step))
             mergeParamStep(openGroup_->steps, floor, std::move(*param));
+        else if (auto* cell = std::get_if<TableCellStep>(&step))
+            mergeTableCellStep(openGroup_->steps, floor, std::move(*cell));
         else
             openGroup_->steps.push_back(std::move(step));
         return;
@@ -402,6 +479,8 @@ void Manager::appendEntry(Entry entry) {
                 for (auto& step : entry.steps) {
                     if (auto* param = std::get_if<ParamStep>(&step))
                         mergeParamStep(it->steps, 0, std::move(*param));
+                    else if (auto* cell = std::get_if<TableCellStep>(&step))
+                        mergeTableCellStep(it->steps, 0, std::move(*cell));
                     else
                         it->steps.push_back(std::move(step));
                 }
@@ -516,6 +595,8 @@ bool Manager::applyEntry(const Entry& entry, bool undoMode) {
 bool Manager::applyStep(const Step& step, bool undoMode) {
     if (const auto* param = std::get_if<ParamStep>(&step)) return applyParamStep(*nodes_, root_, *param, undoMode);
     if (const auto* move = std::get_if<TreeMoveStep>(&step)) return applyTreeMoveStep(*nodes_, *move, undoMode);
+    if (const auto* cell = std::get_if<TableCellStep>(&step))
+        return applyTableCellStep(*nodes_, root_, *cell, undoMode);
     if (const auto* custom = std::get_if<CustomStep>(&step)) return applyCustomStep(*nodes_, *custom, undoMode);
     return false;
 }
@@ -534,6 +615,8 @@ bool Manager::matches(const Entry& entry, const Filter& filter) const {
             if (under(resolveParamOwner(*nodes_, root_, *param))) return true;
         } else if (const auto* move = std::get_if<TreeMoveStep>(&step)) {
             if (under(move->node) || under(move->oldParent) || under(move->newParent)) return true;
+        } else if (const auto* cell = std::get_if<TableCellStep>(&step)) {
+            if (under(resolveTableNode(*nodes_, root_, *cell))) return true;
         } else if (const auto* custom = std::get_if<CustomStep>(&step)) {
             if (under(custom->owner)) return true;
         }

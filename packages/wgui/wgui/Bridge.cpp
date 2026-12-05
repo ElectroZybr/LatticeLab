@@ -1522,6 +1522,18 @@ struct Bridge::State {
             inspector.reset(request.at("id").get<Lattice::ExportId>());
             return nullptr;
         }
+        if (op == "rows")
+            return inspector.rows(request.at("id").get<NodeId>(), request.value("first", int64_t{0}),
+                                  request.value("count", int64_t{32}));
+        if (op == "setCell") {
+            const auto column = request.at("column").get<std::string>();
+            const auto gesture = gestureKey(request);
+            std::optional<Lattice::Mutations::GroupScope> editScope;
+            if (!gesture.empty()) editScope.emplace(nodes.mutations.group(column, "table", gesture));
+            inspector.setCell(request.at("id").get<NodeId>(), request.at("row").get<int64_t>(), column,
+                              request.at("value"));
+            return nullptr;
+        }
         if (op == "invoke")
             return inspector.invoke(request.at("id").get<Lattice::ExportId>(), request.value("args", json::array()));
         if (op == "locale") {

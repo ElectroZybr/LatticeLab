@@ -154,6 +154,33 @@ TEST(Data_rows_are_a_lattice_table_of_versions, Lattice::Fixture) {
     elements.table().close();
 }
 
+// Cells of a reference table as values (Lattice::Table::cell/set), as the inspector and the loader see them: a color
+// as "#rrggbb(aa)", the key column keeps its rows unique, a refused value leaves the cell as it was.
+TEST(Data_rows_cells_read_and_write_as_values, Lattice::Fixture) {
+    Inline executor;
+    Transfer::Cpu::Domain host{{1}, executor};
+    Elements elements{host};
+    const size_t h = elements.addRow("H");
+    (void)elements.addRow("He");
+    elements.set(3, h, Lattice::Value{"#FF8000"});
+    REQUIRE((elements.at<Color>(h) == Data::Color{255, 128, 0, 255} &&
+             elements.cell(3, h).get<std::string>() == "#ff8000"));
+    elements.set(3, h,
+                 Lattice::Value{Lattice::Array{Lattice::Value{1.0}, Lattice::Value{0.0}, Lattice::Value{0.0},
+                                               Lattice::Value{0.5}}});
+    REQUIRE((elements.cell(3, h).get<std::string>() == "#ff000080"), "alpha shows when not opaque");
+    elements.set(1, h, Lattice::Value{1.008});
+    REQUIRE((elements.at<Mass>(h) == 1.008f && elements.cell(1, h).get<double>() == 1.008));
+    REQUIRE((throws([&] { elements.set(3, h, Lattice::Value{"red"}); }) &&
+             throws([&] { elements.set(2, h, Lattice::Value{int64_t{300}}); }) &&
+             throws([&] { elements.set(0, h, Lattice::Value{"He"}); })));
+    REQUIRE((elements.cell(0, h).get<std::string>() == "H" && elements.requireRow("He") == 1),
+            "a refused key keeps the row and its name");
+    elements.set(0, h, Lattice::Value{"Li"});
+    REQUIRE((elements.requireRow("Li") == h && !elements.hasRow("H")));
+    elements.table().close();
+}
+
 // A reader in another domain gets the latest version of a field and its schema: rows from the
 // header, columns where that version's layout puts them.
 TEST(Data_field_input_reads_the_latest_version_elsewhere, Lattice::Fixture) {

@@ -52,6 +52,16 @@ struct TreeMoveStep {
     uint64_t newBeforeGeneration = 0;
 };
 
+struct TableCellStep {
+    Lattice::NodeId node = Lattice::InvalidNodeId;
+    uint64_t generation = 0;
+    std::string fallbackPath;
+    int64_t row = 0;
+    std::string column;
+    Lattice::Value before;
+    Lattice::Value after;
+};
+
 struct CustomStep {
     Lattice::NodeId owner = Lattice::InvalidNodeId;
     uint64_t generation = 0;
@@ -61,7 +71,7 @@ struct CustomStep {
     std::function<bool()> redo;
 };
 
-using Step = std::variant<ParamStep, TreeMoveStep, CustomStep>;
+using Step = std::variant<ParamStep, TreeMoveStep, TableCellStep, CustomStep>;
 
 struct Entry {
     uint64_t id = 0;

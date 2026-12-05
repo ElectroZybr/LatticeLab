@@ -10,6 +10,7 @@ import { ArrowUpRight, RotateCcw } from "lucide-vue-next";
 import { moveFocusWithin, useLocale, usePanelFocus } from "wgui";
 import { inspectNode } from "./inspect.js";
 import {
+  configuredEnabled,
   dotClass,
   focusPackage,
   isOverridden,
@@ -55,6 +56,10 @@ const nodeEntry = computed(() => (pkg.value ? packagesState.enabledParams.get(pk
 const actionError = computed(() => (pkg.value ? packagesState.itemErrors.get(pkg.value.id) : null));
 const isBusy = computed(() => Boolean(pkg.value && (packagesState.busy.has(pkg.value.id) || pkg.value.status === "unloading")));
 const overridden = computed(() => Boolean(pkg.value && isOverridden(pkg.value.id)));
+const previewingRevert = computed(() =>
+  Boolean(pkg.value && packagesState.previewRevertId === pkg.value.id && configuredEnabled(pkg.value.id) !== null));
+const previewStatusLabel = computed(() =>
+  statusLabel(configuredEnabled(pkg.value?.id) ? "loaded" : "disabled"));
 
 const homepageUrl = computed(() => {
   const url = pkg.value?.homepage?.trim();
@@ -80,7 +85,9 @@ function depTitle(id) {
         <div class="package-head-title">
           <b>{{ pkg.id }}</b>
           <span v-if="pkg.version" class="package-version">v{{ pkg.version }}</span>
-          <span v-if="overridden" class="package-overridden">{{ t("overridden") }}</span>
+          <span v-if="overridden" class="package-overridden" :class="{ 'revert-preview': previewingRevert }">
+            {{ previewingRevert ? previewStatusLabel : t("overridden") }}
+          </span>
         </div>
         <div v-if="pkg.name && pkg.name !== pkg.id" class="package-fullname">{{ pkg.name }}</div>
       </div>
@@ -93,6 +100,10 @@ function depTitle(id) {
           :title="t('package.revert_title')"
           :aria-label="t('package.revert_aria')"
           :disabled="isBusy"
+          @pointerenter="packagesState.previewRevertId = pkg.id"
+          @pointerleave="packagesState.previewRevertId = packagesState.previewRevertId === pkg.id ? null : packagesState.previewRevertId"
+          @focus="packagesState.previewRevertId = pkg.id"
+          @blur="packagesState.previewRevertId = packagesState.previewRevertId === pkg.id ? null : packagesState.previewRevertId"
           @click="revertEnabled(pkg)"
         >
           <RotateCcw :size="12" aria-hidden="true" />

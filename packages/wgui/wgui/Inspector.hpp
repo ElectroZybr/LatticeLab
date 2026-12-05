@@ -6,6 +6,8 @@
 #include <exception>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace Wgui {
 
@@ -30,6 +32,10 @@ public:
     void set(Lattice::ExportId id, const nlohmann::json& value) const;
     void reset(Lattice::ExportId id) const;
     nlohmann::json invoke(Lattice::ExportId id, const nlohmann::json& arguments) const;
+    /// A window of a table node (Lattice::exportTable): `{total, rows}`, cells as values.
+    nlohmann::json rows(Lattice::NodeId id, int64_t first, int64_t count) const;
+    /// One cell of a table node from a value in the form the cell has now.
+    void setCell(Lattice::NodeId id, int64_t row, const std::string& column, const nlohmann::json& value) const;
 
 private:
     ExportsView exports_;
@@ -39,6 +45,12 @@ private:
 
     nlohmann::json describe(Lattice::ExportId id) const;
     Lattice::ResolvedExport resolve(Lattice::ExportId id) const;
+    /// The action `name` the node owns, or InvalidExportId.
+    Lattice::ExportId ownedAction(Lattice::NodeId id, std::string_view name) const;
+    /// The first value an action emits (null when none): table actions run where the table's exports run.
+    Lattice::Value call(Lattice::ExportId id, std::vector<Lattice::Value> arguments) const;
+    /// `{columns, actions}` of a table node, or null.
+    nlohmann::json table(Lattice::NodeId id) const;
 };
 
 }

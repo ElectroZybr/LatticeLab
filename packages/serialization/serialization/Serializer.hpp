@@ -9,6 +9,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include <Lattice/kernel/Mutations.hpp>
 #include <Lattice/kernel/NodeSystem.hpp>
 #include <lattice-tools/TableAPI.hpp>
 #include <stdio/IOSubsystem.hpp>
@@ -51,6 +52,7 @@ public:
     const std::vector<std::string>& warnings() const { return warnings_; }
 
     /// Configured values of modified params in `params`, configured ranges in `ranges`, each by export id.
+    /// `tables` maps each modified table node to `row -> column -> configuredValue`;
     /// `sections` maps the node of a section with variants to its `{path, count}` of modified params;
     /// `modified` maps each node with modified descendants to its total count;
     /// `targets` maps each node with variant/resource save targets to an array of `{section, name, resource, count,
@@ -60,6 +62,8 @@ public:
     void revert(int64_t id);
     /// Restore the configured range, keeping the current value or link.
     void revertRange(int64_t id);
+    /// Restore the configured values of every modified cell in `row` of table `node`.
+    void revertRow(int64_t node, int64_t row);
     /// The user's values of a section and its chosen variant as a new variant in `user/config/`, chosen: the values
     /// are the configuration's now, no longer the user's. The same name again rewrites that variant.
     void saveVariant(std::string path, std::string name);
@@ -116,8 +120,27 @@ private:
     Since seen_;
 
     uint64_t observer_;
+    uint64_t mutationObserver_ = 0;
     uint64_t builds_;
     std::unordered_map<Lattice::ExportId, Lattice::Value> overrides_;
+    struct CellOverride {
+        Lattice::Value baseline;
+        Lattice::Value current;
+    };
+    struct RowOverride {
+        std::string configuredKey;
+        bool hasKey = false;
+        std::unordered_map<std::string, CellOverride> cells;
+    };
+    struct TableOverride {
+        uint64_t generation = 0;
+        std::unordered_map<int64_t, RowOverride> rows;
+        Lattice::Object unapplied;
+        std::optional<Lattice::Object> deferredPatch;
+        std::string deferredKeys;
+        std::string deferredWhere;
+    };
+    std::unordered_map<Lattice::NodeId, TableOverride> tableOverrides_;
     struct Baseline {
         Lattice::Value setting;
         std::optional<Lattice::ParamRange> bounds;
@@ -148,6 +171,18 @@ private:
     std::unordered_set<std::string> warned_;
 
     void changed(Lattice::ExportId id, Lattice::ParamChange change);
+    void onMutation(const Lattice::MutationEvent& event);
+    Lattice::ExportId ownedAction(Lattice::NodeId node, std::string_view name) const;
+    std::vector<std::string> tableColumnNames(Lattice::NodeId node) const;
+    std::optional<Lattice::Value> tableReadCell(Lattice::NodeId node, int64_t row, size_t colIndex) const;
+    std::optional<std::vector<std::string>> tableRowKeys(Lattice::NodeId node) const;
+    void tableSetCell(Lattice::NodeId node, int64_t row, const std::string& column, const Lattice::Value& value);
+    Lattice::Object tableLayer(Lattice::NodeId id) const;
+    bool hasPendingFileVariant(Lattice::NodeId node) const;
+    void applyTablePatch(Lattice::NodeId node, const Lattice::Object& patch, const std::string& keys,
+                         const std::string& loc, bool project);
+    void applyDeferredTablePatches(Lattice::NodeId under = Lattice::InvalidNodeId);
+    bool clearTableOverridesUnder(Lattice::NodeId owner);
     /// What the user layer keeps of a param: its value, or `&name` while it follows another export.
     Lattice::Value saved(Lattice::ExportId id) const;
     void restoreProjectRanges(const std::unordered_set<Lattice::NodeId>& owners);

@@ -16,6 +16,7 @@ export const packagesState = reactive({
   busy: new Set(),
   itemErrors: new Map(), // package id -> { message, canCascade, canRecursive }
   focusRequest: null, // { id, seq }
+  previewRevertId: null,
 });
 
 let hostActions = {};
@@ -69,6 +70,12 @@ export function packageById(id) {
 export function isOverridden(id) {
   const entry = packagesState.enabledParams.get(id);
   return Boolean(entry && overrides.params.has(entry.exportId));
+}
+
+export function configuredEnabled(id) {
+  const entry = packagesState.enabledParams.get(id);
+  if (!entry || !overrides.params.has(entry.exportId)) return null;
+  return Boolean(overrides.params.get(entry.exportId));
 }
 
 export function selectPackage(id, { reveal = true, focus = false } = {}) {
@@ -196,10 +203,12 @@ export async function runWithDeps(pkg, enable) {
 export async function revertEnabled(pkg) {
   const entry = packagesState.enabledParams.get(pkg.id);
   if (!entry) return;
+  if (packagesState.previewRevertId === pkg.id) packagesState.previewRevertId = null;
   setBusy(pkg.id, true);
   setError(pkg.id, null);
   try {
     await revert(entry.exportId);
+    if (packagesState.previewRevertId === pkg.id) packagesState.previewRevertId = null;
     await refreshPackages();
   } catch (failure) {
     setError(pkg.id, { message: failure.message, canCascade: false, canRecursive: false });

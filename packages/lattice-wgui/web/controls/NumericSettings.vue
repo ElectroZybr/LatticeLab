@@ -5,7 +5,7 @@ import { axes, isScalar, paramSliderStep } from "./paramInput.js";
 
 const props = defineProps({
   anchor: Object, title: String, type: String, rules: Object, value: [Number, Array], settings: Object, fields: Object,
-  save: Function, setRange: Function, revert: Function,
+  save: Function, setRange: Function, revert: Function, revertTargets: Object,
 });
 const emit = defineEmits(["dismiss"]);
 const { t } = useLocale("lattice-wgui", "inspector");
@@ -14,22 +14,46 @@ const min = ref(props.rules.min ?? "");
 const max = ref(props.rules.max ?? "");
 const pending = ref(false);
 const error = ref(null);
+const previewRevert = ref(false);
 const bounded = computed(() => isScalar(props.type) && props.rules.min != null && props.rules.max != null);
 const canUseLog = computed(() => props.rules.min > 0 && props.rules.min < props.rules.max);
 const drafts = reactive({ step: null, sensitivity: null });
-const displayed = computed(() => {
+
+function formatDisplay(rules, settings) {
   const integer = props.type === "int";
-  const step = bounded.value ? paramSliderStep(props.rules, props.settings, integer) :
-    dragStep(props.settings, integer);
+  const step = bounded.value ? paramSliderStep(rules, settings, integer) : dragStep(settings, integer);
   const components = Array.isArray(props.value) ? props.value : [props.value];
-  const sensitivities = components.map((value) => dragSensitivity(value, props.settings, integer));
+  const sensitivities = components.map((value) => dragSensitivity(value, settings, integer));
   const commonSensitivity = sensitivities.every((value) => value === sensitivities[0]) ? sensitivities[0] : null;
   return {
     step: formatValue(step, "float"),
     sensitivity: formatValue(commonSensitivity, "float"),
     axisSensitivity: commonSensitivity === null ? sensitivities.map((value) => formatValue(value, "float")) : [],
+    canUseLog: rules.min > 0 && rules.min < rules.max,
   };
+}
+
+const displayed = computed(() => formatDisplay(props.rules, props.settings));
+const previewing = computed(() => previewRevert.value && Boolean(props.revert) && Boolean(props.revertTargets));
+const hasRevertRange = computed(() => previewing.value && Object.hasOwn(props.revertTargets, "range"));
+const hasRevertStep = computed(() => previewing.value && Object.hasOwn(props.revertTargets, "step"));
+const hasRevertScale = computed(() => previewing.value && Object.hasOwn(props.revertTargets, "scale"));
+const hasRevertSensitivity = computed(() => previewing.value && Object.hasOwn(props.revertTargets, "sensitivity"));
+const previewRange = computed(() =>
+  Array.isArray(props.revertTargets?.range) && props.revertTargets.range.length === 2 ? props.revertTargets.range : null);
+const previewDisplayed = computed(() => {
+  const rules = previewRange.value
+    ? { ...props.rules, min: previewRange.value[0], max: previewRange.value[1] }
+    : props.rules;
+  const settings = {
+    ...props.settings,
+    ...(hasRevertStep.value ? { step: props.revertTargets.step, configuredStep: props.revertTargets.step } : {}),
+    ...(hasRevertSensitivity.value ? { sensitivity: props.revertTargets.sensitivity } : {}),
+  };
+  return formatDisplay(rules, settings);
 });
+
+watch(() => Boolean(props.revert), (canRevert) => { if (!canRevert) previewRevert.value = false; });
 
 watch([() => props.rules.min, () => props.rules.max], ([lower, upper]) => {
   min.value = lower ?? "";
@@ -87,6 +111,7 @@ function saveNumber(name, input) {
 function revertSettings() {
   return apply(async () => {
     await props.revert();
+    previewRevert.value = false;
     drafts.step = null;
     drafts.sensitivity = null;
   });
@@ -105,25 +130,30 @@ function saveScale(next) {
     @dismiss="emit('dismiss', $event)">
     <template #header-actions>
       <button v-if="revert" class="revert wgui-ghost-btn" type="button" :disabled="pending" :title="t('numeric.revert')"
-        :aria-label="t('numeric.revert')" @pointerdown.stop.prevent @click="revertSettings">↺</button>
+        :aria-label="t('numeric.revert')" @pointerdown.stop.prevent
+        @pointerenter="previewRevert = true" @pointerleave="previewRevert = false"
+        @focus="previewRevert = true" @blur="previewRevert = false"
+        @click="revertSettings">↺</button>
     </template>
     <div class="editor-settings" :aria-busy="pending">
       <template v-if="bounded">
-        <label :title="setRange ? t('numeric.bounds_enter') : t('numeric.bounds_layout')">{{ t("numeric.min") }}
-          <input v-model.number="min" type="number" step="any" :readonly="!setRange" @keydown.enter.prevent="setRange && saveRange()" />
+        <label :class="{ 'revert-preview': hasRevertRange }" :title="setRange ? t('numeric.bounds_enter') : t('numeric.bounds_layout')">{{ t("numeric.min") }}
+          <input :value="hasRevertRange && previewRange ? previewRange[0] : min" type="number" step="any"
+            :readonly="!setRange" @input="min = $event.target.value" @keydown.enter.prevent="setRange && saveRange()" />
         </label>
-        <label :title="setRange ? t('numeric.bounds_enter') : t('numeric.bounds_layout')">{{ t("numeric.max") }}
-          <input v-model.number="max" type="number" step="any" :readonly="!setRange" @keydown.enter.prevent="setRange && saveRange()" />
+        <label :class="{ 'revert-preview': hasRevertRange }" :title="setRange ? t('numeric.bounds_enter') : t('numeric.bounds_layout')">{{ t("numeric.max") }}
+          <input :value="hasRevertRange && previewRange ? previewRange[1] : max" type="number" step="any"
+            :readonly="!setRange" @input="max = $event.target.value" @keydown.enter.prevent="setRange && saveRange()" />
         </label>
       </template>
-      <label>{{ bounded ? t("numeric.step_percent") : t("numeric.step") }}
-        <input :value="drafts.step ?? displayed.step" type="number" min="0" :max="bounded ? 100 : undefined" step="any"
+      <label :class="{ 'revert-preview': hasRevertStep }">{{ bounded ? t("numeric.step_percent") : t("numeric.step") }}
+        <input :value="hasRevertStep ? previewDisplayed.step : (drafts.step ?? displayed.step)" type="number" min="0" :max="bounded ? 100 : undefined" step="any"
           @input="drafts.step = $event.target.value" @keydown.enter.prevent="saveNumber('step', $event.target)"
           @blur="saveNumber('step', $event.target)" />
       </label>
-      <label v-if="bounded">{{ t("numeric.scale") }}
+      <label v-if="bounded" :class="{ 'revert-preview': hasRevertScale }">{{ t("numeric.scale") }}
         <Select
-          :model-value="canUseLog ? scale : 'linear'"
+          :model-value="hasRevertScale ? (previewDisplayed.canUseLog ? (revertTargets.scale ?? 'linear') : 'linear') : (canUseLog ? scale : 'linear')"
           :disabled="pending"
           :options="[
             { value: 'linear', label: t('numeric.scale.linear') },
@@ -132,13 +162,13 @@ function saveScale(next) {
           @update:model-value="saveScale($event)"
         />
       </label>
-      <label v-else :title="t('numeric.sensitivity_title')">{{ t("numeric.sensitivity") }}
-        <input :value="drafts.sensitivity ?? displayed.sensitivity" type="number" min="0" step="any"
-          :placeholder="displayed.axisSensitivity.length ? t('numeric.sensitivity_all_axes') : undefined"
+      <label v-else :class="{ 'revert-preview': hasRevertSensitivity }" :title="t('numeric.sensitivity_title')">{{ t("numeric.sensitivity") }}
+        <input :value="hasRevertSensitivity ? previewDisplayed.sensitivity : (drafts.sensitivity ?? displayed.sensitivity)" type="number" min="0" step="any"
+          :placeholder="(hasRevertSensitivity ? previewDisplayed.axisSensitivity : displayed.axisSensitivity).length ? t('numeric.sensitivity_all_axes') : undefined"
           @input="drafts.sensitivity = $event.target.value" @keydown.enter.prevent="saveNumber('sensitivity', $event.target)"
           @blur="saveNumber('sensitivity', $event.target)" />
-        <span v-if="displayed.axisSensitivity.length" class="axis-sensitivity">
-          <span v-for="(rate, index) in displayed.axisSensitivity" :key="axes[index]">{{ axes[index] }} {{ rate }}</span>
+        <span v-if="(hasRevertSensitivity ? previewDisplayed.axisSensitivity : displayed.axisSensitivity).length" class="axis-sensitivity">
+          <span v-for="(rate, index) in (hasRevertSensitivity ? previewDisplayed.axisSensitivity : displayed.axisSensitivity)" :key="axes[index]">{{ axes[index] }} {{ rate }}</span>
         </span>
       </label>
       <p v-if="error" class="error" role="alert">{{ error }}</p>

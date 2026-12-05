@@ -94,6 +94,7 @@ export function useRowNavigation({
   ids,
   idOf,
   findRow,
+  revealRow,
   selectedId,
   horizontalControls = true,
   onExitTop,
@@ -124,9 +125,18 @@ export function useRowNavigation({
     return list[0] ?? null;
   });
 
+  // A virtual list renders a row only near the view or when it is focused: `revealRow(id)` resolves once the row
+  // for the new focusedId is in the DOM, and the focus lands then.
   function focusRow(id, slot = null) {
     focusedId.value = id;
-    return focusRowTarget(resolveRow(id), slot);
+    const row = resolveRow(id);
+    if (row || !revealRow) return focusRowTarget(row, slot);
+    void Promise.resolve(revealRow(id)).then(() => {
+      if (focusedId.value !== id) return;
+      const landed = focusRowTarget(resolveRow(id), slot);
+      if (landed && slot && slot.kind !== "row") stickySlot = { id, el: landed, slot };
+    });
+    return null;
   }
 
   function focusCurrent() {

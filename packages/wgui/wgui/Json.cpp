@@ -26,9 +26,11 @@ std::optional<Value> fromJson(const json& input, const Value& shape) {
     return std::visit(
         [&input](const auto& item) -> std::optional<Value> {
             using T = std::decay_t<decltype(item)>;
-            if constexpr (std::is_same_v<T, Lattice::StringPtr>)
+            if constexpr (std::is_same_v<T, Lattice::StringPtr>) {
+                // An empty string pointer takes any value: an action argument of type Value, a cell without a form.
+                if (!item) return StdIo::valueFromJson(input);
                 return input.is_string() ? std::optional<Value>(input.get<std::string>()) : std::nullopt;
-            else if constexpr (std::is_same_v<T, int64_t>)
+            } else if constexpr (std::is_same_v<T, int64_t>)
                 return input.is_number_integer() ? std::optional<Value>(input.get<int64_t>()) : std::nullopt;
             else if constexpr (std::is_same_v<T, double>)
                 return input.is_number() ? std::optional<Value>(input.get<double>()) : std::nullopt;

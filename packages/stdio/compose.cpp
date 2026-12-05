@@ -64,6 +64,7 @@ extern "C" void compose(NodeBuild root) {
     });
     serializer.action("revert", &Serialization::Serializer::revert, {"param"});
     serializer.action("revertRange", &Serialization::Serializer::revertRange, {"param"});
+    serializer.action("revertRow", &Serialization::Serializer::revertRow, {"node", "row"});
     serializer.action("saveVariant", &Serialization::Serializer::saveVariant, {"section", "name"});
     serializer.action("saveConfig", &Serialization::Serializer::saveConfig, {"node", "path", "section"});
     nodes.exports.accessor<int64_t>(

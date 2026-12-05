@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <ranges>
+#include <set>
 
 namespace Serialization {
 using namespace Lattice;
@@ -41,6 +42,80 @@ Value copy(const Value& value) {
 
 const Object* asObject(const Value& value) {
     return value.is<Object>() && std::get<ObjectPtr>(value) ? std::get<ObjectPtr>(value).get() : nullptr;
+}
+
+bool isNullValue(const Value& value) { return value.is<std::string>() && !std::get<StringPtr>(value); }
+
+Value cloneValue(const Value& value) {
+    if (value.is<Object>()) {
+        if (!std::get<ObjectPtr>(value)) return Value{};
+        Object result;
+        for (const auto& [name, item] : value.require<Object>()) result.emplace(name, cloneValue(item));
+        return result;
+    }
+    if (value.is<Array>()) {
+        if (!std::get<ArrayPtr>(value)) return Value{};
+        Array result;
+        for (const auto& item : value.require<Array>()) result.push_back(cloneValue(item));
+        return result;
+    }
+    if (value.is<std::string>()) {
+        const auto ptr = std::get<StringPtr>(value);
+        return ptr ? Value{*ptr} : Value{};
+    }
+    return value;
+}
+
+bool valuesEqual(const Value& a, const Value& b) {
+    if (a.index() != b.index()) return false;
+    if (a.is<std::string>()) {
+        const auto ptrA = std::get<StringPtr>(a);
+        const auto ptrB = std::get<StringPtr>(b);
+        if (!ptrA || !ptrB) return ptrA == ptrB;
+        return *ptrA == *ptrB;
+    }
+    if (a.is<Array>()) {
+        const auto ptrA = std::get<ArrayPtr>(a);
+        const auto ptrB = std::get<ArrayPtr>(b);
+        if (!ptrA || !ptrB) return ptrA == ptrB;
+        if (ptrA->size() != ptrB->size()) return false;
+        for (size_t i = 0; i < ptrA->size(); ++i)
+            if (!valuesEqual((*ptrA)[i], (*ptrB)[i])) return false;
+        return true;
+    }
+    if (a.is<Object>()) {
+        const auto ptrA = std::get<ObjectPtr>(a);
+        const auto ptrB = std::get<ObjectPtr>(b);
+        if (!ptrA || !ptrB) return ptrA == ptrB;
+        if (ptrA->size() != ptrB->size()) return false;
+        for (const auto& [k, v] : *ptrA) {
+            const auto it = ptrB->find(k);
+            if (it == ptrB->end() || !valuesEqual(v, it->second)) return false;
+        }
+        return true;
+    }
+    return std::visit(
+        [&](const auto& lhs) -> bool {
+            using T = std::decay_t<decltype(lhs)>;
+            if constexpr (std::is_same_v<T, StringPtr> || std::is_same_v<T, ArrayPtr> || std::is_same_v<T, ObjectPtr>) {
+                return false;
+            } else {
+                return lhs == std::get<T>(static_cast<const Value::variant&>(b));
+            }
+        },
+        static_cast<const Value::variant&>(a));
+}
+
+bool isIndexKey(std::string_view key) {
+    if (key.size() < 2 || key.front() != '#') return false;
+    for (size_t i = 1; i < key.size(); ++i)
+        if (!std::isdigit(static_cast<unsigned char>(key[i]))) return false;
+    return true;
+}
+
+bool isInlineTable(const Object& object) {
+    return object.size() == 2 && object.contains("columns") && object.contains("rows") &&
+           object.at("columns").is<Array>() && object.at("rows").is<Array>();
 }
 
 std::string join(const std::string& keys, std::string_view key) {
@@ -136,73 +211,6 @@ std::optional<Value> rangeBoundary(const Value& current, const ParamRange& bound
     return {};
 }
 
-template<class T>
-bool cell(std::string& bytes, TableType type, const Value& value) {
-    if (!type.is<T>()) return false;
-    T result{};
-    if constexpr (std::is_same_v<T, bool>) {
-        if (!value.is<bool>()) throw Error("expected a bool");
-        result = value.get<bool>();
-    } else if constexpr (std::is_integral_v<T>) {
-        if (!value.is<int64_t>()) throw Error("expected an integer");
-        const auto number = value.get<int64_t>();
-        if (number < int64_t(std::numeric_limits<T>::min()) ||
-            (number > 0 && uint64_t(number) > uint64_t(std::numeric_limits<T>::max())))
-            throw Error("{} does not fit the column", number);
-        result = static_cast<T>(number);
-    } else if constexpr (std::is_floating_point_v<T>) {
-        if (!value.is<double>() && !value.is<int64_t>()) throw Error("expected a number");
-        result = static_cast<T>(value.is<double>() ? value.get<double>() : double(value.get<int64_t>()));
-    } else {
-        // Text into a fixed char array, with a terminating zero.
-        if (!value.is<std::string>()) throw Error("expected a string");
-        const auto text = value.get<std::string>();
-        if (text.size() >= result.size()) throw Error("'{}' is longer than {} characters", text, result.size() - 1);
-        std::copy(text.begin(), text.end(), result.begin());
-    }
-    bytes.assign(reinterpret_cast<const char*>(&result), sizeof(T));
-    return true;
-}
-
-/// A color cell from "#RRGGBB", "#RRGGBBAA" or [r, g, b(, a)] in 0..1.
-bool colorCell(std::string& bytes, TableType type, const Value& value) {
-    if (!type.is<Data::Color>()) return false;
-    std::array<uint8_t, 4> channels{255, 255, 255, 255};
-    if (value.is<std::string>()) {
-        const auto text = value.get<std::string>();
-        const auto rgba = Lattice::parseHexColor(text);
-        if (!rgba) throw Error("'{}' is not a color: expected #RRGGBB or #RRGGBBAA", text);
-        for (size_t i = 0; i < 4; ++i) channels[i] = uint8_t(*rgba >> (24 - 8 * i));
-    } else if (value.is<Array>()) {
-        const auto& array = value.require<Array>();
-        if (array.size() != 3 && array.size() != 4) throw Error("a color has 3 or 4 channels");
-        for (size_t i = 0; i < array.size(); ++i) {
-            const auto& item = array[i];
-            if (!item.is<double>() && !item.is<int64_t>()) throw Error("expected a channel in 0..1");
-            const double channel = item.is<double>() ? item.get<double>() : double(item.get<int64_t>());
-            if (!(channel >= 0.0 && channel <= 1.0)) throw Error("{} is not a channel in 0..1", channel);
-            channels[i] = uint8_t(std::lround(channel * 255.0));
-        }
-    } else
-        throw Error("expected a color: \"#RRGGBB\" or [r, g, b]");
-    const Data::Color color{channels[0], channels[1], channels[2], channels[3]};
-    bytes.assign(reinterpret_cast<const char*>(&color), sizeof(color));
-    return true;
-}
-
-/// The bytes of a cell of `type` from a configuration value.
-std::string cell(TableType type, const Value& value) {
-    std::string bytes;
-    if (!(colorCell(bytes, type, value) || cell<float>(bytes, type, value) || cell<double>(bytes, type, value) ||
-          cell<bool>(bytes, type, value) || cell<int8_t>(bytes, type, value) || cell<int16_t>(bytes, type, value) ||
-          cell<int32_t>(bytes, type, value) || cell<int64_t>(bytes, type, value) || cell<uint8_t>(bytes, type, value) ||
-          cell<uint16_t>(bytes, type, value) || cell<uint32_t>(bytes, type, value) ||
-          cell<uint64_t>(bytes, type, value) || cell<std::array<char, 8>>(bytes, type, value) ||
-          cell<std::array<char, 16>>(bytes, type, value) || cell<std::array<char, 32>>(bytes, type, value)))
-        throw Error("a column of '{}' cannot be read from configuration", type.name);
-    return bytes;
-}
-
 /// A data column names a table column, or the last part of its type name ("Mass" for "ClassicMD::Mass").
 bool sameName(std::string_view column, std::string_view data) {
     if (column == data) return true;
@@ -232,11 +240,11 @@ void fill(Table& table, const Value& data) {
         targets.push_back(found);
     }
     if (targets.empty()) return;
-    // The rows by key, once per load: then each row of the data is found at once.
-    const auto key = table.column(targets.front());
+    // The rows by key, once per load: then each row of the data is found at once. Keys compare as text of their
+    // values (Table::cell), so the data names a row the way the table shows it.
+    const auto key = targets.front();
     std::unordered_map<std::string, size_t> rows;
-    for (size_t row = 0; row < table.rows(); ++row)
-        rows.emplace(std::string(static_cast<const char*>(key.element(row)), key.type().size), row);
+    for (size_t row = 0; row < table.rows(); ++row) rows.emplace(table.cell(key, row).toString(), row);
     size_t line = 0;
     for (const auto& item : object->at("rows").require<Array>()) {
         ++line;
@@ -244,16 +252,19 @@ void fill(Table& table, const Value& data) {
             throw Error("row {} must have {} values", line, targets.size());
         const auto& values = item.require<Array>();
         try {
-            const auto keyBytes = cell(key.type(), values.front());
-            auto [found, added] = rows.try_emplace(keyBytes, table.rows());
+            auto [found, added] = rows.try_emplace(values.front().toString(), table.rows());
             if (added) {
                 table.addRows(1);
-                table.write(targets.front(), found->second, keyBytes.data(), key.type());
+                try {
+                    table.set(key, found->second, values.front());
+                } catch (...) {
+                    table.resize(found->second);
+                    rows.erase(found);
+                    throw;
+                }
             }
-            for (size_t index = 1; index < values.size(); ++index) {
-                const auto type = table.column(targets[index]).type();
-                table.write(targets[index], found->second, cell(type, values[index]).data(), type);
-            }
+            for (size_t index = 1; index < values.size(); ++index)
+                table.set(targets[index], found->second, values[index]);
         } catch (const std::exception& error) { throw Error("row {}: {}", line, error.what()); }
     }
 }
@@ -264,12 +275,14 @@ Serializer::Serializer(NodeSystem& nodes, NodeId root, IOSubsystem& io, std::fil
     : nodes_(nodes), root_(root), generation_(nodes.registry.generation(root)), io_(io),
       projectDirectory_(std::move(project)),
       observer_(nodes.exports.observeParameters([this](ExportId id, ParamChange change) { changed(id, change); })),
+      mutationObserver_(nodes.mutations.observe([this](const MutationEvent& event) { onMutation(event); })),
       builds_(nodes.ops.observeBuilds([this] { built(); })) {
     project_.project = true;
 }
 
 Serializer::~Serializer() {
     nodes_.ops.unobserveBuilds(builds_);
+    nodes_.mutations.unobserve(mutationObserver_);
     nodes_.exports.unobserveParameters(observer_);
 }
 
@@ -304,6 +317,188 @@ void Serializer::changed(ExportId id, ParamChange change) {
         auto value = saved(id);
         if (recorded) value = rangeSettings(ExportsView{nodes_}.rangeOverride(id), &value);
         overrides_.insert_or_assign(id, std::move(value));
+    }
+    if (!applying_) ++revision_;
+}
+
+ExportId Serializer::ownedAction(NodeId node, std::string_view name) const {
+    for (const auto id : nodes_.exports.owned(node)) {
+        const auto* entry = nodes_.exports.get(id);
+        if (entry && entry->kind == ExportKind::Action && entry->name == name) return id;
+    }
+    return InvalidExportId;
+}
+
+std::vector<std::string> Serializer::tableColumnNames(NodeId node) const {
+    std::vector<std::string> names;
+    if (const auto action = ownedAction(node, "columns"); action != InvalidExportId) {
+        ActionContext ctx{node};
+        const auto resolved = nodes_.exports.resolve(action);
+        resolved.invoke(resolved.object, ctx, {});
+        for (const auto& item : ctx.output()) {
+            if (const auto* value = std::get_if<Value>(&item); value && value->is<Array>()) {
+                for (const auto& col : value->require<Array>())
+                    if (const auto* obj = asObject(col); obj && obj->contains("name"))
+                        names.push_back(obj->at("name").get<std::string>());
+                return names;
+            }
+        }
+    }
+    if (const auto* target = table(node)) {
+        names.reserve(target->columns());
+        for (size_t i = 0; i < target->columns(); ++i) names.emplace_back(target->column(i).name());
+    }
+    return names;
+}
+
+std::optional<Value> Serializer::tableReadCell(NodeId node, int64_t row, size_t colIndex) const {
+    if (row < 0) return std::nullopt;
+    if (const auto action = ownedAction(node, "rows"); action != InvalidExportId) {
+        ActionContext ctx{node};
+        const std::vector<Value> args{Value{row}, Value{int64_t{1}}};
+        const auto resolved = nodes_.exports.resolve(action);
+        resolved.invoke(resolved.object, ctx, args);
+        for (const auto& item : ctx.output()) {
+            const auto* value = std::get_if<Value>(&item);
+            const auto* obj = value ? asObject(*value) : nullptr;
+            if (!obj || !obj->contains("rows") || !obj->at("rows").is<Array>()) continue;
+            const auto& rows = obj->at("rows").require<Array>();
+            if (rows.empty() || !rows.front().is<Array>()) return std::nullopt;
+            const auto& cells = rows.front().require<Array>();
+            if (colIndex >= cells.size() || isNullValue(cells[colIndex])) return std::nullopt;
+            return cloneValue(cells[colIndex]);
+        }
+        return std::nullopt;
+    }
+    if (const auto* target = table(node)) {
+        if (size_t(row) >= target->rows() || colIndex >= target->columns()) return std::nullopt;
+        const auto col = target->column(colIndex);
+        if (!col.type().read || !col.hostAccessible()) return std::nullopt;
+        Value v = target->cell(colIndex, size_t(row));
+        return isNullValue(v) ? std::nullopt : std::optional<Value>(cloneValue(v));
+    }
+    return std::nullopt;
+}
+
+std::optional<std::vector<std::string>> Serializer::tableRowKeys(NodeId node) const {
+    if (const auto action = ownedAction(node, "rows"); action != InvalidExportId) {
+        std::vector<std::string> keys;
+        const auto resolved = nodes_.exports.resolve(action);
+        int64_t first = 0;
+        constexpr int64_t Chunk = 1024;
+        while (true) {
+            ActionContext ctx{node};
+            const std::vector<Value> args{Value{first}, Value{Chunk}};
+            resolved.invoke(resolved.object, ctx, args);
+            const Object* obj = nullptr;
+            for (const auto& item : ctx.output())
+                if (const auto* value = std::get_if<Value>(&item))
+                    if ((obj = asObject(*value))) break;
+            if (!obj || !obj->contains("rows") || !obj->at("rows").is<Array>()) break;
+            const auto total = size_t(std::max<int64_t>(0, obj->at("total").get<int64_t>()));
+            if (keys.empty() && total > 0) keys.reserve(total);
+            const auto& rows = obj->at("rows").require<Array>();
+            if (rows.empty()) break;
+            for (const auto& item : rows) {
+                if (!item.is<Array>() || item.require<Array>().empty()) {
+                    keys.emplace_back();
+                    continue;
+                }
+                const auto& cell = item.require<Array>().front();
+                keys.push_back(isNullValue(cell) ? std::string{} : cell.toString());
+            }
+            first += int64_t(rows.size());
+            if (keys.size() >= total) break;
+        }
+        return keys;
+    }
+    if (const auto* target = table(node)) {
+        std::vector<std::string> keys;
+        if (target->columns() == 0) return keys;
+        const auto col = target->column(0);
+        const bool readable = col.type().read && col.hostAccessible();
+        keys.reserve(target->rows());
+        for (size_t row = 0; row < target->rows(); ++row) {
+            if (!readable) {
+                keys.emplace_back();
+                continue;
+            }
+            const auto cell = target->cell(0, row);
+            keys.push_back(isNullValue(cell) ? std::string{} : cell.toString());
+        }
+        return keys;
+    }
+    return std::nullopt;
+}
+
+void Serializer::tableSetCell(NodeId node, int64_t row, const std::string& column, const Value& value) {
+    if (const auto action = ownedAction(node, "set"); action != InvalidExportId) {
+        ActionContext ctx{node};
+        const std::vector<Value> args{Value{row}, Value{column}, cloneValue(value)};
+        const auto resolved = nodes_.exports.resolve(action);
+        resolved.invoke(resolved.object, ctx, args);
+        return;
+    }
+    auto* target = table(node);
+    if (!target) throw Error("Node #{} is not a table", node);
+    const auto colIndex = target->findColumn(column);
+    if (!colIndex) throw Error("Column '{}' not found", column);
+    if (row < 0 || size_t(row) >= target->rows()) throw Error("Row {} is out of range", row);
+    target->set(*colIndex, size_t(row), value);
+}
+
+void Serializer::onMutation(const MutationEvent& event) {
+    const auto* cell = std::get_if<TableCellMutation>(&event);
+    if (!cell || applyingProject_) return;
+    const auto* root = nodes_.registry.get(root_);
+    if (!root || root->state != NodeState::Active || nodes_.registry.generation(root_) != generation_) return;
+    const auto* node = nodes_.registry.get(cell->node);
+    if (!node || node->state != NodeState::Active || nodes_.registry.generation(cell->node) != cell->generation) return;
+    if (!nodes_.ops.isUnder(cell->node, root_)) return;
+    if (isNullValue(cell->before) || isNullValue(cell->after)) return;
+
+    auto& entry = tableOverrides_[cell->node];
+    if (entry.generation != cell->generation) {
+        entry.generation = cell->generation;
+        entry.rows.clear();
+        entry.unapplied.clear();
+        entry.deferredPatch.reset();
+    }
+    auto rowIt = entry.rows.find(cell->row);
+    if (rowIt == entry.rows.end()) {
+        if (valuesEqual(cell->before, cell->after)) {
+            if (entry.rows.empty() && entry.unapplied.empty() && !entry.deferredPatch)
+                tableOverrides_.erase(cell->node);
+            return;
+        }
+        RowOverride rowOverride;
+        const auto cols = tableColumnNames(cell->node);
+        if (!cols.empty() && cell->column == cols.front()) {
+            rowOverride.configuredKey = cell->before.toString();
+            rowOverride.hasKey = true;
+        } else if (!cols.empty()) {
+            if (const auto keyVal = tableReadCell(cell->node, cell->row, 0)) {
+                rowOverride.configuredKey = keyVal->toString();
+                rowOverride.hasKey = true;
+            }
+        }
+        rowOverride.cells.emplace(cell->column, CellOverride{cloneValue(cell->before), cloneValue(cell->after)});
+        entry.rows.emplace(cell->row, std::move(rowOverride));
+    } else {
+        auto& cells = rowIt->second.cells;
+        if (const auto cellIt = cells.find(cell->column); cellIt != cells.end()) {
+            if (valuesEqual(cellIt->second.baseline, cell->after)) {
+                cells.erase(cellIt);
+                if (cells.empty()) entry.rows.erase(rowIt);
+                if (entry.rows.empty() && entry.unapplied.empty() && !entry.deferredPatch)
+                    tableOverrides_.erase(cell->node);
+            } else {
+                cellIt->second.current = cloneValue(cell->after);
+            }
+        } else {
+            if (valuesEqual(cell->before, cell->after)) return;
+            cells.emplace(cell->column, CellOverride{cloneValue(cell->before), cloneValue(cell->after)});
+        }
     }
     if (!applying_) ++revision_;
 }
@@ -567,6 +762,21 @@ ParamResult Serializer::choose(const std::string& path, const std::string& name)
         if (!choices_.contains(id) && below(id, owners)) mine.emplace_back(id, value);
     const bool wasApplying = std::exchange(applying_, true);
     for (const auto& [id, value] : mine) (void)write(id, value);
+    for (const auto& [nodeId, entry] : tableOverrides_) {
+        const auto* node = nodes_.registry.get(nodeId);
+        if (!node || node->state != NodeState::Active || nodes_.registry.generation(nodeId) != entry.generation)
+            continue;
+        bool underOwners = false;
+        for (const auto owner : owners)
+            if (nodes_.ops.isUnder(nodeId, owner)) underOwners = true;
+        if (!underOwners) continue;
+        for (const auto& [rowIdx, rowEntry] : entry.rows)
+            for (const auto& [col, cell] : rowEntry.cells) {
+                try {
+                    tableSetCell(nodeId, rowIdx, col, cell.current);
+                } catch (const std::exception&) {}
+            }
+    }
     applying_ = wasApplying;
     return {};
 }
@@ -591,6 +801,10 @@ ParamResult Serializer::chooseFile(const Choice& choice, const std::string& name
         std::optional<Lattice::Mutations::SuppressScope> suppress;
         if (!reload) suppress.emplace(nodes_.mutations.suppress());
         if (auto result = receiver->select(source->file); !result) return result;
+        if (!applying_ && clearTableOverridesUnder(choice.node)) {
+            ++revision_;
+            ++baselines_;
+        }
     }
     section->chosen = source->name;
     return {};
@@ -605,7 +819,10 @@ void Serializer::applyInitialFiles() {
         if (auto result = chooseFile(choice, section->chosen); !result)
             warn(std::format("'{}' variant '{}' not applied: {}", choice.path, section->chosen,
                              result.rejection().message));
+        else
+            applyDeferredTablePatches(choice.node);
     }
+    applyDeferredTablePatches();
 }
 
 void Serializer::bindNewFileVariants(Since since) {
@@ -697,6 +914,45 @@ std::pair<std::string, std::string> Serializer::key(NodeId owner) const {
     return {label, node.name};
 }
 
+Object Serializer::tableLayer(NodeId id) const {
+    const auto found = tableOverrides_.find(id);
+    if (found == tableOverrides_.end()) return {};
+    const auto& entry = found->second;
+    if (entry.generation != nodes_.registry.generation(id)) return {};
+    Object result;
+    if (!entry.unapplied.empty()) result = cloneValue(Value{entry.unapplied}).get<Object>();
+    if (entry.deferredPatch) {
+        for (const auto& [k, v] : *entry.deferredPatch) result.insert_or_assign(k, cloneValue(v));
+    }
+    if (entry.rows.empty()) return result;
+
+    std::unordered_map<std::string, size_t> keyCounts;
+    if (const auto rowKeys = tableRowKeys(id)) {
+        for (size_t idx = 0; idx < rowKeys->size(); ++idx) {
+            const auto rowIt = entry.rows.find(int64_t(idx));
+            const std::string& key =
+                (rowIt != entry.rows.end() && rowIt->second.hasKey) ? rowIt->second.configuredKey : (*rowKeys)[idx];
+            if (!key.empty()) ++keyCounts[key];
+        }
+    }
+    for (const auto& [rowIdx, rowEntry] : entry.rows) {
+        if (rowEntry.cells.empty()) continue;
+        const bool useKey = rowEntry.hasKey && !rowEntry.configuredKey.empty() && !isIndexKey(rowEntry.configuredKey) &&
+                            keyCounts[rowEntry.configuredKey] == 1 && !member({id}, rowEntry.configuredKey);
+        const std::string rowKey = useKey ? rowEntry.configuredKey : ("#" + std::to_string(rowIdx));
+        auto [it, inserted] = result.try_emplace(rowKey, Object{});
+        if (asObject(it->second)) {
+            auto& target = *std::get<ObjectPtr>(it->second);
+            for (const auto& [col, cell] : rowEntry.cells) target.insert_or_assign(col, cloneValue(cell.current));
+        } else {
+            Object cells;
+            for (const auto& [col, cell] : rowEntry.cells) cells.emplace(col, cloneValue(cell.current));
+            it->second = std::move(cells);
+        }
+    }
+    return result;
+}
+
 Object Serializer::layer(NodeId owner) {
     if (nodes_.registry.require(owner).state != NodeState::Active) return {};
     Object result;
@@ -709,11 +965,18 @@ Object Serializer::layer(NodeId owner) {
         const auto& node = nodes_.registry.require(id);
         if (node.state != NodeState::Active) continue;
         auto config = layer(id);
+        auto tablePatch = tableLayer(id);
         // A table the user layer filled is written as it was given: `data = "file.tsv"`.
         const auto written = tables_.find(id);
         const bool filled = written != tables_.end() && written->second.first == nodes_.registry.generation(id);
-        if (config.empty() && !declared(id) && !filled) continue;
-        Value entry = filled && config.empty() ? copy(written->second.second) : Value{std::move(config)};
+        if (config.empty() && !declared(id) && !filled && tablePatch.empty()) continue;
+        Value entry = [&]() -> Value {
+            if (filled && config.empty() && tablePatch.empty()) return copy(written->second.second);
+            for (auto& [k, v] : tablePatch)
+                if (!config.emplace(k, std::move(v)).second)
+                    throw Error("Table row key '{}' collides with a child or parameter", k);
+            return Value{std::move(config)};
+        }();
         // A slot under its choice: `slot.Implementation.param`, or the params alone when the
         // choice was not made explicitly.
         if (node.kind == NodeKind::Slot) {
@@ -814,6 +1077,28 @@ Object Serializer::overrides() const {
     for (const auto id : modified)
         if (!choices_.contains(id)) addAncestors(nodes_.exports.get(id)->owner, 1);
 
+    Object tables;
+    std::unordered_map<NodeId, int64_t> tableRowCounts;
+    for (const auto& [nodeId, entry] : tableOverrides_) {
+        const auto* node = nodes_.registry.get(nodeId);
+        if (!node || node->state != NodeState::Active || nodes_.registry.generation(nodeId) != entry.generation)
+            continue;
+        Object rows;
+        int64_t rowCount = 0;
+        for (const auto& [rowIdx, rowEntry] : entry.rows) {
+            if (rowEntry.cells.empty()) continue;
+            Object cells;
+            for (const auto& [col, cell] : rowEntry.cells) cells.emplace(col, cloneValue(cell.baseline));
+            rows.emplace(std::to_string(rowIdx), std::move(cells));
+            ++rowCount;
+        }
+        if (rows.empty()) continue;
+        tables.emplace(std::to_string(nodeId), std::move(rows));
+        addAncestors(nodeId, rowCount);
+        for (auto owner = nodeId; owner != InvalidNodeId; owner = nodes_.registry.require(owner).parent)
+            tableRowCounts[owner] += rowCount;
+    }
+
     Object sections;
     std::unordered_map<NodeId, std::vector<Object>> nodeTargets;
     for (const auto& [choice, section] : choices_) {
@@ -827,7 +1112,8 @@ Object Serializer::overrides() const {
             if (count > 0) {
                 params.emplace(id, selected->chosen);
                 sections.emplace(std::to_string(section.node), Object{{"path", section.path}, {"count", count}});
-                addAncestors(section.node, count);
+                const auto extra = std::max<int64_t>(0, count - tableRowCounts[section.node]);
+                if (extra > 0) addAncestors(section.node, extra);
             }
             const std::string ext =
                 std::ranges::contains(receiver->extensions, ".toml") ? ".toml" : receiver->extensions.front();
@@ -873,11 +1159,9 @@ Object Serializer::overrides() const {
         for (auto& item : list) entries.emplace_back(std::move(item));
         targets.emplace(std::to_string(nodeId), std::move(entries));
     }
-    return Object{{"params", std::move(params)},
-                  {"ranges", std::move(ranges)},
-                  {"sections", std::move(sections)},
-                  {"modified", std::move(modifiedCounts)},
-                  {"targets", std::move(targets)}};
+    return Object{{"params", std::move(params)},           {"ranges", std::move(ranges)},
+                  {"tables", std::move(tables)},           {"sections", std::move(sections)},
+                  {"modified", std::move(modifiedCounts)}, {"targets", std::move(targets)}};
 }
 
 void Serializer::revert(int64_t id) {
@@ -951,6 +1235,38 @@ void Serializer::revertRange(int64_t id) {
     else
         overrides_.erase(param);
     ++revision_;
+}
+
+void Serializer::revertRow(int64_t nodeId, int64_t row) {
+    checkRoot();
+    const auto target = NodeId(nodeId);
+    const auto* node = nodes_.registry.get(target);
+    if (!node || node->state != NodeState::Active) throw Error("Node #{} is not active", nodeId);
+    const auto tableIt = tableOverrides_.find(target);
+    if (tableIt == tableOverrides_.end() || tableIt->second.generation != nodes_.registry.generation(target)) return;
+    const auto rowIt = tableIt->second.rows.find(row);
+    if (rowIt == tableIt->second.rows.end() || rowIt->second.cells.empty()) return;
+
+    const auto cols = tableColumnNames(target);
+    const std::string keyCol = cols.empty() ? std::string{} : cols.front();
+    std::vector<std::pair<std::string, Value>> restores;
+    restores.reserve(rowIt->second.cells.size());
+    for (const auto& [col, cell] : rowIt->second.cells)
+        if (!keyCol.empty() && col == keyCol) restores.emplace_back(col, cloneValue(cell.baseline));
+    for (const auto& [col, cell] : rowIt->second.cells)
+        if (keyCol.empty() || col != keyCol) restores.emplace_back(col, cloneValue(cell.baseline));
+
+    const bool hasSetAction = ownedAction(target, "set") != InvalidExportId;
+    auto group = nodes_.mutations.group("revertRow", "table");
+    for (const auto& [col, val] : restores) tableSetCell(target, row, col, val);
+    if (!hasSetAction) {
+        if (const auto afterIt = tableOverrides_.find(target); afterIt != tableOverrides_.end()) {
+            afterIt->second.rows.erase(row);
+            if (afterIt->second.rows.empty() && afterIt->second.unapplied.empty() && !afterIt->second.deferredPatch)
+                tableOverrides_.erase(afterIt);
+            ++revision_;
+        }
+    }
 }
 
 ParamResult Serializer::writeConfigured(ExportId id, const Value& value) {
@@ -1121,6 +1437,9 @@ void Serializer::saveConfig(int64_t nodeId, std::string path, std::optional<std:
         if (found != updated->sources.end()) {
             if (variants_.options(dottedPath).size() > 1) choice(target, dottedPath);
             applySavedVariant(dottedPath, found->name, false, mine);
+            bool clearedTables = false;
+            for (const auto owner : trackedOwners) clearedTables = clearTableOverridesUnder(owner) || clearedTables;
+            if (clearedTables) ++revision_;
         }
     }
 }
@@ -1146,13 +1465,18 @@ Object Serializer::snapshot(NodeId owner, bool includeResourceChoices) const {
         if (node.state != NodeState::Active) continue;
         if (fvType != InvalidBlueprintId && isType(child, fvType)) continue;
         auto inner = snapshot(child, includeResourceChoices);
+        auto tablePatch = tableLayer(child);
         const auto written = tables_.find(child);
         const bool filled = written != tables_.end() && written->second.first == nodes_.registry.generation(child);
         const auto instance = projectInstances_.find(child);
         const bool isProjectInstance = instance != projectInstances_.end() && !node.name.empty() &&
                                        instance->second.generation == nodes_.registry.generation(child);
-        if (inner.empty() && !isProjectInstance && !declared(child) && !filled) continue;
-        Value entry = filled && inner.empty() ? copy(written->second.second) : Value{std::move(inner)};
+        if (inner.empty() && !isProjectInstance && !declared(child) && !filled && tablePatch.empty()) continue;
+        Value entry = [&]() -> Value {
+            if (filled && inner.empty() && tablePatch.empty()) return copy(written->second.second);
+            for (auto& [k, v] : tablePatch) inner.insert_or_assign(k, std::move(v));
+            return Value{std::move(inner)};
+        }();
         if (node.kind == NodeKind::Slot) {
             if (nodes_.exports.find(owner, node.name) != InvalidExportId) {
                 const auto found = result.find(node.name);
@@ -1361,13 +1685,199 @@ Table* Serializer::table(NodeId node) const {
     return api == InvalidBlueprintId ? nullptr : static_cast<Table*>(nodes_.factory.resolve(node, api));
 }
 
+bool Serializer::hasPendingFileVariant(NodeId node) const {
+    for (const auto& [id, ch] : choices_) {
+        if (ch.receiver == InvalidNodeId) continue;
+        const auto* recv = fileReceiver(ch);
+        if (recv && recv->selected().empty() && nodes_.ops.isUnder(node, ch.node)) return true;
+    }
+    return false;
+}
+
+bool Serializer::clearTableOverridesUnder(NodeId owner) {
+    bool cleared = false;
+    for (auto it = tableOverrides_.begin(); it != tableOverrides_.end();) {
+        if (nodes_.registry.get(it->first) && nodes_.ops.isUnder(it->first, owner)) {
+            it = tableOverrides_.erase(it);
+            cleared = true;
+        } else {
+            ++it;
+        }
+    }
+    return cleared;
+}
+
+void Serializer::applyDeferredTablePatches(NodeId under) {
+    std::vector<NodeId> ready;
+    for (const auto& [nodeId, entry] : tableOverrides_) {
+        if (!entry.deferredPatch) continue;
+        const auto* node = nodes_.registry.get(nodeId);
+        if (!node || node->state != NodeState::Active || nodes_.registry.generation(nodeId) != entry.generation)
+            continue;
+        if (under != InvalidNodeId && !nodes_.ops.isUnder(nodeId, under)) continue;
+        ready.push_back(nodeId);
+    }
+    for (const auto nodeId : ready) {
+        auto it = tableOverrides_.find(nodeId);
+        if (it == tableOverrides_.end() || !it->second.deferredPatch) continue;
+        auto patch = std::move(*it->second.deferredPatch);
+        it->second.deferredPatch.reset();
+        auto keys = std::move(it->second.deferredKeys);
+        auto loc = std::move(it->second.deferredWhere);
+        applyTablePatch(nodeId, patch, keys, loc, false);
+        if (auto after = tableOverrides_.find(nodeId); after != tableOverrides_.end() && after->second.rows.empty() &&
+                                                       after->second.unapplied.empty() && !after->second.deferredPatch)
+            tableOverrides_.erase(after);
+    }
+}
+
+void Serializer::applyTablePatch(NodeId node, const Object& patch, const std::string& keys, const std::string& loc,
+                                 bool project) {
+    const auto colNames = tableColumnNames(node);
+    const auto rowKeysOpt = tableRowKeys(node);
+    const std::string keyCol = colNames.empty() ? std::string{} : colNames.front();
+    const size_t total = rowKeysOpt ? rowKeysOpt->size() : 0;
+
+    std::unordered_map<std::string, std::vector<size_t>> byKey;
+    if (rowKeysOpt) {
+        for (size_t i = 0; i < rowKeysOpt->size(); ++i)
+            if (!(*rowKeysOpt)[i].empty()) byKey[(*rowKeysOpt)[i]].push_back(i);
+    }
+
+    auto& entry = tableOverrides_[node];
+    entry.generation = nodes_.registry.generation(node);
+    auto preserve = [&](const std::string& rowKey, const std::string& colName, const Value& val) {
+        if (project) return;
+        auto [it, inserted] = entry.unapplied.try_emplace(rowKey, Object{});
+        if (asObject(it->second)) std::get<ObjectPtr>(it->second)->insert_or_assign(colName, cloneValue(val));
+    };
+    auto preserveRow = [&](const std::string& rowKey, const Object& rowObj) {
+        for (const auto& [col, val] : rowObj) preserve(rowKey, col, val);
+    };
+
+    std::vector<std::string> sortedRowKeys;
+    sortedRowKeys.reserve(patch.size());
+    for (const auto& [rowKey, _] : patch) sortedRowKeys.push_back(rowKey);
+    std::ranges::sort(sortedRowKeys);
+
+    for (const auto& rowKey : sortedRowKeys) {
+        const auto* rowObj = asObject(patch.at(rowKey));
+        if (!rowObj) {
+            warn(std::format("'{}' is not a table row object{}", join(keys, rowKey), loc));
+            continue;
+        }
+        std::optional<size_t> rowIdx;
+        if (const auto found = byKey.find(rowKey); found != byKey.end()) {
+            if (found->second.size() > 1) {
+                std::string indices;
+                for (size_t i = 0; i < found->second.size(); ++i) {
+                    if (i) indices += ", ";
+                    indices += "#" + std::to_string(found->second[i]);
+                }
+                warn(std::format("'{}' matches multiple rows ({}){}: skipped", join(keys, rowKey), indices, loc));
+                preserveRow(rowKey, *rowObj);
+                continue;
+            }
+            rowIdx = found->second.front();
+        } else if (isIndexKey(rowKey)) {
+            size_t parsed = 0;
+            try {
+                parsed = std::stoull(rowKey.substr(1));
+            } catch (...) { parsed = total; }
+            if (parsed < total) rowIdx = parsed;
+        }
+
+        if (!rowIdx) {
+            warn(std::format("'{}' matches no row in table{}", join(keys, rowKey), loc));
+            preserveRow(rowKey, *rowObj);
+            continue;
+        }
+
+        const std::string prePatchKey =
+            (rowKeysOpt && *rowIdx < rowKeysOpt->size()) ? (*rowKeysOpt)[*rowIdx] : std::string{};
+        std::vector<std::pair<std::string, size_t>> orderedCols;
+        orderedCols.reserve(rowObj->size());
+        std::optional<std::pair<std::string, size_t>> keyColEdit;
+        for (const auto& [colName, val] : *rowObj) {
+            size_t foundCol = colNames.size();
+            for (size_t i = 0; i < colNames.size(); ++i) {
+                if (colNames[i] == colName || sameName(colNames[i], colName)) {
+                    foundCol = i;
+                    break;
+                }
+            }
+            if (foundCol == colNames.size()) {
+                warn(std::format("'{}' has no column '{}'{}", keys, colName, loc));
+                preserve(rowKey, colName, val);
+                continue;
+            }
+            if (!keyCol.empty() && foundCol == 0)
+                keyColEdit = {colName, foundCol};
+            else
+                orderedCols.emplace_back(colName, foundCol);
+        }
+        std::ranges::sort(orderedCols, [](const auto& a, const auto& b) { return a.first < b.first; });
+        if (keyColEdit) orderedCols.push_back(std::move(*keyColEdit));
+
+        for (const auto& [colName, colIdx] : orderedCols) {
+            const auto& val = rowObj->at(colName);
+            const auto baseline = tableReadCell(node, int64_t(*rowIdx), colIdx);
+            try {
+                tableSetCell(node, int64_t(*rowIdx), colNames[colIdx], val);
+            } catch (const std::exception& error) {
+                warn(std::format("'{}' row '{}' column '{}' not applied{}: {}", keys, rowKey, colName, loc,
+                                 error.what()));
+                preserve(rowKey, colName, val);
+                continue;
+            }
+            const auto after = tableReadCell(node, int64_t(*rowIdx), colIdx);
+            if (!project && baseline && after && !valuesEqual(*baseline, *after)) {
+                auto& rowOverride = entry.rows[int64_t(*rowIdx)];
+                if (!rowOverride.hasKey && !colNames.empty()) {
+                    rowOverride.configuredKey = prePatchKey;
+                    rowOverride.hasKey = true;
+                }
+                rowOverride.cells.insert_or_assign(colNames[colIdx],
+                                                   CellOverride{cloneValue(*baseline), cloneValue(*after)});
+            }
+        }
+    }
+    if (entry.rows.empty() && entry.unapplied.empty() && !entry.deferredPatch) tableOverrides_.erase(node);
+}
+
 bool Serializer::value(NodeId node, const Value& supplied, const std::string& keys, const Scope& scope) {
     auto* target = table(node);
     if (!target) return false;
-    // Rows in place are a table none of whose keys is a param or a child of the node.
-    if (const auto* data = asObject(supplied))
+    if (const auto* data = asObject(supplied)) {
+        if (!isInlineTable(*data) && !data->empty()) {
+            const auto rowKeys = tableRowKeys(node);
+            for (const auto& [key, item] : *data) {
+                if (member({node}, key)) {
+                    if (asObject(item) && rowKeys && std::ranges::contains(*rowKeys, key)) {
+                        warn(std::format("'{}' is ambiguous{}: matches both member '{}' and table row '{}'",
+                                         join(keys, key), where(scope, join(keys, key)), key, key));
+                    }
+                    return false;
+                }
+            }
+            if (std::ranges::all_of(*data, [](const auto& kv) { return asObject(kv.second) != nullptr; })) {
+                if (!fresh(node, scope)) return true;
+                if (!scope.layer.project && hasPendingFileVariant(node)) {
+                    auto& entry = tableOverrides_[node];
+                    entry.generation = nodes_.registry.generation(node);
+                    entry.deferredPatch = cloneValue(supplied).get<Object>();
+                    entry.deferredKeys = keys;
+                    entry.deferredWhere = where(scope, keys);
+                    return true;
+                }
+                applyTablePatch(node, *data, keys, where(scope, keys), scope.layer.project);
+                return true;
+            }
+            return false;
+        }
         for (const auto& [key, item] : *data)
             if (member({node}, key)) return false;
+    }
     if (!fresh(node, scope)) return true;
     std::vector<Value> sources;
     if (supplied.is<Array>())
@@ -1421,8 +1931,7 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
         if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId) {
             // Restore the project section before applying user values to its children.
             const auto choice = choices_.find(id);
-            if (!scope.layer.project && !asObject(value) && choice != choices_.end() &&
-                choice->second.receiver == InvalidNodeId) {
+            if (!scope.layer.project && !asObject(value) && choice != choices_.end()) {
                 param(owner, id, name, value, keys, scope);
             } else if (nodes_.exports.rules(id).choices.empty()) {
                 deferChoice_ = true;
@@ -1649,6 +2158,19 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
                              join(keys, names.front()), key, where(scope, join(keys, names.front()))));
         return;
     }
+    if (!all.empty() && order.empty() && std::ranges::all_of(all, [&](NodeId id) { return table(id) != nullptr; }) &&
+        std::ranges::none_of(config,
+                             [&](const auto& kv) {
+                                 return std::ranges::any_of(
+                                            all,
+                                            [&](NodeId id) { return nodes_.registry.require(id).name == kv.first; }) ||
+                                        member(all, kv.first);
+                             }) &&
+        (isInlineTable(config) ||
+         std::ranges::all_of(config, [](const auto& kv) { return asObject(kv.second) != nullptr; }))) {
+        for (auto instance : all) value(instance, Value{config}, keys, scope);
+        return;
+    }
     if (all.empty() && names.empty() && !common.empty() && unnamed()) return;
     for (auto instance : all)
         if (!common.empty() && !value(instance, Value{config}, keys, scope)) visit(instance, common, keys, scope);
@@ -1703,7 +2225,9 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
                 declarations_.insert_or_assign(instance, generation);
             if (!common.empty()) visit(instance, common, keys, scope);
         }
-        if (const auto* own = asObject(value)) visit(instance, *own, path, scope);
+        if (const auto* own = asObject(value)) {
+            if (!this->value(instance, value, path, scope)) visit(instance, *own, path, scope);
+        }
     }
     if (!order.empty() && !scope.since.generation && !all.empty()) {
         auto before = InvalidNodeId;

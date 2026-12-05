@@ -9,6 +9,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { RefreshCw, RotateCcw, Search, X } from "lucide-vue-next";
 import { useClient, useLocale, useRowNavigation } from "wgui";
 import {
+  configuredEnabled,
   dotClass,
   isOverridden,
   packagesState,
@@ -234,6 +235,14 @@ function rowDotTitle(pkg) {
   if (pkg.pendingRestart) return t("pending_restart");
   return statusLabel(pkg.status);
 }
+
+function previewingRevert(id) {
+  return packagesState.previewRevertId === id && configuredEnabled(id) !== null;
+}
+
+function displayedEnabled(pkg) {
+  return previewingRevert(pkg.id) ? configuredEnabled(pkg.id) : pkg.enabled;
+}
 </script>
 
 <template>
@@ -365,6 +374,10 @@ function rowDotTitle(pkg) {
             :title="t('package.revert_title')"
             :aria-label="t('package.revert_aria')"
             :disabled="packagesState.busy.has(pkg.id)"
+            @pointerenter="packagesState.previewRevertId = pkg.id"
+            @pointerleave="packagesState.previewRevertId = packagesState.previewRevertId === pkg.id ? null : packagesState.previewRevertId"
+            @focus="packagesState.previewRevertId = pkg.id"
+            @blur="packagesState.previewRevertId = packagesState.previewRevertId === pkg.id ? null : packagesState.previewRevertId"
             @click="revertEnabled(pkg)"
           >
             <RotateCcw :size="12" aria-hidden="true" />
@@ -374,7 +387,7 @@ function rowDotTitle(pkg) {
             role="switch"
             class="package-switch wgui-switch"
             data-focus-slot="switch"
-            :class="{ on: pkg.enabled, busy: packagesState.busy.has(pkg.id) || pkg.status === 'unloading' }"
+            :class="{ on: displayedEnabled(pkg), 'revert-preview': previewingRevert(pkg.id), busy: packagesState.busy.has(pkg.id) || pkg.status === 'unloading' }"
             :aria-checked="pkg.enabled"
             :aria-label="pkg.enabled ? t('switch.disable', { id: pkg.id }) : t('switch.enable', { id: pkg.id })"
             :disabled="packagesState.busy.has(pkg.id) || pkg.status === 'unloading'"

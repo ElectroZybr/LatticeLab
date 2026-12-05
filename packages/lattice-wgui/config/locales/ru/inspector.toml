@@ -12,6 +12,10 @@ empty_exports = "У узла нет доступных настроек и де�
 
 "section.params" = "Параметры"
 "section.actions" = "Действия"
+"section.table" = "Таблица ({count} строк)"
+"table.no_value" = "Нет представления значения: {type}"
+"table.error" = "Строка {row}, «{column}»: {message}"
+"table.revert" = "Вернуть строку из конфига: {values}"
 
 "param.link.ready" = "Источник значения"
 "param.link.go_to" = "Перейти к источнику параметра «{name}»"
