@@ -293,7 +293,7 @@ locale = "wgui.shell"
 - `order`: целочисленный порядок сортировки внутри зоны/меню (по умолчанию `0`, затем категория → элемент → виджет → `id`).
 - `enabled`: `false` отключает элемент в текущем или более высоком слое; `when` — условие по пути в дереве (узел, действие или непустой/истинный параметр).
 - Полезная нагрузка (одно из полей):
-  - `action` (+ необязательные `args`, `enabledBy`, `icon`, `tone = "danger"`); в `args` подставляются `$window`, `$group`, `$panel`, `$kind`, `$selected`, `$selectedPath`; допустимые иконки: `undo`, `redo`, `plus`, `terminal`, `cli`, `rotate-cw`, `split-horizontal`, `split-vertical`, `minimize`, `maximize`, `close`;
+  - `action` (+ необязательные `args`, `enabledBy`, `icon`, `tone = "danger"`); в `args` подставляются `$window`, `$group`, `$panel`, `$kind`, `$selected`, `$selectedPath`; `icon` принимает любой ключ из каталога иконок (см. ниже) или kebab-case имя иконки Lucide;
   - `choice`: строковый параметр со списком `choices` (прямым или через ссылку);
   - `toggle`: одиночный `bool`-параметр;
   - `toggles`: путь к узлу, все независимые `bool`-параметры которого без `choices` попадают в группу;
@@ -305,6 +305,18 @@ locale = "wgui.shell"
 Отдельный веб-виджет регистрируется как реализация `TitleBarWidget` с экспортами `web` и `kind`.
 Веб-модуль поставляет его в массиве `titleBarWidgets` как `{ kind, view }`. Wgui автоматически создаёт экземпляры всех `TitleBarWidget` под `PanelCatalog:catalog`, а конфиг шапки ссылается на них через `widget = "<пакет>::<виджет>"`. Виджеты получают `context` с полями `windowName`, `ready`, `connection`, `widgetId`.
 
+### Иконки и пользовательские изображения (`config/wgui/icons/`)
+
+Иконки шапок, вкладок и пакетов загружаются из слоистого каталога `Wgui::IconCatalog`:
+`packages/<пакет>/config/wgui/icons/` → `config/wgui/icons/` → `user/config/wgui/icons/`
+(отслеживается автоматически, ручное обновление — действие `Wgui/reload_icons`, файлы отдаются Electron по `wgui://app/icons/`).
+
+- Файл `.svg` в слое становится перекрашиваемой CSS-маской (`kind = "mask"`, цвет `currentColor` из темы `Theme`);
+- Файл `*.color.svg` и растровые изображения (`.png`, `.webp`, `.jpg`, `.jpeg`, `.gif`, `.ico`) отображаются как `<img>` (`kind = "image"`) с сохранением своих цветов;
+- В конфигах (`bars/*.toml`, компонентах) достаточно указать путь файла относительно `icons/` (с расширением или без: `"lattice.png"`, `"package/lattice-wgui.png"`, `"close.svg"`) либо простое kebab-case имя из `lucide-vue-next` (`"terminal"`, `"rocket"`, `"lucide:bug"`), если оно не перекрыто файлом в слоях.
+
+Внешние пакеты используют общий компонент `<Icon name="..." fallback="..." :size="15" />` и функции `resolveIcon`/`hasIcon`/`iconsRevision` из модуля `"wgui"`. Для перебивки иконки вкладки достаточно положить файл в `icons/panel/<kind>.svg` (или `.png`), для иконки пакета — `icons/package/<id>.png` (или `.svg`).
+
 ### Веб-API модуля `wgui`
 
 `client` предоставляет запросы и подписки runtime, `useClient()` возвращает реактивный снимок.
@@ -312,6 +324,7 @@ locale = "wgui.shell"
 
 | Компонент | Свойства и события |
 | --- | --- |
+| `Icon` | `name`, `fallback`, `size`, `label` (или слот по умолчанию при отсутствии иконки) |
 | `Select` | `modelValue`, `options`, `placeholder`, `disabled`, `title`, `ariaLabel` → `update:modelValue`, `change` |
 | `NumberSlider` | `value`, `min`, `max`, `stepPercent`, `scale`, `integer` → `commit` при движении |
 | `NumberDrag` | `value`, `min`, `max`, `step`, `sensitivity` в единицах за пиксель, `integer`, `parse` → `commit`, `invalid` |
@@ -457,6 +470,7 @@ WebSocket на `127.0.0.1` на случайном порту. Подключе�
 | `removeWindow` | `name` | удаляет пустое окно или очищает его группы, если у окна настроена шапка |
 | `invoke` | `id`, `args` | вывод действия: значения; типизированный вид — как `{"view": тип}` |
 | `locale` | — | активная локаль, `fallback`, `revision`, список доступных локалей и объединённый словарь `messages` |
+| `icons` | — | ревизия `revision` и объединённый словарь иконок `icons` (снимки содержат `iconsRevision`) |
 | `input` | `buttons`, `move`, `wheel` | — : `{"KeyW": true}`, `[dx, dy, x, y]`, шаги колеса |
 | `frames` | `area`, `panel`, `source`, `shared`, `width`, `height`, `hz` | `{"stream": n}`: поток кадров области открыт или изменён (пиксели устройства, частота экрана); `area` — имя окна (слой под сеткой) или панели (`panel: true`); `source` — реализация `FrameSourceAPI`, без него первая в каталоге; `shared` — страница берёт кадры в разделяемых буферах GPU; источник панели строится, когда появится её узел |
 | `shown` | `area` | — : страница показала кадр |

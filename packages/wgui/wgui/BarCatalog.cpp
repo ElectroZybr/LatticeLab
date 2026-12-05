@@ -123,6 +123,7 @@ struct MenuNode {
     bool hasOrder = false;
     std::string label;
     std::string locale;
+    std::string icon;
     std::string zone;
     std::map<std::string, std::unique_ptr<MenuNode>, std::less<>> submenus;
     std::vector<RankedItem> items;
@@ -140,13 +141,15 @@ json buildGroupJson(const std::string& idPrefix, const MenuNode& group, bool isC
     });
     json items = json::array();
     for (auto& entry : combined) items.push_back(std::move(entry.item));
-    return {{"id", idPrefix},
-            {"kind", isCategory ? "category" : "group"},
-            {"label", group.label.empty() ? "menu." + group.name : group.label},
-            {"locale", group.locale.empty() ? "wgui.shell" : group.locale},
-            {"fallback", group.name},
-            {"submenu", false},
-            {"items", std::move(items)}};
+    json result{{"id", idPrefix},
+                {"kind", isCategory ? "category" : "group"},
+                {"label", group.label.empty() ? "menu." + group.name : group.label},
+                {"locale", group.locale.empty() ? "wgui.shell" : group.locale},
+                {"fallback", group.name},
+                {"submenu", false},
+                {"items", std::move(items)}};
+    if (!group.icon.empty()) result["icon"] = group.icon;
+    return result;
 }
 
 json projectAction(const std::string& itemId, const std::string& key, const json& fields, const Lattice::TreeView& tree,
@@ -462,6 +465,7 @@ json BarCatalog::project(Lattice::NodeSystem& nodes, NodeId wguiId, std::string_
                 menu->hasOrder = true;
                 if (const auto label = textField(fields, "label"); !label.empty()) menu->label = label;
                 if (const auto locale = textField(fields, "locale"); !locale.empty()) menu->locale = locale;
+                if (const auto icon = textField(fields, "icon"); !icon.empty()) menu->icon = icon;
                 if (!zone.empty() && bucketOf(zone)) menu->zone = zone;
             }
             continue;

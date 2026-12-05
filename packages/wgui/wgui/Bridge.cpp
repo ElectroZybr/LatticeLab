@@ -3,6 +3,7 @@
 #include "FrameSource.hpp"
 #include "GroupBounds.hpp"
 #include "HandleChannel.hpp"
+#include "IconCatalog.hpp"
 #include "Inspector.hpp"
 #include "Instances.hpp"
 #include "Json.hpp"
@@ -174,6 +175,7 @@ struct Bridge::State {
     Clock::time_point peakStart = Clock::now();
     std::unique_ptr<LocaleCatalog> locales;
     std::unique_ptr<BarCatalog> bars;
+    std::unique_ptr<IconCatalog> icons;
 
     Lattice::NodeSystem& nodes;
     ActionRouter& router;
@@ -1583,6 +1585,10 @@ struct Bridge::State {
                         {"locales", json::array()},
                         {"messages", json::object()}};
         }
+        if (op == "icons") {
+            if (icons) return icons->payload();
+            return json{{"revision", 0}, {"icons", json::object()}};
+        }
         throw Failure(json{{"code", "Protocol"}, {"message", std::format("Unknown op '{}'", op)}});
     }
 
@@ -1849,6 +1855,7 @@ struct Bridge::State {
                   {"styleFile", std::move(stylesheet)},
                   {"locale", locales ? locales->current() : std::string("en")},
                   {"localeRevision", locales ? locales->revision() : uint64_t{0}},
+                  {"iconsRevision", icons ? icons->revision() : uint64_t{0}},
                   {"binds", routerBinds()},
                   {"bindsRevision", router.revision()},
                   {"layout", layout},
@@ -2049,6 +2056,19 @@ void Bridge::reloadBars() {
     state_->nextStructure = {};
 }
 
+void Bridge::useIcons(std::vector<std::filesystem::path> roots) {
+    state_->icons = std::make_unique<IconCatalog>(std::move(roots));
+    state_->nextLocalePoll = {};
+    state_->nextStructure = {};
+}
+
+void Bridge::reloadIcons() {
+    if (!state_->icons) return;
+    state_->icons->reload();
+    state_->rulesChanged = true;
+    state_->nextStructure = {};
+}
+
 std::optional<Platform::WindowBox> Bridge::windowBox(const std::string& name) const {
     const auto id = state_->instances.child("Window", name);
     if (!id) return std::nullopt;
@@ -2092,10 +2112,11 @@ std::chrono::steady_clock::duration Bridge::period() const {
 
 void Bridge::tick() {
     const auto start = Clock::now();
-    if ((state_->locales || state_->bars) && start >= state_->nextLocalePoll) {
+    if ((state_->locales || state_->bars || state_->icons) && start >= state_->nextLocalePoll) {
         state_->nextLocalePoll = start + LocalePollPeriod;
         bool reloaded = state_->locales && state_->locales->poll();
         if (state_->bars && state_->bars->poll()) reloaded = true;
+        if (state_->icons && state_->icons->poll()) reloaded = true;
         if (reloaded) {
             state_->rulesChanged = true;
             state_->nextStructure = {};

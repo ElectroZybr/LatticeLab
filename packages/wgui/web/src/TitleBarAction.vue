@@ -1,8 +1,10 @@
 <script setup>
 import { computed, ref, watch } from "vue";
 import { client } from "./client.js";
+import { hasIcon } from "./icons.js";
+import Icon from "./Icon.vue";
 import { translate } from "./locale.js";
-import { actionAvailable, resolveActionArgs, titleBarActionIcons } from "./titleBarActions.js";
+import { actionAvailable, resolveActionArgs } from "./titleBarActions.js";
 
 const props = defineProps({
   action: { type: Object, required: true },
@@ -10,7 +12,7 @@ const props = defineProps({
   context: { type: Object, default: () => ({}) },
   size: { type: Number, default: 15 },
 });
-const icon = computed(() => titleBarActionIcons.get(props.action.icon));
+const hasActionIcon = computed(() => hasIcon(props.action.icon));
 const label = computed(() => {
   const { label, locale, fallback } = props.action;
   if (!locale) return label;
@@ -46,7 +48,7 @@ async function invoke() {
 <template>
   <button type="button" class="titlebar-action" :class="{ 'titlebar-action-danger': action.tone === 'danger' }"
     :data-wgui-titlebar-item="action.id" :disabled="disabled" :aria-label="label" :title="error || label" @click="invoke">
-    <component :is="icon" v-if="icon" :size="size" aria-hidden="true" />
+    <Icon v-if="hasActionIcon" :name="action.icon" :size="size" />
     <span v-else>{{ label }}</span>
   </button>
 </template>

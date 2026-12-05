@@ -1,6 +1,8 @@
 <script setup>
 import { nextTick, onBeforeUnmount, provide, ref, shallowReactive, useId, watch } from "vue";
 import { client } from "./client.js";
+import { hasIcon } from "./icons.js";
+import Icon from "./Icon.vue";
 import { translate } from "./locale.js";
 import TitleBarEntry from "./TitleBarEntry.vue";
 import TitleBarPopup from "./TitleBarPopup.vue";
@@ -68,6 +70,7 @@ async function navigate(event, direction) {
     <button ref="trigger" type="button" class="titlebar-menu-trigger" :aria-expanded="expanded" :aria-controls="id"
       :disabled="!context.ready" @click="emit('update:expanded', !expanded)"
       @keydown.down="navigate($event, 1)" @keydown.up="navigate($event, -1)">
+      <Icon v-if="category.icon && hasIcon(category.icon)" :name="category.icon" :size="14" />
       {{ entryTitle(category) }}
     </button>
     <TitleBarPopup v-if="expanded" :id="id" ref="list" :anchor="trigger" @back="close">

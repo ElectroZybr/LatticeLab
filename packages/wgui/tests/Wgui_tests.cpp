@@ -22,6 +22,7 @@
 #include <stdio/YamlParser.hpp>
 #include <wgui/BarCatalog.hpp>
 #include <wgui/Bridge.hpp>
+#include <wgui/IconCatalog.hpp>
 #include <wgui/Json.hpp>
 #include <wgui/PageInput.hpp>
 #include <wgui/Panel.hpp>
@@ -717,6 +718,117 @@ args = ["$selectedPath"]
         bridge.windowCommand("missing-window", "close");
     } catch (const std::invalid_argument&) { unknownThrew = true; }
     CHECK(unknownThrew);
+
+    peer.socket.stop();
+    runtime.nodes.ops.destroyBranch(rootId);
+}
+
+TEST(Wgui_IconCatalogLayersAssetsAndPolling, Lattice::Fixture) {
+    BarTempDir dir("icons");
+
+    dir.write("pkg/close.svg", "<svg/>");
+    dir.write("pkg/package/alpha.color.svg", "<svg/>");
+    dir.write("pkg/assets/banner.png", "png");
+    dir.write("pkg/ignore.toml", "unused = true\n");
+
+    dir.write("project/assets/banner.svg", "<svg/>");
+    dir.write("user/close.png", "png");
+    dir.write("user/badge.webp", "webp");
+
+    Wgui::IconCatalog catalog({dir.root / "pkg", dir.root / "project", dir.root / "user"});
+    CHECK(catalog.revision() == 1);
+    const auto payload = catalog.payload();
+    REQUIRE(payload.at("revision") == 1);
+    const auto& icons = payload.at("icons");
+
+    // Higher layer overrides lower layer (.svg -> mask, .color.svg and raster -> image); non-images are ignored.
+    CHECK(icons.at("close").at("kind") == "image");
+    CHECK(icons.at("close").at("path") == "close.png");
+    CHECK(icons.at("assets/banner").at("kind") == "mask");
+    CHECK(icons.at("assets/banner").at("path") == "assets/banner.svg");
+    CHECK(icons.at("package/alpha").at("kind") == "image");
+    CHECK(icons.at("package/alpha").at("path") == "package/alpha.color.svg");
+    CHECK(icons.at("badge").at("kind") == "image");
+    CHECK(icons.at("badge").at("path") == "badge.webp");
+    CHECK(!icons.contains("ignore"));
+
+    // Poll reports no change when untouched, and bumps revision on edit.
+    CHECK(!catalog.poll());
+    dir.write("user/package/cli.svg", "<svg/>");
+    REQUIRE(catalog.poll());
+    CHECK(catalog.revision() == 2);
+    const auto polledCli = catalog.payload().at("icons").at("package/cli");
+    CHECK(polledCli.at("kind") == "mask");
+    CHECK(polledCli.at("path") == "package/cli.svg");
+}
+
+TEST(Wgui_BridgeIconsRequestAndReload, Lattice::Fixture) {
+    Lattice::Context runtime;
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Panel, composeTestPanel>("Panel"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Group, composeTestGroup>("Group"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Window, composeTestWindow>("Window"), "Wgui");
+    const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
+    const auto wguiId = runtime.nodes.factory.folder(rootId, "Wgui");
+
+    BarTempDir dir("bridge-icons");
+    dir.write("icons/package/test.svg", "<svg/>");
+    dir.write("icons/brand/logo.png", "png");
+
+    ActionRouter router(ExportsView(runtime.nodes), wguiId);
+    Wgui::PageInput input;
+    Wgui::Bridge bridge(runtime.nodes, wguiId, router, input);
+    bridge.useIcons({dir.root / "icons"});
+
+    const std::string url = bridge.url();
+    const uint16_t port = static_cast<uint16_t>(std::stoul(url.substr(url.rfind(':') + 1)));
+    Peer peer(port, bridge.token());
+    REQUIRE(eventually([&] {
+        bridge.tick();
+        return peer.open.load();
+    }));
+
+    const auto sendReq = [&](nlohmann::json msg) { peer.socket.sendText(msg.dump()); };
+    const auto waitReply = [&](int reqId) {
+        nlohmann::json found;
+        REQUIRE(eventually([&] {
+            bridge.tick();
+            for (const auto& msg : peer.takeJson()) {
+                if (msg.contains("req") && msg["req"] == reqId) {
+                    found = msg;
+                    return true;
+                }
+            }
+            return false;
+        }));
+        return found;
+    };
+
+    sendReq({{"req", 1}, {"op", "hello"}, {"protocol", 2}});
+    const auto hello = waitReply(1);
+    REQUIRE(hello.at("ok") == true);
+    const auto& snap = hello.at("result").at("snapshot");
+    CHECK(snap.at("iconsRevision") == 1);
+
+    sendReq({{"req", 2}, {"op", "icons"}});
+    const auto iconsReply = waitReply(2);
+    REQUIRE(iconsReply.at("ok") == true);
+    CHECK(iconsReply.at("result").at("revision") == 1);
+    const auto& initialIcons = iconsReply.at("result").at("icons");
+    CHECK(initialIcons.at("package/test").at("kind") == "mask");
+    CHECK(initialIcons.at("package/test").at("path") == "package/test.svg");
+    CHECK(initialIcons.at("brand/logo").at("kind") == "image");
+    CHECK(initialIcons.at("brand/logo").at("path") == "brand/logo.png");
+
+    dir.write("icons/package/added.color.svg", "<svg/>");
+    bridge.reloadIcons();
+
+    sendReq({{"req", 3}, {"op", "icons"}});
+    const auto updatedReply = waitReply(3);
+    REQUIRE(updatedReply.at("ok") == true);
+    CHECK(updatedReply.at("result").at("revision") == 2);
+    const auto& addedIcon = updatedReply.at("result").at("icons").at("package/added");
+    CHECK(addedIcon.at("kind") == "image");
+    CHECK(addedIcon.at("path") == "package/added.color.svg");
 
     peer.socket.stop();
     runtime.nodes.ops.destroyBranch(rootId);

@@ -2,6 +2,7 @@
 kind = "menu"
 zone = "left"
 order = 1
+icon = "package/lattice-wgui.png"
 
 [window.main.new-window]
 menu = "file"

@@ -52,6 +52,10 @@ public:
     void useBars(IOSubsystem& io, std::vector<std::filesystem::path> roots = {});
     void reloadBars();
 
+    // Layered icon image assets across package, project, and user layers; host thread.
+    void useIcons(std::vector<std::filesystem::path> roots = {});
+    void reloadIcons();
+
     // Positions the windows cannot report themselves; host thread.
     std::optional<Platform::WindowBox> windowBox(const std::string& name) const;
     void moveWindow(const std::string& name, double x, double y);

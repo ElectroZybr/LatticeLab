@@ -5,6 +5,19 @@
   button { cursor: pointer; }
   button:disabled { cursor: default; }
   input[type="text"], input[type="number"], input:not([type]), select, textarea { min-width: 0; }
+  .wgui-icon { flex: none; display: inline-block; vertical-align: middle; }
+  .wgui-icon-mask {
+    background-color: currentColor;
+    -webkit-mask-image: var(--wgui-icon-url);
+    mask-image: var(--wgui-icon-url);
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-position: center;
+    mask-position: center;
+    -webkit-mask-size: contain;
+    mask-size: contain;
+  }
+  .wgui-icon-image { object-fit: contain; user-select: none; }
   /* The thumb follows a variable: Chromium does not repaint it for a :hover on the scrolling element itself. */
   @property --scroll-thumb { syntax: "<color>"; inherits: true; initial-value: transparent; }
 
@@ -43,6 +56,7 @@
   }
   .titlebar-menu { position: relative; block-size: 100%; min-inline-size: 0; }
   .titlebar-menu-trigger {
+    display: inline-flex; align-items: center; gap: 5px;
     block-size: 100%; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .titlebar-menu-list {

@@ -283,14 +283,39 @@ ipcMain.handle("wgui-styles", (event, request) => {
   return files.map((file) => path.relative(root, file).split(path.sep).join("/"));
 });
 
+const IconContentTypes = new Map([
+  [".svg", "image/svg+xml"],
+  [".png", "image/png"],
+  [".webp", "image/webp"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".gif", "image/gif"],
+  [".ico", "image/x-icon"],
+]);
+
 function styleFile(parts) {
   const file = path.normalize(path.join(root, ...parts));
   return [...styleFolders].some((folder) => file.startsWith(folder + path.sep)) ? file : null;
 }
 
+function iconFile(parts) {
+  if (!parts.length || parts.some((part) => !part || part === "." || part === ".." || part.includes("\\"))) return null;
+  const file = path.normalize(path.join(root, ...parts));
+  if (!file.startsWith(root + path.sep)) return null;
+  const rel = path.relative(root, file).split(path.sep).join("/");
+  if (!/^(?:(?:user\/)?config|packages\/[^/]+\/config)\/wgui\/icons\/.+$/.test(rel)) return null;
+  if (!IconContentTypes.has(path.extname(file).toLowerCase())) return null;
+  try {
+    return fs.statSync(file).isFile() ? file : null;
+  } catch {
+    return null;
+  }
+}
+
 function fileOf(pathname) {
   const [, top, name, ...rest] = pathname.split("/");
   if (top === "styles") return styleFile([name, ...rest]);
+  if (top === "icons") return iconFile([name, ...rest].filter(Boolean));
   const root = top === "panels" ? panelRoots.get(name) : dist;
   if (!root) return null;
   const file = path.normalize(path.join(root, ...(top === "panels" ? rest : [top, name, ...rest].filter(Boolean))));
@@ -300,11 +325,16 @@ function fileOf(pathname) {
 // No HTTP cache: after a build or an update a cached index.html would load assets that are gone. V8 still keeps
 // compiled code (codeCache), checked against the source.
 async function serveFile(request) {
-  const file = fileOf(decodeURIComponent(new URL(request.url).pathname));
+  const pathname = decodeURIComponent(new URL(request.url).pathname);
+  const file = fileOf(pathname);
   if (!file) return new Response("Not found", { status: 404 });
   const response = await net.fetch(pathToFileURL(file).toString());
   const headers = new Headers(response.headers);
   headers.set("Cache-Control", "no-store");
+  if (pathname.startsWith("/icons/")) {
+    const contentType = IconContentTypes.get(path.extname(file).toLowerCase());
+    if (contentType) headers.set("Content-Type", contentType);
+  }
   const panel = panelStyles.get(file);
   if (panel && response.ok) {
     const css = await response.text();

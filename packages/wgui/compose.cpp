@@ -122,6 +122,7 @@ extern "C" void compose(NodeBuild root) {
     auto bridge = root.emplace<Wgui::Bridge>("bridge", *io.ref().runtime(), root.id(), router, input);
     bridge->useLocales(*io.ref().get());
     bridge->useBars(*io.ref().get());
+    bridge->useIcons();
     bridge.param("tick_ms", bridge->tickMs);
     bridge.param("peak_ms", bridge->peakMs);
     bridge.onMaintain(&Wgui::Bridge::tick);
@@ -151,6 +152,7 @@ extern "C" void compose(NodeBuild root) {
         [](const std::string&) { return Lattice::reject(Lattice::ParamError::Invalid, "selected_path is read-only"); });
     workspace.action("reload_locales", [view = bridge.get()](Wgui::Workspace&) { view->reloadLocales(); });
     workspace.action("reload_bars", [view = bridge.get()](Wgui::Workspace&) { view->reloadBars(); });
+    workspace.action("reload_icons", [view = bridge.get()](Wgui::Workspace&) { view->reloadIcons(); });
     workspace.action("new_window", [view = bridge.get()](Wgui::Workspace&) { view->newWindow(); });
     root.action<std::string>("minimize_window",
                              [view = bridge.get()](Lattice::ActionContext&, const std::string& window) {

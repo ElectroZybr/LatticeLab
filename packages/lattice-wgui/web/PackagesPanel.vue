@@ -7,7 +7,7 @@ export const panel = { kind: "packages", group: "navigation", title: "Packages",
 <script setup>
 import { computed, nextTick, ref, watch } from "vue";
 import { RefreshCw, RotateCcw, Search, X } from "lucide-vue-next";
-import { useClient, useLocale, useRowNavigation } from "wgui";
+import { Icon, useClient, useLocale, useRowNavigation } from "wgui";
 import {
   dotClass,
   isOverridden,
@@ -333,6 +333,7 @@ function rowDotTitle(pkg) {
         ]"
         @click="selectPackage(pkg.id)"
       >
+        <Icon :name="`package/${pkg.id.toLowerCase()}`" fallback="package" :size="15" class="package-row-icon" />
         <div class="package-row-main">
           <div class="package-row-top">
             <span
