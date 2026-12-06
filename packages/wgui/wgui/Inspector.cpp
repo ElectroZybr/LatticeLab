@@ -101,6 +101,7 @@ json Inspector::describe(Lattice::ExportId id) const {
         result["value"] = current ? StdIo::toJson(*current) : json();
         result["type"] = current ? json(typeName(*current)) : json();
         result["rules"] = rulesToJson(exports_.rules(id));
+        if (const auto u = describeUnit(exports_.unit(id)); !u.is_null()) result["unit"] = u;
         result["link"] = link(id);
         return result;
     }
@@ -145,6 +146,38 @@ Lattice::Value Inspector::call(Lattice::ExportId id, std::vector<Lattice::Value>
     for (const auto& item : context.output())
         if (const auto* value = std::get_if<Lattice::Value>(&item)) return *value;
     return {};
+}
+
+json Inspector::describeUnit(uint16_t id) const {
+    if (id == 0u) return nullptr;
+    Lattice::NodeId unitsNode = Lattice::InvalidNodeId;
+    for (const auto child : tree_.children(root_)) {
+        const auto info = tree_.info(child);
+        if (info.state == Lattice::NodeState::Active && (info.type == "Units" || info.name == "Units")) {
+            unitsNode = child;
+            break;
+        }
+    }
+    if (unitsNode != Lattice::InvalidNodeId) {
+        if (const auto action = ownedAction(unitsNode, "describe"); action != Lattice::InvalidExportId) {
+            try {
+                if (auto u = StdIo::toJson(call(action, {Lattice::Value{static_cast<int64_t>(id)}})); !u.is_null())
+                    return u;
+            } catch (const std::exception&) {}
+        }
+    }
+    const std::string_view sym = exports_.unitSymbol(id);
+    if (sym.empty()) return nullptr;
+    return json{{"id", id},
+                {"symbol", sym},
+                {"name", sym},
+                {"quantity", ""},
+                {"scale", 1.0},
+                {"offset", 0.0},
+                {"displayBase", sym},
+                {"displayPrefix", ""},
+                {"units", json::array()},
+                {"prefixes", json::array()}};
 }
 
 json Inspector::table(Lattice::NodeId id) const {

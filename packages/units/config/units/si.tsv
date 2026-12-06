@@ -1,0 +1,23 @@
+[Rows]
+Symbol	Def	Offset	Name	Prefixes	Display
+m	@L	0	meter	si	-
+kg	@M	0	kilogram	-	-
+s	@T	0	second	si	-
+A	@I	0	ampere	si	-
+K	@Theta	0	kelvin	si	-
+mol	@N	0	mole	si	-
+cd	@J	0	candela	si	-
+g	1e-3 kg	0	gram	si	-
+t	1000 kg	0	tonne	-	-
+min	60 s	0	minute	-	-
+h	3600 s	0	hour	-	-
+day	86400 s	0	day	-	-
+Hz	1 / s	0	hertz	si	-
+N	kg * m / s^2	0	newton	si	-
+J	N * m	0	joule	si	-
+W	J / s	0	watt	si	-
+Pa	N / m^2	0	pascal	si	-
+L	1e-3 m^3	0	liter	si	-
+C	K	273.15	celsius	-	°C
+m/s	m / s	0	meter per second	-	-
+m/s^2	m / s^2	0	meter per second squared	-	-

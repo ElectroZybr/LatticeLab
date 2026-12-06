@@ -5,6 +5,7 @@ import { client, formatValue, rowControlsOf, useLocale } from "wgui";
 import NumericSettings from "./NumericSettings.vue";
 import ParamEditor from "./ParamEditor.vue";
 import ParamReferences from "./ParamReferences.vue";
+import UnitPicker from "./UnitPicker.vue";
 import { isNumeric } from "./paramInput.js";
 import { useNumericEditor } from "./editors.js";
 import { overrides, revert, revertRange } from "../config.js";
@@ -26,15 +27,6 @@ const linkTitle = computed(() => {
 const error = ref(null);
 const rules = computed(() => through.value?.choices
   ? { ...props.entry.rules, choices: through.value.choices } : props.entry.rules);
-const valueRules = computed(() => props.entry.effectiveRange
-  ? { ...rules.value, min: props.entry.effectiveRange[0], max: props.entry.effectiveRange[1] }
-  : rules.value);
-const fieldTitle = computed(() => {
-  const { id, type, effectiveRange } = props.entry;
-  if (!effectiveRange) return `#${id} · ${type}`;
-  const { min, max } = valueRules.value;
-  return t("param.allowed_range", { min: formatValue(min, type), max: formatValue(max, type) });
-});
 const canEditNumber = () => isNumeric(props.entry.type) && !rules.value.choices;
 const editor = useNumericEditor(() => props.entry.id, canEditNumber);
 const numericSettings = computed(() => {
@@ -45,6 +37,118 @@ const numericSettings = computed(() => {
     ...(screenPixels ? { sensitivity: 1, relativeSensitivity: false } : {}),
     configuredStep: editor.entries.value.step?.value,
   };
+});
+
+function resolveUnitSelection(baseInfo, symbol) {
+  if (!symbol || !baseInfo?.units?.length) return null;
+  const units = baseInfo.units;
+  const exact = units.find((u) => u.symbol === symbol || u.display === symbol);
+  if (exact) return { base: exact.symbol, prefix: "" };
+  const prefixes = baseInfo.prefixes ?? [];
+  for (const u of units) {
+    if (!u.families?.length) continue;
+    const unitDisp = u.display || u.symbol;
+    for (const p of prefixes) {
+      if (!u.families.includes(p.family)) continue;
+      const prefDisp = p.display || p.symbol;
+      if (`${p.symbol}${u.symbol}` === symbol || `${prefDisp}${unitDisp}` === symbol)
+        return { base: u.symbol, prefix: p.symbol };
+    }
+  }
+  return null;
+}
+
+const nativeUnit = computed(() => props.entry.unit ?? null);
+const pickedUnit = ref(null);
+watch([() => props.entry.id, () => editor.settings.value?.unit], () => { pickedUnit.value = null; });
+watch([() => nativeUnit.value?.displayBase, () => nativeUnit.value?.displayPrefix], () => {
+  if (!editor.settings.value?.unit) pickedUnit.value = null;
+});
+const displaySelection = computed(() => {
+  const baseInfo = nativeUnit.value;
+  if (!baseInfo) return null;
+  const units = baseInfo.units ?? [];
+  if (!units.length) {
+    return {
+      base: baseInfo.symbol,
+      prefix: "",
+      symbol: baseInfo.symbol,
+      name: baseInfo.name,
+      scale: baseInfo.scale ?? 1,
+      offset: baseInfo.offset ?? 0,
+    };
+  }
+  const saved = resolveUnitSelection(baseInfo, editor.settings.value?.unit);
+  const chosen = pickedUnit.value ?? saved;
+  const targetBase = chosen?.base ?? baseInfo.displayBase;
+  const unitObj = units.find((u) => u.symbol === targetBase) ?? units[0];
+  const targetPrefix = chosen ? chosen.prefix : (unitObj.symbol === targetBase ? (baseInfo.displayPrefix ?? "") : "");
+  const prefObj = targetPrefix
+    ? (baseInfo.prefixes ?? []).find((p) => p.symbol === targetPrefix && unitObj.families?.includes(p.family))
+    : null;
+  const unitSym = unitObj.display || unitObj.symbol;
+  return {
+    base: unitObj.symbol,
+    prefix: prefObj ? prefObj.symbol : "",
+    symbol: prefObj ? `${prefObj.display || prefObj.symbol}${unitSym}` : unitSym,
+    name: prefObj ? `${prefObj.name}${unitObj.name}` : unitObj.name,
+    scale: prefObj ? unitObj.scale * prefObj.scale : unitObj.scale,
+    offset: unitObj.offset ?? 0,
+  };
+});
+const convertingUnit = computed(() => Boolean(
+  nativeUnit.value && displaySelection.value &&
+  (displaySelection.value.scale !== nativeUnit.value.scale || displaySelection.value.offset !== nativeUnit.value.offset),
+));
+const canPickUnit = computed(() => {
+  const units = nativeUnit.value?.units;
+  return Boolean(units && (units.length > 1 || units[0]?.families?.length > 0));
+});
+const showUnknownUnit = computed(() => !nativeUnit.value && isNumeric(props.entry.type) && !rules.value.choices);
+
+function selectUnit({ base, prefix }) {
+  const baseInfo = nativeUnit.value;
+  const isDefault = Boolean(baseInfo && base === baseInfo.displayBase && prefix === (baseInfo.displayPrefix ?? ""));
+  pickedUnit.value = { base, prefix };
+  if (editor.available.value) {
+    void editor.save({ unit: isDefault ? "" : `${prefix}${base}` }).catch(() => {});
+  }
+}
+
+function convertScalar(v, from, to) {
+  if (typeof v !== "number" || !Number.isFinite(v) || !from || !to || (from.scale === to.scale && from.offset === to.offset)) return v;
+  return ((v * from.scale + from.offset) - to.offset) / to.scale;
+}
+function toDisplay(v) {
+  if (!convertingUnit.value) return v;
+  if (Array.isArray(v)) return v.map((item) => convertScalar(item, nativeUnit.value, displaySelection.value));
+  return convertScalar(v, nativeUnit.value, displaySelection.value);
+}
+function fromDisplay(v) {
+  if (!convertingUnit.value) return v;
+  const raw = Array.isArray(v)
+    ? v.map((item) => convertScalar(item, displaySelection.value, nativeUnit.value))
+    : convertScalar(v, displaySelection.value, nativeUnit.value);
+  if (props.entry.type === "int" && typeof raw === "number") return Math.round(raw);
+  return raw;
+}
+
+const valueRules = computed(() => {
+  const base = props.entry.effectiveRange
+    ? { ...rules.value, min: props.entry.effectiveRange[0], max: props.entry.effectiveRange[1] }
+    : rules.value;
+  if (!convertingUnit.value) return base;
+  const next = { ...base };
+  if (next.min != null) next.min = convertScalar(next.min, nativeUnit.value, displaySelection.value);
+  if (next.max != null) next.max = convertScalar(next.max, nativeUnit.value, displaySelection.value);
+  return next;
+});
+const editorType = computed(() => (convertingUnit.value && props.entry.type === "int" ? "float" : props.entry.type));
+const fieldTitle = computed(() => {
+  const { id, type, effectiveRange } = props.entry;
+  if (!effectiveRange) return `#${id} · ${type}`;
+  const { min, max } = valueRules.value;
+  return t("param.allowed_range", { min: formatValue(min, type), max: formatValue(max, type) });
 });
 const locked = computed(() => Boolean(props.entry.rules?.locked));
 watch(locked, (isLocked) => { if (isLocked) configuring.value = false; });
@@ -59,7 +163,11 @@ async function toggleLock() {
 
 const configuring = ref(false);
 const settingsButton = ref(null);
-const editedSettings = computed(() => Object.values(editor.entries.value).filter(({ id }) => overrides.params.has(id)));
+const editedSettings = computed(() =>
+  Object.entries(editor.entries.value)
+    .filter(([name, { id }]) => name !== "unit" && overrides.params.has(id))
+    .map(([, entry]) => entry),
+);
 const editedRange = computed(() => overrides.ranges.has(props.entry.id));
 watch(editor.available, (available) => { if (!available) configuring.value = false; });
 
@@ -93,11 +201,15 @@ const configuredText = computed(() => {
 });
 const previewRevert = ref(false);
 const previewing = computed(() => previewRevert.value && Boolean(configured.value));
+const actualDisplayedValue = computed(() => toDisplay(value.value));
 const displayedValue = computed(() => {
-  if (!previewing.value) return value.value;
-  const target = configured.value.value;
-  if (typeof target === "string" && target.startsWith("&") && props.entry.type !== "string") return value.value;
-  return target;
+  const raw = (() => {
+    if (!previewing.value) return value.value;
+    const target = configured.value.value;
+    if (typeof target === "string" && target.startsWith("&") && props.entry.type !== "string") return value.value;
+    return target;
+  })();
+  return toDisplay(raw);
 });
 const revertTargets = computed(() => {
   const targets = {};
@@ -188,12 +300,13 @@ function commit(next, initialSource) {
     error.value = { message: t("param.error.rebind_or_unlink") };
     return;
   }
-  if (gesture && Number.isFinite(next)) {
+  const nativeNext = fromDisplay(next);
+  if (gesture && Number.isFinite(nativeNext)) {
     if (gesture.source !== (source ?? props.entry.id)) return;
-    gesture.last = next;
+    gesture.last = nativeNext;
   }
   const gestureId = editGesture ?? gesture?.gestureId;
-  const fields = { value: next, gestureStart: gesture?.start, ...(gestureId ? { gesture: gestureId } : {}) };
+  const fields = { value: nativeNext, gestureStart: gesture?.start, ...(gestureId ? { gesture: gestureId } : {}) };
   if (!link.value) return write("set", fields);
   return write("setLinked", { source, ...fields });
 }
@@ -305,11 +418,32 @@ function onRowKeydown(event) {
         class="param-locked-value"
         data-focus-slot="value"
         :title="fieldTitle"
-      >{{ formatValue(displayedValue, entry.type) }}</button>
-      <ParamEditor v-else :key="through?.source ?? entry.id" :type="entry.type" :rules="valueRules" :value="displayedValue" :settings="numericSettings"
+      >{{ formatValue(displayedValue, editorType) }}</button>
+      <ParamEditor v-else :key="`${through?.source ?? entry.id}:${displaySelection?.base ?? ''}:${displaySelection?.prefix ?? ''}`" :type="editorType" :rules="valueRules" :value="displayedValue" :slider-value="actualDisplayedValue" :settings="numericSettings"
         :commit-on-release="entry.commitOnRelease" :relative-pointer="entry.relativePointer"
         :link-title="linkTitle || undefined" :source="through?.source" :unavailable="unavailable"
         @commit="commit" @invalid="error = $event" @gesture-start="startGesture" @gesture-end="endGesture" />
+      <UnitPicker
+        v-if="canPickUnit"
+        :unit="nativeUnit"
+        :selected="displaySelection"
+        :label="`${entry.name} unit`"
+        @select="selectUnit"
+      />
+      <button
+        v-else-if="nativeUnit"
+        type="button"
+        class="param-unit-badge"
+        data-focus-slot="unit"
+        :title="nativeUnit.quantity ? `${nativeUnit.name} (${nativeUnit.quantity})` : nativeUnit.name"
+      >{{ nativeUnit.symbol }}</button>
+      <button
+        v-else-if="showUnknownUnit"
+        type="button"
+        class="param-unit-badge"
+        data-focus-slot="unit"
+        title="unknown unit"
+      >unknown</button>
       <button
         v-if="locked"
         type="button"

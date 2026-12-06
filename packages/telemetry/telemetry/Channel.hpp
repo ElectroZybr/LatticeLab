@@ -68,6 +68,10 @@ public:
     Lattice::ParamResult setCapacity(const int64_t& next);
 
     bool connected() const noexcept;
+    uint16_t xUnit() const noexcept { return xUnit_; }
+    uint16_t yUnit() const noexcept { return yUnit_; }
+    uint16_t rateUnit() const noexcept { return rateUnit_; }
+    void setOwner(Lattice::NodeId owner) noexcept { owner_ = owner; }
     const TimeSeries& series() const noexcept { return series_; }
     TimeSeries& series() noexcept { return series_; }
     StepQueue& stepQueue() noexcept { return stepQueue_; }
@@ -79,6 +83,11 @@ private:
 
     void resolveBindings();
     void updateStatus();
+    void updateUnits();
+    bool unitsStale() const noexcept;
+    Lattice::NodeId findUnitsNode() const;
+    uint16_t resolveUnit(std::string_view expr) const;
+    uint16_t divideUnit(uint16_t y, uint16_t x) const;
     SourceBinding resolveSpec(std::string_view spec) const;
     std::optional<double> readBinding(const SourceBinding& binding) const;
     double readX();
@@ -88,12 +97,16 @@ private:
 
     Lattice::NodeSystem* nodes_ = nullptr;
     Lattice::NodeId root_ = Lattice::InvalidNodeId;
+    Lattice::NodeId owner_ = Lattice::InvalidNodeId;
     uint64_t paramObserver_ = 0;
     uint64_t statusObserver_ = 0;
     uint64_t buildObserver_ = 0;
 
     SourceBinding yBinding_;
     SourceBinding xBinding_;
+    uint16_t xUnit_ = 0;
+    uint16_t yUnit_ = 0;
+    uint16_t rateUnit_ = 0;
     TimeSeries series_;
     StepQueue stepQueue_;
     std::shared_ptr<TimeSeriesTable> table_;

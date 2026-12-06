@@ -6,7 +6,7 @@
 ## Граница
 
 Слой — инфраструктурные пакеты. Зависит только от **Lattice** (`Telemetry.core` и `Telemetry`).
-Не зависит от `ClassicMD`, `Graphics`, `Nodes`, `Wgui`, `CLI` и `StdIo`.
+Не зависит от `ClassicMD`, `Graphics`, `Nodes`, `Wgui`, `CLI` и `StdIo`. Нативные единицы параметров объявляет через интернированные `.unit("...")` ядра, а по договорённости при наличии `/Units` выводит производную (`rate`) через действие `divide`.
 
 Подключение: `#include <telemetry/TimeSeries.hpp>`, `#include <telemetry/StepQueue.hpp>`,
 `#include <telemetry/Channel.hpp>`, в xmake — `add_deps("Telemetry.core")`.

@@ -12,9 +12,11 @@ import ActionRow from "./ActionRow.vue";
 import { overrides, saveConfig } from "./config.js";
 import { focusedExport, inspectNode } from "./inspect.js";
 import ParamRow from "./controls/ParamRow.vue";
+import { useUnitsRevision } from "./controls/units.js";
 import TableSection from "./TableSection.vue";
 
 const state = useClient();
+const unitsRevision = useUnitsRevision();
 const { t } = useLocale("lattice-wgui", "inspector");
 const node = ref(null);
 const inspector = ref(null);
@@ -206,7 +208,7 @@ function onSaveClick(event) {
 }
 
 watch(
-  () => [state.value.selected, state.value.revision, state.value.connected, overrides.saved],
+  () => [state.value.selected, state.value.revision, state.value.connected, overrides.saved, unitsRevision.value],
   async ([selected, , connected]) => {
     const request = ++latest;
     if (node.value?.id !== selected) {
@@ -265,7 +267,7 @@ watch(
         :tab-stop="entry.id === nav.tabStop.value"
         @navigate="inspectNode($event.node, $event.id, inspector?.ownerDocument.defaultView)" />
     </section>
-    <section v-if="actions.length" class="wgui-panel-section">
+    <section v-if="actions.length" class="wgui-panel-section inspector-actions">
       <h4>{{ t("section.actions") }}</h4>
       <ActionRow v-for="entry in actions" :key="entry.id" :entry="entry"
         :tab-stop="entry.id === nav.tabStop.value" />

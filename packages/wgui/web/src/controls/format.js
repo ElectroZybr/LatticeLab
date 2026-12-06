@@ -8,9 +8,22 @@ export function parseInput(text, type) {
   return number;
 }
 
+const MaxNumberChars = 14;
+
+function formatScientific(value) {
+  for (let digits = 6; digits >= 0; --digits) {
+    const text = value.toExponential(digits).replace(/\.?0+e/, "e");
+    if (text.length <= MaxNumberChars) return text;
+  }
+  return value.toExponential(0);
+}
+
 export function formatValue(value, type) {
   if (value === null || value === undefined) return "";
-  if ((type === "int" || type === "float") && !Number.isInteger(value)) return String(+value.toPrecision(7));
+  if ((type === "int" || type === "float") && typeof value === "number" && Number.isFinite(value)) {
+    const plain = Number.isInteger(value) ? String(value) : String(+value.toPrecision(7));
+    return plain.length > MaxNumberChars ? formatScientific(value) : plain;
+  }
   return String(value);
 }
 

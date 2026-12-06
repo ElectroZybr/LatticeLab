@@ -1,0 +1,10 @@
+[Units]
+prefixes = "packages/units/config/units/prefixes.tsv"
+units = [
+  "packages/units/config/units/si.tsv",
+  "packages/units/config/units/imperial.tsv",
+  "packages/units/config/units/md.tsv",
+  "packages/units/config/units/computing.tsv",
+  "packages/graphics-wgui/config/units/units.tsv",
+  "packages/wgui/config/units/units.tsv",
+]

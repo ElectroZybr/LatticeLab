@@ -1,5 +1,6 @@
 #include "Channel.hpp"
 
+#include <array>
 #include <cmath>
 #include <optional>
 #include <string_view>
@@ -132,6 +133,7 @@ Lattice::ParamResult Channel::setXScale(const std::string& scale) {
     if (scale != "time" && scale != "index")
         return Lattice::reject(Lattice::ParamError::Choice, "xScale must be 'time' or 'index'");
     xScale = scale;
+    updateUnits();
     return {};
 }
 
@@ -177,6 +179,8 @@ void Channel::tick() {
 
     stepQueue_.drain([this](const Sample& sample) { recordSample(sample.x, sample.y); });
 
+    if (nodes_ && unitsStale()) updateUnits();
+
     if (mode != "periodic" || !nodes_) return;
     if (!yBinding_.bound()) resolveBindings();
     if (!yBinding_.bound()) return;
@@ -196,7 +200,86 @@ void Channel::resolveBindings() {
     if (!nodes_) return;
     if (!source.empty() && !yBinding_.bound()) yBinding_ = resolveSpec(source);
     if (!xSource.empty() && !xBinding_.bound()) xBinding_ = resolveSpec(xSource);
+    updateUnits();
     updateStatus();
+}
+
+Lattice::NodeId Channel::findUnitsNode() const {
+    if (!nodes_ || root_ == Lattice::InvalidNodeId) return Lattice::InvalidNodeId;
+    for (const Lattice::NodeId child : nodes_->registry.children(root_)) {
+        const auto* node = nodes_->registry.get(child);
+        if (!node || node->state != Lattice::NodeState::Active) continue;
+        if (node->name == "Units") return child;
+        if (node->type() != Lattice::InvalidBlueprintId &&
+            nodes_->blueprints.require(node->type()).shortName() == "Units")
+            return child;
+    }
+    return Lattice::InvalidNodeId;
+}
+
+uint16_t Channel::resolveUnit(std::string_view expr) const {
+    return nodes_ ? nodes_->exports.internUnit(expr) : uint16_t{0};
+}
+
+uint16_t Channel::divideUnit(uint16_t y, uint16_t x) const {
+    if (y == 0u || x == 0u) return 0u;
+    const Lattice::NodeId unitsId = findUnitsNode();
+    if (unitsId == Lattice::InvalidNodeId) return 0u;
+    const Lattice::ExportId actionId = nodes_->exports.find(unitsId, "divide");
+    if (actionId == Lattice::InvalidExportId) return 0u;
+    const auto resolved = nodes_->exports.resolve(actionId);
+    if (!resolved.invoke) return 0u;
+    Lattice::ActionContext context;
+    const std::array args{Lattice::Value{static_cast<int64_t>(y)}, Lattice::Value{static_cast<int64_t>(x)}};
+    resolved.invoke(resolved.object, context, args);
+    for (const auto& item : context.output()) {
+        if (const auto* val = std::get_if<Lattice::Value>(&item); val && val->is<int64_t>()) {
+            const int64_t id = val->get<int64_t>();
+            return (id > 0 && id <= UINT16_MAX) ? static_cast<uint16_t>(id) : uint16_t{0};
+        }
+    }
+    return 0u;
+}
+
+bool Channel::unitsStale() const noexcept {
+    if (!nodes_) return false;
+    if (yBinding_.kind == SourceBinding::Kind::Param && nodes_->exports.unit(yBinding_.exportId) != yUnit_) return true;
+    if (!xSource.empty() && xBinding_.kind == SourceBinding::Kind::Param &&
+        nodes_->exports.unit(xBinding_.exportId) != xUnit_)
+        return true;
+    if (yUnit_ != 0u && xUnit_ != 0u && rateUnit_ == 0u && findUnitsNode() != Lattice::InvalidNodeId) return true;
+    return false;
+}
+
+void Channel::updateUnits() {
+    uint16_t nextY = 0u;
+    if (nodes_ && yBinding_.bound()) {
+        if (yBinding_.kind == SourceBinding::Kind::Param)
+            nextY = nodes_->exports.unit(yBinding_.exportId);
+        else if (yBinding_.kind == SourceBinding::Kind::StatusLatency)
+            nextY = resolveUnit("ms");
+    }
+    uint16_t nextX = (xScale == "index") ? resolveUnit("count") : resolveUnit("s");
+    if (nodes_ && !xSource.empty() && xBinding_.bound()) {
+        if (xBinding_.kind == SourceBinding::Kind::Param)
+            nextX = nodes_->exports.unit(xBinding_.exportId);
+        else if (xBinding_.kind == SourceBinding::Kind::StatusLatency)
+            nextX = resolveUnit("ms");
+    }
+
+    const uint16_t nextRate = (nextY != 0u && nextX != 0u) ? divideUnit(nextY, nextX) : uint16_t{0};
+
+    yUnit_ = nextY;
+    xUnit_ = nextX;
+    rateUnit_ = nextRate;
+
+    if (nodes_ && owner_ != Lattice::InvalidNodeId) {
+        for (const auto name : {"last", "min", "max", "avg"})
+            if (const auto id = nodes_->exports.find(owner_, name); id != Lattice::InvalidExportId)
+                nodes_->exports.setUnit(id, yUnit_);
+        if (const auto id = nodes_->exports.find(owner_, "rate"); id != Lattice::InvalidExportId)
+            nodes_->exports.setUnit(id, rateUnit_);
+    }
 }
 
 void Channel::updateStatus() {

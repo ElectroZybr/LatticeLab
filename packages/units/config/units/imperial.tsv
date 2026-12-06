@@ -1,0 +1,15 @@
+[Rows]
+Symbol	Def	Offset	Name	Prefixes	Display
+in	0.0254 m	0	inch	-	-
+ft	12 in	0	foot	-	-
+yd	3 ft	0	yard	-	-
+mi	5280 ft	0	mile	-	-
+lb	0.45359237 kg	0	pound	-	-
+oz	0.0625 lb	0	ounce	-	-
+lbf	4.4482216152605 N	0	pound-force	-	-
+psi	lbf / in^2	0	pound per square inch	-	-
+mph	mi / h	0	mile per hour	-	-
+BTU	1055.05585262 J	0	British thermal unit	-	-
+hp	745.6998715822702 W	0	horsepower	-	-
+gal	3.785411784 L	0	US gallon	-	-
+F	5 / 9 * K	255.37222222222223	fahrenheit	-	°F

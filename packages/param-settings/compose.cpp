@@ -15,6 +15,7 @@ auto composeEditor(NodeBuild& node) {
     editor.param("scale", &EditorSettings::Profile::scale).choices({"linear", "log"});
     editor.param("sensitivity", &EditorSettings::Profile::sensitivity).range(0.0, std::numeric_limits<double>::max());
     editor.param("bounds", &EditorSettings::Profile::bounds, &EditorSettings::Profile::setBounds);
+    editor.param("unit", &EditorSettings::Profile::unit);
     return editor;
 }
 
@@ -80,6 +81,7 @@ EditorSettings::Profile readProfile(NodeSystem& nodes, NodeId owner) {
     if (const auto value = read("scale")) result.scale = value->get<std::string>();
     if (const auto value = read("sensitivity")) result.sensitivity = value->get<double>();
     if (const auto value = read("bounds")) result.bounds = value->get<Array>();
+    if (const auto value = read("unit")) result.unit = value->get<std::string>();
     return result;
 }
 

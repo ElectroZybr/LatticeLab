@@ -52,6 +52,8 @@ private:
     Lattice::Value call(Lattice::ExportId id, std::vector<Lattice::Value> arguments) const;
     /// `{columns, actions}` of a table node, or null.
     nlohmann::json table(Lattice::NodeId id) const;
+    /// Structured unit description from `/Units` by convention, or symbol fallback badge.
+    nlohmann::json describeUnit(uint16_t id) const;
 };
 
 }

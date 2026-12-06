@@ -5,7 +5,7 @@ import ColorInput from "./ColorInput.vue";
 import { axes, isNumeric, isScalar, paramSliderStep, parseParamInput, vectorSize } from "./paramInput.js";
 
 const props = defineProps({
-  type: String, rules: Object, value: null, settings: Object, commitOnRelease: Boolean,
+  type: String, rules: Object, value: null, sliderValue: null, settings: Object, commitOnRelease: Boolean,
   relativePointer: Boolean, linkTitle: String, source: Number, unavailable: Boolean,
 });
 const emit = defineEmits(["commit", "invalid", "gesture-start", "gesture-end"]);
@@ -48,7 +48,7 @@ const forward = (...args) => emit("commit", ...args);
   <div v-else-if="isNumeric(type)" :class="{ vector: size, range: percent }">
     <NumberSlider
       v-if="percent > 0"
-      :value="value"
+      :value="sliderValue ?? value"
       :min="rules.min"
       :max="rules.max"
       :step-percent="percent"

@@ -37,6 +37,7 @@
     --panel-control-gap: 6px;
     --panel-title-font-size: calc(1rem + 3px);
     --field-height: 30px;
+    --control-height: 26px;
     --field-column-gap: 12px;
     --field-row-gap: 4px;
     --list-row-height: 26px;
@@ -53,7 +54,7 @@
   html, body, #root { background: var(--bg-secondary); color: var(--text); }
   button, input, select, textarea { font: inherit; color: inherit; }
   button {
-    background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 5px 12px;
+    box-sizing: border-box; background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 3px 12px;
     transition: background 0.12s, border-color 0.12s;
   }
   :where(:root:not([data-input-mode="keyboard"])) button:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-dim); color: var(--accent-hover); }
@@ -63,6 +64,9 @@
   input[type="text"], input[type="number"], input[type="search"], input:not([type]), select, textarea {
     background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px 8px; outline: none;
     transition: border-color 0.12s;
+  }
+  input[type="text"], input[type="number"], input[type="search"], input:not([type]), select {
+    box-sizing: border-box; height: var(--control-height); padding: 0 8px;
   }
   input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   select option { background: var(--bg-secondary); color: var(--text); }
@@ -84,19 +88,23 @@
     gap: 12px; font-size: 12px;
     background: var(--bg-secondary); border-bottom: 1px solid var(--border);
   }
-  .titlebar-menu button,
+  :is(.titlebar-menu, .titlebar-menu-list) button,
   .titlebar-action {
     background: transparent; border: 0; border-radius: 0; color: var(--text-secondary); transition: none;
   }
   .titlebar-menu-trigger { padding-inline: 12px; }
   .titlebar-menu-list {
-    background: var(--bg-secondary); border: 1px solid var(--border); box-shadow: 0 6px 18px #0005;
+    background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.35); font-size: var(--list-row-font-size); color: var(--text);
   }
-  .titlebar-menu-list button { padding: 4px 9px; }
+  .titlebar-menu-list button { padding: 0 10px; }
   .titlebar-menu-list .titlebar-menu-add { padding: 0; color: var(--text-muted); }
   .titlebar-choice-value { color: var(--text-muted); }
   :where(:root:not([data-input-mode="keyboard"])) :is(.titlebar-menu button, .titlebar-action):hover:not(:disabled) {
     background: var(--bg-tertiary); color: var(--text);
+  }
+  :where(:root:not([data-input-mode="keyboard"])) .titlebar-menu-list button:hover:not(:disabled) {
+    background: var(--bg-hover); color: var(--text);
   }
   :where(:root:not([data-input-mode="keyboard"])) .titlebar-action.titlebar-action-danger:hover:not(:disabled) {
     background: var(--danger); color: white;
@@ -106,8 +114,14 @@
   :where(:root[data-input-mode="keyboard"]) .titlebar-action:focus-visible:not(:disabled) {
     background: var(--accent-drop); color: var(--text); outline: none;
   }
-  .titlebar-menu-list button.titlebar-menu-choice[aria-pressed="true"] { background: var(--accent-drop); color: var(--text); }
-  :where(:root[data-input-mode="keyboard"]) .titlebar-menu-list .titlebar-menu-choice:focus-visible {
+  .titlebar-menu-list button[aria-expanded="true"]:not(.titlebar-menu-choice, :disabled),
+  :where(:root[data-input-mode="keyboard"]) .titlebar-menu-list button:focus:not(:disabled) {
+    background: var(--bg-hover); color: var(--text); outline: none;
+  }
+  .titlebar-menu-list button[aria-pressed="true"]:not(:disabled) {
+    background: var(--accent-drop); color: var(--text);
+  }
+  :where(:root[data-input-mode="keyboard"]) .titlebar-menu-list button[aria-pressed="true"]:focus:not(:disabled) {
     outline: 1px solid var(--accent); outline-offset: -1px;
   }
   .titlebar-menu-label { padding: 5px 9px 3px; color: var(--text-muted); }
@@ -280,8 +294,9 @@
     text-decoration: underline;
   }
   .wgui-select {
+    box-sizing: border-box; height: var(--control-height); padding: 0 8px;
     background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
-    padding: 4px 8px; color: var(--text); font-weight: inherit;
+    color: var(--text); font-weight: inherit;
     transition: border-color 0.12s, background 0.12s;
   }
   .wgui-select.placeholder { color: var(--text-secondary); }
@@ -291,25 +306,29 @@
   .wgui-select:focus, .wgui-select[aria-expanded="true"] { border-color: var(--accent); outline: none; }
   :where(:root[data-input-mode="keyboard"]) .wgui-select:focus-visible { outline: none; border-color: var(--accent); }
   .wgui-select.menu-select {
-    background: none; border: none; padding: 3px 6px; color: var(--text-secondary); font-size: 12px;
+    height: auto; background: none; border: none; padding: 3px 6px; color: var(--text-secondary); font-size: 12px;
   }
   :where(:root:not([data-input-mode="keyboard"])) .wgui-select.menu-select:hover:not(:disabled) {
     background: var(--bg-tertiary); border: none; color: var(--text);
   }
 
   .number-slider {
-    --range-height: 18px;
-    --range-thumb-height: 14px;
+    --range-height: var(--control-height);
+    --range-thumb-height: calc(var(--control-height) - 8px);
     --range-thumb-color: var(--accent);
-    --range-track: color-mix(in srgb, var(--text) 12%, var(--bg-secondary));
-    border: 0; border-radius: var(--radius-sm); background: var(--range-track);
+    --range-track: var(--bg-secondary);
+    border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--range-track);
+    transition: border-color 0.12s;
   }
-  :where(:root:not([data-input-mode="keyboard"])) .number-slider:hover { --range-thumb-color: var(--accent-hover); }
-  .number-slider:focus { outline: none; }
-  :where(:root[data-input-mode="keyboard"]) .number-slider:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
-  .number-slider::-webkit-slider-thumb { border: 0; border-radius: 2px; background: var(--range-thumb-color); }
+  :where(:root:not([data-input-mode="keyboard"])) .number-slider:hover {
+    border-color: var(--text-muted); --range-thumb-color: var(--accent-hover);
+  }
+  .number-slider:focus { border-color: var(--accent); outline: none; }
+  :where(:root[data-input-mode="keyboard"]) .number-slider:focus-visible { border-color: var(--accent); outline: none; }
+  .number-slider[data-editing="true"] { border-color: var(--accent); --range-thumb-color: var(--accent-hover); outline: none; }
+  .number-slider::-webkit-slider-thumb { border: 0; border-radius: 3px; background: var(--range-thumb-color); }
   .number-slider::-moz-range-track { background: transparent; }
-  .number-slider::-moz-range-thumb { border: 0; border-radius: 2px; background: var(--range-thumb-color); }
+  .number-slider::-moz-range-thumb { border: 0; border-radius: 3px; background: var(--range-thumb-color); }
   .number-drag-handle { border-radius: var(--radius-sm); color: var(--text-secondary); }
   :where(:root:not([data-input-mode="keyboard"])) .number-drag-handle:hover, .number-drag.dragging .number-drag-handle {
     color: var(--accent-hover); background: var(--accent-dim);
@@ -325,17 +344,17 @@
   }
   .wgui-context-menu {
     padding: 0; gap: 0;
-    background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
     box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
     font-size: var(--list-row-font-size); color: var(--text);
   }
   .wgui-context-menu-item {
-    padding: 4px 12px; border: 0; border-radius: 0;
-    background: transparent; color: var(--text);
+    padding: 0 10px; border: 0; border-radius: 0;
+    background: transparent; color: var(--text-secondary); transition: none;
   }
   :where(:root:not([data-input-mode="keyboard"])) .wgui-context-menu-item:hover:not(:disabled),
   .wgui-context-menu-item.active:not(:disabled) {
-    background: var(--accent-dim); color: var(--accent-hover);
+    background: var(--bg-hover); color: var(--text);
   }
   :where(:root:not([data-input-mode="keyboard"])) .wgui-context-menu-item.danger:hover:not(:disabled),
   .wgui-context-menu-item.danger.active:not(:disabled) {
@@ -343,7 +362,7 @@
   }
   .wgui-context-menu-item:disabled { opacity: 0.45; }
   .wgui-context-menu-shortcut { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-  .wgui-context-menu-separator { margin: 0; background: var(--border); }
+  .wgui-context-menu-separator { margin: 2px 0; background: var(--border); }
   @media (forced-colors: active) {
     .number-slider, .number-slider:hover {
       --range-thumb-color: Highlight;
@@ -363,7 +382,7 @@
   .picker .compare { border: 1px solid var(--border); border-radius: var(--radius-sm); }
   :where(:root[data-input-mode="keyboard"]) .picker :is(.compare, .swatches) button:focus-visible { outline-offset: -1px; }
   .picker .channel { font-size: 11px; color: var(--text-secondary); }
-  .picker input[type="text"] { padding: 2px 4px; font-family: var(--font-mono); font-size: 12px; }
+  .picker input[type="text"] { height: auto; padding: 2px 4px; font-family: var(--font-mono); font-size: 12px; }
   .picker .dropper {
     color: var(--text-secondary);
     background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius-sm);

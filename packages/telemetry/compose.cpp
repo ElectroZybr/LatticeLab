@@ -13,6 +13,7 @@ using namespace Lattice;
 auto composeChannel(NodeBuild& node) {
     auto channel = node.construct<Telemetry::Channel>();
     auto& nodes = *channel.runtime();
+    channel->setOwner(node.id());
     channel->attach(nodes, nodes.ops.root(node.id()));
 
     channel.param("source", &Telemetry::Channel::source, &Telemetry::Channel::setSource);
@@ -20,8 +21,12 @@ auto composeChannel(NodeBuild& node) {
     channel.param("x_scale", &Telemetry::Channel::xScale, &Telemetry::Channel::setXScale).choices({"time", "index"});
     channel.param("mode", &Telemetry::Channel::mode, &Telemetry::Channel::setMode)
         .choices({"periodic", "on_change", "step"});
-    channel.param("period_ms", &Telemetry::Channel::periodMs, &Telemetry::Channel::setPeriodMs).range(0.0, 1000.0);
-    channel.param("capacity", &Telemetry::Channel::capacity, &Telemetry::Channel::setCapacity).range(16, 65536);
+    channel.param("period_ms", &Telemetry::Channel::periodMs, &Telemetry::Channel::setPeriodMs)
+        .range(0.0, 1000.0)
+        .unit("ms");
+    channel.param("capacity", &Telemetry::Channel::capacity, &Telemetry::Channel::setCapacity)
+        .range(16, 65536)
+        .unit("count");
     channel.param("enabled", &Telemetry::Channel::enabled);
     channel.status(channel->status);
 
@@ -32,6 +37,7 @@ auto composeChannel(NodeBuild& node) {
             self->series().mutableStats().count = value < 0 ? 0u : static_cast<uint64_t>(value);
             return {};
         });
+    nodes.exports.setUnit(countId, "count");
     nodes.exports.lock(countId, true);
     const ExportId droppedId = nodes.exports.accessor<int64_t>(
         node.id(), "dropped", [self = channel.get()] { return static_cast<int64_t>(self->stepQueue().dropped()); },
@@ -39,6 +45,7 @@ auto composeChannel(NodeBuild& node) {
             self->stepQueue().setDropped(value < 0 ? 0u : static_cast<uint64_t>(value));
             return {};
         });
+    nodes.exports.setUnit(droppedId, "count");
     nodes.exports.lock(droppedId, true);
     const auto metricParam = [&](std::string_view name, double& field, auto read) {
         const ExportId id = nodes.exports.accessor<double>(
