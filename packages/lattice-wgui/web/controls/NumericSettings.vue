@@ -1,11 +1,12 @@
 <script setup>
+import { Lock } from "lucide-vue-next";
 import { computed, reactive, ref, watch } from "vue";
 import { dragSensitivity, dragStep, FloatingPanel, formatValue, Select, stepUnits, useLocale } from "wgui";
 import { axes, isScalar, paramSliderStep } from "./paramInput.js";
 
 const props = defineProps({
   anchor: Object, title: String, type: String, rules: Object, value: [Number, Array], settings: Object, fields: Object,
-  save: Function, setRange: Function, revert: Function, revertTargets: Object,
+  save: Function, setRange: Function, revert: Function, revertTargets: Object, lock: Function,
 });
 const emit = defineEmits(["dismiss"]);
 const { t } = useLocale("lattice-wgui", "inspector");
@@ -129,6 +130,9 @@ function saveScale(next) {
   <FloatingPanel :anchor="anchor" :title="title" position-key="numeric-settings" class="numeric-settings-popup"
     @dismiss="emit('dismiss', $event)">
     <template #header-actions>
+      <button v-if="lock" class="param-lock wgui-ghost-btn" type="button" :disabled="pending"
+        title="Lock parameter" aria-label="Lock parameter" @pointerdown.stop.prevent
+        @click="lock()"><Lock :size="13" aria-hidden="true" /></button>
       <button v-if="revert" class="revert wgui-ghost-btn" type="button" :disabled="pending" :title="t('numeric.revert')"
         :aria-label="t('numeric.revert')" @pointerdown.stop.prevent
         @pointerenter="previewRevert = true" @pointerleave="previewRevert = false"

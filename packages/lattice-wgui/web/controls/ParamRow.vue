@@ -1,5 +1,5 @@
 <script setup>
-import { SlidersHorizontal, Unlink2 } from "lucide-vue-next";
+import { Lock, SlidersHorizontal, Unlink2, Unlock } from "lucide-vue-next";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { client, formatValue, rowControlsOf, useLocale } from "wgui";
 import NumericSettings from "./NumericSettings.vue";
@@ -46,6 +46,17 @@ const numericSettings = computed(() => {
     configuredStep: editor.entries.value.step?.value,
   };
 });
+const locked = computed(() => Boolean(props.entry.rules?.locked));
+watch(locked, (isLocked) => { if (isLocked) configuring.value = false; });
+async function toggleLock() {
+  try {
+    await client.request("setLock", { id: props.entry.id, locked: !locked.value });
+    error.value = null;
+  } catch (failure) {
+    error.value = failure;
+  }
+}
+
 const configuring = ref(false);
 const settingsButton = ref(null);
 const editedSettings = computed(() => Object.values(editor.entries.value).filter(({ id }) => overrides.params.has(id)));
@@ -250,7 +261,7 @@ function onRowKeydown(event) {
 
 <template>
   <div class="row wgui-field wgui-row" :data-export-id="entry.id" :tabindex="tabStop ? 0 : -1"
-    :class="{ invalid: error, 'linked-param': link, 'broken-param': unavailable }"
+    :class="{ invalid: error, 'linked-param': link, 'broken-param': unavailable, 'locked-param': locked }"
     @keydown="onRowKeydown">
     <div class="param-label">
       <button v-if="through?.node !== undefined" type="button" class="param-name param-source wgui-link-btn"
@@ -264,7 +275,7 @@ function onRowKeydown(event) {
     <div class="value" :class="{ 'revert-preview': previewing }" @pointerdown.capture="beginBoundaryDrag">
       <span class="param-action">
         <button
-          v-if="link"
+          v-if="link && !locked"
           type="button"
           class="revert unlink wgui-ghost-btn"
           data-focus-slot="revert"
@@ -273,7 +284,7 @@ function onRowKeydown(event) {
           @click="write('unlink')"
         ><Unlink2 :size="14" aria-hidden="true" /></button>
         <button
-          v-else-if="overrides.available && configured"
+          v-else-if="overrides.available && configured && !locked"
           type="button"
           class="revert wgui-ghost-btn"
           data-focus-slot="revert"
@@ -288,12 +299,29 @@ function onRowKeydown(event) {
           ↺
         </button>
       </span>
-      <ParamEditor :key="through?.source ?? entry.id" :type="entry.type" :rules="valueRules" :value="displayedValue" :settings="numericSettings"
+      <button
+        v-if="locked"
+        type="button"
+        class="param-locked-value"
+        data-focus-slot="value"
+        :title="fieldTitle"
+      >{{ formatValue(displayedValue, entry.type) }}</button>
+      <ParamEditor v-else :key="through?.source ?? entry.id" :type="entry.type" :rules="valueRules" :value="displayedValue" :settings="numericSettings"
         :commit-on-release="entry.commitOnRelease" :relative-pointer="entry.relativePointer"
         :link-title="linkTitle || undefined" :source="through?.source" :unavailable="unavailable"
         @commit="commit" @invalid="error = $event" @gesture-start="startGesture" @gesture-end="endGesture" />
       <button
-        v-if="editor.available.value"
+        v-if="locked"
+        type="button"
+        class="param-lock active wgui-ghost-btn"
+        data-focus-slot="settings"
+        title="Unlock parameter"
+        aria-label="Unlock parameter"
+        aria-pressed="true"
+        @click="toggleLock"
+      ><Lock :size="13" aria-hidden="true" /></button>
+      <button
+        v-else-if="editor.available.value"
         ref="settingsButton"
         type="button"
         class="number-settings wgui-ghost-btn"
@@ -304,6 +332,16 @@ function onRowKeydown(event) {
         :aria-expanded="configuring"
         @click="configuring = !configuring"
       ><SlidersHorizontal :size="14" aria-hidden="true" /></button>
+      <button
+        v-else
+        type="button"
+        class="param-lock wgui-ghost-btn"
+        data-focus-slot="settings"
+        title="Lock parameter"
+        aria-label="Lock parameter"
+        aria-pressed="false"
+        @click="toggleLock"
+      ><Unlock :size="13" aria-hidden="true" /></button>
     </div>
     <NumericSettings
       v-if="configuring && settingsButton"
@@ -318,6 +356,7 @@ function onRowKeydown(event) {
       :set-range="entry.effectiveRange ? undefined : setRange"
       :revert="editedRange || editedSettings.length ? revertEditor : undefined"
       :revert-targets="revertTargets"
+      :lock="toggleLock"
       @dismiss="closeSettings"
     />
     <div v-if="error && error.code !== 'Range'" class="error">

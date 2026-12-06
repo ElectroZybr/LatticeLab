@@ -2,6 +2,7 @@
 // The rows of a table node (Lattice::exportTable) as rows of the inspector: the panel scrolls them with the rest, only
 // a fixed pool of rows near the view (plus an off-screen focused row) stays mounted, and live binary-capable tables
 // stream their visible window at 60 Hz straight into existing DOM cells via typed arrays and `textContent`.
+import { Lock, Unlock } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { client, formatValue, hexColor, useLocale } from "wgui";
 import { overrides, revertRow } from "./config.js";
@@ -54,6 +55,18 @@ const hovered = ref(null); // { row, col }
 const editing = ref(null); // { row, col }
 const gestureCell = ref(null); // { row, col }
 const columns = computed(() => props.table?.columns ?? []);
+const tableLocked = computed(() => Boolean(props.table?.locked));
+const canToggleLock = computed(() => props.table?.setExport !== undefined);
+const cellEditable = (column) => Boolean(column?.editable && !tableLocked.value);
+watch(tableLocked, (locked) => { if (locked) editing.value = null; });
+async function toggleTableLock() {
+  if (!canToggleLock.value) return;
+  try {
+    await client.request("setLock", { id: props.table.setExport, locked: !tableLocked.value });
+  } catch (failure) {
+    error.value = { message: failure?.message || String(failure) };
+  }
+}
 
 const slotRowsRefs = []; // slotIndex -> HTMLElement
 const slotCellsCache = []; // slotIndex -> { rowEl, colCount, cells: HTMLElement[] }
@@ -161,7 +174,7 @@ function cellValue(row, column) {
 function onCellEnter(row, col) {
   if (row < 0) return;
   const column = columns.value[col];
-  if (!column?.editable || !types.value[col] || types.value[col] === "bool" || !hasRowData(row)) return;
+  if (!cellEditable(column) || !types.value[col] || types.value[col] === "bool" || !hasRowData(row)) return;
   hovered.value = { row, col };
 }
 
@@ -172,7 +185,7 @@ function onCellLeave(row, col) {
 function onCellPointerDown(row, col) {
   if (row < 0) return;
   const column = columns.value[col];
-  if (!column?.editable || !types.value[col] || types.value[col] === "bool" || !hasRowData(row)) return;
+  if (!cellEditable(column) || !types.value[col] || types.value[col] === "bool" || !hasRowData(row)) return;
   editing.value = { row, col };
 }
 
@@ -820,7 +833,19 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="wgui-panel-section inspector-table">
-    <h4>{{ t("section.table", { count: total }) }}</h4>
+    <div class="table-section-head">
+      <h4>{{ t("section.table", { count: total }) }}</h4>
+      <button
+        v-if="canToggleLock"
+        type="button"
+        class="table-lock wgui-ghost-btn"
+        :class="{ active: tableLocked }"
+        :title="tableLocked ? 'Unlock table' : 'Lock table'"
+        :aria-label="tableLocked ? 'Unlock table' : 'Lock table'"
+        :aria-pressed="tableLocked"
+        @click="toggleTableLock"
+      ><Lock v-if="tableLocked" :size="13" aria-hidden="true" /><Unlock v-else :size="13" aria-hidden="true" /></button>
+    </div>
     <input ref="probe" class="table-probe" type="text" tabindex="-1" aria-hidden="true" />
     <span ref="probeLabel" class="table-column table-probe" aria-hidden="true" />
     <div class="table-head-frame" :style="{ width: contentWidth }">
@@ -877,14 +902,14 @@ onBeforeUnmount(() => {
             <span v-if="!column.readable" class="readonly" :title="t('table.no_value', { type: column.type })">—</span>
             <span v-else-if="!hasData" class="readonly" />
             <input
-              v-else-if="column.editable && types[c] === 'bool'"
+              v-else-if="cellEditable(column) && types[c] === 'bool'"
               type="checkbox"
               :data-focus-slot="`col:${c}`"
               :title="column.type"
               @change="commit(row, c, $event.target.checked)"
             />
             <ParamEditor
-              v-else-if="column.editable && types[c] && isEditorActive(row, c)"
+              v-else-if="cellEditable(column) && types[c] && isEditorActive(row, c)"
               :type="types[c]"
               :rules="EmptyRules"
               :value="cellValue(row, c)"
@@ -895,7 +920,7 @@ onBeforeUnmount(() => {
               @gesture-start="startGesture(row, c)"
               @gesture-end="endGesture(row, c)"
             />
-            <div v-else-if="column.editable && isColorColumn(c, row)" class="color" :title="column.type">
+            <div v-else-if="cellEditable(column) && isColorColumn(c, row)" class="color" :title="column.type">
               <button
                 type="button"
                 class="swatch table-color-trigger"
@@ -913,7 +938,7 @@ onBeforeUnmount(() => {
               />
             </div>
             <button
-              v-else-if="column.editable && types[c]"
+              v-else-if="cellEditable(column) && types[c]"
               type="button"
               class="table-cell-value"
               :class="{ numeric: types[c] === 'float' || types[c] === 'int' }"
@@ -922,7 +947,13 @@ onBeforeUnmount(() => {
               @keydown="onCellButtonKeydown($event, row, c)"
               @click="activateCell(row, c, $event.currentTarget)"
             />
-            <span v-else class="readonly" :title="column.type" />
+            <button
+              v-else
+              type="button"
+              class="table-cell-value readonly"
+              :data-focus-slot="`col:${c}`"
+              :title="column.type"
+            />
           </div>
         </div>
       </div>

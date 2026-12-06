@@ -165,10 +165,29 @@
 
 .range .number-drag { flex: 0 1 45%; min-width: 0; }
 
-.row .value > .number-settings {
+.row .value > .number-settings,
+.row .value > .param-lock {
   flex: 0 0 24px; min-height: 24px; width: 24px;
 }
-.inspector-params .value > :not(.param-action, .number-settings) { flex: 0 1 auto; max-inline-size: 100%; }
+.row .value > .param-lock { color: var(--text-muted); }
+.row .value > .param-lock.active { color: var(--text-secondary); }
+@media (hover: hover) {
+  .row:not(:hover, :focus-within) .param-lock:not(.active) { opacity: 0; pointer-events: none; }
+}
+.inspector-params .value > :not(.param-action, .number-settings, .param-lock) { flex: 0 1 auto; max-inline-size: 100%; }
+.inspector-params .value > .param-locked-value {
+  box-sizing: border-box; inline-size: 14ch; min-inline-size: 0; font: inherit; line-height: normal; text-align: left;
+  padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  border-radius: var(--radius-sm); background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+  color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  cursor: default; outline: none; font-variant-numeric: tabular-nums;
+}
+:where(:root:not([data-input-mode="keyboard"])) .inspector-params .value > .param-locked-value:hover {
+  border-color: color-mix(in srgb, var(--border) 60%, transparent);
+  background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+  color: var(--text-secondary);
+}
+.inspector-params .value > .param-locked-value:focus { border-color: var(--accent); }
 .inspector-params .value > input[type="text"] { box-sizing: border-box; inline-size: 26ch; }
 .inspector-params .value :is(.number-drag, .number-slider, .wgui-select) { inline-size: 14ch; min-inline-size: 0; }
 .inspector-params .value :is(.vector, .range) > .number-drag { flex: 0 1 auto; }
@@ -340,6 +359,9 @@
 /* Table node: rows of the inspector in a grid of the param editors, each column as wide as its values and names (measured); the panel scrolls them, only rows near the
    view are rendered. Every row has the same columns, so the header and rows line up. */
 .inspector-table { --table-gutter: calc(var(--panel-padding-inline) + 18px); font-variant-numeric: tabular-nums; }
+.inspector-table .table-section-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.inspector-table .table-lock { width: 22px; height: 22px; padding: 0; color: var(--text-muted); }
+.inspector-table .table-lock.active { color: var(--text-secondary); }
 /* The inspector owns both scroll axes. The header and rows share the same table width. */
 .inspector-table :is(.table-frame, .table-head-frame) {
   min-width: calc(100% + 2 * var(--panel-padding-inline));
@@ -374,9 +396,20 @@
 .inspector-table .table-cell { display: flex; align-items: center; min-width: 0; height: 100%; contain: layout style paint; }
 .inspector-table .table-cell > * { flex: 1; min-width: 0; }
 .inspector-table .table-cell > input[type="checkbox"] { flex: 0 0 auto; margin: 0 auto; }
-.inspector-table .table-cell .readonly {
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 4px; color: var(--text-secondary);
+.inspector-table .table-cell .readonly,
+.inspector-table .table-cell-value.readonly {
+  box-sizing: border-box; font: inherit; line-height: normal; text-align: left;
+  padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  border-radius: var(--radius-sm); background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+  color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  cursor: default; outline: none;
 }
+:where(:root:not([data-input-mode="keyboard"])) .inspector-table .table-cell-value.readonly:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--border) 60%, transparent);
+  background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+  color: var(--text-secondary);
+}
+.inspector-table .table-cell-value.readonly:focus { border-color: var(--accent); }
 .inspector-table .table-cell-value {
   box-sizing: border-box; font: inherit; line-height: normal; text-align: left;
   padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm);

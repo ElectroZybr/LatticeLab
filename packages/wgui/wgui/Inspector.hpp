@@ -30,6 +30,7 @@ public:
     /// The export it follows, `{"name", "broken"}`, or null (ExportsView::link).
     nlohmann::json link(Lattice::ExportId id) const;
     void set(Lattice::ExportId id, const nlohmann::json& value) const;
+    void setLocked(Lattice::ExportId id, bool locked) const;
     void reset(Lattice::ExportId id) const;
     nlohmann::json invoke(Lattice::ExportId id, const nlohmann::json& arguments) const;
     /// A window of a table node (Lattice::exportTable): `{total, rows}`, cells as values.

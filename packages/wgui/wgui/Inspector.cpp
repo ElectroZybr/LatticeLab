@@ -22,6 +22,7 @@ json rulesToJson(const Lattice::ParamRules& rules) {
     if (rules.min) result["min"] = *rules.min;
     if (rules.max) result["max"] = *rules.max;
     if (rules.maxLength) result["maxLength"] = *rules.maxLength;
+    if (rules.locked) result["locked"] = true;
     if (!rules.choices.empty()) {
         result["choices"] = json::array();
         for (const auto& choice : rules.choices) result["choices"].push_back(StdIo::toJson(choice));
@@ -157,7 +158,12 @@ json Inspector::table(Lattice::NodeId id) const {
         auto described = StdIo::toJson(call(columns, {}));
         if (set == Lattice::InvalidExportId)
             for (auto& column : described) column["editable"] = false;
-        return json{{"columns", std::move(described)}, {"actions", std::move(actions)}};
+        json result{{"columns", std::move(described)}, {"actions", std::move(actions)}};
+        if (set != Lattice::InvalidExportId) {
+            result["setExport"] = set;
+            result["locked"] = exports_.locked(set);
+        }
+        return result;
     } catch (const std::exception&) {
         return nullptr; // a table that cannot describe itself now is shown by its exports alone
     }
@@ -236,6 +242,8 @@ void Inspector::set(Lattice::ExportId id, const json& value) const {
     if (!converted) throw failure("Type", std::format("Expected {}", shape ? typeName(*shape) : "a value"));
     accept(exports_.set(resolved, *converted));
 }
+
+void Inspector::setLocked(Lattice::ExportId id, bool locked) const { accept(exports_.setLocked(id, locked)); }
 
 void Inspector::reset(Lattice::ExportId id) const {
     const auto resolved = resolve(id);

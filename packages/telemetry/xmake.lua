@@ -1,0 +1,16 @@
+target("Telemetry.core")
+    set_kind("static")
+    add_files("telemetry/*.cpp")
+    add_includedirs(".", {public = true})
+    add_deps("Lattice", {public = true})
+
+target("Telemetry")
+    set_kind("shared")
+    add_files("compose.cpp")
+    add_deps("Telemetry.core")
+
+target("Telemetry.tests")
+    add_rules("lab.test")
+    add_files("tests/*.cpp")
+    add_deps("Telemetry.core")
+    add_deps("Telemetry", {inherit = false})
