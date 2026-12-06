@@ -4,7 +4,7 @@
 import { client } from "./client.js";
 import { isEditableElement } from "./controls/contextMenu.js";
 import { hasRuntimeKeyBind, isMac } from "./controls/keybinds.js";
-import { watchFieldEditing } from "./fieldEditing.js";
+import { isFieldEditing, watchFieldEditing } from "./fieldEditing.js";
 
 const modifiers = {
   Control: ["ControlLeft", "ControlRight"],
@@ -46,8 +46,8 @@ function setButton(name, down) {
 const overScene = (event) => event.target?.closest?.(".scene");
 
 function isInputBlocked(event) {
-  if (isEditableElement(event.target)) return true;
-  if (event.target?.closest?.("[data-wgui-titlebar-item]")) return true;
+  if (isEditableElement(event.target) || isFieldEditing(event.target)) return true;
+  if (event.target?.closest?.("[data-wgui-titlebar-item], .titlebar-menu-list")) return true;
   if (event.target?.closest?.("select")) {
     const modified = event.ctrlKey || event.metaKey || event.altKey ||
       event.key === "Control" || event.key === "Meta" || event.key === "Alt";

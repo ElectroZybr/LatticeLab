@@ -109,7 +109,8 @@ test("stepRowControl steps between row and controls while respecting caret bound
   assert.equal(stepRowControl(row, revert, "left"), true);
   assert.equal(row.focused, 1);
 
-  assert.equal(stepRowControl(row, slider, "right"), false);
+  assert.equal(stepRowControl(row, slider, "right"), true);
+  assert.equal(input.focused, 1);
 
   // Caret in middle stays inside input on ArrowLeft/ArrowRight.
   input.selectionStart = 1;

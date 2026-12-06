@@ -31,9 +31,9 @@ auto composeFrames(NodeBuild& node) {
 
     auto frames = node.construct<SceneFrames, FrameSourceAPI>(scene->layout().device(), *viewport);
     frames.param("delivery", &SceneFrames::delivery).choices({"shared", "copy"});
-    frames.param("drawn", &SceneFrames::drawn);
-    frames.param("frame_ms", &SceneFrames::frameMs);
-    frames.param("fps", &SceneFrames::fps);
+    frames.param("drawn", &SceneFrames::drawn).unit("frame").locked();
+    frames.param("frame_ms", &SceneFrames::frameMs).unit("ms").locked();
+    frames.param("fps", &SceneFrames::fps).unit("fps").locked();
     frames.onRetire([runtime, sceneNode, viewportNode](SceneFrames&) {
         if (runtime->registry.require(sceneNode).state == Lattice::NodeState::Active &&
             runtime->registry.get(viewportNode))

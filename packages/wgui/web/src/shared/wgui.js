@@ -10,6 +10,7 @@ export { default as FloatingPanel } from "../controls/FloatingPanel.vue";
 export { default as NumberDrag } from "../controls/NumberDrag.vue";
 export { default as NumberSlider } from "../controls/NumberSlider.vue";
 export { default as Select } from "../controls/Select.vue";
+export { default as MenuPopup } from "../TitleBarPopup.vue";
 export { default as ValueInput } from "../controls/ValueInput.vue";
 export { formatValue, hexColor, parseInput } from "../controls/format.js";
 export { dragSensitivity, dragStep, sliderStep, stepPercent, stepUnits } from "../controls/numberScale.js";

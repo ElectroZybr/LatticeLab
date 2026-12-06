@@ -22,6 +22,7 @@ json rulesToJson(const Lattice::ParamRules& rules) {
     if (rules.min) result["min"] = *rules.min;
     if (rules.max) result["max"] = *rules.max;
     if (rules.maxLength) result["maxLength"] = *rules.maxLength;
+    if (rules.locked) result["locked"] = true;
     if (!rules.choices.empty()) {
         result["choices"] = json::array();
         for (const auto& choice : rules.choices) result["choices"].push_back(StdIo::toJson(choice));
@@ -100,6 +101,7 @@ json Inspector::describe(Lattice::ExportId id) const {
         result["value"] = current ? StdIo::toJson(*current) : json();
         result["type"] = current ? json(typeName(*current)) : json();
         result["rules"] = rulesToJson(exports_.rules(id));
+        if (const auto u = describeUnit(exports_.unit(id)); !u.is_null()) result["unit"] = u;
         result["link"] = link(id);
         return result;
     }
@@ -146,6 +148,38 @@ Lattice::Value Inspector::call(Lattice::ExportId id, std::vector<Lattice::Value>
     return {};
 }
 
+json Inspector::describeUnit(uint16_t id) const {
+    if (id == 0u) return nullptr;
+    Lattice::NodeId unitsNode = Lattice::InvalidNodeId;
+    for (const auto child : tree_.children(root_)) {
+        const auto info = tree_.info(child);
+        if (info.state == Lattice::NodeState::Active && (info.type == "Units" || info.name == "Units")) {
+            unitsNode = child;
+            break;
+        }
+    }
+    if (unitsNode != Lattice::InvalidNodeId) {
+        if (const auto action = ownedAction(unitsNode, "describe"); action != Lattice::InvalidExportId) {
+            try {
+                if (auto u = StdIo::toJson(call(action, {Lattice::Value{static_cast<int64_t>(id)}})); !u.is_null())
+                    return u;
+            } catch (const std::exception&) {}
+        }
+    }
+    const std::string_view sym = exports_.unitSymbol(id);
+    if (sym.empty()) return nullptr;
+    return json{{"id", id},
+                {"symbol", sym},
+                {"name", sym},
+                {"quantity", ""},
+                {"scale", 1.0},
+                {"offset", 0.0},
+                {"displayBase", sym},
+                {"displayPrefix", ""},
+                {"units", json::array()},
+                {"prefixes", json::array()}};
+}
+
 json Inspector::table(Lattice::NodeId id) const {
     const auto columns = ownedAction(id, "columns"), rows = ownedAction(id, "rows"), set = ownedAction(id, "set");
     if (columns == Lattice::InvalidExportId || rows == Lattice::InvalidExportId) return nullptr;
@@ -157,7 +191,12 @@ json Inspector::table(Lattice::NodeId id) const {
         auto described = StdIo::toJson(call(columns, {}));
         if (set == Lattice::InvalidExportId)
             for (auto& column : described) column["editable"] = false;
-        return json{{"columns", std::move(described)}, {"actions", std::move(actions)}};
+        json result{{"columns", std::move(described)}, {"actions", std::move(actions)}};
+        if (set != Lattice::InvalidExportId) {
+            result["setExport"] = set;
+            result["locked"] = exports_.locked(set);
+        }
+        return result;
     } catch (const std::exception&) {
         return nullptr; // a table that cannot describe itself now is shown by its exports alone
     }
@@ -236,6 +275,8 @@ void Inspector::set(Lattice::ExportId id, const json& value) const {
     if (!converted) throw failure("Type", std::format("Expected {}", shape ? typeName(*shape) : "a value"));
     accept(exports_.set(resolved, *converted));
 }
+
+void Inspector::setLocked(Lattice::ExportId id, bool locked) const { accept(exports_.setLocked(id, locked)); }
 
 void Inspector::reset(Lattice::ExportId id) const {
     const auto resolved = resolve(id);

@@ -2,7 +2,9 @@
 // Table cells enter editing through their own compact cell buttons.
 import { isContextMenuOpen } from "./controls/contextMenu.js";
 
-const selector = 'input[type="text"], input[type="number"], input:not([type]), textarea';
+const textSelector = 'input[type="text"], input[type="number"], input:not([type]), textarea';
+const selector = `${textSelector}, input[type="range"]`;
+const rangeNavKeys = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 const states = new WeakMap();
 
 function fieldOf(element) {
@@ -12,12 +14,19 @@ function fieldOf(element) {
 export function isFieldEditing(element) {
   const state = states.get(element);
   if (state) return state.original !== null;
-  return Boolean(element?.matches?.(selector) && element.closest("[data-table-row]") && !element.readOnly);
+  return Boolean(element?.matches?.(textSelector) && element.closest("[data-table-row]") && !element.readOnly);
 }
 
 function begin(field, state) {
   state.original = field.value;
-  field.readOnly = false;
+  if (state.range) field.dataset.editing = "true";
+  else field.readOnly = false;
+}
+
+function finishState(field, state) {
+  state.original = null;
+  if (state.range) delete field.dataset.editing;
+  else field.readOnly = true;
 }
 
 export function watchFieldEditing(view) {
@@ -34,33 +43,41 @@ export function watchFieldEditing(view) {
 
   view.addEventListener("focusin", (event) => {
     const field = fieldOf(event.target);
-    if (!field || field.disabled || field.readOnly || states.has(field)) return;
-    const state = { original: null };
+    if (!field || field.disabled || states.has(field)) return;
+    const range = field.type === "range";
+    if (!range && field.readOnly) return;
+    const state = { original: null, range };
     states.set(field, state);
     if (field === pointerField) begin(field, state);
-    else field.readOnly = true;
+    else if (!range) field.readOnly = true;
   }, true);
   view.addEventListener("focusout", (event) => {
     const field = event.target;
-    if (states.delete(field)) field.readOnly = false;
+    const state = states.get(field);
+    if (!state) return;
+    states.delete(field);
+    if (state.range) delete field.dataset.editing;
+    else field.readOnly = false;
   }, true);
 
   view.addEventListener("keydown", (event) => {
     const field = event.target;
     const state = states.get(field);
     if (!state || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if ((event.key !== "Enter" && event.key !== "Escape") || isContextMenuOpen(view)) return;
+    if (isContextMenuOpen(view)) return;
 
     if (state.original === null) {
-      if (event.key !== "Enter") return;
+      const enterKey = state.range ? (event.key === "Enter" || event.key === " ") : event.key === "Enter";
+      if (!enterKey) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (!event.repeat) {
         begin(field, state);
-        field.select?.();
+        if (!state.range) field.select?.();
       }
       return;
     }
+    if (event.key !== "Enter" && event.key !== "Escape") return;
     if (event.repeat) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -68,6 +85,20 @@ export function watchFieldEditing(view) {
     }
 
     pointerField = null;
+    if (state.range) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.key === "Escape" && field.value !== state.original) {
+        field.value = state.original;
+        field.dispatchEvent(new view.Event("input", { bubbles: true }));
+        field.dispatchEvent(new view.Event("change", { bubbles: true }));
+      } else if (event.key === "Enter") {
+        field.dispatchEvent(new view.Event("change", { bubbles: true }));
+      }
+      finishState(field, state);
+      return;
+    }
+
     if (event.key === "Escape" && field.value !== state.original) {
       field.value = state.original;
       field.dispatchEvent(new view.Event("input", { bubbles: true }));
@@ -78,12 +109,13 @@ export function watchFieldEditing(view) {
       finish.stopPropagation();
       if (!field.isConnected) return;
       const doc = field.ownerDocument;
-      if (doc.activeElement === field) {
-        state.original = null;
-        field.readOnly = true;
-      } else if (doc.activeElement === doc.body) {
-        field.focus({ preventScroll: true });
-      }
+      if (doc.activeElement === field) finishState(field, state);
+      else if (doc.activeElement === doc.body) field.focus({ preventScroll: true });
     }, { once: true });
   }, true);
+
+  view.addEventListener("keydown", (event) => {
+    const state = states.get(event.target);
+    if (state?.range && state.original === null && rangeNavKeys.has(event.key)) event.preventDefault();
+  });
 }

@@ -62,7 +62,7 @@ export function focusRowTarget(row, slot = null) {
 }
 
 export function stepRowControl(row, target, direction) {
-  if (!row || !target || target.matches?.('input[type="range"]')) return false;
+  if (!row || !target || (target.matches?.('input[type="range"]') && isFieldEditing(target))) return false;
   if (target.matches?.(TextFieldSelector) && !target.readOnly) {
     const start = target.selectionStart;
     const end = target.selectionEnd;

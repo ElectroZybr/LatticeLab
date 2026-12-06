@@ -3,7 +3,7 @@ import { client, useClient, useLocale } from "wgui";
 
 const { t } = useLocale("lattice-wgui", "inspector");
 
-const defaults = { step: 0, scale: "linear", sensitivity: 0 };
+const defaults = { step: 0, scale: "linear", sensitivity: 0, unit: "" };
 let provider;
 
 async function resolver() {

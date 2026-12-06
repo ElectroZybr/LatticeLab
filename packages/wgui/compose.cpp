@@ -123,8 +123,8 @@ extern "C" void compose(NodeBuild root) {
     bridge->useLocales(*io.ref().get());
     bridge->useBars(*io.ref().get());
     bridge->useIcons();
-    bridge.param("tick_ms", bridge->tickMs);
-    bridge.param("peak_ms", bridge->peakMs);
+    bridge.param("tick_ms", bridge->tickMs).unit("ms").locked();
+    bridge.param("peak_ms", bridge->peakMs).unit("ms").locked();
     bridge.onMaintain(&Wgui::Bridge::tick);
 
     root.emplace<FileVariants>(
@@ -137,7 +137,7 @@ extern "C" void compose(NodeBuild root) {
     root.emplace<PanelCatalog>("catalog");
 
     auto workspace = root.construct<Wgui::Workspace>(bridge);
-    workspace.param("snap_px", bridge->snapPx).setter([view = bridge.get()](int64_t px) {
+    workspace.param("snap_px", bridge->snapPx).unit("px").setter([view = bridge.get()](int64_t px) {
         return view->setSnapPx(px);
     });
     workspace.runtime()->exports.accessor<std::string>(

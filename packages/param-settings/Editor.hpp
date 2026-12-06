@@ -20,6 +20,7 @@ struct Profile {
     std::string scale = "linear";
     double sensitivity = 0;
     Lattice::Array bounds;
+    std::string unit;
 
     Lattice::ParamResult setBounds(const Lattice::Array& next) {
         if (!next.empty() && (next.size() != 2 || !finiteNumber(next[0]) || !finiteNumber(next[1]) ||
@@ -55,6 +56,7 @@ struct Profile {
                                {"scale", logarithmic ? "log" : "linear"}};
         if (min) result.emplace("min", *min);
         if (max) result.emplace("max", *max);
+        if (!unit.empty()) result.emplace("unit", unit);
         return result;
     }
 

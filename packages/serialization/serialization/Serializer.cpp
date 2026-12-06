@@ -380,8 +380,8 @@ Serializer::~Serializer() {
 }
 
 void Serializer::changed(ExportId id, ParamChange change) {
-    // A value that came by a link is the link's: the layer keeps `&name`.
-    if (change == ParamChange::Follow) return;
+    // A value that came by a link is the link's: the layer keeps `&name`. Lock state is not a value edit.
+    if (change == ParamChange::Follow || change == ParamChange::Lock) return;
     if (change == ParamChange::Reset || change == ParamChange::Remove) {
         if (overrides_.erase(id)) ++revision_;
         if (change == ParamChange::Remove) baseline_.erase(id);

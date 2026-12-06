@@ -273,6 +273,15 @@ xmake f -p windows --toolchain=clang-cl -y && xmake build -y && ltest
 - [ ] **Клиент хаба** — инфраструктурный пакет: поиск, скачивание, установка в `packages/` и `user/`, обновление;
   в GUI — адаптер `hub-wgui`
 
+## Телеметрия
+
+Неинтрузивное наблюдение за параметрами, статусами узлов и шагами конвейеров: источники ничего не знают о телеметрии, история живёт в дереве Lattice ([README](../../../packages/telemetry/README.md)). 1D-ряды идут через `ExportsView`/`StatusView`/`StepQueue`, многомерные сетки и профили — отдельно поверх `Data`/`Transfer`.
+
+- [x] **Базовый пакет `Telemetry`** — `TimeSeries` (SoA-кольцо, сводка `last`/`min`/`max`/`avg`/`rate`, min-max downsampling, `Lattice::Table::readBinaryWindow`), lock-free SPSC `StepQueue` и `StepSampler` (`PipelineAPI`), `Channel` с произвольной шкалой X (`x_source` / `time` / `index`), режимами `periodic`/`on_change`/`step`, переподключением после retire цели, `SinkAPI` и экспортом в TSV/CSV (2026-12-06).
+- [x] **Адаптер `Telemetry-wgui` (живой график)** — бинарный `DataStreamAPI` (`PlotStream` с 64-байтным заголовком сводки и min-max downsampling под ширину области графика) и веб-панель `telemetry-plot` с выбором/созданием каналов, сводкой (`last`/`min`/`max`/`avg`/`rate`/`count`), курсором-перекрестием и сохранением истории в дереве Lattice при выносе в окна (2026-12-06).
+- [ ] **Анализаторы и потоковый `FileSink`** — производные узлы-анализаторы (скользящее среднее, перцентили, гистограммы, FFT, пороги) и потоковая запись на диск сверх `capacity` через `SinkAPI`.
+- [ ] **Многомерные источники телеметрии** — срезы, профили и распределения поверх `Data::Tensor` / `Data::Table` и `Transfer`, без передачи массивов через `Lattice::Value`.
+
 ## SDK для других языков
 
 - [ ] **Rust** — после стабилизации контрактов ядра

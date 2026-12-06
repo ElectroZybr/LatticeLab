@@ -1,6 +1,8 @@
 [Startup]
 StdIo = "on"
+Units = "on"
 History = "on"
+Telemetry = "on"
 Theme = "on"
 ParamSettings = "on"
 Nodes = "on"

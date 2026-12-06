@@ -243,10 +243,12 @@ struct Bridge::State {
         : inspector(std::move(view)), instances(std::move(children)), nodes(system), router(binds), input(page),
           parameterObserver(nodes.exports.observeParameters([this](auto id, Lattice::ParamChange change) {
               if (!clients.empty()) changedParams.insert(id);
-              if (change == Lattice::ParamChange::Range) rulesChanged = true;
-              if (!observingWindow && change != Lattice::ParamChange::Remove && change != Lattice::ParamChange::Range)
+              if (change == Lattice::ParamChange::Range || change == Lattice::ParamChange::Lock) rulesChanged = true;
+              if (!observingWindow && change != Lattice::ParamChange::Remove && change != Lattice::ParamChange::Range &&
+                  change != Lattice::ParamChange::Lock)
                   windowParameterChanged(id);
-              if (!recordingLayout && change != Lattice::ParamChange::Remove && change != Lattice::ParamChange::Range)
+              if (!recordingLayout && change != Lattice::ParamChange::Remove && change != Lattice::ParamChange::Range &&
+                  change != Lattice::ParamChange::Lock)
                   layoutParameterChanged(id);
           })) {
         router.registerInput(input);
@@ -1606,6 +1608,13 @@ struct Bridge::State {
             const auto id = request.at("id").get<Lattice::ExportId>();
             if (!isActiveParameter(id)) throw Failure(json{{"code", "Link"}, {"message", "Expected a parameter"}});
             nodes.exports.unlink(id);
+            return nullptr;
+        }
+        if (op == "setLock") {
+            const auto exportId = request.at("id").get<Lattice::ExportId>();
+            inspector.setLocked(exportId, request.at("locked").get<bool>());
+            changedParams.insert(exportId);
+            nextStructure = {};
             return nullptr;
         }
         if (op == "set") {

@@ -68,7 +68,7 @@
     -webkit-app-region: no-drag;
   }
   .titlebar-menu-list button {
-    display: flex; align-items: center; gap: 5px; width: 100%; min-block-size: 25px;
+    display: flex; align-items: center; gap: 5px; width: 100%; min-block-size: var(--list-row-height);
     text-align: start; box-sizing: border-box; cursor: pointer;
   }
   .titlebar-menu-action { display: flex; }
@@ -220,13 +220,13 @@
 
   .number-slider {
     --range-thumb-width: 10px;
-    appearance: none; flex: 1; min-width: 0; height: var(--range-height); margin: 0; padding: 0; cursor: ew-resize;
+    box-sizing: border-box; appearance: none; flex: 1; min-width: 0; height: var(--range-height); margin: 0; padding: 0; cursor: ew-resize;
     touch-action: none;
   }
-  .number-slider::-webkit-slider-runnable-track { height: var(--range-height); }
+  .number-slider::-webkit-slider-runnable-track { height: calc(var(--range-height) - 2px); }
   .number-slider::-webkit-slider-thumb {
     appearance: none; width: var(--range-thumb-width); height: var(--range-thumb-height);
-    margin-top: calc((var(--range-height) - var(--range-thumb-height)) / 2);
+    margin-top: calc((var(--range-height) - 2px - var(--range-thumb-height)) / 2);
   }
   .number-slider::-moz-range-thumb { width: var(--range-thumb-width); height: var(--range-thumb-height); }
   .number-drag { display: flex; align-items: stretch; gap: 4px; }
@@ -259,7 +259,7 @@
   .wgui-context-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .wgui-context-menu-shortcut { flex: none; margin-inline-start: 16px; }
   .wgui-context-menu-separator { flex: none; height: 1px; }
-  .swatch { box-sizing: border-box; flex: none; width: 28px; height: 24px; padding: 0; cursor: pointer; }
+  .swatch { box-sizing: border-box; flex: none; width: 28px; height: var(--control-height, 26px); padding: 0; cursor: pointer; }
   .picker {
     display: grid; width: 352px; grid-template-columns: minmax(0, 1.375fr) 14px minmax(0, 1fr); gap: 8px;
   }

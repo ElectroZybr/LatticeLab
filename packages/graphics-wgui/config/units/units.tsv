@@ -1,0 +1,4 @@
+[Rows]
+Symbol	Def	Offset	Name	Prefixes	Display
+frame	@Frame	0	frame	-	-
+fps	frame / s	0	frames per second	-	-
