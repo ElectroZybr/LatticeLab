@@ -31,7 +31,7 @@ import { scaleAreas } from "./areas.js";
 import { boxesOverlap, fillGroupBoxes, layoutGrid, layoutWindows, presetBoxes, sideBox } from "./layout.js";
 import { defaultEdge, holeIdOf, isHole } from "./dockGrid.js";
 import { useClient } from "./useClient.js";
-import { combineWindowTitleBar, resolveTitleBar } from "./titleBarActions.js";
+import { collectBarWidgets, combineWindowTitleBar, resolveTitleBar } from "./titleBarActions.js";
 import { themeWindow } from "./theme.js";
 import { localeLoaded, localeRevision, localeWindow, panelTitle, useLocale } from "./locale.js";
 
@@ -944,10 +944,10 @@ const viewSignature = computed(() => {
   const { panelViews, windows, panelBars: bars = {}, groups = [], windowBar } = state.value;
   if (!panelViews) return null;
   const widgets = [
-    ...windows.flatMap(({ titleBar }) => titleBar?.widgets ?? []),
-    ...Object.values(bars).flatMap((bar) => bar?.widgets ?? []),
-    ...groups.flatMap(({ titleBar }) => titleBar?.widgets ?? []),
-    ...(windowBar?.widgets ?? []),
+    ...windows.flatMap(({ titleBar }) => collectBarWidgets(titleBar)),
+    ...Object.values(bars).flatMap((bar) => collectBarWidgets(bar)),
+    ...groups.flatMap(({ titleBar }) => collectBarWidgets(titleBar)),
+    ...collectBarWidgets(windowBar),
   ];
   return JSON.stringify([panelViews, widgets]);
 });

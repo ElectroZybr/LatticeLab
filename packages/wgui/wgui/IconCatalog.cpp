@@ -1,4 +1,5 @@
 #include "IconCatalog.hpp"
+#include "LayeredFiles.hpp"
 #include "platform/Platform.hpp"
 
 #include <algorithm>
@@ -103,50 +104,20 @@ IconCatalog::IconCatalog(std::vector<std::filesystem::path> roots) : appRoot_(Pl
 std::vector<IconCatalog::Root> IconCatalog::activeRoots() const {
     if (!explicitRoots_.empty()) return explicitRoots_;
     std::vector<Root> roots;
-    std::error_code error;
-    std::vector<std::filesystem::path> packages;
-    if (const auto dir = appRoot_ / "packages"; std::filesystem::is_directory(dir, error)) {
-        for (const auto& entry : std::filesystem::directory_iterator(dir, error)) {
-            if (!entry.is_directory(error)) continue;
-            if (const auto iconsDir = entry.path() / "config" / "wgui" / "icons";
-                std::filesystem::is_directory(iconsDir, error))
-                packages.push_back(iconsDir);
-        }
-    }
-    std::ranges::sort(packages);
-    for (auto& folder : packages) roots.push_back({std::move(folder)});
-    roots.push_back({appRoot_ / "config" / "wgui" / "icons"});
-    roots.push_back({appRoot_ / "user" / "config" / "wgui" / "icons"});
+    for (auto& entry : Layered::collectRoots(appRoot_, std::filesystem::path("wgui") / "icons"))
+        roots.push_back({std::move(entry.folder)});
     return roots;
 }
 
 std::vector<IconCatalog::FileEntry> IconCatalog::scan() const {
+    std::vector<Layered::Root> roots;
+    for (const auto& root : activeRoots()) roots.push_back({root.folder, {}});
     std::vector<FileEntry> entries;
-    const auto roots = activeRoots();
-    for (size_t rootIndex = 0; rootIndex < roots.size(); ++rootIndex) {
-        const auto& folder = roots[rootIndex].folder;
-        std::error_code error;
-        if (!std::filesystem::is_directory(folder, error)) continue;
-        const auto options = std::filesystem::directory_options::follow_directory_symlink |
-                             std::filesystem::directory_options::skip_permission_denied;
-        for (std::filesystem::recursive_directory_iterator it(folder, options, error), end; !error && it != end;
-             it.increment(error)) {
-            const auto& item = *it;
-            if (!item.is_regular_file(error) || error) {
-                error.clear();
-                continue;
-            }
-            const auto& file = item.path();
-            if (!isImageExtension(file.extension().string())) continue;
-            const auto depth = pathDepth(file.lexically_relative(folder));
-            const auto size = item.file_size(error);
-            const auto mtime = item.last_write_time(error).time_since_epoch().count();
-            entries.push_back({file, folder, rootIndex, depth, size, mtime});
-        }
+    for (auto& scanned : Layered::scan(
+             roots, [](const std::filesystem::path& file) { return isImageExtension(file.extension().string()); })) {
+        entries.push_back({std::move(scanned.file), std::move(scanned.rootFolder), scanned.rootIndex, scanned.depth,
+                           scanned.size, scanned.mtime});
     }
-    std::ranges::sort(entries, [](const FileEntry& left, const FileEntry& right) {
-        return std::tie(left.rootIndex, left.depth, left.file) < std::tie(right.rootIndex, right.depth, right.file);
-    });
     return entries;
 }
 

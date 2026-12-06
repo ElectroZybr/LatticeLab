@@ -1,4 +1,5 @@
 #include "Locale.hpp"
+#include "LayeredFiles.hpp"
 #include "platform/Platform.hpp"
 
 #include <algorithm>
@@ -76,63 +77,35 @@ LocaleCatalog::LocaleCatalog(IOSubsystem& io, std::string fallback, std::vector<
 std::vector<LocaleCatalog::Root> LocaleCatalog::activeRoots() const {
     if (!explicitRoots_.empty()) return explicitRoots_;
     std::vector<Root> roots;
-    std::error_code error;
-    std::vector<std::filesystem::path> packages;
-    if (const auto dir = appRoot_ / "packages"; std::filesystem::is_directory(dir, error)) {
-        for (const auto& entry : std::filesystem::directory_iterator(dir, error)) {
-            if (!entry.is_directory(error)) continue;
-            if (std::filesystem::is_directory(entry.path() / "config" / "locales", error))
-                packages.push_back(entry.path());
-        }
-    }
-    std::ranges::sort(packages);
-    for (const auto& pkg : packages) roots.push_back({pkg / "config" / "locales", lowercase(pkg.filename().string())});
-    roots.push_back({appRoot_ / "config" / "locales", {}});
-    roots.push_back({appRoot_ / "user" / "config" / "locales", {}});
+    for (auto& entry : Layered::collectRoots(appRoot_, "locales"))
+        roots.push_back({std::move(entry.folder), std::move(entry.package)});
     return roots;
 }
 
 std::vector<LocaleCatalog::Entry> LocaleCatalog::scan() const {
+    std::vector<Layered::Root> roots;
+    for (const auto& root : activeRoots()) roots.push_back({root.folder, root.package});
     std::vector<Entry> entries;
-    const auto roots = activeRoots();
-    for (size_t rootIndex = 0; rootIndex < roots.size(); ++rootIndex) {
-        const auto& root = roots[rootIndex];
-        std::error_code error;
-        if (!std::filesystem::is_directory(root.folder, error)) continue;
-        const auto options = std::filesystem::directory_options::follow_directory_symlink |
-                             std::filesystem::directory_options::skip_permission_denied;
-        for (std::filesystem::recursive_directory_iterator it(root.folder, options, error), end; !error && it != end;
-             it.increment(error)) {
-            const auto& item = *it;
-            if (!item.is_regular_file(error) || error) {
-                error.clear();
-                continue;
-            }
-            const auto& file = item.path();
-            if (!io_.supports(file)) continue;
-            auto parts = pathParts(file.lexically_relative(root.folder));
-            if (parts.empty()) continue;
+    for (auto& scanned :
+         Layered::scan(roots, [this](const std::filesystem::path& file) { return io_.supports(file); })) {
+        auto parts = pathParts(scanned.file.lexically_relative(scanned.rootFolder));
+        if (parts.empty()) continue;
 
-            std::string locale;
-            std::vector<std::string> scope;
-            if (parts.size() == 1) {
-                locale = file.stem().string();
-            } else {
-                locale = parts.front();
-                parts.back() = file.stem().string();
-                if (!(parts.size() == 2 && lowercase(parts[1]) == "meta")) scope.assign(parts.begin() + 1, parts.end());
-            }
-            if (!validLocaleCode(locale)) continue;
-
-            const auto size = item.file_size(error);
-            const auto mtime = item.last_write_time(error).time_since_epoch().count();
-            entries.push_back(
-                {std::move(locale), joinSegments(root.package, scope), file, rootIndex, parts.size() - 1, size, mtime});
+        std::string locale;
+        std::vector<std::string> scope;
+        if (parts.size() == 1) {
+            locale = scanned.file.stem().string();
+        } else {
+            locale = parts.front();
+            parts.back() = scanned.file.stem().string();
+            if (!(parts.size() == 2 && Layered::lowercase(parts[1]) == "meta"))
+                scope.assign(parts.begin() + 1, parts.end());
         }
+        if (!validLocaleCode(locale)) continue;
+
+        entries.push_back({std::move(locale), joinSegments(scanned.package, scope), std::move(scanned.file),
+                           scanned.rootIndex, parts.size() - 1, scanned.size, scanned.mtime});
     }
-    std::ranges::sort(entries, [](const Entry& left, const Entry& right) {
-        return std::tie(left.rootIndex, left.depth, left.file) < std::tie(right.rootIndex, right.depth, right.file);
-    });
     return entries;
 }
 

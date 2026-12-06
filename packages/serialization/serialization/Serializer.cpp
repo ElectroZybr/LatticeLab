@@ -2,43 +2,86 @@
 #include <Lattice/kernel/NodeViews.hpp>
 #include <Lattice/kernel/Requirements.hpp>
 #include <lattice-logger/Logger.hpp>
-#include <lattice-tools/Color.hpp>
 #include <data/Color.hpp>
 #include <stdio/FileVariants.hpp>
 #include <algorithm>
 #include <cctype>
-#include <array>
 #include <cmath>
 #include <limits>
 #include <ranges>
-#include <set>
+#include <utility>
 
 namespace Serialization {
 using namespace Lattice;
 namespace {
 using Error = Exception<Serializer>;
 
+template<class... Ts>
+struct Overloaded : Ts... {
+    using Ts::operator()...;
+};
+
+struct ScopedFlag {
+    bool& target;
+    bool previous;
+    ScopedFlag(bool& flag, bool next) noexcept : target(flag), previous(std::exchange(flag, next)) {}
+    ~ScopedFlag() { target = previous; }
+};
+
+bool isAlive(const NodeSystem& nodes, NodeId id, uint64_t generation) {
+    const auto* node = nodes.registry.get(id);
+    return node && node->state == NodeState::Active && nodes.registry.generation(id) == generation;
+}
+
+Object nestKeys(const std::vector<std::string>& keys, Object inner) {
+    for (auto key = keys.rbegin(); key != keys.rend(); ++key)
+        inner = Object{{*key, Value{std::make_shared<Object>(std::move(inner))}}};
+    return inner;
+}
+
+Value cloneValue(const Value& value, bool rejectNull = false);
+
+Object cloneObject(const Object& src, bool rejectNull = false) {
+    Object result;
+    result.reserve(src.size());
+    for (const auto& [name, item] : src) result.emplace(name, cloneValue(item, rejectNull));
+    return result;
+}
+
 // Value's containers are shared. Copy recursively so a failed save does not mutate
 // either the retained document or a parameter's nested values.
-Value copy(const Value& value) {
-    if (value.is<Object>()) {
-        if (!std::get<ObjectPtr>(value)) throw Error("Configuration cannot contain null objects");
-        Object result;
-        for (const auto& [name, item] : value.require<Object>()) result.emplace(name, copy(item));
-        return result;
-    }
-    if (value.is<Array>()) {
-        if (!std::get<ArrayPtr>(value)) throw Error("Configuration cannot contain null arrays");
-        Array result;
-        for (const auto& item : value.require<Array>()) result.push_back(copy(item));
-        return result;
-    }
-    if (value.is<std::string>()) {
-        if (!std::get<StringPtr>(value)) throw Error("Configuration cannot contain null strings");
-        return value.require<std::string>();
-    }
-    return value;
+Value cloneValue(const Value& value, bool rejectNull) {
+    return std::visit(Overloaded{
+                          [rejectNull](const ObjectPtr& ptr) -> Value {
+                              if (!ptr) {
+                                  if (rejectNull) throw Error("Configuration cannot contain null objects");
+                                  return Value{};
+                              }
+                              return cloneObject(*ptr, rejectNull);
+                          },
+                          [rejectNull](const ArrayPtr& ptr) -> Value {
+                              if (!ptr) {
+                                  if (rejectNull) throw Error("Configuration cannot contain null arrays");
+                                  return Value{};
+                              }
+                              Array result;
+                              result.reserve(ptr->size());
+                              for (const auto& item : *ptr) result.push_back(cloneValue(item, rejectNull));
+                              return result;
+                          },
+                          [rejectNull](const StringPtr& ptr) -> Value {
+                              if (!ptr) {
+                                  if (rejectNull) throw Error("Configuration cannot contain null strings");
+                                  return Value{};
+                              }
+                              return Value{*ptr};
+                          },
+                          [](const auto& scalar) -> Value { return Value{scalar}; },
+                      },
+                      static_cast<const Value::variant&>(value));
 }
+
+Value copy(const Value& value) { return cloneValue(value, true); }
 
 const Object* asObject(const Value& value) {
     return value.is<Object>() && std::get<ObjectPtr>(value) ? std::get<ObjectPtr>(value).get() : nullptr;
@@ -46,64 +89,32 @@ const Object* asObject(const Value& value) {
 
 bool isNullValue(const Value& value) { return value.is<std::string>() && !std::get<StringPtr>(value); }
 
-Value cloneValue(const Value& value) {
-    if (value.is<Object>()) {
-        if (!std::get<ObjectPtr>(value)) return Value{};
-        Object result;
-        for (const auto& [name, item] : value.require<Object>()) result.emplace(name, cloneValue(item));
-        return result;
-    }
-    if (value.is<Array>()) {
-        if (!std::get<ArrayPtr>(value)) return Value{};
-        Array result;
-        for (const auto& item : value.require<Array>()) result.push_back(cloneValue(item));
-        return result;
-    }
-    if (value.is<std::string>()) {
-        const auto ptr = std::get<StringPtr>(value);
-        return ptr ? Value{*ptr} : Value{};
-    }
-    return value;
-}
-
 bool valuesEqual(const Value& a, const Value& b) {
     if (a.index() != b.index()) return false;
-    if (a.is<std::string>()) {
-        const auto ptrA = std::get<StringPtr>(a);
-        const auto ptrB = std::get<StringPtr>(b);
-        if (!ptrA || !ptrB) return ptrA == ptrB;
-        return *ptrA == *ptrB;
-    }
-    if (a.is<Array>()) {
-        const auto ptrA = std::get<ArrayPtr>(a);
-        const auto ptrB = std::get<ArrayPtr>(b);
-        if (!ptrA || !ptrB) return ptrA == ptrB;
-        if (ptrA->size() != ptrB->size()) return false;
-        for (size_t i = 0; i < ptrA->size(); ++i)
-            if (!valuesEqual((*ptrA)[i], (*ptrB)[i])) return false;
-        return true;
-    }
-    if (a.is<Object>()) {
-        const auto ptrA = std::get<ObjectPtr>(a);
-        const auto ptrB = std::get<ObjectPtr>(b);
-        if (!ptrA || !ptrB) return ptrA == ptrB;
-        if (ptrA->size() != ptrB->size()) return false;
-        for (const auto& [k, v] : *ptrA) {
-            const auto it = ptrB->find(k);
-            if (it == ptrB->end() || !valuesEqual(v, it->second)) return false;
-        }
-        return true;
-    }
-    return std::visit(
-        [&](const auto& lhs) -> bool {
-            using T = std::decay_t<decltype(lhs)>;
-            if constexpr (std::is_same_v<T, StringPtr> || std::is_same_v<T, ArrayPtr> || std::is_same_v<T, ObjectPtr>) {
-                return false;
-            } else {
-                return lhs == std::get<T>(static_cast<const Value::variant&>(b));
-            }
-        },
-        static_cast<const Value::variant&>(a));
+    return std::visit(Overloaded{
+                          [&](const StringPtr& lhs) {
+                              const auto& rhs = std::get<StringPtr>(static_cast<const Value::variant&>(b));
+                              return (!lhs || !rhs) ? lhs == rhs : *lhs == *rhs;
+                          },
+                          [&](const ArrayPtr& lhs) {
+                              const auto& rhs = std::get<ArrayPtr>(static_cast<const Value::variant&>(b));
+                              return (!lhs || !rhs) ? lhs == rhs : std::ranges::equal(*lhs, *rhs, valuesEqual);
+                          },
+                          [&](const ObjectPtr& lhs) {
+                              const auto& rhs = std::get<ObjectPtr>(static_cast<const Value::variant&>(b));
+                              if (!lhs || !rhs) return lhs == rhs;
+                              if (lhs->size() != rhs->size()) return false;
+                              return std::ranges::all_of(*lhs, [&](const auto& kv) {
+                                  const auto it = rhs->find(kv.first);
+                                  return it != rhs->end() && valuesEqual(kv.second, it->second);
+                              });
+                          },
+                          [&](const auto& lhs) {
+                              using T = std::decay_t<decltype(lhs)>;
+                              return lhs == std::get<T>(static_cast<const Value::variant&>(b));
+                          },
+                      },
+                      static_cast<const Value::variant&>(a));
 }
 
 bool isIndexKey(std::string_view key) {
@@ -166,8 +177,7 @@ Value vector(const Value& value, const std::string& path) {
 bool isLink(const Value& value) { return value.is<std::string>() && value.get<std::string>().starts_with('&'); }
 
 Value parameter(const Value& supplied, const Value& current, const std::string& path) {
-    if (isLink(supplied)) return copy(supplied);
-    if (supplied.index() == current.index()) return copy(supplied);
+    if (isLink(supplied) || supplied.index() == current.index()) return copy(supplied);
     if (current.is<double>() && supplied.is<int64_t>()) return double(supplied.require<int64_t>());
     if (current.is<int64_t>() && supplied.is<double>()) {
         const auto value = supplied.require<double>();
@@ -182,21 +192,20 @@ Value parameter(const Value& supplied, const Value& current, const std::string& 
     throw Error("Parameter '{}' has an incompatible value type", path);
 }
 
-const Object* rangeSettings(const Value& value, const Value& current) {
-    if (!current.is<double>() && !current.is<int64_t>()) return nullptr;
+const Object* recordedRange(const Value& value) {
     const auto* settings = asObject(value);
     return settings && settings->contains("range") ? settings : nullptr;
+}
+
+const Object* rangeSettings(const Value& value, const Value& current) {
+    if (!current.is<double>() && !current.is<int64_t>()) return nullptr;
+    return recordedRange(value);
 }
 
 Value rangeSettings(const std::optional<ParamRange>& bounds, const Value* value) {
     Object result{{"range", bounds ? Array{(*bounds)[0], (*bounds)[1]} : Array{}}};
     if (value) result.emplace("value", copy(*value));
     return result;
-}
-
-const Object* recordedRange(const Value& value) {
-    const auto* settings = asObject(value);
-    return settings && settings->contains("range") ? settings : nullptr;
 }
 
 std::optional<Value> rangeBoundary(const Value& current, const ParamRange& bounds, const Value& configured) {
@@ -379,17 +388,13 @@ void Serializer::changed(ExportId id, ParamChange change) {
         return;
     }
     // A value of the project layer is not the user's: it is not saved.
-    if (applyingProject_) return;
-    const auto* root = nodes_.registry.get(root_);
-    if (!root || root->state != NodeState::Active || nodes_.registry.generation(root_) != generation_) return;
+    if (applyingProject_ || !isAlive(nodes_, root_, generation_)) return;
     const auto* entry = nodes_.exports.get(id);
     if (!entry || entry->owner == InvalidNodeId) return;
     // An accessor projects other state. Choices are writeable selections that the profile must remember.
     if (entry->accessor && nodes_.exports.rules(id).choices.empty() && !entry->awaiting && !choices_.contains(id))
         return;
-    auto owner = entry->owner;
-    while (owner != InvalidNodeId && owner != root_) owner = nodes_.registry.require(owner).parent;
-    if (owner != root_) return;
+    if (!nodes_.ops.isUnder(entry->owner, root_)) return;
     const auto previous = overrides_.find(id);
     const bool numericRange = change == ParamChange::Range || nodes_.exports.rules(id).min.has_value();
     const auto* recorded = !numericRange || previous == overrides_.end() ? nullptr : recordedRange(previous->second);
@@ -533,11 +538,9 @@ void Serializer::tableSetCell(NodeId node, int64_t row, const std::string& colum
 
 void Serializer::onMutation(const MutationEvent& event) {
     const auto* cell = std::get_if<TableCellMutation>(&event);
-    if (!cell || applyingProject_) return;
-    const auto* root = nodes_.registry.get(root_);
-    if (!root || root->state != NodeState::Active || nodes_.registry.generation(root_) != generation_) return;
-    const auto* node = nodes_.registry.get(cell->node);
-    if (!node || node->state != NodeState::Active || nodes_.registry.generation(cell->node) != cell->generation) return;
+    if (!cell || applyingProject_ || !isAlive(nodes_, root_, generation_) ||
+        !isAlive(nodes_, cell->node, cell->generation))
+        return;
     if (!nodes_.ops.isUnder(cell->node, root_)) return;
     if (!table(cell->node)) return;
     if (isNullValue(cell->before) || isNullValue(cell->after)) return;
@@ -552,8 +555,7 @@ void Serializer::onMutation(const MutationEvent& event) {
     auto rowIt = entry.rows.find(cell->row);
     if (rowIt == entry.rows.end()) {
         if (valuesEqual(cell->before, cell->after)) {
-            if (entry.rows.empty() && entry.unapplied.empty() && !entry.deferredPatch)
-                tableOverrides_.erase(cell->node);
+            if (entry.empty()) tableOverrides_.erase(cell->node);
             return;
         }
         RowOverride rowOverride;
@@ -575,8 +577,7 @@ void Serializer::onMutation(const MutationEvent& event) {
             if (valuesEqual(cellIt->second.baseline, cell->after)) {
                 cells.erase(cellIt);
                 if (cells.empty()) entry.rows.erase(rowIt);
-                if (entry.rows.empty() && entry.unapplied.empty() && !entry.deferredPatch)
-                    tableOverrides_.erase(cell->node);
+                if (entry.empty()) tableOverrides_.erase(cell->node);
             } else {
                 cellIt->second.current = cloneValue(cell->after);
             }
@@ -597,10 +598,10 @@ Value Serializer::saved(ExportId id) const {
 
 ParamResult Serializer::write(ExportId id, const Value& value) {
     const ExportsView exports{nodes_};
-    const auto* settings = asObject(value);
-    if (!settings || !settings->contains("range")) return exports.set(nodes_.exports.resolve(id), value);
+    const auto* settings = recordedRange(value);
+    if (!settings) return exports.set(nodes_.exports.resolve(id), value);
     const auto current = nodes_.exports.value(id);
-    if (!rangeSettings(value, current)) return exports.set(nodes_.exports.resolve(id), value);
+    if (!current.is<double>() && !current.is<int64_t>()) return exports.set(nodes_.exports.resolve(id), value);
     try {
         const auto& bounds = settings->at("range");
         if (!bounds.is<Array>() || settings->size() != (settings->contains("value") ? 2u : 1u))
@@ -626,9 +627,7 @@ Serializer::Baseline Serializer::captureBaseline(ExportId id) const {
 }
 
 void Serializer::built() {
-    if (!loaded_ || applying_) return;
-    const auto* root = nodes_.registry.get(root_);
-    if (!root || root->state != NodeState::Active || nodes_.registry.generation(root_) != generation_) return;
+    if (!loaded_ || applying_ || !isAlive(nodes_, root_, generation_)) return;
     auto suppress = nodes_.mutations.suppress();
     const auto since = seen_;
     added_ = false;
@@ -652,21 +651,9 @@ void Serializer::built() {
 
 void Serializer::apply(const Layer& layer, Since since, bool deferFiles) {
     if (layer.tree.empty()) return;
-    struct Restore {
-        bool& project;
-        bool& applying;
-        bool& deferFiles;
-        bool previousProject;
-        bool previousDeferFiles;
-        ~Restore() {
-            project = previousProject;
-            applying = false;
-            deferFiles = previousDeferFiles;
-        }
-    } restore{applyingProject_, applying_, deferFiles_, applyingProject_, deferFiles_};
-    applyingProject_ = layer.project;
-    applying_ = true;
-    deferFiles_ = deferFiles;
+    ScopedFlag guardProject{applyingProject_, layer.project};
+    ScopedFlag guardApplying{applying_, true};
+    ScopedFlag guardDefer{deferFiles_, deferFiles};
     std::unordered_map<ExportId, Waiting> links;
     visit(root_, layer.tree, {}, {layer, since, links});
     for (const auto& [id, pending] : links) retry(pending);
@@ -829,13 +816,8 @@ ParamResult Serializer::choose(const std::string& path, const std::string& name)
     }
     for (auto& warning : warnings) warn(std::move(warning));
     // The variant as the project layer, the user's values of the section over it.
-    const auto nest = [&](Object inner) {
-        for (auto key = section->keys.rbegin(); key != section->keys.rend(); ++key)
-            inner = Object{{*key, Value{std::make_shared<Object>(std::move(inner))}}};
-        return inner;
-    };
     restoreProjectRanges(sectionNodes(path));
-    applyVariant(nest(std::move(*values)), tables, kept);
+    applyVariant(nestKeys(section->keys, std::move(*values)), tables, kept);
     for (const auto& key : kept)
         warn(std::format("'{}' of the variant '{}' has no default: it keeps its value", key, previous.name));
     // What the configuration gives the section now; the user's values below its nodes again, over the variant.
@@ -845,12 +827,10 @@ ParamResult Serializer::choose(const std::string& path, const std::string& name)
     std::vector<std::pair<ExportId, Value>> mine;
     for (const auto& [id, value] : overrides_)
         if (!choices_.contains(id) && below(id, owners)) mine.emplace_back(id, value);
-    const bool wasApplying = std::exchange(applying_, true);
+    ScopedFlag guardApplying{applying_, true};
     for (const auto& [id, value] : mine) (void)write(id, value);
     for (const auto& [nodeId, entry] : tableOverrides_) {
-        const auto* node = nodes_.registry.get(nodeId);
-        if (!node || node->state != NodeState::Active || nodes_.registry.generation(nodeId) != entry.generation)
-            continue;
+        if (!isAlive(nodes_, nodeId, entry.generation)) continue;
         bool underOwners = false;
         for (const auto owner : owners)
             if (nodes_.ops.isUnder(nodeId, owner)) underOwners = true;
@@ -862,15 +842,11 @@ ParamResult Serializer::choose(const std::string& path, const std::string& name)
                 } catch (const std::exception&) {}
             }
     }
-    applying_ = wasApplying;
     return {};
 }
 
 FileVariants* Serializer::fileReceiver(const Choice& choice) const {
-    const auto* entry = nodes_.registry.get(choice.receiver);
-    if (!entry || entry->state != NodeState::Active ||
-        nodes_.registry.generation(choice.receiver) != choice.receiverGeneration)
-        return nullptr;
+    if (!isAlive(nodes_, choice.receiver, choice.receiverGeneration)) return nullptr;
     return static_cast<FileVariants*>(nodes_.query.resolve(choice.receiver, nodes_.blueprints.find<FileVariants>()));
 }
 
@@ -931,11 +907,7 @@ void Serializer::bindNewFileVariants(Since since) {
 }
 
 void Serializer::restoreProjectRanges(const std::unordered_set<NodeId>& owners) {
-    struct Restore {
-        bool& project;
-        bool previous;
-        ~Restore() { project = previous; }
-    } restore{applyingProject_, std::exchange(applyingProject_, true)};
+    ScopedFlag guardProject{applyingProject_, true};
     std::vector<std::pair<ExportId, Value>> configured;
     for (const auto& [id, value] : overrides_) {
         if (!nodes_.exports.rules(id).min || !recordedRange(value) || !below(id, owners)) continue;
@@ -950,17 +922,8 @@ void Serializer::restoreProjectRanges(const std::unordered_set<NodeId>& owners) 
 
 void Serializer::applyVariant(const Object& tree, const std::unordered_set<std::string>& projectTables,
                               std::vector<std::string>& kept) {
-    struct Restore {
-        bool& project;
-        bool& applying;
-        bool wasProject, wasApplying;
-        ~Restore() {
-            project = wasProject;
-            applying = wasApplying;
-        }
-    } restore{applyingProject_, applying_, applyingProject_, applying_};
-    applyingProject_ = true;
-    applying_ = true;
+    ScopedFlag guardProject{applyingProject_, true};
+    ScopedFlag guardApplying{applying_, true};
     std::unordered_map<ExportId, Waiting> links;
     visit(root_, tree, {}, {project_, {}, links, &projectTables, &kept});
     for (const auto& [id, pending] : links) retry(pending);
@@ -1004,8 +967,7 @@ Object Serializer::tableLayer(NodeId id) const {
     if (found == tableOverrides_.end()) return {};
     const auto& entry = found->second;
     if (entry.generation != nodes_.registry.generation(id)) return {};
-    Object result;
-    if (!entry.unapplied.empty()) result = cloneValue(Value{entry.unapplied}).get<Object>();
+    Object result = entry.unapplied.empty() ? Object{} : cloneObject(entry.unapplied);
     if (entry.deferredPatch) {
         for (const auto& [k, v] : *entry.deferredPatch) result.insert_or_assign(k, cloneValue(v));
     }
@@ -1107,7 +1069,7 @@ void Serializer::remember(ExportId since, const std::unordered_set<NodeId>* owne
     for (ExportId id = since; id < nodes_.exports.size(); ++id) {
         const auto* entry = nodes_.exports.get(id);
         if (!entry || entry->owner == InvalidNodeId || entry->kind != ExportKind::Param) continue;
-        if (!below(id, owners ? *owners : std::unordered_set<NodeId>{root_})) continue;
+        if (!(owners ? below(id, *owners) : nodes_.ops.isUnder(entry->owner, root_))) continue;
         try {
             baseline_.insert_or_assign(id, captureBaseline(id));
         } catch (const std::exception&) {} // unreadable: no way back to it
@@ -1117,10 +1079,8 @@ void Serializer::remember(ExportId since, const std::unordered_set<NodeId>* owne
 std::unordered_set<NodeId> Serializer::sectionNodes(const std::string& path) const {
     std::unordered_set<NodeId> owners;
     for (const auto& [id, chosen] : choices_)
-        if (const auto* entry = nodes_.exports.get(id);
-            chosen.path == path && entry && entry->owner != InvalidNodeId && nodes_.registry.get(chosen.node) &&
-            nodes_.registry.require(chosen.node).state == NodeState::Active &&
-            nodes_.registry.generation(chosen.node) == chosen.generation)
+        if (const auto* entry = nodes_.exports.get(id); chosen.path == path && entry && entry->owner != InvalidNodeId &&
+                                                        isAlive(nodes_, chosen.node, chosen.generation))
             owners.insert(chosen.node);
     return owners;
 }
@@ -1165,9 +1125,7 @@ Object Serializer::overrides() const {
     Object tables;
     std::unordered_map<NodeId, int64_t> tableRowCounts;
     for (const auto& [nodeId, entry] : tableOverrides_) {
-        const auto* node = nodes_.registry.get(nodeId);
-        if (!node || node->state != NodeState::Active || nodes_.registry.generation(nodeId) != entry.generation)
-            continue;
+        if (!isAlive(nodes_, nodeId, entry.generation)) continue;
         Object rows;
         int64_t rowCount = 0;
         for (const auto& [rowIdx, rowEntry] : entry.rows) {
@@ -1218,10 +1176,11 @@ Object Serializer::overrides() const {
         const auto* entry = nodes_.exports.get(choice);
         const auto* selected = variants_.find(section.path);
         if (!entry || entry->owner == InvalidNodeId || !nodes_.registry.get(section.node) || !selected) continue;
-        const std::unordered_set<NodeId> node{section.node};
         int64_t count = 0;
-        for (const auto param : modified)
-            if (!choices_.contains(param) && below(param, node)) ++count;
+        for (const auto param : modified) {
+            if (choices_.contains(param)) continue;
+            if (const auto* pe = nodes_.exports.get(param); pe && nodes_.ops.isUnder(pe->owner, section.node)) ++count;
+        }
         if (count) sections.emplace(std::to_string(section.node), Object{{"path", section.path}, {"count", count}});
         const auto defaultPath =
             (std::filesystem::path("user/config") / Variants::folder(section.path) / "custom.toml").generic_string();
@@ -1347,19 +1306,14 @@ void Serializer::revertRow(int64_t nodeId, int64_t row) {
     if (!hasSetAction) {
         if (const auto afterIt = tableOverrides_.find(target); afterIt != tableOverrides_.end()) {
             afterIt->second.rows.erase(row);
-            if (afterIt->second.rows.empty() && afterIt->second.unapplied.empty() && !afterIt->second.deferredPatch)
-                tableOverrides_.erase(afterIt);
+            if (afterIt->second.empty()) tableOverrides_.erase(afterIt);
             ++revision_;
         }
     }
 }
 
 ParamResult Serializer::writeConfigured(ExportId id, const Value& value) {
-    struct Restore {
-        bool& project;
-        bool previous;
-        ~Restore() { project = previous; }
-    } restore{applyingProject_, std::exchange(applyingProject_, true)};
+    ScopedFlag guardProject{applyingProject_, true};
     return write(id, value);
 }
 
@@ -1428,9 +1382,7 @@ void Serializer::saveVariant(std::string path, std::string name) {
         Object tree;
         for (const auto owner : owners)
             for (auto& [key, value] : snapshot(owner)) tree.insert_or_assign(key, std::move(value));
-        for (auto key = section->keys.rbegin(); key != section->keys.rend(); ++key)
-            tree = Object{{*key, Value{std::make_shared<Object>(std::move(tree))}}};
-        document = Document{std::move(tree)};
+        document = Document{nestKeys(section->keys, std::move(tree))};
     }
     std::filesystem::create_directories(file.parent_path());
     io_.write(file, document);
@@ -1505,9 +1457,7 @@ void Serializer::saveConfig(int64_t nodeId, std::string path, std::optional<std:
     } else {
         tree = snapshot(target, true);
     }
-    for (auto key = keys.rbegin(); key != keys.rend(); ++key)
-        tree = Object{{*key, Value{std::make_shared<Object>(std::move(tree))}}};
-    writeOutput(Document{std::move(tree)});
+    writeOutput(Document{nestKeys(keys, std::move(tree))});
 
     if (!isWithin(output, userRoot)) return;
     reindexVariants();
@@ -1601,9 +1551,7 @@ void Serializer::warn(std::string text) {
 }
 
 void Serializer::checkRoot() const {
-    const auto* node = nodes_.registry.get(root_);
-    if (!node || node->state != NodeState::Active || nodes_.registry.generation(root_) != generation_)
-        throw Error("Configuration root has expired or is retiring");
+    if (!isAlive(nodes_, root_, generation_)) throw Error("Configuration root has expired or is retiring");
 }
 
 void Serializer::load(std::optional<std::string> path) {
@@ -1795,10 +1743,7 @@ bool Serializer::clearTableOverridesUnder(NodeId owner) {
 void Serializer::applyDeferredTablePatches(NodeId under) {
     std::vector<NodeId> ready;
     for (const auto& [nodeId, entry] : tableOverrides_) {
-        if (!entry.deferredPatch) continue;
-        const auto* node = nodes_.registry.get(nodeId);
-        if (!node || node->state != NodeState::Active || nodes_.registry.generation(nodeId) != entry.generation)
-            continue;
+        if (!entry.deferredPatch || !isAlive(nodes_, nodeId, entry.generation)) continue;
         if (under != InvalidNodeId && !nodes_.ops.isUnder(nodeId, under)) continue;
         ready.push_back(nodeId);
     }
@@ -1810,8 +1755,7 @@ void Serializer::applyDeferredTablePatches(NodeId under) {
         auto keys = std::move(it->second.deferredKeys);
         auto loc = std::move(it->second.deferredWhere);
         applyTablePatch(nodeId, patch, keys, loc, false);
-        if (auto after = tableOverrides_.find(nodeId); after != tableOverrides_.end() && after->second.rows.empty() &&
-                                                       after->second.unapplied.empty() && !after->second.deferredPatch)
+        if (auto after = tableOverrides_.find(nodeId); after != tableOverrides_.end() && after->second.empty())
             tableOverrides_.erase(after);
     }
 }
@@ -1927,7 +1871,7 @@ void Serializer::applyTablePatch(NodeId node, const Object& patch, const std::st
             }
         }
     }
-    if (entry.rows.empty() && entry.unapplied.empty() && !entry.deferredPatch) tableOverrides_.erase(node);
+    if (entry.empty()) tableOverrides_.erase(node);
 }
 
 bool Serializer::value(NodeId node, const Value& supplied, const std::string& keys, const Scope& scope) {
@@ -1950,7 +1894,7 @@ bool Serializer::value(NodeId node, const Value& supplied, const std::string& ke
                 if (!scope.layer.project && hasPendingFileVariant(node)) {
                     auto& entry = tableOverrides_[node];
                     entry.generation = nodes_.registry.generation(node);
-                    entry.deferredPatch = cloneValue(supplied).get<Object>();
+                    entry.deferredPatch = cloneObject(*data);
                     entry.deferredKeys = keys;
                     entry.deferredWhere = where(scope, keys);
                     return true;

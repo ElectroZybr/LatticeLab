@@ -24,26 +24,26 @@ function resolveZoneItem(item, widgetRegistry) {
   return [item];
 }
 
+export function collectBarWidgets(titleBar) {
+  if (!titleBar?.zones) return [];
+  const zones = titleBar.zones;
+  return [...(zones.left ?? []), ...(zones.center ?? []), ...(zones.right ?? [])]
+    .filter((item) => item?.kind === "widget")
+    .map((item) => ({
+      id: item.id,
+      implementation: item.implementation,
+      web: item.web,
+      kind: item.widgetKind,
+    }));
+}
+
 export function resolveTitleBar(titleBar, widgetRegistry = {}) {
-  if (!titleBar) return null;
-  if (titleBar.zones) {
-    const left = (titleBar.zones.left ?? []).flatMap((item) => resolveZoneItem(item, widgetRegistry));
-    const center = (titleBar.zones.center ?? []).flatMap((item) => resolveZoneItem(item, widgetRegistry));
-    const right = (titleBar.zones.right ?? []).flatMap((item) => resolveZoneItem(item, widgetRegistry));
-    const hasItems = left.length > 0 || center.length > 0 || right.length > 0;
-    return hasItems ? { zones: { left, center, right }, hasItems } : null;
-  }
-  const { categories = [], actions = [], widgets = [] } = titleBar;
-  const left = categories.map((entry) => ({ ...entry, kind: "category" }));
-  const center = [
-    ...actions,
-    ...widgets.flatMap((entry) => {
-      const widget = widgetRegistry?.[entry.id];
-      return widget ? [{ ...widget, id: entry.id, kind: "widget", widgetKind: widget.kind }] : [];
-    }),
-  ];
-  const hasItems = left.length > 0 || center.length > 0;
-  return hasItems ? { zones: { left, center, right: [] }, hasItems } : null;
+  if (!titleBar?.zones) return null;
+  const left = (titleBar.zones.left ?? []).flatMap((item) => resolveZoneItem(item, widgetRegistry));
+  const center = (titleBar.zones.center ?? []).flatMap((item) => resolveZoneItem(item, widgetRegistry));
+  const right = (titleBar.zones.right ?? []).flatMap((item) => resolveZoneItem(item, widgetRegistry));
+  const hasItems = left.length > 0 || center.length > 0 || right.length > 0;
+  return hasItems ? { zones: { left, center, right }, hasItems } : null;
 }
 
 export function combineWindowTitleBar(ownBar, defaultBar, includeDefaults = true) {

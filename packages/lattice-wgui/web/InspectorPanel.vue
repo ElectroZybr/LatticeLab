@@ -265,7 +265,7 @@ watch(
         :tab-stop="entry.id === nav.tabStop.value"
         @navigate="inspectNode($event.node, $event.id, inspector?.ownerDocument.defaultView)" />
     </section>
-    <section v-if="actions.length" class="wgui-panel-section">
+    <section v-if="actions.length" class="wgui-panel-section inspector-actions">
       <h4>{{ t("section.actions") }}</h4>
       <ActionRow v-for="entry in actions" :key="entry.id" :entry="entry"
         :tab-stop="entry.id === nav.tabStop.value" />

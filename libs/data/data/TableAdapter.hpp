@@ -499,6 +499,10 @@ private:
     void copyIntoWrite(Data::Table::FieldId field, Transfer::Versions& versions, const Transfer::Snapshot& latest,
                        Transfer::WriteLease& write, const ColumnsView<std::byte>& dst, const FieldSchema& schema,
                        size_t targetRows) const {
+        for (const auto& col : schema.columns) {
+            if (col.type.is<std::string>())
+                throw Error("TableAdapter does not support raw copy for non-trivial column '{}'", col.name);
+        }
         const auto lease = deliver(versions, latest);
         const auto srcSchema = findSchema(field, lease);
         if (srcSchema->key() == schema.key()) {

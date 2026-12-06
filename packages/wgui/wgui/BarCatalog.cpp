@@ -1,5 +1,5 @@
 #include "BarCatalog.hpp"
-#include "TitleBarWidget.hpp"
+#include "LayeredFiles.hpp"
 #include "platform/Platform.hpp"
 
 #include <Lattice/kernel/NodeViews.hpp>
@@ -58,25 +58,30 @@ std::vector<std::string> splitMenuPath(std::string_view path) {
     return parts;
 }
 
-Lattice::ExportId resolveExport(const Lattice::TreeView& tree, Lattice::NodeSystem& nodes, const ExportsView& exports,
-                                NodeId from, std::string_view path, Lattice::ExportKind kind) {
+Lattice::ExportId findExport(const ExportsView& exports, NodeId owner, std::string_view name) {
+    for (const auto id : exports.owned(owner))
+        if (exports.name(id) == name) return id;
+    return Lattice::InvalidExportId;
+}
+
+Lattice::ExportId resolveExport(const Lattice::TreeView& tree, const ExportsView& exports, NodeId from,
+                                std::string_view path, Lattice::ExportKind kind) {
     if (!path.starts_with('/')) return Lattice::InvalidExportId;
     const auto slash = path.rfind('/');
     const auto owner = slash == 0 ? tree.root(from) : BarCatalog::resolveNodePath(tree, from, path.substr(0, slash));
     if (owner == Lattice::InvalidNodeId) return Lattice::InvalidExportId;
-    const auto id = nodes.exports.find(owner, path.substr(slash + 1));
+    const auto id = findExport(exports, owner, path.substr(slash + 1));
     return exports.kind(id) == kind ? id : Lattice::InvalidExportId;
 }
 
-bool conditionMet(const Lattice::TreeView& tree, Lattice::NodeSystem& nodes, const ExportsView& exports, NodeId from,
-                  std::string_view path) {
+bool conditionMet(const Lattice::TreeView& tree, const ExportsView& exports, NodeId from, std::string_view path) {
     if (path.empty()) return true;
     if (BarCatalog::resolveNodePath(tree, from, path) != Lattice::InvalidNodeId) return true;
     if (!path.starts_with('/')) return false;
     const auto slash = path.rfind('/');
     const auto owner = slash == 0 ? tree.root(from) : BarCatalog::resolveNodePath(tree, from, path.substr(0, slash));
     if (owner == Lattice::InvalidNodeId) return false;
-    const auto id = nodes.exports.find(owner, path.substr(slash + 1));
+    const auto id = findExport(exports, owner, path.substr(slash + 1));
     if (id == Lattice::InvalidExportId) return false;
     if (exports.kind(id) == Lattice::ExportKind::Action) return true;
     const auto current = exports.value(id);
@@ -88,19 +93,28 @@ bool conditionMet(const Lattice::TreeView& tree, Lattice::NodeSystem& nodes, con
     return true;
 }
 
-std::optional<NodeId> findCatalogWidget(const Lattice::TreeView& tree, Lattice::NodeSystem& nodes, NodeId wguiId,
-                                        std::string_view implementationName) {
-    const auto widgetApi = nodes.blueprints.find<TitleBarWidget>();
-    if (widgetApi == Lattice::InvalidBlueprintId) return std::nullopt;
+struct WidgetInfo {
+    NodeId id = Lattice::InvalidNodeId;
+    std::string web;
+    std::string kind;
+};
+
+std::optional<WidgetInfo> findCatalogWidget(const Lattice::TreeView& tree, const ExportsView& exports, NodeId wguiId,
+                                            std::string_view implementationName) {
     for (const auto child : tree.children(wguiId)) {
         const auto info = tree.info(child);
         if (info.state != NodeState::Active || info.name != "catalog") continue;
         for (const auto member : tree.children(child)) {
             const auto memberInfo = tree.info(member);
             if (memberInfo.state != NodeState::Active) continue;
-            if (!nodes.query.resolve(member, widgetApi)) continue;
-            const auto implId = nodes.registry.require(member).implementation();
-            if (nodes.blueprints.require(implId).name == implementationName) return member;
+            if (memberInfo.name != implementationName && memberInfo.implementation != implementationName) continue;
+            if (memberInfo.type != "TitleBarWidget" && !memberInfo.type.ends_with("::TitleBarWidget")) continue;
+            const auto webId = findExport(exports, member, "web");
+            const auto kindId = findExport(exports, member, "kind");
+            const auto webVal = webId != Lattice::InvalidExportId ? exports.value(webId) : std::nullopt;
+            const auto kindVal = kindId != Lattice::InvalidExportId ? exports.value(kindId) : std::nullopt;
+            if (webVal && webVal->is<std::string>() && kindVal && kindVal->is<std::string>())
+                return WidgetInfo{member, webVal->require<std::string>(), kindVal->require<std::string>()};
         }
     }
     return std::nullopt;
@@ -149,9 +163,9 @@ json buildGroupJson(const std::string& idPrefix, const MenuNode& group, bool isC
 }
 
 json projectAction(const std::string& itemId, const std::string& key, const json& fields, const Lattice::TreeView& tree,
-                   Lattice::NodeSystem& nodes, const ExportsView& exports, NodeId wguiId) {
+                   const ExportsView& exports, NodeId wguiId) {
     const auto actionPath = textField(fields, "action");
-    const auto actionId = resolveExport(tree, nodes, exports, wguiId, actionPath, Lattice::ExportKind::Action);
+    const auto actionId = resolveExport(tree, exports, wguiId, actionPath, Lattice::ExportKind::Action);
     if (actionId == Lattice::InvalidExportId) return nullptr;
 
     json args = json::array();
@@ -175,17 +189,15 @@ json projectAction(const std::string& itemId, const std::string& key, const json
     if (const auto tone = textField(fields, "tone"); !tone.empty()) button["tone"] = tone;
     if (!args.empty()) button["args"] = std::move(args);
     if (const auto enabledBy = textField(fields, "enabledBy"); !enabledBy.empty()) {
-        const auto flag = resolveExport(tree, nodes, exports, wguiId, enabledBy, Lattice::ExportKind::Param);
+        const auto flag = resolveExport(tree, exports, wguiId, enabledBy, Lattice::ExportKind::Param);
         button["enabledBy"] = flag == Lattice::InvalidExportId ? json(nullptr) : json(flag);
     }
     return button;
 }
 
 json projectChoice(const std::string& itemId, const std::string& key, const json& fields, const Lattice::TreeView& tree,
-                   Lattice::NodeSystem& nodes, const ExportsView& exports, NodeId wguiId,
-                   const BarCatalog::LinkDescription& describeLink) {
-    const auto paramId =
-        resolveExport(tree, nodes, exports, wguiId, textField(fields, "choice"), Lattice::ExportKind::Param);
+                   const ExportsView& exports, NodeId wguiId, const BarCatalog::LinkDescription& describeLink) {
+    const auto paramId = resolveExport(tree, exports, wguiId, textField(fields, "choice"), Lattice::ExportKind::Param);
     if (paramId == Lattice::InvalidExportId) return nullptr;
     json options = json::array();
     if (describeLink) {
@@ -209,9 +221,8 @@ json projectChoice(const std::string& itemId, const std::string& key, const json
 }
 
 json projectToggle(const std::string& itemId, const std::string& key, const json& fields, const Lattice::TreeView& tree,
-                   Lattice::NodeSystem& nodes, const ExportsView& exports, NodeId wguiId) {
-    const auto paramId =
-        resolveExport(tree, nodes, exports, wguiId, textField(fields, "toggle"), Lattice::ExportKind::Param);
+                   const ExportsView& exports, NodeId wguiId) {
+    const auto paramId = resolveExport(tree, exports, wguiId, textField(fields, "toggle"), Lattice::ExportKind::Param);
     if (paramId == Lattice::InvalidExportId) return nullptr;
     const auto current = exports.value(paramId);
     if (!current || !current->is<bool>()) return nullptr;
@@ -225,32 +236,32 @@ json projectToggle(const std::string& itemId, const std::string& key, const json
 }
 
 std::vector<std::pair<std::string, json>> projectToggles(const std::string& key, const json& fields,
-                                                         const Lattice::TreeView& tree, Lattice::NodeSystem& nodes,
-                                                         const ExportsView& exports, NodeId wguiId) {
+                                                         const Lattice::TreeView& tree, const ExportsView& exports,
+                                                         NodeId wguiId) {
     const auto source = BarCatalog::resolveNodePath(tree, wguiId, textField(fields, "toggles"));
     if (source == Lattice::InvalidNodeId) return {};
     const auto locale = textField(fields, "locale");
     std::vector<std::pair<std::string, json>> result;
-    for (const auto id : nodes.exports.owned(source)) {
-        const auto* entry = nodes.exports.get(id);
-        if (!entry || entry->kind != Lattice::ExportKind::Param) continue;
+    for (const auto id : exports.owned(source)) {
+        if (exports.kind(id) != Lattice::ExportKind::Param) continue;
         const auto val = exports.value(id);
         if (!val || !val->is<bool>() || !exports.rules(id).choices.empty()) continue;
-        result.emplace_back(entry->name, json{{"id", std::format("toggle:{}:{}", key, entry->name)},
-                                              {"export", id},
-                                              {"kind", "toggle"},
-                                              {"label", entry->name},
-                                              {"locale", locale}});
+        const std::string paramName{exports.name(id)};
+        result.emplace_back(paramName, json{{"id", std::format("toggle:{}:{}", key, paramName)},
+                                            {"export", id},
+                                            {"kind", "toggle"},
+                                            {"label", paramName},
+                                            {"locale", locale}});
     }
     std::ranges::sort(result, {}, [](const auto& item) { return item.first; });
     return result;
 }
 
 json projectPanelsMenu(const std::string& itemId, const std::string& key, const json& fields,
-                       Lattice::NodeSystem& nodes, NodeId wguiId, const json& panelViews) {
+                       const ExportsView& exports, NodeId wguiId, const json& panelViews) {
     if (!panelViews.is_array()) return nullptr;
-    const auto show = nodes.exports.find(wguiId, "show_panel");
-    const auto add = nodes.exports.find(wguiId, "open_panel");
+    const auto show = findExport(exports, wguiId, "show_panel");
+    const auto add = findExport(exports, wguiId, "open_panel");
     if (show == Lattice::InvalidExportId || add == Lattice::InvalidExportId) return nullptr;
 
     std::string group = "workspace";
@@ -298,49 +309,17 @@ BarCatalog::BarCatalog(IOSubsystem& io, std::vector<std::filesystem::path> roots
 std::vector<BarCatalog::Root> BarCatalog::activeRoots() const {
     if (!explicitRoots_.empty()) return explicitRoots_;
     std::vector<Root> roots;
-    std::error_code error;
-    std::vector<std::filesystem::path> packages;
-    if (const auto dir = appRoot_ / "packages"; std::filesystem::is_directory(dir, error)) {
-        for (const auto& entry : std::filesystem::directory_iterator(dir, error)) {
-            if (!entry.is_directory(error)) continue;
-            if (const auto bars = entry.path() / "config" / "wgui" / "bars"; std::filesystem::is_directory(bars, error))
-                packages.push_back(bars);
-        }
-    }
-    std::ranges::sort(packages);
-    for (auto& folder : packages) roots.push_back({std::move(folder)});
-    roots.push_back({appRoot_ / "config" / "wgui" / "bars"});
-    roots.push_back({appRoot_ / "user" / "config" / "wgui" / "bars"});
+    for (auto& entry : Layered::collectRoots(appRoot_, std::filesystem::path("wgui") / "bars"))
+        roots.push_back({std::move(entry.folder)});
     return roots;
 }
 
 std::vector<BarCatalog::FileEntry> BarCatalog::scan() const {
+    std::vector<Layered::Root> roots;
+    for (const auto& root : activeRoots()) roots.push_back({root.folder, {}});
     std::vector<FileEntry> entries;
-    const auto roots = activeRoots();
-    for (size_t rootIndex = 0; rootIndex < roots.size(); ++rootIndex) {
-        const auto& root = roots[rootIndex];
-        std::error_code error;
-        if (!std::filesystem::is_directory(root.folder, error)) continue;
-        const auto options = std::filesystem::directory_options::follow_directory_symlink |
-                             std::filesystem::directory_options::skip_permission_denied;
-        for (std::filesystem::recursive_directory_iterator it(root.folder, options, error), end; !error && it != end;
-             it.increment(error)) {
-            const auto& item = *it;
-            if (!item.is_regular_file(error) || error) {
-                error.clear();
-                continue;
-            }
-            const auto& file = item.path();
-            if (!io_.supports(file)) continue;
-            const auto depth = pathDepth(file.lexically_relative(root.folder));
-            const auto size = item.file_size(error);
-            const auto mtime = item.last_write_time(error).time_since_epoch().count();
-            entries.push_back({file, rootIndex, depth, size, mtime});
-        }
-    }
-    std::ranges::sort(entries, [](const FileEntry& left, const FileEntry& right) {
-        return std::tie(left.rootIndex, left.depth, left.file) < std::tie(right.rootIndex, right.depth, right.file);
-    });
+    for (auto& scanned : Layered::scan(roots, [this](const std::filesystem::path& file) { return io_.supports(file); }))
+        entries.push_back({std::move(scanned.file), scanned.rootIndex, scanned.depth, scanned.size, scanned.mtime});
     return entries;
 }
 
@@ -451,7 +430,7 @@ json BarCatalog::project(Lattice::NodeSystem& nodes, NodeId wguiId, std::string_
 
     for (const auto& [itemKey, fields] : targetIt->second) {
         if (!boolField(fields, "enabled", true)) continue;
-        if (!conditionMet(tree, nodes, exports, wguiId, textField(fields, "when"))) continue;
+        if (!conditionMet(tree, exports, wguiId, textField(fields, "when"))) continue;
 
         const auto kind = textField(fields, "kind");
         const auto menuPath = splitMenuPath(textField(fields, "menu"));
@@ -477,35 +456,31 @@ json BarCatalog::project(Lattice::NodeSystem& nodes, NodeId wguiId, std::string_
 
         std::vector<RankedItem> produced;
         if (fields.contains("action")) {
-            if (auto btn = projectAction(itemId, itemKey, fields, tree, nodes, exports, wguiId); !btn.is_null())
+            if (auto btn = projectAction(itemId, itemKey, fields, tree, exports, wguiId); !btn.is_null())
                 produced.push_back({order, 1, itemKey, std::move(btn)});
         } else if (fields.contains("choice")) {
-            if (auto item = projectChoice(itemId, itemKey, fields, tree, nodes, exports, wguiId, describeLink);
+            if (auto item = projectChoice(itemId, itemKey, fields, tree, exports, wguiId, describeLink);
                 !item.is_null())
                 produced.push_back({order, 1, itemKey, std::move(item)});
         } else if (fields.contains("toggle")) {
-            if (auto item = projectToggle(itemId, itemKey, fields, tree, nodes, exports, wguiId); !item.is_null())
+            if (auto item = projectToggle(itemId, itemKey, fields, tree, exports, wguiId); !item.is_null())
                 produced.push_back({order, 1, itemKey, std::move(item)});
         } else if (fields.contains("toggles")) {
-            for (auto& [paramName, item] : projectToggles(itemKey, fields, tree, nodes, exports, wguiId))
+            for (auto& [paramName, item] : projectToggles(itemKey, fields, tree, exports, wguiId))
                 produced.push_back({order, 1, std::format("{}:{}", itemKey, paramName), std::move(item)});
         } else if (fields.contains("panels")) {
-            if (auto sub = projectPanelsMenu(itemId, itemKey, fields, nodes, wguiId, panelViews); !sub.is_null())
+            if (auto sub = projectPanelsMenu(itemId, itemKey, fields, exports, wguiId, panelViews); !sub.is_null())
                 produced.push_back({order, 0, itemKey, std::move(sub)});
         } else if (const auto widgetImpl = textField(fields, "widget"); !widgetImpl.empty()) {
-            if (const auto widgetId = findCatalogWidget(tree, nodes, wguiId, widgetImpl)) {
-                const auto* widget = static_cast<const TitleBarWidget*>(
-                    nodes.query.resolve(*widgetId, nodes.blueprints.find<TitleBarWidget>()));
-                if (widget) {
-                    produced.push_back({order,
-                                        2,
-                                        itemKey,
-                                        {{"id", *widgetId},
-                                         {"kind", "widget"},
-                                         {"implementation", widgetImpl},
-                                         {"web", widget->web},
-                                         {"widgetKind", widget->kind}}});
-                }
+            if (const auto widget = findCatalogWidget(tree, exports, wguiId, widgetImpl)) {
+                produced.push_back({order,
+                                    2,
+                                    itemKey,
+                                    {{"id", widget->id},
+                                     {"kind", "widget"},
+                                     {"implementation", widgetImpl},
+                                     {"web", widget->web},
+                                     {"widgetKind", widget->kind}}});
             }
         }
 
@@ -530,9 +505,6 @@ json BarCatalog::project(Lattice::NodeSystem& nodes, NodeId wguiId, std::string_
     }
 
     json zones = json::object();
-    json categories = json::array();
-    json actions = json::array();
-    json widgets = json::array();
     bool hasAny = false;
 
     for (auto& [zoneName, vec] : zoneBuckets) {
@@ -542,29 +514,13 @@ json BarCatalog::project(Lattice::NodeSystem& nodes, NodeId wguiId, std::string_
         json list = json::array();
         for (auto& entry : vec) {
             hasAny = true;
-            const auto kind = entry.item.value("kind", std::string{});
-            if (kind == "category") {
-                auto cat = entry.item;
-                cat["kind"] = "group";
-                categories.push_back(std::move(cat));
-            } else if (kind == "action") {
-                actions.push_back(entry.item);
-            } else if (kind == "widget") {
-                widgets.push_back({{"id", entry.item.at("id")},
-                                   {"implementation", entry.item.at("implementation")},
-                                   {"web", entry.item.at("web")},
-                                   {"kind", entry.item.at("widgetKind")}});
-            }
             list.push_back(std::move(entry.item));
         }
         zones[std::string(zoneName)] = std::move(list);
     }
 
     if (!hasAny) return nullptr;
-    return {{"zones", std::move(zones)},
-            {"categories", std::move(categories)},
-            {"actions", std::move(actions)},
-            {"widgets", std::move(widgets)}};
+    return {{"zones", std::move(zones)}};
 }
 
 json BarCatalog::projectPanels(Lattice::NodeSystem& nodes, NodeId wguiId, const json& panelViews,

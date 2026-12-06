@@ -2,12 +2,11 @@
 
 #include <cstdint>
 #include <lattice-tools/Value.hpp>
+#include <memory>
 #include <string>
 #include <string_view>
 
 #include <wgui/TerminalStream.hpp>
-
-#include "platform/Platform.hpp"
 
 namespace TerminalWgui {
 
@@ -25,7 +24,7 @@ public:
     std::string read() override;
     std::string snapshot() const override { return snapshot_; }
     bool closed() const override;
-    int exitCode() const override { return pty_.exitCode(); }
+    int exitCode() const override;
 
     void restart();
 
@@ -39,10 +38,11 @@ public:
     bool running = false;
 
 private:
+    struct Impl;
     void ensureStarted();
     void appendSnapshot(std::string_view chunk);
 
-    mutable Platform::Pty pty_;
+    std::unique_ptr<Impl> impl_;
     std::string snapshot_;
     bool started_ = false;
 };

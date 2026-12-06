@@ -78,6 +78,8 @@ let lastScrollerHeight = -1;
 let lastScrollTop = 0;
 let configuredStart = -1;
 let configuredCount = -1;
+let displayHz = 60;
+let hzProbeRaf = 0;
 
 function setSlotRef(slotIndex, el) {
   slotRowsRefs[slotIndex] = el;
@@ -490,13 +492,17 @@ function uiTypeForBinary(kind) {
 }
 
 function decodeBinaryWindow(view) {
-  if (view.byteLength < 16) return null;
+  if (!view || view.byteLength < 16) return null;
+  const endOffset = view.byteOffset + view.byteLength;
   const totalRows = view.getUint32(0, true);
   const firstRow = view.getUint32(4, true);
   const rowCount = view.getUint32(8, true);
   const colCount = view.getUint32(12, true);
+  if (view.byteLength < 16 + colCount) return null;
   const colTypes = new Uint8Array(view.buffer, view.byteOffset + 16, colCount);
   let cursor = view.byteOffset + ((16 + colCount + 7) & ~7);
+  if (cursor > endOffset) return null;
+  const aligned8 = (view.byteOffset & 7) === 0;
   const cols = new Array(colCount);
   for (let c = 0; c < colCount; ++c) {
     const kind = colTypes[c];
@@ -504,41 +510,67 @@ function decodeBinaryWindow(view) {
     case BinNull:
       cols[c] = null;
       break;
-    case BinF32:
-      cols[c] = new Float32Array(view.buffer, cursor, rowCount);
-      cursor += ((rowCount * 4) + 7) & ~7;
+    case BinF32: {
+      const span = ((rowCount * 4) + 7) & ~7;
+      if (cursor + span > endOffset) return null;
+      cols[c] = aligned8 ? new Float32Array(view.buffer, cursor, rowCount) : new Float32Array(view.buffer.slice(cursor, cursor + rowCount * 4));
+      cursor += span;
       break;
-    case BinF64:
-      cols[c] = new Float64Array(view.buffer, cursor, rowCount);
-      cursor += rowCount * 8;
+    }
+    case BinF64: {
+      const span = rowCount * 8;
+      if (cursor + span > endOffset) return null;
+      cols[c] = aligned8 ? new Float64Array(view.buffer, cursor, rowCount) : new Float64Array(view.buffer.slice(cursor, cursor + span));
+      cursor += span;
       break;
-    case BinI32:
-      cols[c] = new Int32Array(view.buffer, cursor, rowCount);
-      cursor += ((rowCount * 4) + 7) & ~7;
+    }
+    case BinI32: {
+      const span = ((rowCount * 4) + 7) & ~7;
+      if (cursor + span > endOffset) return null;
+      cols[c] = aligned8 ? new Int32Array(view.buffer, cursor, rowCount) : new Int32Array(view.buffer.slice(cursor, cursor + rowCount * 4));
+      cursor += span;
       break;
-    case BinU32:
-      cols[c] = new Uint32Array(view.buffer, cursor, rowCount);
-      cursor += ((rowCount * 4) + 7) & ~7;
+    }
+    case BinU32: {
+      const span = ((rowCount * 4) + 7) & ~7;
+      if (cursor + span > endOffset) return null;
+      cols[c] = aligned8 ? new Uint32Array(view.buffer, cursor, rowCount) : new Uint32Array(view.buffer.slice(cursor, cursor + rowCount * 4));
+      cursor += span;
       break;
-    case BinI64:
-      cols[c] = new BigInt64Array(view.buffer, cursor, rowCount);
-      cursor += rowCount * 8;
+    }
+    case BinI64: {
+      const span = rowCount * 8;
+      if (cursor + span > endOffset) return null;
+      cols[c] = aligned8 ? new BigInt64Array(view.buffer, cursor, rowCount) : new BigInt64Array(view.buffer.slice(cursor, cursor + span));
+      cursor += span;
       break;
-    case BinBool:
+    }
+    case BinBool: {
+      const span = (rowCount + 7) & ~7;
+      if (cursor + span > endOffset) return null;
       cols[c] = new Uint8Array(view.buffer, cursor, rowCount);
-      cursor += (rowCount + 7) & ~7;
+      cursor += span;
       break;
-    case BinRgba8:
+    }
+    case BinRgba8: {
+      const span = ((rowCount * 4) + 7) & ~7;
+      if (cursor + span > endOffset) return null;
       cols[c] = new Uint8Array(view.buffer, cursor, rowCount * 4);
-      cursor += ((rowCount * 4) + 7) & ~7;
+      cursor += span;
       break;
+    }
     case BinUtf8: {
-      const offsets = new Uint32Array(view.buffer, cursor, rowCount + 1);
       const offsetsBytes = (rowCount + 1) * 4;
+      if (cursor + offsetsBytes > endOffset) return null;
+      const offsets = aligned8
+        ? new Uint32Array(view.buffer, cursor, rowCount + 1)
+        : new Uint32Array(view.buffer.slice(cursor, cursor + offsetsBytes));
       const bytesStart = cursor + offsetsBytes;
       const totalBytes = rowCount > 0 ? offsets[rowCount] : 0;
+      const span = (offsetsBytes + totalBytes + 7) & ~7;
+      if (cursor + span > endOffset) return null;
       cols[c] = { offsets, buffer: view.buffer, bytesStart };
-      cursor += (offsetsBytes + totalBytes + 7) & ~7;
+      cursor += span;
       break;
     }
     default:
@@ -646,7 +678,7 @@ function openStream() {
   stream = client.dataStream({
     node: targetNode,
     params: { first: configuredStart, count: configuredCount },
-    hz: 60,
+    hz: displayHz,
     onData: (view) => {
       if (!alive || props.node !== targetNode) return;
       pendingBinary = view;
@@ -800,6 +832,30 @@ onMounted(() => {
     resize.observe(scroller);
   }
   openStream();
+  // Measure display refresh rate once via rAF and sync stream pacing to it.
+  const win = body.value?.ownerDocument.defaultView ?? window;
+  const gaps = [];
+  let prev = 0;
+  const sampleHz = (now) => {
+    hzProbeRaf = 0;
+    if (!alive) return;
+    if (prev) gaps.push(now - prev);
+    prev = now;
+    if (gaps.length < 15) {
+      hzProbeRaf = win.requestAnimationFrame(sampleHz);
+      return;
+    }
+    gaps.sort((a, b) => a - b);
+    const median = gaps[gaps.length >> 1];
+    if (median > 0) {
+      const measured = Math.min(120, Math.max(15, Math.round(1000 / median)));
+      if (Math.abs(measured - displayHz) > displayHz * 0.05) {
+        displayHz = measured;
+        if (stream && streamSupported) stream.configure(undefined, displayHz);
+      }
+    }
+  };
+  hzProbeRaf = win.requestAnimationFrame(sampleHz);
 });
 onBeforeUnmount(() => {
   alive = false;
@@ -815,6 +871,9 @@ onBeforeUnmount(() => {
   resize?.disconnect();
   if (animation) cancelAnimationFrame(animation);
   if (binaryRaf) cancelAnimationFrame(binaryRaf);
+  if (hzProbeRaf) (body.value?.ownerDocument.defaultView ?? window).cancelAnimationFrame(hzProbeRaf);
+  slotRowsRefs.length = 0;
+  slotCellsCache.length = 0;
 });
 </script>
 

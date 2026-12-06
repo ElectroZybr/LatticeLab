@@ -139,6 +139,8 @@ private:
         std::optional<Lattice::Object> deferredPatch;
         std::string deferredKeys;
         std::string deferredWhere;
+
+        bool empty() const noexcept { return rows.empty() && unapplied.empty() && !deferredPatch; }
     };
     std::unordered_map<Lattice::NodeId, TableOverride> tableOverrides_;
     struct Baseline {

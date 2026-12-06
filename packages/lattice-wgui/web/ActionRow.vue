@@ -40,7 +40,7 @@ function onRowKeydown(event) {
 <template>
   <div class="row action wgui-field wgui-row" :data-export-id="entry.id" :tabindex="tabStop ? 0 : -1"
     @keydown="onRowKeydown">
-    <button data-focus-slot="action" :disabled="busy" @click="run">{{ entry.name }}</button>
+    <button data-focus-slot="action" :title="entry.name" :disabled="busy" @click="run">{{ entry.name }}</button>
     <div class="arguments">
       <input v-for="(argument, index) in entry.arguments" :key="argument.name" v-model="texts[index]"
         :placeholder="argument.name" :aria-label="argument.name" />

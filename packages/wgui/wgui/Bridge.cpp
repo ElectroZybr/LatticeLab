@@ -2319,7 +2319,8 @@ std::chrono::steady_clock::duration Bridge::period() const {
 
 void Bridge::tick() {
     const auto start = Clock::now();
-    if ((state_->locales || state_->bars || state_->icons) && start >= state_->nextLocalePoll) {
+    if (!state_->clients.empty() && (state_->locales || state_->bars || state_->icons) &&
+        start >= state_->nextLocalePoll) {
         state_->nextLocalePoll = start + LocalePollPeriod;
         bool reloaded = state_->locales && state_->locales->poll();
         if (state_->bars && state_->bars->poll()) reloaded = true;

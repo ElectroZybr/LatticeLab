@@ -27,10 +27,13 @@
 #include <pty.h>
 #endif
 
+extern char** environ;
+
 namespace TerminalWgui::Platform {
 
 class Pty;
 using Error = Lattice::Exception<Pty>;
+constexpr size_t MaxReadPerTick = 64 * 1024;
 
 inline std::string defaultShell() {
     if (const char* env = std::getenv("SHELL"); env && *env && ::access(env, X_OK) == 0) return env;
@@ -52,25 +55,38 @@ inline std::filesystem::path applicationDirectory() {
 #endif
 }
 
-inline void prependPath(const std::filesystem::path& dir) {
-    if (dir.empty()) return;
-    const std::string entry = dir.string();
-    const char* current = std::getenv("PATH");
-    if (!current || !*current) {
-        ::setenv("PATH", entry.c_str(), 1);
-        return;
+inline std::vector<std::string> buildChildEnvironment(const std::filesystem::path& appDir) {
+    std::vector<std::string> env;
+    const std::string entry = appDir.empty() ? std::string{} : appDir.string();
+    bool sawPath = false;
+    for (char** p = ::environ; p && *p; ++p) {
+        std::string_view item(*p);
+        if (item.starts_with("TERM=") || item.starts_with("COLORTERM=")) continue;
+        if (!entry.empty() && item.starts_with("PATH=")) {
+            sawPath = true;
+            const std::string_view value = item.substr(5);
+            bool already = false;
+            size_t pos = 0;
+            while (pos <= value.size()) {
+                const size_t next = value.find(':', pos);
+                const auto segment =
+                    value.substr(pos, next == std::string_view::npos ? value.size() - pos : next - pos);
+                if (segment == entry) {
+                    already = true;
+                    break;
+                }
+                if (next == std::string_view::npos) break;
+                pos = next + 1;
+            }
+            env.push_back(already ? std::string(item) : ("PATH=" + entry + ":" + std::string(value)));
+            continue;
+        }
+        env.emplace_back(item);
     }
-    const std::string_view view(current);
-    size_t pos = 0;
-    while (pos <= view.size()) {
-        const size_t next = view.find(':', pos);
-        const auto segment = view.substr(pos, next == std::string_view::npos ? view.size() - pos : next - pos);
-        if (segment == entry) return;
-        if (next == std::string_view::npos) break;
-        pos = next + 1;
-    }
-    const std::string updated = entry + ":" + current;
-    ::setenv("PATH", updated.c_str(), 1);
+    if (!sawPath && !entry.empty()) env.push_back("PATH=" + entry);
+    env.emplace_back("TERM=xterm-256color");
+    env.emplace_back("COLORTERM=truecolor");
+    return env;
 }
 
 class Pty final {
@@ -104,7 +120,20 @@ public:
         const int statusFlags = ::fcntl(master, F_GETFL, 0);
         if (statusFlags >= 0) ::fcntl(master, F_SETFL, statusFlags | O_NONBLOCK);
 
-        const auto appDir = applicationDirectory();
+        // Prepare argv and envp before fork() so the child performs only async-signal-safe calls.
+        auto envStorage = buildChildEnvironment(applicationDirectory());
+        std::vector<char*> envp;
+        envp.reserve(envStorage.size() + 1);
+        for (auto& item : envStorage) envp.push_back(item.data());
+        envp.push_back(nullptr);
+
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 2);
+        argv.push_back(const_cast<char*>(program.c_str()));
+        for (const auto& arg : args) argv.push_back(const_cast<char*>(arg.c_str()));
+        argv.push_back(nullptr);
+
+        const char* cwdPath = cwd.empty() ? nullptr : cwd.c_str();
         const pid_t pid = ::fork();
         if (pid < 0) {
             const int err = errno;
@@ -128,17 +157,9 @@ public:
             for (int sig : {SIGINT, SIGQUIT, SIGTERM, SIGHUP, SIGPIPE, SIGTSTP, SIGTTIN, SIGTTOU})
                 ::signal(sig, SIG_DFL);
 
-            ::setenv("TERM", "xterm-256color", 1);
-            ::setenv("COLORTERM", "truecolor", 1);
-            prependPath(appDir);
+            if (cwdPath && ::chdir(cwdPath) != 0) ::_exit(126);
 
-            if (!cwd.empty()) ::chdir(cwd.c_str());
-
-            std::vector<char*> argv;
-            argv.reserve(args.size() + 2);
-            argv.push_back(const_cast<char*>(program.c_str()));
-            for (const auto& arg : args) argv.push_back(const_cast<char*>(arg.c_str()));
-            argv.push_back(nullptr);
+            ::environ = envp.data();
             ::execvp(program.c_str(), argv.data());
             ::_exit(127);
         }
@@ -178,18 +199,17 @@ public:
         if (master_ < 0) return output;
 
         std::array<char, 16384> buffer{};
-        while (true) {
-            const ssize_t n = ::read(master_, buffer.data(), buffer.size());
+        while (output.size() < MaxReadPerTick) {
+            const size_t want = std::min(buffer.size(), MaxReadPerTick - output.size());
+            const ssize_t n = ::read(master_, buffer.data(), want);
             if (n > 0) {
                 output.append(buffer.data(), static_cast<size_t>(n));
                 continue;
             }
-            if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
-                if (errno == EINTR) continue;
-                ::close(master_);
-                master_ = -1;
-                break;
-            }
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) break;
+            ::close(master_);
+            master_ = -1;
             break;
         }
         reap();
@@ -211,14 +231,9 @@ public:
         }
         if (pid_ > 0 && !exited_) {
             ::kill(-pid_, SIGHUP);
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
-            while (!reap() && std::chrono::steady_clock::now() < deadline)
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            if (!exited_) {
+            if (!reap()) {
                 ::kill(-pid_, SIGKILL);
-                int status = 0;
-                while (::waitpid(pid_, &status, 0) < 0 && errno == EINTR) {}
-                recordStatus(status);
+                reap();
             }
         }
         pid_ = -1;

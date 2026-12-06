@@ -78,6 +78,8 @@
   width: var(--tree-step); margin-inline-end: 4px; border-radius: 3px;
 }
 .tree-row span.twisty { display: grid; place-items: center; color: var(--text-secondary); }
+.tree-row button.twisty { background: transparent; }
+.tree-row button.twisty:hover { color: var(--text); }
 .tree-row .twisty.open svg { transform: rotate(90deg); }
 .tree-row .twisty.open::after {
   content: ""; position: absolute; inset: calc(50% + 6px) auto 0 50%; border-left: 1px solid var(--tree-line);
@@ -109,16 +111,18 @@
 .inspector-save-error { width: 100%; margin: 2px 0 0; font-size: 11.5px; color: var(--danger); }
 .inspector { container-type: inline-size; overflow-x: hidden; }
 .inspector:has(> .inspector-table) { overflow-x: auto; }
-.inspector-params {
+:is(.inspector-params, .inspector-actions) {
   display: grid;
-  grid-template-columns: fit-content(min(40%, 22ch)) minmax(0, max-content) minmax(0, 1fr);
   column-gap: var(--field-column-gap);
 }
-.inspector-params > * { grid-column: 1 / -1; }
-.inspector .inspector-params > .row { grid-template-columns: subgrid; }
+.inspector-params { grid-template-columns: fit-content(min(40%, 22ch)) minmax(0, max-content) minmax(0, 1fr); }
+.inspector-actions { grid-template-columns: fit-content(min(50%, 22ch)) minmax(0, 1fr); }
+:is(.inspector-params, .inspector-actions) > * { grid-column: 1 / -1; }
+.inspector :is(.inspector-params, .inspector-actions) > .row { grid-template-columns: subgrid; }
 .inspector-params .param-label { grid-column: 1; }
 .inspector-params .value { grid-column: 2; }
-.row.action { grid-template-columns: max-content minmax(0, max-content); margin-bottom: 5px; }
+.row.action { margin-bottom: 5px; }
+.inspector-actions .action > button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .error, .row .readonly { grid-column: 1 / -1; }
 .row .param-label { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
 .row .param-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
@@ -140,7 +144,7 @@
 .row .value { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .row .value > :not(.param-action) { flex: 1; min-width: 0; }
 .row .value > input[type="checkbox"] { flex: 0 0 auto; margin: 0 auto; }
-.row .param-action { display: grid; place-items: center; flex: 0 0 24px; }
+.row .param-action { display: grid; place-items: center; flex: none; inline-size: 24px; }
 .row .revert, .floating-panel-header .revert {
   padding: 0 6px; min-height: 22px; color: var(--warning);
 }
@@ -170,7 +174,8 @@
 }
 .inspector-params .value > :not(.param-action, .number-settings) { flex: 0 1 auto; max-inline-size: 100%; }
 .inspector-params .value > input[type="text"] { box-sizing: border-box; inline-size: 26ch; }
-.inspector-params .value :is(.number-drag, .number-slider, .wgui-select) { inline-size: 14ch; min-inline-size: 0; }
+.inspector-params .value :is(.number-drag, .number-slider) { inline-size: 14ch; min-inline-size: 0; }
+.inspector-params .value > .wgui-select { inline-size: max-content; }
 .inspector-params .value :is(.vector, .range) > .number-drag { flex: 0 1 auto; }
 .inspector-params .value > .color { inline-size: calc(12ch + 34px); }
 

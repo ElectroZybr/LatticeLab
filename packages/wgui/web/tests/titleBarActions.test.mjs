@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { actionAvailable, combineWindowTitleBar, resolveActionArgs, resolveTitleBar } from "../src/titleBarActions.js";
+import { actionAvailable, collectBarWidgets, combineWindowTitleBar, resolveActionArgs, resolveTitleBar } from "../src/titleBarActions.js";
 
 test("resolveActionArgs substitutes header and selection placeholders while keeping literals", () => {
   const context = {
@@ -37,22 +37,20 @@ test("actionAvailable respects undefined, booleans, and positive counts", () => 
   assert.equal(actionAvailable(10, 2), true);
 });
 
-test("resolveTitleBar resolves zoned widgets and legacy flat bars", () => {
+test("resolveTitleBar and collectBarWidgets handle zoned bars", () => {
   const widgetView = { template: "<div />" };
-  const resolvedZoned = resolveTitleBar(
-    {
-      zones: {
-        left: [{ id: 1, kind: "category", label: "menu.file" }],
-        center: [
-          { id: 2, kind: "action", label: "undo" },
-          { id: 3, kind: "widget" },
-          { id: 99, kind: "widget" },
-        ],
-        right: [{ id: 4, kind: "action", label: "window.close", tone: "danger" }],
-      },
+  const raw = {
+    zones: {
+      left: [{ id: 1, kind: "category", label: "menu.file" }],
+      center: [
+        { id: 2, kind: "action", label: "undo" },
+        { id: 3, kind: "widget", implementation: "Lattice-wgui::TreeSearch", web: "packages/lattice-wgui/web", widgetKind: "tree-search" },
+        { id: 99, kind: "widget", implementation: "Missing::Widget", web: "packages/missing/web", widgetKind: "missing" },
+      ],
+      right: [{ id: 4, kind: "action", label: "window.close", tone: "danger" }],
     },
-    { 3: { kind: "tree-search", packageName: "Lattice-wgui", view: widgetView } },
-  );
+  };
+  const resolvedZoned = resolveTitleBar(raw, { 3: { kind: "tree-search", packageName: "Lattice-wgui", view: widgetView } });
   assert.equal(resolvedZoned.hasItems, true);
   assert.equal(resolvedZoned.zones.left.length, 1);
   assert.equal(resolvedZoned.zones.center.length, 2);
@@ -64,19 +62,12 @@ test("resolveTitleBar resolves zoned widgets and legacy flat bars", () => {
     view: widgetView,
   });
   assert.equal(resolvedZoned.zones.right[0].tone, "danger");
-
-  const legacy = resolveTitleBar(
-    {
-      categories: [{ id: 10, label: "menu.view" }],
-      actions: [{ id: 11, kind: "action", label: "undo" }],
-      widgets: [{ id: 3 }],
-    },
-    { 3: { kind: "tree-search", packageName: "Lattice-wgui", view: widgetView } },
-  );
-  assert.equal(legacy.zones.left[0].kind, "category");
-  assert.equal(legacy.zones.center.length, 2);
-  assert.equal(legacy.zones.right.length, 0);
+  assert.deepEqual(collectBarWidgets(raw), [
+    { id: 3, implementation: "Lattice-wgui::TreeSearch", web: "packages/lattice-wgui/web", kind: "tree-search" },
+    { id: 99, implementation: "Missing::Widget", web: "packages/missing/web", kind: "missing" },
+  ]);
   assert.equal(resolveTitleBar(null, {}), null);
+  assert.equal(resolveTitleBar({}, {}), null);
 });
 
 test("combineWindowTitleBar merges default window bar zones with own window bar", () => {

@@ -24,11 +24,20 @@ namespace TerminalWgui::Platform {
 
 class Pty;
 using Error = Lattice::Exception<Pty>;
+constexpr size_t MaxReadPerTick = 64 * 1024;
 
 inline std::wstring widen(std::string_view text) {
     if (text.empty()) return {};
     std::wstring result(MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), result.data(), int(result.size()));
+    return result;
+}
+
+inline std::string narrow(std::wstring_view text) {
+    if (text.empty()) return {};
+    std::string result(WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0, nullptr, nullptr),
+                       '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), result.data(), int(result.size()), nullptr, nullptr);
     return result;
 }
 
@@ -44,7 +53,7 @@ inline std::string defaultShell() {
         const DWORD len = SearchPathW(nullptr, candidate, nullptr, DWORD(found.size()), found.data(), nullptr);
         if (len > 0 && len < found.size()) {
             found.resize(len);
-            return std::filesystem::path(found).string();
+            return narrow(found);
         }
     }
     if (const char* comspec = std::getenv("COMSPEC"); comspec && *comspec) return comspec;
@@ -189,7 +198,7 @@ public:
         std::string output;
         if (!outRead_) return output;
         std::array<char, 16384> buffer{};
-        while (true) {
+        while (output.size() < MaxReadPerTick) {
             DWORD available = 0;
             if (!PeekNamedPipe(outRead_, nullptr, 0, nullptr, &available, nullptr)) {
                 CloseHandle(outRead_);
@@ -197,10 +206,9 @@ public:
                 break;
             }
             if (available == 0) break;
+            const size_t want = std::min({size_t(available), buffer.size(), MaxReadPerTick - output.size()});
             DWORD readCount = 0;
-            if (!ReadFile(outRead_, buffer.data(), static_cast<DWORD>(std::min<size_t>(available, buffer.size())),
-                          &readCount, nullptr) ||
-                readCount == 0)
+            if (!ReadFile(outRead_, buffer.data(), static_cast<DWORD>(want), &readCount, nullptr) || readCount == 0)
                 break;
             output.append(buffer.data(), readCount);
         }
@@ -229,9 +237,9 @@ public:
             outRead_ = nullptr;
         }
         if (process_) {
-            if (!exited_ && WaitForSingleObject(process_, 100) != WAIT_OBJECT_0) {
+            if (!exited_ && WaitForSingleObject(process_, 10) != WAIT_OBJECT_0) {
                 TerminateProcess(process_, 1);
-                WaitForSingleObject(process_, INFINITE);
+                WaitForSingleObject(process_, 50);
             }
             reap();
             CloseHandle(process_);
@@ -247,6 +255,7 @@ private:
         const LPWCH current = GetEnvironmentStringsW();
         for (LPCWSTR entry = current; entry && *entry; entry += wcslen(entry) + 1) {
             std::wstring item(entry);
+            if (_wcsnicmp(item.c_str(), L"TERM=", 5) == 0 || _wcsnicmp(item.c_str(), L"COLORTERM=", 10) == 0) continue;
             if (!appDir.empty() && _wcsnicmp(item.c_str(), L"PATH=", 5) == 0) {
                 sawPath = true;
                 if (item.find(appDir) == std::wstring::npos) item = L"PATH=" + appDir + L";" + item.substr(5);
