@@ -42,6 +42,7 @@ void SceneFrames::switchPath(bool shared) {
     ++epoch_;
     ready_ = false;
     fresh_ = true;
+    lastHanded_ = {};
 }
 
 bool SceneFrames::share(bool enable) {
@@ -55,12 +56,11 @@ void SceneFrames::released(uint32_t buffer) {
 
 void SceneFrames::count(Clock::time_point now) {
     everHanded_ = true;
-    ++handed_;
-    if (now - second_ >= std::chrono::seconds(1)) {
-        fps = handed_ / std::chrono::duration<double>(now - second_).count();
-        second_ = now;
-        handed_ = 0;
+    if (lastHanded_ != Clock::time_point{}) {
+        const double dt = std::chrono::duration<double>(now - lastHanded_).count();
+        if (dt > 0.0) fps = 1.0 / dt;
     }
+    lastHanded_ = now;
 }
 
 // The rendered texture into a free shared buffer on the GPU; the frame is handed once its fence is signaled.

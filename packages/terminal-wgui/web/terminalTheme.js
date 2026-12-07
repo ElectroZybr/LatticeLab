@@ -42,7 +42,7 @@ function parseFontSize(raw, fallback = 13) {
   return Number.isFinite(numeric) && numeric >= 8 && numeric <= 48 ? numeric : fallback;
 }
 
-export function buildTerminalTheme(readProp) {
+export function buildTerminalTheme(readProp, selection) {
   const read = typeof readProp === "function" ? readProp : (name) => readProp?.[name] ?? "";
   const bg = pickColor(read, ["--bg", "--palette-bg"], "#1b1b1f");
   const light = isLightColor(bg) || read("color-scheme")?.trim() === "light";
@@ -67,8 +67,8 @@ export function buildTerminalTheme(readProp) {
       foreground: fg,
       cursor: accent,
       cursorAccent: bg,
-      selectionBackground: withAlpha(accent, light ? 0.25 : 0.3, "rgba(66, 184, 131, 0.3)"),
-      selectionInactiveBackground: withAlpha(accent, 0.16, "rgba(66, 184, 131, 0.16)"),
+      selectionBackground: selection.backgroundColor,
+      selectionForeground: selection.color,
       scrollbarSliderBackground: withAlpha(fg, 0.23, "rgba(230, 237, 243, 0.23)"),
       scrollbarSliderHoverBackground: withAlpha(fg, 0.23, "rgba(230, 237, 243, 0.23)"),
       scrollbarSliderActiveBackground: withAlpha(fg, 0.23, "rgba(230, 237, 243, 0.23)"),

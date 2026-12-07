@@ -32,7 +32,7 @@ public:
     std::string delivery = "shared"; // shared: in GPU buffers when the page and the OS can, else copied; copy: copied
     int64_t drawn = 0;               // frames read back or shared
     double frameMs = 0;              // the last one: from drawing to its pixels on the host
-    double fps = 0;                  // frames handed out in the last second
+    double fps = 0;                  // instantaneous rate from the interval between the last two handed frames
 
 private:
     using Clock = std::chrono::steady_clock;
@@ -59,6 +59,5 @@ private:
     uint64_t epoch_ = 0; // frames drawn before the last resize are dropped
     bool fresh_ = false; // no frame handed since the last resize
     bool everHanded_ = false;
-    Clock::time_point second_{};
-    int handed_ = 0;
+    Clock::time_point lastHanded_{};
 };

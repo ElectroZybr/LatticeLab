@@ -149,6 +149,7 @@
 }
 
 .xterm .xterm-accessibility-tree:not(.debug) *::selection {
+  background-color: transparent;
   color: transparent;
 }
 
@@ -187,6 +188,12 @@
 .xterm-overline.xterm-underline-4 { text-decoration: overline dotted underline; }
 .xterm-overline.xterm-underline-5 { text-decoration: overline dashed underline; }
 .xterm-strikethrough { text-decoration: line-through; }
+
+/* xterm marks selected cells so they stack above the selection background. */
+.xterm-decoration-top {
+  position: relative;
+  z-index: 2;
+}
 
 .xterm .xterm-scrollable-element > .scrollbar {
   cursor: default;

@@ -20,6 +20,8 @@
 
     --text-secondary: color-mix(in srgb, var(--text) 70%, transparent);
     --text-muted: color-mix(in srgb, var(--text) 44%, transparent);
+    --text-selection: var(--palette-a2, var(--heading));
+    --text-selection-opacity: 88%;
 
     --accent-hover: oklch(from var(--accent) calc(l + 0.04) calc(c * 1.06) h);
     --accent-dim: color-mix(in srgb, var(--accent) 7%, transparent);
@@ -52,6 +54,11 @@
   }
 
   html, body, #root { background: var(--bg-secondary); color: var(--text); }
+  ::selection {
+    background-color: color-mix(in srgb, var(--text-selection) var(--text-selection-opacity), transparent);
+    color: #000;
+    color: contrast-color(color-mix(in srgb, var(--text-selection) var(--text-selection-opacity), var(--bg)));
+  }
   button, input, select, textarea { font: inherit; color: inherit; }
   button {
     box-sizing: border-box; background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 3px 12px;

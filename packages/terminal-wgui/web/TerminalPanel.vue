@@ -49,16 +49,28 @@ let stream = null;
 let resizeObserver = null;
 let customTitle = false;
 
-function readDocumentStyle(name) {
-  const doc = rootRef.value?.ownerDocument ?? document;
-  const view = doc.defaultView ?? window;
-  const styles = view.getComputedStyle(doc.documentElement);
-  return styles.getPropertyValue(name);
+function readTerminalTheme() {
+  const doc = rootRef.value.ownerDocument;
+  const { documentElement, defaultView } = doc;
+  const styles = defaultView.getComputedStyle(documentElement);
+  const selection = defaultView.getComputedStyle(documentElement, "::selection");
+  let { backgroundColor } = selection;
+  // xterm accepts alpha in rgba(), while Chromium serializes color-mix() as color(srgb ...).
+  const canvas = doc.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext("2d");
+  if (context) {
+    context.fillStyle = backgroundColor;
+    context.fillRect(0, 0, 1, 1);
+    const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+    backgroundColor = `rgba(${red}, ${green}, ${blue}, ${alpha / 255})`;
+  }
+  return buildTerminalTheme((name) => styles.getPropertyValue(name), { backgroundColor, color: selection.color });
 }
 
 function applyTheme() {
   if (!term || !rootRef.value) return;
-  const next = buildTerminalTheme(readDocumentStyle);
+  const next = readTerminalTheme();
   term.options.theme = next.theme;
   term.options.fontFamily = next.fontFamily;
   term.options.fontSize = next.fontSize;
@@ -172,7 +184,7 @@ watch(streamNode, async (id) => {
 }, { immediate: true });
 
 onMounted(() => {
-  const initialTheme = buildTerminalTheme(readDocumentStyle);
+  const initialTheme = readTerminalTheme();
   term = new Terminal({
     cursorBlink: true,
     allowProposedApi: false,

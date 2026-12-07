@@ -14,13 +14,14 @@ test("buildTerminalTheme maps dark and light Theme CSS variables to xterm option
     "--danger": "#f38ba8",
     "--palette-mut": "#6c7086",
     "--font-mono": '"JetBrains Mono", monospace',
-  });
+  }, { backgroundColor: "rgba(116, 199, 236, 0.88)", color: "rgb(0, 0, 0)" });
   assert.equal(dark.theme.background, "#1e1e2e");
   assert.equal(dark.theme.foreground, "#cdd6f4");
   assert.equal(dark.theme.cursor, "#89b4fa");
   assert.equal(dark.theme.red, "#f38ba8");
   assert.equal(dark.theme.green, "#a6e3a1");
-  assert.equal(dark.theme.selectionBackground, "rgba(137, 180, 250, 0.3)");
+  assert.equal(dark.theme.selectionBackground, "rgba(116, 199, 236, 0.88)");
+  assert.equal(dark.theme.selectionForeground, "rgb(0, 0, 0)");
   assert.equal(dark.fontFamily, '"JetBrains Mono", monospace');
 
   const light = buildTerminalTheme({
@@ -30,9 +31,10 @@ test("buildTerminalTheme maps dark and light Theme CSS variables to xterm option
     "--danger": "#d20f39",
     "--ok": "#40a02b",
     "color-scheme": "light",
-  });
+  }, { backgroundColor: "rgba(7, 102, 120, 0.88)", color: "rgb(255, 255, 255)" });
   assert.equal(light.theme.background, "#eff1f5");
   assert.equal(light.theme.foreground, "#4c4f69");
-  assert.equal(light.theme.selectionBackground, "rgba(30, 102, 245, 0.25)");
+  assert.equal(light.theme.selectionBackground, "rgba(7, 102, 120, 0.88)");
+  assert.equal(light.theme.selectionForeground, "rgb(255, 255, 255)");
   assert.equal(light.theme.black, "#24292f");
 });
