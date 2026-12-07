@@ -1,0 +1,9 @@
+[messages]
+title = "Terminal"
+"context.copy" = "Copy"
+"context.paste" = "Paste"
+"context.select_all" = "Select All"
+"context.clear" = "Clear"
+"context.restart" = "Restart Shell"
+"closed.message" = "Shell exited (code {code})"
+"closed.restart" = "Restart"

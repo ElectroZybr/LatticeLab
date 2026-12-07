@@ -8,19 +8,18 @@
 
 #include "RenderPipeline.hpp"
 #include "RenderTypes.hpp"
-#include "Surface.hpp"
 
-/// A render pass into an acquired surface, recorded into a command list. Begins on
+/// A render pass into a color target, recorded into a command list. Begins on
 /// construction, ends with end() or on destruction; the list submits after it ends.
 class RenderPass final {
 public:
-    /// `depth`: optional depth target of the surface size, cleared to 1. `timestamps`:
-    /// GPU time of the pass (Wgpu::Timer::renderPass), optional.
-    RenderPass(Wgpu::CommandList& commands, Surface& surface, Color clear, Wgpu::Texture* depth = nullptr,
-               const WGPURenderPassTimestampWrites* timestamps = nullptr);
+    /// Into an acquired frame (FrameTarget). `depth`: optional depth target of the frame size,
+    /// cleared to 1. `timestamps`: GPU time of the pass (Wgpu::Timer::renderPass), optional.
+    RenderPass(Wgpu::CommandList& commands, WGPUTextureView target, Color clear, Wgpu::Texture* depth = nullptr,
+               const WGPUPassTimestampWrites* timestamps = nullptr);
     /// Into a texture (RenderAttachment) instead of a window: captures and benchmarks.
     RenderPass(Wgpu::CommandList& commands, Wgpu::Texture& target, Color clear, Wgpu::Texture* depth = nullptr,
-               const WGPURenderPassTimestampWrites* timestamps = nullptr);
+               const WGPUPassTimestampWrites* timestamps = nullptr);
     ~RenderPass();
     RenderPass(const RenderPass&) = delete;
     RenderPass& operator=(const RenderPass&) = delete;
@@ -36,8 +35,7 @@ public:
     void keepAlive(std::shared_ptr<const void> pin) { commands_.keepAlive(std::move(pin)); }
 
 private:
-    void begin(WGPUTextureView target, Color clear, Wgpu::Texture* depth,
-               const WGPURenderPassTimestampWrites* timestamps);
+    void begin(WGPUTextureView target, Color clear, Wgpu::Texture* depth, const WGPUPassTimestampWrites* timestamps);
     void requireActive() const;
 
     Wgpu::CommandList& commands_;

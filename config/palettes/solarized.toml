@@ -1,0 +1,14 @@
+# Solarized dark (ethanschoonover.com/solarized).
+[Theme.palette]
+bg    = "#002b36"
+light = "#93a1a1"
+acc   = "#2aa198"
+h     = "#268bd2 bold"
+h2    = "#6c71c4 bold"
+a     = "#d33682"
+a2    = "#268bd2"
+ok    = "#859900"
+wrn   = "#b58900"
+err   = "#dc322f"
+mut   = "#586e75"
+mut2  = "#657b83 dim"

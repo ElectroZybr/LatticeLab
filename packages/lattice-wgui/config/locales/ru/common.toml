@@ -1,0 +1,4 @@
+[messages]
+loading = "Загрузка…"
+"package.revert_title" = "Вернуть состояние из конфигурации"
+"package.revert_aria" = "Вернуть из конфигурации"

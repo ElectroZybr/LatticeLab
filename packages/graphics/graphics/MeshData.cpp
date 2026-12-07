@@ -8,7 +8,9 @@
 
 #include <glm/geometric.hpp>
 
-std::vector<MeshEdge> meshEdges(const MeshData& mesh) {
+namespace {
+
+std::vector<uint32_t> weldVertices(const MeshData& mesh) {
     std::map<std::tuple<long, long, long>, uint32_t> welded;
     std::vector<uint32_t> weld(mesh.vertices.size());
     for (size_t i = 0; i < mesh.vertices.size(); ++i) {
@@ -17,8 +19,20 @@ std::vector<MeshEdge> meshEdges(const MeshData& mesh) {
                       .first->second;
     }
 
+    return weld;
+}
+
+}
+
+std::vector<MeshEdge> meshEdges(const MeshData& mesh) {
+    const auto weld = weldVertices(mesh);
     std::map<std::pair<uint32_t, uint32_t>, size_t> index;
-    std::vector<MeshEdge> edges;
+    struct Adjacent {
+        uint32_t a, b;
+        glm::vec3 first;
+        std::optional<glm::vec3> second;
+    };
+    std::vector<Adjacent> adjacent;
     for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
         const glm::vec3 a = mesh.vertices[mesh.indices[t]].position;
         const glm::vec3 b = mesh.vertices[mesh.indices[t + 1]].position;
@@ -29,12 +43,20 @@ std::vector<MeshEdge> meshEdges(const MeshData& mesh) {
         for (size_t k = 0; k < 3; ++k) {
             const uint32_t u = mesh.indices[t + k], v = mesh.indices[t + (k + 1) % 3];
             const auto key = std::minmax(weld[u], weld[v]);
-            const auto [found, added] = index.try_emplace(key, edges.size());
+            const auto [found, added] = index.try_emplace(key, adjacent.size());
             if (added)
-                edges.push_back({.a = u, .b = v, .first = normal, .second = glm::vec4(0.0f)});
-            else if (edges[found->second].second.w == 0.0f)
-                edges[found->second].second = normal;
+                adjacent.push_back({u, v, glm::vec3(normal), {}});
+            else if (!adjacent[found->second].second)
+                adjacent[found->second].second = glm::vec3(normal);
         }
+    }
+    std::vector<MeshEdge> edges;
+    for (const auto& e : adjacent) {
+        const glm::vec3 a = mesh.vertices[e.a].position, b = mesh.vertices[e.b].position;
+        edges.push_back({.first = a,
+                         .second = b,
+                         .end = glm::length(b - a),
+                         .cosine = e.second ? glm::dot(e.first, *e.second) : -1.0f});
     }
     return edges;
 }

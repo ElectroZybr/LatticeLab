@@ -1,0 +1,29 @@
+/* Compact: more on the screen — smaller type, lower rows and tabs, tight paddings. */
+:root {
+  font-size: 12px;
+  --radius: 6px;
+  --titlebar-height: 26px;
+  --panel-padding-block: 8px;
+  --panel-padding-inline: 10px;
+  --panel-section-gap: 10px;
+  --panel-control-gap: 4px;
+  --panel-title-font-size: calc(1rem + 2px);
+  --field-height: 24px;
+  --field-column-gap: 8px;
+  --field-row-gap: 2px;
+  --list-row-height: 21px;
+  --list-row-font-size: calc(1rem - 1px);
+}
+.dockview-theme-abyss {
+  --dv-tabs-and-actions-container-height: 24px;
+  --dv-tabs-and-actions-container-font-size: 11px;
+}
+.tabs-icons { --dv-tabs-and-actions-container-height: 30px; }
+.tabs-icons .panel-tab { width: 30px; height: 30px; }
+.tabs-icons .panel-tab-icon { width: 15px; height: 15px; }
+.panel-tab { padding-inline: 8px; gap: 4px; }
+@layer wgui-base {
+  button { padding: 2px 8px; }
+  input[type="text"], input:not([type]), select { padding: 2px 6px; }
+  .menu button { padding: 2px 7px; }
+}

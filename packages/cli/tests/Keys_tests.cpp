@@ -1,11 +1,15 @@
 #include <lattice-test/Tests.hpp>
 // Keys, their bindings and the input line, without a terminal.
+#include <chrono>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 #include <cli/KeyBindings.hpp>
 #include <cli/Keys.hpp>
 #include <cli/LineEditor.hpp>
+#include <stdio/TomlParser.hpp>
 
 using namespace Console;
 
@@ -42,24 +46,83 @@ TEST(Keys_namesFromConfig, Lattice::Fixture) {
     REQUIRE((!canonicalKey("Hyper+C") && !canonicalKey("Ctrl+Nope") && !canonicalKey("")), "not keys");
 }
 
-TEST(Keys_bindIntents, Lattice::Fixture) {
-    using Adapter = Lattice::ParamAdapter<KeyList>;
+TEST(Keys_bindIntentsAndTable, Lattice::Fixture) {
     KeyBindings keys;
     REQUIRE((keys.intents("Ctrl+C") == std::vector{Intent::Copy}), "Ctrl+C only copies");
-    REQUIRE(
-        (Adapter::get(keys.keys(Intent::DeleteWordBack)).get<std::string>() == "Ctrl+Backspace, Ctrl+W, Alt+Backspace"),
-        "a list reads as one line");
-    Adapter::set(keys.keys(Intent::Copy), Lattice::Value{std::string("ctrl+shift+c, F5")});
-    Adapter::set(keys.keys(Intent::Paste), Lattice::Value{Lattice::Array{Lattice::Value{std::string("Ctrl+P")}}});
-    Adapter::set(keys.keys(Intent::Clear), Lattice::Value{std::string("")});
-    REQUIRE((keys.intents("Ctrl+C").empty() && keys.intents("F5") == std::vector{Intent::Copy}), "rebound from a line");
+    REQUIRE((keys.rows() == IntentNames.size() && keys.columns() == 2), "fixed intent table");
+
+    const size_t deleteWordRow = size_t(Intent::DeleteWordBack);
+    REQUIRE((keys.column("verb").values<std::string>()[deleteWordRow] == "delete_word_back" &&
+             keys.column("triggers").values<std::string>()[deleteWordRow] == "Ctrl+Backspace, Ctrl+W, Alt+Backspace"),
+            "columns match intent defaults");
+
+    const size_t copyRow = size_t(Intent::Copy);
+    const std::string copyTriggers = "ctrl+shift+c, F5";
+    keys.write(1, copyRow, &copyTriggers, Lattice::tableType<std::string>());
+    REQUIRE((keys.intents("Ctrl+C").empty() && keys.intents("F5") == std::vector{Intent::Copy}),
+            "Table::write rebinds intent");
+    REQUIRE((keys.column("triggers").values<std::string>()[copyRow] == "Ctrl+Shift+C, F5"),
+            "Table::write canonicalizes triggers");
+    REQUIRE((keys.changes() == 1), "edit increments changes");
+
+    keys.edit("paste", "Ctrl+P");
+    keys.edit("clear", "");
     REQUIRE((keys.intents("Ctrl+P") == std::vector{Intent::Paste} && keys.intents("Ctrl+U").empty()),
-            "from a list; empty unbinds");
-    bool refused = false;
+            "edit action updates and unbinds");
+
+    bool refusedWrite = false;
     try {
-        Adapter::set(keys.keys(Intent::Cut), Lattice::Value{std::string("Ctrl+X, Ctrl+Nope")});
-    } catch (const std::exception&) { refused = true; }
-    REQUIRE((refused && keys.intents("Ctrl+X") == std::vector{Intent::Cut}), "a wrong key changes nothing");
+        const std::string bad = "Ctrl+X, Ctrl+Nope";
+        keys.write(1, size_t(Intent::Cut), &bad, Lattice::tableType<std::string>());
+    } catch (const std::exception&) { refusedWrite = true; }
+    REQUIRE((refusedWrite && keys.intents("Ctrl+X") == std::vector{Intent::Cut} &&
+             keys.column("triggers").values<std::string>()[size_t(Intent::Cut)] == "Ctrl+X"),
+            "invalid Table::write rolls back cell and keeps binding");
+
+    bool refusedVerbWrite = false;
+    try {
+        const std::string otherVerb = "other";
+        keys.write(0, copyRow, &otherVerb, Lattice::tableType<std::string>());
+    } catch (const std::exception&) { refusedVerbWrite = true; }
+    REQUIRE((refusedVerbWrite), "verb column is read-only");
+}
+
+TEST(Keys_presetRoundTrip, Lattice::Fixture) {
+    const auto temp = std::filesystem::temp_directory_path() /
+                      ("cli-binds-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(temp);
+    const auto preset = temp / "custom.toml";
+    const auto saved = temp / "saved.toml";
+    const auto broken = temp / "broken.toml";
+
+    std::ofstream(preset) << "[binds]\ncopy = \"Alt+C\"\npaste = [\"Ctrl+P\"]\nclear = \"\"\n";
+    std::ofstream(broken) << "[binds]\nunknown_intent = \"Ctrl+K\"\n";
+
+    TomlParser toml;
+    IOSubsystem io{{&toml}};
+    KeyBindings keys;
+
+    REQUIRE((keys.loadPreset(io, preset)), "preset with partial binds loads cleanly");
+    REQUIRE((keys.changes() == 0), "loadPreset resets change counter");
+    REQUIRE((keys.intents("Alt+C") == std::vector{Intent::Copy} &&
+             keys.intents("Ctrl+P") == std::vector{Intent::Paste} && keys.intents("Ctrl+U").empty() &&
+             keys.intents("Enter") == std::vector{Intent::Submit}),
+            "preset overrides listed intents and keeps unlisted defaults");
+
+    REQUIRE((!keys.loadPreset(io, broken)), "preset with unknown intent fails");
+    REQUIRE((keys.intents("Alt+C") == std::vector{Intent::Copy}), "failed preset keeps existing bindings");
+
+    keys.edit("cut", "Alt+X");
+    REQUIRE((keys.changes() == 1), "editing after loadPreset increments changes");
+    io.write(saved, keys.capture());
+
+    KeyBindings reloaded;
+    REQUIRE((reloaded.loadPreset(io, saved)), "captured CLI preset reloads");
+    REQUIRE((reloaded.intents("Alt+C") == std::vector{Intent::Copy} &&
+             reloaded.intents("Alt+X") == std::vector{Intent::Cut} && reloaded.intents("Ctrl+U").empty()),
+            "captured edits round-trip");
+
+    std::filesystem::remove_all(temp);
 }
 
 TEST(Keys_editLikeATextField, Lattice::Fixture) {

@@ -1,0 +1,4 @@
+[messages]
+terminal = "Terminal"
+new-terminal = "New terminal"
+restart = "Restart terminal"

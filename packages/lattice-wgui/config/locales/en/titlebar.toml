@@ -1,0 +1,5 @@
+[messages]
+tree = "Tree"
+inspector = "Inspector"
+packages = "Packages"
+package = "Package details"

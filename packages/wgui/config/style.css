@@ -1,0 +1,303 @@
+@layer wgui-vendor, wgui-base, wgui-panels;
+
+@layer wgui-base {
+  html, body, #root { height: 100%; margin: 0; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; }
+  input[type="text"], input[type="number"], input:not([type]), select, textarea { min-width: 0; }
+  .wgui-icon { flex: none; display: inline-block; vertical-align: middle; }
+  .wgui-icon-mask {
+    background-color: currentColor;
+    -webkit-mask-image: var(--wgui-icon-url);
+    mask-image: var(--wgui-icon-url);
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-position: center;
+    mask-position: center;
+    -webkit-mask-size: contain;
+    mask-size: contain;
+  }
+  .wgui-icon-image { object-fit: contain; user-select: none; }
+  /* The thumb follows a variable: Chromium does not repaint it for a :hover on the scrolling element itself. */
+  @property --scroll-thumb { syntax: "<color>"; inherits: true; initial-value: transparent; }
+
+  .workspace { position: relative; display: flex; flex-direction: column; height: 100%; }
+  :root { --scrollbar-size: 8px; }
+
+  :is(.workspace, .area-popout) {
+    --window-header-height: var(--titlebar-height);
+    /* Old panel bounds can overhang during a native resize. Keep them from changing the workspace viewport. */
+    overflow: clip;
+  }
+  .window-with-compact-header { --window-header-height: 24px; }
+  .window-without-header { --window-header-height: 0px; }
+  .titlebar {
+    position: relative; z-index: 2; display: grid; align-items: center; height: var(--window-header-height);
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(0, 1fr);
+    box-sizing: border-box; flex: none; -webkit-app-region: drag; user-select: none;
+  }
+  .titlebar-items { display: flex; align-items: center; min-inline-size: 0; block-size: 100%; -webkit-app-region: no-drag; }
+  .titlebar-left { grid-column: 1; justify-self: start; max-inline-size: 100%; }
+  .titlebar-center { grid-column: 2; }
+  .titlebar-right { grid-column: 3; justify-self: end; }
+  .titlebar-action {
+    display: inline-grid; place-items: center; flex: none; box-sizing: border-box;
+    block-size: 100%; min-inline-size: var(--window-header-height);
+    padding: 0 6px; border: 0; background: transparent; white-space: nowrap; cursor: pointer;
+  }
+  .titlebar-right > .titlebar-action,
+  .tab-window-controls .panel-header-action {
+    min-inline-size: var(--window-header-height); padding-inline: 0;
+  }
+  .tab-window-controls .panel-header-action {
+    min-inline-size: var(--dv-tabs-and-actions-container-height, 30px);
+  }
+  .titlebar-action + [data-wgui-package] { margin-inline-start: 6px; }
+  .titlebar-items > div[data-wgui-titlebar-item] {
+    display: flex; align-items: center; min-inline-size: 0; block-size: 100%;
+  }
+  .titlebar-menu { position: relative; block-size: 100%; min-inline-size: 0; }
+  .titlebar-menu-trigger {
+    display: inline-flex; align-items: center; gap: 5px;
+    block-size: 100%; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .titlebar-menu-list {
+    position: fixed; inset: auto; margin: 0; padding: 0; color: inherit; font: inherit;
+    width: max-content; min-width: min(172px, 100vw); max-width: min(300px, 100vw);
+    max-height: 100vh; box-sizing: border-box; overflow: auto;
+    -webkit-app-region: no-drag;
+  }
+  .titlebar-menu-list button {
+    display: flex; align-items: center; gap: 5px; width: 100%; min-block-size: var(--list-row-height);
+    text-align: start; box-sizing: border-box; cursor: pointer;
+  }
+  .titlebar-menu-action { display: flex; }
+  .titlebar-menu-action > button:first-child { flex: 1; min-inline-size: 0; }
+  .titlebar-menu-action > .titlebar-menu-add { flex: 0 0 28px; justify-content: center; }
+  .titlebar-menu-list :is(.titlebar-submenu-trigger > svg, .wgui-switch) { margin-inline-start: auto; flex: none; }
+  :is(.titlebar-submenu-trigger, .titlebar-menu-choice) > span {
+    min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .titlebar-choice-value { inline-size: 8em; max-inline-size: 55%; margin-inline-start: auto; text-align: end; }
+  .titlebar-menu-list .titlebar-choice-value + svg { margin-inline-start: 0; }
+  .titlebar > .window-controls { grid-column: 3; justify-self: end; }
+  .window-controls { display: flex; flex: none; height: 100%; -webkit-app-region: no-drag; }
+  .window-controls button { all: unset; display: grid; place-items: center; width: 40px; cursor: pointer; }
+  .dv-tabs-and-actions-container:has(.tab-window-controls) > .dv-void-container { min-width: 16px; }
+  .window-without-header:not(.dragging) .dv-tabs-and-actions-container:has(.tab-window-controls) > .dv-void-container { -webkit-app-region: drag; }
+
+  .stage { position: relative; z-index: 1; flex: 1; min-height: 0; }
+  .background-layer { position: absolute; inset: var(--window-header-height) 0 0 0; }
+  .dv-popout-window { z-index: 1; top: var(--window-header-height, var(--titlebar-height)) !important; height: calc(100% - var(--window-header-height, var(--titlebar-height))) !important; }
+  .popout-area-stage { position: absolute; inset: var(--window-header-height) 0 0; z-index: 2; pointer-events: none; }
+  .empty-window-open-panel { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); pointer-events: auto; }
+  .dragging .empty-window-open-panel { pointer-events: none; }
+  .area-popout .dv-popout-window > .dv-grid-view { position: absolute; inset: 0; }
+  .area-popout .dv-popout-window > .dv-grid-view :is(.dv-branch-node, .dv-split-view-container, .dv-view-container, .dv-view) { display: contents; }
+  .area-popout .dv-popout-window > .dv-grid-view .dv-sash-container { display: none; }
+  .area-popout .dv-popout-window .wgui-area-group {
+    position: absolute; left: var(--area-x); top: var(--area-y);
+    width: var(--area-w) !important; height: var(--area-h) !important;
+  }
+  .dock { position: absolute; inset: 0; }
+
+  .layered :is(.dock, .dv-popout-window), .layered :is(.dock, .dv-popout-window) :is(.dv-dockview, .dv-split-view-container, .dv-view, .dv-grid-view) { background: transparent; }
+  /* The scene under the grid gets the pointer through the empty places: only panels, sashes and menus take it. */
+  .layered:not(.dragging) .stage,
+  .layered:not(.dragging) :is(.dock, .dv-popout-window), .layered:not(.dragging) :is(.dock, .dv-popout-window) * { pointer-events: none; }
+  .layered:not(.dragging) :is(.dock, .dv-popout-window) :is(.dv-groupview, .dv-groupview *, .dv-sash, .dv-resize-container, .dv-resize-container *, .dv-context-menu, .dv-context-menu *) { pointer-events: auto; }
+
+  /* The sash stays easy to grab; only a thin line in its middle lights up. */
+  .dv-sash:not(.dv-disabled)::after { content: ""; position: absolute; }
+  .dv-horizontal > .dv-sash-container > .dv-sash:not(.dv-disabled)::after { top: 0; bottom: 0; left: 1px; width: 2px; }
+  .dv-vertical > .dv-sash-container > .dv-sash:not(.dv-disabled)::after { left: 0; right: 0; top: 1px; height: 2px; }
+  .dv-groupview.background-hole { box-shadow: none; --dv-group-view-background-color: transparent; background: transparent; }
+  .dv-groupview.background-hole .dv-content-container, .dv-groupview.background-hole .dv-vue-part { background: transparent; }
+  .layered:not(.dragging) :is(.dock, .dv-popout-window) :is(.background-hole, .background-hole *) { pointer-events: none; }
+  .dv-groupview { position: relative; }
+  .wgui-panel:focus, .scene:focus { outline: none; }
+  .dv-tab { position: relative; padding: 0; }
+  /* Dockview pads a tab by its header position; the padding belongs to .panel-tab. */
+  .dv-groupview .dv-tabs-container .dv-tab { padding: 0; }
+  .panel-tab { position: relative; display: flex; align-items: center; height: 100%; box-sizing: border-box; white-space: nowrap; }
+  .panel-tab:focus { outline: none; }
+  .panel-tab[data-wgui-panel="terminal"] .panel-tab-title {
+    max-inline-size: 24ch; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis;
+    direction: rtl;
+  }
+  .panel-tab::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
+    background: transparent; pointer-events: none;
+  }
+  .panel-tab-icon { flex: none; }
+  .panel-tab-status { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+  .panel-tab-close { all: unset; display: grid; place-items: center; width: 16px; height: 16px; visibility: hidden; }
+  .panel-header-bar { display: flex; align-items: stretch; height: 100%; -webkit-app-region: no-drag; }
+  .panel-header-bar .panel-header-menu { position: relative; display: flex; align-items: stretch; height: 100%; }
+  .panel-header-bar .panel-header-action {
+    block-size: 100%; min-inline-size: var(--dv-tabs-and-actions-container-height, 30px); padding-inline: 6px;
+  }
+  .panel-header-bar .titlebar-menu-trigger {
+    block-size: 100%; padding-inline: 10px; white-space: nowrap;
+  }
+  :is(.tabs-edge-left, .tabs-edge-right) .panel-header-bar { flex-direction: column; height: auto; width: 100%; }
+  :is(.tabs-edge-left, .tabs-edge-right) .panel-header-bar .panel-header-action {
+    inline-size: 100%; min-inline-size: 0; min-block-size: var(--dv-tabs-and-actions-container-height, 30px); padding: 0;
+  }
+  .dv-tab:hover .panel-tab-close, .dv-active-tab .panel-tab-close { visibility: visible; }
+  .tabs-title .panel-tab-close, .tabs-icons .panel-tab-close { display: none; }
+  .collapsed:not(.sliding) .dv-content-container { display: none; }
+  /* Dockview lays a group out no narrower than its panels' minimum: a folded strip on the right would push its tabs out. */
+  .dv-view:has(> .dv-groupview:is(.collapsed, .sliding)) { width: 100% !important; height: 100% !important; }
+  .dv-groupview.sliding { overflow: clip; }
+
+  .areas-mode .dv-resize-container { border: none; border-radius: 0; box-shadow: none; }
+  .areas-mode [class^="dv-resize-handle-"], .areas-mode .dv-floating-titlebar { display: none; }
+  .area-layer { position: absolute; inset: 0; z-index: 5000; pointer-events: none; }
+  .area-empty { position: absolute; }
+  .dragging .area-empty { pointer-events: auto; }
+  .dragging .area-sash, .dragging .area-corner { pointer-events: none; }
+  .area-corner { position: absolute; width: 10px; height: 10px; pointer-events: auto; cursor: move; }
+  .strip-end-across .dv-drop-target-anchor { height: 2px !important; }
+  .strip-end-along .dv-drop-target-anchor { width: 2px !important; }
+  .area-divider { position: absolute; }
+  .area-divider.x { width: 1px; }
+  .area-divider.y { height: 1px; }
+  .area-sash { position: absolute; pointer-events: auto; }
+  .area-sash.x { width: 4px; cursor: ew-resize; }
+  .area-sash.y { height: 4px; cursor: ns-resize; }
+  .area-sash::after { content: ""; position: absolute; }
+  .area-sash.x::after { top: 0; bottom: 0; left: 1px; width: 2px; }
+  .area-sash.y::after { left: 0; right: 0; top: 1px; height: 2px; }
+
+  .tabs-segments .dv-tabs-and-actions-container { box-sizing: border-box; }
+  .tabs-segments .dv-tab { margin-right: 2px; }
+  .tabs-segments .panel-tab::before,
+  .tabs-title .panel-tab::before { display: none; }
+  .tabs-icons .panel-tab { writing-mode: horizontal-tb; justify-content: center; padding: 0; }
+  .tabs-icons .panel-tab-title { display: none; }
+  .tabs-edge-left .panel-tab::before { left: 0; top: 0; bottom: 0; right: auto; width: 2px; height: auto; }
+  .tabs-edge-right .panel-tab::before { right: 0; top: 0; bottom: 0; left: auto; width: 2px; height: auto; }
+  .tabs-edge-bottom .panel-tab::before { bottom: 0; top: auto; }
+  :is(.tabs-edge-left, .tabs-edge-right) .dv-content-container { flex: 1; width: auto !important; min-width: 0; }
+
+  .wgui-panel { width: 100%; height: 100%; min-width: 0; min-height: 0; }
+  .wgui-panel-content { box-sizing: border-box; height: 100%; overflow: auto; }
+  .wgui-panel-toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: var(--panel-control-gap); min-width: 0;
+  }
+  .wgui-field {
+    display: grid; grid-template-columns: minmax(0, 38%) minmax(0, 1fr); align-items: center;
+    gap: var(--field-row-gap) var(--field-column-gap); min-height: var(--field-height);
+  }
+  .wgui-field > label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wgui-row { position: relative; box-sizing: border-box; border-radius: 0; outline: none; }
+  .wgui-row:focus { outline: none; }
+  .wgui-icon-btn { display: grid; place-items: center; flex: none; padding: 0; cursor: pointer; }
+  .wgui-ghost-btn { display: inline-grid; place-items: center; flex: none; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  .wgui-switch {
+    position: relative; flex: none; display: inline-flex; align-items: center;
+    width: 28px; height: 16px; padding: 0; box-sizing: border-box; border-radius: 999px; cursor: pointer;
+  }
+  .wgui-switch-thumb { width: 10px; height: 10px; border-radius: 50%; transform: translateX(2px); }
+  .wgui-switch.on .wgui-switch-thumb { transform: translateX(14px); }
+  .wgui-chip { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .wgui-segments { display: flex; gap: 2px; padding: 2px; }
+  .wgui-segments button {
+    flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    min-width: 0; white-space: nowrap; cursor: pointer;
+  }
+  .wgui-link-btn {
+    display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 0;
+    border: 0; border-radius: 0; background: transparent; text-align: start; cursor: pointer;
+  }
+  .wgui-select {
+    display: inline-flex; align-items: center; justify-content: space-between; gap: 6px;
+    min-width: 0; width: 100%; box-sizing: border-box; text-align: start;
+  }
+  .wgui-select-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .wgui-select-chevron { flex: none; opacity: 0.7; }
+
+  .number-slider {
+    --range-thumb-width: 10px;
+    box-sizing: border-box; appearance: none; flex: 1; min-width: 0; height: var(--range-height); margin: 0; padding: 0; cursor: ew-resize;
+    touch-action: none;
+  }
+  .number-slider::-webkit-slider-runnable-track { height: calc(var(--range-height) - 2px); }
+  .number-slider::-webkit-slider-thumb {
+    appearance: none; width: var(--range-thumb-width); height: var(--range-thumb-height);
+    margin-top: calc((var(--range-height) - 2px - var(--range-thumb-height)) / 2);
+  }
+  .number-slider::-moz-range-thumb { width: var(--range-thumb-width); height: var(--range-thumb-height); }
+  .number-drag { display: flex; align-items: stretch; gap: 4px; }
+  .number-drag > input { flex: 1; width: 0; }
+  .number-drag > input:not(:focus) { cursor: ew-resize; touch-action: none; }
+  .number-drag-handle {
+    display: grid; place-items: center; flex: 0 0 16px; cursor: ew-resize; touch-action: none; user-select: none;
+  }
+  .floating-panel {
+    position: fixed; z-index: 1000; box-sizing: border-box; overflow: auto;
+    max-width: calc(100vw - 8px); max-height: calc(100vh - 8px);
+  }
+  .floating-panel-header {
+    grid-column: 1 / -1; display: flex; align-items: center; min-width: 0; min-height: 24px;
+    position: sticky; top: 0; z-index: 1; cursor: grab; touch-action: none; user-select: none;
+  }
+  .floating-panel-header.moving { cursor: grabbing; }
+  .floating-panel-header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .floating-panel-attach { flex: none; display: grid; place-items: center; cursor: pointer; }
+  .wgui-context-menu {
+    position: fixed; z-index: 10000; display: flex; flex-direction: column;
+    min-width: min(max(172px, var(--wgui-context-menu-min-width, 0px)), calc(100vw - 8px));
+    max-width: calc(100vw - 8px); max-height: min(280px, 50vh); overflow: auto;
+    box-sizing: border-box; pointer-events: auto; user-select: none;
+  }
+  .wgui-context-menu-item {
+    display: flex; align-items: center; gap: 8px; width: 100%; min-height: var(--list-row-height);
+    box-sizing: border-box; text-align: start; white-space: nowrap;
+  }
+  .wgui-context-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .wgui-context-menu-shortcut { flex: none; margin-inline-start: 16px; }
+  .wgui-context-menu-separator { flex: none; height: 1px; }
+  .swatch { box-sizing: border-box; flex: none; width: 28px; height: var(--control-height, 26px); padding: 0; cursor: pointer; }
+  .picker {
+    display: grid; width: 352px; grid-template-columns: minmax(0, 1.375fr) 14px minmax(0, 1fr); gap: 8px;
+  }
+  .picker .sv {
+    position: relative; height: 150px; cursor: crosshair; touch-action: none;
+    background-image: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent);
+  }
+  .picker .hue {
+    position: relative; cursor: ns-resize; touch-action: none;
+    background: linear-gradient(to bottom, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+  }
+  .picker .knob, .picker .mark { position: absolute; pointer-events: none; }
+  .picker .knob { width: 12px; height: 12px; margin: -6px 0 0 -6px; }
+  .picker .mark { left: -2px; right: -2px; height: 6px; margin-top: -3px; }
+  .picker .side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .picker .compare { display: flex; flex-direction: column; overflow: hidden; }
+  .picker .compare > :is(span, button) { height: 18px; }
+  .picker .compare button { border: 0; border-radius: 0; padding: 0; }
+  .picker .channels { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 6px; }
+  .picker .channel { display: flex; align-items: center; gap: 4px; }
+  .picker .channel span { width: 9px; }
+  .picker input[type="text"] { width: 100%; min-width: 0; }
+  .picker .hex { display: flex; gap: 4px; }
+  .picker .dropper {
+    flex: none; display: grid; place-items: center; width: 26px; padding: 0; cursor: pointer;
+  }
+  .picker .swatches { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; }
+  .picker .swatches button { width: 16px; height: 16px; padding: 0; cursor: pointer; }
+  /* The eyedropper over the window: the picker steps aside, the loupe shows the color under the cursor. */
+  .picker.sampling { overflow: visible; }
+  .picker.sampling > :not(.eyedropper) { visibility: hidden; }
+  .picker .eyedropper { position: fixed; inset: 0; cursor: crosshair; }
+  .picker .loupe {
+    position: fixed; width: 28px; height: 28px; pointer-events: none;
+  }
+  .readonly { word-break: break-all; }
+  .scene { display: block; width: 100%; height: 100%; }
+  /* A view with controls floating over its top-left corner. */
+  .overlaid { position: relative; width: 100%; height: 100%; }
+  .overlay-bar { position: absolute; top: 6px; left: 6px; display: flex; align-items: center; }
+}

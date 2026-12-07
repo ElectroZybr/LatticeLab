@@ -1,7 +1,8 @@
 // Frame costs of scene objects on the GPU: `xmake run Graphics.bench [name or group]`.
 // A frame is recorded, submitted and waited for; its GPU time comes from timestamps of the
-// render pass. Mesh: a lit torus of N triangles. SdfMesh: surface nets of the demo
+// render pass. Mesh: a lit torus of N triangles. BoundaryMesher: the mesh of the demo
 // container with N cells along the box, its build and a frame near its wall.
+// BoundaryAnalytic: a rounded cube/capsule union, its rebuild and three line modes.
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -13,16 +14,18 @@
 #include <lbm-runner/Main.hpp>
 #include <boundaries/Shape.hpp>
 #include <boundaries/Space.hpp>
+#include <boundariescpu/Domain.hpp>
 #include <graphics/objects/Camera.hpp>
 #include <graphics/GpuMesh.hpp>
 #include <graphics/objects/Light.hpp>
 #include <graphics/objects/MeshObject.hpp>
 #include <graphics/renderers/ShadedMesh.hpp>
 #include <graphics/MeshShapes.hpp>
-#include <graphics/SdfMesh.hpp>
+#include <graphics/BoundaryMesher.hpp>
 #include <graphics/LightingModel.hpp>
 #include <graphics/RenderLayout.hpp>
 #include <graphics/RenderPass.hpp>
+#include <graphics/Scene.hpp>
 #include <graphics/Viewport.hpp>
 #include <wgpu/CommandList.hpp>
 #include <wgpu/Device.hpp>
@@ -54,7 +57,7 @@ Boundaries::Program container() {
 /// recorded, submitted and waited for, the pass time comes from the timer.
 struct Target {
     explicit Target(glm::uvec2 size)
-        : size(size), layout(device(), Wgpu::TextureFormat::RGBA8Unorm),
+        : size(size), scene(device(), Wgpu::TextureFormat::RGBA8Unorm), layout(scene.layout()),
           color(device(), {.width = size.x,
                            .height = size.y,
                            .format = Wgpu::TextureFormat::RGBA8Unorm,
@@ -65,9 +68,10 @@ struct Target {
                            .format = Wgpu::TextureFormat::Depth32Float,
                            .usage = Wgpu::TextureUsage::RenderAttachment,
                            .label = "bench/depth"}),
-          viewport(layout, camera), timer(device(), 1024, "bench/frame") {
+          viewport(scene), timer(device(), 1024, "bench/frame") {
         layout.setLighting(&lighting);
-        viewport.setLights({&sun, &fill});
+        scene.setLights({&sun, &fill});
+        viewport.setCamera(&camera);
     }
 
     void draw(Trace& trace) {
@@ -90,7 +94,8 @@ struct Target {
 
     glm::uvec2 size;
     BlinnPhong lighting;
-    RenderLayout layout;
+    Scene scene;
+    RenderLayout& layout;
     Wgpu::Texture color, depth;
     Camera camera;
     Light sun{.direction = {-0.4f, -1.0f, -0.6f}};
@@ -111,7 +116,7 @@ struct MeshFrame : Lattice::Fixture {
         object.setMaterial(&material);
         object.setRenderer(&renderer);
         target.camera.setPosition({0.0f, 0.6f, 2.4f});
-        target.viewport.setObjects({&object});
+        target.scene.setObjects({&object});
     }
 
     static MeshData torus(size_t triangles) {
@@ -143,7 +148,9 @@ BENCH_GROUPED(Mesh, Triangles, MeshFrame, "the same torus with its triangles ove
 
 BENCH_GROUPED(Mesh, HiddenVisible, MeshFrame, "the same torus, visible and dashed hidden lines") {
     bench.measure<MeshFrame>([](MeshFrame& frame, Trace& trace) {
-        frame.object.style.display = "hidden-visible";
+        frame.object.style.surface = "flat";
+        frame.object.style.edges = true;
+        frame.object.style.edgeMode = "hidden-dashed";
         frame.target.draw(trace);
     });
 }
@@ -158,38 +165,91 @@ BENCH_GROUPED(Mesh, Transparent, MeshFrame, "the same torus at half opacity, bot
 
 namespace {
 
+Boundaries::Shape analyticContainer() {
+    using Boundaries::Shape;
+    return Shape::box(glm::vec3(5)).rounded(0.5f) | Shape::capsule({0, -7.5f, 0}, {0, 7.5f, 0}, 4);
+}
+
 struct ContainerMesh : Lattice::Fixture {
     static constexpr bool Reuse = true;
-    explicit ContainerMesh(size_t resolution)
-        : target({1920, 1080}), mesh(device(), nullptr, uint32_t(resolution)), renderer(target.layout), object(mesh) {
+    explicit ContainerMesh(size_t resolution, bool analytic = false)
+        : target({1920, 1080}), mesh(device()), mesher(nullptr, mesh, uint32_t(resolution)), renderer(target.layout),
+          object(mesh) {
         object.setRenderer(&renderer);
-        mesh.set(Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), container());
-        mesh.build();
-        target.viewport.setObjects({&object});
+        if (analytic) {
+            const auto shape = analyticContainer();
+            mesher.set(Boundaries::Cpu::Domain::spaceOf(shape), shape.compile());
+        } else
+            mesher.set(Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), container());
+        mesher.build();
+        target.scene.setObjects({&object});
     }
 
     Target target;
-    SdfMesh mesh;
+    GpuMesh mesh;
+    BoundaryMesher mesher;
     ShadedMesh renderer;
     MeshObject object;
 };
 
+// The user's formula: rounded(cube(10), 0.5) + capsule(4, 15), with the same Space as the simulation.
+struct AnalyticContainerMesh : ContainerMesh {
+    explicit AnalyticContainerMesh(size_t resolution) : ContainerMesh(resolution, true) {
+        const glm::vec3 camera{14, 9, 24};
+        target.camera.setPosition(camera);
+        target.camera.setRotation(glm::quat_cast(glm::inverse(glm::lookAt(camera, glm::vec3(0), glm::vec3(0, 1, 0)))));
+        object.style.surface = "none";
+        object.style.cullBack = false;
+    }
+    void drawFrame(const char* mode, Trace& trace) {
+        object.style.edges = true;
+        object.style.edgeMode = mode;
+        target.draw(trace);
+    }
+};
+
 }
 
-BENCH_GROUP(SdfMesh) { bench.config.sizes = {64, 128, 256, 512}; }
+BENCH_GROUP(BoundaryMesher) { bench.config.sizes = {64, 128, 256, 512}; }
 
-BENCH_GROUPED(SdfMesh, Build, ContainerMesh, "surface nets of the container, N cells along the box") {
+BENCH_GROUPED(BoundaryMesher, Build, ContainerMesh, "boundary surface and geometric curves, relative accuracy N") {
     bench.measure<ContainerMesh>([](ContainerMesh& fixture, Trace& trace) {
         auto complete = trace.span(Phase::Complete);
-        fixture.mesh.build();
+        fixture.mesher.build();
     });
 }
 
-BENCH_GROUPED(SdfMesh, FrameNearWall, ContainerMesh, "the container mesh at 1920×1080, the camera next to the wall") {
+BENCH_GROUPED(BoundaryMesher, FrameNearWall, ContainerMesh,
+              "the container mesh at 1920×1080, the camera next to the wall") {
     bench.measure<ContainerMesh>([](ContainerMesh& fixture, Trace& trace) {
         fixture.target.camera.setPosition({0.0f, 0.0f, 1.9f});
         fixture.target.draw(trace);
     });
+}
+
+BENCH_GROUP(BoundaryAnalytic) { bench.config.sizes = {128, 512}; }
+
+BENCH_GROUPED(BoundaryAnalytic, Rebuild, AnalyticContainerMesh, "analytic cube/capsule union, relative accuracy N") {
+    bench.measure<AnalyticContainerMesh>([](AnalyticContainerMesh& fixture, Trace& trace) {
+        auto complete = trace.span(Phase::Complete);
+        fixture.mesher.build();
+    });
+}
+
+BENCH_GROUPED(BoundaryAnalytic, Visible, AnalyticContainerMesh, "geometric frame, visible lines, 1920x1080") {
+    bench.measure<AnalyticContainerMesh>(
+        [](AnalyticContainerMesh& fixture, Trace& trace) { fixture.drawFrame("visible", trace); });
+}
+
+BENCH_GROUPED(BoundaryAnalytic, HiddenDashed, AnalyticContainerMesh, "geometric frame, hidden dashed, 1920x1080") {
+    bench.measure<AnalyticContainerMesh>(
+        [](AnalyticContainerMesh& fixture, Trace& trace) { fixture.drawFrame("hidden-dashed", trace); });
+}
+
+BENCH_GROUPED(BoundaryAnalytic, HiddenSolid, AnalyticContainerMesh,
+              "geometric frame, identical solid lines, 1920x1080") {
+    bench.measure<AnalyticContainerMesh>(
+        [](AnalyticContainerMesh& fixture, Trace& trace) { fixture.drawFrame("hidden-solid", trace); });
 }
 
 // [filter] [--filter <group|bench|mask>] [--tsv <file>] [--list]; a group run compares

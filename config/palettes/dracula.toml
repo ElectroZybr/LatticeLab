@@ -1,0 +1,14 @@
+# Dracula: dark with vivid colors (draculatheme.com).
+[Theme.palette]
+bg    = "#282a36"
+light = "#f8f8f2"
+acc   = "#bd93f9"
+h     = "#ff79c6 bold"
+h2    = "#bd93f9 bold"
+a     = "#ff79c6"
+a2    = "#8be9fd"
+ok    = "#50fa7b"
+wrn   = "#f1fa8c"
+err   = "#ff5555"
+mut   = "#6272a4"
+mut2  = "#a9abb8 dim"

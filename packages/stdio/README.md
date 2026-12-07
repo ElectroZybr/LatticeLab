@@ -9,8 +9,10 @@ StdIo
 ├── YamlParser:yaml        предоставляет ParserAPI
 ├── TomlParser:toml        предоставляет ParserAPI
 ├── TsvParser:tsv          предоставляет ParserAPI
-├── IOSubsystem:io         использует три парсера; общий кандидат Context
-└── Serializer:config      конфигурация runtime поверх IO (модуль Serialization); load/save на корне ветки
+├── JsonParser:json        предоставляет ParserAPI
+├── IOSubsystem:io         использует парсеры; общий кандидат Context
+├── Serializer:config      конфигурация runtime поверх IO (модуль Serialization); load/save на корне ветки
+└── Autosave:autosave      запись слоя пользователя по таймеру и при выходе; params enabled, interval
 ```
 
 ```cpp
@@ -18,6 +20,7 @@ extern "C" void compose(NodeBuild root) {
     root.emplace<YamlParser, ParserAPI>("yaml");
     root.emplace<TomlParser, ParserAPI>("toml");
     root.emplace<TsvParser, ParserAPI>("tsv");
+    root.emplace<JsonParser, ParserAPI>("json");
     root.emplaceShared<IOSubsystem>("io", root.children<ParserAPI>());
 }
 ```
@@ -53,8 +56,8 @@ IO читает и записывает Document. Он не сканирует r
 ветка создаёт свой loader, передаёт зависимости и решает, какой раздел документа
 ему загрузить.
 
-Например, Shell создаёт KeybindsLoader рядом с ActionRouter и экспортирует свой
-`load`: он читает keybinds через общий IO. Serializer сам читает свой YAML-файл.
+Например, Shell и Wgui создают BindsLoader (модуль Actions) рядом с ActionRouter и
+экспортируют свой `load`: он читает бинды через общий IO. Serializer сам читает свой YAML-файл.
 У StdIo нет startup-действия, обходящего весь каталог Config и вызывающего все
 зарегистрированные загрузчики.
 
@@ -63,7 +66,7 @@ IO читает и записывает Document. Он не сканирует r
 | Назначение | Файл / target |
 |---|---|
 | Объекты, предоставляемые API, общий IO | `compose.cpp` / `StdIo` |
-| Публичные обычные контракты | `stdio/ParserAPI.hpp`, `stdio/LoaderAPI.hpp`, `stdio/IOSubsystem.hpp` |
+| Публичные обычные контракты | `stdio/ParserAPI.hpp`, `stdio/LoaderAPI.hpp`, `stdio/IOSubsystem.hpp`, `stdio/FileVariants.hpp` |
 | Реализации парсеров и сервиса | `stdio/*.cpp` / `StdIo.core` |
 | Использование без NodeSystem и загрузки плагинов | `tests/StdIo_tests.cpp` / `StdIo.tests` |
 
@@ -78,3 +81,5 @@ xmake run Serialization.tests
 YAML (`.yaml`, `.yml`) — стандартный формат Serialization; TOML также читает и
 записывает документы. TSV — только чтение. Формат данных и правила сохранения —
 в [документации Serialization](../serialization/README.md).
+
+`stdio/Json.hpp` — преобразование `Lattice::Value` в JSON и обратно: `toJson`, `valueFromJson`; им пользуются `JsonParser` и другие модули, которые работают с JSON в памяти. В `Value` нет `null`: ключ объекта с `null` отбрасывается, `null` внутри массива — отказ.

@@ -1,6 +1,8 @@
 #include "Shape.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <lattice-tools/Exception.hpp>
@@ -69,7 +71,23 @@ Shape Shape::infiniteCylinder(float radius) {
     return Shape{primitive(Op::InfiniteCylinder, {radius, 0, 0, 0})};
 }
 
+void Shape::requireOutermost() const {
+    if (repeats()) throw Error("periodic() goes outermost: put the whole shape inside it");
+}
+
+Shape Shape::periodic(glm::vec3 period) && {
+    requireOutermost();
+    for (int axis = 0; axis < 3; ++axis)
+        if (!std::isfinite(period[axis]) || period[axis] < 0.0f)
+            throw Error("a period must be zero or positive and finite, got {}", period[axis]);
+    if (!glm::any(glm::greaterThan(period, glm::vec3(0.0f)))) throw Error("periodic() needs a period along an axis");
+    period_ = period;
+    return std::move(*this);
+}
+
 Shape Shape::binary(Op op, Shape a, Shape b, float parameter) {
+    a.requireOutermost();
+    b.requireOutermost();
     a.code_.insert(a.code_.end(), b.code_.begin(), b.code_.end());
     a.code_.push_back(primitive(op, {parameter, 0, 0, 0}));
     return a;
@@ -85,12 +103,84 @@ Shape Shape::smoothUnion(Shape a, Shape b, float k) {
 }
 
 Shape Shape::unary(Op op, float parameter) && {
+    requireOutermost();
     code_.push_back(primitive(op, {parameter, 0, 0, 0}));
     return std::move(*this);
 }
 
+namespace {
+
+// The start of the subtree of postfix `code` that ends just before `end`.
+size_t subtreeStart(const std::vector<Instruction>& code, size_t end) {
+    for (int needed = 1; needed > 0;) {
+        const Op op = code[--end].op;
+        needed += isPrimitive(op) ? -1 : isBinary(op) ? 1 : 0;
+    }
+    return end;
+}
+
+// A primitive's size grown by `by` (world units); a size below zero is refused.
+void grow(Instruction& primitive, float by) {
+    const float local = by / primitive.scale;
+    glm::vec4* p = primitive.params;
+    float smallest = 0.0f;
+    switch (primitive.op) {
+    case Op::Sphere:
+    case Op::InfiniteCylinder: smallest = p[0].x += local; break;
+    case Op::Box:
+        p[0] += glm::vec4(glm::vec3(local), 0.0f);
+        smallest = std::min({p[0].x, p[0].y, p[0].z});
+        break;
+    case Op::Capsule: smallest = p[1].w += local; break;
+    case Op::Cylinder:
+        p[0].x += local;
+        p[0].y += local;
+        smallest = std::min(p[0].x, p[0].y);
+        break;
+    case Op::HalfSpace: p[0].w += local; break;
+    default: break;
+    }
+    if (smallest < 0.0f) throw Error("the rounding radius is larger than a primitive of the shape");
+}
+
+// The shape of the subtree ending before `end` moved out by `by` (in by -by): exact for primitives, intersections
+// and differences (a difference moves what it cuts the other way); a union moves each part on its own.
+void offset(std::vector<Instruction>& code, size_t end, float by) {
+    Instruction& root = code[end - 1];
+    if (isPrimitive(root.op)) return grow(root, by);
+    float& parameter = root.params[0].x;
+    if (isBinary(root.op)) {
+        const size_t second = subtreeStart(code, end - 1);
+        offset(code, end - 1, root.op == Op::Subtract ? -by : by);
+        offset(code, second, by);
+        return;
+    }
+    if (root.op == Op::Shell) {
+        parameter += by;
+        if (parameter <= 0.0f) throw Error("the rounding radius is larger than a shell's half thickness");
+        return;
+    }
+    // Round: its own radius takes the offset first, the rest goes inside.
+    if (parameter + by >= 0.0f) {
+        parameter += by;
+        return;
+    }
+    const float rest = parameter + by;
+    parameter = 0.0f;
+    offset(code, end - 1, rest);
+}
+
+}
+
 Shape Shape::rounded(float radius) && {
     requirePositive(radius, "rounding radius");
+    requireOutermost();
+    offset(code_, code_.size(), -radius);
+    return std::move(*this).unary(Op::Round, radius);
+}
+
+Shape Shape::inflated(float radius) && {
+    requirePositive(radius, "inflation radius");
     return std::move(*this).unary(Op::Round, radius);
 }
 
@@ -100,6 +190,7 @@ Shape Shape::shell(float halfThickness) && {
 }
 
 Shape Shape::transformed(const glm::mat4& inverse, float scale) && {
+    requireOutermost();
     for (auto& instruction : code_) {
         if (isPrimitive(instruction.op)) {
             setRows(instruction, rows(instruction) * inverse);
@@ -135,6 +226,121 @@ Shape Shape::motion(uint32_t index) && {
     for (auto& instruction : code_)
         if (isPrimitive(instruction.op)) instruction.motion = index;
     return std::move(*this);
+}
+
+namespace {
+
+constexpr float Infinity = std::numeric_limits<float>::infinity();
+
+Bounds grown(Bounds bounds, float by) {
+    if (bounds.empty()) return bounds;
+    bounds.min -= by;
+    bounds.max += by;
+    return bounds;
+}
+
+Bounds joined(const Bounds& a, const Bounds& b) {
+    if (a.empty()) return b;
+    if (b.empty()) return a;
+    return {glm::min(a.min, b.min), glm::max(a.max, b.max)};
+}
+
+// A box in local coordinates of a primitive, centered `center` with half sizes `half` (infinite: unbounded), in the
+// world: the world → local map is affine, so its inverse sends the box to one whose half size along a world axis is
+// the sum of |coefficient| × local half size. An infinite local side reaches every world axis it maps onto.
+Bounds toWorld(const glm::mat4& toLocal, glm::vec3 center, glm::vec3 half) {
+    const glm::mat4 toWorld = glm::inverse(toLocal);
+    Bounds result;
+    for (int axis = 0; axis < 3; ++axis) {
+        float reach = 0.0f, middle = toWorld[3][axis];
+        bool open = false;
+        for (int local = 0; local < 3; ++local) {
+            const float weight = toWorld[local][axis];
+            if (std::abs(weight) < 1e-6f) continue;
+            if (std::isinf(half[local]))
+                open = true;
+            else {
+                reach += std::abs(weight) * half[local];
+                middle += weight * center[local];
+            }
+        }
+        result.min[axis] = open ? -Infinity : middle - reach;
+        result.max[axis] = open ? Infinity : middle + reach;
+    }
+    return result;
+}
+
+// dot(n, local) <= d in the world: one side bounded only when its normal lies along an axis.
+Bounds halfSpaceBounds(const Instruction& instruction, const glm::mat4& toLocal) {
+    const glm::vec3 n = instruction.params[0];
+    glm::vec3 normal = glm::transpose(glm::mat3(toLocal)) * n;
+    float offset = instruction.params[0].w - glm::dot(n, glm::vec3(toLocal[3]));
+    const float length = glm::length(normal);
+    normal /= length;
+    offset /= length;
+    Bounds result;
+    for (int axis = 0; axis < 3; ++axis)
+        if (std::abs(std::abs(normal[axis]) - 1.0f) < 1e-5f) {
+            if (normal[axis] > 0)
+                result.max[axis] = offset;
+            else
+                result.min[axis] = -offset;
+        }
+    return result;
+}
+
+Bounds primitiveBounds(const Instruction& instruction) {
+    const glm::mat4 toLocal = rows(instruction);
+    const glm::vec4* p = instruction.params;
+    switch (instruction.op) {
+    case Op::Sphere: return toWorld(toLocal, {}, glm::vec3(p[0].x));
+    case Op::Box: return toWorld(toLocal, {}, glm::vec3(p[0]));
+    case Op::Capsule: {
+        const glm::vec3 a = p[0], b = p[1];
+        return toWorld(toLocal, (a + b) * 0.5f, glm::abs(b - a) * 0.5f + p[1].w);
+    }
+    case Op::Cylinder: return toWorld(toLocal, {}, {p[0].x, p[0].y, p[0].x});
+    case Op::InfiniteCylinder: return toWorld(toLocal, {}, {p[0].x, Infinity, p[0].x});
+    case Op::HalfSpace: return halfSpaceBounds(instruction, toLocal);
+    default: return {};
+    }
+}
+
+}
+
+Bounds Shape::bounds() const {
+    std::vector<Bounds> stack;
+    for (const auto& instruction : code_) {
+        if (isPrimitive(instruction.op)) {
+            stack.push_back(primitiveBounds(instruction));
+            continue;
+        }
+        const float parameter = instruction.params[0].x;
+        if (!isBinary(instruction.op)) {
+            // Inflation moves the surface out by its radius, a shell by its half thickness.
+            stack.back() = grown(stack.back(), parameter);
+            continue;
+        }
+        const Bounds b = stack.back();
+        stack.pop_back();
+        Bounds& a = stack.back();
+        switch (instruction.op) {
+        case Op::Union: a = joined(a, b); break;
+        case Op::Intersect: a = {glm::max(a.min, b.min), glm::min(a.max, b.max)}; break;
+        case Op::Subtract: break;
+        // The blend lowers the distance by at most k / 4 (Geometry): the surface moves out no further.
+        case Op::SmoothUnion: a = grown(joined(a, b), parameter * 0.25f); break;
+        default: break;
+        }
+    }
+    Bounds result = stack.size() == 1 ? stack.back() : Bounds{};
+    // Along a repeating axis the box is one period, wherever the shape reaches.
+    for (int axis = 0; axis < 3; ++axis)
+        if (period_[axis] > 0.0f) {
+            result.min[axis] = -period_[axis] * 0.5f;
+            result.max[axis] = period_[axis] * 0.5f;
+        }
+    return result;
 }
 
 Program Shape::compile() const {

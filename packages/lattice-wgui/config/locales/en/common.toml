@@ -1,0 +1,4 @@
+[messages]
+loading = "Loading…"
+"package.revert_title" = "Revert state from configuration"
+"package.revert_aria" = "Revert from configuration"

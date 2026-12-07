@@ -1,0 +1,4 @@
+[messages]
+terminal = "Терминал"
+new-terminal = "Новый терминал"
+restart = "Перезапустить терминал"

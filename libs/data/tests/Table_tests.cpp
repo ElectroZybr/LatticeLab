@@ -3,8 +3,12 @@
 #include <data/Publication.hpp>
 #include <data/Rows.hpp>
 #include <data/Table.hpp>
+#include <data/TableAdapter.hpp>
 #include <transfercpu/Domain.hpp>
 #include <array>
+#include <cstdint>
+#include <cstring>
+#include <string>
 
 namespace {
 
@@ -154,6 +158,33 @@ TEST(Data_rows_are_a_lattice_table_of_versions, Lattice::Fixture) {
     elements.table().close();
 }
 
+// Cells of a reference table as values (Lattice::Table::cell/set), as the inspector and the loader see them: a color
+// as "#rrggbb(aa)", the key column keeps its rows unique, a refused value leaves the cell as it was.
+TEST(Data_rows_cells_read_and_write_as_values, Lattice::Fixture) {
+    Inline executor;
+    Transfer::Cpu::Domain host{{1}, executor};
+    Elements elements{host};
+    const size_t h = elements.addRow("H");
+    (void)elements.addRow("He");
+    elements.set(3, h, Lattice::Value{"#FF8000"});
+    REQUIRE((elements.at<Color>(h) == Data::Color{255, 128, 0, 255} &&
+             elements.cell(3, h).get<std::string>() == "#ff8000"));
+    elements.set(3, h,
+                 Lattice::Value{Lattice::Array{Lattice::Value{1.0}, Lattice::Value{0.0}, Lattice::Value{0.0},
+                                               Lattice::Value{0.5}}});
+    REQUIRE((elements.cell(3, h).get<std::string>() == "#ff000080"), "alpha shows when not opaque");
+    elements.set(1, h, Lattice::Value{1.008});
+    REQUIRE((elements.at<Mass>(h) == 1.008f && elements.cell(1, h).get<double>() == 1.008));
+    REQUIRE((throws([&] { elements.set(3, h, Lattice::Value{"red"}); }) &&
+             throws([&] { elements.set(2, h, Lattice::Value{int64_t{300}}); }) &&
+             throws([&] { elements.set(0, h, Lattice::Value{"He"}); })));
+    REQUIRE((elements.cell(0, h).get<std::string>() == "H" && elements.requireRow("He") == 1),
+            "a refused key keeps the row and its name");
+    elements.set(0, h, Lattice::Value{"Li"});
+    REQUIRE((elements.requireRow("Li") == h && !elements.hasRow("H")));
+    elements.table().close();
+}
+
 // A reader in another domain gets the latest version of a field and its schema: rows from the
 // header, columns where that version's layout puts them.
 TEST(Data_field_input_reads_the_latest_version_elsewhere, Lattice::Fixture) {
@@ -217,4 +248,180 @@ TEST(Data_publication_gives_readers_the_published_versions, Lattice::Fixture) {
     published.close();
     REQUIRE((input.idle() && published.idle()));
     atoms.close();
+}
+
+// One TableAdapter merges all parts in order, reads windows without pinning buffers across calls,
+// and publishes updated field versions without starving 2-buffer fields.
+TEST(Data_table_adapter_reads_and_writes_across_parts, Lattice::Fixture) {
+    Inline executor;
+    Transfer::Cpu::Domain host{{1}, executor};
+    Data::Table table{{.parts = 3, .capacity = 8}};
+    table.add<Pos>({.buffers = 2});
+    table.add<Mass>({.buffers = 2});
+    table.setRows(0, 3);
+    table.setRows(1, 0);
+    table.setRows(2, 2);
+
+    auto writePart = [&](size_t part, size_t n, float base) {
+        auto pos = table.field<Pos>(part).write(host);
+        auto posView = Data::Cpu::write<Pos>(*pos, n);
+        for (size_t i = 0; i < n; ++i) {
+            posView.column<Pos::X>()[i] = base + float(i);
+            posView.column<Pos::Y>()[i] = base * 10.0f;
+            posView.column<Pos::Z>()[i] = 0.0f;
+        }
+        table.field<Pos>(part).publish(std::move(*pos));
+        auto mass = table.field<Mass>(part).write(host);
+        auto massView = Data::Cpu::write<Mass>(*mass, n);
+        for (size_t i = 0; i < n; ++i) massView.column<Mass>()[i] = float(part + 1);
+        table.field<Mass>(part).publish(std::move(*mass));
+    };
+    writePart(0, 3, 1.0f);
+    writePart(2, 2, 100.0f);
+
+    int notifications = 0;
+    Data::TableAdapter adapter{table, host, [&] { ++notifications; }};
+    REQUIRE(adapter.rows() == 5);
+    REQUIRE(adapter.columns() == 4);
+    REQUIRE(!adapter.column(0).hostAccessible());
+    REQUIRE(adapter.columnReadable(0));
+    REQUIRE(adapter.columnEditable(3));
+
+    const auto win = adapter.readRows(2, 3);
+    REQUIRE(win.size() == 3);
+    REQUIRE(win[0].get<Lattice::Array>()[0].get<double>() == 3.0);
+    REQUIRE(win[0].get<Lattice::Array>()[3].get<double>() == 1.0);
+    REQUIRE(win[1].get<Lattice::Array>()[0].get<double>() == 100.0);
+    REQUIRE(win[2].get<Lattice::Array>()[0].get<double>() == 101.0);
+    REQUIRE(win[2].get<Lattice::Array>()[3].get<double>() == 3.0);
+
+    // Repeated edits over a 2-buffer field must not starve Transfer::Versions.
+    adapter.set(0, 3, Lattice::Value{42.5});
+    adapter.set(3, 4, Lattice::Value{7.25});
+    adapter.set(0, 3, Lattice::Value{43.5});
+    REQUIRE(notifications == 3);
+    REQUIRE(adapter.cell(0, 3).get<double>() == 43.5);
+    REQUIRE(adapter.cell(1, 3).get<double>() == 1000.0);
+    REQUIRE(adapter.cell(3, 4).get<double>() == 7.25);
+
+    adapter.resize(6);
+    REQUIRE((adapter.rows() == 6 && table.rows(2) == 3));
+    REQUIRE(adapter.cell(0, 5).get<double>() == 0.0);
+    adapter.resize(2);
+    REQUIRE((adapter.rows() == 2 && table.rows(0) == 2 && table.rows(1) == 0 && table.rows(2) == 0));
+    REQUIRE(adapter.cell(0, 1).get<double>() == 2.0);
+    REQUIRE(throws([&] { (void)adapter.cell(0, 2); }));
+    table.close();
+}
+
+TEST(Data_table_adapter_binary_window_and_stamp, Lattice::Fixture) {
+    struct Score { using type = double; };
+    struct Delta { using type = int32_t; };
+    struct Active { using type = bool; };
+    struct IdCol { using type = uint32_t; };
+    struct BigId { using type = int64_t; };
+    struct Tint { using type = Data::Color; };
+    struct Opaque { uint8_t bytes[3]{}; };
+    struct RawCol { using type = Opaque; };
+    struct BinFields { using Columns = std::tuple<Pos::X, Score, Delta, IdCol, BigId, Active, Tint, RawCol>; };
+
+    Inline executor;
+    Transfer::Cpu::Domain host{{1}, executor};
+    Data::Table table{{.parts = 1, .capacity = 8}};
+    table.add<BinFields>({.buffers = 3});
+    table.setRows(0, 3);
+    {
+        auto w = table.field<BinFields>(0).write(host);
+        auto v = Data::Cpu::write<BinFields>(*w, 3);
+        v.column<Pos::X>()[0] = 1.5f;
+        v.column<Pos::X>()[1] = 2.5f;
+        v.column<Pos::X>()[2] = 3.5f;
+        v.column<Score>()[0] = 0.25;
+        v.column<Score>()[1] = 0.5;
+        v.column<Score>()[2] = 0.75;
+        v.column<Delta>()[0] = -1;
+        v.column<Delta>()[1] = -2;
+        v.column<Delta>()[2] = -3;
+        v.column<IdCol>()[0] = 10u;
+        v.column<IdCol>()[1] = 20u;
+        v.column<IdCol>()[2] = 30u;
+        v.column<BigId>()[0] = 100;
+        v.column<BigId>()[1] = 200;
+        v.column<BigId>()[2] = 300;
+        v.column<Active>()[0] = true;
+        v.column<Active>()[1] = false;
+        v.column<Active>()[2] = true;
+        v.column<Tint>()[0] = Data::Color{1, 2, 3, 255};
+        v.column<Tint>()[1] = Data::Color{4, 5, 6, 128};
+        v.column<Tint>()[2] = Data::Color{7, 8, 9, 255};
+        table.field<BinFields>(0).publish(std::move(*w));
+    }
+
+    Data::TableAdapter adapter{table, host};
+    std::vector<std::byte> out;
+    uint64_t stamp = 0;
+    REQUIRE(adapter.readBinaryWindow(1, 2, out, stamp));
+    REQUIRE(stamp != 0);
+    REQUIRE(out.size() >= 24);
+
+    uint32_t words[4]{};
+    std::memcpy(words, out.data(), sizeof(words));
+    REQUIRE((words[0] == 3 && words[1] == 1 && words[2] == 2 && words[3] == 8));
+    const size_t headerBytes = (16 + 8 + 7) & ~size_t{7};
+    REQUIRE(headerBytes == 24);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[16]) == Lattice::BinaryColumnType::F32);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[17]) == Lattice::BinaryColumnType::F64);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[18]) == Lattice::BinaryColumnType::I32);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[19]) == Lattice::BinaryColumnType::U32);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[20]) == Lattice::BinaryColumnType::I64);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[21]) == Lattice::BinaryColumnType::Bool);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[22]) == Lattice::BinaryColumnType::Rgba8);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[23]) == Lattice::BinaryColumnType::Null);
+
+    size_t cursor = headerBytes;
+    float xs[2]{};
+    std::memcpy(xs, out.data() + cursor, sizeof(xs));
+    REQUIRE((xs[0] == 2.5f && xs[1] == 3.5f));
+    cursor += 8;
+
+    double scores[2]{};
+    std::memcpy(scores, out.data() + cursor, sizeof(scores));
+    REQUIRE((scores[0] == 0.5 && scores[1] == 0.75));
+    cursor += 16;
+
+    int32_t deltas[2]{};
+    std::memcpy(deltas, out.data() + cursor, sizeof(deltas));
+    REQUIRE((deltas[0] == -2 && deltas[1] == -3));
+    cursor += 8;
+
+    uint32_t ids[2]{};
+    std::memcpy(ids, out.data() + cursor, sizeof(ids));
+    REQUIRE((ids[0] == 20u && ids[1] == 30u));
+    cursor += 8;
+
+    int64_t bigs[2]{};
+    std::memcpy(bigs, out.data() + cursor, sizeof(bigs));
+    REQUIRE((bigs[0] == 200 && bigs[1] == 300));
+    cursor += 16;
+
+    REQUIRE((static_cast<uint8_t>(out[cursor]) == 0 && static_cast<uint8_t>(out[cursor + 1]) == 1));
+    cursor += 8;
+
+    Data::Color c1{};
+    std::memcpy(&c1, out.data() + cursor + 4, 4);
+    REQUIRE((c1.r == 7 && c1.g == 8 && c1.b == 9 && c1.a == 255));
+
+    // Identical window & snapshot keeps stamp and yields empty output.
+    const uint64_t prevStamp = stamp;
+    REQUIRE(adapter.readBinaryWindow(1, 2, out, stamp));
+    REQUIRE(out.empty());
+    REQUIRE(stamp == prevStamp);
+
+    // Mutating triggers a fresh stamp and payload.
+    adapter.set(0, 1, Lattice::Value{9.25});
+    REQUIRE(adapter.readBinaryWindow(1, 2, out, stamp));
+    REQUIRE(!out.empty());
+    REQUIRE(stamp != prevStamp);
+
+    table.close();
 }

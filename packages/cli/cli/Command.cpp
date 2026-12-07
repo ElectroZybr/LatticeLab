@@ -8,6 +8,7 @@
 
 #include "Command.hpp"
 #include "Filter.hpp"
+#include "PackageFormat.hpp"
 #include "Progress.hpp"
 #include "ValueParser.hpp"
 #include <lattice-logger/Logger.hpp>
@@ -249,8 +250,12 @@ CommandDispatcher::Executed CommandDispatcher::execute(Terminal& terminal, std::
             std::optional<Async::Job> job;
             for (const Lattice::ActionOutput& item : context.output()) {
                 if (const auto* value = std::get_if<Lattice::Value>(&item)) {
-                    const auto progress = Progress::from(*value);
-                    output += progress ? progress->line(*theme_) : value->toString();
+                    if (const auto progress = Progress::from(*value))
+                        output += progress->line(*theme_);
+                    else if (const auto formatted = formatPackageValue(*value, *theme_))
+                        output += *formatted;
+                    else
+                        output += value->toString();
                     output += '\n';
                     continue;
                 }
@@ -288,7 +293,9 @@ CommandDispatcher::Executed CommandDispatcher::execute(Terminal& terminal, std::
             return {true, resolved.id};
         }
 
-        const auto value = parseValue(argument, current);
+        // `&name` links the param to another export (ExportsView::set): it is not a value of the param's type.
+        const auto value = argument.starts_with('&') ? std::optional{Lattice::Value{std::string(argument)}}
+                                                     : parseValue(argument, current);
         if (!value || !resolved.set) {
             reply(terminal, Level::Warning, std::format("Cannot assign '{}' to '{}'", argument, name));
             return {};

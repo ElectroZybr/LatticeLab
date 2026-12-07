@@ -19,11 +19,10 @@ struct Uniform {
     glm::vec4 fill;
     glm::vec4 wire;
     glm::vec4 edge;
-    glm::vec4 hidden;
-    glm::vec4 lines; // cos of the crease angle, dash length
+    glm::vec4 lines; // cos of the crease angle, dash length, visible/hidden mask, dashed hidden lines
 };
 
-static_assert(sizeof(Uniform) == 256);
+static_assert(sizeof(Uniform) == 240);
 
 constexpr std::array<Wgpu::LayoutEntry, 4> groupEntries{{
     {.binding = 0, .type = Wgpu::BindingType::ReadOnlyStorage, .visibility = Wgpu::ShaderStage::Vertex},
@@ -54,13 +53,20 @@ struct ShadedMesh::Group final : MeshRenderer::Binding {
     uint64_t lighting = 0;
 };
 
+/// The mesh shader; its edge kinds mirror MeshEdge::Kind.
+std::string meshShader(const std::filesystem::path& path) {
+    auto text = Wgpu::readShader(path);
+    Wgpu::requireShaderConstant(text, "EDGE_MESH", uint32_t(MeshEdge::Mesh), "mesh");
+    return text;
+}
+
 /// What every variant shares: the object group, a stand-in for meshes without edges and
 /// the shader on the window's lighting model.
 struct ShadedMesh::Program {
     Program(Wgpu::Device& device, const std::filesystem::path& path, const LightingModel& lighting, uint64_t version)
         : group(device, groupEntries, "mesh"),
           noEdges(device, {.size = sizeof(MeshEdge), .usage = Wgpu::BufferUsage::Storage, .label = "mesh/no-edges"}),
-          shader(device, {.source = lighting.source() + Wgpu::readShader(path), .label = "mesh"}), lighting(version) {}
+          shader(device, {.source = lighting.source() + meshShader(path), .label = "mesh"}), lighting(version) {}
     Wgpu::BindingLayout group;
     Wgpu::Buffer noEdges;
     Wgpu::Shader shader;
@@ -83,18 +89,23 @@ ShadedMesh::Program& ShadedMesh::program() {
     return *program_;
 }
 
-RenderPipeline& ShadedMesh::faces(bool blend, bool cullBack) {
-    auto& pipeline = faces_[(blend ? 2 : 0) + (cullBack ? 1 : 0)];
-    if (!pipeline)
-        pipeline =
-            std::make_unique<RenderPipeline>(device_, program().shader,
-                                             RenderPipelineDesc{.colorFormat = layout_.colorFormat(),
-                                                                .depthFormat = layout_.depthFormat(),
-                                                                .depthWrite = !blend,
-                                                                .blend = blend,
-                                                                .cull = cullBack ? CullMode::Back : CullMode::None,
-                                                                .layouts = {&layout_.camera(), &program().group},
-                                                                .label = blend ? "mesh/transparent" : "mesh"});
+RenderPipeline& ShadedMesh::faces(Faces kind, bool cullBack) {
+    auto& pipeline = faces_[size_t(kind) * 2 + (cullBack ? 1 : 0)];
+    if (!pipeline) {
+        static constexpr std::array labels{"mesh", "mesh/transparent", "mesh/depth", "mesh/xray", "mesh/triangles"};
+        pipeline = std::make_unique<RenderPipeline>(
+            device_, program().shader,
+            RenderPipelineDesc{.colorFormat = layout_.colorFormat(),
+                               .depthFormat = layout_.depthFormat(),
+                               .depthWrite = kind == Faces::Opaque || kind == Faces::Depth,
+                               .depthCompare = kind == Faces::Xray ? DepthCompare::LessEqual : DepthCompare::Less,
+                               .blend = kind != Faces::Opaque && kind != Faces::Depth,
+                               .colorWrite = kind != Faces::Depth,
+                               .cull = cullBack ? CullMode::Back : CullMode::None,
+                               .layouts = {&layout_.camera(), &program().group},
+                               .fragmentEntry = kind == Faces::Depth ? "fsDepth" : "fs",
+                               .label = labels[size_t(kind)]});
+    }
     return *pipeline;
 }
 
@@ -107,14 +118,16 @@ RenderPipeline& ShadedMesh::lines(Lines kind) {
             RenderPipelineDesc{.colorFormat = layout_.colorFormat(),
                                .depthFormat = layout_.depthFormat(),
                                .depthWrite = false,
-                               .depthCompare = hidden                  ? DepthCompare::Greater
-                                               : kind == Lines::Always ? DepthCompare::Always
-                                                                       : DepthCompare::LessEqual,
+                               .depthCompare = kind == Lines::All ? DepthCompare::Always
+                                               : hidden           ? DepthCompare::Greater
+                                                                  : DepthCompare::LessEqual,
                                .blend = true,
                                .layouts = {&layout_.camera(), &program().group},
                                .vertexEntry = hidden ? "vsHidden" : "vsEdge",
                                .fragmentEntry = hidden ? "fsHidden" : "fsEdge",
-                               .label = hidden ? "mesh/hidden-lines" : "mesh/lines"});
+                               .label = kind == Lines::All ? "mesh/all-lines"
+                                        : hidden           ? "mesh/hidden-lines"
+                                                           : "mesh/lines"});
     }
     return *pipeline;
 }
@@ -131,35 +144,60 @@ void ShadedMesh::draw(RenderPass& pass, const ViewState& view, GpuMesh& mesh, co
         group->lighting = program.lighting;
     }
 
-    using Mode = MeshStyle::Mode;
-    const Mode m = style.mode();
-    const bool lit = m == Mode::Shaded || m == Mode::ShadedEdges;
+    // No surface: only the triangles are drawn. X-ray keeps the depth of its nearest surface: one layer blends over
+    // the scene and its own hidden lines stay hidden.
+    const bool filled = style.filled();
     Material surface = material;
-    if (!lit) surface.opacity = 1.0f;
+    surface.color = style.fillColor;
+    surface.opacity = style.opacity(material.opacity);
+    const uint32_t parts = style.lineMask();
     const Uniform uniform{
         .model = model,
         .normalMatrix = glm::transpose(glm::inverse(model)),
         .material = surface,
-        .fill = glm::vec4(style.fillColor, lit ? 1.0f : 0.0f),
+        .fill = glm::vec4(style.fillColor, !filled ? -1.0f : (style.lit() ? 1.0f : 0.0f)),
         .wire = glm::vec4(style.triangleColor, style.triangles ? style.triangleWidth : 0.0f),
         .edge = glm::vec4(style.edgeColor, style.edgeWidth),
-        .hidden = glm::vec4(style.hiddenColor, style.hiddenWidth),
-        .lines = glm::vec4(std::cos(glm::radians(style.creaseAngle)), style.dashLength, 0.0f, 0.0f),
+        .lines = glm::vec4(std::cos(glm::radians(style.creaseAngle)), style.dashLength, float(parts),
+                           style.edgeMode == "hidden-dashed" ? 1.0f : 0.0f),
     };
     device_.writeBuffer(group->uniform, 0, std::as_bytes(std::span(&uniform, 1)));
     pass.setBindings(0, view.cameraGroup);
     pass.setBindings(1, group->set);
 
-    if (m != Mode::Wireframe) {
-        pass.setPipeline(faces(lit && material.opacity < 1.0f, style.cullBack));
+    const uint32_t lineVertices = mesh.edgeCount() * 6;
+    const bool drawLines = parts && lineVertices;
+    if (!filled) {
+        // The triangles over the scene; the depth of the unseen surface still tells visible lines from hidden ones.
+        if (style.triangles) {
+            pass.setPipeline(faces(Faces::Lines, false));
+            pass.draw(mesh.indexCount());
+        }
+        if (drawLines && style.edgeMode != "hidden-solid") {
+            pass.setPipeline(faces(Faces::Depth, style.cullBack));
+            pass.draw(mesh.indexCount());
+        }
+    } else {
+        const Faces kind = style.xray ? Faces::Xray : surface.opacity < 1.0f ? Faces::Transparent : Faces::Opaque;
+        if (kind == Faces::Xray) {
+            pass.setPipeline(faces(Faces::Depth, style.cullBack));
+            pass.draw(mesh.indexCount());
+        }
+        pass.setPipeline(faces(kind, style.cullBack));
         pass.draw(mesh.indexCount());
     }
-    const uint32_t lineVertices = mesh.edgeCount() * 6;
-    if (m == Mode::Shaded || !lineVertices) return;
-    if (m == Mode::HiddenVisible) {
+    if (!drawLines) return;
+    if (style.edgeMode == "hidden-solid") {
+        pass.setPipeline(lines(Lines::All));
+        pass.draw(lineVertices);
+        return;
+    }
+    if (parts & 2u) {
         pass.setPipeline(lines(Lines::Hidden));
         pass.draw(lineVertices);
     }
-    pass.setPipeline(lines(m == Mode::Wireframe ? Lines::Always : Lines::Visible));
-    pass.draw(lineVertices);
+    if (parts & 1u) {
+        pass.setPipeline(lines(Lines::Visible));
+        pass.draw(lineVertices);
+    }
 }

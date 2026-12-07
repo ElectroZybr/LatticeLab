@@ -1,0 +1,8 @@
+[panel.terminal.new-cli]
+order = 2
+when = "/CLI/socket"
+action = "/CLI-wgui/open"
+args = ["$selectedPath", "$group", "$window"]
+icon = "terminal"
+label = "new-cli"
+locale = "cli-wgui.titlebar"

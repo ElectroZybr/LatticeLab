@@ -1,0 +1,14 @@
+# Gruvbox light (github.com/morhetz/gruvbox).
+[Theme.palette]
+bg     = "#fbf1c7"
+light  = "#3c3836"
+acc    = "#79740e"
+h      = "#076678 bold"
+h2     = "#427b58 bold"
+a      = "#8f3f71"
+a2     = "#076678"
+ok     = "#79740e"
+wrn    = "#b57614"
+err    = "#9d0006"
+mut    = "#7c6f64"
+mut2   = "#928374 dim"

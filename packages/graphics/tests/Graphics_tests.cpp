@@ -17,8 +17,8 @@
 #include <graphics/objects/MeshObject.hpp>
 #include <graphics/MeshShapes.hpp>
 #include <graphics/RenderPass.hpp>
-#include <graphics/SdfMesh.hpp>
-#include <graphics/SurfaceNets.hpp>
+#include <graphics/BoundaryMesher.hpp>
+#include <graphics/BrepMesh.hpp>
 #include <boundariescpu/Geometry.hpp>
 #include <graphics/LightingModel.hpp>
 #include <graphics/RenderLayout.hpp>
@@ -40,6 +40,9 @@
 #include <transferwgpu/Storage.hpp>
 #include <wgpu/ShaderFile.hpp>
 #include "TestObject.hpp"
+#include <graphics/Scene.hpp>
+#include <graphics/FrameCapture.hpp>
+#include <graphics/Render.hpp>
 #include <graphics/Viewport.hpp>
 #include <graphics/TransformMode.hpp>
 #include <lattice-tools/Exception.hpp>
@@ -108,12 +111,38 @@ TEST(Graphics_cameraProjectsCenterRayForward, Lattice::Fixture) {
 TEST(Graphics_freeControllerConsumesInput, Lattice::Fixture) {
     Camera camera;
     ViewportArea viewport;
-    FreeCameraController controller{camera, viewport};
+    viewport.place({1280, 720});
+    FreeCameraController controller;
+    controller.attach(&camera, &viewport);
     controller.move = {0, 0, 1};
     TransformController& generic = controller;
     generic.update();
     REQUIRE((camera.transform().position.z < 0.0f), "moved forward along -Z");
     REQUIRE((controller.move == glm::vec3{}), "input is consumed per frame");
+    generic.update();
+    const float moved = camera.transform().position.z;
+    REQUIRE((moved > -0.2f), "a second update in the same frame does not move it again");
+    Camera other;
+    controller.attach(&other, &viewport);
+    controller.move = {0, 0, 1};
+    generic.update();
+    REQUIRE((other.transform().position.z < 0.0f && camera.transform().position.z == moved),
+            "attached to another camera, it moves that one only");
+}
+
+TEST(Graphics_panFollowsTheCursor, Lattice::Fixture) {
+    Camera camera;
+    camera.setPosition({0, 0, 5});
+    ViewportArea viewport;
+    viewport.place({800, 600}); // not the default size: the pan measures the real one
+    viewport.hover(glm::vec2{400, 300});
+    Camera2DController controller;
+    controller.attach(&camera, &viewport);
+    const glm::vec3 grabbed = camera.screenToPlane({400, 300}, {800, 600});
+    controller.pan = {100, -40};
+    controller.update();
+    const glm::vec3 under = camera.screenToPlane({500, 260}, {800, 600});
+    REQUIRE((glm::length(under - grabbed) < 1e-3f), "the grabbed point stays under the cursor, pixel for pixel");
 }
 
 TEST(Graphics_viewportHitTestAndLocalCursor, Lattice::Fixture) {
@@ -132,7 +161,9 @@ TEST(Graphics_orbitControllerKeepsDistance, Lattice::Fixture) {
     Camera camera;
     camera.setPosition({0, 0, 5});
     ViewportArea viewport;
-    OrbitCameraController controller{camera, viewport};
+    viewport.place({1280, 720});
+    OrbitCameraController controller;
+    controller.attach(&camera, &viewport);
     controller.look = {100, 0};
     controller.update();
     REQUIRE((std::abs(glm::length(camera.transform().position) - 5.0f) < 1e-3f),
@@ -169,15 +200,11 @@ TEST(Graphics_meshEdgesOfShapes, Lattice::Fixture) {
     const auto count = [](const std::vector<MeshEdge>& edges, auto predicate) {
         return std::ranges::count_if(edges, predicate);
     };
-    const auto crease = [](const MeshEdge& e) {
-        return e.second.w > 0 && glm::dot(glm::vec3(e.first), glm::vec3(e.second)) < 0.866f;
-    };
-    const auto boundary = [](const MeshEdge& e) { return e.second.w == 0; };
+    const auto crease = [](const MeshEdge& e) { return e.cosine < 0.866f; };
     const auto box = meshEdges(MeshShapes::box({1.0f, 0.5f, 0.25f}));
-    REQUIRE((box.size() == 18 && count(box, crease) == 12 && count(box, boundary) == 0),
-            "a box: 12 creases, 6 flat diagonals");
+    REQUIRE((box.size() == 18 && count(box, crease) == 12), "a box: 12 creases, 6 flat diagonals");
     const auto sphere = meshEdges(MeshShapes::sphere(1.0f, 32, 16));
-    REQUIRE((count(sphere, crease) == 0 && count(sphere, boundary) == 0), "a fine sphere has no creases");
+    REQUIRE((count(sphere, crease) == 0), "a fine sphere has no creases");
 }
 
 TEST(Graphics_attributesResolveColumnsByName, Lattice::Fixture) {
@@ -209,29 +236,8 @@ TEST(Graphics_meshShapesAreClosed, Lattice::Fixture) {
     REQUIRE((torus.triangles() == 2 * 32 * 12), "torus has 2 · segments · sides triangles");
 }
 
-TEST(Graphics_surfaceNetsOfSphereAndPlane, Lattice::Fixture) {
-    const SurfaceGrid grid{.origin = glm::vec3(-1.0f), .cellSize = glm::vec3(0.0625f), .cells = glm::uvec3(32)};
-    const auto sphere = [](glm::vec3 p) { return 0.7f - glm::length(p - glm::vec3(0.05f, -0.02f, 0.03f)); };
-    const MeshData mesh = surfaceNets(grid, sampleGrid(grid, sphere));
-    REQUIRE((!mesh.indices.empty()), "the sphere has a surface");
-    checkClosed(mesh, "the sphere net is closed and faces the region");
-    float worst = 0.0f;
-    for (const MeshVertex& vertex : mesh.vertices) {
-        worst = std::max(worst, std::abs(sphere(vertex.position)));
-        REQUIRE((glm::dot(vertex.normal, glm::vec3(0.05f, -0.02f, 0.03f) - vertex.position) > 0.0f),
-                "normals point inward");
-    }
-    REQUIRE((worst < 0.2f * 0.0625f), "sphere net vertices lie on the surface");
-
-    const MeshData plane = surfaceNets(grid, sampleGrid(grid, [](glm::vec3 p) { return p.y - 0.3f; }));
-    REQUIRE((plane.triangles() == 2 * 31 * 31), "a plane through the grid: a quad per inner crossed edge");
-    for (const MeshVertex& vertex : plane.vertices)
-        REQUIRE((std::abs(vertex.position.y - 0.3f) < 1e-5f && vertex.normal.y > 0.999f),
-                "plane net is flat and faces +y");
-}
-
 /// A frame of 64×64 into a texture, read back as RGBA8.
-std::vector<uint8_t> drawFrame(Wgpu::Device& device, RenderLayout& layout, Viewport& viewport) {
+std::vector<uint8_t> drawFrame(Wgpu::Device& device, Viewport& viewport) {
     constexpr uint32_t size = 64, row = Wgpu::CommandList::RowAlignment;
     Wgpu::Texture color{device,
                         {.width = size,
@@ -242,7 +248,7 @@ std::vector<uint8_t> drawFrame(Wgpu::Device& device, RenderLayout& layout, Viewp
     Wgpu::Texture depth{device,
                         {.width = size,
                          .height = size,
-                         .format = layout.depthFormat(),
+                         .format = viewport.scene().layout().depthFormat(),
                          .usage = Wgpu::TextureUsage::RenderAttachment,
                          .label = "test/depth"}};
     Wgpu::Buffer staging{device,
@@ -263,16 +269,18 @@ std::vector<uint8_t> drawFrame(Wgpu::Device& device, RenderLayout& layout, Viewp
 }
 
 /// A lit sphere in front of the camera covers the center and leaves the corners clear;
-/// every display mode builds its pipeline without validation errors.
+/// every combination of the display axes builds its pipelines without validation errors.
 void meshIsDrawnAndLit(Wgpu::Device& device) {
     const auto errors = Wgpu::errorCount();
     {
-        RenderLayout layout{device, Wgpu::TextureFormat::RGBA8Unorm};
+        Scene scene{device, Wgpu::TextureFormat::RGBA8Unorm};
+        auto& layout = scene.layout();
         BlinnPhong lighting;
         layout.setLighting(&lighting);
         Camera camera;
         camera.setPosition({0, 0, 3});
-        Viewport viewport{layout, camera};
+        Viewport viewport{scene};
+        viewport.setCamera(&camera);
         GpuMesh mesh{device, MeshShapes::sphere(1.0f, 32, 16), "sphere"};
         ShadedMesh renderer{layout};
         Material material;
@@ -280,102 +288,139 @@ void meshIsDrawnAndLit(Wgpu::Device& device) {
         object.setMaterial(&material);
         object.setRenderer(&renderer);
         Light light{.direction = {0, 0, -1}};
-        viewport.setObjects({&object});
-        viewport.setLights({&light});
+        scene.setObjects({&object});
+        scene.setLights({&light});
 
-        auto pixels = drawFrame(device, layout, viewport);
+        auto pixels = drawFrame(device, viewport);
         const auto at = [&](uint32_t x, uint32_t y) { return pixels[(y * 64 + x) * 4]; };
         REQUIRE((at(32, 32) > 100), "the lit sphere covers the center");
         REQUIRE((at(1, 1) == 0), "corners stay clear");
-        viewport.setLights({});
-        pixels = drawFrame(device, layout, viewport);
+        scene.setLights({});
+        pixels = drawFrame(device, viewport);
         REQUIRE((at(32, 32) < 50), "without lights only the ambient light is left");
 
         object.style.triangles = true;
         material.opacity = 0.5f;
         object.style.cullBack = false;
-        drawFrame(device, layout, viewport);
+        drawFrame(device, viewport);
         object.style.triangles = false;
         material.opacity = 1.0f;
-        for (const char* display : {"shaded-edges", "hidden-removed", "hidden-visible", "wireframe"}) {
-            object.style.display = display;
-            pixels = drawFrame(device, layout, viewport);
-        }
-        REQUIRE((at(32, 32) == 0 && at(32 + 31, 32) == 0), "a sphere in wireframe: no faces, no creases inside");
-        object.style.display = "hidden-removed";
-        pixels = drawFrame(device, layout, viewport);
-        REQUIRE((at(32, 32) > 200), "hidden lines removed: faces are filled");
+        // Every combination of the axes builds its pipelines.
+        for (const char* surface : {"shaded", "flat", "none"})
+            for (const char* lines : {"visible", "hidden-dashed", "hidden-solid"})
+                for (const bool xray : {false, true})
+                    for (const bool triangles : {false, true}) {
+                        object.style.surface = surface;
+                        object.style.edges = true;
+                        object.style.edgeMode = lines;
+                        object.style.xray = xray;
+                        object.style.triangles = triangles;
+                        drawFrame(device, viewport);
+                    }
+        object.style.xray = false;
+        object.style.triangles = false;
+        object.style.edges = true;
+        object.style.edgeMode = "visible";
+        object.style.surface = "none";
+        pixels = drawFrame(device, viewport);
+        REQUIRE((at(32, 32) == 0 && at(32 + 31, 32) == 0), "no surface: no faces, no creases inside a sphere");
+        REQUIRE((object.transparent()), "no surface blends over the scene");
+        object.style.surface = "flat";
+        pixels = drawFrame(device, viewport);
+        REQUIRE((at(32, 32) > 200 && !object.transparent()), "a flat surface is filled and opaque");
+        object.style.xray = true;
+        pixels = drawFrame(device, viewport);
+        REQUIRE((at(32, 32) > 0 && at(32, 32) < 200 && object.transparent()), "x-ray sees through the surface");
     }
     REQUIRE((device.resources().size() == 0), "mesh resources are released");
     REQUIRE((Wgpu::errorCount() == errors), "mesh pipelines in every mode match the layouts");
 }
 
-MeshData readMesh(Wgpu::Device& device, const SdfMesh& mesh) {
-    MeshData data;
-    data.vertices.resize(mesh.vertexCount());
-    data.indices.resize(mesh.indexCount());
-    device.readBuffer(*mesh.vertices(), 0, std::as_writable_bytes(std::span(data.vertices)));
-    device.readBuffer(*mesh.indices(), 0, std::as_writable_bytes(std::span(data.indices)));
-    return data;
+bool inkNear(std::span<const uint8_t> pixels, glm::vec2 ndc) {
+    const int x = int((ndc.x * 0.5f + 0.5f) * 64), y = int((0.5f - ndc.y * 0.5f) * 64);
+    for (int v = std::max(0, y - 2); v <= std::min(63, y + 2); ++v)
+        for (int u = std::max(0, x - 2); u <= std::min(63, x + 2); ++u)
+            if (pixels[(v * 64 + u) * 4] > 100) return true;
+    return false;
 }
 
-/// The GPU net in bricks against the CPU net of the same grid. Sizes stay off the grid
-/// planes: a surface through corners leaves their sign to rounding, which differs.
-void sdfMeshMatchesTheCpu(Wgpu::Device& device) {
-    using Boundaries::Shape;
-    const auto errors = Wgpu::errorCount();
-    {
-        const Shape shape = Shape::cylinder(0.53f, 0.57f).rounded(0.17f) - Shape::sphere(0.31f);
-        const Boundaries::Space space{glm::vec3(-1.0f), glm::vec3(2.0f)};
-        SdfMesh mesh{device, nullptr, 48};
-        REQUIRE((mesh.indexCount() == 0), "no boundaries, no surface");
-        mesh.set(space, shape.compile());
-        REQUIRE((mesh.update()), "arrived boundaries build the net");
-        const Boundaries::Cpu::Geometry cpu{shape};
-        const SurfaceGrid grid = mesh.grid();
-        REQUIRE((grid.cells == glm::uvec3(48)), "the grid covers the space in whole bricks");
-        const MeshData expected = surfaceNets(grid, sampleGrid(grid, [&](glm::vec3 p) { return cpu.distance(p); }));
-        const MeshData actual = readMesh(device, mesh);
-        checkClosed(actual, "the GPU net is closed and faces the region");
-
-        const auto cellOf = [&](glm::vec3 p) {
-            const glm::uvec3 c = glm::uvec3((p - grid.origin) / grid.cellSize);
-            return (size_t(c.z) * grid.cells.y + c.y) * grid.cells.x + c.x;
-        };
-        std::map<size_t, glm::vec3> cpuVertices;
-        for (const MeshVertex& vertex : expected.vertices) cpuVertices[cellOf(vertex.position)] = vertex.position;
-        size_t matched = 0;
-        for (const MeshVertex& vertex : actual.vertices) {
-            const auto found = cpuVertices.find(cellOf(vertex.position));
-            if (found != cpuVertices.end() && glm::length(found->second - vertex.position) < 1e-3f * grid.cellSize.x)
-                ++matched;
+void checkVisibleBoxEdges(std::span<const uint8_t> pixels, const MeshData& data, const MeshObject& object,
+                          const Camera& camera) {
+    for (const auto& edge : *data.edges) {
+        const auto midpoint = 0.5f * (edge.first + edge.second);
+        const auto world = glm::vec3(object.model() * glm::vec4(midpoint, 1));
+        bool visible = false;
+        for (int axis = 0; axis < 3; ++axis) {
+            if (std::abs(std::abs(midpoint[axis]) - 0.6f) > 1e-5f) continue;
+            glm::vec3 normal{0};
+            normal[axis] = std::copysign(1.0f, midpoint[axis]);
+            visible |= glm::dot(glm::mat3(object.model()) * normal, camera.transform().position - world) > 1e-3f;
         }
-        REQUIRE((matched * 1000 >= expected.vertices.size() * 998 &&
-                 actual.vertices.size() * 1000 <= expected.vertices.size() * 1002),
-                "GPU vertices are the CPU ones");
-        REQUIRE((actual.indices.size() * 1000 >= expected.indices.size() * 995 &&
-                 actual.indices.size() * 1000 <= expected.indices.size() * 1005),
-                "GPU faces are the CPU ones");
-        REQUIRE((mesh.activeBricks() < 6 * 6 * 6), "empty bricks are skipped");
-
-        std::vector<MeshEdge> edges(mesh.edgeCount());
-        device.readBuffer(*mesh.edges(), 0, std::as_writable_bytes(std::span(edges)));
-        REQUIRE((std::ranges::none_of(edges, [](const MeshEdge& e) { return e.second.w == 0; })),
-                "a closed net has no boundary");
-        // Two closed quad surfaces (the cylinder and the sphere): E = 2V − 8.
-        const auto expectedEdges = 2 * int64_t(actual.vertices.size()) - 8;
-        REQUIRE((std::abs(int64_t(edges.size()) - expectedEdges) * 200 <= expectedEdges),
-                "one edge between neighbouring cells");
-
-        REQUIRE((!mesh.update()), "nothing changed, nothing rebuilt");
-        mesh.set(space, (Shape::cylinder(0.37f, 0.57f).rounded(0.17f) - Shape::sphere(0.21f)).compile());
-        const uint32_t before = mesh.indexCount();
-        REQUIRE((mesh.update() && mesh.indexCount() < before), "new parameters rebuild the net");
-        mesh.resolution = 96;
-        REQUIRE((mesh.update() && mesh.indexCount() > 2 * before), "a finer grid rebuilds the net");
+        const auto clip = camera.viewProjection(1) * glm::vec4(world, 1);
+        if (visible)
+            REQUIRE(inkNear(pixels, glm::vec2(clip) / clip.w), "every visible geometric edge survives rotation");
     }
-    REQUIRE((device.resources().size() == 0), "the SDF mesh releases its resources");
-    REQUIRE((Wgpu::errorCount() == errors), "surface nets passes are valid");
+}
+
+size_t frameInk(std::span<const uint8_t> pixels) {
+    size_t count = 0;
+    for (size_t i = 0; i < pixels.size(); i += 4) count += pixels[i] > 100;
+    return count;
+}
+
+void checkFrameModes(Wgpu::Device& device, Viewport& viewport, MeshObject& object) {
+    object.style.edgeMode = "visible";
+    const auto visible = frameInk(drawFrame(device, viewport));
+    object.style.edgeMode = "hidden-dashed";
+    const auto dashed = frameInk(drawFrame(device, viewport));
+    object.style.edgeMode = "hidden-solid";
+    const auto solid = drawFrame(device, viewport);
+    REQUIRE(visible > 0 && dashed > visible && frameInk(solid) > dashed,
+            "the three frame modes add dashed hidden lines, then their complete solid curves");
+    object.style.edges = false;
+    REQUIRE(frameInk(drawFrame(device, viewport)) == 0, "the frame checkbox hides every class of geometric edge");
+    object.style.edges = true;
+    REQUIRE(drawFrame(device, viewport) == solid, "the checkbox preserves mode, color and width");
+    object.style.edgeMode = "visible";
+}
+
+void geometricFrameIsDrawn(Wgpu::Device& device) {
+    Scene scene{device, Wgpu::TextureFormat::RGBA8Unorm};
+    BlinnPhong lighting;
+    scene.layout().setLighting(&lighting);
+    Camera camera;
+    camera.setPosition({0, 0, 3});
+    Viewport viewport{scene};
+    viewport.setCamera(&camera);
+    const Boundaries::Space space{glm::vec3(-2), glm::vec3(4)};
+    const auto data = *Brep::mesh(Boundaries::Shape::box(glm::vec3(0.6f)).compile(), space, 0.001);
+    GpuMesh mesh{device, data};
+    ShadedMesh renderer{scene.layout()};
+    MeshObject object{mesh};
+    object.setRenderer(&renderer);
+    object.style.surface = "none";
+    object.style.edges = true;
+    object.style.edgeMode = "visible";
+    object.style.edgeColor = Lattice::Rgb::hex(0xffffff);
+    object.style.cullBack = false;
+    scene.setObjects({&object});
+    for (int angle = 0; angle < 360; angle += 15) {
+        object.setRotation(glm::quat(glm::radians(glm::vec3(23, angle, 11))));
+        checkVisibleBoxEdges(drawFrame(device, viewport), data, object, camera);
+    }
+    checkFrameModes(device, viewport, object);
+    object.setRotation({1, 0, 0, 0});
+    mesh.upload(*Brep::mesh(Boundaries::Shape::sphere(0.7f).compile(), space, 0.001));
+    const auto pixels = drawFrame(device, viewport);
+    for (size_t i = 0; i < pixels.size(); i += 4) REQUIRE(pixels[i] == 0, "a sphere draws no silhouette or seam");
+    auto clipped = data;
+    clipped.edges =
+        std::vector<MeshEdge>{{.first = {0.2f, 0, 4}, .second = {-0.3f, 0, 1}, .end = 3.05f, .kind = MeshEdge::Sharp}};
+    mesh.upload(clipped);
+    const auto near = drawFrame(device, viewport);
+    size_t ink = 0;
+    for (size_t i = 0; i < near.size(); i += 4) ink += near[i] > 100;
+    REQUIRE(ink > 20, "a segment crossing the near plane is clipped and remains visible");
 }
 
 std::string layoutShader() { return Wgpu::readShader(TEST_SHADERS "/layouts.wgsl"); }
@@ -415,13 +460,12 @@ bool sceneResourcesOnDevice() {
         Wgpu::Device device{instance};
         const auto errors = Wgpu::errorCount();
         {
-            RenderLayout layout{device, Wgpu::TextureFormat::BGRA8Unorm};
-            Camera camera;
-            Viewport viewport{layout, camera};
-            TestObject marker{layout, TEST_SHADERS "/circle.wgsl"};
-            viewport.setObjects({&marker});
-            REQUIRE((viewport.objects().size() == 1), "viewport draws its objects");
-            // layout (camera group) + viewport (camera, lights, group) + object (layout,
+            Scene scene{device};
+            Viewport viewport{scene};
+            TestObject marker{scene.layout(), TEST_SHADERS "/circle.wgsl"};
+            scene.setObjects({&marker});
+            REQUIRE((scene.objects().size() == 1), "scene draws its objects");
+            // scene (camera group, lights) + viewport (camera, group) + object (layout,
             // uniform, group, shader, pipeline)
             REQUIRE((device.resources().size() == 9), "scene owns its GPU resources");
         }
@@ -437,13 +481,24 @@ bool sceneResourcesOnDevice() {
         REQUIRE((Wgpu::errorCount() == errors), "object pipeline matches the shared camera layout");
         pipelinesShareTheCameraLayout(device);
         meshIsDrawnAndLit(device);
-        sdfMeshMatchesTheCpu(device);
         return true;
     } catch (const Lattice::ExceptionBase& error) { SKIP(error.what()); }
 }
 }
 
 TEST(Graphics_sceneResourcesOnDevice, Lattice::Fixture) { (void)sceneResourcesOnDevice(); }
+
+TEST(Graphics_geometricFrameOnDevice, Lattice::Fixture) {
+    Wgpu::Instance instance;
+    std::unique_ptr<Wgpu::Device> device;
+    try {
+        device = std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& e) { SKIP(e.what()); }
+    const auto errors = Wgpu::errorCount();
+    geometricFrameIsDrawn(*device);
+    REQUIRE(device->resources().size() == 0 && device->pendingCallbacks() == 0, "frame resources are released");
+    REQUIRE(Wgpu::errorCount() == errors, "rotating, empty and near-clipped frames have no validation errors");
+}
 
 namespace {
 constexpr auto Center = (32 * 64 + 32) * 4;
@@ -505,14 +560,16 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             REQUIRE((particlesIn.latest()->lease()->storage().domain() == Transfer::DomainId{2}),
                     "the particles are on the GPU");
 
-            RenderLayout layout{device, Wgpu::TextureFormat::RGBA8Unorm};
+            Scene scene{device, Wgpu::TextureFormat::RGBA8Unorm};
+            auto& layout = scene.layout();
             BlinnPhong lighting;
             layout.setLighting(&lighting);
             Camera camera;
             camera.setPosition({0, 0, 3});
-            Viewport viewport{layout, camera};
+            Viewport viewport{scene};
+            viewport.setCamera(&camera);
             Light light{.direction = {0, 0, -1}};
-            viewport.setLights({&light});
+            scene.setLights({&light});
             Spheres spheres{{{&particlesIn, &kindsOf}}, &kindsIn};
             REQUIRE((!spheres.bind(Spheres::Value::Kind, "kind") &&
                      !spheres.bind(Spheres::Value::Color, "table.Color") &&
@@ -521,31 +578,31 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             REQUIRE((spheres.bind(Spheres::Value::Color, "table.Radius").has_value() && spheres.color == "table.Color"),
                     "a column of another type is refused, the binding stays");
             spheres.radiusScale() = 1.0f;
-            viewport.setObjects({&spheres});
-            drawFrame(device, layout, viewport);
+            scene.setObjects({&spheres});
+            drawFrame(device, viewport);
             REQUIRE((spheres.count() == 0), "no renderer, nothing drawn");
 
             ImpostorSpheres renderer{layout};
             spheres.setRenderer(&renderer);
-            auto pixels = drawFrame(device, layout, viewport);
+            auto pixels = drawFrame(device, viewport);
             REQUIRE((spheres.count() > 0 && green(pixels)), "kind 1 picks the second row of the table");
 
             // The material tints every sphere: green × red is dark, a red material on white is red.
             Material redMaterial{.color = {1, 0, 0}, .params = {0.0f, 32.0f, 0.0f, 0.0f}}; // no highlight
             spheres.setMaterial(&redMaterial);
-            pixels = drawFrame(device, layout, viewport);
+            pixels = drawFrame(device, viewport);
             REQUIRE((pixels[Center] < 20 && pixels[Center + 1] < 20), "the color of the kind × the material");
             REQUIRE((!spheres.bind(Spheres::Value::Color, "")), "no color attribute");
-            REQUIRE(red(drawFrame(device, layout, viewport)), "the material alone");
+            REQUIRE(red(drawFrame(device, viewport)), "the material alone");
             spheres.setMaterial(nullptr);
             REQUIRE((!spheres.bind(Spheres::Value::Color, "table.Color")), "color by kind again");
 
             // Another lighting model: the program is rebuilt, the object and its inputs stay.
             BlinnPhong other;
             layout.setLighting(&other);
-            REQUIRE(green(drawFrame(device, layout, viewport)), "a new lighting model draws the same spheres");
+            REQUIRE(green(drawFrame(device, viewport)), "a new lighting model draws the same spheres");
             layout.setLighting(nullptr);
-            drawFrame(device, layout, viewport);
+            drawFrame(device, viewport);
             REQUIRE((spheres.count() == 0), "without a lighting model nothing is lit or drawn");
             layout.setLighting(&lighting);
 
@@ -563,7 +620,7 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
                        kindsOf.latest()->lease()->stamp() == lastKinds;
             });
             REQUIRE((!particlesIn.error()), "the input follows a new layout");
-            pixels = drawFrame(device, layout, viewport);
+            pixels = drawFrame(device, viewport);
             REQUIRE((spheres.count() == 2 * before && red(pixels)),
                     "the capacity is drawn, rows past five skipped; kind 0 is red");
 
@@ -655,21 +712,160 @@ TEST(Graphics_wallsOfPublishedBoundaries, Lattice::Fixture) {
         };
         Transfer::Input boundaries{source, domains.host};
         {
-            SdfMesh mesh{device, &boundaries, 32};
-            REQUIRE((!mesh.update() && mesh.indexCount() == 0), "nothing published, no surface");
+            GpuMesh mesh{device};
+            BoundaryMesher mesher{&boundaries, mesh, 32};
+            REQUIRE((!mesher.update() && mesh.indexCount() == 0), "nothing published, no surface");
             publishShape(Boundaries::Shape::sphere(0.61f));
             domains.serveUntil([&] { return bool(boundaries.latest()); });
-            REQUIRE((mesh.update() && mesh.indexCount() > 0), "published boundaries build the net");
+            REQUIRE((mesher.update() && mesh.indexCount() > 0), "published boundaries build the net");
             const auto sphere = mesh.indexCount();
-            REQUIRE((!mesh.update()), "the same version is not rebuilt");
+            REQUIRE((!mesher.update()), "the same version is not rebuilt");
             publishShape(Boundaries::Shape::sphere(0.83f));
             bool rebuilt = false;
-            domains.serveUntil([&] { return rebuilt = rebuilt || mesh.update(); });
-            REQUIRE((mesh.indexCount() > sphere), "a new shape rebuilds the net");
+            domains.serveUntil([&] { return rebuilt = rebuilt || mesher.update(); });
+            REQUIRE((mesh.indexCount() != sphere), "a new shape rebuilds the surface");
         }
         boundaries.close();
         domains.serveUntil([&] { return boundaries.idle(); });
     }
     REQUIRE((device.pendingCallbacks() == 0 && device.resources().size() == 0));
     REQUIRE((Wgpu::errorCount() == errors), "the walls of published boundaries are valid");
+}
+
+TEST(Graphics_implicitBoundaryOnDevice, Lattice::Fixture) {
+    Wgpu::Instance instance;
+    std::unique_ptr<Wgpu::Device> native;
+    try {
+        native = std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& e) { SKIP(e.what()); }
+    auto& device = *native;
+    const auto errors = Wgpu::errorCount();
+    {
+        using Boundaries::Shape;
+        const Shape shape = Shape::smoothUnion(Shape::sphere(0.6f).translated({-0.4f, 0, 0}),
+                                               Shape::sphere(0.6f).translated({0.4f, 0, 0}), 0.3f);
+        const Boundaries::Cpu::Geometry field{shape};
+        GpuMesh mesh{device};
+        BoundaryMesher generator{nullptr, mesh, 48};
+        generator.set(Boundaries::Space{glm::vec3(-1.2f), glm::vec3(2.4f)}, shape.compile());
+        REQUIRE(generator.update() && mesh.indexCount() > 0 && mesh.edgeCount() > 0,
+                "the implicit surface and its analytic blend boundaries are built");
+        std::vector<uint32_t> indices(mesh.indexCount());
+        device.readBuffer(*mesh.indices(), 0, std::as_writable_bytes(std::span(indices)));
+        std::vector<MeshVertex> vertices(*std::ranges::max_element(indices) + 1);
+        device.readBuffer(*mesh.vertices(), 0, std::as_writable_bytes(std::span(vertices)));
+        for (const auto& v : vertices)
+            REQUIRE(std::abs(field.distance(v.position)) < 0.15f * 2.4f / 48,
+                    "numerical vertices follow the original smooth formula");
+        REQUIRE(!generator.update(), "an unchanged expression does not rebuild");
+        generator.set(Boundaries::Space{glm::vec3(-1.2f), glm::vec3(2.4f)}, Shape::sphere(0.6f).compile());
+        REQUIRE(generator.update() && mesh.edgeCount() == 0, "switching back to an analytic sphere removes old curves");
+    }
+    REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0,
+            "both geometry paths release their resources");
+    REQUIRE(Wgpu::errorCount() == errors, "the numerical surface and frame have no validation errors");
+}
+
+TEST(Graphics_captureFrameRendersBackgroundAndObject, Lattice::Fixture) {
+    Wgpu::Instance instance;
+    std::unique_ptr<Wgpu::Device> native;
+    try {
+        native = std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& e) { SKIP(e.what()); }
+    auto& device = *native;
+    const auto errors = Wgpu::errorCount();
+    {
+        // Default Scene uses BGRA8Unorm: captureFrame must swizzle BGRA->RGBA and unpack 256B rows.
+        Scene scene{device};
+        scene.background = Lattice::Rgb{0.25f, 0.50f, 0.75f};
+        Camera camera;
+        camera.setPosition({0.0f, 0.0f, 3.0f});
+
+        bool invalidThrew = false;
+        try {
+            (void)captureFrame(scene, camera, 0, 32);
+        } catch (const std::invalid_argument&) { invalidThrew = true; }
+        REQUIRE(invalidThrew, "zero capture dimensions are rejected");
+
+        const CapturedFrame frame = captureFrame(scene, camera, 64, 32);
+        REQUIRE(frame.width == 64 && frame.height == 32 && frame.rgba.size() == 64u * 32u * 4u,
+                "captured frame has expected tightly packed RGBA8 dimensions");
+
+        const auto nearByte = [](uint8_t value, uint8_t target) { return std::abs(int(value) - int(target)) <= 2; };
+        for (size_t pixel : {size_t{0}, size_t{63}, size_t{31 * 64}, size_t{31 * 64 + 63}}) {
+            const size_t offset = pixel * 4;
+            REQUIRE(nearByte(frame.rgba[offset + 0], 64) && nearByte(frame.rgba[offset + 1], 128) &&
+                        nearByte(frame.rgba[offset + 2], 191) && nearByte(frame.rgba[offset + 3], 255),
+                    "captured RGBA matches background color across corners");
+        }
+    }
+    REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0,
+            "captureFrame releases temporary GPU resources cleanly");
+    REQUIRE(Wgpu::errorCount() == errors, "captureFrame produces no WebGPU validation errors");
+}
+
+TEST(Graphics_frameCapturerReusesOffscreenAndTapsViewport, Lattice::Fixture) {
+    Wgpu::Instance instance;
+    std::unique_ptr<Wgpu::Device> native;
+    try {
+        native = std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& e) { SKIP(e.what()); }
+    auto& device = *native;
+    const auto errors = Wgpu::errorCount();
+    {
+        Scene scene{device};
+        scene.background = Lattice::Rgb{0.25f, 0.50f, 0.75f};
+        Camera camera;
+        camera.setPosition({0.0f, 0.0f, 3.0f});
+
+        // Standalone offscreen reuse across multiple frames + buffer recycling.
+        FrameCapturer capturer{scene};
+        REQUIRE(capturer.pixelFormat() == PixelFormat::BGRA8, "default scene uses BGRA8");
+        std::vector<RawFrame> collected;
+        for (int i = 0; i < 3; ++i) {
+            while (!capturer.submit(scene, camera, 48, 24)) {
+                if (auto ready = capturer.poll()) collected.push_back(std::move(*ready));
+                device.wait();
+                device.serve();
+            }
+        }
+        for (auto& remaining : capturer.drain()) collected.push_back(std::move(remaining));
+        REQUIRE(collected.size() == 3, "all three offscreen frames returned in FIFO order");
+        REQUIRE(capturer.idle(), "capturer is idle after drain");
+        for (auto& raw : collected) {
+            REQUIRE(raw.width == 48 && raw.height == 24 && raw.pixels.size() == 48u * 24u * 4u);
+            REQUIRE(std::abs(int(raw.pixels[0]) - 191) <= 2 && std::abs(int(raw.pixels[1]) - 128) <= 2 &&
+                        std::abs(int(raw.pixels[2]) - 64) <= 2 && raw.pixels[3] == 255,
+                    "BGRA8 pixels match background without CPU swizzle");
+            capturer.recycle(std::move(raw.pixels));
+        }
+
+        // Shared single-render tap via ViewportCapture inside Render::frame().
+        Render render{device, std::make_unique<TextureTarget>(device, scene.layout().colorFormat())};
+        auto& target = static_cast<TextureTarget&>(render.target());
+        target.resize({32, 16});
+        Viewport viewport{scene};
+        viewport.setCamera(&camera);
+        render.setViewports({&viewport});
+
+        auto tap = std::make_shared<ViewportCapture>();
+        tap->size = glm::uvec2{32, 16};
+        bool copied = false;
+        tap->onFrame = [&](Wgpu::CommandList& commands, Wgpu::Texture& texture) {
+            copied = capturer.copyFrom(commands, texture);
+        };
+        tap->onSubmitted = [&] {
+            if (copied) capturer.beginReadback();
+        };
+        viewport.setCapture(tap);
+
+        render.frame(0.0f);
+        REQUIRE(copied, "ViewportCapture tapped rendered TextureTarget before submit");
+        const auto tapped = capturer.drain();
+        REQUIRE(tapped.size() == 1 && tapped[0].width == 32 && tapped[0].height == 16);
+        REQUIRE(std::abs(int(tapped[0].pixels[0]) - 191) <= 2 && std::abs(int(tapped[0].pixels[2]) - 64) <= 2);
+    }
+    REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0,
+            "FrameCapturer releases all GPU staging and target resources cleanly");
+    REQUIRE(Wgpu::errorCount() == errors, "FrameCapturer produces no WebGPU validation errors");
 }

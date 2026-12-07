@@ -1,0 +1,10 @@
+[Units.system]
+length = "ft"
+mass = "lb"
+temperature = "F"
+velocity = "mph"
+pressure = "psi"
+force = "lbf"
+energy = "BTU"
+power = "hp"
+angle = "deg"

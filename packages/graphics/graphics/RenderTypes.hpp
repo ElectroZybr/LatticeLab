@@ -29,6 +29,8 @@ struct RenderPipelineDesc {
     DepthCompare depthCompare = DepthCompare::Less;
     /// Alpha blending of the color target (transparent objects; usually without depth writes).
     bool blend = false;
+    /// False: only depth is written (a depth pre-pass).
+    bool colorWrite = true;
     CullMode cull = CullMode::None;
     /// Bind group layouts, group i = layouts[i]; shared between pipelines (the camera group).
     std::vector<Wgpu::BindingLayout*> layouts;

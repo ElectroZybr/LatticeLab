@@ -2,6 +2,7 @@
 // The shape language against the shapes built in code, and its errors.
 #include <cmath>
 #include <format>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <boundaries/ShapeText.hpp>
@@ -84,4 +85,68 @@ TEST(Boundaries_shapeTextReportsErrors, Lattice::Fixture) {
     REQUIRE((parseShape("cylindr(1, 2)").error().message.find("did you mean 'cylinder'") != std::string::npos),
             "a near name is suggested");
     REQUIRE((shapeSignatures().size() >= 13), "signatures of the language");
+}
+
+namespace {
+
+constexpr float Open = std::numeric_limits<float>::infinity();
+
+/// The box `bounds()` gives for the text: each side within 1e-4 of the expected one, infinite ones equal.
+void bounded(std::string_view text, glm::vec3 min, glm::vec3 max) {
+    const auto parsed = parseShape(text);
+    REQUIRE((parsed.has_value()), std::format("'{}' does not parse", text));
+    const Bounds got = parsed->bounds();
+    const auto near = [](float a, float b) { return std::isinf(b) ? a == b : std::abs(a - b) < 1e-4f; };
+    for (int axis = 0; axis < 3; ++axis)
+        REQUIRE((near(got.min[axis], min[axis]) && near(got.max[axis], max[axis])),
+                std::format("'{}' axis {}: [{}, {}], expected [{}, {}]", text, axis, got.min[axis], got.max[axis],
+                            min[axis], max[axis]));
+}
+
+}
+
+TEST(Boundaries_shapeBounds, Lattice::Fixture) {
+    // Primitives: exact.
+    bounded("cube(10)", glm::vec3(-5), glm::vec3(5));
+    bounded("sphere(3)", glm::vec3(-3), glm::vec3(3));
+    bounded("cylinder(5, 10)", glm::vec3(-5), glm::vec3(5));
+    const Bounds capsule = Shape::capsule({0, 0, 0}, {0, 4, 0}, 1.0f).bounds();
+    REQUIRE((capsule.min == glm::vec3(-1, -1, -1) && capsule.max == glm::vec3(1, 5, 1)));
+    // Transforms: moved, scaled, rotated (a cube turned by 45° reaches its corners).
+    bounded("move(sphere(1), 2, -3, 4)", {1, -4, 3}, {3, -2, 5});
+    bounded("scale(sphere(1), 3)", glm::vec3(-3), glm::vec3(3));
+    bounded("rotate(cube(2), 0, 0, 45)", {-std::sqrt(2.0f), -std::sqrt(2.0f), -1},
+            {std::sqrt(2.0f), std::sqrt(2.0f), 1});
+    // Booleans: a union holds both, an intersection only the overlap, a difference the box cut from.
+    bounded("sphere(1) + move(sphere(1), 5, 0, 0)", {-1, -1, -1}, {6, 1, 1});
+    bounded("cube(10) & move(cube(10), 4, 0, 0)", {-1, -5, -5}, {5, 5, 5});
+    bounded("cube(10) - sphere(3)", glm::vec3(-5), glm::vec3(5));
+    REQUIRE((parseShape("cube(2) & move(cube(2), 5, 0, 0)")->bounds().empty()));
+    // Blends and inflation grow by how far they reach: k / 4, the radius, half the thickness; rounding keeps the box.
+    bounded("smooth(sphere(1), move(sphere(1), 3, 0, 0), 1)", {-1.25f, -1.25f, -1.25f}, {4.25f, 1.25f, 1.25f});
+    bounded("rounded(cube(2), 0.5)", glm::vec3(-1.0f), glm::vec3(1.0f));
+    bounded("inflated(cube(2), 0.5)", glm::vec3(-1.5f), glm::vec3(1.5f));
+    bounded("shell(sphere(2), 1)", glm::vec3(-2.5f), glm::vec3(2.5f));
+    // Open shapes: a tube along its axis, a half-space everywhere but across its normal.
+    bounded("tube(2)", {-2, -Open, -2}, {2, Open, 2});
+    bounded("rotate(tube(2), 0, 0, 90)", {-Open, -2, -2}, {Open, 2, 2});
+    bounded("halfspace(0, 1, 0, 2)", glm::vec3(-Open), {Open, 2, Open});
+    bounded("cube(10) & halfspace(0, -1, 0, 1)", {-5, -1, -5}, {5, 5, 5});
+    bounded("tube(2) & cube(10)", glm::vec3(-2, -5, -2), glm::vec3(2, 5, 2));
+    REQUIRE((parseShape("cube(10)")->bounds().bounded() && !parseShape("tube(2)")->bounds().bounded()));
+}
+
+TEST(Boundaries_shapePeriodic, Lattice::Fixture) {
+    // The period is part of the shape; along it the box is one period centred at the origin, whatever the shape.
+    const auto channel = parseShape("periodic(tube(5), 0, 10, 0)");
+    REQUIRE((channel.has_value() && channel->repeats() && channel->period() == glm::vec3(0, 10, 0)));
+    bounded("periodic(tube(5), 0, 10, 0)", {-5, -5, -5}, {5, 5, 5});
+    bounded("periodic(sphere(1), 4, 0, 0)", {-2, -1, -1}, {2, 1, 1});
+    REQUIRE((channel->bounds().bounded() && !parseShape("tube(5)")->repeats()));
+    // Outermost only, with a period along some axis, none negative.
+    refused("periodic(tube(5), 0, 10, 0) + sphere(1)", 0, 39);
+    REQUIRE((!parseShape("move(periodic(tube(5), 0, 10, 0), 1, 0, 0)")));
+    REQUIRE((!parseShape("periodic(periodic(tube(5), 0, 10, 0), 0, 10, 0)")));
+    REQUIRE((!parseShape("periodic(tube(5), 0, 0, 0)")));
+    REQUIRE((!parseShape("periodic(tube(5), 0, -1, 0)")));
 }

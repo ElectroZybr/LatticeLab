@@ -1,0 +1,27 @@
+[binds]
+cut = "Mod+KeyX"
+copy = "Mod+KeyC"
+paste = "Mod+KeyV"
+select_all = "Mod+KeyA"
+focus_left = "Alt+ArrowLeft"
+focus_right = "Alt+ArrowRight"
+focus_up = "Alt+ArrowUp"
+focus_down = "Alt+ArrowDown"
+focus_next_panel = "F6"
+focus_prev_panel = "Shift+F6"
+next_tab = "Mod+PageDown"
+prev_tab = "Mod+PageUp"
+focus_search = "Mod+KeyF"
+undo = "Mod+KeyZ"
+redo = "Mod+Shift+KeyZ"
+quit = "Mod+KeyQ"
+forward = ["KeyW", "hold"]
+backward = ["KeyS", "hold"]
+left = ["KeyA", "hold"]
+right = ["KeyD", "hold"]
+up = ["KeyE", "hold"]
+down = ["KeyQ", "hold"]
+look = ["MouseDelta+MouseLeft", "axis2"]
+pan = ["MouseDelta+MouseMiddle", "axis2"]
+zoom = ["MouseWheel", "axis"]
+cursor = ["MousePos", "axis2"]

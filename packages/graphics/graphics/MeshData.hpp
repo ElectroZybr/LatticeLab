@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include <glm/vec3.hpp>
@@ -16,13 +17,18 @@ struct MeshVertex {
 
 static_assert(sizeof(MeshVertex) == 32, "MeshVertex is a GPU record: keep it 32 bytes");
 
-/// An edge of a mesh with the normals of the faces on both sides (GPU record, `Edge` in
-/// Mesh.wgsl). A boundary edge has one face: `second.w` is 0.
+/// A geometric line segment (WGSL `Edge`): positions, distance along its curve and its class. Mesh edges use the
+/// cosine between adjacent faces and the display's crease angle; topological curves are explicitly Sharp or Tangent.
+/// A curve's distances continue through its segments, so dashes do not restart at tessellation vertices.
 struct MeshEdge {
-    uint32_t a, b;
-    uint32_t pad0 = 0, pad1 = 0;
-    glm::vec4 first;
-    glm::vec4 second;
+    enum Kind : uint32_t { Mesh, Sharp, Tangent };
+    glm::vec3 first;
+    float begin = 0;
+    glm::vec3 second;
+    float end = 0;
+    float cosine = -1;
+    Kind kind = Mesh;
+    uint32_t pad[2] = {};
 };
 
 static_assert(sizeof(MeshEdge) == 48, "MeshEdge is a GPU record: keep it 48 bytes");
@@ -32,6 +38,9 @@ static_assert(sizeof(MeshEdge) == 48, "MeshEdge is a GPU record: keep it 48 byte
 struct MeshData {
     std::vector<MeshVertex> vertices;
     std::vector<uint32_t> indices;
+    /// Present: these are the complete geometric edges, including an empty list for a smooth closed surface.
+    /// Absent: derive angular edges from the triangles (ordinary imported/generated triangle meshes).
+    std::optional<std::vector<MeshEdge>> edges;
 
     size_t triangles() const noexcept { return indices.size() / 3; }
 };

@@ -1,7 +1,0 @@
-[Startup]
-StdIo = "on"
-Nodes = "on"
-ClassicMD.Universe1 = "on"
-Shell = ["on", "host"]
-CLI = ["on"]
-Checks = "on"

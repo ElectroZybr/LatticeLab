@@ -179,6 +179,27 @@ struct Counted final : Lattice::PipelineAPI {
 };
 }
 
+struct Failing final : Lattice::PipelineAPI {
+    void run() override { throw std::runtime_error("step failed"); }
+};
+
+// A failed step ends the loop, not its queue: later commands run on their callers instead of waiting for a
+// thread that is gone (a dead simulation used to hang every read of its exports and the shutdown).
+TEST(Tasks_failedLoopReleasesItsQueue, Lattice::Fixture) {
+    Failing step;
+    Tasks::Queue commands;
+    Tasks::Loop loop{step, commands, std::chrono::hours(1)};
+    bool failed = false;
+    std::thread worker([&] {
+        try {
+            loop.run();
+        } catch (const std::runtime_error&) { failed = true; }
+    });
+    worker.join();
+    REQUIRE((failed && !commands.serving()), "the failure leaves the loop and stops serving");
+    REQUIRE((commands.call([] { return 7; }) == 7), "a command after the failure runs at once");
+}
+
 // The loop's commands run on its thread, between its steps; an extra step is one more step.
 TEST(Tasks_loopRunsCommandsBetweenItsSteps, Lattice::Fixture) {
     Counted step;

@@ -1,0 +1,11 @@
+[messages]
+title = "Tree"
+"search.aria" = "Search tree"
+"search.placeholder" = "Name, type, or #ID"
+"search.clear" = "Clear search"
+"pending.label" = "Choice required: {name}"
+"pending.choose" = "choose…"
+empty = "Nothing found"
+"list.aria" = "Lattice nodes"
+"branch.collapse" = "Collapse branch"
+"branch.expand" = "Expand branch"

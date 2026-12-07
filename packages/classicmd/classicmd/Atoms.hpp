@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string_view>
 
 #include <particledynamics/Fields.hpp>
@@ -26,6 +27,16 @@ public:
         parts().add<InvMass>();
         parts().add<DataId>({.buffers = 4});
     }
+
+    /// Hook called on the simulation thread after a manual edit (e.g. from inspector/CLI) so readers see it while
+    /// paused.
+    void setOnEdited(std::function<void()> callback) { onEdited_ = std::move(callback); }
+    void notifyEdited() const {
+        if (onEdited_) onEdited_();
+    }
+
+private:
+    std::function<void()> onEdited_;
 };
 
 } // namespace ClassicMD

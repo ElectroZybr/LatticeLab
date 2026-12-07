@@ -4,11 +4,20 @@
 и сервис объявляет `compose.cpp`.
 
 ```text
-CLI ● up                       сервис: точка — его статус (up, stalled, failed, left)
-├── theme                      param на каждый стиль общей темы: err, ok, mut, … (`[CLI.theme]`)
-├── KeyBindings:keys           param на каждое намерение строки ввода: copy, cut, …
-└── LocalTerminal:local        Terminal → keys; params prompt, prompt_color, path_color
+CLI ● up                       сервис: точка — его статус (up, stalled, failed, left); params param_color, action_color —
+│                              цвета меток <param>, <action>; по умолчанию ссылки на ok, wrn палитры (config/cli.toml); param socket — адрес IPC для подключения
+├── KeyBindings:keys           таблица клавиш строки ввода (Lattice::Table: столбцы verb, triggers; view, addRow, edit)
+├── FileVariants:bindsVariants загружает выбранный файл CLI/binds (packages/cli/config/cli/binds/standard.toml) и сохраняет варианты
+├── LocalTerminal:local        Terminal → keys; params prompt, prompt_color, path_color
+├── AttachHost:attach          слушатель локальных подключений LATTICE_CLI (Unix socket / Named Pipe)
+└── StreamTerminal:session-N   динамическая сессия CLI::Attached (подключается через lcli); params prompt, prompt_color, path_color, logs
 ```
+
+Цвета вывода — общая палитра `TextTheme::system()`; править её параметрами — пакет [Theme](../theme/README.md).
+
+Параметр со значением пользователя, отличным от конфига, `ls` и `help` показывают с `↺ <значение конфига>`: по
+договорённости без `add_deps` CLI вызывает действие `overrides` узла типа `Serializer` пакета
+[Serialization](../serialization/README.md); без него пометки нет. Вернуть — действие `revert` того узла.
 
 Глобальные команды (`ls`, `help`, `cd`, `tree`, `logo`, `sysinfo`) принадлежат корневому объекту `CLI`
 и снимаются при его удалении. `CLI` получает `ExportsView` и `TreeView` через конструктор,
@@ -55,16 +64,17 @@ xmake build CLI.tests && xmake run CLI.tests
 с путём к ним; `exports <шаблон>` — экспорты с шаблоном в имени и все экспорты узлов с ним
 в имени. Регистр не важен.
 
-Клавиши строки ввода — намерения (`copy`, `delete_word_back`, `select_word_left`, …), у каждого
-свой параметр узла `keys`: `copy = Ctrl+C`, `delete_word_back = Ctrl+Backspace, Ctrl+W, Alt+Backspace`.
-По умолчанию как в полях ввода: Ctrl+C/X/V, Ctrl+A, Shift и Ctrl+Shift со стрелками,
-Ctrl+Backspace, Ctrl+стрелки. Все привязки — в [config/CLI.toml](../../config/CLI.toml), раздел
-`[CLI.keys]`; неперечисленные намерения сохраняют свои клавиши, `""` снимает привязку. Из CLI —
-как любой параметр: `exports keys`, затем `#<id> Ctrl+Shift+C`. Клавиша нескольких намерений
-пробует их по порядку, пока одно не сработает. Ctrl+C только копирует выделение, очистка
-строки — Ctrl+U. Копирование уходит и в системный буфер (OSC 52, если терминал его понимает);
-Ctrl+V вставляет из своего буфера, системная вставка терминала (Ctrl+Shift+V) работает как ввод.
-Терминал различает не все сочетания: Ctrl+Shift+буква приходит как Ctrl+буква, Ctrl+цифра — никак.
+Клавиши строки ввода — таблица намерений (`copy`, `delete_word_back`, `select_word_left`, …) в узле `keys`
+(`Lattice::Table`, столбцы `verb` и `triggers`; действия `view`, `addRow`, `edit`). По умолчанию как в
+полях ввода: Ctrl+C/X/V, Ctrl+A, Shift и Ctrl+Shift со стрелками, Ctrl+Backspace, Ctrl+стрелки.
+Варианты раскладки управляются через `FileVariants` (`CLI.binds` — штатный пресет
+[standard.toml](config/cli/binds/standard.toml) с разделом `[binds]`, плюс `config/cli/binds/*.toml` и
+`user/config/cli/binds/*.toml`); неперечисленные намерения сохраняют свои клавиши, `""` снимает
+привязку. Из CLI — действием `keys/edit copy "Ctrl+Shift+C"` или выбором варианта `binds`.
+Клавиша нескольких намерений пробует их по порядку, пока одно не сработает. Ctrl+C только копирует
+выделение, очистка строки — Ctrl+U. Копирование уходит и в системный буфер (OSC 52, если терминал
+его понимает); Ctrl+V вставляет из своего буфера, системная вставка терминала (Ctrl+Shift+V) работает
+как ввод. Терминал различает не все сочетания: Ctrl+Shift+буква приходит как Ctrl+буква, Ctrl+цифра — никак.
 
 Подсказки: по набранному началу терминал показывает тусклое продолжение, Tab или → в конце
 строки его принимает. Кандидаты — view над деревом и экспортами, разбор тот же, что у
@@ -81,3 +91,18 @@ Ctrl+V вставляет из своего буфера, системная в�
 передаваемое через `ExportsView::set`. `reset <параметр>` или `reset #<exportId>`
 удаляет переопределение из слоя Serialization, сохраняя текущее значение поля.
 Исходное значение вернётся при новой сборке ветки без переопределения.
+
+## Подключение из терминала (`lcli`)
+
+`CLI` поднимает локальный IPC-сервер (`AttachServer`: Unix domain socket с правами `0600` на Linux/macOS, Named Pipe на Windows) и выставляет адрес в переменную окружения `LATTICE_CLI` и параметр `CLI/socket`. Когда `CLI` запущен не как `host`-сервис (например, рядом с `Wgui`), он не завершается при закрытом `stdin`, а продолжает обслуживать подключения.
+
+Утилита `lcli` (собирается рядом с `LatticeLab`, без зависимости от runtime) подключается к работающему процессу из любого терминала ОС или из панели `Terminal-wgui`:
+
+```sh
+lcli                           # подключиться в корень дерева (Root) через $LATTICE_CLI или автопоиск
+lcli /ClassicMD/Universe1      # стартовать с указанного узла (--path / -p)
+lcli --no-logs                 # не печатать общие логи LogSystem в этой сессии
+lcli --socket <addr>           # явный адрес, если запущено несколько экземпляров
+```
+
+Каждое подключение создаёт отдельный узел `Terminal:session-N` под `CLI` со своим контекстом навигации (`cd`), историей ввода, автодополнением, меню выбора и параметром `logs`. Команда `exit` (когда не активна удалённая сессия `Nodes`) или `Ctrl+D` на пустой строке завершает сессию и возвращает управление в оболочку терминала.

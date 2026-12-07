@@ -4,22 +4,21 @@
 
 using Error = Lattice::Exception<RenderPass>;
 
-RenderPass::RenderPass(Wgpu::CommandList& commands, Surface& surface, Color clear, Wgpu::Texture* depth,
-                       const WGPURenderPassTimestampWrites* timestamps)
+RenderPass::RenderPass(Wgpu::CommandList& commands, WGPUTextureView target, Color clear, Wgpu::Texture* depth,
+                       const WGPUPassTimestampWrites* timestamps)
     : commands_(commands) {
-    if (&surface.device() != &commands.device() || !surface.view())
-        throw Error("expected an acquired surface of the command list's device");
-    begin(surface.view(), clear, depth, timestamps);
+    if (!target) throw Error("expected an acquired frame");
+    begin(target, clear, depth, timestamps);
 }
 
 RenderPass::RenderPass(Wgpu::CommandList& commands, Wgpu::Texture& target, Color clear, Wgpu::Texture* depth,
-                       const WGPURenderPassTimestampWrites* timestamps)
+                       const WGPUPassTimestampWrites* timestamps)
     : commands_(commands) {
     begin(target.view(), clear, depth, timestamps);
 }
 
 void RenderPass::begin(WGPUTextureView target, Color clear, Wgpu::Texture* depth,
-                       const WGPURenderPassTimestampWrites* timestamps) {
+                       const WGPUPassTimestampWrites* timestamps) {
     WGPURenderPassColorAttachment color{};
     color.view = target;
     color.loadOp = WGPULoadOp_Clear;

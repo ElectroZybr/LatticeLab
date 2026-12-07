@@ -1,13 +1,20 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include <lattice-tools/Param.hpp>
+#include <lattice-tools/TableAPI.hpp>
 #include <lattice-tools/Value.hpp>
+#include <stdio/Document.hpp>
+#include <stdio/IOSubsystem.hpp>
 
 namespace Console {
 
@@ -74,7 +81,7 @@ constexpr std::array<std::string_view, size_t(Intent::Count)> IntentNames = {
     "history_next",
 };
 
-/// Keys of one intent, a param: `"Ctrl+C"` or `"Ctrl+W, Alt+Backspace"`; empty unbinds.
+/// Keys of one intent: `"Ctrl+C"` or `"Ctrl+W, Alt+Backspace"`; empty unbinds.
 /// Written on the host while the terminal thread reads.
 class KeyList {
 public:
@@ -93,24 +100,44 @@ private:
     std::vector<std::string> keys_;
 };
 
-/// Keys of the intents of the input line: a node of the CLI branch, one param per intent
-/// (`[CLI.keys]` in the config).
-class KeyBindings {
+/// Keys of the intents of the input line: a Lattice::Table node (`CLI/keys`) and `[binds]` presets.
+class KeyBindings final : public Lattice::Table {
 public:
     KeyBindings();
 
+    static std::optional<Intent> findIntent(std::string_view name) noexcept;
+
     KeyList& keys(Intent intent) noexcept { return keys_[size_t(intent)]; }
+    const KeyList& keys(Intent intent) const noexcept { return keys_[size_t(intent)]; }
     /// Intents bound to a canonical key name, in the order they are tried.
     std::vector<Intent> intents(std::string_view key) const;
 
+    void edit(std::string verb, std::string triggers);
+    int64_t changes() const noexcept { return changes_; }
+    void markClean() noexcept { changes_ = 0; }
+
+    Lattice::ParamResult loadPreset(IOSubsystem& io, const std::filesystem::path& file);
+    Document capture() const;
+
+    // Lattice::Table contract
+    using Lattice::Table::column;
+    size_t rows() const noexcept override { return size_t(Intent::Count); }
+    size_t columns() const noexcept override { return 2; }
+    Lattice::ColumnView column(size_t index) const override;
+    void resize(size_t rows) override;
+
+protected:
+    void* mutableElement(size_t column, size_t row) override;
+    void writeElement(size_t column, size_t row, const void* value) override;
+    void written(size_t column, size_t row) override;
+
 private:
     std::array<KeyList, size_t(Intent::Count)> keys_;
+    std::array<std::string, size_t(Intent::Count)> colVerb_;
+    std::array<std::string, size_t(Intent::Count)> colTriggers_;
+    int64_t changes_ = 0;
+
+    void syncColumns();
 };
 
 }
-
-template<>
-struct Lattice::ParamAdapter<Console::KeyList> {
-    static Value get(const Console::KeyList& keys) { return Value{keys.toString()}; }
-    static void set(Console::KeyList& target, const Value& value) { target = Console::KeyList::parse(value); }
-};

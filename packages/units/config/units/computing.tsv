@@ -1,0 +1,8 @@
+[Rows]
+Symbol	Def	Offset	Name	Prefixes	Display
+rad	@Angle	0	radian	-	-
+B	@Data	0	byte	iec,si	-
+count	@Count	0	count	-	-
+step	@Step	0	step	-	-
+deg	0.017453292519943295 rad	0	degree	-	°
+bit	0.125 B	0	bit	si,iec	-

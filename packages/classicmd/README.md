@@ -3,12 +3,12 @@
 Пакет Lattice: `compose.cpp` собирает ветку классической MD. Остальное — обычные классы.
 
 ```text
-ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <steps> (работа: run 100 --watch)
+ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <steps> (работа: run 100 --watch); экспорты steps (read-only count), sim_time (read-only)
 ├── Queue:commands             очередь потока симуляции
 ├── Team:threads               потоки cpu0 для стадий шага: workers (0 — по одному на ядро), grain — строк на поток
 ├── AtomData:data              Data::Rows — справочник элементов: одно поле, Table (view/addRow)
-├── Atoms:atoms                поля частей (4 части): Pos, Vel, Force, InvMass, DataId
-├── space                      Boundaries::Cpu::Domain: коробка (origin, size) и SDF-форма сосуда (shape)
+├── Atoms:atoms                поля частей (4 части): Pos, Vel, Force, InvMass, DataId; экспорты таблицы (TableAdapter)
+├── space                      Boundaries::Cpu::Domain: SDF-форма сосуда (shape); коробка и периодичность — из формы
 │   └── laws                   Boundaries::Cpu::WallLaws: law ∈ {hard, soft, open}; hard — restitution [0..1], soft — stiffness, range, exponent
 ├── interactions               Parallel::Sequence — тело шага: подпрограмма, которую оборачивает схема; стадии по порядку дерева
 │   ├── boundary
@@ -17,11 +17,12 @@ ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <st
 │   └── forces
 │       ├── walls              Boundaries::WallForce — мягкий слой стенок; cpu
 │       └── lj                 ForceFields::Pairs — Леннард-Джонс: epsilon, sigma, cutoff; cpu
-└── step                       Parallel::Cpu::Executor: программа шага — поддерево в порядке дерева над всеми частями, затем publish
-    ├── integrator             слот IntegratorAPI: Integrators::Scheme (dt, по умолчанию 0.002) — predict, body, correct (KDK: drift, body, kick); половины — стадии с ядром cpu, body — Parallel::Body
-    └── publish                Pipeline: публикация полей частей — барьер программы после всех частей
-        ├── particles          ParticleDynamics::ParticleSource<DataId> (shared ParticleSourceAPI): поля Pos и DataId частей — читателям, без копии
-        └── boundaries         Boundaries::Cpu::BoundaryPublisher (shared BoundarySourceAPI)
+├── step                       Parallel::Cpu::Executor: программа шага — поддерево в порядке дерева над всеми частями, затем publish
+│   ├── integrator             слот IntegratorAPI: Integrators::Scheme (dt, по умолчанию 0.002) — predict, body, correct (KDK: drift, body, kick); половины — стадии с ядром cpu, body — Parallel::Body
+│   └── publish                Pipeline: публикация полей частей — барьер программы после всех частей
+│       ├── particles          ParticleDynamics::ParticleSource<DataId> (shared ParticleSourceAPI): поля Pos и DataId частей — читателям, без копии
+│       └── boundaries         Boundaries::Cpu::BoundaryPublisher (shared BoundarySourceAPI)
+└── StepClock:clock            lock-free счётчик шагов и симуляционного времени (через afterRun-хук publish; уведомляет Exports::markChanged)
 ```
 
 Пакет — только композиция: классы шага лежат в библиотеках, `compose.cpp` описывает дерево. В

@@ -1,5 +1,5 @@
 #include <lattice-test/Tests.hpp>
-// Keybinds loaded through IO into the router; no window or GPU required.
+// Binds loaded through IO into the router; no window or GPU required.
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -11,7 +11,7 @@
 #include <Lattice/kernel/Context.hpp>
 #include <stdio/TomlParser.hpp>
 
-#include <shell/KeybindLoader.hpp>
+#include <actions/BindsLoader.hpp>
 #include <shell/GlfwKeyboard.hpp>
 #include <shell/GlfwMouse.hpp>
 
@@ -41,8 +41,8 @@ private:
 TEST(Shell_contracts, Lattice::Fixture) {
     const auto file =
         std::filesystem::temp_directory_path() /
-        ("shell-keybinds-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
-    std::ofstream(file) << "[keybinds]\nfire = \"A\"\nspeed.add = [\"B\", 0.5, \"hold\"]\n";
+        ("shell-binds-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
+    std::ofstream(file) << "[binds]\nfire = \"A\"\nspeed.add = [\"B\", 0.5, \"hold\"]\n";
 
     int fired = 0;
     double speed = 1.0;
@@ -57,8 +57,8 @@ TEST(Shell_contracts, Lattice::Fixture) {
         TomlParser toml;
         IOSubsystem io{{&toml}};
         ActionRouter router{root.exports(), rootId, {&input}};
-        KeybindsLoader keybinds{router, io};
-        keybinds.loadFile(file.string());
+        BindsLoader binds{router, io};
+        binds.loadFile(file.string());
 
         input.held = {"A", "B"};
         router.tick();
@@ -78,17 +78,23 @@ TEST(Shell_contracts, Lattice::Fixture) {
         root.globalParam("look", look);
         root.globalParam("zoom", zoom);
         root.globalParam("cursor", cursor);
-        keybinds.load(Value{Object{{"forward", Array{"W", "hold"}},
-                                   {"look", Array{"MouseDelta+MouseRight", "axis2"}},
-                                   {"zoom", Array{"MouseWheel", "axis"}},
-                                   {"cursor", Array{"MousePos", "axis2"}}}});
+        int modQuit = 0;
+        root.globalAction("modQuit", [&] { ++modQuit; });
+        binds.load(Value{Object{{"forward", Array{"KeyW", "hold"}},
+                                {"modQuit", "Mod+KeyQ"},
+                                {"look", Array{"MouseDelta+MouseRight", "axis2"}},
+                                {"zoom", Array{"MouseWheel", "axis"}},
+                                {"cursor", Array{"MousePos", "axis2"}}}});
         keyboard.onKey(GLFW_KEY_W, GLFW_PRESS);
+        keyboard.onKey(Shell::Platform::PrimaryModifierIsSuper ? GLFW_KEY_LEFT_SUPER : GLFW_KEY_LEFT_CONTROL,
+                       GLFW_PRESS);
+        keyboard.onKey(GLFW_KEY_Q, GLFW_PRESS);
         mouse.onMove(100, 100);
         mouse.onMove(104, 106);
         mouse.onButton(GLFW_MOUSE_BUTTON_RIGHT, GLFW_PRESS);
         mouse.onScroll(0, 2);
         router.tick();
-        REQUIRE((forward == 1 && look == glm::vec2(4, 6) && zoom == 2),
+        REQUIRE((forward == 1 && modQuit == 1 && look == glm::vec2(4, 6) && zoom == 2),
                 "keyboard/mouse bindings reach runtime exports");
         mouse.beginFrame();
         mouse.onButton(GLFW_MOUSE_BUTTON_RIGHT, GLFW_RELEASE);
@@ -100,5 +106,5 @@ TEST(Shell_contracts, Lattice::Fixture) {
     }
     runtime.nodes.ops.destroyBranch(rootId);
     std::filesystem::remove(file);
-    std::cout << "Shell: keybinds load through IO and drive the router\n";
+    std::cout << "Shell: binds load through IO and drive the router\n";
 }

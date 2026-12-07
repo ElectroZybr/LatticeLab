@@ -1,0 +1,18 @@
+target("Telemetry-wgui.core")
+    set_kind("static")
+    add_files("telemetry-wgui/*.cpp")
+    add_includedirs(".", {public = true})
+    add_deps("Lattice", "Wgui.api", "Telemetry.core", {public = true})
+    add_packages("nlohmann_json")
+
+target("Telemetry-wgui")
+    set_kind("shared")
+    add_files("compose.cpp")
+    add_rules("wgui.panels")
+    add_deps("Telemetry-wgui.core", "Wgui.web")
+
+target("Telemetry-wgui.tests")
+    add_rules("lab.test")
+    add_files("tests/*.cpp")
+    add_deps("Telemetry-wgui.core")
+    add_deps("Telemetry-wgui", {inherit = false})

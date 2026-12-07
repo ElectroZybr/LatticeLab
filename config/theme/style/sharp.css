@@ -1,0 +1,13 @@
+/* Sharp: no rounding, crisp borders, a thick marker on the active tab. */
+:root {
+  --radius: 0px;
+  --border: color-mix(in oklab, var(--bg), var(--text) 16%);
+}
+* { transition: none !important; }
+.dv-groupview { box-shadow: 0 0 0 1px var(--border); }
+.dv-tab.dv-active-tab::before { height: 2px; }
+.tabs-edge-left .dv-tab.dv-active-tab::before, .tabs-edge-right .dv-tab.dv-active-tab::before { width: 3px; }
+.titlebar { text-transform: uppercase; letter-spacing: 0.08em; font-size: 11px; }
+.brand { letter-spacing: 0.12em; }
+.pending, .overlay-bar { border-radius: 0; }
+button { font-weight: 500; }

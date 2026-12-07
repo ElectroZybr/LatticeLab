@@ -1,12 +1,17 @@
 #include <lattice-test/Tests.hpp>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <Lattice/Composition.hpp>
+#include <Lattice/kernel/BasicTable.hpp>
 #include <Lattice/kernel/Context.hpp>
 #include <Lattice/kernel/PackageManager.hpp>
+#include <serialization/Autosave.hpp>
 #include <serialization/Serializer.hpp>
+#include <stdio/FileVariants.hpp>
 #include <stdio/IOSubsystem.hpp>
 #include <stdio/YamlParser.hpp>
 #include <stdio/LoaderAPI.hpp>
@@ -160,8 +165,21 @@ struct SerializerFixture {
     }
 };
 
+TEST(Serialization_restoresLinksToLaterInstances, Lattice::Fixture) {
+    SerializerFixture f(LAB_ROOT);
+    f.load(tree(Object{{"TestRun", Array{
+                                       Object{{"run", Object{{"settings", Object{{"dt", "&/source/settings/dt"}}}}}},
+                                       Object{{"source", Object{{"settings", Object{{"dt", 0.75}}}}}},
+                                   }}}));
+    auto& nodes = f.runtime.nodes;
+    const auto id = nodes.exports.find(f.settings().id(), "dt");
+    REQUIRE(nodes.exports.link(id));
+    CHECK(nodes.exports.value<double>(id) == 0.75);
+    CHECK(f.warnings().empty());
+}
+
 TEST(Serialization_roundTrip, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     const auto before = constructions;
     auto document = configuration(Object{{"dt", 0.125},
@@ -195,7 +213,7 @@ TEST(Serialization_roundTrip, Lattice::Fixture) {
 }
 
 TEST(Serialization_explicitLayer, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     f.load(tree({}));
     auto& nodes = f.runtime.nodes;
@@ -241,8 +259,61 @@ TEST(Serialization_explicitLayer, Lattice::Fixture) {
             "Reused node inherited old overrides");
 }
 
+TEST(Serialization_links, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    f.load(tree({}));
+    auto& nodes = f.runtime.nodes;
+    nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "run");
+    auto settings = f.settings();
+    const auto iterations = nodes.exports.find(settings.id(), "iterations");
+    const auto untouched = nodes.exports.find(settings.id(), "untouched");
+    ExportsView view{nodes};
+    REQUIRE((view.set(nodes.exports.resolve(untouched), Value{"&iterations"})), "A link is refused");
+    REQUIRE((nodes.exports.set(iterations, Value{int64_t(7)})), "The target is not writable");
+    REQUIRE((settings->untouched == 7), "The value did not come by the link");
+    f.action("save");
+    auto saved = f.io->read(f.directory / "config.yaml");
+    const auto& values = params(saved);
+    REQUIRE((values.at("untouched").get<std::string>() == "&iterations"), "The layer keeps the value, not the link");
+    REQUIRE((values.at("iterations").get<int64_t>() == 7), "The target's own value is lost");
+
+    SerializerFixture second(project);
+    second.action("load", (f.directory / "config.yaml").string());
+    const auto again = second.settings();
+    const auto* link =
+        ExportsView{second.runtime.nodes}.link(second.runtime.nodes.exports.find(again.id(), "untouched"));
+    REQUIRE((link && link->name == "iterations" && again->untouched == 7), "The link did not come back from the file");
+}
+
+TEST(Serialization_restoresLinkInsideSameNamedChild, Lattice::Fixture) {
+    const auto declare = [](SerializerFixture& fixture) {
+        auto& nodes = fixture.runtime.nodes;
+        const auto instance = nodes.builder.add(fixture.root, nodes.blueprints.resolve("TestRun"), "settings");
+        return NodeBuild{instance, nodes}.require<Settings>("settings");
+    };
+    SerializerFixture original(LAB_ROOT);
+    const auto settings = declare(original);
+    original.load(tree({}));
+    auto& nodes = original.runtime.nodes;
+    const auto source = nodes.exports.find(settings.id(), "iterations");
+    const auto alias = nodes.exports.find(settings.id(), "untouched");
+    REQUIRE(ExportsView{nodes}.set(nodes.exports.resolve(alias), Value{"&iterations"}));
+    REQUIRE(nodes.exports.set(source, Value{int64_t(7)}));
+    original.action("save");
+
+    SerializerFixture restored(LAB_ROOT);
+    const auto recovered = declare(restored);
+    restored.action("load", (original.directory / "config.yaml").string());
+    auto& loaded = restored.runtime.nodes.exports;
+    const auto* link = loaded.link(loaded.find(recovered.id(), "untouched"));
+    REQUIRE(link && link->target == loaded.find(recovered.id(), "iterations"));
+    CHECK(recovered->untouched == 7);
+    CHECK(restored.warnings().empty());
+}
+
 TEST(Serialization_unnamedBranches, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     nodes.blueprints.addComposition("OtherRun", composeRun);
@@ -267,7 +338,7 @@ TEST(Serialization_unnamedBranches, Lattice::Fixture) {
 }
 
 TEST(Serialization_compactNamesAndAmbiguity, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     f.load(configuration({}));
     auto& nodes = f.runtime.nodes;
@@ -317,7 +388,7 @@ TEST(Serialization_compactNamesAndAmbiguity, Lattice::Fixture) {
 }
 
 TEST(Serialization_existingAndTypes, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     f.load(configuration(Object{{"dt", 1.0}}));
     f.load(configuration(Object{{"dt", int64_t(2)}, {"iterations", 8.0}}, false));
@@ -338,7 +409,7 @@ TEST(Serialization_existingAndTypes, Lattice::Fixture) {
 }
 
 TEST(Serialization_treeErrors, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     f.load(configuration({}, false));
     REQUIRE((f.warnings().size() == 1), "A plain key for a missing branch is skipped: it cannot be built");
@@ -360,7 +431,7 @@ TEST(Serialization_treeErrors, Lattice::Fixture) {
 }
 
 TEST(Serialization_saveErrorsAndSaveAs, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     f.action("save", (f.directory / "empty.yaml").string());
     REQUIRE((f.io->read(f.directory / "empty.yaml").get("Lattice")->require<Object>().empty()),
@@ -380,7 +451,7 @@ TEST(Serialization_saveErrorsAndSaveAs, Lattice::Fixture) {
 }
 
 TEST(Serialization_userDirectory, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     std::filesystem::create_directory(f.directory / "config");
     const auto staticFile = f.directory / "config/runtime.yaml";
@@ -402,8 +473,30 @@ TEST(Serialization_userDirectory, Lattice::Fixture) {
     std::filesystem::current_path(project);
 }
 
+// A branch of a package comes from [Startup]: the project layer configures every instance and builds none, not even
+// one to try whether a key names an instance (that built a whole Shell with its window).
+TEST(Serialization_projectBuildsNoPackageBranch, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
+    SerializerFixture f(project);
+    std::filesystem::create_directory(f.directory / "config");
+    std::ofstream(f.directory / "config/Run.toml") << "[TestRun.settings]\ndt = 1.5\n";
+    const auto before = constructions;
+    std::filesystem::current_path(f.directory);
+    try {
+        f.action("load");
+    } catch (...) {
+        std::filesystem::current_path(project);
+        throw;
+    }
+    std::filesystem::current_path(project);
+    REQUIRE((constructions == before), "The project layer built a branch of a package");
+    REQUIRE((std::ranges::any_of(
+                f.warnings(), [](const std::string& w) { return w.find("no instance exists") != std::string::npos; })),
+            "A key for an instance that does not exist is reported");
+}
+
 TEST(Serialization_ioErrors, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     const auto malformed = f.directory / "bad.yaml";
     {
@@ -420,7 +513,7 @@ TEST(Serialization_ioErrors, Lattice::Fixture) {
     REQUIRE((f.io->read(output).get("keep")->get<bool>()), "Writer failure damaged an existing file");
 }
 TEST(Serialization_yamlIO, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     // Test the default relative path without reading or changing user settings.
     std::filesystem::create_directory(f.directory / "user");
@@ -500,7 +593,7 @@ Extra:
 }
 
 TEST(Serialization_compositionLifetime, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     f.load(configuration(Object{{"dt", .125}}));
     auto& nodes = f.runtime.nodes;
@@ -529,7 +622,7 @@ TEST(Serialization_compositionLifetime, Lattice::Fixture) {
 }
 
 TEST(Serialization_separateIOBranches, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     const auto first = detail::reference<IOSubsystem>(nodes, f.ioBranch);
@@ -544,7 +637,7 @@ TEST(Serialization_separateIOBranches, Lattice::Fixture) {
 
 // A branch that needs a choice waits; the configuration makes it, maintain builds the branch.
 TEST(Serialization_pendingChoice, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     nodes.blueprints.addImplementation(implementation<Backend, composeSlow>("Slow"), "Test");
@@ -562,6 +655,30 @@ TEST(Serialization_pendingChoice, Lattice::Fixture) {
     const auto& run =
         saved.get("Lattice")->require<Object>().at("PendingRun").require<Object>().at("pending").require<Object>();
     REQUIRE((run.at("backend").get<std::string>() == "Fast"), "The choice is saved as an explicit value");
+}
+
+// A named type outside the anonymous namespace: the configuration names it `Lens`.
+struct Lens { int zoom = 1; };
+namespace {
+auto composeLens(NodeBuild& node) { return node.construct<Lens>(); }
+void composeGallery(NodeBuild root) {
+    root.candidates<Lens>();
+    root.emplace<Lens>("front");
+}
+}
+
+// The choice among children appears with the second one: the layer builds it first, then chooses.
+TEST(Serialization_choiceAmongBuiltChildren, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.blueprints.addImplementation(implementation<Lens, composeLens>("Lens"), "Gallery");
+    nodes.blueprints.addComposition("Gallery", composeGallery);
+    f.load(tree(Object{{"Gallery", Object{{"hall", Object{{"lens", "far"}, {"Lens", Object{{"far", Object{}}}}}}}}}));
+    REQUIRE((f.warnings().empty()), "The choice waits for the child it names");
+    const auto hall = nodes.registry.find("hall", f.root, nodes.blueprints.resolve("Gallery"));
+    const auto lens = nodes.exports.find(hall, "lens");
+    REQUIRE((lens != InvalidExportId && nodes.exports.value(lens).toString() == "far"), "The child was chosen");
 }
 
 namespace {
@@ -586,9 +703,42 @@ bool warned(SerializerFixture& f, std::string_view text) {
 }
 }
 
+TEST(Serialization_keepsInactivePackageSettings, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    const auto path = f.directory / "user/runtime.yaml";
+    const std::string disabled = "    disabled:\n      autosave:\n        interval: 9 # setting for another startup\n";
+    writeFile(path, "# Profile selection\nLattice:\n  StdIo:\n    io-package:\n      autosave:\n        interval: 5\n" +
+                        disabled);
+    loadProject(f, project);
+
+    auto& nodes = f.runtime.nodes;
+    const auto stdio = nodes.blueprints.resolve("StdIo");
+    CHECK(nodes.registry.find("disabled", f.root, stdio) == InvalidNodeId);
+    const auto autosave = nodes.registry.find("autosave", f.ioBranch, nodes.blueprints.id<Serialization::Autosave>());
+    const auto interval = nodes.exports.find(autosave, "interval");
+    CHECK(nodes.exports.value(interval).get<double>() == 5);
+    REQUIRE(nodes.exports.set(interval, Value{8.0}));
+    f.action("save", path.string());
+
+    std::ifstream saved(path);
+    const std::string text{std::istreambuf_iterator<char>{saved}, {}};
+    CHECK(text.starts_with("# Profile selection\n"));
+    CHECK(text.find(disabled) != std::string::npos);
+    CHECK(text.find("interval: 8.0") != std::string::npos);
+
+    SerializerFixture enabled(project);
+    auto& enabledNodes = enabled.runtime.nodes;
+    const auto started = enabledNodes.builder.add(enabled.root, enabledNodes.blueprints.resolve("StdIo"), "disabled");
+    enabled.action("load", path.string());
+    const auto restored =
+        enabledNodes.registry.find("autosave", started, enabledNodes.blueprints.id<Serialization::Autosave>());
+    CHECK(enabledNodes.exports.value(enabledNodes.exports.find(restored, "interval")).get<double>() == 9);
+}
+
 // Type and instance: `[TestRun]` for every run, `[TestRun.second]` builds one and overrides.
 TEST(Serialization_projectLayer, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "first");
@@ -612,8 +762,6 @@ settings.iterations = 9
     REQUIRE((settings("second")->dt == 1.5 && settings("second")->iterations == 9),
             "Instance was not built over the type");
     REQUIRE((settings("first")->iterations == 3), "Instance values leaked to other instances");
-    REQUIRE((warned(f, "a.toml") && warned(f, "b.toml:2:")), "A key set by two files names both, with the line");
-    REQUIRE((warned(f, "settings.missing") && warned(f, "b.toml:3:")), "An unknown key names its file and line");
     REQUIRE((!warned(f, "data.tsv")), "Data in a subfolder is not a layer");
 
     // A node built later gets the layer too.
@@ -633,16 +781,499 @@ settings.iterations = 9
                  .require<Object>()
                  .at("first")
                  .require<Object>()
+                 .at("Settings")
+                 .require<Object>()
                  .at("settings")
                  .require<Object>()
                  .at("dt")
                  .get<double>() == 4.0),
-            "The user's write was not saved under Type.name");
+            "The user's write was not saved under Type.name (the choice of its section has the plain name)");
+
+    // `[TestRun] settings` in two files: variants, the first by name chosen, the other not read until chosen.
+    const auto config = nodes.exports.find(nodes.registry.require(settings("first").id()).parent, "settings");
+    REQUIRE((config != InvalidExportId && nodes.exports.value(config).get<std::string>() == "a"),
+            "A child's section of two files is a choice on its parent, the first variant chosen");
+    REQUIRE((!warned(f, "settings.missing")), "A variant not chosen is not applied");
+    REQUIRE(
+        (nodes.exports.set(config, Value{"b"}).ok() && settings("third")->dt == 2.5 && settings("first")->dt == 4.0),
+        "Choosing a variant writes its values in place, under the user's own");
+    REQUIRE((warned(f, "settings.missing") && warned(f, "b.toml:3:")), "An unknown key names its file and line");
+    REQUIRE((warned(f, "'TestRun.settings.label' of the variant 'a' has no default")),
+            "A key of the previous variant with no default is reported");
+    REQUIRE((!nodes.exports.set(config, Value{"c"}).ok()), "Only the variants found are choices");
+    f.action("save", (f.directory / "user.yaml").string());
+    REQUIRE((f.io->read(f.directory / "user.yaml")
+                 .get("Lattice")
+                 ->require<Object>()
+                 .at("TestRun")
+                 .require<Object>()
+                 .at("first")
+                 .require<Object>()
+                 .at("settings")
+                 .get<std::string>() == "b"),
+            "The choice is saved on the parent, next to the section it chooses for");
+}
+
+// Variants of a section: the package's file is the default, others are chosen on the node, the user's values stay.
+TEST(Serialization_variants, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "first");
+    writeFile(f.directory / "packages/run/config/default.toml",
+              "[TestRun]\nsettings.dt = 1.0\nsettings.label = \"default\"\nsettings.iterations = 5\n"
+              "settings.metadata.units = \"steps\"\n");
+    writeFile(f.directory / "config/fast.toml",
+              "[TestRun]\nsettings.dt = 2.0\nsettings.iterations = 8\nsettings.untouched = 7\n"
+              "settings.metadata.temporary = true\n");
+    writeFile(f.directory / "user/config/precise.toml", "[TestRun]\nsettings.dt = 0.5\nsettings.label = \"precise\"\n");
+    writeFile(f.directory / "config/Input/binds.toml", "[binds]\nquit = \"Control+KeyQ\"\n"); // data
+    loadProject(f, project);
+    const auto run = nodes.registry.find("first", f.root, nodes.blueprints.resolve("TestRun"));
+    const auto settings = NodeBuild{run, nodes}.require<Settings>("settings");
+    const auto config = nodes.exports.find(run, "settings");
+    REQUIRE((config != InvalidExportId && nodes.exports.value(config).get<std::string>() == "default"),
+            "The package's file is the default variant");
+    REQUIRE((settings->dt == 1.0 && settings->label == "default" && settings->iterations == 5),
+            "The default variant is applied");
+    const auto choices = nodes.exports.rules(config).choices;
+    REQUIRE((choices.size() == 3), "The variants of the packages, the project and the user are the choices");
+    REQUIRE((!warned(f, "binds")), "A file whose top keys name no branch is data");
+
+    nodes.exports.set(nodes.exports.find(settings.id(), "label"), Value{"mine"});
+    REQUIRE((nodes.exports.set(config, Value{"precise"}).ok() && settings->dt == 0.5 && settings->label == "mine"),
+            "A new variant is written in place; the user's value stays over it");
+    REQUIRE((nodes.exports.set(config, Value{"fast"}).ok() && settings->dt == 2.0 && settings->iterations == 8 &&
+             settings->label == "mine"),
+            "Another variant");
+    REQUIRE(settings->metadata.contains("temporary"), "The alternate variant adds an object member");
+    REQUIRE((nodes.exports.set(config, Value{"precise"}).ok() && settings->iterations == 5),
+            "A key the new variant leaves out goes back to the package's default");
+    REQUIRE((!settings->metadata.contains("temporary") && !warned(f, "metadata.temporary")),
+            "Replacing an object drops its missing members without claiming they were kept");
+    REQUIRE((settings->untouched == 7 && warned(f, "settings.untouched")),
+            "A missing standalone parameter still keeps its value and warns");
+
+    // The choice is saved with the user's values and comes back with them.
+    nodes.exports.set(config, Value{"fast"});
+    f.action("save", (f.directory / "user.yaml").string());
+    nodes.exports.set(config, Value{"default"});
+    REQUIRE((settings->dt == 1.0), "Back to the default");
+    f.action("load", (f.directory / "user.yaml").string());
+    REQUIRE(
+        (nodes.exports.value(config).get<std::string>() == "fast" && settings->dt == 2.0 && settings->label == "mine"),
+        "Loading the user layer restores the choice and the user's values");
+}
+
+TEST(Serialization_subtreeVariants, Lattice::Fixture) {
+    struct LayoutConfig {};
+    const auto declare = [](SerializerFixture& f) {
+        auto& nodes = f.runtime.nodes;
+        nodes.blueprints.addComposition("LayoutHost", [](NodeBuild root) { root.emplace<LayoutConfig>("layout"); });
+        nodes.blueprints.addImplementation(implementation<Backend, composeFast>("Fast"), "Layout");
+        const auto host = nodes.builder.add(f.root, nodes.blueprints.resolve("LayoutHost"), "host");
+        const auto layout = NodeBuild{host, nodes}.require<LayoutConfig>("layout").id();
+        nodes.builder.add(layout, nodes.blueprints.resolve("TestRun"), "manual");
+        return std::pair{host, layout};
+    };
+    const auto child = [](SerializerFixture& f, NodeId owner, std::string_view name) {
+        auto& nodes = f.runtime.nodes;
+        for (const auto id : nodes.registry.children(owner)) {
+            const auto& node = nodes.registry.require(id);
+            if (node.state == NodeState::Active && node.name == name) return id;
+        }
+        return InvalidNodeId;
+    };
+
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const auto [host, layout] = declare(f);
+    const auto manual = child(f, layout, "manual");
+    const auto standard = f.directory / "packages/layout/config/layouthost/layout/standard.toml";
+    const auto wide = f.directory / "config/layouthost/layout/wide.toml";
+    writeFile(standard, R"toml(
+[LayoutHost.layout.TestRun.shared.settings]
+iterations = 5
+
+[LayoutHost.layout.TestRun.shared.Fast.old_split]
+[LayoutHost.layout.TestRun.left]
+[LayoutHost.layout.TestRun.manual]
+)toml");
+    constexpr auto wideLayout = R"toml(
+[LayoutHost.layout.TestRun.shared.Fast.new_split]
+[LayoutHost.layout.TestRun.right]
+)toml";
+    writeFile(wide, wideLayout);
+    loadProject(f, project);
+    const auto choice = nodes.exports.find(host, "layout");
+    REQUIRE((choice != InvalidExportId && nodes.exports.value(choice).get<std::string>() == "standard" &&
+             nodes.exports.rules(choice).choices.size() == 2),
+            "The directory addresses one section even when its root only contains tables");
+    const auto shared = child(f, layout, "shared");
+    const auto left = child(f, layout, "left");
+    const auto oldSplit = child(f, shared, "old_split");
+    REQUIRE((shared != InvalidNodeId && left != InvalidNodeId && oldSplit != InvalidNodeId),
+            "The default declares children at both depths");
+
+    const auto settings = NodeBuild{shared, nodes}.require<Settings>("settings");
+    REQUIRE((nodes.exports.set(nodes.exports.find(settings.id(), "label"), Value{"mine"}).ok()),
+            "A user override on a shared instance");
+    writeFile(wide, "[LayoutHost.other]\nignored = true\n");
+    REQUIRE((!nodes.exports.set(choice, Value{"wide"}).ok() && child(f, layout, "left") == left),
+            "A missing section rejects the switch and leaves its previous children active");
+    writeFile(wide, wideLayout);
+
+    REQUIRE((nodes.exports.set(choice, Value{"wide"}).ok()), "Choose the other subtree");
+    REQUIRE((child(f, layout, "left") == InvalidNodeId && child(f, shared, "old_split") == InvalidNodeId &&
+             child(f, layout, "right") != InvalidNodeId && child(f, shared, "new_split") != InvalidNodeId),
+            "Only the selected variant declares children, including children of retained branches");
+    REQUIRE((child(f, layout, "shared") == shared && child(f, layout, "manual") == manual &&
+             settings->label == "mine" && settings->iterations == 5),
+            "Shared instances, existing siblings, user overrides and parameter defaults survive");
+    const auto right = child(f, layout, "right");
+    const auto rightSettings = NodeBuild{right, nodes}.require<Settings>("settings");
+    REQUIRE((nodes.exports.set(nodes.exports.find(rightSettings.id(), "label"), Value{"wide override"}).ok()),
+            "A user override on an instance of the selected variant");
+    const auto profile = f.directory / "user/runtime.yaml";
+    std::filesystem::create_directories(profile.parent_path());
+    f.action("save", profile.string());
+
+    SerializerFixture restored(project);
+    std::filesystem::copy(f.directory, restored.directory, std::filesystem::copy_options::recursive);
+    const auto [restoredHost, restoredLayout] = declare(restored);
+    loadProject(restored, project);
+    auto& restoredNodes = restored.runtime.nodes;
+    const auto restoredChoice = restoredNodes.exports.find(restoredHost, "layout");
+    const auto restoredRight = child(restored, restoredLayout, "right");
+    REQUIRE((restoredNodes.exports.value(restoredChoice).get<std::string>() == "wide" &&
+             restoredRight != InvalidNodeId && child(restored, restoredLayout, "left") == InvalidNodeId),
+            "Restart restores the selected subtree");
+    REQUIRE((NodeBuild{restoredRight, restoredNodes}.require<Settings>("settings")->label == "wide override"),
+            "The saved selection is applied before the user values inside its subtree");
+    REQUIRE((!restoredNodes.exports.set(restoredChoice, Value{"standard"}).ok() &&
+             restoredNodes.exports.value(restoredChoice).get<std::string>() == "wide"),
+            "Selecting a branch that is still retiring leaves the current choice in place");
+    restoredNodes.ops.maintain();
+    REQUIRE((restoredNodes.exports.set(restoredChoice, Value{"standard"}).ok() &&
+             child(restored, restoredLayout, "right") == InvalidNodeId &&
+             child(restored, restoredLayout, "left") != InvalidNodeId),
+            "After restart the selected subtree still owns its children and the switch can be reversed");
+
+    auto& serializer =
+        *static_cast<Serialization::Serializer*>(restoredNodes.registry.require(restored.serializer).object.ptr);
+    const auto restoredLeft = child(restored, restoredLayout, "left");
+    serializer.saveVariant("LayoutHost.layout", "saved");
+    REQUIRE((restoredNodes.exports.value(restoredChoice).get<std::string>() == "saved" &&
+             child(restored, restoredLayout, "left") == restoredLeft),
+            "Saving a subtree variant keeps its instance declarations and their types");
+}
+
+TEST(Serialization_fileVariants, Lattice::Fixture) {
+    struct Receiver {
+        std::string file;
+        std::vector<std::string> received;
+    };
+    const auto declare = [](SerializerFixture& f) {
+        auto& nodes = f.runtime.nodes;
+        auto workspace = NodeBuild{f.root, nodes}.emplace<Receiver>("Workspace");
+        NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
+            "styleVariants", "style", std::vector<std::string>{".css", ".json"},
+            [receiver = workspace.get()](const std::filesystem::path& file) -> ParamResult {
+                if (file.filename() == "broken.css")
+                    return reject(ParamError::Invalid, "The loader rejected this file");
+                receiver->received.push_back(file.string());
+                receiver->file = file.string();
+                return {};
+            });
+        return std::pair{workspace.id(), workspace.ref()};
+    };
+
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const auto [workspace, style] = declare(f);
+    const auto standard = f.directory / "config/workspace/style/standard.css";
+    const auto compact = f.directory / "user/config/workspace/style/compact.css";
+    const auto data = f.directory / "config/workspace/style/data.json";
+    writeFile(f.directory / "packages/workspace/config/workspace/style/standard.css", "/* package */");
+    writeFile(standard, "/* project standard */");
+    writeFile(f.directory / "config/workspace/style/compact.css", "/* project */");
+    writeFile(compact, "/* user */");
+    writeFile(data, "The recipient, not the JSON parser, interprets this file");
+    writeFile(f.directory / "config/workspace/style/broken.css", "/* refused by the receiver */");
+    writeFile(f.directory / "config/workspace/style/parts/controls.css", "/* referenced by a style */");
+    writeFile(f.directory / "config/workspace/style/notes.txt", "Not a style");
+    writeFile(f.directory / "config/workspace.toml", "[Workspace]\nstyle = \"standard\"\n");
+    loadProject(f, project);
+    const auto choice = nodes.exports.find(workspace, "style");
+    REQUIRE(choice != InvalidExportId);
+    CHECK(nodes.exports.find(workspace, "file") == InvalidExportId);
+    CHECK(nodes.exports.value(choice).get<std::string>() == "standard");
+    CHECK(style->received == std::vector<std::string>{standard.string()});
+    std::vector<std::string> names;
+    for (const auto& option : nodes.exports.rules(choice).choices) names.push_back(option.get<std::string>());
+    CHECK((names == std::vector<std::string>{"broken", "compact", "data", "standard"}));
+    CHECK(!warned(f, "data.json"));
+
+    REQUIRE(nodes.exports.set(choice, Value{"compact"}));
+    CHECK(style->received.size() == 2);
+    CHECK(style->file == compact.string());
+    const auto rejected = nodes.exports.set(choice, Value{"broken"});
+    REQUIRE(!rejected);
+    CHECK(rejected.rejection().message == "The loader rejected this file");
+    CHECK(nodes.exports.value(choice).get<std::string>() == "compact");
+    CHECK(style->received.size() == 2);
+    CHECK(style->file == compact.string());
+
+    REQUIRE(nodes.exports.set(choice, Value{"data"}));
+    CHECK(style->received.size() == 3);
+    CHECK(style->file == data.string());
+    const auto profile = f.directory / "user/runtime.yaml";
+    f.action("save", profile.string());
+    const auto saved = f.io->read(profile);
+    const auto& settings = saved.get("Lattice")->require<Object>().at("Workspace").require<Object>();
+    CHECK(settings.size() == 1);
+    CHECK(settings.at("style").get<std::string>() == "data");
+
+    SerializerFixture restored(project);
+    const auto [restoredWorkspace, restoredStyle] = declare(restored);
+    std::filesystem::copy(f.directory, restored.directory, std::filesystem::copy_options::recursive);
+    loadProject(restored, project);
+    auto& exports = restored.runtime.nodes.exports;
+    const auto restoredChoice = exports.find(restoredWorkspace, "style");
+    REQUIRE(restoredChoice != InvalidExportId);
+    CHECK(exports.value(restoredChoice).get<std::string>() == "data");
+    CHECK(restoredStyle->file == (restored.directory / "config/workspace/style/data.json").string());
+    CHECK(restoredStyle->received == std::vector<std::string>{restoredStyle->file});
+}
+
+TEST(Serialization_editableFileVariants, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    auto workspace = NodeBuild{f.root, nodes}.emplace<Settings>("Workspace");
+    const auto* io = f.io;
+    NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
+        "layoutVariants", "layout", std::vector<std::string>{".toml"},
+        [io, settings = workspace.get()](const std::filesystem::path& file) -> ParamResult {
+            settings->dt = io->read(file).root().at("dt").get<double>();
+            settings->iterations = 0;
+            return {};
+        },
+        FileVariants::Editing{[settings = workspace.get()] { return Document{Object{{"dt", settings->dt}}}; },
+                              [settings = workspace.get()] { return int64_t(settings->iterations); }});
+    writeFile(f.directory / "packages/workspace/config/workspace/layout/standard.toml", "dt = 1.0\n");
+    loadProject(f, project);
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    const auto choice = nodes.exports.find(workspace.id(), "layout");
+    REQUIRE(choice != InvalidExportId);
+    REQUIRE(workspace->dt == 1.0);
+    workspace->dt = 3.0;
+    workspace->iterations = 1;
+    const auto overrides = serializer.overrides();
+    CHECK(overrides.at("params").require<Object>().at(std::to_string(choice)).get<std::string>() == "standard");
+    CHECK(overrides.at("sections").require<Object>().contains(std::to_string(workspace.id())));
+    serializer.revert(choice);
+    CHECK(workspace->dt == 1.0);
+    CHECK(nodes.exports.value(choice).get<std::string>() == "standard");
+
+    workspace->dt = 4.0;
+    serializer.saveVariant("Workspace.layout", "mine");
+    const auto saved = f.directory / "user/config/workspace/layout/mine.toml";
+    CHECK(f.io->read(saved).root().at("dt").get<double>() == 4.0);
+    CHECK(nodes.exports.value(choice).get<std::string>() == "mine");
+    workspace->dt = 6.0;
+    serializer.saveVariant("Workspace.layout", "mine");
+    CHECK(f.io->read(saved).root().at("dt").get<double>() == 6.0);
+    CHECK(workspace->dt == 6.0);
+    CHECK(workspace->iterations == 0);
+}
+
+// The user's values against the configuration: what it gives them, the way back, and a variant made of them.
+TEST(Serialization_overridesRevertAndSaveVariant, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "first");
+    writeFile(f.directory / "packages/run/config/default.toml",
+              "[TestRun]\nsettings.dt = 1.0\nsettings.label = \"default\"\nsettings.iterations = 5\n");
+    writeFile(f.directory / "config/fast.toml", "[TestRun]\nsettings.dt = 2.0\nsettings.iterations = 8\n");
+    // A variant named like a key of the section: the key is a value, not the choice of that variant.
+    writeFile(f.directory / "config/label.toml", "[TestRun]\nsettings.label = \"from label\"\nsettings.dt = 1.0\n");
+    loadProject(f, project);
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    const auto run = nodes.registry.find("first", f.root, nodes.blueprints.resolve("TestRun"));
+    const auto settings = NodeBuild{run, nodes}.require<Settings>("settings");
+    const auto id = [&](std::string_view name) {
+        return name == "settings" ? nodes.exports.find(run, name) : nodes.exports.find(settings.id(), name);
+    };
+    const auto params = [&] { return serializer.overrides().at("params").require<Object>(); };
+
+    nodes.exports.set(id("dt"), Value{3.0});
+    nodes.exports.set(id("label"), Value{"mine"});
+    nodes.exports.set(id("iterations"), Value{int64_t(5)}); // the configuration's own value: no change
+    REQUIRE((params().size() == 2 && params().at(std::to_string(id("dt"))).get<double>() == 1.0),
+            "An override shows what the configuration gives");
+    const auto sections = serializer.overrides().at("sections").require<Object>();
+    REQUIRE((sections.size() == 1 && sections.begin()->second.require<Object>().at("count").get<int64_t>() == 2),
+            "The section's node counts the user's values below it");
+
+    const auto changes = serializer.changes();
+    serializer.revert(id("dt"));
+    REQUIRE((settings->dt == 1.0 && !params().contains(std::to_string(id("dt"))) && serializer.changes() > changes),
+            "Revert writes the configured value and drops the override");
+
+    REQUIRE((nodes.exports.set(id("settings"), Value{"label"}).ok() && settings->label == "mine"),
+            "A variant named like a key applies; the user's label stays over it");
+    nodes.exports.reset(id("label"));
+    nodes.exports.set(id("settings"), Value{"default"});
+    REQUIRE((nodes.exports.set(id("settings"), Value{"label"}).ok() && settings->label == "from label"),
+            "The key `label` of the variant `label` is a value");
+    nodes.exports.set(id("label"), Value{"mine"});
+    REQUIRE((nodes.exports.set(id("settings"), Value{"fast"}).ok() && settings->dt == 2.0), "Another variant");
+    REQUIRE((params().empty() || !params().contains(std::to_string(id("dt")))), "A variant's value is no override");
+    nodes.exports.set(id("iterations"), Value{int64_t(11)});
+    serializer.saveVariant("TestRun.settings", "mine-fast");
+    REQUIRE((std::filesystem::exists(f.directory / "user/config/testrun/settings/mine-fast.toml")),
+            "The variant is a file of the user's configuration");
+    REQUIRE((nodes.exports.value(id("settings")).get<std::string>() == "mine-fast" && params().size() == 1 &&
+             params().contains(std::to_string(id("settings")))),
+            "The new variant is chosen (the user's choice), the values are its own now");
+    REQUIRE((settings->dt == 2.0 && settings->iterations == 11 && settings->label == "mine"), "Values stay");
+
+    nodes.exports.set(id("settings"), Value{"default"});
+    REQUIRE((settings->iterations == 5 && settings->label == "default"), "Back to the default");
+    nodes.exports.set(id("settings"), Value{"mine-fast"});
+    REQUIRE((settings->dt == 2.0 && settings->iterations == 11 && settings->label == "mine"),
+            "The saved variant has every value of the section");
+    const auto file = f.io->read(f.directory / "user/config/testrun/settings/mine-fast.toml");
+    REQUIRE((file.get("TestRun")->require<Object>().at("settings").require<Object>().contains("untouched")),
+            "Self-contained: values nobody changed are in the file too");
+    rejects([&] { serializer.saveVariant("TestRun.settings", "fast"); }); // a variant of the project
+}
+
+TEST(Serialization_rangeOverride, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const auto run = nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "run");
+    const auto settings = NodeBuild{run, nodes}.require<Settings>("settings");
+    const auto id = nodes.exports.find(settings.id(), "dt");
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    writeFile(f.directory / "config/range.toml", "[TestRun]\nsettings.dt = { range = [2, 5], value = 3 }\n");
+    loadProject(f, project);
+    ExportsView exports{nodes};
+    const auto key = std::to_string(id);
+    const auto modified = [&](const char* part) { return serializer.overrides().at(part).require<Object>(); };
+    const Value paramId{int64_t(id)};
+    const auto rangeAction = nodes.exports.find(f.serializer, "revertRange");
+    REQUIRE(rangeAction != InvalidExportId);
+    const auto revertRange = [&] {
+        ActionContext context{f.serializer};
+        nodes.exports.invoke(rangeAction, context, std::span<const Value>{&paramId, 1});
+    };
+    CHECK(settings->dt == 3);
+    CHECK(exports.rules(id).min == 2);
+    REQUIRE(exports.setRange(id, {Value{1.0}, Value{4.0}}));
+    CHECK(modified("params").empty());
+    CHECK(modified("ranges").at(key).toString() == "[2, 5]");
+    const auto user = f.directory / "range.yaml";
+    f.action("save", user.string());
+    auto saved = f.io->read(user);
+    CHECK(!params(saved).at("dt").require<Object>().contains("value"));
+    serializer.revert(id);
+    CHECK(exports.rules(id).min == 1);
+    revertRange();
+    CHECK(exports.rules(id).min == 2);
+    CHECK(modified("ranges").empty());
+    f.action("load", user.string());
+    CHECK(exports.rules(id).min == 1);
+    CHECK(settings->dt == 3);
+
+    REQUIRE(nodes.exports.set(id, Value{3.5}));
+    CHECK(modified("params").at(key).get<double>() == 3);
+    CHECK(modified("ranges").contains(key));
+    const auto both = f.directory / "both.yaml";
+    f.action("save", both.string());
+    serializer.revert(id);
+    CHECK(settings->dt == 3);
+    CHECK(exports.rules(id).min == 1);
+    CHECK(modified("params").empty());
+    f.action("save", user.string());
+    saved = f.io->read(user);
+    CHECK(!params(saved).at("dt").require<Object>().contains("value"));
+
+    f.action("load", both.string());
+    revertRange();
+    CHECK(settings->dt == 3.5);
+    CHECK(exports.rules(id).min == 2);
+    CHECK(modified("params").contains(key));
+    CHECK(modified("ranges").empty());
+    f.action("save", user.string());
+    saved = f.io->read(user);
+    CHECK(params(saved).at("dt").get<double>() == 3.5);
+
+    REQUIRE(exports.setRange(id, {Value{6.0}, Value{8.0}}, Value{7.0}));
+    const auto revision = serializer.changes();
+    rejects([&] { serializer.revert(id); });
+    CHECK(settings->dt == 7);
+    CHECK(exports.rules(id).min == 6);
+    CHECK(serializer.changes() == revision);
+    revertRange();
+    CHECK(settings->dt == 5);
+    CHECK(exports.rules(id).min == 2);
+    CHECK(exports.rules(id).max == 5);
+    CHECK(modified("params").contains(key));
+    CHECK(modified("ranges").empty());
+    f.action("save", user.string());
+    saved = f.io->read(user);
+    CHECK(params(saved).at("dt").get<double>() == 5);
+
+    REQUIRE(exports.setRange(id, {Value{0.0}, Value{4.0}}, Value{1.0}));
+    revertRange();
+    CHECK(settings->dt == 2);
+}
+
+TEST(Serialization_revertOnUserBuiltInstance, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    std::filesystem::create_directories(f.directory / "user");
+    f.io->write(f.directory / "user/runtime.yaml", configuration(Object{{"dt", 0.125}, {"label", "user"}}));
+    loadProject(f, project);
+
+    auto& nodes = f.runtime.nodes;
+    const auto settings = f.settings();
+    const auto dt = nodes.exports.find(settings.id(), "dt");
+    const auto label = nodes.exports.find(settings.id(), "label");
+    const auto iterations = nodes.exports.find(settings.id(), "iterations");
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    const auto configured = [&] { return serializer.overrides().at("params").require<Object>(); };
+    CHECK(settings->dt == 0.125);
+    CHECK(configured().at(std::to_string(dt)).get<double>() == 0.25);
+    CHECK(configured().at(std::to_string(label)).get<std::string>() == "initial");
+    REQUIRE(nodes.exports.set(iterations, Value{int64_t(8)}));
+    CHECK(configured().at(std::to_string(iterations)).get<int64_t>() == 3);
+
+    serializer.revert(dt);
+    serializer.revert(label);
+    serializer.revert(iterations);
+    CHECK(configured().empty());
+    CHECK(settings->dt == 0.25);
+    CHECK(settings->label == "initial");
+    CHECK(settings->iterations == 3);
+
+    const ExportsView exports{nodes};
+    REQUIRE(exports.setRange(dt, {Value{0.0}, Value{12.0}}, Value{12.0}));
+    serializer.revertRange(dt);
+    CHECK(!exports.rangeOverride(dt));
+    CHECK(settings->dt == 10);
+    CHECK(configured().at(std::to_string(dt)).get<double>() == 0.25);
 }
 
 // `slot.Implementation.param`: the choice now, the params when the implementation is built.
 TEST(Serialization_projectSlot, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     nodes.blueprints.addImplementation(implementation<Backend, composeSlow>("Slow"), "Test");
@@ -699,7 +1330,7 @@ void composeTableRun(NodeBuild root) { root.emplace<Elements, Data::Rows, Table>
 
 // `Elements = "file.tsv"`, a list of files, or the rows in place; the user layer keeps the path.
 TEST(Serialization_tableValue, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     nodes.blueprints.addComposition("TableRun", composeTableRun);
@@ -768,7 +1399,7 @@ rows = [["Li", 6.94, "#FF8000"], ["Na", 23.0, [0.0, 0.5, 1.0]]]
 
 // `Type.name` with an implementation from the catalog: a child, the same object a slot would hold.
 TEST(Serialization_childFromImplementation, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     nodes.blueprints.addImplementation(implementation<Backend, composeFast>("Fast"), "Test");
@@ -794,4 +1425,571 @@ speed = 9
              nodes.exports.find(scene, "backend") == InvalidExportId),
             "Parts of a scene are not a choice");
     REQUIRE((warned(f, "Scene.scene.Slow")), "A type with no implementation of that name is reported");
+}
+
+TEST(Serialization_autosavesChildOrder, Lattice::Fixture) {
+    const auto project = std::filesystem::current_path();
+    SerializerFixture f(project);
+    f.load(tree(Object{{"TestRun", Object{{"first", Object{}}, {"second", Object{}}}}}));
+    auto& nodes = f.runtime.nodes;
+    const auto type = nodes.blueprints.resolve("TestRun");
+    const auto first = nodes.registry.find("first", f.root, type);
+    const auto second = nodes.registry.find("second", f.root, type);
+    REQUIRE(first != InvalidNodeId);
+    REQUIRE(second != InvalidNodeId);
+    auto* serializer = static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    Serialization::Autosave autosave(*serializer);
+    autosave.interval = 0.0;
+
+    nodes.builder.move(second, f.root, first);
+    autosave.tick();
+    const auto file = f.directory / "config.yaml";
+    const auto saved = f.io->read(file);
+    const auto& instances = saved.get("Lattice")->require<Object>().at("TestRun").require<Array>();
+    REQUIRE(instances.size() == 2);
+    CHECK(instances[0].require<Object>().contains("second"));
+    CHECK(instances[1].require<Object>().contains("first"));
+
+    SerializerFixture recovered(project);
+    recovered.action("load", file.string());
+    auto& registry = recovered.runtime.nodes.registry;
+    const auto siblings = registry.children(recovered.root);
+    const auto recoveredType = recovered.runtime.blueprints.resolve("TestRun");
+    const auto firstRestored = registry.find("first", recovered.root, recoveredType);
+    const auto secondRestored = registry.find("second", recovered.root, recoveredType);
+    REQUIRE(firstRestored != InvalidNodeId);
+    REQUIRE(secondRestored != InvalidNodeId);
+    CHECK(std::ranges::find(siblings, secondRestored) < std::ranges::find(siblings, firstRestored));
+    CHECK(recovered.warnings().empty());
+}
+
+TEST(Serialization_autosaveWritesOnlyChanges, Lattice::Fixture) {
+    SerializerFixture f(std::filesystem::current_path());
+    f.load(configuration(Object{{"dt", 0.125}}));
+    const auto file = f.directory / "config.yaml";
+    auto* serializer =
+        static_cast<Serialization::Serializer*>(f.runtime.nodes.registry.require(f.serializer).object.ptr);
+    Serialization::Autosave autosave(*serializer);
+    autosave.interval = 0.0;
+    const auto dt = f.runtime.nodes.exports.find(f.settings().id(), "dt");
+
+    std::filesystem::remove(file);
+    autosave.tick();
+    CHECK((!std::filesystem::exists(file)), "Loading a file is not a change");
+
+    REQUIRE((f.runtime.nodes.exports.set(dt, Value{0.5}).ok()), "dt write");
+    autosave.tick();
+    REQUIRE((std::filesystem::exists(file)), "A change was not saved");
+    auto first = f.io->read(file);
+    CHECK((params(first).at("dt").get<double>() == 0.5), "The saved value is stale");
+
+    std::filesystem::remove(file);
+    autosave.tick();
+    CHECK((!std::filesystem::exists(file)), "Nothing changed, nothing to write");
+
+    REQUIRE((f.runtime.nodes.exports.set(dt, Value{0.25}).ok()), "dt write");
+    autosave.interval = 3600.0;
+    std::filesystem::remove(file);
+    REQUIRE((f.runtime.nodes.exports.set(dt, Value{0.75}).ok()), "dt write");
+    autosave.tick();
+    CHECK((!std::filesystem::exists(file)), "Written before the interval");
+    autosave.requestStop();
+    REQUIRE((std::filesystem::exists(file)), "A clean exit did not save");
+    auto last = f.io->read(file);
+    CHECK((params(last).at("dt").get<double>() == 0.75), "The exit saved a stale value");
+}
+
+TEST(Serialization_mutationsSuppressLoadAndGroupRevert, Lattice::Fixture) {
+    SerializerFixture f(std::filesystem::current_path());
+    std::vector<Lattice::MutationEvent> events;
+    const auto token =
+        f.runtime.nodes.mutations.observe([&](const Lattice::MutationEvent& ev) { events.push_back(ev); });
+
+    f.load(configuration(Object{{"dt", 0.5}}));
+    CHECK(events.empty(), "Serializer::load must suppress mutation recording");
+
+    auto* serializer =
+        static_cast<Serialization::Serializer*>(f.runtime.nodes.registry.require(f.serializer).object.ptr);
+    const auto dt = f.runtime.nodes.exports.find(f.settings().id(), "dt");
+    ExportsView view{f.runtime.nodes};
+    REQUIRE(view.setRange(dt, ParamRange{Value{0.1}, Value{5.0}}, Value{2.0}).ok());
+    CHECK(events.size() == 1);
+    events.clear();
+
+    serializer->revertRange(static_cast<int64_t>(dt));
+    REQUIRE(events.size() == 3);
+    CHECK(std::holds_alternative<GroupBegin>(events[0]));
+    CHECK(std::get<GroupBegin>(events[0]).label == "revertRange");
+    CHECK(std::holds_alternative<ParamMutation>(events[1]));
+    CHECK(std::holds_alternative<GroupCommit>(events[2]));
+    events.clear();
+
+    serializer->revert(static_cast<int64_t>(dt));
+    REQUIRE(events.size() == 3);
+    CHECK(std::holds_alternative<GroupBegin>(events[0]));
+    CHECK(std::get<GroupBegin>(events[0]).label == "revert");
+    CHECK(std::holds_alternative<ParamMutation>(events[1]));
+    CHECK(std::holds_alternative<GroupCommit>(events[2]));
+
+    f.runtime.nodes.mutations.unobserve(token);
+}
+
+TEST(Serialization_saveConfigSubtreeAndRoot, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const auto run = nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "first");
+    auto unnamed = NodeBuild{f.root, nodes}.emplace<Settings>("");
+    unnamed.param("dt", &Settings::dt);
+    unnamed->dt = 4.5;
+    writeFile(f.directory / "packages/run/config/default.toml", "[TestRun]\nsettings.dt = 1.0\n");
+    loadProject(f, project);
+
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    const auto settings = NodeBuild{run, nodes}.require<Settings>("settings");
+    const auto dtId = nodes.exports.find(settings.id(), "dt");
+    REQUIRE(nodes.exports.set(dtId, Value{2.25}).ok());
+
+    // External subtree export leaves overrides untouched.
+    const auto exportedYaml = f.directory / "exports/settings.yaml";
+    serializer.saveConfig(static_cast<int64_t>(settings.id()), exportedYaml.string());
+    const auto exportedDoc = f.io->read(exportedYaml);
+    CHECK(exportedDoc.get("TestRun")
+              ->require<Object>()
+              .at("first")
+              .require<Object>()
+              .at("settings")
+              .require<Object>()
+              .at("dt")
+              .require<Object>()
+              .at("value")
+              .get<double>() == 2.25);
+    CHECK(serializer.overrides().at("params").require<Object>().contains(std::to_string(dtId)));
+
+    // Full Root export writes `[Lattice]` including nameless children and round-trips via load.
+    const auto rootYaml = f.directory / "exports/full-root.yaml";
+    serializer.saveConfig(static_cast<int64_t>(f.root), rootYaml.string());
+    const auto rootDoc = f.io->read(rootYaml);
+    const auto* lattice = rootDoc.get("Lattice");
+    REQUIRE(lattice != nullptr);
+    const auto& rootObj = lattice->require<Object>();
+    CHECK(rootObj.at("Settings").require<Object>().at("dt").get<double>() == 4.5);
+    CHECK(rootObj.at("TestRun")
+              .require<Object>()
+              .at("first")
+              .require<Object>()
+              .at("settings")
+              .require<Object>()
+              .at("dt")
+              .require<Object>()
+              .at("value")
+              .get<double>() == 2.25);
+
+    SerializerFixture clean(project);
+    auto& cleanNodes = clean.runtime.nodes;
+    cleanNodes.builder.add(clean.root, cleanNodes.blueprints.resolve("TestRun"), "first");
+    auto cleanUnnamed = NodeBuild{clean.root, cleanNodes}.emplace<Settings>("");
+    cleanUnnamed.param("dt", &Settings::dt);
+    clean.load(rootDoc);
+    CHECK(cleanUnnamed->dt == 4.5);
+    const auto cleanRun = cleanNodes.registry.find("first", clean.root, cleanNodes.blueprints.resolve("TestRun"));
+    const auto cleanSettings = NodeBuild{cleanRun, cleanNodes}.require<Settings>("settings");
+    CHECK(cleanSettings->dt == 2.25);
+
+    // Saving a subtree into user/config/ indexes it as a variant and clears matching overrides.
+    const auto variantFile = f.directory / "user/config/testrun/settings/custom.toml";
+    serializer.saveConfig(static_cast<int64_t>(settings.id()), variantFile.string(), "TestRun.settings");
+    REQUIRE(std::filesystem::exists(variantFile));
+    CHECK(nodes.exports.value(nodes.exports.find(run, "settings")).get<std::string>() == "custom");
+    CHECK(!serializer.overrides().at("params").require<Object>().contains(std::to_string(dtId)));
+}
+
+TEST(Serialization_saveConfigMultipleFileVariantsAndAggregatedModified, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    auto workspace = NodeBuild{f.root, nodes}.emplace<Settings>("Workspace");
+    const auto* io = f.io;
+    NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
+        "layoutVariants", "layout", std::vector<std::string>{".toml"},
+        [io, settings = workspace.get()](const std::filesystem::path& file) -> ParamResult {
+            settings->dt = io->read(file).root().at("dt").get<double>();
+            settings->iterations = 0;
+            return {};
+        },
+        FileVariants::Editing{[settings = workspace.get()] { return Document{Object{{"dt", settings->dt}}}; },
+                              [settings = workspace.get()] { return int64_t(settings->iterations); }});
+    NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
+        "bindsVariants", "binds", std::vector<std::string>{".toml"},
+        [io, settings = workspace.get()](const std::filesystem::path& file) -> ParamResult {
+            settings->untouched = int(io->read(file).root().at("binds").get<int64_t>());
+            return {};
+        },
+        FileVariants::Editing{
+            [settings = workspace.get()] { return Document{Object{{"binds", int64_t(settings->untouched)}}}; },
+            [settings = workspace.get()] { return settings->enabled ? int64_t(1) : int64_t(0); }});
+    workspace->enabled = false;
+
+    writeFile(f.directory / "packages/workspace/config/workspace/layout/standard.toml", "dt = 1.0\n");
+    writeFile(f.directory / "packages/workspace/config/workspace/binds/standard.toml", "binds = 7\n");
+    loadProject(f, project);
+
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    const auto initialTargets =
+        serializer.overrides().at("targets").require<Object>().at(std::to_string(workspace.id())).require<Array>();
+    REQUIRE(initialTargets.size() == 2);
+    CHECK(initialTargets[0].require<Object>().at("name").get<std::string>() == "binds");
+    CHECK(initialTargets[0].require<Object>().at("count").get<int64_t>() == 0);
+    CHECK(initialTargets[1].require<Object>().at("name").get<std::string>() == "layout");
+    CHECK(initialTargets[1].require<Object>().at("count").get<int64_t>() == 0);
+
+    workspace->dt = 3.5;
+    workspace->iterations = 2;
+    workspace->enabled = true;
+    const auto modified = serializer.overrides().at("modified").require<Object>();
+    CHECK(modified.at(std::to_string(workspace.id())).get<int64_t>() == 3);
+    CHECK(modified.at(std::to_string(f.root)).get<int64_t>() == 3);
+
+    const auto externalLayout = f.directory / "exports/my-layout.toml";
+    serializer.saveConfig(static_cast<int64_t>(workspace.id()), externalLayout.string(), "Workspace.layout");
+    CHECK(f.io->read(externalLayout).root().at("dt").get<double>() == 3.5);
+    CHECK(nodes.exports.value(nodes.exports.find(workspace.id(), "layout")).get<std::string>() == "standard");
+
+    const auto userLayout = f.directory / "user/config/workspace/layout/mine.toml";
+    serializer.saveConfig(static_cast<int64_t>(workspace.id()), userLayout.string(), "Workspace.layout");
+    CHECK(nodes.exports.value(nodes.exports.find(workspace.id(), "layout")).get<std::string>() == "mine");
+    CHECK(workspace->iterations == 0);
+    CHECK(workspace->dt == 3.5);
+    CHECK(serializer.overrides().at("modified").require<Object>().at(std::to_string(workspace.id())).get<int64_t>() ==
+          1);
+}
+
+namespace {
+
+void composeExportedTableRun(NodeBuild root) {
+    auto data = root.emplace<Elements, Data::Rows, Table>("data");
+    Lattice::exportTable(data);
+}
+
+void composePlainBasicTableRun(NodeBuild root) {
+    auto data = root.emplace<Lattice::BasicTable, Table>("data");
+    data->addColumn<std::string>("tag");
+    data->addColumn<int32_t>("weight");
+    data->addRows(2);
+    data->set(0, 0, Value{"dup"});
+    data->set(1, 0, Value{int64_t{10}});
+    data->set(0, 1, Value{"dup"});
+    data->set(1, 1, Value{int64_t{20}});
+    Lattice::exportTable(data);
+}
+
+} // namespace
+
+TEST(Serialization_tableOverridesSaveReloadAndRevertRow, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.blueprints.addComposition("ExportedTableRun", composeExportedTableRun);
+    const auto run = nodes.builder.add(f.root, nodes.blueprints.resolve("ExportedTableRun"), "first");
+    auto data = NodeBuild{run, nodes}.require<Elements>("data");
+    const auto dataId = data.id();
+    REQUIRE(dataId != InvalidNodeId);
+
+    writeFile(f.directory / "config/Data/elements.tsv", "Element\tMass\tTint\nH\t1.008\t#ffffff\nHe\t4\t#d9ffff\n");
+    writeFile(f.directory / "config/tables.toml", "[ExportedTableRun]\ndata = \"config/Data/elements.tsv\"\n");
+    loadProject(f, project);
+    REQUIRE(data->rows() == 2);
+
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    const auto setExport = nodes.exports.find(dataId, "set");
+    REQUIRE(setExport != InvalidExportId);
+    const auto setCell = [&](int64_t row, const std::string& col, Value val) {
+        ActionContext ctx{dataId};
+        const std::vector<Value> args{Value{row}, Value{col}, std::move(val)};
+        nodes.exports.invoke(setExport, ctx, args);
+    };
+
+    // 1. Edit cells -> overrides().tables & modified, and saved YAML has only edited cells by configured key.
+    setCell(0, "Mass", Value{2.5});
+    setCell(0, "Tint", Value{"#ff8000"});
+    setCell(1, "Element", Value{"Hex"});
+
+    const auto ov1 = serializer.overrides();
+    const auto& tables1 = ov1.at("tables").require<Object>();
+    REQUIRE(tables1.contains(std::to_string(dataId)));
+    const auto& rows1 = tables1.at(std::to_string(dataId)).require<Object>();
+    CHECK(rows1.at("0").require<Object>().at("Mass").get<double>() == 1.008);
+    CHECK(rows1.at("0").require<Object>().at("Tint").get<std::string>() == "#ffffff");
+    CHECK(rows1.at("1").require<Object>().at("Element").get<std::string>() == "He");
+    CHECK(ov1.at("modified").require<Object>().at(std::to_string(dataId)).get<int64_t>() == 2);
+    CHECK(ov1.at("modified").require<Object>().at(std::to_string(run)).get<int64_t>() == 2);
+
+    const auto userYaml = f.directory / "user/runtime.yaml";
+    serializer.save(userYaml.string());
+    const auto savedDoc = f.io->read(userYaml);
+    const auto& savedTable = savedDoc.get("Lattice")
+                                 ->require<Object>()
+                                 .at("ExportedTableRun")
+                                 .require<Object>()
+                                 .at("first")
+                                 .require<Object>()
+                                 .at("data")
+                                 .require<Object>();
+    REQUIRE(savedTable.contains("H"));
+    REQUIRE(savedTable.contains("He"));
+    CHECK(savedTable.at("H").require<Object>().size() == 2);
+    CHECK(savedTable.at("H").require<Object>().at("Mass").get<double>() == 2.5);
+    CHECK(savedTable.at("H").require<Object>().at("Tint").get<std::string>() == "#ff8000");
+    CHECK(savedTable.at("He").require<Object>().at("Element").get<std::string>() == "Hex");
+
+    // 2. Reload into fresh runtime -> applied + still reported in overrides().tables with project baseline.
+    {
+        SerializerFixture f2(project);
+        f2.runtime.nodes.blueprints.addComposition("ExportedTableRun", composeExportedTableRun);
+        const auto run2 =
+            f2.runtime.nodes.builder.add(f2.root, f2.runtime.blueprints.resolve("ExportedTableRun"), "first");
+        auto data2 = NodeBuild{run2, f2.runtime.nodes}.require<Elements>("data");
+        const auto dataId2 = data2.id();
+        writeFile(f2.directory / "config/Data/elements.tsv",
+                  "Element\tMass\tTint\nH\t1.008\t#ffffff\nHe\t4\t#d9ffff\n");
+        writeFile(f2.directory / "config/tables.toml", "[ExportedTableRun]\ndata = \"config/Data/elements.tsv\"\n");
+        loadProject(f2, project);
+        f2.action("load", userYaml.string());
+        REQUIRE(f2.warnings().empty());
+        CHECK(data2->at<Mass>(0) == 2.5f);
+        CHECK((data2->at<Tint>(0) == Data::Color{255, 128, 0, 255}));
+        CHECK(data2->cell(0, 1).get<std::string>() == "Hex");
+        auto& s2 =
+            *static_cast<Serialization::Serializer*>(f2.runtime.nodes.registry.require(f2.serializer).object.ptr);
+        const auto ov2 = s2.overrides();
+        const auto& rows2 = ov2.at("tables").require<Object>().at(std::to_string(dataId2)).require<Object>();
+        CHECK(rows2.at("0").require<Object>().at("Mass").get<double>() == 1.008);
+        CHECK(rows2.at("1").require<Object>().at("Element").get<std::string>() == "He");
+
+        // 3. revertRow restores baseline and removes from overrides + YAML; emits revertRow mutation group.
+        std::vector<std::string> groupCategories;
+        const auto tok = f2.runtime.nodes.mutations.observe([&](const MutationEvent& ev) {
+            if (const auto* gb = std::get_if<GroupBegin>(&ev)) groupCategories.push_back(gb->category);
+        });
+        s2.revertRow(static_cast<int64_t>(dataId2), 0);
+        s2.revertRow(static_cast<int64_t>(dataId2), 1);
+        f2.runtime.nodes.mutations.unobserve(tok);
+        CHECK(std::ranges::contains(groupCategories, std::string("table")));
+        CHECK(data2->at<Mass>(0) == 1.008f);
+        CHECK(data2->cell(0, 1).get<std::string>() == "He");
+        CHECK(s2.overrides().at("tables").require<Object>().empty());
+        s2.save(userYaml.string());
+        const auto afterRevert = f2.io->read(userYaml);
+        CHECK(!afterRevert.get("Lattice")->require<Object>().contains("ExportedTableRun"));
+    }
+}
+
+TEST(Serialization_tableUnappliedPreservedAndIndexKeyFallback, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.blueprints.addComposition("ExportedTableRun", composeExportedTableRun);
+    nodes.blueprints.addComposition("PlainTableRun", composePlainBasicTableRun);
+    const auto run = nodes.builder.add(f.root, nodes.blueprints.resolve("ExportedTableRun"), "first");
+    const auto plain = nodes.builder.add(f.root, nodes.blueprints.resolve("PlainTableRun"), "plain");
+    const auto plainDataId = NodeBuild{plain, nodes}.require<Lattice::BasicTable>("data").id();
+    auto data = NodeBuild{run, nodes}.require<Elements>("data");
+
+    writeFile(f.directory / "config/Data/elements.tsv", "Element\tMass\nH\t1.008\nHe\t4\n");
+    writeFile(f.directory / "config/tables.toml", "[ExportedTableRun]\ndata = \"config/Data/elements.tsv\"\n");
+    loadProject(f, project);
+
+    const auto userDoc = tree(Object{
+        {"ExportedTableRun", Object{{"first", Object{{"data", Object{{"H", Object{{"Mass", 3.25}, {"UnknownCol", 9}}},
+                                                                     {"MissingKey", Object{{"Mass", 5.0}}}}}}}}},
+    });
+    const auto userYaml = f.write(userDoc, "unapplied.yaml");
+    f.action("load", userYaml.string());
+
+    CHECK(data->at<Mass>(0) == 3.25f);
+    CHECK(warned(f, "UnknownCol"));
+    CHECK(warned(f, "MissingKey"));
+
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    // Duplicate col 0 values in PlainTableRun -> saved as "#1".
+    const auto plainSet = nodes.exports.find(plainDataId, "set");
+    ActionContext ctx{plainDataId};
+    const std::vector<Value> args{Value{int64_t{1}}, Value{"weight"}, Value{int64_t{77}}};
+    nodes.exports.invoke(plainSet, ctx, args);
+
+    serializer.save(userYaml.string());
+    const auto resaved = f.io->read(userYaml);
+    const auto& rootObj = resaved.get("Lattice")->require<Object>();
+    const auto& expTable =
+        rootObj.at("ExportedTableRun").require<Object>().at("first").require<Object>().at("data").require<Object>();
+    CHECK(expTable.at("H").require<Object>().at("Mass").get<double>() == 3.25);
+    CHECK(expTable.at("H").require<Object>().at("UnknownCol").get<int64_t>() == 9);
+    CHECK(expTable.at("MissingKey").require<Object>().at("Mass").get<double>() == 5.0);
+
+    const auto& plainTable =
+        rootObj.at("PlainTableRun").require<Object>().at("plain").require<Object>().at("data").require<Object>();
+    REQUIRE(plainTable.contains("#1"));
+    CHECK(plainTable.at("#1").require<Object>().at("weight").get<int64_t>() == 77);
+}
+
+TEST(Serialization_tableWithFileVariantsDefersAndClearsOnSwitch, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    auto panel = NodeBuild{f.root, nodes}.emplace<Lattice::BasicTable, Table>("Panel");
+    panel->addColumn<std::string>("verb");
+    panel->addColumn<std::string>("triggers");
+    Lattice::exportTable(panel);
+    const auto* io = f.io;
+    NodeBuild{f.root, nodes}.emplace<FileVariants>(
+        "bindsVariants", "binds", std::vector<std::string>{".toml"},
+        [io, table = panel.get()](const std::filesystem::path& file) -> ParamResult {
+            const auto doc = io->read(file);
+            table->resize(0);
+            const auto& rows = doc.root().at("rows").require<Array>();
+            table->addRows(rows.size());
+            for (size_t i = 0; i < rows.size(); ++i) {
+                const auto& r = rows[i].require<Array>();
+                table->set(0, i, r[0]);
+                table->set(1, i, r[1]);
+            }
+            return {};
+        },
+        FileVariants::Editing{[table = panel.get()] {
+                                  Array rows;
+                                  for (size_t i = 0; i < table->rows(); ++i)
+                                      rows.push_back(Array{table->cell(0, i), table->cell(1, i)});
+                                  return Document{Object{{"rows", std::move(rows)}}};
+                              },
+                              [table = panel.get()] { return int64_t(0); }});
+
+    writeFile(f.directory / "packages/panel/config/binds/default.toml", "rows = [[\"save\", \"Ctrl+S\"]]\n");
+    writeFile(f.directory / "packages/panel/config/binds/vim.toml", "rows = [[\"save\", \"F2\"]]\n");
+    const auto userYaml =
+        f.write(tree(Object{{"Panel", Object{{"save", Object{{"triggers", "Ctrl+Shift+S"}}}}}}), "binds-user.yaml");
+    loadProject(f, project);
+    f.action("load", userYaml.string());
+
+    REQUIRE(f.warnings().empty());
+    REQUIRE(panel->rows() == 1);
+    CHECK(panel->cell(1, 0).get<std::string>() == "Ctrl+Shift+S");
+
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    CHECK(serializer.overrides().at("tables").require<Object>().contains(std::to_string(panel.id())));
+    CHECK(serializer.overrides().at("modified").require<Object>().at(std::to_string(f.root)).get<int64_t>() == 1);
+
+    const auto bindsExport = nodes.exports.find(f.root, "binds");
+    REQUIRE(bindsExport != InvalidExportId);
+    REQUIRE(nodes.exports.set(bindsExport, Value{"vim"}).ok());
+    CHECK(panel->cell(1, 0).get<std::string>() == "F2");
+    CHECK(serializer.overrides().at("tables").require<Object>().empty());
+}
+
+TEST(Serialization_ignoresAdapterTableWithoutBlueprint, Lattice::Fixture) {
+    SerializerFixture f(LAB_ROOT);
+    auto& nodes = f.runtime.nodes;
+    struct StateOwner { int tag = 0; };
+    auto backing = std::make_shared<Lattice::BasicTable>();
+    backing->addColumn<float>("x");
+    backing->addRows(2);
+    auto stateNode = NodeBuild{f.root, nodes}.emplace<StateOwner>("atoms");
+    Lattice::exportTable(stateNode, backing);
+
+    loadProject(f, LAB_ROOT);
+    const auto setExport = nodes.exports.find(stateNode.id(), "set");
+    REQUIRE(setExport != InvalidExportId);
+    ActionContext ctx{stateNode.id()};
+    const std::vector<Value> args{Value{int64_t{0}}, Value{"x"}, Value{3.5}};
+    nodes.exports.invoke(setExport, ctx, args);
+
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    CHECK(backing->cell(0, 0).get<double>() == 3.5);
+    CHECK(serializer.overrides().at("tables").require<Object>().empty());
+    CHECK(serializer.overrides().at("modified").require<Object>().empty());
+}
+
+TEST(Serialization_bootProfileAndOverrideValue, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const auto previousCwd = std::filesystem::current_path();
+    struct RestoreCwd {
+        std::filesystem::path path;
+        ~RestoreCwd() { std::filesystem::current_path(path); }
+    } restoreCwd{previousCwd};
+    std::filesystem::current_path(f.directory);
+
+    writeFile(f.directory / "config/Startup.toml", R"toml(
+[Startup]
+branches = ["TestRun.alpha"]
+)toml");
+
+    // 1. Short profile name "agent" -> user/agent.yaml; missing file starts clean.
+    f.action("boot", std::string("agent"));
+    REQUIRE(f.warnings().empty());
+
+    const auto testRunBp = nodes.blueprints.resolve("TestRun");
+    const auto settingsBp = nodes.blueprints.id<Settings>();
+    const NodeId alpha = nodes.registry.find("alpha", f.root, testRunBp);
+    REQUIRE(alpha != InvalidNodeId);
+    const NodeId settings = nodes.registry.find("settings", alpha, settingsBp);
+    REQUIRE(settings != InvalidNodeId);
+
+    const ExportId dt = nodes.exports.find(settings, "dt");
+    const ExportId iterations = nodes.exports.find(settings, "iterations");
+    REQUIRE(dt != InvalidExportId);
+    REQUIRE(iterations != InvalidExportId);
+
+    // `profile` accessor on StdIo/config reflects user/agent.yaml and is read-only.
+    const ExportId profileExport = nodes.exports.find(f.serializer, "profile");
+    REQUIRE(profileExport != InvalidExportId);
+    CHECK(nodes.exports.value(profileExport).get<std::string>() == "user/agent.yaml");
+    CHECK(!nodes.exports.set(profileExport, Value{"other.yaml"}));
+
+    // Explicit edit goes to user/agent.yaml.
+    REQUIRE(nodes.exports.set(dt, Value{0.75}));
+
+    // Ephemeral ParamChange::Override updates runtime value without persisting in overrides or YAML.
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    REQUIRE(nodes.exports.overrideValue(iterations, Value{int64_t{42}}));
+    CHECK(nodes.exports.value(iterations).get<int64_t>() == 42);
+    CHECK(!serializer.overrides().at("params").require<Object>().contains(std::to_string(iterations)));
+
+    f.action("save");
+    const auto savedPath = f.directory / "user/agent.yaml";
+    REQUIRE(std::filesystem::exists(savedPath));
+    std::ifstream savedStream(savedPath);
+    const std::string savedText{std::istreambuf_iterator<char>{savedStream}, {}};
+    CHECK(savedText.find("dt: 0.75") != std::string::npos);
+    CHECK(savedText.find("iterations:") == std::string::npos);
+    CHECK(savedText.find("profile:") == std::string::npos);
+
+    // 2. Existing profile overrides Startup.branches cleanly and preserves user settings.
+    const auto customYaml = f.directory / "custom.yaml";
+    writeFile(customYaml, R"yaml(
+Lattice:
+  Startup:
+    branches:
+      - TestRun.beta
+  TestRun:
+    beta:
+      settings:
+        dt: 1.25
+)yaml");
+
+    SerializerFixture second(project);
+    auto& nodes2 = second.runtime.nodes;
+    second.action("boot", customYaml.string());
+    REQUIRE(second.warnings().empty());
+    CHECK(nodes2.registry.find("alpha", second.root, nodes2.blueprints.resolve("TestRun")) == InvalidNodeId);
+    const NodeId beta = nodes2.registry.find("beta", second.root, nodes2.blueprints.resolve("TestRun"));
+    REQUIRE(beta != InvalidNodeId);
+    const NodeId betaSettings = nodes2.registry.find("settings", beta, nodes2.blueprints.id<Settings>());
+    CHECK(nodes2.exports.value(nodes2.exports.find(betaSettings, "dt")).get<double>() == 1.25);
+
+    second.action("save");
+    std::ifstream resavedStream(customYaml);
+    const std::string resavedText{std::istreambuf_iterator<char>{resavedStream}, {}};
+    CHECK(resavedText.find("TestRun.beta") != std::string::npos);
+    CHECK(resavedText.find("dt: 1.25") != std::string::npos);
 }

@@ -17,6 +17,12 @@ std::string_view trim(std::string_view value) {
 
 std::optional<Lattice::Value> parseValue(std::string_view source, const Lattice::Value& current) {
     source = trim(source);
+    // An empty string pointer takes any value (an action argument of type Value): the text says which.
+    if (current.is<std::string>() && !std::get<Lattice::StringPtr>(current)) {
+        for (const Lattice::Value& shape : {Lattice::Value{int64_t{0}}, Lattice::Value{0.0}, Lattice::Value{false}})
+            if (auto parsed = parseValue(source, shape)) return parsed;
+        return Lattice::Value{std::string(source)};
+    }
     if (current.is<std::string>()) return Lattice::Value{std::string(source)};
 
     if (current.is<bool>()) {

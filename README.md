@@ -85,10 +85,10 @@ from GitHub and the third-party dependencies; `--lattice_source=../Lattice` buil
 ```bash
 xmake f -y
 xmake build -y
-./LatticeLab
+xmake run LatticeLab
 ```
 
-What starts is configured in `lattice.toml`. Details: [Build.md](docs/ru/Build.md).
+The build is laid out as the release in `build/<mode>/<plat>/LatticeLab/` and runs from there. What starts is configured in `lattice.toml`. Details: [Build.md](docs/ru/Build.md).
 
 ---
 

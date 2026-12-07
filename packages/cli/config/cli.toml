@@ -1,0 +1,4 @@
+# Colors of the console's marks: those of the palette while there is a Theme; without it, CLI's own.
+[CLI]
+param_color  = "&/Theme/palette/ok"
+action_color = "&/Theme/palette/wrn"

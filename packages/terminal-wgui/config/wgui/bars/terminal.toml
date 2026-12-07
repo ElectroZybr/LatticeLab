@@ -1,0 +1,15 @@
+[panel.terminal.new-terminal]
+order = 1
+action = "/Wgui/open_panel"
+args = ["terminal", "$group", "$window"]
+icon = "plus"
+label = "new-terminal"
+locale = "terminal-wgui.titlebar"
+
+[panel.terminal.restart]
+order = 3
+action = "/Wgui/PanelCatalog:catalog/PanelView:Terminal-wgui::Terminal/restart"
+args = ["$panel"]
+icon = "rotate-cw"
+label = "restart"
+locale = "terminal-wgui.titlebar"

@@ -1,0 +1,21 @@
+[messages]
+title = "О пакете"
+empty_selection = "Выберите пакет в списке"
+overridden = "изменён"
+dep_missing = "{id}: не найден"
+open_node = "Открыть узел пакета в инспекторе"
+open_branch = "Открыть ветку в инспекторе"
+pending_restart_detail = "Изменение состояния вступит в силу после перезапуска приложения."
+
+"action.disable_cascade" = "Отключить с зависимыми"
+"action.enable_recursive" = "Включить с зависимостями"
+
+"field.author" = "Автор"
+"field.license" = "Лицензия"
+"field.kernel_api" = "API ядра"
+"field.dependencies" = "Зависимости"
+"field.dependents" = "Зависимые"
+"field.branches" = "Ветки"
+"field.components" = "Компоненты"
+"field.homepage" = "Сайт"
+"field.path" = "Каталог"

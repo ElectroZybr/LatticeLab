@@ -30,9 +30,12 @@ public:
     Publication(const Publication&) = delete;
     Publication& operator=(const Publication&) = delete;
 
-    /// Последние версии полей всех частей — читателям; неизменённые не трогаются.
+    /// Последние версии полей всех частей — читателям; неизменённые не трогаются. Пока прошлая ещё
+    /// едет, новая не просится: каждый запрос держит свою версию, и шаги быстрее доставки заняли бы
+    /// все буферы поля; читатель получит следующую после доставки.
     void publish() {
         for (auto& entry : entries_) {
+            if (entry.request && entry.request->status() == Transfer::Request::Status::Pending) continue;
             const auto latest = table_.field(entry.field, entry.part).source().latest();
             if (!latest || (entry.request && entry.request->target() == latest->stamp())) continue;
             entry.request = entry.link->request(*latest);

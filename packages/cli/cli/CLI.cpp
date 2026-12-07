@@ -5,6 +5,7 @@
 #include <optional>
 #include <memory>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -19,6 +20,11 @@
 namespace Console {
 
 namespace {
+
+// Colors of the console's own marks, named for its markup (`<param>`): defined when the library loads; CLI exposes them
+// as its params, not the palette's.
+[[maybe_unused]] const auto ParamStyle = Lattice::TextTheme::system().define("param", TextStyle::rgb(0x28D08A));
+[[maybe_unused]] const auto ActionStyle = Lattice::TextTheme::system().define("action", TextStyle::rgb(0xffff55));
 
 std::string age(std::chrono::nanoseconds time) {
     using namespace std::chrono;
@@ -99,10 +105,10 @@ std::string formatArguments(std::span<const std::string> names, size_t required)
     return usage.empty() ? usage : std::format(" <mut>{}</>", Lattice::TextMarkup::escape(usage));
 }
 
-// Params whose value is a text style: the theme's and `*color` ones get a preview dot.
+// Params whose value is a text style: those of the palette (Theme) and `*color` ones get a preview dot.
 // An ambiguous export has no owner.
 bool styleParam(const Lattice::TreeView& tree, Lattice::NodeId owner, std::string_view name) {
-    return (tree.contains(owner) && tree.label(owner) == "theme") || name.ends_with("color");
+    return (tree.contains(owner) && tree.label(owner) == "palette") || name.ends_with("color");
 }
 
 // Choice params of the roles ambiguous from `node`, among the exports visible there.
@@ -128,6 +134,55 @@ bool objectRole(const ExportsView& exports, const Lattice::VisibleExport& entry)
     return true;
 }
 
+/// A param following another export shows the link and the value it gives: `&bg (#1b1b1f)`.
+std::string withLink(const ExportsView& exports, Lattice::ExportId id, std::string value) {
+    const auto* link = exports.link(id);
+    if (!link) return value;
+    const auto broken = link->target == Lattice::InvalidExportId ? " <err>broken</><mut>" : "";
+    return std::format("&{}{} ({})", Lattice::TextMarkup::escape(link->name), broken, value);
+}
+
+/// What the configuration gives the params the user changed, from the package Serialization by agreement: its node
+/// (type `Serializer`) has an action `overrides`. Empty without it.
+using Configured = std::unordered_map<Lattice::ExportId, std::string>;
+Configured configuredValues(const ExportsView& exports, const Lattice::TreeView& tree, Lattice::NodeId root) {
+    Configured result;
+    for (const Lattice::TreeEntry entry : tree.subtree(root)) {
+        const auto type = tree.info(entry.id).type;
+        if (type != "Serializer" && !type.ends_with("::Serializer")) continue;
+        for (const auto id : exports.owned(entry.id)) {
+            if (exports.name(id) != "overrides") continue;
+            const auto resolved = exports.resolveExport(id);
+            if (!resolved.invoke) continue;
+            Lattice::ActionContext context;
+            try {
+                resolved.invoke(resolved.object, context, {});
+            } catch (const std::exception&) { return result; }
+            for (const auto& output : context.output())
+                if (const auto* value = std::get_if<Lattice::Value>(&output); value && value->is<Lattice::Object>())
+                    if (const auto params = value->get<Lattice::Object>().find("params");
+                        params != value->get<Lattice::Object>().end() && params->second.is<Lattice::Object>())
+                        for (const auto& [param, configured] : params->second.get<Lattice::Object>())
+                            result.emplace(Lattice::ExportId(std::stoul(param)), configured.toString());
+            return result;
+        }
+    }
+    return result;
+}
+
+/// A value of the user's own, not the configuration's: ` ↺ #1b1b1f` — what `revert` brings back.
+std::string withConfigured(const Configured& configured, Lattice::ExportId id) {
+    const auto found = configured.find(id);
+    return found == configured.end() ? std::string{}
+                                     : std::format(" <wrn>↺</><mut> {}</>", Lattice::TextMarkup::escape(found->second));
+}
+
+/// An action forwarding its calls: ` = &rebuild`.
+std::string actionLink(const ExportsView& exports, Lattice::ExportId id) {
+    const auto* link = exports.link(id);
+    return link ? std::format(" <mut>= &{}</>", Lattice::TextMarkup::escape(link->name)) : std::string{};
+}
+
 std::string formatUnchosen(const ExportsView& exports, std::string_view name, Lattice::ExportId id) {
     return std::format("<param>@</> {} <mut>=</> <err>ambiguous</><mut>{}</> <mut2>#{}</>", name,
                        Lattice::TextMarkup::escape(formatRules(exports.rules(id))), id);
@@ -135,7 +190,7 @@ std::string formatUnchosen(const ExportsView& exports, std::string_view name, La
 
 /// `unchosen`: the param chooses among the candidates of an ambiguous role and has no choice yet.
 std::string formatExport(const ExportsView& exports, const Lattice::VisibleExport& entry, std::string_view name,
-                         bool style, bool unchosen = false) {
+                         bool style, const Configured& configured, bool unchosen = false) {
     if (entry.state == Lattice::ContextResolutionState::Ambiguous) {
         std::string candidates;
         for (Lattice::NodeId candidate : exports.candidates(entry)) {
@@ -151,21 +206,21 @@ std::string formatExport(const ExportsView& exports, const Lattice::VisibleExpor
         if (style && value && value->is<std::string>())
             formattedValue = withStylePreview(*value, std::move(formattedValue));
         if (unchosen) return formatUnchosen(exports, name, entry.exportId);
-        return std::format("<param>@</> {} <mut>= {}{}</> <mut2>#{}</>", name, formattedValue,
-                           Lattice::TextMarkup::escape(formatRules(exports.rules(entry.exportId))), entry.exportId);
+        formattedValue = withLink(exports, entry.exportId, std::move(formattedValue));
+        return std::format("<param>@</> {} <mut>= {}{}</>{} <mut2>#{}</>", name, formattedValue,
+                           Lattice::TextMarkup::escape(formatRules(exports.rules(entry.exportId))),
+                           withConfigured(configured, entry.exportId), entry.exportId);
     }
 
-    return std::format("<action>λ</> {}{} <mut2>#{}</>", name,
-                       formatArguments(exports.argumentNames(entry), exports.requiredArguments(entry)), entry.exportId);
+    return std::format("<action>λ</> {}{}{} <mut2>#{}</>", name,
+                       formatArguments(exports.argumentNames(entry), exports.requiredArguments(entry)),
+                       actionLink(exports, entry.exportId), entry.exportId);
 }
 
 }
 
 CLI::CLI(ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId context)
     : exports_(exports), tree_(tree), statuses_(statuses) {
-    if (theme_.find("param") == Lattice::TextTheme::InvalidTextStyleId) theme_.add("param", TextStyle::rgb(0x28D08A));
-    if (theme_.find("action") == Lattice::TextTheme::InvalidTextStyleId) theme_.add("action", TextStyle::rgb(0xffff55));
-
     commands_.setExports(exports_);
     commands_.setTree(tree_);
     commands_.setTheme(theme_);
@@ -185,9 +240,21 @@ void CLI::setTerminals(std::vector<Terminal*> terminals) {
     });
     for (Terminal* terminal : terminals) {
         if (std::ranges::find(sessions_, terminal, &Session::terminal) != sessions_.end()) continue;
-        terminal->setCurrent(root_, rootPath_);
-        sessions_.push_back(
-            Session{.id = nextSession_++, .terminal = terminal, .current = root_, .greeted = terminal->greeted()});
+        Lattice::NodeId initial = root_;
+        std::string warning;
+        if (const auto requested = terminal->initialPath(); !requested.empty()) {
+            const auto resolved = Console::resolveTreePath(tree_, root_, requested);
+            if (resolved != Lattice::InvalidNodeId)
+                initial = resolved;
+            else
+                warning = TextFormatter::format(theme_, "<wrn>Path '{}' not found; starting at Root</>\n",
+                                                Lattice::TextMarkup::escape(requested))
+                              .render();
+        }
+        terminal->setCurrent(initial, tree_.path(initial));
+        Session session{.id = nextSession_++, .terminal = terminal, .current = initial, .greeted = terminal->greeted()};
+        if (!warning.empty()) session.replies.push_back({.text = std::move(warning)});
+        sessions_.push_back(std::move(session));
     }
 }
 
@@ -236,6 +303,7 @@ void CLI::showHelp(Lattice::ActionContext& context) const {
     const auto unchosen = unchosenChoices(exports_, context.node());
 
     Lattice::TreeFormatter output(std::format("Context {}", tree_.path(context.node())), theme_);
+    const auto configured = configuredValues(exports_, tree_, root_);
     const auto appendSection = [&](bool global) {
         for (const auto entry : entries) {
             if (entry.global != global) continue;
@@ -262,7 +330,7 @@ void CLI::showHelp(Lattice::ActionContext& context) const {
                 }
             }
 
-            output.node(formatExport(exports_, entry, names, styleParam(tree_, entry.owner, names),
+            output.node(formatExport(exports_, entry, names, styleParam(tree_, entry.owner, names), configured,
                                      std::ranges::contains(unchosen, entry.exportId)),
                         1);
         }
@@ -305,6 +373,7 @@ void CLI::showTree(Lattice::ActionContext& context, std::optional<std::string> p
 void CLI::showExports(Lattice::ActionContext& context, std::optional<std::string> pattern) const {
     const std::string needle = pattern.value_or("");
     Lattice::TreeFormatter output(tree_.label(context.node()), theme_);
+    const auto configured = configuredValues(exports_, tree_, root_);
 
     const auto formatOwned = [&](Lattice::NodeId owner, Lattice::ExportId id) {
         const std::string_view name = exports_.name(id);
@@ -315,11 +384,14 @@ void CLI::showExports(Lattice::ActionContext& context, std::optional<std::string
             // Color params get a preview dot, as in help.
             if (value && value->is<std::string>() && styleParam(tree_, owner, name))
                 text = withStylePreview(*value, std::move(text));
-            return std::format("<param>@</> {} <mut>= {}{}</> <mut2>#{}</>", name, text,
-                               Lattice::TextMarkup::escape(formatRules(exports_.rules(id))), id);
+            text = withLink(exports_, id, std::move(text));
+            return std::format("<param>@</> {} <mut>= {}{}</>{} <mut2>#{}</>", name, text,
+                               Lattice::TextMarkup::escape(formatRules(exports_.rules(id))),
+                               withConfigured(configured, id), id);
         }
-        return std::format("<action>λ</> {}{} <mut2>#{}</>", name,
-                           formatArguments(exports_.argumentNames(id), exports_.requiredArguments(id)), id);
+        return std::format("<action>λ</> {}{}{} <mut2>#{}</>", name,
+                           formatArguments(exports_.argumentNames(id), exports_.requiredArguments(id)),
+                           actionLink(exports_, id), id);
     };
     // Global exports are listed once, at the root; owners show only their local ones.
     const auto local = [&](Lattice::NodeId node) {
@@ -618,8 +690,10 @@ void CLI::run(const std::function<void()>& idle) {
             lines.swap(output->lines);
         }
         std::lock_guard lock(mutex_);
-        for (auto& session : sessions_)
+        for (auto& session : sessions_) {
+            if (!session.terminal->receiveLogs()) continue;
             for (const auto& line : lines) session.terminal->write(line);
+        }
     };
     while (!stop_) {
         // All runtime access is in processCommands(), called by the host's maintain.
@@ -628,7 +702,7 @@ void CLI::run(const std::function<void()>& idle) {
         flushLogs();
         {
             std::lock_guard lock(mutex_);
-            if (!pollTerminals()) break;
+            if (!pollTerminals() && !stayOpen_.load()) break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
     }
@@ -697,12 +771,16 @@ bool CLI::pollTerminals() {
         } else if (!session.closed) {
             auto input = terminal.poll();
             if (input.line) {
-                requests_.push_back({session.id, std::move(*input.line)});
-                ++session.pending;
+                if (terminal.detachable() && trim(*input.line) == "exit") {
+                    session.closed = true;
+                } else {
+                    requests_.push_back({session.id, std::move(*input.line)});
+                    ++session.pending;
+                }
             }
-            if (input.complete)
+            if (input.complete && !session.closed)
                 requests_.push_back({.session = session.id, .line = std::move(*input.complete), .complete = true});
-            session.closed = input.closed;
+            session.closed = session.closed || input.closed;
         }
         // Drain accepted commands, replies and the end of a forwarded session before handling EOF.
         if (session.closed && !session.pending && !session.forward)

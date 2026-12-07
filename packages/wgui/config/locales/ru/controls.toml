@@ -1,0 +1,19 @@
+[messages]
+"color.palette" = "Палитра"
+"color.new" = "Новый"
+"color.revert" = "Был — вернуть"
+"color.eyedropper" = "Пипетка"
+"color.eyedropper_app" = "Пипетка: по окнам приложения"
+"color.recent" = "Последние"
+
+"number_drag.release" = "Применить при отпускании. Alt — точнее, Shift — быстрее"
+"number_drag.live" = "Потяните для изменения. Alt — точнее, Shift — быстрее"
+
+"floating.attach" = "Привязать к полю"
+"number.invalid" = "Некорректное число"
+
+"context_menu.aria" = "Контекстное меню"
+"context_menu.cut" = "Вырезать"
+"context_menu.copy" = "Копировать"
+"context_menu.paste" = "Вставить"
+"context_menu.select_all" = "Выделить всё"

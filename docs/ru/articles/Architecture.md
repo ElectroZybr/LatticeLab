@@ -38,7 +38,7 @@ Lattice        дерево владения, Context, lifecycle, загрузк
 
 ```text
 Root
-├── StdIo                       парсеры (YAML, TOML, TSV), IO, сериализатор конфигурации
+├── StdIo                       парсеры (YAML, TOML, TSV, JSON), IO, сериализатор конфигурации
 ├── Nodes/self                  машина (Node): cpu0 — узел NUMA, gpu0 — устройство WGPU; их память
 ├── ClassicMD::Universe1 [service]   цикл шага (Tasks::Loop) в своём потоке
 │   ├── commands                очередь команд потока симуляции
@@ -74,12 +74,14 @@ Root
 | --- | --- |
 | [StdIo](../../../packages/stdio/README.md) | Ввод-вывод документов: парсеры по расширению, IO-сервис, сериализатор конфигурации |
 | [Serialization](../../../packages/serialization/README.md) | Слои конфигурации дерева: проект (`config/`, тип и экземпляры, выборы, дети, таблицы) и пользователь (`user/`, явные записи); модуль ветки StdIo |
+| [History](../../../packages/history/README.md) | Журнал undo/redo поверх `Lattice::Mutations` с категориями и фильтрацией по поддереву `NodeId` |
 | [Nodes](../../../packages/nodes/README.md) | Ресурсы машины: узел и его устройства (CPU по узлам NUMA, GPU) с их памятью |
 | [ClassicMD](../../../packages/classicmd/README.md) | Классическая молекулярная динамика: частицы, сосуд, интегратор, шаг |
 | [Shell](../../../packages/shell/README.md) | Приложение: окно, ввод, кейбинды, цикл окна; вкладывает ветку рендера |
 | [Graphics](../../../packages/graphics/README.md) | Ветка рендера окна: вьюпорты-сцены, камеры, частицы, сетки, свет |
 | [Actions](../../../packages/actions/README.md) | Маршрутизация ввода в действия объектов (модуль ветки Shell) |
 | [CLI](../../../packages/cli/README.md) | Консоль runtime |
+| [Theme](../../../packages/theme/README.md) | Вид приложения: общая палитра консоли и Wgui параметрами |
 | [Checks](../../../packages/checks/README.md) | Запуск проверок из runtime: сейчас бенчи |
 
 Библиотеки:
@@ -100,7 +102,7 @@ Root
 | [Integrators](../../../libs/integrators/README.md) | Интеграторы |
 | [Boundaries](../../../libs/boundaries/) | Границы: пространство, SDF-форма, законы стенок; модель и бэкенды CPU/WGPU ([проект](Boundaries.md)) |
 | [Machine](../../../libs/machine/README.md) | Узел и устройства: описание машины, CPU по узлам NUMA, GPU; память устройства как домен Transfer |
-| [Wgpu](../../../libs/wgpu/README.md) | GPU-вычисления над wgpu-native: устройство, буферы, проходы, ядра |
+| [Wgpu](../../../libs/wgpu/README.md) | GPU-вычисления над WebGPU (Dawn): устройство, буферы, проходы, ядра |
 
 ## Модель и бэкенды
 

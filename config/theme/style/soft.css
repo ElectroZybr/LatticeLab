@@ -1,0 +1,23 @@
+/* Soft: round corners, quiet borders, air between rows; buttons are pills. */
+:root {
+  --radius: 14px;
+  --border: color-mix(in oklab, var(--bg), var(--text) 5%);
+  --bg-tertiary: color-mix(in oklab, var(--bg), var(--text) 6%);
+}
+.dockview-theme-abyss { --dv-tabs-and-actions-container-height: 34px; }
+@layer wgui-base {
+  button { border-radius: 999px; padding: 6px 16px; border-color: transparent; }
+  button:hover:not(:disabled) { border-color: transparent; }
+  input[type="text"], input:not([type]), select { border-radius: 10px; padding: 6px 10px; border-color: transparent; background: var(--bg-tertiary); }
+  input:focus, select:focus { border-color: var(--accent); }
+}
+.dv-tab.dv-active-tab::before { left: 30%; right: 30%; height: 2px; border-radius: 0 0 2px 2px; }
+.tabs-segments .dv-tab { border-radius: 999px; }
+.panel-tab { padding-inline: 14px; }
+.tree-list { padding: 2px 6px 10px; }
+.tree-row { height: 30px; padding-left: 4px; }
+.pending { border-radius: 14px; border-color: transparent; }
+.inspector { padding: 18px 20px; }
+.inspector h4 { margin-top: 22px; }
+.row { min-height: 36px; }
+.overlay-bar { border-radius: 999px; padding: 3px 10px; }

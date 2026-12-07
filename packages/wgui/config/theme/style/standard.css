@@ -1,0 +1,400 @@
+/* Standard Wgui appearance. Other themes and snippets can override these rules. */
+
+@layer wgui-base {
+  :root {
+    /* Theme/palette overrides these colors on the root of each window. */
+    --bg: #1b1b1f;
+    --text: #e6edf3;
+    --accent: #42b883;
+    --heading: #17a7cc;
+    --name: #bb9af7;
+    --ok: #28d08a;
+    --warning: #ffff55;
+    --danger: #e35d5d;
+
+    /* Derive surfaces and borders from the background and text of either a light or a dark palette. */
+    --bg-secondary: oklch(from var(--bg) calc(l - 0.035) c h);
+    --bg-tertiary: color-mix(in oklab, var(--bg), var(--text) 3.5%);
+    --bg-hover: color-mix(in oklab, var(--bg), var(--text) 8%);
+    --border: color-mix(in oklab, var(--bg), var(--text) 9%);
+
+    --text-secondary: color-mix(in srgb, var(--text) 70%, transparent);
+    --text-muted: color-mix(in srgb, var(--text) 44%, transparent);
+    --text-selection: var(--palette-a2, var(--heading));
+    --text-selection-opacity: 88%;
+
+    --accent-hover: oklch(from var(--accent) calc(l + 0.04) calc(c * 1.06) h);
+    --accent-dim: color-mix(in srgb, var(--accent) 7%, transparent);
+    --accent-drop: color-mix(in srgb, var(--accent) 20%, transparent);
+    --warning-dim: color-mix(in srgb, var(--warning) 3%, transparent);
+    --scroll-thumb-hover: rgb(from color-mix(in srgb, var(--text) 23%, var(--bg)) r g b / 1);
+    --scroll-thumb: var(--scroll-thumb-hover);
+
+    --radius: 10px;
+    --radius-sm: calc(var(--radius) / 2);
+    --titlebar-height: 28px;
+    --panel-padding-block: 14px;
+    --panel-padding-inline: 16px;
+    --panel-section-gap: 16px;
+    --panel-control-gap: 6px;
+    --panel-title-font-size: calc(1rem + 3px);
+    --field-height: 30px;
+    --control-height: 26px;
+    --field-column-gap: 12px;
+    --field-row-gap: 4px;
+    --list-row-height: 26px;
+    --list-row-font-size: 1rem;
+
+    --font-ui: "Roboto Flex", system-ui, sans-serif;
+    --font-mono: "Roboto Mono", "JetBrains Mono", "Fira Code", monospace;
+
+    color-scheme: dark; /* theme.js sets it after the lightness of --bg */
+    font-family: var(--font-ui);
+    font-size: 13px;
+  }
+
+  html, body, #root { background: var(--bg-secondary); color: var(--text); }
+  ::selection {
+    background-color: color-mix(in srgb, var(--text-selection) var(--text-selection-opacity), transparent);
+    color: #000;
+    color: contrast-color(color-mix(in srgb, var(--text-selection) var(--text-selection-opacity), var(--bg)));
+  }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button {
+    box-sizing: border-box; background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 3px 12px;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  :where(:root:not([data-input-mode="keyboard"])) button:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-dim); color: var(--accent-hover); }
+  button:focus { outline: none; }
+  :where(:root[data-input-mode="keyboard"]) button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+  button:disabled { opacity: 0.5; }
+  input[type="text"], input[type="number"], input[type="search"], input:not([type]), select, textarea {
+    background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 4px 8px; outline: none;
+    transition: border-color 0.12s;
+  }
+  input[type="text"], input[type="number"], input[type="search"], input:not([type]), select {
+    box-sizing: border-box; height: var(--control-height); padding: 0 8px;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  select option { background: var(--bg-secondary); color: var(--text); }
+  input[type="checkbox"] { accent-color: var(--accent); outline: none; }
+  :where(:root[data-input-mode="keyboard"]) input[type="checkbox"]:focus-visible {
+    outline: 1px solid var(--accent); outline-offset: 2px; border-radius: 2px;
+  }
+  a:focus { outline: none; }
+  :where(:root[data-input-mode="keyboard"]) a:focus-visible {
+    outline: 1px solid var(--accent); outline-offset: 2px; border-radius: 2px;
+  }
+  code { font-family: var(--font-mono); }
+  ::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: min(4px, var(--radius-sm)); }
+  ::-webkit-scrollbar-thumb:vertical { min-height: 24px; }
+  ::-webkit-scrollbar-thumb:horizontal { min-width: 24px; }
+  .titlebar {
+    gap: 12px; font-size: 12px;
+    background: var(--bg-secondary); border-bottom: 1px solid var(--border);
+  }
+  :is(.titlebar-menu, .titlebar-menu-list) button,
+  .wgui-context-menu-item,
+  .titlebar-action {
+    background: transparent; border: 0; border-radius: 0; color: var(--text-secondary); transition: none;
+  }
+  .titlebar-menu-trigger { padding-inline: 12px; }
+  :is(.titlebar-menu-list, .wgui-context-menu) {
+    background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.35); font-size: var(--list-row-font-size); color: var(--text);
+  }
+  .titlebar-menu-list button, .wgui-context-menu-item { padding: 0 10px; }
+  .titlebar-menu-list .titlebar-menu-add { padding: 0; color: var(--text-muted); }
+  .titlebar-choice-value { color: var(--text-muted); }
+  :where(:root:not([data-input-mode="keyboard"])) :is(.titlebar-menu button, .titlebar-action):hover:not(:disabled) {
+    background: var(--bg-tertiary); color: var(--text);
+  }
+  :where(:root:not([data-input-mode="keyboard"])) .titlebar-menu-list button:hover:not(:disabled),
+  :where(:root:not([data-input-mode="keyboard"])) .wgui-context-menu-item:hover:not(:disabled),
+  .wgui-context-menu-item.active:not(:disabled) {
+    background: var(--bg-hover); color: var(--text);
+  }
+  :where(:root:not([data-input-mode="keyboard"])) .titlebar-action.titlebar-action-danger:hover:not(:disabled) {
+    background: var(--danger); color: white;
+  }
+  .titlebar-menu button[aria-expanded="true"]:not(.titlebar-menu-choice, :disabled),
+  :where(:root[data-input-mode="keyboard"]) .titlebar-menu button:focus-visible:not(.titlebar-menu-choice, :disabled),
+  :where(:root[data-input-mode="keyboard"]) .titlebar-action:focus-visible:not(:disabled) {
+    background: var(--accent-drop); color: var(--text); outline: none;
+  }
+  .titlebar-menu-list button[aria-expanded="true"]:not(.titlebar-menu-choice, :disabled),
+  :where(:root[data-input-mode="keyboard"]) .titlebar-menu-list button:focus:not(:disabled) {
+    background: var(--bg-hover); color: var(--text); outline: none;
+  }
+  .titlebar-menu-list button[aria-pressed="true"]:not(:disabled),
+  .wgui-context-menu-item[aria-checked="true"]:not(:disabled) {
+    background: var(--accent-drop); color: var(--text);
+  }
+  :where(:root[data-input-mode="keyboard"]) .titlebar-menu-list button[aria-pressed="true"]:focus:not(:disabled),
+  :where(:root[data-input-mode="keyboard"]) .wgui-context-menu-item[aria-checked="true"].active:not(:disabled),
+  :where(:root[data-input-mode="keyboard"]) .wgui-row[role="treeitem"][aria-selected="true"]:focus {
+    outline: 1px solid var(--accent); outline-offset: -1px;
+  }
+  .titlebar-menu-label { padding: 5px 9px 3px; color: var(--text-muted); }
+  .titlebar-menu-error { padding: 4px 9px; color: var(--danger); }
+  .window-controls button { color: var(--text-secondary); }
+  .window-controls button:hover { background: var(--bg-tertiary); color: var(--text); }
+  .window-controls .close:hover { background: var(--danger); color: white; }
+
+  .dockview-theme-abyss {
+    color-scheme: inherit; /* Dockview's default is dark even when the root follows a light palette. */
+    --dv-group-view-background-color: var(--bg);
+    --dv-tabs-and-actions-container-background-color: var(--bg-secondary);
+    --dv-tabs-and-actions-container-height: 30px;
+    --dv-tabs-and-actions-container-font-size: 12px;
+    --dv-activegroup-visiblepanel-tab-background-color: var(--bg);
+    --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+    --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg);
+    --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+    --dv-activegroup-visiblepanel-tab-color: var(--text-secondary);
+    --dv-activegroup-hiddenpanel-tab-color: var(--text-muted);
+    --dv-inactivegroup-visiblepanel-tab-color: var(--text-secondary);
+    --dv-inactivegroup-hiddenpanel-tab-color: var(--text-muted);
+    --dv-tab-divider-color: transparent;
+    --dv-separator-border: var(--border);
+    --dv-paneview-header-border-color: var(--border);
+    --dv-sash-color: transparent;
+    --dv-active-sash-color: transparent;
+    --dv-drag-over-background-color: var(--accent-drop);
+    --dv-drag-over-border-color: var(--accent);
+    --dv-icon-hover-background-color: var(--accent-dim);
+    --dv-floating-border: 1px solid var(--border);
+    --dv-context-menu-background-color: var(--bg-tertiary);
+    --dv-context-menu-color: var(--text);
+  }
+  .workspace:not(.layered) .dock { background: var(--bg-secondary); }
+  .dv-context-menu { border-color: var(--border); }
+  .dv-context-menu-separator { background: var(--border); }
+  .dv-sash:not(.dv-disabled)::after { background: transparent; transition: background 0.1s; }
+  .dv-sash:not(.dv-disabled):hover::after { background: var(--accent); transition-delay: 0.25s; }
+  .dv-sash:not(.dv-disabled):active::after { background: var(--accent); transition-delay: 0s; }
+
+  .dv-groupview { box-shadow: 0 0 0 1px var(--border); }
+  .dv-tab { transition: color 0.12s; }
+  .panel-tab { gap: 6px; padding-inline: 10px; }
+  .panel-tab-status.exited { background: var(--text-muted); }
+  :where(:root:not([data-input-mode="keyboard"])) .dv-tab:hover .panel-tab,
+  :where(:root[data-input-mode="keyboard"]) .panel-tab:focus { background: var(--bg-hover); color: var(--text); }
+  .panel-tab-close { border-radius: var(--radius-sm); color: var(--text-muted); }
+  :where(:root:not([data-input-mode="keyboard"])) .panel-tab-close:hover { background: var(--accent-dim); color: var(--text); }
+  .sliding .dv-tabs-and-actions-container { background: var(--bg-secondary); }
+  :where(:root:not([data-input-mode="keyboard"])) .dv-tab:hover .panel-tab::before,
+  :where(:root[data-input-mode="keyboard"]) .dv-tab:focus-within .panel-tab::before { background: var(--text-secondary); }
+  .dv-tab.dv-active-tab .panel-tab::before { background: var(--text-muted); }
+  :where(:root:not([data-input-mode="keyboard"])) .dv-tab.dv-active-tab:hover .panel-tab::before,
+  :where(:root[data-input-mode="keyboard"]) .dv-tab.dv-active-tab:focus-within .panel-tab::before { background: var(--text-secondary); }
+  .dv-active-group .dv-tab.dv-active-tab .panel-tab::before { background: var(--accent); }
+  .area-empty.over { background: var(--accent-drop); box-shadow: inset 0 0 0 2px var(--accent); }
+  .strip-end-across .dv-drop-target-anchor, .strip-end-along .dv-drop-target-anchor { border: none !important; background: var(--accent) !important; }
+  .areas-mode .dv-groupview { box-shadow: none; }
+  .area-divider { background: var(--border); }
+  .area-sash::after { background: transparent; transition: background 0.1s; }
+  .area-layer:not(.resizing) .area-sash:hover::after { background: var(--accent); transition-delay: 0.25s; }
+  .area-sash.held::after { background: var(--accent); transition-delay: 0s; }
+  .dragging .area-sash::after { background: transparent !important; }
+
+  .tabs-segments .dv-tabs-and-actions-container { padding: 3px 4px; }
+  .tabs-segments .dv-tab { border-radius: var(--radius-sm); }
+  .tabs-segments .dv-tab.dv-active-tab { background: var(--bg-tertiary); }
+
+  .tabs-title .dv-tab { font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; color: var(--text-muted); background: transparent; }
+  .tabs-title .dv-tab.dv-active-tab { color: var(--text-secondary); }
+  :where(:root:not([data-input-mode="keyboard"])) .tabs-title .dv-tab:hover .panel-tab,
+  :where(:root[data-input-mode="keyboard"]) .tabs-title .panel-tab:focus { color: var(--text); }
+  .tabs-title .dv-tabs-container:has(.dv-tab:nth-child(2)) .dv-tab.dv-active-tab::after,
+  :where(:root:not([data-input-mode="keyboard"])) .tabs-title .dv-tabs-container:has(.dv-tab:nth-child(2)) .dv-tab:hover::after,
+  :where(:root[data-input-mode="keyboard"]) .tabs-title .dv-tabs-container:has(.dv-tab:nth-child(2)) .dv-tab:focus-within::after {
+    content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px;
+    border-radius: 1px; background: var(--text-muted);
+  }
+  :where(:root:not([data-input-mode="keyboard"])) .tabs-title .dv-tabs-container:has(.dv-tab:nth-child(2)) .dv-tab:hover::after,
+  :where(:root[data-input-mode="keyboard"]) .tabs-title .dv-tabs-container:has(.dv-tab:nth-child(2)) .dv-tab:focus-within::after {
+    background: var(--text-secondary);
+  }
+  .tabs-title.dv-active-group .dv-tabs-container:has(.dv-tab:nth-child(2)) .dv-tab.dv-active-tab::after {
+    background: var(--accent);
+  }
+
+  .tabs-icons {
+    --dv-tabs-and-actions-container-height: 38px;
+    --dv-activegroup-visiblepanel-tab-background-color: transparent;
+    --dv-inactivegroup-visiblepanel-tab-background-color: transparent;
+  }
+  .tabs-icons.tabs-edge-left .dv-tabs-and-actions-container { box-shadow: inset -1px 0 0 var(--border); }
+  .tabs-icons.tabs-edge-right .dv-tabs-and-actions-container { box-shadow: inset 1px 0 0 var(--border); }
+  .tabs-icons.tabs-edge-top .dv-tabs-and-actions-container { box-shadow: inset 0 -1px 0 var(--border); }
+  .tabs-icons.tabs-edge-bottom .dv-tabs-and-actions-container { box-shadow: inset 0 1px 0 var(--border); }
+  .tabs-icons .panel-tab { width: 38px; height: 38px; color: var(--text-muted); transition: color 0.12s; }
+  .tabs-icons .dv-active-tab .panel-tab { color: var(--text-secondary); }
+  :where(:root:not([data-input-mode="keyboard"])) .tabs-icons .dv-tab:hover .panel-tab,
+  :where(:root[data-input-mode="keyboard"]) .tabs-icons .panel-tab:focus { color: var(--text); }
+  .tabs-icons .panel-tab-icon { width: 18px; height: 18px; }
+
+  .wgui-panel-content { color: var(--text); padding: var(--panel-padding-block) var(--panel-padding-inline); }
+  .wgui-panel-section > :is(h2, h3, h4) {
+    margin: var(--panel-section-gap) 0 var(--panel-control-gap);
+    font-size: calc(1rem - 2px); font-weight: 600; color: var(--heading); text-transform: uppercase; letter-spacing: 0.07em;
+  }
+  .wgui-field > label { color: var(--text-secondary); }
+
+  button.wgui-row { background: transparent; border: 0; }
+  :where(:root:not([data-input-mode="keyboard"])) .wgui-row:not(.selected):hover,
+  :where(:root[data-input-mode="keyboard"]) .wgui-row:not(.selected):focus { background: var(--bg-hover); }
+  .wgui-row.selected { background: var(--accent-drop); }
+
+  .wgui-icon-btn {
+    border: 1px solid var(--border); border-radius: var(--radius-sm);
+    background: transparent; color: var(--text-secondary);
+  }
+  :where(:root:not([data-input-mode="keyboard"])) .wgui-icon-btn:hover:not(:disabled) {
+    border-color: var(--accent); background: var(--accent-dim); color: var(--text);
+  }
+  .wgui-ghost-btn {
+    border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary);
+  }
+  :where(:root:not([data-input-mode="keyboard"])) .wgui-ghost-btn:hover:not(:disabled) {
+    background: var(--bg-hover); color: var(--text);
+  }
+  .wgui-switch {
+    border: 1px solid var(--border); background: var(--bg-secondary);
+    transition: background 0.14s, border-color 0.14s;
+  }
+  :where(:root:not([data-input-mode="keyboard"])) .wgui-switch:hover:not(:disabled),
+  :where(:root:not([data-input-mode="keyboard"])) [role="switch"]:hover:not(:disabled) .wgui-switch:not(.on) {
+    border-color: var(--accent); background: var(--bg-tertiary);
+  }
+  .wgui-switch.on { background: var(--accent); border-color: var(--accent); }
+  :where(:root:not([data-input-mode="keyboard"])) .wgui-switch.on:hover:not(:disabled),
+  :where(:root:not([data-input-mode="keyboard"])) [role="switch"]:hover:not(:disabled) .wgui-switch.on {
+    background: var(--accent-hover); border-color: var(--accent-hover);
+  }
+  .wgui-switch-thumb { background: var(--text-secondary); transition: transform 0.14s, background 0.14s; }
+  .wgui-switch.on .wgui-switch-thumb { background: var(--bg); }
+  .wgui-chip {
+    padding: 1px 6px; font-size: 11.5px; line-height: 1.35;
+    border: 1px solid var(--border); border-radius: var(--radius-sm);
+    background: var(--bg-tertiary); color: var(--text);
+  }
+  :where(:root:not([data-input-mode="keyboard"])) .wgui-chip:hover:not(:disabled) {
+    border-color: var(--accent); background: var(--accent-dim); color: var(--text);
+  }
+  .wgui-segments {
+    background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  }
+  .wgui-segments button {
+    padding: 3px 6px; font-size: 11px; line-height: 1.25;
+    border: 1px solid transparent; border-radius: max(2px, calc(var(--radius-sm) - 2px));
+    background: transparent; color: var(--text-secondary);
+  }
+  :where(:root:not([data-input-mode="keyboard"])) .wgui-segments button:not(.active):hover:not(:disabled) {
+    background: var(--bg-tertiary); border-color: transparent; color: var(--text);
+  }
+  .wgui-segments button.active {
+    background: var(--bg-tertiary);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+    color: var(--text);
+  }
+  .wgui-link-btn { color: var(--heading); }
+  :where(:root:not([data-input-mode="keyboard"])) .wgui-link-btn:hover:not(:disabled) {
+    background: transparent; border-color: transparent; color: var(--heading);
+    text-decoration: underline;
+  }
+  .wgui-select {
+    box-sizing: border-box; height: var(--control-height); padding: 0 8px;
+    background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    color: var(--text); font-weight: inherit;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .wgui-select.placeholder { color: var(--text-secondary); }
+  :where(:root:not([data-input-mode="keyboard"])) .wgui-select:hover:not(:disabled) {
+    background: var(--bg-secondary); border-color: var(--text-muted); color: var(--text);
+  }
+  .wgui-select:focus, .wgui-select[aria-expanded="true"] { border-color: var(--accent); outline: none; }
+  :where(:root[data-input-mode="keyboard"]) .wgui-select:focus-visible { outline: none; border-color: var(--accent); }
+  .wgui-select.menu-select {
+    height: auto; background: none; border: none; padding: 3px 6px; color: var(--text-secondary); font-size: 12px;
+  }
+  :where(:root:not([data-input-mode="keyboard"])) .wgui-select.menu-select:hover:not(:disabled) {
+    background: var(--bg-tertiary); border: none; color: var(--text);
+  }
+
+  .number-slider {
+    --range-height: var(--control-height);
+    --range-thumb-height: calc(var(--control-height) - 8px);
+    --range-thumb-color: var(--accent);
+    --range-track: var(--bg-secondary);
+    border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--range-track);
+    transition: border-color 0.12s;
+  }
+  :where(:root:not([data-input-mode="keyboard"])) .number-slider:hover {
+    border-color: var(--text-muted); --range-thumb-color: var(--accent-hover);
+  }
+  .number-slider:focus { border-color: var(--accent); outline: none; }
+  :where(:root[data-input-mode="keyboard"]) .number-slider:focus-visible { border-color: var(--accent); outline: none; }
+  .number-slider[data-editing="true"] { border-color: var(--accent); --range-thumb-color: var(--accent-hover); outline: none; }
+  .number-slider::-webkit-slider-thumb { border: 0; border-radius: 3px; background: var(--range-thumb-color); }
+  .number-slider::-moz-range-track { background: transparent; }
+  .number-slider::-moz-range-thumb { border: 0; border-radius: 3px; background: var(--range-thumb-color); }
+  .number-drag-handle { border-radius: var(--radius-sm); color: var(--text-secondary); }
+  :where(:root:not([data-input-mode="keyboard"])) .number-drag-handle:hover, .number-drag.dragging .number-drag-handle {
+    color: var(--accent-hover); background: var(--accent-dim);
+  }
+  .floating-panel {
+    padding: 8px;
+    background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.35); outline: none;
+  }
+  .floating-panel-header {
+    background: var(--bg-secondary); border-bottom: 1px solid var(--border);
+    font-size: 12px; color: var(--text-secondary);
+  }
+  :where(:root:not([data-input-mode="keyboard"])) .wgui-context-menu-item.danger:hover:not(:disabled),
+  .wgui-context-menu-item.danger.active:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger);
+  }
+  .wgui-context-menu-item:disabled { opacity: 0.45; }
+  .wgui-context-menu-shortcut { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .wgui-context-menu-separator { margin: 2px 0; background: var(--border); }
+  @media (forced-colors: active) {
+    .number-slider, .number-slider:hover {
+      --range-thumb-color: Highlight;
+      --range-track: Canvas;
+      forced-color-adjust: none; box-shadow: inset 0 0 0 1px CanvasText;
+    }
+    .number-slider:focus-visible { outline-color: Highlight; }
+  }
+  .swatch {
+    border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: inset 0 0 0 2px var(--bg-secondary);
+  }
+  :where(:root[data-input-mode="keyboard"]) button.swatch:focus-visible { outline-offset: -1px; }
+  .picker .sv, .picker .hue { border-radius: var(--radius-sm); }
+  .picker .knob, .picker .mark { border: 2px solid #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5); }
+  .picker .knob { border-radius: 50%; }
+  .picker .mark { border-radius: 3px; }
+  .picker .compare { border: 1px solid var(--border); border-radius: var(--radius-sm); }
+  :where(:root[data-input-mode="keyboard"]) .picker :is(.compare, .swatches) button:focus-visible { outline-offset: -1px; }
+  .picker .channel { font-size: 11px; color: var(--text-secondary); }
+  .picker input[type="text"] { height: auto; padding: 2px 4px; font-family: var(--font-mono); font-size: 12px; }
+  .picker .dropper {
+    color: var(--text-secondary);
+    background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  }
+  .picker .dropper:hover { color: var(--text); }
+  .picker .swatches button { border: 1px solid var(--border); border-radius: 3px; }
+  .picker.sampling { background: transparent; border-color: transparent; box-shadow: none; }
+  .picker .loupe {
+    border: 2px solid #fff; border-radius: 50%;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5), 0 4px 10px rgb(0 0 0 / 0.4);
+  }
+  .error { color: var(--danger); font-size: 12px; }
+  .readonly { color: var(--text-secondary); font-size: 12px; }
+  .hint { margin: 16px; color: var(--text-secondary); }
+  .overlay-bar { gap: 8px; padding: 2px 6px; border-radius: 4px; background: color-mix(in srgb, var(--bg-secondary) 80%, transparent); font-size: 12px; }
+}

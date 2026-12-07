@@ -1,4 +1,5 @@
 #include <Lattice/Composition.hpp>
+#include <atomic>
 #include <boundariescpu/BoundaryPublisher.hpp>
 #include <boundariescpu/Domain.hpp>
 #include <boundariescpu/Stages.hpp>
@@ -6,6 +7,7 @@
 #include <classicmd/AtomData.hpp>
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
+#include <data/TableAdapter.hpp>
 #include <expected>
 #include <stdexcept>
 #include <forcefieldscpu/Stages.hpp>
@@ -101,13 +103,11 @@ auto composeThreads(NodeBuild& root, Machine::CpuDevice& host, const Queue& comm
     return threads;
 }
 
-// The region: the box and the vessel's shape; the laws of its walls below it.
+// The region: the vessel's shape, its box follows from it; the laws of its walls below it.
 auto composeSpace(NodeBuild region, const Queue& commands) {
     auto space = region.construct<Domain>();
     space.executeOn(commands);
     space.param("shape", &Domain::shape, checked(&Domain::setShapeText));
-    space.param("origin", &Domain::origin, checked(&Domain::setOrigin));
-    space.param("size", &Domain::size, checked(&Domain::setSize));
     auto laws = region.emplace<WallLaws>("laws", space);
     laws.executeOn(commands);
     laws.param("law", &WallLaws::law, checked(&WallLaws::setLaw))
@@ -147,23 +147,75 @@ auto composeStep(NodeBuild step, Machine::CpuDevice& host, const ObjectBuild<Cla
     step.addSlot<ParticleDynamics::IntegratorAPI>("integrator");
     auto publish = step.branch("publish");
     auto& memory = host.memory().provider();
-    publish
-        .emplaceShared<ParticleDynamics::ParticleSource<ClassicMD::DataId>, ParticleDynamics::ParticleSourceAPI,
-                       PipelineAPI>("particles", atoms, host.memory(), &data->table())
-        .executeOn(commands);
+    auto particles =
+        publish.emplaceShared<ParticleDynamics::ParticleSource<ClassicMD::DataId>, ParticleDynamics::ParticleSourceAPI,
+                              PipelineAPI>("particles", atoms, host.memory(), &data->table());
+    particles.executeOn(commands);
     publish
         .emplaceShared<Boundaries::Cpu::BoundaryPublisher, Boundaries::BoundarySourceAPI, PipelineAPI>("boundaries",
                                                                                                        space, memory)
         .executeOn(commands);
-    publish.construct<Pipeline, PipelineAPI>();
+    auto publishPipeline = publish.construct<Pipeline, PipelineAPI>();
     auto program = step.construct<Parallel::Cpu::Executor, PipelineAPI>(atoms->parts(), host.memory(), threads);
     program.executeOn(commands);
-    return program;
+    return std::pair{std::move(program), std::move(publishPipeline)};
 }
+
+class StepClock final {
+public:
+    explicit StepClock(Lattice::Pipeline& publish)
+        : publish_(&publish), hookToken_(publish.addAfterRun([this] { onStep(); })) {}
+
+    ~StepClock() { detach(); }
+
+    StepClock(const StepClock&) = delete;
+    StepClock& operator=(const StepClock&) = delete;
+
+    void detach() {
+        if (!publish_ || hookToken_ == 0) return;
+        publish_->removeAfterRun(hookToken_);
+        hookToken_ = 0;
+        publish_ = nullptr;
+    }
+
+    void bindExports(Lattice::Exports& exports, Lattice::ExportId stepsId, Lattice::ExportId simTimeId) noexcept {
+        exports_ = &exports;
+        stepsId_ = stepsId;
+        simTimeId_ = simTimeId;
+    }
+
+    void setDtSource(const float* dt) noexcept { dt_.store(dt, std::memory_order_release); }
+
+    int64_t steps() const noexcept { return steps_.load(std::memory_order_acquire); }
+    double simTime() const noexcept { return simTime_.load(std::memory_order_acquire); }
+
+private:
+    void onStep() {
+        steps_.fetch_add(1, std::memory_order_relaxed);
+        if (const float* dt = dt_.load(std::memory_order_acquire)) {
+            const double next = simTime_.load(std::memory_order_relaxed) + static_cast<double>(*dt);
+            simTime_.store(next, std::memory_order_release);
+        }
+        if (exports_) {
+            exports_->markChanged(stepsId_);
+            exports_->markChanged(simTimeId_);
+        }
+    }
+
+    Lattice::Pipeline* publish_ = nullptr;
+    uint64_t hookToken_ = 0;
+    std::atomic<int64_t> steps_{0};
+    std::atomic<double> simTime_{0.0};
+    std::atomic<const float*> dt_{nullptr};
+    Lattice::Exports* exports_ = nullptr;
+    Lattice::ExportId stepsId_ = Lattice::InvalidExportId;
+    Lattice::ExportId simTimeId_ = Lattice::InvalidExportId;
+};
 
 // The branch object is the loop that steps it, run as the branch service; `run <steps>` is
 // a job the console watches (`--watch`): the loop holds it until the next run.
-void composeLoop(NodeBuild& root, const ObjectBuild<Parallel::Cpu::Executor>& step, const Queue& commands) {
+void composeLoop(NodeBuild& root, const ObjectBuild<Parallel::Cpu::Executor>& step, ObjectBuild<Pipeline>& publish,
+                 const Queue& commands) {
     auto loop = root.construct<Tasks::Loop>(step, commands);
     loop.executeOn(commands);
     loop.action<uint64_t>("run",
@@ -172,6 +224,22 @@ void composeLoop(NodeBuild& root, const ObjectBuild<Parallel::Cpu::Executor>& st
                           },
                           {"steps"});
     loop.service(&Tasks::Loop::run, &Tasks::Loop::requestStop);
+
+    auto clock = root.emplace<StepClock>("clock", *publish);
+    clock.onRetire(&StepClock::detach);
+    StepClock* clockPtr = clock.operator->();
+    auto& nodes = *loop.runtime();
+    const auto rejectReadOnly = [](const auto&) -> Lattice::ParamResult {
+        return Lattice::reject(Lattice::ParamError::Invalid, "read-only");
+    };
+    const Lattice::ExportId stepsId =
+        nodes.exports.accessor<int64_t>(root.id(), "steps", [clockPtr] { return clockPtr->steps(); }, rejectReadOnly);
+    nodes.exports.setUnit(stepsId, "count");
+    nodes.exports.lock(stepsId, true);
+    const Lattice::ExportId simTimeId = nodes.exports.accessor<double>(
+        root.id(), "sim_time", [clockPtr] { return clockPtr->simTime(); }, rejectReadOnly);
+    nodes.exports.lock(simTimeId, true);
+    clock->bindExports(nodes.exports, stepsId, simTimeId);
 }
 }
 
@@ -182,6 +250,11 @@ constinit const Lattice::Implementation implementations[] = {
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "ClassicMD",
+    .name = "Classical Molecular Dynamics",
+    .description = "Classical molecular dynamics simulation: atoms, vessel boundaries, force fields, integrators",
+    .author = "ElectroZybr",
+    .license = "GPL-3.0-only",
+    .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
     .dependencies = {{.id = "Nodes", .min = {1, 0, 0}}},
     .implementations = implementations,
@@ -205,8 +278,14 @@ extern "C" void compose(NodeBuild root) {
     // The body the scheme of the step wraps: this branch's interactions.
     auto body = composeInteractions(root.branch("interactions"), atoms, space, laws, commands);
     root.focus<Parallel::Sequence>().set(body.ref());
-    auto step = composeStep(root.branch("step"), *host, atoms, data, space, threads, commands);
-    composeLoop(root, step, commands);
+    auto [step, publish] = composeStep(root.branch("step"), *host, atoms, data, space, threads, commands);
+    auto* atomsPtr = atoms.operator->();
+    auto* queuePtr = commands.operator->();
+    Lattice::exportTable(atoms, std::make_shared<Data::TableAdapter>(
+                                    atoms->parts(), host->memory(), [atomsPtr] { atomsPtr->notifyEdited(); },
+                                    std::function<void()>{},
+                                    [queuePtr](std::function<void()> task) { queuePtr->post(std::move(task)); }));
+    composeLoop(root, step, publish, commands);
 }
 
 namespace {
@@ -242,4 +321,12 @@ void configureProgram(const NodeConfigure& root) {
 extern "C" void configure(NodeConfigure root) {
     Lattice::configurePipelines(root);
     configureProgram(root);
+    const auto schemes = root.collect<Integrators::Scheme>();
+    const float* dt = schemes.size() == 1 ? &schemes.front()->dt : nullptr;
+    for (auto* clock : root.collect<StepClock>()) clock->setDtSource(dt);
+    const auto sources = root.collect<ParticleDynamics::ParticleSource<ClassicMD::DataId>>();
+    auto* publisher = sources.size() == 1 ? sources.front() : nullptr;
+    for (auto* atoms : root.collect<ClassicMD::Atoms>())
+        atoms->setOnEdited(publisher ? std::function<void()>{[publisher] { publisher->run(); }}
+                                     : std::function<void()>{});
 }

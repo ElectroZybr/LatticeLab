@@ -228,3 +228,32 @@ fn main() {})";
     }));
     REQUIRE(rejects([&] { Wgpu::workgroupSize(source, "missing"); }), "no such entry point");
 }
+
+// A large write goes in chunks through recycled staging buffers: every byte lands at its offset, also when the
+// buffers come back for the next write, and the pieces of one write keep their order with later work.
+TEST(Wgpu_largeWritesThroughStagingKeepEveryByte, Lattice::Fixture) {
+    Wgpu::Instance instance;
+    std::unique_ptr<Wgpu::Device> device;
+    try {
+        device = std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& error) { SKIP(error.what()); }
+    const auto errors = Wgpu::errorCount();
+    {
+        constexpr uint64_t offset = 1024;
+        constexpr size_t count = (20u << 20) / sizeof(uint32_t) + 3; // not a whole number of chunks
+        Wgpu::Buffer data{*device,
+                          {.size = offset + count * sizeof(uint32_t),
+                           .usage = Wgpu::BufferUsage::CopyDestination | Wgpu::BufferUsage::CopySource,
+                           .label = "large"}};
+        std::vector<uint32_t> values(count);
+        for (uint32_t round = 0; round < 3; ++round) {
+            for (size_t i = 0; i < count; ++i) values[i] = uint32_t(i) * 7 + round;
+            device->writeBuffer(data, offset, std::as_bytes(std::span(values)));
+            std::vector<uint32_t> back(count);
+            device->readBuffer(data, offset, std::as_writable_bytes(std::span(back)));
+            REQUIRE((back == values), "the buffer holds the last write, also through recycled staging");
+        }
+    }
+    REQUIRE((Wgpu::errorCount() == errors), "staged writes are valid");
+    REQUIRE((device->resources().size() == 0), "staging buffers are the device's own, not registered resources");
+}

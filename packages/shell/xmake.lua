@@ -21,6 +21,7 @@ target("Shell.core")
 target("Shell")
     set_kind("shared")
     add_files("compose.cpp")
+    set_values("lab.files", "config")
     add_deps("Shell.core")
 
 target("Shell.tests")

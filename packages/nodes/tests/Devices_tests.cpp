@@ -14,7 +14,7 @@ using namespace Lattice;
 // The devices of this machine serve their memory in maintain: a copy to the GPU arrives with
 // nothing else serving it (it once did not, and no test noticed).
 TEST(Nodes_devicesServeTheirMemoryInMaintain, Lattice::Fixture) {
-    const auto project = std::filesystem::current_path();
+    const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     DLLoader libraries;
     Context runtime;
     PackageManager packages{runtime.blueprints, libraries};

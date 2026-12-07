@@ -338,7 +338,7 @@ for (const Parallel::Part& part : split.parts(positions)) {
   нод встаёт между ними без переделки ([размещение рендера](Placement.md#размещение-частей-рендера)).
 - Внутри draw объекты вьюпорта рисуются одним проходом. Установка программы, bindings и
   draw узлами не становятся.
-- Prepare — объекты с данными отображения (`SdfMesh`). Сейчас они обновляются в
+- Prepare — объекты с данными отображения (`BoundaryMesher`). Сейчас они обновляются в
   `onMaintain`, в цели — частью кадра, которую `Render` получает в `configure`.
 
 ### Объект сцены
@@ -390,16 +390,17 @@ auto composeSpheres(NodeBuild& node) {
 ### Минимальная ветка
 
 ```cpp
-// всё, что собирает compose Graphics
+// compose Graphics — сцена; кадр окна — реализация Graphics::WindowFrame, её вкладывает Shell
 extern "C" void compose(NodeBuild root) {
     auto gpu = root.mount<Machine::GpuDevice>().ref();
-    auto render = root.construct<Render, FrameAPI>(gpu->device(), root.require<WindowAPI>("window"));
-    render.param("cursor", render->cursor());
-    auto main = root.branch("main");
-    auto camera = main.emplace<Camera>("camera");
-    main.construct<Viewport>(render->layout(), camera);
-    main.addSlot<TransformController>("controller");
-    render->onHover(/* цель ввода — контроллер вьюпорта под курсором */);
+    auto scene = root.constructShared<Scene>(gpu->device());
+    root.addSlot<LightingModel>("lighting");
+    root.addSlot<TransformController>("controller");
+    root.emplace<Camera>("camera");
+}
+auto composeWindow(NodeBuild& node) {
+    // вьюпорт Graphics::Viewport — под сценой; Render рисует его в поверхность окна
+    return node.construct<Render, FrameAPI>(gpu->device(), std::make_unique<SurfaceTarget>(gpu->device(), window));
 }
 ```
 
@@ -407,10 +408,10 @@ extern "C" void compose(NodeBuild root) {
 
 ```toml
 # config/Scene.toml
-[Shell.render.main.Spheres.atoms]            # позиции и виды симуляции
-[Shell.render.main.Walls.vessel]             # SdfMesh по геометрии симуляции + MeshObject
-color = [0.55, 0.65, 0.75]
-[Shell.render.main.Light.sun]
+[Graphics.main.Spheres.atoms]                # позиции и виды симуляции
+[Graphics.main.Walls.vessel]                 # сетка, её генератор BoundaryMesher по SDF симуляции, MeshObject
+color = "#8ca6bf"
+[Graphics.main.Light.sun]
 direction = [-0.4, -1.0, -0.6]
 ```
 
@@ -444,7 +445,8 @@ Root
             │   └── renderer   slot SphereRenderer     Impostor
             ├── Walls:vessel                           из конфигурации
             │   ├── boundaries [Input]
-            │   ├── mesh       SdfMesh                 prepare
+            │   ├── mesh       GpuMesh                 данные сетки
+            │   ├── generator  BoundaryMesher               prepare
             │   └── renderer   slot MeshRenderer       Shaded
             └── Light:sun, Light:fill
 ```

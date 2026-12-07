@@ -2,7 +2,5 @@
 [ClassicMD]
 step.integrator.Verlet.dt = 0.002
 AtomData = ["config/Atoms/BaseData.tsv", "config/Atoms/VisualData.tsv"]
-space.shape = "cylinder(5, 10)"
-# The box holds the shape: the walls are meshed and atoms are placed only inside it.
-space.origin = [-3.0, -6.0, -6.0]
-space.size = [6.0, 12.0, 12.0]
+# The vessel: its box follows from the shape; a channel repeats along an axis — periodic(tube(5), 0, 10, 0).
+space.shape = "cube(10)"

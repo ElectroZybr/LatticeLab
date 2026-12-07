@@ -12,7 +12,7 @@
 | Слой | Цвет | Модули |
 | --- | --- | --- |
 | Симуляция | оранжевый | ClassicMD |
-| Инфраструктурные пакеты | фиолетовый | Graphics, Nodes, Shell, Serialization, StdIo, Actions, CLI, Checks |
+| Инфраструктурные пакеты | фиолетовый | Graphics, Capture, Nodes, Shell, Serialization, StdIo, Actions, CLI, Checks, History, Telemetry, Theme, ParamSettings, Units, Wgui, Lattice-wgui, Graphics-wgui, Terminal-wgui, CLI-wgui, Telemetry-wgui |
 | Библиотеки симуляции | зелёный | Integrators, ForceFields, ParticleDynamics, Boundaries |
 | Инфраструктура | голубой | Algorithms, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async |
 | Ядро Lattice | серый пунктир | Lattice — внешний, runtime |
@@ -28,7 +28,12 @@
   (`Table`, `Exception`, `PipelineAPI`…), которые берут библиотеки, и библиотеки Lattice
   (`lattice-logger`, `lattice-sysinfo`, `lattice-test`, `lbm-runner`) не рисуются.
 - Пунктир — нарушение (ниже). «слой» — ребро, запрещённое слоями. «цикл» — нижний модуль
-  подключает верхний; модуль стоит там, где должен быть после исправления.
+  подключает верхний; модуль стоит там, где должен быть после исправления. «интерфейс» —
+  функциональный пакет зависит от интерфейса (CLI, Wgui): связь с интерфейсом — адаптер-пакет.
+- «договорённость» — не нарушение: связь через runtime без `add_deps` (имена узлов, параметров, папки), пакет
+  работает и без второго; записана в разделе «Граница» README зависящего пакета.
+- Адаптер `<пакет>-wgui` без своего кода зависит от базового пакета только метаданными
+  `lattice_package`, а не `add_deps`; такое ребро тоже рисуется: без базового пакета адаптер не загружается.
 - Строки `~~~` только раскладывают: симуляция — над пакетами, инфраструктурные пакеты — над
   библиотеками, ядро — внизу.
 
@@ -43,18 +48,33 @@ flowchart TD
     ClassicMD --> Integrators & ForceFields & Machine & Lattice
 
     Graphics --> Shell & Machine
+    Capture --> Graphics
     Graphics -. слой .-> Boundaries
     Graphics -. слой .-> ParticleDynamics
-    Nodes --> Machine & Transfer & Control & Fabric & Topology & CLI & StdIo
+    Nodes --> Machine & Transfer & Control & Fabric & Topology & StdIo
+    Nodes -. интерфейс .-> CLI
     Serialization --> StdIo & Data
     Serialization -. цикл .- StdIo
-    Shell --> StdIo & Actions
-    StdIo & Actions & CLI & Checks --> Lattice
-    CLI --> Async
+    Shell --> Actions
+    Actions --> StdIo
+    StdIo & Checks & ParamSettings & History & Units & Telemetry --> Lattice
+    Telemetry -. договорённость .-> Units
+    Theme --> StdIo
+    Wgui --> Actions
+    Wgui -. договорённость .-> Theme
+    Wgui -. договорённость .-> Units
+    Lattice-wgui --> Wgui
+    Lattice-wgui -. договорённость .-> ParamSettings
+    Lattice-wgui & CLI -. договорённость .-> Serialization
+    Graphics-wgui --> Wgui & Graphics
+    Telemetry-wgui --> Wgui & Telemetry
+    Terminal-wgui --> Wgui
+    CLI-wgui --> CLI & Wgui & Terminal-wgui
+    CLI --> Async & StdIo
 
     %% симуляция над пакетами, инфраструктурные пакеты над библиотеками
     ClassicMD ~~~ Graphics & Nodes
-    StdIo & Actions & CLI & Checks ~~~ Integrators & ForceFields & Algorithms & Geometry
+    StdIo & Actions & CLI & Checks & Theme & Wgui ~~~ Integrators & ForceFields & Algorithms & Geometry
 
     Integrators --> ParticleDynamics
     ForceFields --> Boundaries
@@ -76,7 +96,7 @@ flowchart TD
     Tasks ~~~ Lattice
 
     class ClassicMD simulation
-    class Graphics,Nodes,Shell,Serialization,StdIo,Actions,CLI,Checks infrapackage
+    class Graphics,Capture,Nodes,Shell,Serialization,StdIo,Actions,CLI,Checks,History,Telemetry,Theme,ParamSettings,Units,Wgui,Lattice-wgui,Graphics-wgui,Terminal-wgui,CLI-wgui,Telemetry-wgui infrapackage
     class Integrators,ForceFields,ParticleDynamics,Boundaries simlib
     class Algorithms,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async infra
     class Lattice core
@@ -86,6 +106,7 @@ flowchart TD
 
 | Ребро | Что не так | Исправление |
 | --- | --- | --- |
-| `Graphics → Boundaries` | Инфраструктурный пакет зависит от библиотеки симуляции: `SdfMesh` строит сетку по программе формы (`Program`, `GpuGeometry`, WGSL расстояния), `composeWalls` ищет `BoundarySourceAPI`; тесты — `Boundaries.cpu` | [Graphics без библиотек симуляции](plans/Infrastructure.md#границы-модулей) |
+| `Graphics → Boundaries` | Инфраструктурный пакет зависит от библиотеки симуляции: `BoundaryMesher` строит поверхности и кромки по программе формы (`Program`, CPU-геометрия, `GpuGeometry` для неявных участков), `composeWalls` ищет `BoundarySourceAPI` | [Graphics без библиотек симуляции](plans/Infrastructure.md#границы-модулей) |
 | `Graphics → ParticleDynamics` | Инфраструктурный пакет зависит от библиотеки симуляции: `composeSpheres` ищет `ParticleSourceAPI` | [Graphics без библиотек симуляции](plans/Infrastructure.md#границы-модулей) |
+| `Nodes → CLI` | Функциональный пакет зависит от интерфейса: сеть нод выполняет удалённые строки через `CommandDispatcher` и `CaptureTerminal`, сессии — `cli/Remote.hpp`, `cli/Terminal.hpp`, терминалы в ветке CLI, действие `session` вызывает `CLI::openSession` | [Nodes без CLI](plans/Infrastructure.md#границы-модулей) |
 | `StdIo → Serialization` | Цикл StdIo ⇄ Serialization: `StdIo` подключает `Serialization.core` ради `Serializer`, тот — `stdio/IOSubsystem.hpp`; так же `Serialization.tests` подключает `StdIo` | [Serialization — свой пакет](plans/Infrastructure.md#границы-модулей) |

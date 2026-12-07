@@ -1,0 +1,17 @@
+[Rows]
+Symbol	Family	Scale	Name	Auto	Display
+f	si	1e-15	femto	1	-
+p	si	1e-12	pico	1	-
+n	si	1e-9	nano	1	-
+u	si	1e-6	micro	1	µ
+m	si	1e-3	milli	1	-
+c	si	1e-2	centi	0	-
+d	si	1e-1	deci	0	-
+k	si	1e3	kilo	1	-
+M	si	1e6	mega	1	-
+G	si	1e9	giga	1	-
+T	si	1e12	tera	1	-
+Ki	iec	1024	kibi	1	-
+Mi	iec	1048576	mebi	1	-
+Gi	iec	1073741824	gibi	1	-
+Ti	iec	1099511627776	tebi	1	-

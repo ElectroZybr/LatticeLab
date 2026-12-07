@@ -47,6 +47,14 @@ public:
         return true;
     }
 
+    /// Called by the target's owner every frame: the size the area really has on a target of this size.
+    void place(glm::uvec2 surfaceSize) noexcept {
+        Rect rect;
+        extent_ = resolveRect(surfaceSize, rect) ? glm::uvec2{rect.width, rect.height} : glm::uvec2{};
+    }
+    /// Pixels the area covers on its target (zero before it is placed): what controllers measure the cursor against.
+    glm::uvec2 extent() const noexcept { return extent_; }
+
     /// Cursor in local coordinates; valid while hovered().
     glm::vec2 cursor() const noexcept { return cursor_; }
     bool hovered() const noexcept { return hovered_; }
@@ -59,6 +67,7 @@ public:
 private:
     glm::uvec2 position_{};
     glm::uvec2 size_{1280, 720};
+    glm::uvec2 extent_{};
     ViewportSizeMode sizeMode_ = ViewportSizeMode::Fill;
     int layer_ = 0;
     glm::vec2 cursor_{};

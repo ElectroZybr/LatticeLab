@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <exception>
+#include <format>
 #include <iostream>
 #include <memory>
 #include <random>
@@ -61,7 +62,7 @@ struct Points {
 }
 
 /// Distances of `rows` points of a field (columns x, y, z of `capacity` floats) by the GPU
-/// geometry machine: interpreted, as the walls run it, or generated, as SdfMesh does.
+/// geometry machine: interpreted, as the walls run it, or generated, as ImplicitSurface does.
 std::vector<float> gpuDistances(const Gpu::GpuGeometry& geometry, Gpu::DistanceSource source,
                                 const ::Wgpu::Buffer& points, size_t capacity, size_t rows) {
     auto& device = geometry.device();
@@ -191,6 +192,7 @@ TEST(Boundaries_wgpuMatchesTheCpu, Lattice::Fixture) {
     deepProgramsAreRejected(*device);
     REQUIRE((::Wgpu::errorCount() == errors), "no GPU validation errors");
     REQUIRE((device->resources().size() == 0), "every GPU resource is released");
-    std::cout << "Boundaries.wgpu: distances of every primitive and operation (interpreted and generated), 5M rows "
-                 "and depth limit match the CPU\n";
+    std::cout
+        << "Boundaries.wgpu: distances and faces of every primitive and operation (interpreted and generated), 5M rows "
+           "and depth limit match the CPU\n";
 }

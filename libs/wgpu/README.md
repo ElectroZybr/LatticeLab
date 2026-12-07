@@ -1,6 +1,12 @@
 # Wgpu: GPU-вычисления
 
-Библиотека над wgpu-native (namespace `Wgpu`), без runtime Lattice и без рендера.
+Библиотека над WebGPU (namespace `Wgpu`), без runtime Lattice и без рендера. Реализация WebGPU — Dawn из
+Chromium: пакет `dawn` (`xmake/repo`) берёт готовую сборку с GitHub и собирает из неё одну разделяемую
+`libwebgpu_dawn.so`, наружу — только функции `wgpu*`; она лежит в `lib/` корня приложения, одна на процесс.
+Dawn выбран за общую память текстур и барьеры для передачи кадра без копии
+([проба](../../docs/ru/articles/GUIAlternatives.md#хост-и-путь-кадра)). Адаптер — тот, что WebGPU предлагает
+для высокой производительности; метки времени внутри кодировщика — `ChromiumExperimentalTimestampQueryInsidePasses`,
+в наносекундах.
 
 | Класс | Назначение |
 |---|---|
@@ -23,6 +29,14 @@ xmake build Wgpu.tests && xmake run Wgpu.tests
 xmake build Wgpu.bench && xmake run Wgpu.bench [имя]   # GPU против CPU, загрузка, чтение
 ```
 
+
+`writeBuffer` от 1 МБ идёт мимо очереди записи Dawn: тот выделяет новую промежуточную память на каждую большую
+запись. Данные копируются кусками по 8 МБ в собственные отображённые буферы устройства (`MapWrite`), копия
+кусков на GPU отправляется сразу, и пока GPU копирует один кусок, CPU заполняет следующий. Использованный буфер
+отображается снова в фоне и возвращается в пул, когда GPU из него скопировал. Устройство создаётся с
+`ImplicitDeviceSynchronization`: им пользуются host-поток, симуляция и транспорты. Ещё — общая память текстур и
+барьеры (`SharedTextureMemoryDmaBuf`, `SharedFenceSyncFD`, `DawnDrmFormatCapabilities`), если адаптер их даёт:
+кадры для другого процесса без копии.
 
 Асинхронные операции используют callbacks обычного C++ и не зависят от Transfer.
 `onSubmittedWorkDone(done)` относится к очереди на момент регистрации; более поздняя

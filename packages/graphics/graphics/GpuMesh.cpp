@@ -41,8 +41,9 @@ void GpuMesh::upload(const MeshData& data) {
     reserve(data.vertices.size() * sizeof(MeshVertex), data.indices.size() * sizeof(uint32_t));
     device_.writeBuffer(*vertices_, 0, std::as_bytes(std::span(data.vertices)));
     device_.writeBuffer(*indices_, 0, std::as_bytes(std::span(data.indices)));
-    const std::vector<MeshEdge> edges = meshEdges(data);
+    const std::vector<MeshEdge> edges = data.edges ? *data.edges : meshEdges(data);
     edgeCount_ = uint32_t(edges.size());
+    if (edges.empty()) return;
     reserveEdges(edges.size() * sizeof(MeshEdge));
     device_.writeBuffer(*edges_, 0, std::as_bytes(std::span(edges)));
 }

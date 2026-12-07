@@ -1,0 +1,4 @@
+# Defaults of every scene: the background follows the palette's `bg` while there is a Theme; without it, or once
+# given a color of its own, the scene keeps its own.
+[Graphics]
+background = "&/Theme/palette/bg"

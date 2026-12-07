@@ -1,0 +1,18 @@
+target("Units.core")
+    set_kind("static")
+    add_files("units/*.cpp")
+    add_includedirs(".", {public = true})
+    add_deps("Lattice", {public = true})
+
+target("Units")
+    set_kind("shared")
+    add_files("compose.cpp")
+    add_deps("Units.core")
+    set_values("lab.files", "config")
+
+target("Units.tests")
+    add_rules("lab.test")
+    add_files("tests/*.cpp")
+    add_deps("Units.core", "StdIo.core", "Serialization.core", "Telemetry.core")
+    add_deps("Units", "StdIo", "Telemetry", {inherit = false})
+    set_rundir(path.absolute("../..", os.scriptdir()))

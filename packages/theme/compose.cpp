@@ -1,0 +1,46 @@
+#include <Lattice/Composition.hpp>
+#include <lattice-logger/Logger.hpp>
+#include <lattice-tools/TextTheme.hpp>
+#include <stdio/FileVariants.hpp>
+#include <theme/Palette.hpp>
+#include <theme/Stylesheets.hpp>
+
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "Theme",
+    .name = "Theme",
+    .description = "Application appearance: shared color palette for CLI and Wgui, CSS themes, and snippets",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {1, 0, 0},
+    .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}},
+};
+
+extern "C" void compose(NodeBuild root) {
+    auto look = root.construct<Theme::Stylesheets>(
+        std::vector<std::filesystem::path>{"config/themes/snippets", "user/config/themes/snippets"});
+
+    // The palette of the process (`TextTheme::system()`) on its own node, a param per base color — those of
+    // `TextTheme::defaults()`: the console and Logger color with it, pages of Wgui read the params. Colors of modules
+    // (CLI's marks, the background of scenes) are params of their own nodes that follow these by default. Ready
+    // palettes are variants of [Theme.palette], chosen by `Theme/palette`.
+    auto& system = Lattice::TextTheme::system();
+    const auto base = Lattice::TextTheme::defaults();
+    auto palette = root.emplace<Theme::Palette>("palette", system);
+    for (auto& entry : system.entries())
+        if (base.find(entry.name) != Lattice::TextTheme::InvalidTextStyleId) palette.param(entry.name, entry.style);
+
+    // Serialization discovers the style variants. Wgui consumes the file accepted by this binding.
+    root.emplace<FileVariants>("styleVariants", "style", std::vector<std::string>{".css"},
+                               [](const std::filesystem::path& file) -> Lattice::ParamResult {
+                                   std::error_code error;
+                                   if (!std::filesystem::is_regular_file(file, error))
+                                       return Lattice::reject(Lattice::ParamError::Invalid, "Stylesheet is missing");
+                                   return {};
+                               });
+    for (auto& snippet : look->snippets())
+        if (snippet.name != "style" && snippet.name != "palette")
+            look.param(snippet.name, snippet.enabled);
+        else
+            Logger::warning("Theme", "snippet '{}' has the name of another param: skipped", snippet.name);
+}

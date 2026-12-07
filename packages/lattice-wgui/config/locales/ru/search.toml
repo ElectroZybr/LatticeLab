@@ -1,0 +1,8 @@
+[messages]
+label = "Поиск по рабочей области"
+loading = "Поиск…"
+empty = "Нет совпадений"
+unavailable = "Поиск недоступен"
+"kind.node" = "Узел"
+"kind.param" = "Параметр"
+"kind.action" = "Команда"
