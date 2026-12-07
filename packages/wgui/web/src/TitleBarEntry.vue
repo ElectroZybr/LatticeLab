@@ -71,7 +71,8 @@ const selected = (choice) => JSON.stringify(choiceValueOf(choice)) === JSON.stri
 async function open() {
   submenu.value = id;
   await nextTick();
-  popup.value?.focusEdge();
+  if (props.entry?.kind === "choice") popup.value?.focusSelected();
+  else popup.value?.focusEdge();
 }
 
 function back() {
