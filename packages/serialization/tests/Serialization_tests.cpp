@@ -1907,3 +1907,89 @@ TEST(Serialization_ignoresAdapterTableWithoutBlueprint, Lattice::Fixture) {
     CHECK(serializer.overrides().at("tables").require<Object>().empty());
     CHECK(serializer.overrides().at("modified").require<Object>().empty());
 }
+
+TEST(Serialization_bootProfileAndOverrideValue, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const auto previousCwd = std::filesystem::current_path();
+    struct RestoreCwd {
+        std::filesystem::path path;
+        ~RestoreCwd() { std::filesystem::current_path(path); }
+    } restoreCwd{previousCwd};
+    std::filesystem::current_path(f.directory);
+
+    writeFile(f.directory / "config/Startup.toml", R"toml(
+[Startup]
+branches = ["TestRun.alpha"]
+)toml");
+
+    // 1. Short profile name "agent" -> user/agent.yaml; missing file starts clean.
+    f.action("boot", std::string("agent"));
+    REQUIRE(f.warnings().empty());
+
+    const auto testRunBp = nodes.blueprints.resolve("TestRun");
+    const auto settingsBp = nodes.blueprints.id<Settings>();
+    const NodeId alpha = nodes.registry.find("alpha", f.root, testRunBp);
+    REQUIRE(alpha != InvalidNodeId);
+    const NodeId settings = nodes.registry.find("settings", alpha, settingsBp);
+    REQUIRE(settings != InvalidNodeId);
+
+    const ExportId dt = nodes.exports.find(settings, "dt");
+    const ExportId iterations = nodes.exports.find(settings, "iterations");
+    REQUIRE(dt != InvalidExportId);
+    REQUIRE(iterations != InvalidExportId);
+
+    // `profile` accessor on StdIo/config reflects user/agent.yaml and is read-only.
+    const ExportId profileExport = nodes.exports.find(f.serializer, "profile");
+    REQUIRE(profileExport != InvalidExportId);
+    CHECK(nodes.exports.value(profileExport).get<std::string>() == "user/agent.yaml");
+    CHECK(!nodes.exports.set(profileExport, Value{"other.yaml"}));
+
+    // Explicit edit goes to user/agent.yaml.
+    REQUIRE(nodes.exports.set(dt, Value{0.75}));
+
+    // Ephemeral ParamChange::Override updates runtime value without persisting in overrides or YAML.
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    REQUIRE(nodes.exports.overrideValue(iterations, Value{int64_t{42}}));
+    CHECK(nodes.exports.value(iterations).get<int64_t>() == 42);
+    CHECK(!serializer.overrides().at("params").require<Object>().contains(std::to_string(iterations)));
+
+    f.action("save");
+    const auto savedPath = f.directory / "user/agent.yaml";
+    REQUIRE(std::filesystem::exists(savedPath));
+    std::ifstream savedStream(savedPath);
+    const std::string savedText{std::istreambuf_iterator<char>{savedStream}, {}};
+    CHECK(savedText.find("dt: 0.75") != std::string::npos);
+    CHECK(savedText.find("iterations:") == std::string::npos);
+    CHECK(savedText.find("profile:") == std::string::npos);
+
+    // 2. Existing profile overrides Startup.branches cleanly and preserves user settings.
+    const auto customYaml = f.directory / "custom.yaml";
+    writeFile(customYaml, R"yaml(
+Lattice:
+  Startup:
+    branches:
+      - TestRun.beta
+  TestRun:
+    beta:
+      settings:
+        dt: 1.25
+)yaml");
+
+    SerializerFixture second(project);
+    auto& nodes2 = second.runtime.nodes;
+    second.action("boot", customYaml.string());
+    REQUIRE(second.warnings().empty());
+    CHECK(nodes2.registry.find("alpha", second.root, nodes2.blueprints.resolve("TestRun")) == InvalidNodeId);
+    const NodeId beta = nodes2.registry.find("beta", second.root, nodes2.blueprints.resolve("TestRun"));
+    REQUIRE(beta != InvalidNodeId);
+    const NodeId betaSettings = nodes2.registry.find("settings", beta, nodes2.blueprints.id<Settings>());
+    CHECK(nodes2.exports.value(nodes2.exports.find(betaSettings, "dt")).get<double>() == 1.25);
+
+    second.action("save");
+    std::ifstream resavedStream(customYaml);
+    const std::string resavedText{std::istreambuf_iterator<char>{resavedStream}, {}};
+    CHECK(resavedText.find("TestRun.beta") != std::string::npos);
+    CHECK(resavedText.find("dt: 1.25") != std::string::npos);
+}

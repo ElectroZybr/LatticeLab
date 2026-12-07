@@ -1,0 +1,19 @@
+[Packages.Package]
+Shell = { enabled = false }
+
+[Startup]
+branches = [
+    "Units",
+    "History",
+    "Telemetry",
+    "Theme",
+    "ParamSettings",
+    "Nodes",
+    "ClassicMD.Universe1",
+    "Graphics.main",
+    "Wgui",
+    "Shell",
+    "CLI",
+    "CLI-wgui",
+    "Checks",
+]

@@ -63,9 +63,7 @@ web/panels.vite.js    сборка модуля пакета с панелями
 wgui/platform/        запуск процесса и поиск файлов на каждой ОС
 ```
 
-Как сервис работает Wgui, задаёт конфигурация: `Wgui = ["on", "host"]` завершает приложение с
-закрытием окна (`packages/wgui/lattice.toml`), а `Wgui = "on"` оставляет runtime работать без
-окна. Ресурсы лежат в корне приложения рядом с исполняемым файлом: `packages/wgui/` с собранной страницей `web/`.
+`Wgui` объявляет сервис с `ServiceLaunch::Host` и держит главный поток окна, пока пользователь не закроет приложение. Без загрузки `Wgui` (например, при `Packages.Package.Wgui.enabled = false` в профиле `--user`) runtime работает в headless-режиме. Ресурсы лежат в корне приложения рядом с исполняемым файлом: `packages/wgui/` с собранной страницей `web/`.
 
 Electron берётся из `PATH` по именам `electron43` и `electron42`, это проверенные версии.
 Другой исполняемый файл задаётся переменной `WGUI_ELECTRON`. Без подходящего Electron сервис
@@ -536,7 +534,7 @@ WebSocket на `127.0.0.1` на случайном порту. Подключе�
 xmake f -y --lab_packages=stdio,wgui,lattice-wgui
 xmake build -y Wgui Lattice-wgui
 xmake build -y LatticeLab
-xmake run LatticeLab -c packages/wgui/lattice.toml
+xmake run LatticeLab
 xmake build -y Wgui.tests && xmake run Wgui.tests
 ```
 

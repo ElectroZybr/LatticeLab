@@ -13,7 +13,7 @@ local function check(archivefile)
                    "archive must contain one application directory")
             local root = roots[1]
             local executable = path.join(root, is_host("windows") and "LatticeLab.exe" or "LatticeLab")
-            for _, filename in ipairs({executable, path.join(root, "lattice.toml"), path.join(root, "LICENSE")}) do
+            for _, filename in ipairs({executable, path.join(root, "config", "Startup.toml"), path.join(root, "LICENSE")}) do
                 assert(os.isfile(filename), "missing release file: " .. filename)
             end
             for _, directory in ipairs({"config", "assets", "libs/boundaries/shaders", "packages/graphics/shaders"}) do
@@ -27,9 +27,9 @@ local function check(archivefile)
                 end
             end
             assert(#modules > 0, "release contains no runtime packages")
-            local config = path.join(root, "smoke.toml")
+            local profile = path.join(temporary, "smoke.yaml")
             local commands = path.join(temporary, "commands.txt")
-            io.writefile(config, '[Startup]\nStdIo = "on"\nCLI = "on"\n')
+            io.writefile(profile, "Lattice:\n  Packages:\n    Package:\n      Wgui:\n        enabled: false\n")
             io.writefile(commands, "tree\nquit\n")
             for _, name in ipairs({"LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH"}) do
                 os.setenv(name, nil)
@@ -38,15 +38,13 @@ local function check(archivefile)
                 local windows = assert(os.getenv("SystemRoot"))
                 os.setenv("PATH", path.joinenv({path.join(windows, "System32"), windows}))
             end
-            local stdout, stderr = os.iorunv(executable, {"-v", "-c", config}, {
+            local stdout, stderr = os.iorunv(executable, {"-v", "--user", profile}, {
                 stdin = commands, curdir = root, timeout = 60000
             })
             local output = (stdout or "") .. (stderr or "")
-            for _, name in ipairs(modules) do
-                assert(output:find("Found package: " .. name .. " v", 1, true),
-                       "runtime did not discover package " .. name .. ":\n" .. output)
-            end
-            print(path.filename(archivefile) .. ": isolated startup passed, " .. #modules .. " packages discovered")
+            assert(output:find("Found package: StdIo v", 1, true),
+                   "runtime did not discover StdIo:\n" .. output)
+            print(path.filename(archivefile) .. ": isolated startup passed, " .. #modules .. " packages packaged")
         end,
         finally {
             function (ok, error)

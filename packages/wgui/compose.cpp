@@ -185,7 +185,7 @@ extern "C" void compose(NodeBuild root) {
                                       [view = bridge.get()](Lattice::ActionContext&, const std::string& name,
                                                             int64_t generation) { view->closePanel(name, generation); },
                                       {"panel", "generation"});
-    workspace.service(&Wgui::Workspace::run, &Wgui::Workspace::requestStop);
+    workspace.service(&Wgui::Workspace::run, &Wgui::Workspace::requestStop, ServiceLaunch::Host);
 }
 
 // Binds resolve from the input target (the camera controller of a scene shown here), or from this node while there

@@ -42,6 +42,9 @@ public:
     ~Serializer();
     Serializer(const Serializer&) = delete;
     Serializer& operator=(const Serializer&) = delete;
+    /// Boot runtime world: load enabled packages, build startup branches, then apply project + user profile.
+    void boot(std::optional<std::string> profile = std::nullopt);
+    std::string profile() const { return path_.empty() ? std::string("user/runtime.yaml") : path_.string(); }
     /// Without a path: the project layer (once) and the user layer; with one: that user file.
     void load(std::optional<std::string> path);
     void save(std::optional<std::string> path);
@@ -110,6 +113,11 @@ private:
     std::optional<Document> document_;
 
     Layer project_, user_;
+    struct StartupBranch {
+        std::string type;
+        std::string name;
+    };
+    std::vector<StartupBranch> declaredStartupBranches_;
     std::unordered_map<Lattice::NodeId, uint64_t> startupBranches_;
     Lattice::Object inactivePackages_;
     bool loaded_ = false;
@@ -226,6 +234,9 @@ private:
     std::string typeName(Lattice::BlueprintId type) const;
     bool declared(Lattice::NodeId owner) const;
     void checkRoot() const;
+    static std::filesystem::path resolveProfilePath(const std::optional<std::string>& profile);
+    void applyUserLayer(const std::filesystem::path& input, bool allowMissing);
+    void buildStartupBranches(std::span<const StartupBranch> entries, std::string_view onlyPackage = {});
     void warn(std::string text);
     void retry(const Waiting& waiting);
     void retryWaiting();

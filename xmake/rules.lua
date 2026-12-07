@@ -70,7 +70,7 @@ rule("lab.application")
     end)
     after_build(function (target)
         import("lab.layout")
-        for _, name in ipairs({"config", "assets", "lattice.toml", "LICENSE"}) do layout.place(path.join(os.projectdir(), name)) end
+        for _, name in ipairs({"config", "assets", "LICENSE"}) do layout.place(path.join(os.projectdir(), name)) end
     end)
 rule_end()
 

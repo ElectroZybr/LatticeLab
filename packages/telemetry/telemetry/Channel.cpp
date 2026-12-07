@@ -369,7 +369,7 @@ void Channel::onParamChange(Lattice::ExportId id, Lattice::ParamChange change) {
     if (!enabled || mode != "on_change") return;
     if (yBinding_.kind != SourceBinding::Kind::Param || yBinding_.exportId != id) return;
     if (change != Lattice::ParamChange::Set && change != Lattice::ParamChange::Follow &&
-        change != Lattice::ParamChange::Link)
+        change != Lattice::ParamChange::Link && change != Lattice::ParamChange::Override)
         return;
     if (const auto y = readBinding(yBinding_)) recordSample(readX(), *y);
 }
