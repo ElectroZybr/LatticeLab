@@ -34,6 +34,7 @@ class Client {
   #pendingWatches = null;
   #listeners = new Set();
   #windowCommandListeners = new Set();
+  #screenshotListeners = new Set();
   #streams = new Map(); // area → { area, width, height, hz, onFrame, id }
   #streamIds = new Map();
   #terminalStreams = new Map(); // panel → { panel, source, cols, rows, onSnapshot, onData, onClosed, id, opened }
@@ -71,6 +72,11 @@ class Client {
   onWindowCommand = (listener) => {
     this.#windowCommandListeners.add(listener);
     return () => this.#windowCommandListeners.delete(listener);
+  };
+
+  onScreenshot = (listener) => {
+    this.#screenshotListeners.add(listener);
+    return () => this.#screenshotListeners.delete(listener);
   };
 
   getState = () => this.state;
@@ -135,8 +141,8 @@ class Client {
   // `panel` — the area is a panel: its source goes with the panel's node; `source` — the implementation of
   // FrameSourceAPI that draws it, the first of the catalog without it. In Electron with shared frames a frame may come
   // as `video` (a VideoFrame in the GPU buffer it was drawn into) instead of pixels: the receiver closes it.
-  frames(area, onFrame, { panel = false, source } = {}) {
-    const stream = { area, panel, source, width: 0, height: 0, hz: 60, onFrame, id: 0 };
+  frames(area, onFrame, { panel = false, source, onFit } = {}) {
+    const stream = { area, panel, source, width: 0, height: 0, hz: 60, onFrame, onFit, contain: false, id: 0 };
     this.#streams.set(area, stream);
     const send = (op, fields = {}) => stream.id && this.state.connected && this.#send(op, { area, ...fields }).catch(() => {});
     return {
@@ -375,6 +381,18 @@ class Client {
     if (message.event === "values") return this.#applyValues(message.values, message.links ?? {}, message.referenceCounts ?? {});
     if (message.event === "windowCommand") {
       for (const listener of this.#windowCommandListeners) listener(message.window, message.command);
+      return;
+    }
+    if (message.event === "screenshot") {
+      for (const listener of this.#screenshotListeners) listener(message);
+      return;
+    }
+    if (message.event === "frameFit") {
+      const stream = this.#streamIds.get(message.stream);
+      if (stream) {
+        stream.contain = Boolean(message.contain);
+        stream.onFit?.(stream.contain);
+      }
       return;
     }
     if (message.event === "streamData") {

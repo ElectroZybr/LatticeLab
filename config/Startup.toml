@@ -11,6 +11,7 @@ branches = [
     "Nodes",
     "ClassicMD.Universe1",
     "Graphics.main",
+    "Capture",
     "Wgui",
     "Shell",
     "CLI",

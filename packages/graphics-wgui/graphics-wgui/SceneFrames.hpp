@@ -41,10 +41,12 @@ private:
     Frame tickShared(bool draw);
     bool sharing();
     void switchPath(bool shared);
+    void syncTargetSize();
     void count(Clock::time_point now);
     void finish(); // wait for the readback in flight
 
     Wgpu::Device& device_;
+    Viewport& viewport_;
     Render render_;
     TextureTarget* target_;
     std::unique_ptr<Wgpu::Buffer> staging_;
@@ -52,7 +54,9 @@ private:
     bool offered_ = false;             // the page takes shared buffers
     bool shared_ = false;              // the path of the last tick
     bool unshareable_ = false;         // the OS or the device gave no shared buffers: not tried again
+    bool locked_ = false;              // target size follows ViewportCapture::size while active
     std::vector<std::byte> pixels_;
+    glm::uvec2 areaSize_{};
     glm::uvec2 size_{};
     bool inFlight_ = false;
     bool ready_ = false;

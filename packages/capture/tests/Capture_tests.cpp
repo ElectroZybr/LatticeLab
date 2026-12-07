@@ -1,0 +1,262 @@
+#include <lattice-test/Tests.hpp>
+
+#include <capture/ImageWriter.hpp>
+#include <capture/VideoRecorder.hpp>
+#include <graphics/FrameCapture.hpp>
+#include <graphics/Scene.hpp>
+#include <graphics/objects/Camera.hpp>
+#include <wgpu/Device.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <ranges>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct TempDir {
+    std::filesystem::path root;
+
+    explicit TempDir(const std::string& label)
+        : root(std::filesystem::temp_directory_path() /
+               ("capture-test-" + label + "-" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))) {
+        std::filesystem::create_directories(root);
+    }
+
+    ~TempDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+    }
+};
+
+std::vector<uint8_t> readBytes(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    REQUIRE(in.good(), "output file opened for reading");
+    return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+uint32_t readU32BE(const std::vector<uint8_t>& bytes, size_t offset) {
+    return (uint32_t(bytes[offset]) << 24) | (uint32_t(bytes[offset + 1]) << 16) | (uint32_t(bytes[offset + 2]) << 8) |
+           uint32_t(bytes[offset + 3]);
+}
+
+uint32_t readU32LE(const std::vector<uint8_t>& bytes, size_t offset) {
+    return uint32_t(bytes[offset]) | (uint32_t(bytes[offset + 1]) << 8) | (uint32_t(bytes[offset + 2]) << 16) |
+           (uint32_t(bytes[offset + 3]) << 24);
+}
+
+uint16_t readU16LE(const std::vector<uint8_t>& bytes, size_t offset) {
+    return uint16_t(bytes[offset]) | (uint16_t(bytes[offset + 1]) << 8);
+}
+
+bool hasArg(const std::vector<std::string>& args, std::string_view value) {
+    return std::ranges::find(args, value) != args.end();
+}
+
+bool hasArgPair(const std::vector<std::string>& args, std::string_view key, std::string_view val) {
+    for (size_t i = 0; i + 1 < args.size(); ++i)
+        if (args[i] == key && args[i + 1] == val) return true;
+    return false;
+}
+
+TEST(Capture_writeImageSupportsFormatsAndValidation, Lattice::Fixture) {
+    TempDir dir("formats");
+    constexpr uint32_t W = 4;
+    constexpr uint32_t H = 3;
+    std::vector<uint8_t> rgba(size_t(W) * H * 4, 255);
+    rgba[0] = 255;
+    rgba[1] = 0;
+    rgba[2] = 0;
+
+    // PNG in a nested directory that does not yet exist.
+    const auto pngPath = dir.root / "nested" / "out.png";
+    Capture::writeImage(pngPath, W, H, rgba);
+    const auto png = readBytes(pngPath);
+    REQUIRE(png.size() > 24 && png[0] == 0x89 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G',
+            "PNG file has valid signature");
+    CHECK(readU32BE(png, 16) == W);
+    CHECK(readU32BE(png, 20) == H);
+
+    // Case-insensitive extension check.
+    const auto upperPng = dir.root / "UPPER.PNG";
+    Capture::writeImage(upperPng, W, H, rgba);
+    CHECK(std::filesystem::is_regular_file(upperPng));
+
+    // JPG & JPEG
+    const auto jpgPath = dir.root / "out.jpg";
+    Capture::writeImage(jpgPath, W, H, rgba);
+    const auto jpg = readBytes(jpgPath);
+    REQUIRE(jpg.size() > 3 && jpg[0] == 0xFF && jpg[1] == 0xD8 && jpg[2] == 0xFF, "JPG has SOI marker");
+
+    const auto jpegPath = dir.root / "out.jpeg";
+    Capture::writeImage(jpegPath, W, H, rgba);
+    const auto jpeg = readBytes(jpegPath);
+    REQUIRE(jpeg.size() > 3 && jpeg[0] == 0xFF && jpeg[1] == 0xD8 && jpeg[2] == 0xFF, "JPEG has SOI marker");
+
+    // BMP
+    const auto bmpPath = dir.root / "out.bmp";
+    Capture::writeImage(bmpPath, W, H, rgba);
+    const auto bmp = readBytes(bmpPath);
+    REQUIRE(bmp.size() > 26 && bmp[0] == 'B' && bmp[1] == 'M', "BMP has BM header");
+    CHECK(readU32LE(bmp, 18) == W);
+    CHECK(readU32LE(bmp, 22) == H);
+
+    // TGA (stb writes either uncompressed true-color type 2 or RLE true-color type 10)
+    const auto tgaPath = dir.root / "out.tga";
+    Capture::writeImage(tgaPath, W, H, rgba);
+    const auto tga = readBytes(tgaPath);
+    REQUIRE(tga.size() > 18 && (tga[2] == 2 || tga[2] == 10), "TGA has true-color header");
+    CHECK(readU16LE(tga, 12) == W);
+    CHECK(readU16LE(tga, 14) == H);
+
+    // Validation errors.
+    for (const auto& bad : {dir.root / "bad.gif", dir.root / "noext"}) {
+        bool threw = false;
+        try {
+            Capture::writeImage(bad, W, H, rgba);
+        } catch (const std::invalid_argument&) { threw = true; }
+        CHECK(threw);
+    }
+    bool sizeThrew = false;
+    try {
+        Capture::writeImage(dir.root / "short.png", W, H, std::vector<uint8_t>(4, 0));
+    } catch (const std::invalid_argument&) { sizeThrew = true; }
+    CHECK(sizeThrew);
+
+    bool zeroThrew = false;
+    try {
+        Capture::writeImage(dir.root / "zero.png", 0, H, {});
+    } catch (const std::invalid_argument&) { zeroThrew = true; }
+    CHECK(zeroThrew);
+}
+
+TEST(Capture_buildFfmpegArgsSelectsCodecsAndValidatesInputs, Lattice::Fixture) {
+    const auto mp4Args = Capture::buildFfmpegArgs(
+        {.path = "/tmp/clip.mp4", .width = 1280, .height = 720, .fps = 60.0, .pixelFormat = PixelFormat::BGRA8});
+    CHECK(hasArgPair(mp4Args, "-pix_fmt", "bgra"));
+    CHECK(hasArgPair(mp4Args, "-video_size", "1280x720"));
+    CHECK(hasArgPair(mp4Args, "-c:v", "libx264"));
+    CHECK(hasArgPair(mp4Args, "-movflags", "+faststart"));
+
+    const auto webmArgs = Capture::buildFfmpegArgs(
+        {.path = "/tmp/clip.webm", .width = 640, .height = 360, .fps = 30.0, .pixelFormat = PixelFormat::RGBA8});
+    CHECK(hasArgPair(webmArgs, "-pix_fmt", "rgba"));
+    CHECK(hasArgPair(webmArgs, "-c:v", "libvpx-vp9"));
+    CHECK(hasArgPair(webmArgs, "-b:v", "0"));
+
+    const auto gifArgs = Capture::buildFfmpegArgs({.path = "/tmp/clip.gif", .width = 121, .height = 99, .fps = 15.0});
+    CHECK(hasArg(gifArgs, "split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"));
+
+    const auto nvencArgs = Capture::buildFfmpegArgs({.path = "/tmp/clip.mkv",
+                                                     .width = 640,
+                                                     .height = 480,
+                                                     .fps = 60.0,
+                                                     .codec = "h264_nvenc",
+                                                     .crf = 20,
+                                                     .preset = "p4"});
+    CHECK(hasArgPair(nvencArgs, "-c:v", "h264_nvenc"));
+    CHECK(hasArgPair(nvencArgs, "-preset", "p4"));
+    CHECK(hasArgPair(nvencArgs, "-cq", "20"));
+
+    // Odd dimensions rejected for yuv420p codecs.
+    bool oddThrew = false;
+    try {
+        (void)Capture::buildFfmpegArgs({.path = "/tmp/bad.mp4", .width = 641, .height = 480, .fps = 30.0});
+    } catch (const std::invalid_argument&) { oddThrew = true; }
+    CHECK(oddThrew);
+
+    // Unsupported extension rejected.
+    bool extThrew = false;
+    try {
+        (void)Capture::buildFfmpegArgs({.path = "/tmp/bad.avi", .width = 640, .height = 480, .fps = 30.0});
+    } catch (const std::invalid_argument&) { extThrew = true; }
+    CHECK(extThrew);
+
+    // Invalid CRF / FPS rejected.
+    bool crfThrew = false;
+    try {
+        (void)Capture::buildFfmpegArgs({.path = "/tmp/bad.mp4", .width = 640, .height = 480, .fps = 30.0, .crf = 99});
+    } catch (const std::invalid_argument&) { crfThrew = true; }
+    CHECK(crfThrew);
+}
+
+TEST(Capture_videoRecorderStreamsSyntheticFramesToMp4, Lattice::Fixture) {
+    if (!Capture::findFfmpegExecutable()) SKIP("ffmpeg not found in PATH");
+    TempDir dir("video");
+    const auto out = dir.root / "nested" / "synthetic.mp4";
+    constexpr uint32_t W = 64;
+    constexpr uint32_t H = 48;
+
+    Capture::VideoRecorder recorder(
+        {.path = out, .width = W, .height = H, .fps = 10.0, .pixelFormat = PixelFormat::BGRA8, .preset = "ultrafast"});
+    for (int i = 0; i < 10; ++i) {
+        std::vector<uint8_t> frame(size_t(W) * H * 4, 255);
+        for (size_t p = 0; p < frame.size(); p += 4) {
+            frame[p + 0] = static_cast<uint8_t>(i * 20);
+            frame[p + 1] = 80;
+            frame[p + 2] = 200;
+            frame[p + 3] = 255;
+        }
+        REQUIRE(recorder.enqueue(std::move(frame), true), "enqueue frame succeeded");
+    }
+    const auto summary = recorder.stop();
+    CHECK(summary.frames == 10u);
+    CHECK(summary.dropped == 0u);
+    const auto bytes = readBytes(out);
+    REQUIRE(bytes.size() > 16, "MP4 output file is non-empty");
+    CHECK(bytes[4] == 'f' && bytes[5] == 't' && bytes[6] == 'y' && bytes[7] == 'p');
+}
+
+TEST(Capture_sceneFrameAndVideoEndToEndWriteValidFiles, Lattice::Fixture) {
+    Wgpu::Instance instance;
+    std::unique_ptr<Wgpu::Device> native;
+    try {
+        native = std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& e) { SKIP(e.what()); }
+    auto& device = *native;
+
+    TempDir dir("scene");
+    const auto pngOut = dir.root / "scene.png";
+    const auto mp4Out = dir.root / "scene.mp4";
+    {
+        Scene scene{device};
+        scene.background = Lattice::Rgb{0.1f, 0.2f, 0.8f};
+        Camera camera;
+        camera.setPosition({0.0f, 0.0f, 4.0f});
+        const CapturedFrame frame = captureFrame(scene, camera, 32, 24);
+        Capture::writeImage(pngOut, frame.width, frame.height, frame.rgba);
+
+        if (Capture::findFfmpegExecutable()) {
+            FrameCapturer capturer(scene);
+            Capture::VideoRecorder recorder({.path = mp4Out,
+                                             .width = 64,
+                                             .height = 48,
+                                             .fps = 24.0,
+                                             .pixelFormat = capturer.pixelFormat(),
+                                             .preset = "ultrafast"});
+            for (int i = 0; i < 5; ++i) {
+                if (!capturer.submit(scene, camera, 64, 48)) {
+                    for (auto& ready : capturer.drain()) recorder.enqueue(std::move(ready.pixels), true);
+                    REQUIRE(capturer.submit(scene, camera, 64, 48), "submitted frame after drain");
+                }
+            }
+            for (auto& ready : capturer.drain()) recorder.enqueue(std::move(ready.pixels), true);
+            const auto summary = recorder.stop();
+            CHECK(summary.frames == 5u);
+            CHECK(summary.dropped == 0u);
+            CHECK(std::filesystem::is_regular_file(mp4Out));
+        }
+    }
+    const auto png = readBytes(pngOut);
+    REQUIRE(png.size() > 24 && png[0] == 0x89 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G');
+    CHECK(readU32BE(png, 16) == 32);
+    CHECK(readU32BE(png, 20) == 24);
+}
+
+}

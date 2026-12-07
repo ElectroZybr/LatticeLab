@@ -1060,3 +1060,133 @@ TEST(Wgui_BridgeIconsRequestAndReload, Lattice::Fixture) {
     peer.socket.stop();
     runtime.nodes.ops.destroyBranch(rootId);
 }
+
+TEST(Wgui_BridgeScreenshotRoundTripValidationAndErrors, Lattice::Fixture) {
+    Lattice::Context runtime;
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Panel, composeTestPanel>("Panel"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Group, composeTestGroup>("Group"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Window, composeTestWindow>("Window"), "Wgui");
+    const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
+    const auto wguiId = runtime.nodes.factory.folder(rootId, "Wgui");
+
+    ActionRouter router(ExportsView(runtime.nodes), wguiId);
+    Wgui::PageInput input;
+    Wgui::Bridge bridge(runtime.nodes, wguiId, router, input);
+
+    // Offline & validation rejections.
+    for (auto bad : {std::string(""), std::string("/tmp/shot.gif"), std::string("/tmp/noext")}) {
+        bool threw = false;
+        try {
+            (void)bridge.screenshot(bad);
+        } catch (const std::invalid_argument&) { threw = true; }
+        CHECK(threw);
+    }
+    bool rectThrew = false;
+    try {
+        (void)bridge.screenshot("/tmp/shot.png", std::nullopt, Wgui::Bridge::ScreenshotRect{0, 0, 0, 100});
+    } catch (const std::invalid_argument&) { rectThrew = true; }
+    CHECK(rectThrew);
+
+    bool offlineThrew = false;
+    try {
+        (void)bridge.screenshot("/tmp/shot.png");
+    } catch (const std::runtime_error&) { offlineThrew = true; }
+    CHECK(offlineThrew);
+
+    const std::string url = bridge.url();
+    const uint16_t port = static_cast<uint16_t>(std::stoul(url.substr(url.rfind(':') + 1)));
+    Peer peer(port, bridge.token());
+    REQUIRE(eventually([&] {
+        bridge.tick();
+        return peer.open.load();
+    }));
+
+    peer.socket.sendText(nlohmann::json{{"req", 1}, {"op", "hello"}, {"protocol", 2}}.dump());
+    REQUIRE(eventually([&] {
+        bridge.tick();
+        for (const auto& msg : peer.takeJson())
+            if (msg.contains("req") && msg["req"] == 1) return msg.value("ok", false);
+        return false;
+    }));
+
+    // Responder thread simulates Electron/Vue receiving `screenshot`, sending an unrelated `tree` request
+    // alongside `screenshotResult` so we verify non-matching events are preserved for the next `tick()`.
+    nlohmann::json capturedEvent;
+    std::thread responder([&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            for (const auto& msg : peer.takeJson()) {
+                if (msg.value("event", "") == "screenshot") {
+                    capturedEvent = msg;
+                    peer.socket.sendText(nlohmann::json{{"req", 9001}, {"op", "tree"}}.dump());
+                    peer.socket.sendText(nlohmann::json{{"req", 9002},
+                                                        {"op", "screenshotResult"},
+                                                        {"id", msg.at("id")},
+                                                        {"ok", true},
+                                                        {"path", "/tmp/wgui-unit-shot.png"},
+                                                        {"width", 320},
+                                                        {"height", 240}}
+                                             .dump());
+                    return;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    });
+
+    const auto result = bridge.screenshot("/tmp/wgui-unit-shot.png", std::string("inspector"),
+                                          Wgui::Bridge::ScreenshotRect{10.0, 20.0, 320.0, 240.0});
+    responder.join();
+
+    REQUIRE(capturedEvent.value("event", "") == "screenshot");
+    CHECK(capturedEvent.value("target", "") == "inspector");
+    REQUIRE(capturedEvent.at("rect").is_object());
+    CHECK(capturedEvent.at("rect").at("x") == 10.0);
+    CHECK(capturedEvent.at("rect").at("width") == 320.0);
+    CHECK(result.path == "/tmp/wgui-unit-shot.png");
+    CHECK(result.width == 320u);
+    CHECK(result.height == 240u);
+
+    // Interleaved `tree` request must still be answered by subsequent Bridge::tick(), plus screenshotResult ack.
+    bool gotDeferredTreeReply = false;
+    bool gotResultAck = false;
+    REQUIRE(eventually([&] {
+        bridge.tick();
+        for (const auto& msg : peer.takeJson()) {
+            if (msg.contains("req") && msg["req"] == 9001 && msg.value("ok", false)) gotDeferredTreeReply = true;
+            if (msg.contains("req") && msg["req"] == 9002 && msg.value("ok", false)) gotResultAck = true;
+        }
+        return gotDeferredTreeReply && gotResultAck;
+    }));
+    CHECK(gotDeferredTreeReply);
+    CHECK(gotResultAck);
+
+    // Error response propagation from client.
+    std::thread failResponder([&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            for (const auto& msg : peer.takeJson()) {
+                if (msg.value("event", "") == "screenshot") {
+                    peer.socket.sendText(nlohmann::json{{"req", 9003},
+                                                        {"op", "screenshotResult"},
+                                                        {"id", msg.at("id")},
+                                                        {"ok", false},
+                                                        {"error", "Panel 'packages-1' is not visible"}}
+                                             .dump());
+                    return;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    });
+
+    std::string errMsg;
+    try {
+        (void)bridge.screenshot("/tmp/wgui-unit-fail.png", std::string("packages-1"));
+    } catch (const std::runtime_error& err) { errMsg = err.what(); }
+    failResponder.join();
+    CHECK(errMsg == "Panel 'packages-1' is not visible");
+
+    peer.socket.stop();
+    runtime.nodes.ops.destroyBranch(rootId);
+}

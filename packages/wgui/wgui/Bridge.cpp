@@ -24,15 +24,19 @@
 #include <stdio/Json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <deque>
+#include <filesystem>
 #include <format>
 #include <iterator>
 #include <random>
 #include <ranges>
 #include <span>
 #include <stdexcept>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -83,6 +87,7 @@ struct Stream {
     bool sharing = false;   // and the source hands them
     Lattice::BlueprintId implementation = Lattice::InvalidBlueprintId; // what draws it
     bool sized = false;
+    bool contain = false;
     int unshown = 0; // sent, not yet shown by the page
 };
 
@@ -186,6 +191,8 @@ struct Bridge::State {
     Inspector inspector;
     Instances instances;
     std::unordered_map<uint64_t, Client> clients;
+    std::deque<Transport::Event> deferredEvents;
+    uint64_t nextScreenshot = 0;
     std::unordered_map<std::string, Stream> streams;
     uint32_t nextStream = 1;
     std::unordered_map<std::string, TerminalLink> terminalStreams;
@@ -1419,6 +1426,7 @@ struct Bridge::State {
                     json{{"code", "Protocol"}, {"message", std::format("Server speaks protocol {}", ProtocolVersion)}});
             return json{{"protocol", ProtocolVersion}, {"snapshot", snapshot}};
         }
+        if (op == "screenshotResult") return nullptr;
         if (op == "tree") return snapshot;
         if (op == "addPanel") {
             addPanel(request.at("name").get<std::string>(), request.at("kind").get<std::string>(),
@@ -1993,6 +2001,10 @@ struct Bridge::State {
             }
             // A page behind by two frames gets no new one: nothing piles up in the socket.
             const auto frame = source->tick(stream.unshown < MaxUnshown);
+            if ((frame.shared.handle >= 0 || !frame.pixels.empty()) && frame.contain != stream.contain) {
+                stream.contain = frame.contain;
+                send(stream.client, json{{"event", "frameFit"}, {"stream", stream.id}, {"contain", stream.contain}});
+            }
             if (frame.shared.handle >= 0) {
                 // The handle goes over the local socket; a buffer the peer cannot take now goes back to the source.
                 if (handles.send(stream.id, frame))
@@ -2310,6 +2322,79 @@ void Bridge::newWindow() { state_->newWindow(); }
 
 void Bridge::windowCommand(const std::string& name, std::string_view command) { state_->windowCommand(name, command); }
 
+namespace {
+bool isSupportedScreenshotExt(const std::filesystem::path& path) {
+    const auto u8 = path.extension().u8string();
+    std::string ext(u8.begin(), u8.end());
+    for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga";
+}
+}
+
+Bridge::ScreenshotResult Bridge::screenshot(const std::string& path, std::optional<std::string> target,
+                                            std::optional<ScreenshotRect> rect, std::chrono::milliseconds timeout) {
+    if (path.empty()) throw std::invalid_argument("Screenshot path cannot be empty");
+    const std::filesystem::path outputPath(path);
+    if (!isSupportedScreenshotExt(outputPath)) {
+        const auto u8 = outputPath.extension().u8string();
+        throw std::invalid_argument(
+            std::format("Unsupported image extension '{}'; supported formats: .png, .jpg, .jpeg, .bmp, .tga",
+                        std::string(u8.begin(), u8.end())));
+    }
+    if (rect && (!std::isfinite(rect->x) || !std::isfinite(rect->y) || !std::isfinite(rect->width) ||
+                 !std::isfinite(rect->height) || rect->width <= 0.0 || rect->height <= 0.0))
+        throw std::invalid_argument("Screenshot rect must have finite coordinates and positive width/height");
+    if (state_->clients.empty()) throw std::runtime_error("No connected Wgui window");
+
+    const auto u8Abs = std::filesystem::absolute(outputPath).lexically_normal().u8string();
+    const std::string resolvedPath(u8Abs.begin(), u8Abs.end());
+    const uint64_t targetClient = state_->clients.begin()->first;
+    const uint64_t reqId = ++state_->nextScreenshot;
+
+    json message{
+        {"event", "screenshot"}, {"id", reqId}, {"path", resolvedPath}, {"target", target.value_or(std::string{})}};
+    if (rect)
+        message["rect"] = {{"x", rect->x}, {"y", rect->y}, {"width", rect->width}, {"height", rect->height}};
+    else
+        message["rect"] = nullptr;
+    state_->send(targetClient, message);
+
+    const auto deadline = Clock::now() + std::max(timeout, std::chrono::milliseconds(1));
+    while (Clock::now() < deadline) {
+        std::vector<Transport::Event> events;
+        events.reserve(state_->deferredEvents.size());
+        while (!state_->deferredEvents.empty()) {
+            events.push_back(std::move(state_->deferredEvents.front()));
+            state_->deferredEvents.pop_front();
+        }
+        for (auto& event : state_->transport.receive()) events.push_back(std::move(event));
+
+        for (auto& event : events) {
+            if (event.kind == Transport::Event::Kind::Text) {
+                const json parsed = json::parse(event.text, nullptr, false);
+                if (parsed.is_object() && parsed.value("op", "") == "screenshotResult" &&
+                    parsed.value("id", uint64_t{0}) == reqId) {
+                    state_->send(event.client,
+                                 json{{"req", parsed.value("req", json())}, {"ok", true}, {"result", nullptr}});
+                    if (parsed.value("ok", false)) {
+                        return ScreenshotResult{
+                            parsed.value("path", resolvedPath),
+                            parsed.value("width", uint32_t{0}),
+                            parsed.value("height", uint32_t{0}),
+                        };
+                    }
+                    throw std::runtime_error(parsed.value("error", std::string("Screenshot failed")));
+                }
+            }
+            const bool closedTarget = event.kind == Transport::Event::Kind::Closed && event.client == targetClient;
+            state_->deferredEvents.push_back(std::move(event));
+            if (closedTarget) throw std::runtime_error("Wgui window closed before screenshot completed");
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    throw std::runtime_error("Timed out waiting for Wgui screenshot");
+}
+
 void Bridge::frame() {
     state_->router.tick();
     state_->input.beginFrame();
@@ -2338,7 +2423,15 @@ void Bridge::tick() {
             state_->nextStructure = {};
         }
     }
-    for (auto& event : state_->transport.receive()) {
+    std::vector<Transport::Event> events;
+    events.reserve(state_->deferredEvents.size());
+    while (!state_->deferredEvents.empty()) {
+        events.push_back(std::move(state_->deferredEvents.front()));
+        state_->deferredEvents.pop_front();
+    }
+    for (auto& event : state_->transport.receive()) events.push_back(std::move(event));
+
+    for (auto& event : events) {
         if (event.kind == Transport::Event::Kind::Connected) {
             if (state_->clients.empty()) state_->dropStaleSources();
             state_->clients.try_emplace(event.client);

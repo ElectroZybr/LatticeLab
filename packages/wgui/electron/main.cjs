@@ -3,6 +3,7 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, sessio
 const fs = require("fs");
 const path = require("path");
 const { pathToFileURL } = require("url");
+const { encodeNativeImage } = require("./imageEncode.cjs");
 
 // The built page in the application root; electron/ itself may be a link to the sources.
 const dist = path.resolve(process.env.WGUI_WEB ?? path.join(__dirname, "..", "web", "dist"));
@@ -438,6 +439,31 @@ ipcMain.handle("wgui-save-dialog", async (event, options = {}) => {
       } catch {}
     }
   }
+});
+
+ipcMain.handle("wgui-capture", async (event, options = {}) => {
+  if (typeof options?.path !== "string" || !options.path.trim()) {
+    throw new Error("Screenshot path cannot be empty");
+  }
+  const filePath = path.isAbsolute(options.path) ? options.path : path.resolve(root, options.path);
+  let captureRect;
+  if (options.rect) {
+    const { x, y, width, height } = options.rect;
+    if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) {
+      throw new Error("Screenshot rect must have finite numbers and positive width/height");
+    }
+    captureRect = {
+      x: Math.round(x),
+      y: Math.round(y),
+      width: Math.max(1, Math.round(width)),
+      height: Math.max(1, Math.round(height)),
+    };
+  }
+  const image = captureRect ? await event.sender.capturePage(captureRect) : await event.sender.capturePage();
+  const { buffer, width, height } = encodeNativeImage(image, filePath);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, buffer);
+  return { path: filePath, width, height };
 });
 
 app.whenReady().then(async () => {

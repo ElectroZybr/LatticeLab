@@ -3,7 +3,12 @@
 #include <actions/BindsLoader.hpp>
 #include <actions/InputTargetAPI.hpp>
 #include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <format>
 #include <optional>
+#include <stdexcept>
 #include <stdio/FileVariants.hpp>
 #include <stdio/IOSubsystem.hpp>
 #include <unordered_set>
@@ -14,6 +19,28 @@
 
 namespace {
 struct PanelCatalog {};
+
+Wgui::Bridge::ScreenshotRect parseScreenshotRect(std::string_view text) {
+    std::string normalized(text);
+    for (char& ch : normalized)
+        if (ch == ',') ch = ' ';
+    const char* cursor = normalized.c_str();
+    std::array<double, 4> values{};
+    for (double& out : values) {
+        while (*cursor && std::isspace(static_cast<unsigned char>(*cursor))) ++cursor;
+        if (!*cursor) throw std::invalid_argument("Screenshot rect must contain 4 numbers: x,y,width,height");
+        char* end = nullptr;
+        out = std::strtod(cursor, &end);
+        if (end == cursor || !std::isfinite(out))
+            throw std::invalid_argument("Screenshot rect must contain finite numbers: x,y,width,height");
+        cursor = end;
+    }
+    while (*cursor && std::isspace(static_cast<unsigned char>(*cursor))) ++cursor;
+    if (*cursor) throw std::invalid_argument("Screenshot rect accepts only 4 numbers: x,y,width,height");
+    if (values[2] <= 0.0 || values[3] <= 0.0)
+        throw std::invalid_argument("Screenshot rect width and height must be positive");
+    return {values[0], values[1], values[2], values[3]};
+}
 
 auto composePanel(NodeBuild& node) {
     auto panel = node.construct<Panel>();
@@ -185,6 +212,16 @@ extern "C" void compose(NodeBuild root) {
                                       [view = bridge.get()](Lattice::ActionContext&, const std::string& name,
                                                             int64_t generation) { view->closePanel(name, generation); },
                                       {"panel", "generation"});
+    root.action<std::string, std::optional<std::string>, std::optional<std::string>>(
+        "screenshot",
+        [view = bridge.get()](Lattice::ActionContext& context, const std::string& path,
+                              std::optional<std::string> target, std::optional<std::string> rect) {
+            std::optional<Wgui::Bridge::ScreenshotRect> parsedRect;
+            if (rect && !rect->empty()) parsedRect = parseScreenshotRect(*rect);
+            const auto saved = view->screenshot(path, std::move(target), parsedRect);
+            context.emit(Lattice::Value{std::format("Saved {}x{} to {}", saved.width, saved.height, saved.path)});
+        },
+        {"path", "target", "rect"});
     workspace.service(&Wgui::Workspace::run, &Wgui::Workspace::requestStop, ServiceLaunch::Host);
 }
 

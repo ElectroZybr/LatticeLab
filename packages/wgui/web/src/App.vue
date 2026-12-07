@@ -34,6 +34,7 @@ import { useClient } from "./useClient.js";
 import { combineWindowTitleBar, resolveTitleBar } from "./titleBarActions.js";
 import { themeWindow } from "./theme.js";
 import { localeLoaded, localeRevision, localeWindow, panelTitle, useLocale } from "./locale.js";
+import { resolveCaptureRect, resolveScreenshotTarget } from "./screenshot.js";
 
 // Colors live in style.css as overrides of this theme's variables, so they follow a panel into its own window.
 const theme = { ...themeAbyss, name: "lattice", dndOverlayBorder: "2px solid var(--accent)", dndTabIndicator: "line" };
@@ -1486,6 +1487,47 @@ let stopSyncBinds = null;
 let stopWebKeybinds = null;
 let stopWindowFocus = null;
 let stopWindowCommands = null;
+let stopScreenshots = null;
+
+async function handleScreenshotRequest(message) {
+  try {
+    const windows = [{ name: MainWindow, width: window.innerWidth, height: window.innerHeight }];
+    for (const [name, target] of popouts) {
+      if (!target.closed) windows.push({ name, width: target.innerWidth, height: target.innerHeight });
+    }
+    const openPanels = [];
+    for (const panel of api.value?.panels ?? []) {
+      if (isHole(panel.id)) continue;
+      const group = panel.group;
+      const winName = nameOfWindow(windowOfGroup(group)) ?? MainWindow;
+      const active = group?.activePanel?.id === panel.id;
+      const collapsed = Boolean(tabStyles[group?.id]?.collapsed);
+      let rect = null;
+      if (active && !collapsed) {
+        const panelEl = group?.element?.querySelector?.(`.wgui-panel[data-wgui-panel-id="${CSS.escape(panel.id)}"]`);
+        const contentRect = panelEl?.getBoundingClientRect?.();
+        const groupRect = group?.element?.getBoundingClientRect?.();
+        if (contentRect && contentRect.width > 0 && contentRect.height > 0 && groupRect && groupRect.width > 0 && groupRect.height > 0) {
+          rect = { x: groupRect.left, y: groupRect.top, width: groupRect.width, height: groupRect.height };
+        }
+      }
+      openPanels.push({ id: panel.id, kind: panel.api.component, window: winName, active, collapsed, rect });
+    }
+
+    const resolved = resolveScreenshotTarget({ target: message.target ?? "", windows, panels: openPanels, mainWindow: MainWindow });
+    const winMeta = windows.find((entry) => entry.name === resolved.window);
+    const captureRect = resolveCaptureRect(resolved.rect, message.rect ?? null, winMeta);
+    const targetWindow = trackedWindows.get(resolved.window) ?? (resolved.window === MainWindow ? window : popouts.get(resolved.window));
+    if (!targetWindow?.wguiCapture?.save) {
+      throw new Error(`Window '${resolved.window}' does not support Electron screenshot capture`);
+    }
+    await new Promise((resolve) => (targetWindow.requestAnimationFrame ?? window.requestAnimationFrame)(resolve));
+    const saved = await targetWindow.wguiCapture.save({ path: message.path, rect: captureRect });
+    client.request("screenshotResult", { id: message.id, ok: true, path: saved.path, width: saved.width, height: saved.height }).catch(() => {});
+  } catch (error) {
+    client.request("screenshotResult", { id: message.id, ok: false, error: error?.message ?? String(error) }).catch(() => {});
+  }
+}
 const followCtrl = (event) => (areaDock.tearing.value = event.ctrlKey);
 const releaseCtrl = () => (areaDock.tearing.value = false);
 const markUnloading = () => (unloading = true);
@@ -1499,6 +1541,7 @@ onMounted(() => {
     else if (command === "maximize") target.wguiWindow?.maximize();
     else if (command === "close") (target.wguiWindow ?? target).close();
   });
+  stopScreenshots = client.onScreenshot((message) => { void handleScreenshotRequest(message); });
   stopSyncBinds = syncRouterBinds(client);
   stopWebKeybinds = watchWebKeybinds(window, (verb) => handleNavVerb(verb, window));
   stopWindowFocus = watchWindowFocus(window);
@@ -1521,6 +1564,8 @@ onUnmounted(() => {
   stopSyncBinds = null;
   stopWindowCommands?.();
   stopWindowCommands = null;
+  stopScreenshots?.();
+  stopScreenshots = null;
   closeContextMenu();
   window.removeEventListener("keydown", followCtrl, true);
   window.removeEventListener("keyup", followCtrl, true);
@@ -1546,7 +1591,7 @@ onUnmounted(() => {
     <section ref="stage" class="stage" @pointerdown.capture="areaDock.holdGroups($event)">
       <DockviewVue class="dock" :theme="theme" dnd-strategy="html5" :dnd-edges="false" :popout-url="popoutUrl" :get-tab-context-menu-items="tabMenu" @ready="api = $event.api">
         <template v-for="(panel, kind) in panels" #[`panel-${kind}`]="{ api: view }">
-          <div tabindex="-1" class="wgui-panel" :data-wgui-package="panel.packageName" :data-wgui-panel="kind">
+          <div tabindex="-1" class="wgui-panel" :data-wgui-package="panel.packageName" :data-wgui-panel="kind" :data-wgui-panel-id="view.id">
             <component :is="panel.view" :panel="view.id" />
           </div>
         </template>
