@@ -1,0 +1,50 @@
+[context.param.copy-axis-path]
+order = 1
+command = "copy_axis_path"
+bind = "copy_path"
+label = "context.copy_axis_path"
+locale = "lattice-wgui.inspector"
+
+[context.param.copy-path]
+order = 2
+command = "copy_path"
+bind = "copy_path"
+label = "context.copy_path"
+locale = "lattice-wgui.inspector"
+
+[context.param.paste-link]
+order = 3
+command = "paste_link"
+bind = "paste_link"
+label = "context.paste_link"
+locale = "lattice-wgui.inspector"
+
+[context.param.sep-link]
+order = 4
+kind = "separator"
+
+[context.param.go-to-source]
+order = 5
+command = "go_to_source"
+label = "context.go_to_source"
+locale = "lattice-wgui.inspector"
+
+[context.param.unlink]
+order = 6
+command = "unlink"
+label = "context.unlink"
+locale = "lattice-wgui.inspector"
+
+[context.action.copy-path]
+order = 1
+command = "copy_path"
+bind = "copy_path"
+label = "context.copy_path"
+locale = "lattice-wgui.inspector"
+
+[context.node.copy-path]
+order = 1
+command = "copy_path"
+bind = "copy_path"
+label = "context.copy_path"
+locale = "lattice-wgui.inspector"

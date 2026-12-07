@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from "vue";
 import { client } from "./client.js";
+import { effectiveBind, formatShortcut, isMac } from "./controls/keybinds.js";
 import { hasIcon } from "./icons.js";
 import Icon from "./Icon.vue";
 import { translate } from "./locale.js";
@@ -12,6 +13,7 @@ const props = defineProps({
   context: { type: Object, default: () => ({}) },
   size: { type: Number, default: 15 },
 });
+const buttonEl = ref(null);
 const hasActionIcon = computed(() => hasIcon(props.action.icon));
 const label = computed(() => {
   const { label, locale, fallback } = props.action;
@@ -19,6 +21,12 @@ const label = computed(() => {
   const translated = translate(locale.toLowerCase(), label);
   return translated === label ? (fallback ?? label) : translated;
 });
+const shortcut = computed(() => {
+  if (!props.action.bind) return "";
+  const view = buttonEl.value?.ownerDocument?.defaultView ?? globalThis.window;
+  return formatShortcut(effectiveBind(props.action.bind), { mac: isMac(view) }) || "";
+});
+const tooltip = computed(() => error.value || (shortcut.value ? `${label.value} (${shortcut.value})` : label.value));
 const value = ref(null);
 const pending = ref(false);
 const error = ref("");
@@ -46,8 +54,8 @@ async function invoke() {
 </script>
 
 <template>
-  <button type="button" class="titlebar-action" :class="{ 'titlebar-action-danger': action.tone === 'danger' }"
-    :data-wgui-titlebar-item="action.id" :disabled="disabled" :aria-label="label" :title="error || label" @click="invoke">
+  <button ref="buttonEl" type="button" class="titlebar-action" :class="{ 'titlebar-action-danger': action.tone === 'danger' }"
+    :data-wgui-titlebar-item="action.id" :disabled="disabled" :aria-label="label" :title="tooltip" @click="invoke">
     <Icon v-if="hasActionIcon" :name="action.icon" :size="size" />
     <span v-else>{{ label }}</span>
   </button>

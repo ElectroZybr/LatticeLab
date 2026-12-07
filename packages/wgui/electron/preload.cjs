@@ -49,6 +49,8 @@ contextBridge.exposeInMainWorld("wguiEdit", {
   copy: () => ipcRenderer.send("wgui-edit", "copy"),
   paste: () => ipcRenderer.send("wgui-edit", "paste"),
   selectAll: () => ipcRenderer.send("wgui-edit", "selectAll"),
+  readText: () => ipcRenderer.invoke("wgui-clipboard-read"),
+  writeText: (text) => ipcRenderer.invoke("wgui-clipboard-write", text),
 });
 
 contextBridge.exposeInMainWorld("wguiDialog", {

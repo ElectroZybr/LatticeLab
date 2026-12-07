@@ -1,7 +1,10 @@
 <script setup>
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, provide, ref, shallowReactive, watch } from "vue";
+import { client } from "../client.js";
 import { useLocale } from "../locale.js";
-import { boundaryMenuIndex, nextMenuIndex, normalizeMenuItems, placeMenu } from "./contextMenu.js";
+import TitleBarEntry from "../TitleBarEntry.vue";
+import TitleBarPopup from "../TitleBarPopup.vue";
+import { normalizeMenuItems } from "./contextMenu.js";
 
 defineOptions({ inheritAttrs: false });
 
@@ -14,13 +17,15 @@ const props = defineProps({
   minWidth: { type: Number, default: null },
   initialIndex: { type: Number, default: -1 },
   anchor: { type: Object, default: null },
+  context: { type: Object, default: null },
 });
 const emit = defineEmits(["select", "dismiss"]);
 
 const { t } = useLocale("wgui", "controls");
-const menu = ref(null);
-const position = ref(null);
-const activeIndex = ref(-1);
+const popupRef = ref(null);
+const values = shallowReactive(new Map());
+const subscriptions = new Map();
+provide("titleBarValues", values);
 
 const normalized = computed(() => normalizeMenuItems(props.items));
 const hostDocument = computed(() => {
@@ -29,31 +34,54 @@ const hostDocument = computed(() => {
   return props.target?.document ?? document;
 });
 const owner = computed(() => props.target?.closest?.("[data-wgui-package]") ?? null);
+const entryContext = computed(() => ({
+  ready: client.getState().connected,
+  ...(props.context ?? {}),
+}));
 
-function fit() {
-  if (!menu.value) return;
-  const doc = menu.value.ownerDocument;
-  const rect = menu.value.getBoundingClientRect();
-  const viewport = { width: doc.documentElement.clientWidth, height: doc.documentElement.clientHeight };
-  const next = placeMenu(props.x, props.y, rect, viewport);
-  if (next.left !== position.value?.left || next.top !== position.value?.top) position.value = next;
+function parameterIds(items, ids = new Set()) {
+  for (const item of items) {
+    if (item.kind === "group") parameterIds(item.items, ids);
+    else if ((item.kind === "choice" || item.kind === "toggle") && item.export != null) ids.add(item.export);
+    else if (item.kind === "action" && item.enabledBy != null) ids.add(item.enabledBy);
+  }
+  return ids;
 }
 
-function activate(item) {
-  if (!item || item.separator || item.disabled) return;
-  emit("select", item);
-  emit("dismiss", "select");
-  item.action?.();
-}
+watch(normalized, (items) => {
+  const ids = parameterIds(items);
+  for (const [id, stop] of subscriptions) {
+    if (ids.has(id)) continue;
+    stop();
+    subscriptions.delete(id);
+    values.delete(id);
+  }
+  for (const id of ids) {
+    if (subscriptions.has(id)) continue;
+    subscriptions.set(id, client.watch(id, (value, link) => values.set(id, { value, link })));
+  }
+}, { immediate: true });
+
+onBeforeUnmount(() => {
+  for (const stop of subscriptions.values()) stop();
+  subscriptions.clear();
+});
 
 function handleOutside(event) {
+  const el = popupRef.value?.el;
   const path = event.composedPath();
-  if (!menu.value || path.includes(menu.value)) return;
+  if (!el || path.includes(el)) return;
   if (props.anchor && path.includes(props.anchor)) return;
   emit("dismiss", "outside");
 }
 
 function handleKeys(event) {
+  const el = popupRef.value?.el;
+  const doc = hostDocument.value;
+  if (!el || !doc) return;
+  const inMenu = doc.activeElement?.closest?.(".titlebar-menu-list");
+  if (inMenu && el.contains(inMenu)) return;
+
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopPropagation();
@@ -64,37 +92,26 @@ function handleKeys(event) {
     emit("dismiss", "tab");
     return;
   }
-  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+  if (event.key === "ArrowDown" || event.key === "Home") {
     event.preventDefault();
     event.stopPropagation();
-    activeIndex.value = nextMenuIndex(normalized.value, activeIndex.value, event.key === "ArrowDown" ? 1 : -1);
+    popupRef.value?.focusEdge(1);
     return;
   }
-  if (event.key === "Home" || event.key === "End") {
+  if (event.key === "ArrowUp" || event.key === "End") {
     event.preventDefault();
     event.stopPropagation();
-    activeIndex.value = boundaryMenuIndex(normalized.value, event.key === "End");
-    return;
-  }
-  if ((event.key === "Enter" || event.key === " ") && activeIndex.value >= 0) {
-    event.preventDefault();
-    event.stopPropagation();
-    activate(normalized.value[activeIndex.value]);
+    popupRef.value?.focusEdge(-1);
   }
 }
 
-watch([() => props.x, () => props.y, normalized, () => props.initialIndex], () => {
-  const candidate = normalized.value[props.initialIndex];
-  activeIndex.value = candidate && !candidate.separator && !candidate.disabled ? props.initialIndex : -1;
-  position.value = null;
-  void nextTick(fit);
-}, { immediate: true });
+watch([() => props.x, () => props.y, normalized, () => props.initialIndex], async () => {
+  await nextTick();
+  popupRef.value?.fit?.();
+  if (props.initialIndex >= 0) popupRef.value?.focusIndex(props.initialIndex);
+}, { immediate: true, flush: "post" });
 
-watch(activeIndex, () => {
-  menu.value?.querySelector?.(".wgui-context-menu-item.active")?.scrollIntoView?.({ block: "nearest" });
-}, { flush: "post" });
-
-watch([menu, hostDocument], ([element, doc], _, onCleanup) => {
+watch([() => popupRef.value?.el, hostDocument], ([element, doc], _, onCleanup) => {
   if (!element || !doc) return;
   const view = doc.defaultView;
   const dismissResize = () => emit("dismiss", "resize");
@@ -104,11 +121,7 @@ watch([menu, hostDocument], ([element, doc], _, onCleanup) => {
   view?.addEventListener("keydown", handleKeys, true);
   view?.addEventListener("blur", dismissBlur);
   view?.addEventListener("resize", dismissResize);
-  const observer = view ? new view.ResizeObserver(fit) : null;
-  observer?.observe(element, { box: "border-box" });
-  void nextTick(fit);
   onCleanup(() => {
-    observer?.disconnect();
     view?.removeEventListener("pointerdown", handleOutside, true);
     if (view && view !== window) window.removeEventListener("pointerdown", handleOutside, true);
     view?.removeEventListener("keydown", handleKeys, true);
@@ -116,45 +129,38 @@ watch([menu, hostDocument], ([element, doc], _, onCleanup) => {
     view?.removeEventListener("resize", dismissResize);
   });
 }, { flush: "post" });
+
+function handleDone(item) {
+  if (item) emit("select", item);
+  emit("dismiss", "select");
+}
 </script>
 
 <template>
   <Teleport :to="hostDocument.body">
-    <div
-      ref="menu"
+    <TitleBarPopup
+      ref="popupRef"
       v-bind="$attrs"
       class="wgui-context-menu"
+      :anchor="anchor"
+      :x="x"
+      :y="y"
+      :min-width="minWidth"
+      :label="label || t('context_menu.aria')"
       :data-wgui-package="owner?.dataset.wguiPackage"
       :data-wgui-panel="owner?.dataset.wguiPanel"
-      role="menu"
-      :aria-label="label || t('context_menu.aria')"
-      :style="[
-        position ? { left: `${position.left}px`, top: `${position.top}px` } : { left: `${x}px`, top: `${y}px`, visibility: 'hidden' },
-        minWidth ? { '--wgui-context-menu-min-width': `${minWidth}px` } : null,
-      ]"
       @mousedown.prevent
       @contextmenu.prevent.stop
+      @back="emit('dismiss', 'escape')"
+      @dismiss="emit('dismiss', 'outside')"
     >
-      <template v-for="(item, index) in normalized" :key="item.id ?? `${index}-${item.label ?? 'sep'}`">
-        <div v-if="item.separator" class="wgui-context-menu-separator" role="separator" />
-        <button
-          v-else
-          type="button"
-          class="wgui-context-menu-item"
-          :class="{ active: index === activeIndex, danger: item.danger }"
-          :role="item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'"
-          tabindex="-1"
-          :disabled="item.disabled"
-          :aria-disabled="item.disabled || undefined"
-          :aria-checked="item.checked === undefined ? undefined : Boolean(item.checked)"
-          @pointerenter="activeIndex = item.disabled ? -1 : index"
-          @pointerleave="activeIndex === index && (activeIndex = -1)"
-          @click="activate(item)"
-        >
-          <span class="wgui-context-menu-label">{{ item.label }}</span>
-          <span v-if="item.shortcut" class="wgui-context-menu-shortcut">{{ item.shortcut }}</span>
-        </button>
-      </template>
-    </div>
+      <TitleBarEntry
+        v-for="(item, index) in normalized"
+        :key="item.id ?? `${index}-${item.label ?? 'sep'}`"
+        :entry="item"
+        :context="entryContext"
+        @done="handleDone"
+      />
+    </TitleBarPopup>
   </Teleport>
 </template>

@@ -181,6 +181,7 @@ onBeforeUnmount(detachOutside);
             @keydown.right.stop.prevent="openSubmenu(u)"
           >
             <span>{{ u.display }}</span>
+            <span v-if="selected.base === u.symbol && selected.prefix" class="titlebar-choice-value">{{ selected.symbol }}</span>
             <ChevronRight :size="13" aria-hidden="true" />
           </button>
           <button

@@ -903,6 +903,7 @@ args = ["$selectedPath"]
     const auto hello = waitReply(1);
     REQUIRE(hello.at("ok") == true);
     const auto& snap = hello.at("result").at("snapshot");
+    CHECK(snap.at("contextMenus").is_object());
     REQUIRE(snap.at("windowBar").is_object());
     CHECK(snap.at("windowBar").at("zones").at("right").size() == 1);
     CHECK(snap.at("windowBar").at("zones").at("right")[0].at("tone") == "danger");
@@ -1267,15 +1268,97 @@ TEST(Wgui_BridgeTraceParamLinkHandlesStringsCoercionAndComponents, Lattice::Fixt
     REQUIRE(nodeReply.at("ok") == true);
 
     std::unordered_map<std::string, std::string> states;
+    std::unordered_map<std::string, std::string> paths;
     for (const auto& entry : nodeReply.at("result").at("exports")) {
+        if (entry.contains("path")) paths[entry.at("name").get<std::string>()] = entry.at("path").get<std::string>();
         if (entry.contains("link") && !entry.at("link").is_null())
             states[entry.at("name").get<std::string>()] = entry.at("link").at("through").at("state").get<std::string>();
     }
+    const std::string expectedPrefix = '/' + Lattice::TreeView{runtime.nodes}.label(dstBuild.id()) + '/';
+    CHECK(paths.at("color") == expectedPrefix + "color");
+    CHECK(paths.at("stepF") == expectedPrefix + "stepF");
     CHECK(states.at("color") == "ready");
     CHECK(states.at("stepF") == "ready");
     CHECK(states.at("posX") == "ready");
     CHECK(states.at("bounded") == "stale");
 
     peer.socket.stop();
+    runtime.nodes.ops.destroyBranch(rootId);
+}
+
+TEST(Wgui_BarCatalogContextScopeAndBindForwarding, Lattice::Fixture) {
+    Lattice::Context runtime;
+    const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
+    const auto wguiId = runtime.nodes.factory.folder(rootId, "Wgui");
+    const auto toolsId = runtime.nodes.factory.folder(rootId, "Tools");
+    bool flag = true;
+    {
+        ::NodeBuild build{toolsId, runtime.nodes};
+        build.action<std::string>("run", [](Lattice::ActionContext&, const std::string&) {}, {"path"});
+        build.param("flag", flag);
+    }
+
+    BarTempDir dir("context-bars");
+    BarTestIO files;
+    dir.write("pkg/context.toml", R"(
+[context.param.copy-path]
+order = 1
+command = "copy_path"
+bind = "copy_path"
+label = "context.copy_path"
+locale = "lattice-wgui.inspector"
+
+[context.param.sep]
+order = 2
+kind = "separator"
+
+[context.param.extras]
+kind = "menu"
+order = 3
+label = "Extras"
+
+[context.param.toggle-flag]
+menu = "extras"
+order = 1
+toggle = "/Tools/flag"
+bind = "toggle_flag"
+label = "Flag"
+
+[context.param.deep]
+kind = "menu"
+menu = "extras"
+order = 2
+label = "Deep"
+
+[context.param.run-tool]
+menu = "extras/deep"
+order = 1
+action = "/Tools/run"
+args = ["$exportPath"]
+bind = "run_tool"
+label = "Run"
+)");
+
+    Wgui::BarCatalog catalog(files.io, {dir.root / "pkg"});
+    const auto contexts = catalog.projectContexts(runtime.nodes, wguiId, nlohmann::json::array());
+    REQUIRE(contexts.contains("param"));
+    const auto& paramMenu = contexts.at("param");
+    REQUIRE(paramMenu.size() == 3);
+    CHECK(paramMenu[0].at("kind") == "command");
+    CHECK(paramMenu[0].at("command") == "copy_path");
+    CHECK(paramMenu[0].at("bind") == "copy_path");
+    CHECK(paramMenu[1].at("kind") == "separator");
+    CHECK(paramMenu[2].at("kind") == "group");
+    CHECK(paramMenu[2].at("submenu") == true);
+    REQUIRE(paramMenu[2].at("items").size() == 2);
+    CHECK(paramMenu[2].at("items")[0].at("kind") == "toggle");
+    CHECK(paramMenu[2].at("items")[0].at("bind") == "toggle_flag");
+    const auto& deep = paramMenu[2].at("items")[1];
+    CHECK(deep.at("kind") == "group");
+    CHECK(deep.at("submenu") == true);
+    CHECK(deep.at("items")[0].at("kind") == "action");
+    CHECK(deep.at("items")[0].at("bind") == "run_tool");
+    CHECK(deep.at("items")[0].at("args") == nlohmann::json::array({"$exportPath"}));
+
     runtime.nodes.ops.destroyBranch(rootId);
 }

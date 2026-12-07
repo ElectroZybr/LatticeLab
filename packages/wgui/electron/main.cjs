@@ -1,5 +1,5 @@
 // Electron main process of Wgui: the local workspace pages under their own origin, no remote content.
-const { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, session, sharedTexture } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, screen, session, sharedTexture } = require("electron");
 const fs = require("fs");
 const path = require("path");
 const { pathToFileURL } = require("url");
@@ -58,6 +58,10 @@ ipcMain.on("wgui-window-name", (event, name) => BrowserWindow.fromWebContents(ev
 const EditActions = new Set(["cut", "copy", "paste", "selectAll"]);
 ipcMain.on("wgui-edit", (event, action) => {
   if (EditActions.has(action)) event.sender[action]();
+});
+ipcMain.handle("wgui-clipboard-read", () => clipboard.readText());
+ipcMain.handle("wgui-clipboard-write", (_, text) => {
+  clipboard.writeText(String(text ?? ""));
 });
 
 function onScreen(x, y, width) {

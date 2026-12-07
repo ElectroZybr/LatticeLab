@@ -1,5 +1,6 @@
 import { shallowRef } from "vue";
 import {
+  findContextCommand,
   isContextMenuOpen,
   isEditableElement,
   isTerminalElement,
@@ -15,6 +16,8 @@ export const DefaultWebBinds = Object.freeze({
   copy: "Mod+KeyC",
   paste: "Mod+KeyV",
   select_all: "Mod+KeyA",
+  copy_path: "Mod+Shift+KeyC",
+  paste_link: "Mod+Shift+KeyV",
   focus_left: "Alt+ArrowLeft",
   focus_right: "Alt+ArrowRight",
   focus_up: "Alt+ArrowUp",
@@ -27,6 +30,7 @@ export const DefaultWebBinds = Object.freeze({
 });
 
 export const WebEditVerbs = Object.freeze(["cut", "copy", "paste", "select_all"]);
+export const WebContextVerbs = Object.freeze(["copy_path", "paste_link"]);
 export const WebNavVerbs = Object.freeze([
   "focus_left", "focus_right", "focus_up", "focus_down",
   "focus_next_panel", "focus_prev_panel", "next_tab", "prev_tab", "focus_search",
@@ -155,7 +159,7 @@ export function effectiveBind(verb) {
 export function hasRuntimeKeyBind(event, view = event?.view) {
   const mac = isMac(view);
   for (const [verb, expression] of routerBinds.value) {
-    if (WebEditVerbs.includes(verb) || WebNavVerbs.includes(verb)) continue;
+    if (WebEditVerbs.includes(verb) || WebContextVerbs.includes(verb) || WebNavVerbs.includes(verb)) continue;
     if (matchesExpression(event, expression, { mac })) return true;
   }
   return false;
@@ -193,6 +197,24 @@ function handleWebKeydown(event, onAction) {
     return;
   }
   if (terminal) return;
+  if (matchesExpression(event, effectiveBind("copy_path"), { mac })) {
+    const found = findContextCommand(event.target, ["copy_axis_path", "copy_path"]);
+    if (found) {
+      found.command.run();
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+  }
+  if (matchesExpression(event, effectiveBind("paste_link"), { mac })) {
+    const found = findContextCommand(event.target, ["paste_link"]);
+    if (found) {
+      found.command.run();
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+  }
   const doc = event.target?.ownerDocument ?? view?.document ?? null;
   const editable = isEditableElement(event.target);
   const state = selectionState(event.target, editable, doc);

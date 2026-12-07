@@ -6,7 +6,7 @@ export const panel = { kind: "tree", group: "navigation", title: "Tree", icon: F
 
 <script setup>
 import { computed, ref } from "vue";
-import { client, Select, useClient, useLocale, useRowNavigation } from "wgui";
+import { client, Select, useClient, useContextTarget, useLocale, useRowNavigation, writeClipboardText } from "wgui";
 import { inspectNode } from "./inspect.js";
 
 const state = useClient();
@@ -203,6 +203,35 @@ function choose(param, value) {
     (failure) => (choiceError.value = failure.message),
   );
 }
+
+function nodePathOf(id) {
+  if (id === null || id === undefined) return "";
+  const byId = new Map(state.value.nodes.map((node) => [node.id, node]));
+  const parts = [];
+  for (let node = byId.get(id); node && node.depth > 0; node = byId.get(node.parent)) {
+    const label = node.type ? (node.name ? `${node.type}:${node.name}` : node.type) : node.name;
+    parts.push(label);
+  }
+  return parts.length ? `/${parts.reverse().join("/")}` : "/";
+}
+
+useContextTarget(list, "node", ({ target }) => {
+  const rowEl = target?.closest?.("[data-node-id]");
+  if (!rowEl) return null;
+  const nodeId = Number(rowEl.dataset.nodeId);
+  const nodePath = nodePathOf(nodeId);
+  const view = list.value?.ownerDocument?.defaultView ?? globalThis.window;
+  return {
+    nodeId,
+    nodePath,
+    commands: {
+      copy_path: {
+        hidden: !nodePath,
+        run: () => void writeClipboardText(nodePath, view),
+      },
+    },
+  };
+});
 </script>
 
 <template>

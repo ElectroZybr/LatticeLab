@@ -259,7 +259,8 @@ Bridge держит по узлу `PanelView:<пакет::панель>` под 
 
 - `window.<имя|default>`: шапка окна (`window.default` задаёт общие кнопки управления окном в [window.toml](config/wgui/bars/window.toml) и используется в `tab-window-controls`; при потере связи с runtime остаётся локальный запасной вариант);
 - `panel.<kind>`: шапка активной панели указанного вида (например, `panel.terminal`);
-- `group.<имя>`: шапка конкретной группы вкладок.
+- `group.<имя>`: шапка конкретной группы вкладок;
+- `context.<цель>`: контекстное меню для области интерфейса (например, `editable`, `selection`, `tab`, `param`, `action`, `node`).
 
 ```toml
 [window.main.file]
@@ -288,11 +289,13 @@ locale = "wgui.shell"
 Поля элемента:
 - `zone`: `"left"`, `"center"` или `"right"` (по умолчанию для `window.*` — `"left"` при наличии `menu` или `kind = "menu"`, иначе `"center"`; для `panel.*` и `group.*` — `"right"`).
 - `menu`: путь подменю через `/` (например, `"file"`, `"view/appearance"`, `"workspace/appearance/snippets"`); пустые меню и подменю скрываются.
-- `kind = "menu"`: настройка верхней категории или подменю (`zone`, `order`, `label`, `locale`).
+- `kind = "menu"` / `kind = "separator"`: настройка верхней категории или подменю (`zone`, `order`, `label`, `locale`) либо разделитель.
 - `order`: целочисленный порядок сортировки внутри зоны/меню (по умолчанию `0`, затем категория → элемент → виджет → `id`).
 - `enabled`: `false` отключает элемент в текущем или более высоком слое; `when` — условие по пути в дереве (узел, действие или непустой/истинный параметр).
+- `bind`: имя действия роутера (`Wgui/binds`) для живого отображения горячей клавиши в меню и подсказках.
 - Полезная нагрузка (одно из полей):
-  - `action` (+ необязательные `args`, `enabledBy`, `icon`, `tone = "danger"`); в `args` подставляются `$window`, `$group`, `$panel`, `$kind`, `$selected`, `$selectedPath`; `icon` принимает любой ключ из каталога иконок (см. ниже) или kebab-case имя иконки Lucide;
+  - `action` (+ необязательные `args`, `enabledBy`, `icon`, `tone = "danger"`); в `args` подставляются `$window`, `$group`, `$panel`, `$kind`, `$selected`, `$selectedPath`, а в контекстном меню также `$exportPath`, `$axisPath`, `$exportId`, `$exportName`, `$nodePath`, `$nodeId`; `icon` принимает любой ключ из каталога иконок (см. ниже) или kebab-case имя иконки Lucide;
+  - `command`: клиентская команда контекстного меню (обработчики регистрируются через `useContextTarget` / `registerContextMenu`);
   - `choice`: строковый параметр со списком `choices` (прямым или через ссылку);
   - `toggle`: одиночный `bool`-параметр;
   - `toggles`: путь к узлу, все независимые `bool`-параметры которого без `choices` попадают в группу;

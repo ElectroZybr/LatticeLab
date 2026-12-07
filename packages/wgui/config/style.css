@@ -74,6 +74,9 @@
   .titlebar-menu-action { display: flex; }
   .titlebar-menu-action > button:first-child { flex: 1; min-inline-size: 0; }
   .titlebar-menu-action > .titlebar-menu-add { flex: 0 0 28px; justify-content: center; }
+  .titlebar-menu-item-label { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .titlebar-menu-shortcut { flex: none; margin-inline-start: auto; padding-inline-start: 16px; }
+  .titlebar-menu-separator { flex: none; height: 1px; }
   .titlebar-menu-list :is(.titlebar-submenu-trigger > svg, .wgui-switch) { margin-inline-start: auto; flex: none; }
   :is(.titlebar-submenu-trigger, .titlebar-menu-choice) > span {
     min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -105,7 +108,7 @@
   /* The scene under the grid gets the pointer through the empty places: only panels, sashes and menus take it. */
   .layered:not(.dragging) .stage,
   .layered:not(.dragging) :is(.dock, .dv-popout-window), .layered:not(.dragging) :is(.dock, .dv-popout-window) * { pointer-events: none; }
-  .layered:not(.dragging) :is(.dock, .dv-popout-window) :is(.dv-groupview, .dv-groupview *, .dv-sash, .dv-resize-container, .dv-resize-container *, .dv-context-menu, .dv-context-menu *) { pointer-events: auto; }
+  .layered:not(.dragging) :is(.dock, .dv-popout-window) :is(.dv-groupview, .dv-groupview *, .dv-sash, .dv-resize-container, .dv-resize-container *) { pointer-events: auto; }
 
   /* The sash stays easy to grab; only a thin line in its middle lights up. */
   .dv-sash:not(.dv-disabled)::after { content: ""; position: absolute; }
@@ -247,11 +250,10 @@
   .floating-panel-header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .floating-panel-attach { flex: none; display: grid; place-items: center; cursor: pointer; }
   .wgui-context-menu {
-    position: fixed; z-index: 10000; display: flex; flex-direction: column;
-    min-width: min(max(172px, var(--wgui-context-menu-min-width, 0px)), calc(100vw - 8px));
-    max-width: calc(100vw - 8px); max-height: min(280px, 50vh); overflow: auto;
-    box-sizing: border-box; pointer-events: auto; user-select: none;
+    max-width: calc(100vw - 8px); max-height: min(320px, calc(100vh - 8px));
+    user-select: none;
   }
+  .wgui-context-menu:popover-open { display: flex; flex-direction: column; }
   .wgui-context-menu-item {
     display: flex; align-items: center; gap: 8px; width: 100%; min-height: var(--list-row-height);
     box-sizing: border-box; text-align: start; white-space: nowrap;

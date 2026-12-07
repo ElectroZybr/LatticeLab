@@ -24,6 +24,17 @@ test("resolveActionArgs substitutes header and selection placeholders while keep
     7,
     true,
   ]);
+  assert.deepEqual(
+    resolveActionArgs(["$exportPath", "$axisPath", "$exportId", "$exportName", "$nodePath", "$nodeId"], {
+      exportPath: "/Scene/cam",
+      axisPath: "/Scene/cam.x",
+      exportId: 12,
+      exportName: "cam",
+      nodePath: "/Scene",
+      nodeId: 3,
+    }),
+    ["/Scene/cam", "/Scene/cam.x", 12, "cam", "/Scene", 3],
+  );
   assert.deepEqual(resolveActionArgs(undefined, context), []);
   assert.deepEqual(resolveActionArgs(["$selectedPath"], {}), [""]);
 });

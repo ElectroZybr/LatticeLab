@@ -1591,6 +1591,7 @@ struct Bridge::State {
             std::optional<ReferenceCounts> counts;
             for (auto& entry : description.at("exports")) {
                 const auto exportId = entry.at("id").get<Lattice::ExportId>();
+                entry["path"] = exportPath(exportId);
                 if (entry.at("kind") != "param") continue;
                 if (!entry.at("link").is_null()) entry["link"] = describeLink(exportId);
                 if (const auto count = referenceCount(exportId, counts); count > 0) entry["referenceCount"] = count;
@@ -2070,6 +2071,8 @@ struct Bridge::State {
         auto panels = panelTree(groups, &panelViews);
         auto windows = windowStates(panelViews);
         auto panelBarsJson = bars ? bars->projectPanels(nodes, instances.id(), panelViews, linkDesc) : json::object();
+        auto contextMenusJson =
+            bars ? bars->projectContexts(nodes, instances.id(), panelViews, linkDesc) : json::object();
         auto defaultWindowBar =
             bars ? bars->project(nodes, instances.id(), "window", "default", panelViews, linkDesc) : json(nullptr);
         json next{{"nodes", std::move(tree)},
@@ -2077,6 +2080,7 @@ struct Bridge::State {
                   {"panels", std::move(panels)},
                   {"panelViews", std::move(panelViews)},
                   {"panelBars", std::move(panelBarsJson)},
+                  {"contextMenus", std::move(contextMenusJson)},
                   {"windowBar", std::move(defaultWindowBar)},
                   {"selectedPath", selectedPath()},
                   {"windows", std::move(windows)},

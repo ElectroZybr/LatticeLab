@@ -200,7 +200,7 @@
 :is(:scope.unit-menu-list, .unit-menu-list) .unit-option-name {
   margin-inline-start: auto; padding-inline-start: 12px; color: var(--text-muted); font-size: 11px;
 }
-:is(:scope.unit-menu-list, .unit-menu-list) .unit-menu-sep { height: 1px; margin: 2px 0; background: var(--border); }
+:is(:scope.unit-menu-list, .unit-menu-list) .unit-menu-sep { height: 1px; background: var(--border); }
 .row .value > .param-unit-badge,
 .inspector-params .value > .param-locked-value {
   box-sizing: border-box; display: block; min-inline-size: 0; height: var(--control-height);

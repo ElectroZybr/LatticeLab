@@ -25,10 +25,18 @@ empty_exports = "У узла нет доступных настроек и де�
 "param.allowed_range" = "Допустимый диапазон {min}…{max}"
 "param.error.linked_out_of_range" = "Значение связанного параметра выходит за новые границы"
 "param.error.rebind_or_unlink" = "Укажите новый путь ссылки или отвяжите параметр"
+"param.error.clipboard_not_path" = "В буфере обмена нет пути экспорта"
+"param.error.clipboard_unavailable" = "Не удалось прочитать буфер обмена"
 "param.unlink" = "Отвязать и оставить текущее значение"
 "param.revert" = "Вернуть значение из конфига: {value}"
 "param.numeric_settings" = "Настройки числового редактора"
 "param.expected" = "ожидается: {list}"
+
+"context.copy_path" = "Копировать путь"
+"context.copy_axis_path" = "Копировать путь (.{axis})"
+"context.paste_link" = "Вставить ссылку"
+"context.go_to_source" = "Перейти к источнику"
+"context.unlink" = "Отвязать"
 
 "references.show" = "Показать ссылки ({count})"
 "references.title" = "Ссылки на {name}"

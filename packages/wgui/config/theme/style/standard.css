@@ -138,6 +138,10 @@
     outline: 1px solid var(--accent); outline-offset: -1px;
   }
   .titlebar-menu-label { padding: 5px 9px 3px; color: var(--text-muted); }
+  .titlebar-menu-list > :not(.titlebar-menu-separator) + .titlebar-menu-section,
+  .titlebar-menu-list > .titlebar-menu-section + :not(.titlebar-menu-section, .titlebar-menu-separator) {
+    border-top: 1px solid var(--border);
+  }
   .titlebar-menu-error { padding: 4px 9px; color: var(--danger); }
   .window-controls button { color: var(--text-secondary); }
   .window-controls button:hover { background: var(--bg-tertiary); color: var(--text); }
@@ -166,12 +170,8 @@
     --dv-drag-over-border-color: var(--accent);
     --dv-icon-hover-background-color: var(--accent-dim);
     --dv-floating-border: 1px solid var(--border);
-    --dv-context-menu-background-color: var(--bg-tertiary);
-    --dv-context-menu-color: var(--text);
   }
   .workspace:not(.layered) .dock { background: var(--bg-secondary); }
-  .dv-context-menu { border-color: var(--border); }
-  .dv-context-menu-separator { background: var(--border); }
   .dv-sash:not(.dv-disabled)::after { background: transparent; transition: background 0.1s; }
   .dv-sash:not(.dv-disabled):hover::after { background: var(--accent); transition-delay: 0.25s; }
   .dv-sash:not(.dv-disabled):active::after { background: var(--accent); transition-delay: 0s; }
@@ -355,13 +355,17 @@
     background: var(--bg-secondary); border-bottom: 1px solid var(--border);
     font-size: 12px; color: var(--text-secondary);
   }
-  :where(:root:not([data-input-mode="keyboard"])) .wgui-context-menu-item.danger:hover:not(:disabled),
+  :where(:root:not([data-input-mode="keyboard"])) :is(.wgui-context-menu-item, .titlebar-menu-list button).danger:hover:not(:disabled),
+  :where(:root[data-input-mode="keyboard"]) .titlebar-menu-list button.danger:focus:not(:disabled),
   .wgui-context-menu-item.danger.active:not(:disabled) {
     background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger);
   }
+  .titlebar-menu-list button:disabled,
   .wgui-context-menu-item:disabled { opacity: 0.45; }
+  .titlebar-menu-shortcut,
   .wgui-context-menu-shortcut { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-  .wgui-context-menu-separator { margin: 2px 0; background: var(--border); }
+  .titlebar-menu-separator,
+  .wgui-context-menu-separator { background: var(--border); }
   @media (forced-colors: active) {
     .number-slider, .number-slider:hover {
       --range-thumb-color: Highlight;

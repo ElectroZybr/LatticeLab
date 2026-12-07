@@ -139,10 +139,36 @@ struct MenuNode {
     std::vector<RankedItem> items;
 };
 
-json buildGroupJson(const std::string& idPrefix, const MenuNode& group, bool isCategory) {
+void attachBind(json& obj, const json& fields) {
+    if (const auto bind = textField(fields, "bind"); !bind.empty()) obj["bind"] = bind;
+}
+
+MenuNode* ensureMenuChain(std::map<std::string, std::unique_ptr<MenuNode>, std::less<>>& topMenus,
+                          const std::vector<std::string>& parts) {
+    if (parts.empty()) return nullptr;
+    auto& top = topMenus[parts.front()];
+    if (!top) top = std::make_unique<MenuNode>(MenuNode{.name = parts.front()});
+    MenuNode* current = top.get();
+    for (size_t i = 1; i < parts.size(); ++i) {
+        auto& child = current->submenus[parts[i]];
+        if (!child) child = std::make_unique<MenuNode>(MenuNode{.name = parts[i]});
+        current = child.get();
+    }
+    return current;
+}
+
+void applyMenuFields(MenuNode& menu, const json& fields, int64_t order) {
+    menu.order = order;
+    menu.hasOrder = true;
+    if (const auto label = textField(fields, "label"); !label.empty()) menu.label = label;
+    if (const auto locale = textField(fields, "locale"); !locale.empty()) menu.locale = locale;
+    if (const auto icon = textField(fields, "icon"); !icon.empty()) menu.icon = icon;
+}
+
+json buildGroupJson(const std::string& idPrefix, const MenuNode& group, bool isCategory, bool asSubmenu = false) {
     std::vector<RankedItem> combined = group.items;
     for (const auto& [name, sub] : group.submenus) {
-        if (auto built = buildGroupJson(idPrefix + "/" + name, *sub, false); !built.is_null())
+        if (auto built = buildGroupJson(idPrefix + "/" + name, *sub, false, asSubmenu); !built.is_null())
             combined.push_back({sub->order, 0, name, std::move(built)});
     }
     if (combined.empty()) return nullptr;
@@ -156,7 +182,7 @@ json buildGroupJson(const std::string& idPrefix, const MenuNode& group, bool isC
                 {"label", group.label.empty() ? "menu." + group.name : group.label},
                 {"locale", group.locale.empty() ? "wgui.shell" : group.locale},
                 {"fallback", group.name},
-                {"submenu", false},
+                {"submenu", asSubmenu},
                 {"items", std::move(items)}};
     if (!group.icon.empty()) result["icon"] = group.icon;
     return result;
@@ -187,12 +213,35 @@ json projectAction(const std::string& itemId, const std::string& key, const json
                 {"locale", textField(fields, "locale")},
                 {"icon", textField(fields, "icon")}};
     if (const auto tone = textField(fields, "tone"); !tone.empty()) button["tone"] = tone;
+    attachBind(button, fields);
     if (!args.empty()) button["args"] = std::move(args);
     if (const auto enabledBy = textField(fields, "enabledBy"); !enabledBy.empty()) {
         const auto flag = resolveExport(tree, exports, wguiId, enabledBy, Lattice::ExportKind::Param);
         button["enabledBy"] = flag == Lattice::InvalidExportId ? json(nullptr) : json(flag);
     }
     return button;
+}
+
+json projectCommand(const std::string& itemId, const std::string& key, const json& fields) {
+    const auto command = textField(fields, "command");
+    if (command.empty()) return nullptr;
+
+    json args = json::array();
+    if (const auto argsIt = fields.find("args"); argsIt != fields.end()) {
+        if (!argsIt->is_array()) return nullptr;
+        args = *argsIt;
+    }
+
+    auto label = textField(fields, "label", key);
+    if (label.empty()) label = key;
+    json item{{"id", itemId},       {"kind", "command"},
+              {"command", command}, {"label", std::move(label)},
+              {"fallback", key},    {"locale", textField(fields, "locale")}};
+    if (const auto icon = textField(fields, "icon"); !icon.empty()) item["icon"] = icon;
+    if (const auto tone = textField(fields, "tone"); !tone.empty()) item["tone"] = tone;
+    attachBind(item, fields);
+    if (!args.empty()) item["args"] = std::move(args);
+    return item;
 }
 
 json projectChoice(const std::string& itemId, const std::string& key, const json& fields, const Lattice::TreeView& tree,
@@ -212,12 +261,14 @@ json projectChoice(const std::string& itemId, const std::string& key, const json
     if (options.empty()) return nullptr;
     auto label = textField(fields, "label", key);
     if (label.empty()) label = key;
-    return {{"id", itemId},
-            {"export", paramId},
-            {"kind", "choice"},
-            {"label", std::move(label)},
-            {"locale", textField(fields, "locale")},
-            {"choices", std::move(options)}};
+    json item{{"id", itemId},
+              {"export", paramId},
+              {"kind", "choice"},
+              {"label", std::move(label)},
+              {"locale", textField(fields, "locale")},
+              {"choices", std::move(options)}};
+    attachBind(item, fields);
+    return item;
 }
 
 json projectToggle(const std::string& itemId, const std::string& key, const json& fields, const Lattice::TreeView& tree,
@@ -228,11 +279,13 @@ json projectToggle(const std::string& itemId, const std::string& key, const json
     if (!current || !current->is<bool>()) return nullptr;
     auto label = textField(fields, "label", key);
     if (label.empty()) label = key;
-    return {{"id", itemId},
-            {"export", paramId},
-            {"kind", "toggle"},
-            {"label", std::move(label)},
-            {"locale", textField(fields, "locale")}};
+    json item{{"id", itemId},
+              {"export", paramId},
+              {"kind", "toggle"},
+              {"label", std::move(label)},
+              {"locale", textField(fields, "locale")}};
+    attachBind(item, fields);
+    return item;
 }
 
 std::vector<std::pair<std::string, json>> projectToggles(const std::string& key, const json& fields,
@@ -298,6 +351,50 @@ json projectPanelsMenu(const std::string& itemId, const std::string& key, const 
             {"items", std::move(items)}};
 }
 
+std::vector<RankedItem> projectEntryItems(std::string_view scope, std::string_view target, const std::string& itemKey,
+                                          const json& fields, int64_t order, const Lattice::TreeView& tree,
+                                          const ExportsView& exports, NodeId wguiId, const json& panelViews,
+                                          const BarCatalog::LinkDescription& describeLink, bool allowWidgets) {
+    const std::string itemId = std::format("{}:{}:{}", scope, target, itemKey);
+    const auto kind = textField(fields, "kind");
+    std::vector<RankedItem> produced;
+    if (kind == "separator" || boolField(fields, "separator", false)) {
+        produced.push_back({order, 1, itemKey, {{"id", itemId}, {"kind", "separator"}}});
+    } else if (fields.contains("command")) {
+        if (auto cmd = projectCommand(itemId, itemKey, fields); !cmd.is_null())
+            produced.push_back({order, 1, itemKey, std::move(cmd)});
+    } else if (fields.contains("action")) {
+        if (auto btn = projectAction(itemId, itemKey, fields, tree, exports, wguiId); !btn.is_null())
+            produced.push_back({order, 1, itemKey, std::move(btn)});
+    } else if (fields.contains("choice")) {
+        if (auto item = projectChoice(itemId, itemKey, fields, tree, exports, wguiId, describeLink); !item.is_null())
+            produced.push_back({order, 1, itemKey, std::move(item)});
+    } else if (fields.contains("toggle")) {
+        if (auto item = projectToggle(itemId, itemKey, fields, tree, exports, wguiId); !item.is_null())
+            produced.push_back({order, 1, itemKey, std::move(item)});
+    } else if (fields.contains("toggles")) {
+        for (auto& [paramName, item] : projectToggles(itemKey, fields, tree, exports, wguiId))
+            produced.push_back({order, 1, std::format("{}:{}", itemKey, paramName), std::move(item)});
+    } else if (fields.contains("panels")) {
+        if (auto sub = projectPanelsMenu(itemId, itemKey, fields, exports, wguiId, panelViews); !sub.is_null())
+            produced.push_back({order, 0, itemKey, std::move(sub)});
+    } else if (allowWidgets) {
+        if (const auto widgetImpl = textField(fields, "widget"); !widgetImpl.empty()) {
+            if (const auto widget = findCatalogWidget(tree, exports, wguiId, widgetImpl)) {
+                produced.push_back({order,
+                                    2,
+                                    itemKey,
+                                    {{"id", widget->id},
+                                     {"kind", "widget"},
+                                     {"implementation", widgetImpl},
+                                     {"web", widget->web},
+                                     {"widgetKind", widget->kind}}});
+            }
+        }
+    }
+    return produced;
+}
+
 }
 
 BarCatalog::BarCatalog(IOSubsystem& io, std::vector<std::filesystem::path> roots)
@@ -330,7 +427,7 @@ void BarCatalog::loadFiles(const std::vector<FileEntry>& entries) {
             const auto document = io_.read(entry.file);
             const auto jsonDoc = StdIo::toJson(Lattice::Value(document.root()));
             if (!jsonDoc.is_object()) continue;
-            for (const auto scopeName : {"window", "panel", "group"}) {
+            for (const auto scopeName : {"window", "panel", "group", "context"}) {
                 const auto scopeIt = jsonDoc.find(scopeName);
                 if (scopeIt == jsonDoc.end() || !scopeIt->is_object()) continue;
                 auto& scopeMap = next[scopeName];
@@ -415,18 +512,6 @@ json BarCatalog::project(Lattice::NodeSystem& nodes, NodeId wguiId, std::string_
     };
 
     std::map<std::string, std::unique_ptr<MenuNode>, std::less<>> topMenus;
-    const auto ensureMenuChain = [&](const std::vector<std::string>& parts) -> MenuNode* {
-        if (parts.empty()) return nullptr;
-        auto& top = topMenus[parts.front()];
-        if (!top) top = std::make_unique<MenuNode>(MenuNode{.name = parts.front()});
-        MenuNode* current = top.get();
-        for (size_t i = 1; i < parts.size(); ++i) {
-            auto& child = current->submenus[parts[i]];
-            if (!child) child = std::make_unique<MenuNode>(MenuNode{.name = parts[i]});
-            current = child.get();
-        }
-        return current;
-    };
 
     for (const auto& [itemKey, fields] : targetIt->second) {
         if (!boolField(fields, "enabled", true)) continue;
@@ -440,53 +525,19 @@ json BarCatalog::project(Lattice::NodeSystem& nodes, NodeId wguiId, std::string_
         if (kind == "menu") {
             std::vector<std::string> fullPath = menuPath;
             fullPath.push_back(itemKey);
-            if (auto* menu = ensureMenuChain(fullPath)) {
-                menu->order = order;
-                menu->hasOrder = true;
-                if (const auto label = textField(fields, "label"); !label.empty()) menu->label = label;
-                if (const auto locale = textField(fields, "locale"); !locale.empty()) menu->locale = locale;
-                if (const auto icon = textField(fields, "icon"); !icon.empty()) menu->icon = icon;
+            if (auto* menu = ensureMenuChain(topMenus, fullPath)) {
+                applyMenuFields(*menu, fields, order);
                 if (!zone.empty() && bucketOf(zone)) menu->zone = zone;
             }
             continue;
         }
 
         if (zone.empty()) zone = std::string(menuPath.empty() ? defaultItemZone : defaultCategoryZone);
-        const std::string itemId = std::format("{}:{}:{}", scope, target, itemKey);
-
-        std::vector<RankedItem> produced;
-        if (fields.contains("action")) {
-            if (auto btn = projectAction(itemId, itemKey, fields, tree, exports, wguiId); !btn.is_null())
-                produced.push_back({order, 1, itemKey, std::move(btn)});
-        } else if (fields.contains("choice")) {
-            if (auto item = projectChoice(itemId, itemKey, fields, tree, exports, wguiId, describeLink);
-                !item.is_null())
-                produced.push_back({order, 1, itemKey, std::move(item)});
-        } else if (fields.contains("toggle")) {
-            if (auto item = projectToggle(itemId, itemKey, fields, tree, exports, wguiId); !item.is_null())
-                produced.push_back({order, 1, itemKey, std::move(item)});
-        } else if (fields.contains("toggles")) {
-            for (auto& [paramName, item] : projectToggles(itemKey, fields, tree, exports, wguiId))
-                produced.push_back({order, 1, std::format("{}:{}", itemKey, paramName), std::move(item)});
-        } else if (fields.contains("panels")) {
-            if (auto sub = projectPanelsMenu(itemId, itemKey, fields, exports, wguiId, panelViews); !sub.is_null())
-                produced.push_back({order, 0, itemKey, std::move(sub)});
-        } else if (const auto widgetImpl = textField(fields, "widget"); !widgetImpl.empty()) {
-            if (const auto widget = findCatalogWidget(tree, exports, wguiId, widgetImpl)) {
-                produced.push_back({order,
-                                    2,
-                                    itemKey,
-                                    {{"id", widget->id},
-                                     {"kind", "widget"},
-                                     {"implementation", widgetImpl},
-                                     {"web", widget->web},
-                                     {"widgetKind", widget->kind}}});
-            }
-        }
-
+        auto produced = projectEntryItems(scope, target, itemKey, fields, order, tree, exports, wguiId, panelViews,
+                                          describeLink, true);
         if (produced.empty()) continue;
         if (!menuPath.empty()) {
-            if (auto* parent = ensureMenuChain(menuPath)) {
+            if (auto* parent = ensureMenuChain(topMenus, menuPath)) {
                 for (auto& entry : produced) parent->items.push_back(std::move(entry));
             }
             continue;
@@ -531,6 +582,73 @@ json BarCatalog::projectPanels(Lattice::NodeSystem& nodes, NodeId wguiId, const 
     for (const auto& [kind, _] : scopeIt->second) {
         if (auto bar = project(nodes, wguiId, "panel", kind, panelViews, describeLink); !bar.is_null())
             result[kind] = std::move(bar);
+    }
+    return result;
+}
+
+json BarCatalog::projectContext(Lattice::NodeSystem& nodes, NodeId wguiId, std::string_view target,
+                                const json& panelViews, const LinkDescription& describeLink) const {
+    const auto scopeIt = catalog_.find("context");
+    if (scopeIt == catalog_.end()) return nullptr;
+    const auto targetIt = scopeIt->second.find(target);
+    if (targetIt == scopeIt->second.end()) return nullptr;
+
+    const Lattice::TreeView tree{nodes};
+    const ExportsView exports{nodes};
+
+    std::vector<RankedItem> rootItems;
+    std::map<std::string, std::unique_ptr<MenuNode>, std::less<>> topMenus;
+
+    for (const auto& [itemKey, fields] : targetIt->second) {
+        if (!boolField(fields, "enabled", true)) continue;
+        if (!conditionMet(tree, exports, wguiId, textField(fields, "when"))) continue;
+
+        const auto kind = textField(fields, "kind");
+        const auto menuPath = splitMenuPath(textField(fields, "menu"));
+        const auto order = intField(fields, "order", 0);
+
+        if (kind == "menu") {
+            std::vector<std::string> fullPath = menuPath;
+            fullPath.push_back(itemKey);
+            if (auto* menu = ensureMenuChain(topMenus, fullPath)) applyMenuFields(*menu, fields, order);
+            continue;
+        }
+
+        auto produced = projectEntryItems("context", target, itemKey, fields, order, tree, exports, wguiId, panelViews,
+                                          describeLink, false);
+        if (produced.empty()) continue;
+        if (!menuPath.empty()) {
+            if (auto* parent = ensureMenuChain(topMenus, menuPath)) {
+                for (auto& entry : produced) parent->items.push_back(std::move(entry));
+            }
+            continue;
+        }
+        for (auto& entry : produced) rootItems.push_back(std::move(entry));
+    }
+
+    for (const auto& [name, menu] : topMenus) {
+        const std::string catId = std::format("context:{}:menu:{}", target, name);
+        if (auto built = buildGroupJson(catId, *menu, false, true); !built.is_null())
+            rootItems.push_back({menu->order, 0, name, std::move(built)});
+    }
+
+    std::ranges::stable_sort(rootItems, [](const RankedItem& a, const RankedItem& b) {
+        return std::tie(a.order, a.kindRank, a.sortKey) < std::tie(b.order, b.kindRank, b.sortKey);
+    });
+
+    json result = json::array();
+    for (auto& entry : rootItems) result.push_back(std::move(entry.item));
+    return result.empty() ? json(nullptr) : result;
+}
+
+json BarCatalog::projectContexts(Lattice::NodeSystem& nodes, NodeId wguiId, const json& panelViews,
+                                 const LinkDescription& describeLink) const {
+    json result = json::object();
+    const auto scopeIt = catalog_.find("context");
+    if (scopeIt == catalog_.end()) return result;
+    for (const auto& [target, _] : scopeIt->second) {
+        if (auto menu = projectContext(nodes, wguiId, target, panelViews, describeLink); !menu.is_null())
+            result[target] = std::move(menu);
     }
     return result;
 }

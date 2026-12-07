@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowReactive, watch, watchEffect } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowReactive, watch, watchEffect } from "vue";
 import { DockviewVue, getPanelData, themeAbyss } from "dockview-vue";
 import { loadViews, panels, panelsLoaded, PanelMinimum, panelStatuses, panelTitles, setPanelRevealer, titleBarWidgets } from "./registry.js";
 import WindowFrame from "./WindowFrame.vue";
@@ -1027,7 +1027,7 @@ watch(
       watchInput(opened);
       watchWebKeybinds(opened, (verb) => handleNavVerb(verb, opened));
       watchWindowFocus(opened);
-      watchContextMenu(opened, tControls);
+      watchContextMenu(opened, tControls, () => contextMenuOptions(opened));
       opened.addEventListener("keydown", (event) => { const dock = dockFor(opened); if (dock) dock.tearing.value = event.ctrlKey; }, true);
       opened.addEventListener("keyup", (event) => { const dock = dockFor(opened); if (dock) dock.tearing.value = event.ctrlKey; }, true);
       trackWindow(name, opened);
@@ -1122,25 +1122,39 @@ watch([api, localeRevision], ([ready]) => {
   }
 });
 
-// A collapsed group keeps the tabs its strip needs until it opens again.
-function tabMenu({ group, panel }) {
-  const emptySides = ["left", "right", "top", "bottom"].map((side) => ({
-    label: t(`tabs.empty.${side}`),
-    action: () => dockFor(windowOfGroup(group))?.splitEmpty(group, side),
-  }));
-  const detach = { label: t("panel.popout"), action: () => popOut(panel), disabled: !canDetach(panel) };
-  const standard = [detach, "separator", "close", "closeOthers", "separator", ...emptySides];
+function resolveTabContext(tabApi) {
+  const group = tabApi?.group;
+  if (!group) return null;
+  const panel = api.value?.getPanel(tabApi.id) ?? null;
   const current = tabStyles[group.id] ?? { tabs: "standard", edge: "top" };
-  if (current.collapsed) return standard;
-  const item = (label, chosen, tabs, edge) => ({ label: `${chosen ? "✓ " : "\u2003"}${label}`, action: () => applyTabs(group, tabs, edge) });
-  return [
-    ...standard,
-    "separator",
-    ...["standard", "segments", "title", "icons"].map((tabs) => item(t(`tabs.kind.${tabs}`), tabs === current.tabs, tabs, current.edge)),
-    "separator",
-    ...["top", "bottom", "left", "right"].map((edge) => item(t(`tabs.edge.${edge}`), edge === current.edge, current.tabs, edge)),
-  ];
+  const others = group.panels.filter((candidate) => candidate.id !== tabApi.id && !isHole(candidate.id));
+  const styleOptions = ["standard", "segments", "title", "icons"].map((value) => ({ value, label: t(`tabs.kind.${value}`) }));
+  const edgeOptions = ["top", "bottom", "left", "right"].map((value) => ({ value, label: t(`tabs.edge.${value}`) }));
+  return {
+    windowName: nameOfWindow(windowOfGroup(group)) ?? MainWindow,
+    groupName: groupName(group.id) ?? "",
+    panelName: tabApi.id,
+    panelKind: tabApi.component,
+    commands: {
+      popout: { disabled: !panel || !canDetach(panel), run: () => panel && popOut(panel) },
+      close: { run: () => tabApi.close() },
+      close_others: { disabled: !others.length, run: () => others.forEach((other) => other.api.close()) },
+      tabs_style: {
+        hidden: Boolean(current.collapsed),
+        value: current.tabs,
+        choices: styleOptions,
+        run: (tabs) => applyTabs(group, tabs, current.edge),
+      },
+      tabs_edge: {
+        hidden: Boolean(current.collapsed),
+        value: current.edge,
+        choices: edgeOptions,
+        run: (edge) => applyTabs(group, current.tabs, edge),
+      },
+    },
+  };
 }
+provide("resolveTabContext", resolveTabContext);
 
 function applyTabs(group, tabs, edge) {
   styleTabs(group, tabs, edge);
@@ -1529,6 +1543,18 @@ async function handleScreenshotRequest(message) {
     client.request("screenshotResult", { id: message.id, ok: false, error: error?.message ?? String(error) }).catch(() => {});
   }
 }
+function contextMenuOptions(targetView = window) {
+  return {
+    contextMenus: state.value.contextMenus,
+    baseContext: {
+      windowName: nameOfWindow(targetView) ?? MainWindow,
+      selected: state.value.selected,
+      selectedPath: state.value.selectedPath ?? "",
+      ready: Boolean(api.value) && panelsLoaded.value && state.value.connected,
+    },
+  };
+}
+
 const followCtrl = (event) => (areaDock.tearing.value = event.ctrlKey);
 const releaseCtrl = () => (areaDock.tearing.value = false);
 const markUnloading = () => (unloading = true);
@@ -1546,7 +1572,7 @@ onMounted(() => {
   stopSyncBinds = syncRouterBinds(client);
   stopWebKeybinds = watchWebKeybinds(window, (verb) => handleNavVerb(verb, window));
   stopWindowFocus = watchWindowFocus(window);
-  stopContextMenu = watchContextMenu(window, tControls);
+  stopContextMenu = watchContextMenu(window, tControls, () => contextMenuOptions(window));
   window.addEventListener("keydown", followCtrl, true);
   window.addEventListener("keyup", followCtrl, true);
   window.addEventListener("blur", releaseCtrl);
@@ -1590,7 +1616,7 @@ onUnmounted(() => {
       :connection="connection"
     />
     <section ref="stage" class="stage" @pointerdown.capture="areaDock.holdGroups($event)">
-      <DockviewVue class="dock" :theme="theme" dnd-strategy="html5" :dnd-edges="false" :popout-url="popoutUrl" :get-tab-context-menu-items="tabMenu" @ready="api = $event.api">
+      <DockviewVue class="dock" :theme="theme" dnd-strategy="html5" :dnd-edges="false" :popout-url="popoutUrl" @ready="api = $event.api">
         <template v-for="(panel, kind) in panels" #[`panel-${kind}`]="{ api: view }">
           <div tabindex="-1" class="wgui-panel" :data-wgui-package="panel.packageName" :data-wgui-panel="kind" :data-wgui-panel-id="view.id">
             <component :is="panel.view" :panel="view.id" />
@@ -1648,6 +1674,7 @@ onUnmounted(() => {
       :min-width="activeContextMenu.minWidth"
       :initial-index="activeContextMenu.initialIndex"
       :anchor="activeContextMenu.anchor"
+      :context="activeContextMenu.context"
       @dismiss="closeContextMenu($event)"
     />
   </main>

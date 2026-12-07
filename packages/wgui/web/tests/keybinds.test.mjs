@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultContextMenuItems, isContextMenuOpen, closeContextMenu } from "../src/controls/contextMenu.js";
+import { defaultContextMenuItems, isContextMenuOpen, closeContextMenu, registerContextMenu } from "../src/controls/contextMenu.js";
 import {
   effectiveBind,
   formatShortcut,
@@ -317,4 +317,77 @@ test("terminal elements bypass WebEditVerbs, focus_search, and defaultContextMen
   assert.deepEqual(navActions, ["focus_next_panel"]);
 
   stop();
+});
+
+test("copy_path and paste_link dispatch to registered context providers and respect router overrides", () => {
+  closeContextMenu();
+  routerBinds.value = new Map();
+  const calls = [];
+  const doc = { activeElement: null, getSelection: () => ({ toString: () => "" }) };
+  const view = { navigator: { userAgent: "Linux" } };
+  doc.defaultView = view;
+
+  const row = {
+    ownerDocument: doc,
+    parentElement: null,
+    closest: () => null,
+  };
+  const axisInput = {
+    tagName: "INPUT",
+    type: "text",
+    value: "1.5",
+    ownerDocument: doc,
+    parentElement: row,
+    closest: (selector) => (selector.includes("input") ? axisInput : null),
+  };
+
+  const stopReg = registerContextMenu(row, "param", ({ target }) => ({
+    commands: {
+      copy_axis_path: { hidden: target !== axisInput, run: () => calls.push("copy_axis") },
+      copy_path: { run: () => calls.push("copy_row") },
+      paste_link: { run: () => calls.push("paste_link") },
+    },
+  }));
+
+  const listeners = new Map();
+  const fakeWindow = {
+    navigator: { userAgent: "Linux" },
+    addEventListener: (name, fn, capture) => listeners.set(`${name}:${capture}`, fn),
+    removeEventListener: (name, _fn, capture) => listeners.delete(`${name}:${capture}`),
+  };
+  const stopKeys = watchWebKeybinds(fakeWindow);
+  const onKeydown = listeners.get("keydown:true");
+
+  let prevented = false;
+  onKeydown({
+    code: "KeyC",
+    ctrlKey: true,
+    shiftKey: true,
+    altKey: false,
+    metaKey: false,
+    target: axisInput,
+    view,
+    preventDefault: () => { prevented = true; },
+    stopPropagation: () => {},
+  });
+  assert.equal(prevented, true);
+  assert.deepEqual(calls, ["copy_axis"]);
+
+  routerBinds.value = new Map([["paste_link", "Alt+KeyV"]]);
+  onKeydown({
+    code: "KeyV",
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: true,
+    metaKey: false,
+    target: row,
+    view,
+    preventDefault: () => {},
+    stopPropagation: () => {},
+  });
+  assert.deepEqual(calls, ["copy_axis", "paste_link"]);
+
+  stopKeys();
+  stopReg();
+  routerBinds.value = new Map();
 });

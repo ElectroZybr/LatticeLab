@@ -1,7 +1,16 @@
 <script setup>
-import { onBeforeUnmount, onMounted, provide, ref } from "vue";
+import { onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { placeMenu } from "./controls/contextMenu.js";
 
-const props = defineProps({ anchor: { type: Object, required: true }, side: Boolean });
+const props = defineProps({
+  anchor: { type: Object, default: null },
+  x: { type: Number, default: null },
+  y: { type: Number, default: null },
+  minWidth: { type: Number, default: null },
+  role: { type: String, default: "menu" },
+  label: { type: String, default: "" },
+  side: Boolean,
+});
 const emit = defineEmits(["back", "dismiss"]);
 const popup = ref(null);
 const submenu = ref(null);
@@ -13,9 +22,21 @@ let hover;
 let pointer;
 
 function fit() {
-  if (!popup.value || !props.anchor.isConnected) return;
-  const anchor = props.anchor.getBoundingClientRect();
+  if (!popup.value) return;
   const viewport = popup.value.ownerDocument.documentElement;
+  if (!props.anchor) {
+    popup.value.style.maxHeight = `${Math.max(80, viewport.clientHeight - 8)}px`;
+    const rect = popup.value.getBoundingClientRect();
+    const { left, top } = placeMenu(props.x ?? 0, props.y ?? 0, rect, {
+      width: viewport.clientWidth,
+      height: viewport.clientHeight,
+    });
+    popup.value.style.left = `${left}px`;
+    popup.value.style.top = `${top}px`;
+    return;
+  }
+  if (!props.anchor.isConnected) return;
+  const anchor = props.anchor.getBoundingClientRect();
   let left = anchor.left;
   let top = anchor.bottom;
   if (!props.side) {
@@ -48,18 +69,32 @@ function fit() {
 }
 
 function rows() {
-  return [...popup.value.querySelectorAll("button:not(:disabled)")].filter((row) =>
-    row.closest(".titlebar-menu-list") === popup.value);
+  return popup.value
+    ? [...popup.value.querySelectorAll("button:not(:disabled)")].filter((row) =>
+      row.closest(".titlebar-menu-list") === popup.value)
+    : [];
 }
 
 function focusEdge(direction = 1) {
-  rows().at(direction > 0 ? 0 : -1)?.focus({ preventScroll: true });
+  const target = rows().at(direction > 0 ? 0 : -1);
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView?.({ block: "nearest" });
+}
+
+function focusIndex(index) {
+  const target = rows()[index];
+  if (!target) return false;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView?.({ block: "nearest" });
+  return true;
 }
 
 function focusSelected() {
   const buttons = rows();
-  const current = buttons.find((button) => button.getAttribute("aria-pressed") === "true");
-  (current ?? buttons[0])?.focus({ preventScroll: true });
+  const current = buttons.find((button) => button.getAttribute("aria-pressed") === "true" || button.getAttribute("aria-checked") === "true");
+  const target = current ?? buttons[0];
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView?.({ block: "nearest" });
 }
 
 function navigate(direction) {
@@ -122,8 +157,13 @@ onMounted(() => {
   view.addEventListener("scroll", fit, true);
   observer = new view.ResizeObserver(fit);
   observer.observe(popup.value, { box: "border-box" });
-  observer.observe(props.anchor, { box: "border-box" });
+  if (props.anchor) observer.observe(props.anchor, { box: "border-box" });
 });
+
+watch([() => props.x, () => props.y, () => props.anchor, () => props.minWidth], () => {
+  submenu.value = null;
+  fit();
+}, { flush: "post" });
 
 onBeforeUnmount(() => {
   view.clearTimeout(hover);
@@ -132,11 +172,12 @@ onBeforeUnmount(() => {
   observer.disconnect();
 });
 
-defineExpose({ focusEdge, focusSelected, submenu, el: popup });
+defineExpose({ focusEdge, focusIndex, focusSelected, rows, fit, submenu, el: popup });
 </script>
 
 <template>
-  <div ref="popup" class="titlebar-menu-list" popover="manual"
+  <div ref="popup" class="titlebar-menu-list" popover="manual" :role="role" :aria-label="label || undefined"
+    :style="minWidth ? { minWidth: `${minWidth}px` } : null"
     @pointerover="point" @pointermove="trackPointer" @pointerleave="leave" @keydown.down.stop.prevent="navigate(1)"
     @keydown.up.stop.prevent="navigate(-1)" @keydown.home.stop.prevent="focusEdge(1)"
     @keydown.end.stop.prevent="focusEdge(-1)" @keydown.right.stop @keydown.left.stop.prevent="side && emit('back')"

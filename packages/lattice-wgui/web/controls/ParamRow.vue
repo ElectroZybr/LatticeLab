@@ -1,7 +1,7 @@
 <script setup>
 import { Lock, SlidersHorizontal, Unlink2, Unlock } from "lucide-vue-next";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { client, formatValue, rowControlsOf, useLocale } from "wgui";
+import { client, formatValue, normalizeLinkPath, readClipboardText, rowControlsOf, useContextTarget, useLocale, writeClipboardText } from "wgui";
 import NumericSettings from "./NumericSettings.vue";
 import ParamEditor from "./ParamEditor.vue";
 import ParamReferences from "./ParamReferences.vue";
@@ -13,6 +13,7 @@ import { overrides, revert, revertRange } from "../config.js";
 const props = defineProps({ entry: Object, tabStop: Boolean });
 const emit = defineEmits(["navigate"]);
 const { t } = useLocale("lattice-wgui", "inspector");
+const rowEl = ref(null);
 const value = computed(() => props.entry.value);
 const link = computed(() => props.entry.link ?? null);
 const hasReferences = computed(() => !link.value && props.entry.referenceCount > 0);
@@ -310,6 +311,61 @@ function commit(next, initialSource) {
   if (!link.value) return write("set", fields);
   return write("setLinked", { source, ...fields });
 }
+
+async function pasteLink(view) {
+  let text;
+  try {
+    text = await readClipboardText(view);
+  } catch {
+    error.value = { message: t("param.error.clipboard_unavailable") };
+    return;
+  }
+  const linkPath = normalizeLinkPath(text);
+  if (!linkPath) {
+    error.value = { message: t("param.error.clipboard_not_path") };
+    return;
+  }
+  await commit(linkPath);
+}
+
+useContextTarget(rowEl, "param", ({ target }) => {
+  if (target?.closest?.(".floating-panel")) return null;
+  const axis = target?.closest?.("[data-wgui-axis]")?.dataset?.wguiAxis ?? "";
+  const exportPath = props.entry.path ?? "";
+  const axisPath = axis && exportPath ? `${exportPath}.${axis}` : "";
+  const view = rowEl.value?.ownerDocument?.defaultView ?? globalThis.window;
+  return {
+    exportPath,
+    axis,
+    axisPath,
+    exportId: props.entry.id,
+    exportName: props.entry.name,
+    commands: {
+      copy_axis_path: {
+        hidden: !axisPath,
+        labelArgs: { axis },
+        run: () => void writeClipboardText(axisPath, view),
+      },
+      copy_path: {
+        hidden: !exportPath,
+        showBind: !axisPath,
+        run: () => void writeClipboardText(exportPath, view),
+      },
+      paste_link: {
+        disabled: locked.value,
+        run: () => void pasteLink(view),
+      },
+      go_to_source: {
+        hidden: through.value?.node === undefined,
+        run: () => emit("navigate", { id: through.value.source, node: through.value.node }),
+      },
+      unlink: {
+        hidden: !link.value || locked.value,
+        run: () => void write("unlink"),
+      },
+    },
+  };
+});
 function onRowKeydown(event) {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
   const row = event.currentTarget;
@@ -373,7 +429,7 @@ function onRowKeydown(event) {
 </script>
 
 <template>
-  <div class="row wgui-field wgui-row" :data-export-id="entry.id" :tabindex="tabStop ? 0 : -1"
+  <div ref="rowEl" class="row wgui-field wgui-row" :data-export-id="entry.id" :tabindex="tabStop ? 0 : -1"
     :class="{ invalid: error, 'linked-param': link, 'broken-param': unavailable, 'locked-param': locked }"
     @keydown="onRowKeydown">
     <div class="param-label">

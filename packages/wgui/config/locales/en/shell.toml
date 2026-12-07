@@ -25,10 +25,14 @@ name = "English"
 "window.close" = "Close"
 
 "panel.close" = "Close"
+"panel.close_others" = "Close Others"
 "panel.popout" = "Open in separate window"
 
 "area.sash_title" = "Drag to resize · Ctrl to detach highlighted panels · Shift across junctions"
 "area.corner_title" = "Drag to move both lines"
+
+"tabs.style" = "Tab style"
+"tabs.edge" = "Tab edge"
 
 "tabs.empty.left" = "Empty space left"
 "tabs.empty.right" = "Empty space right"
