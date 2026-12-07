@@ -14,6 +14,7 @@ export const overrides = reactive({
   sections: new Map(),
   modified: new Map(),
   targets: new Map(),
+  choices: new Set(),
   available: false,
   saved: 0,
 });
@@ -37,6 +38,7 @@ async function refresh() {
   overrides.sections = new Map(Object.entries(result.sections ?? {}).map(([id, section]) => [Number(id), section]));
   overrides.modified = new Map(Object.entries(result.modified ?? {}).map(([id, count]) => [Number(id), count]));
   overrides.targets = new Map(Object.entries(result.targets ?? {}).map(([id, list]) => [Number(id), list]));
+  overrides.choices = new Set((result.choices ?? []).map(Number));
 }
 
 async function follow(serializer) {
@@ -51,6 +53,7 @@ async function follow(serializer) {
   overrides.sections = new Map();
   overrides.modified = new Map();
   overrides.targets = new Map();
+  overrides.choices = new Set();
   overrides.available = false;
   if (!serializer) return;
   const node = await client.request("node", { id: serializer.id }).catch(() => null);

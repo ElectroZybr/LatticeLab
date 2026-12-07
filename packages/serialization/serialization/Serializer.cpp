@@ -1218,9 +1218,21 @@ Object Serializer::overrides() const {
         for (auto& item : list) entries.emplace_back(std::move(item));
         targets.emplace(std::to_string(nodeId), std::move(entries));
     }
+    std::vector<ExportId> choiceExportIds;
+    choiceExportIds.reserve(choices_.size());
+    for (const auto& [choice, _] : choices_) {
+        if (const auto* entry = nodes_.exports.get(choice); entry && entry->owner != InvalidNodeId)
+            choiceExportIds.push_back(choice);
+    }
+    std::ranges::sort(choiceExportIds);
+    Array choiceIds;
+    choiceIds.reserve(choiceExportIds.size());
+    for (const auto id : choiceExportIds) choiceIds.emplace_back(int64_t(id));
+
     return Object{{"params", std::move(params)},           {"ranges", std::move(ranges)},
                   {"tables", std::move(tables)},           {"sections", std::move(sections)},
-                  {"modified", std::move(modifiedCounts)}, {"targets", std::move(targets)}};
+                  {"modified", std::move(modifiedCounts)}, {"targets", std::move(targets)},
+                  {"choices", std::move(choiceIds)}};
 }
 
 void Serializer::revert(int64_t id) {

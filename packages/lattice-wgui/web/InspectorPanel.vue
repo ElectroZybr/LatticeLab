@@ -60,15 +60,22 @@ const caption = computed(() => {
   if (panel.value) return entries.value.find(({ name }) => name === "kind")?.value;
   return node.value?.implementation || node.value?.type;
 });
-const params = computed(() => entries.value.filter((entry) => {
-  if (entry.kind !== "param") return false;
-  if (entry.id === targetExport.value) return true;
-  if (panel.value && entry.name === "kind") return false;
-  const choices = entry.rules?.choices;
-  // A single already selected choice offers no operation. Links remain editable, and new alternatives reveal it.
-  return entry.link || entry.referenceCount > 0 || overrides.params.has(entry.id) ||
-    choices?.length !== 1 || entry.value !== choices[0];
-}));
+const params = computed(() => {
+  const filtered = entries.value.filter((entry) => {
+    if (entry.kind !== "param") return false;
+    if (entry.id === targetExport.value) return true;
+    if (panel.value && entry.name === "kind") return false;
+    const choices = entry.rules?.choices;
+    // A single already selected choice offers no operation. Links remain editable, and new alternatives reveal it.
+    return entry.link || entry.referenceCount > 0 || overrides.params.has(entry.id) ||
+      choices?.length !== 1 || entry.value !== choices[0];
+  });
+  if (!overrides.choices.size) return filtered;
+  return [
+    ...filtered.filter((entry) => overrides.choices.has(entry.id)),
+    ...filtered.filter((entry) => !overrides.choices.has(entry.id)),
+  ];
+});
 // A table node shows its rows as a grid; its own actions (columns, rows, set, view) are the grid's.
 const table = computed(() => node.value?.table ?? null);
 const tableActions = computed(() => new Set(table.value?.actions ?? []));
