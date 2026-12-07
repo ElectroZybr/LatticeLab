@@ -56,6 +56,20 @@ choice = "/Theme/style"
 label = "menu.style"
 locale = "wgui.shell"
 
+[window.main.font]
+menu = "view/appearance"
+order = 3
+choice = "/Theme/font"
+label = "menu.font"
+locale = "wgui.shell"
+
+[window.main.font-mono]
+menu = "view/appearance"
+order = 4
+choice = "/Theme/font_mono"
+label = "menu.font-mono"
+locale = "wgui.shell"
+
 [window.main.workspace]
 kind = "menu"
 zone = "left"

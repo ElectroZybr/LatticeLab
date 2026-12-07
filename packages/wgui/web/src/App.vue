@@ -32,7 +32,7 @@ import { boxesOverlap, fillGroupBoxes, layoutGrid, layoutWindows, presetBoxes, s
 import { defaultEdge, holeIdOf, isHole } from "./dockGrid.js";
 import { useClient } from "./useClient.js";
 import { collectBarWidgets, combineWindowTitleBar, resolveTitleBar } from "./titleBarActions.js";
-import { themeWindow } from "./theme.js";
+import { getZoomFactor, resetUiZoom, stepUiZoom, themeWindow } from "./theme.js";
 import { localeLoaded, localeRevision, localeWindow, panelTitle, useLocale } from "./locale.js";
 import { resolveCaptureRect, resolveScreenshotTarget } from "./screenshot.js";
 
@@ -1104,11 +1104,12 @@ function popOut(panel) {
   const { element } = panel.group;
   const bounds = element.getBoundingClientRect();
   const target = element.ownerDocument.defaultView;
+  const zoom = getZoomFactor();
   const position = {
-    left: target.screenX + bounds.left,
-    top: target.screenY + bounds.top,
-    width: Math.max(bounds.width, MinimumWindowWidth),
-    height: Math.max(bounds.height, MinimumWindowHeight),
+    left: target.screenX + Math.round(bounds.left * zoom),
+    top: target.screenY + Math.round(bounds.top * zoom),
+    width: Math.max(Math.round(bounds.width * zoom), MinimumWindowWidth),
+    height: Math.max(Math.round(bounds.height * zoom), MinimumWindowHeight),
   };
   api.value.addPopoutGroup(panel, { popoutUrl, position });
 }
@@ -1432,6 +1433,9 @@ function currentFocusTargetId(view, targets, includeHeaders = false) {
 }
 
 function handleNavVerb(verb, view) {
+  if (verb === "ui_zoom_in") return stepUiZoom(1);
+  if (verb === "ui_zoom_out") return stepUiZoom(-1);
+  if (verb === "ui_zoom_reset") return resetUiZoom();
   const ready = api.value;
   if (!ready) return false;
   if (verb === "focus_search") {

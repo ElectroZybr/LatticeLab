@@ -6,6 +6,22 @@ includes("../stdio")
 target("Theme")
     set_kind("shared")
     add_files("compose.cpp", "theme/*.cpp")
+    if is_plat("windows", "mingw") then
+        add_syslinks("gdi32")
+    elseif is_plat("macosx") then
+        add_frameworks("CoreText", "CoreFoundation")
+    end
     add_includedirs(".")
     add_deps("Lattice", "StdIo.api")
     set_values("lab.files", "config")
+
+target("Theme.tests")
+    add_rules("lab.test")
+    add_files("tests/*.cpp", "theme/Fonts.cpp", "theme/Stylesheets.cpp")
+    if is_plat("windows", "mingw") then
+        add_syslinks("gdi32")
+    elseif is_plat("macosx") then
+        add_frameworks("CoreText", "CoreFoundation")
+    end
+    add_includedirs(".")
+    add_deps("Lattice")

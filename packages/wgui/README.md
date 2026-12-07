@@ -376,9 +376,12 @@ Wgui оборачивает панель в `.wgui-panel` с `data-wgui-panel` �
 
 ## Тема
 
-Цвета — общая палитра консоли и GUI из пакета [Theme](../theme/README.md): `theme.js` находит узел
-`Theme` и его дочерний `palette`, следит за параметрами-цветами палитры и выставляет из них переменные на корне каждого окна, включая
-вынесенные. Правка цвета в CLI или инспекторе сразу видна во всех окнах. Без пакета действует палитра
+Цвета и типографика — из пакета [Theme](../theme/README.md): `theme.js` находит узел
+`Theme` и его дочерний `palette`, следит за параметрами-цветами палитры и параметрами `font`, `font_mono`, `font_size`, `scale`,
+выставляя переменные (`--bg`, `--font-ui`, `--font-mono`, `font-size`) на корне каждого окна, включая
+вынесенные, и синхронизируя масштаб окон Electron (`webContents.setZoomFactor(scale / 100)`, при этом 3D-канвасы `FrameView` сохраняют нативное разрешение). Файлы шрифтов из `packages/*/config/theme/fonts/` → `config/theme/fonts/` → `user/config/theme/fonts/`
+отдаются Electron по `wgui://app/fonts/` и регистрируются через `@font-face` автоматически с отслеживанием изменений.
+Правка цвета, шрифта, кегля или масштаба в CLI, меню «Вид → Оформление», инспекторе или горячими клавишами сразу видна во всех окнах. Без пакета действуют значения
 из `packages/wgui/config/theme/style/standard.css`.
 
 Каждый цвет палитры, включая цвета модулей, — переменная `--palette-<имя>`; общие роли ещё и
@@ -419,10 +422,10 @@ Serialization выбирает файл в `Theme/style`, мост переда�
 `verb`, `triggers`, `mode`, `op`, `delta`) и действиями `add` / `edit` / `remove`. Набор биндов
 управляется через `FileVariants` (`Wgui.binds` — `packages/wgui/config/wgui/binds/standard.toml`,
 `config/wgui/binds/*.toml`, `user/config/wgui/binds/*.toml`, с откатом и сохранением варианта).
-Стандартные веб-бинды редактирования (`cut`, `copy`, `paste`, `select_all`) и навигации фокуса (`focus_left`, `focus_right`,
-`focus_up`, `focus_down`, `focus_next_panel`, `focus_prev_panel`, `next_tab`, `prev_tab`, `focus_search`) объявлены в
+Стандартные веб-бинды редактирования (`cut`, `copy`, `paste`, `select_all`), навигации фокуса (`focus_left`, `focus_right`,
+`focus_up`, `focus_down`, `focus_next_panel`, `focus_prev_panel`, `next_tab`, `prev_tab`, `focus_search`) и масштабирования интерфейса (`ui_zoom_in`, `ui_zoom_out`, `ui_zoom_reset`, `ui_zoom`) объявлены в
 `packages/wgui/config/wgui/binds/standard.toml` (при пустой строке `""` сочетание отвязывается и
-подавляется, а без подключения к runtime действуют те же веб-умолчания: `Mod+KeyX/C/V/A`, `Alt+Arrow*`, `F6`/`Shift+F6`, `Mod+PageUp/PageDown`, `Mod+KeyF`).
+подавляется, а без подключения к runtime действуют те же веб-умолчания: `Mod+KeyX/C/V/A`, `Alt+Arrow*`, `F6`/`Shift+F6`, `Mod+PageUp/PageDown`, `Mod+KeyF`, `Mod+Equal/Minus/Digit0` и `Mod+MouseWheel`).
 `Bridge` передаёт живую карту `binds` в снимке состояния; `web/src/controls/keybinds.js`
 синхронизирует её со страницы, обновляет подписи в `ContextMenu` и исполняет редактирование и навигацию между панелями и сценой
 синхронно на `keydown`. `web/src/panelFocus.js` запоминает последний сфокусированный элемент каждой панели и выбирает ближайшую цель по геометрии групп; шапка группы и контент панели образуют отдельные зоны фокуса (`Esc` поднимает фокус на вкладки, где стрелки по оси полосы, `Space`, `Enter` и `Delete` переключают, сворачивают, раскрывают или закрывают вкладки, включая свёрнутые полоски).

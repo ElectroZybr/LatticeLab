@@ -4,6 +4,7 @@ import { getPanelData } from "dockview-vue";
 import { drag, fitAreas, grabAt, linesOf, panelsOf, removeArea, snap, splitArea, tearsOf, withEmpties } from "./areas.js";
 import { areaSides, inferAreaLinks, sideOf, sideSource, updateAreaLinks } from "./areaLinks.js";
 import { isHole } from "./dockGrid.js";
+import { cssLength } from "./cssLength.js";
 import { tween } from "./motion.js";
 import { PanelMinimum } from "./registry.js";
 
@@ -270,7 +271,7 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     transition(splitArea(areas.value, area.id, side, amount, { id: newId(), group: null }));
   }
 
-  const stripOf = (group) => parseFloat(group.element.ownerDocument.defaultView.getComputedStyle(group.element).getPropertyValue(StripVariable));
+  const stripOf = (group) => cssLength(group.element, StripVariable);
   const areaOf = (group) => areas.value.find((candidate) => candidate.group === group.id);
 
   function foldMetrics(window) {
@@ -286,9 +287,9 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
         probe.className = group.element.className;
         probe.classList.remove("tabs-" + style.tabs, "tabs-edge-" + style.edge, "collapsed");
         probe.classList.add("tabs-icons", "tabs-edge-left");
-        probe.hidden = true;
+        probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;border:0;padding:0;margin:0;width:0;height:0;";
         group.element.parentElement.append(probe);
-        sideways = Math.round(parseFloat(probe.ownerDocument.defaultView.getComputedStyle(probe).getPropertyValue(StripVariable)));
+        sideways = Math.round(cssLength(probe, StripVariable));
         probe.remove();
       }
       if (Number.isFinite(current) && Number.isFinite(sideways)) strips[area.name] = [sideways, current];

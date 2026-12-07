@@ -38,8 +38,13 @@ extern "C" void compose(NodeBuild root) {
                                        return Lattice::reject(Lattice::ParamError::Invalid, "Stylesheet is missing");
                                    return {};
                                });
+    look.param("font", look->fonts().ui).choices(look->fonts().uiChoices());
+    look.param("font_mono", look->fonts().mono).choices(look->fonts().monoChoices());
+    look.param("font_size", look->fonts().size).range(int64_t{8}, int64_t{36});
+    look.param("scale", look->scale()).range(int64_t{50}, int64_t{250}).unit("%");
     for (auto& snippet : look->snippets())
-        if (snippet.name != "style" && snippet.name != "palette")
+        if (snippet.name != "style" && snippet.name != "palette" && snippet.name != "font" &&
+            snippet.name != "font_mono" && snippet.name != "font_size" && snippet.name != "scale")
             look.param(snippet.name, snippet.enabled);
         else
             Logger::warning("Theme", "snippet '{}' has the name of another param: skipped", snippet.name);
