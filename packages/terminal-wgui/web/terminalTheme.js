@@ -13,7 +13,8 @@ function parseHex(value) {
 function isSimpleColor(value) {
   if (typeof value !== "string") return false;
   const trimmed = value.trim();
-  return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed) ||
+  return /^transparent$/i.test(trimmed) ||
+    /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed) ||
     /^rgba?\(\s*\d+[\s,]+\d+[\s,]+\d+(?:[\s,/]+[\d.]+%?)?\s*\)$/.test(trimmed);
 }
 
@@ -45,6 +46,8 @@ function parseFontSize(raw, fallback = 13) {
 export function buildTerminalTheme(readProp, selection) {
   const read = typeof readProp === "function" ? readProp : (name) => readProp?.[name] ?? "";
   const bg = pickColor(read, ["--bg", "--palette-bg"], "#1b1b1f");
+  const rawTerminalBg = pickColor(read, ["--terminal-bg"], bg);
+  const terminalBg = /^transparent$/i.test(rawTerminalBg) ? "rgba(0, 0, 0, 0)" : rawTerminalBg;
   const light = isLightColor(bg) || read("color-scheme")?.trim() === "light";
   const fg = pickColor(read, ["--text", "--palette-light"], light ? "#1f2328" : "#e6edf3");
   const accent = pickColor(read, ["--accent", "--palette-acc"], "#42b883");
@@ -63,7 +66,7 @@ export function buildTerminalTheme(readProp, selection) {
     fontFamily,
     fontSize,
     theme: {
-      background: bg,
+      background: terminalBg,
       foreground: fg,
       cursor: accent,
       cursorAccent: bg,

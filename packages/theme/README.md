@@ -56,7 +56,7 @@ h   = "#81a1c1 bold"
 ```
 
 `Theme/style` — файловый выбор Serialization. По умолчанию он выбирает `standard`, который поставляет Wgui.
-Дополнительные стили лежат в `config/theme/style/` (`compact`, `contrast`, `sharp`, `soft`, `terminal`).
+Дополнительные стили лежат в `config/theme/style/` (`compact`, `contrast`, `glass`, `sharp`, `soft`, `terminal`).
 Одноимённый CSS в `user/config/theme/style/` имеет приоритет. Новые варианты находятся при индексации
 конфигурации на запуске.
 

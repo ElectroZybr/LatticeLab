@@ -1,0 +1,124 @@
+/* Glass: translucent frosted panels and overlays blurring the live 3D scene behind them. */
+
+:root {
+  --glass-blur: 2px;
+  --glass-bg: color-mix(in srgb, var(--bg) 90%, transparent);
+  --glass-bg-strong: color-mix(in srgb, var(--bg-secondary) 64%, transparent);
+  --glass-header: color-mix(in srgb, var(--bg-secondary) 40%, transparent);
+  --glass-control: color-mix(in srgb, var(--bg-secondary) 36%, transparent);
+  --glass-hover: color-mix(in srgb, var(--text) 9%, transparent);
+  --glass-border: color-mix(in srgb, var(--text) 13%, transparent);
+  --glass-highlight: color-mix(in srgb, var(--text) 14%, transparent);
+  --terminal-bg: rgba(0, 0, 0, 0);
+  --border: var(--glass-border);
+  --bg-hover: var(--glass-hover);
+}
+
+.dockview-theme-abyss {
+  --dv-group-view-background-color: var(--glass-bg);
+  --dv-tabs-and-actions-container-background-color: var(--glass-header);
+  --dv-activegroup-visiblepanel-tab-background-color: color-mix(in srgb, var(--bg) 34%, transparent);
+  --dv-inactivegroup-visiblepanel-tab-background-color: color-mix(in srgb, var(--bg) 20%, transparent);
+}
+
+.workspace:not(.layered) .dock {
+  background: transparent;
+}
+
+.dv-resize-container:not(.dv-resize-container-dragging) {
+  background-color: transparent;
+  will-change: auto;
+  transform: none;
+  backface-visibility: visible;
+}
+
+.titlebar {
+  background: var(--glass-header);
+  border-bottom-color: var(--glass-border);
+}
+
+.dv-groupview:not(.background-hole) {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(125%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(125%);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+}
+
+.dv-groupview.background-hole {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+.sliding .dv-tabs-and-actions-container {
+  background: var(--glass-header);
+}
+
+.area-divider {
+  background: var(--glass-border);
+}
+
+:is(.titlebar-menu-list, .wgui-context-menu, .floating-panel, .runtime-search-popup, .overlay-bar) {
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(130%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(130%);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 10px 28px rgb(0 0 0 / 0.38);
+}
+
+.floating-panel-header {
+  background: var(--glass-header);
+  border-bottom-color: var(--glass-border);
+}
+
+.overlay-bar {
+  border-radius: var(--radius-sm);
+}
+
+.picker.sampling {
+  background: transparent;
+  border-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+@layer wgui-base {
+  button {
+    background: var(--glass-control);
+    border-color: var(--glass-border);
+  }
+
+  input[type="text"],
+  input[type="number"],
+  input[type="search"],
+  input:not([type]),
+  select,
+  textarea,
+  .wgui-select,
+  .wgui-switch:not(.on),
+  .wgui-segments,
+  .number-slider {
+    background: var(--glass-control);
+    border-color: var(--glass-border);
+  }
+
+  .wgui-select.menu-select,
+  .wgui-select.menu-select:hover:not(:disabled) {
+    border-color: transparent;
+  }
+
+  .wgui-select:hover:not(:disabled),
+  .wgui-switch:not(.on):hover:not(:disabled) {
+    background: color-mix(in srgb, var(--bg-secondary) 52%, transparent);
+  }
+}
+
+.tabs-segments .dv-tab.dv-active-tab {
+  background: var(--glass-control);
+}
+
+.tree-search {
+  background: var(--glass-control);
+  border-color: var(--glass-border);
+}
