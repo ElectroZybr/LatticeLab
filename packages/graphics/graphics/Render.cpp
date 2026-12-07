@@ -61,8 +61,20 @@ void Render::frame(float) {
         RenderPass pass{commands, view, {background.r, background.g, background.b, 1.0f}, depth_.get()};
         for (Viewport* viewport : viewports_) viewport->render(pass, size);
         pass.end();
+        std::vector<std::shared_ptr<ViewportCapture>> submittedTaps;
+        if (auto* texTarget = dynamic_cast<TextureTarget*>(target_.get())) {
+            if (Wgpu::Texture* texture = texTarget->texture()) {
+                for (Viewport* viewport : viewports_) {
+                    if (auto tap = viewport->capture()) {
+                        if (tap->onFrame) tap->onFrame(commands, *texture);
+                        if (tap->onSubmitted) submittedTaps.push_back(std::move(tap));
+                    }
+                }
+            }
+        }
         commands.submit();
         target_->present();
+        for (const auto& tap : submittedTaps) tap->onSubmitted();
     } catch (...) {
         target_->release();
         throw;

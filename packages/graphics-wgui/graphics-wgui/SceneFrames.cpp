@@ -4,20 +4,30 @@
 #include <wgpu/CommandList.hpp>
 
 SceneFrames::SceneFrames(Wgpu::Device& device, Viewport& viewport)
-    : device_(device),
+    : device_(device), viewport_(viewport),
       render_(device, std::make_unique<TextureTarget>(device, viewport.scene().layout().colorFormat())),
       target_(static_cast<TextureTarget*>(&render_.target())) {
     render_.setViewports({&viewport});
 }
 
-// Wgui sizes a source on every (re)opened stream: a frame drawn before, of an earlier size or an earlier showing, is
-// not handed out.
-void SceneFrames::resize(uint32_t width, uint32_t height) {
-    target_->resize({width, height});
-    if (ring_) ring_->resize({width, height});
+void SceneFrames::syncTargetSize() {
+    const auto cap = viewport_.capture();
+    const bool lock = cap && cap->size && cap->size->x > 0 && cap->size->y > 0;
+    const glm::uvec2 desired = lock ? *cap->size : areaSize_;
+    locked_ = lock;
+    if (desired == target_->size()) return;
+    target_->resize(desired);
+    if (ring_) ring_->resize(desired);
     ++epoch_;
     ready_ = false;
     fresh_ = true;
+}
+
+// Wgui sizes a source on every (re)opened stream: a frame drawn before, of an earlier size or an earlier showing, is
+// not handed out.
+void SceneFrames::resize(uint32_t width, uint32_t height) {
+    areaSize_ = {width, height};
+    syncTargetSize();
 }
 
 void SceneFrames::pointer(float x, float y) { render_.cursor() = {x, y}; }
@@ -82,11 +92,13 @@ FrameSourceAPI::Frame SceneFrames::tickShared(bool draw) {
     fresh_ = false;
     count(now);
     if (draw && !wasFresh) push();
+    frame->contain = locked_;
     return *frame;
 }
 
 FrameSourceAPI::Frame SceneFrames::tick(bool draw) {
     device_.serve();
+    syncTargetSize();
     if (const bool shared = sharing(); shared != shared_) switchPath(shared);
     if (shared_) {
         auto frame = tickShared(draw);
@@ -106,7 +118,7 @@ FrameSourceAPI::Frame SceneFrames::tick(bool draw) {
     if (ready_) {
         ready_ = false;
         fresh_ = false;
-        frame = {.pixels = pixels_, .width = size_.x, .height = size_.y, .number = uint64_t(drawn)};
+        frame = {.pixels = pixels_, .width = size_.x, .height = size_.y, .number = uint64_t(drawn), .contain = locked_};
         count(now);
     }
     if (draw && !inFlight_) this->draw(now);

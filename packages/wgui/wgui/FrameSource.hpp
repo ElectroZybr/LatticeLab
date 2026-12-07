@@ -26,6 +26,7 @@ public:
         uint32_t height = 0;
         uint64_t number = 0;
         SharedBuffer shared; // instead of pixels, after share(true)
+        bool contain = false;
     };
 
     virtual ~FrameSourceAPI() = default;

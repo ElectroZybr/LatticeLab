@@ -54,3 +54,7 @@ contextBridge.exposeInMainWorld("wguiEdit", {
 contextBridge.exposeInMainWorld("wguiDialog", {
   save: (options) => ipcRenderer.invoke("wgui-save-dialog", options),
 });
+
+contextBridge.exposeInMainWorld("wguiCapture", {
+  save: (options) => ipcRenderer.invoke("wgui-capture", options),
+});

@@ -60,7 +60,7 @@ extern "C" void compose(NodeBuild root) {
     root.compose("Graphics::WindowFrame", "render"); // the frame of the window: a viewport of the scene
 
     auto loop = root.construct<WindowSystem>(router);
-    loop.service(&WindowSystem::run, &WindowSystem::requestStop);
+    loop.service(&WindowSystem::run, &WindowSystem::requestStop, ServiceLaunch::Host);
 }
 
 // The loop serves the windows, inputs and frames currently in the shell branch

@@ -1,5 +1,6 @@
 #include "Serializer.hpp"
 #include <Lattice/kernel/NodeViews.hpp>
+#include <Lattice/kernel/PackageManager.hpp>
 #include <Lattice/kernel/Requirements.hpp>
 #include <lattice-logger/Logger.hpp>
 #include <data/Color.hpp>
@@ -380,8 +381,9 @@ Serializer::~Serializer() {
 }
 
 void Serializer::changed(ExportId id, ParamChange change) {
-    // A value that came by a link is the link's: the layer keeps `&name`. Lock state is not a value edit.
-    if (change == ParamChange::Follow || change == ParamChange::Lock) return;
+    // A value that came by a link is the link's: the layer keeps `&name`.
+    // Lock state and ephemeral startup overrides are not user edits.
+    if (change == ParamChange::Follow || change == ParamChange::Lock || change == ParamChange::Override) return;
     if (change == ParamChange::Reset || change == ParamChange::Remove) {
         if (overrides_.erase(id)) ++revision_;
         if (change == ParamChange::Remove) baseline_.erase(id);
@@ -408,6 +410,12 @@ void Serializer::changed(ExportId id, ParamChange change) {
         overrides_.insert_or_assign(id, std::move(value));
     }
     if (!applying_) ++revision_;
+    if (!applying_ && change == ParamChange::Set && !declaredStartupBranches_.empty() && entry->name == "enabled") {
+        const auto& ownerNode = nodes_.registry.require(entry->owner);
+        const auto* pkgBp = ownerNode.type() != InvalidBlueprintId ? nodes_.blueprints.get(ownerNode.type()) : nullptr;
+        if (pkgBp && pkgBp->name == "Package" && saved(id).is<bool>() && saved(id).require<bool>())
+            buildStartupBranches(declaredStartupBranches_, ownerNode.name);
+    }
 }
 
 ExportId Serializer::ownedAction(NodeId node, std::string_view name) const {
@@ -663,10 +671,17 @@ std::vector<Variants::Root> Serializer::roots() const {
     std::vector<Variants::Root> roots;
     std::error_code error;
     std::vector<std::filesystem::path> packages;
-    if (std::filesystem::is_directory(packagesDirectory_, error))
+    if (nodes_.packages != nullptr) {
+        for (const auto& [id, candidate] : nodes_.packages->candidates()) {
+            if (candidate.status != LoadStatus::Loaded || candidate.path.empty()) continue;
+            const auto cfg = std::filesystem::absolute(candidate.path) / "config";
+            if (std::filesystem::is_directory(cfg, error)) packages.push_back(cfg);
+        }
+    } else if (std::filesystem::is_directory(packagesDirectory_, error)) {
         for (const auto& entry : std::filesystem::directory_iterator(packagesDirectory_, error))
             if (std::filesystem::is_directory(entry.path() / "config", error))
                 packages.push_back(entry.path() / "config");
+    }
     std::ranges::sort(packages);
     for (auto& folder : packages) roots.push_back({std::move(folder), true});
     roots.push_back({projectDirectory_, false});
@@ -1554,6 +1569,188 @@ void Serializer::checkRoot() const {
     if (!isAlive(nodes_, root_, generation_)) throw Error("Configuration root has expired or is retiring");
 }
 
+std::filesystem::path Serializer::resolveProfilePath(const std::optional<std::string>& profile) {
+    if (!profile || profile->empty()) return std::filesystem::path("user/runtime.yaml");
+    const std::filesystem::path path(*profile);
+    if (profile->find('/') == std::string::npos && profile->find('\\') == std::string::npos && path.extension().empty())
+        return std::filesystem::path("user") / (*profile + ".yaml");
+    return path;
+}
+
+void Serializer::buildStartupBranches(std::span<const StartupBranch> entries, std::string_view onlyPackage) {
+    if (entries.empty()) return;
+    std::string onlyBpName;
+    if (!onlyPackage.empty()) {
+        if (const auto* cand = nodes_.packages ? nodes_.packages->findCandidate(onlyPackage) : nullptr;
+            cand && cand->compositionBlueprint != InvalidBlueprintId) {
+            onlyBpName = nodes_.blueprints.require(cand->compositionBlueprint).name;
+        }
+    }
+    const auto hasActiveChild = [&](BlueprintId bp, std::string_view name) {
+        for (const auto child : nodes_.registry.children(root_)) {
+            const auto& node = nodes_.registry.require(child);
+            if (node.state != NodeState::Retiring && node.bp == bp && node.name == name) return true;
+        }
+        return false;
+    };
+
+    std::vector<NodeId> addedNodes;
+    auto batch = nodes_.builder.begin();
+    for (const auto& entry : entries) {
+        if (!onlyPackage.empty() && entry.type != onlyPackage && (onlyBpName.empty() || entry.type != onlyBpName))
+            continue;
+        const BlueprintId bp = nodes_.blueprints.resolve(entry.type);
+        if (bp == InvalidBlueprintId) {
+            if (!onlyPackage.empty()) continue;
+            const auto* cand = nodes_.packages ? nodes_.packages->findCandidate(entry.type) : nullptr;
+            if (cand && (!cand->enabled || cand->status == LoadStatus::Disabled ||
+                         cand->status == LoadStatus::MissingDependency))
+                continue;
+            warn(std::format("Unknown startup blueprint '{}'", entry.type));
+            continue;
+        }
+        if (hasActiveChild(bp, entry.name)) continue;
+        addedNodes.push_back(batch.add(root_, bp, entry.name));
+    }
+    if (addedNodes.empty()) return;
+    batch.commit();
+    if (!onlyPackage.empty()) {
+        for (const NodeId branchId : addedNodes) {
+            for (const NodeId svcNode : nodes_.ops.services(branchId)) {
+                auto* service = nodes_.ops.service(svcNode);
+                if (service && !service->running() && service->launch() == ServiceLaunch::Worker) service->start();
+            }
+        }
+    }
+}
+
+void Serializer::applyUserLayer(const std::filesystem::path& input, bool allowMissing) {
+    if (allowMissing && !std::filesystem::exists(input)) {
+        applyInitialFiles();
+        path_ = input;
+        document_.emplace();
+        seen_ = {nodes_.registry.lastGeneration(), nodes_.exports.size()};
+        return;
+    }
+    Document document;
+    try {
+        document = io_.read(input);
+        auto* section = document.get("Lattice");
+        if (!section) throw Error("'{}' has no [Lattice] section", input.string());
+        if (!asObject(*section)) throw Error("'Lattice' must be a table");
+        user_ = {copy(*section).get<Object>(), {}, false};
+    } catch (...) {
+        applyInitialFiles();
+        throw;
+    }
+    inactivePackages_.clear();
+    for (const auto& [where, line] : document.locations)
+        if (where.starts_with("Lattice.")) user_.origins.emplace(where.substr(8), input.string() + ":" + line);
+    apply(user_, {});
+    applyInitialFiles();
+    seen_ = {nodes_.registry.lastGeneration(), nodes_.exports.size()};
+    path_ = input;
+    document.root().erase("Lattice"); // Retain only unrelated sections; the layer owns explicit values.
+    document_ = std::move(document);
+}
+
+void Serializer::boot(std::optional<std::string> profile) {
+    checkRoot();
+    auto suppress = nodes_.mutations.suppress();
+    warnings_.clear();
+    warned_.clear();
+    waiting_.clear();
+    added_ = false;
+    declaredStartupBranches_.clear();
+
+    const std::filesystem::path profilePath = resolveProfilePath(profile);
+    std::unordered_map<std::string, bool> packageOverrides;
+    std::vector<StartupBranch> startupEntries;
+
+    const auto readStartupOverrides = [&](const Object& tree, std::string_view origin) {
+        if (const auto pkgIt = tree.find("Packages"); pkgIt != tree.end()) {
+            if (const auto* pkgObj = asObject(pkgIt->second)) {
+                const auto readEnabled = [&](const std::string& pkgId, const Value& pkgCfg) {
+                    const auto* cfgObj = asObject(pkgCfg);
+                    if (!cfgObj) return;
+                    if (const auto enIt = cfgObj->find("enabled"); enIt != cfgObj->end() && enIt->second.is<bool>())
+                        packageOverrides[pkgId] = enIt->second.require<bool>();
+                };
+                for (const auto& [key, val] : *pkgObj) {
+                    if (key == "Package") {
+                        if (const auto* entriesObj = asObject(val))
+                            for (const auto& [pkgId, pkgCfg] : *entriesObj) readEnabled(pkgId, pkgCfg);
+                    } else {
+                        readEnabled(key, val);
+                    }
+                }
+            }
+        }
+        if (const auto startIt = tree.find("Startup"); startIt != tree.end()) {
+            if (const auto* startObj = asObject(startIt->second)) {
+                if (const auto brIt = startObj->find("branches"); brIt != startObj->end() && brIt->second.is<Array>()) {
+                    startupEntries.clear();
+                    for (const auto& item : brIt->second.require<Array>()) {
+                        if (!item.is<std::string>()) continue;
+                        const std::string& full = item.require<std::string>();
+                        const size_t dot = full.rfind('.');
+                        if (dot == std::string::npos) {
+                            if (!full.empty()) startupEntries.push_back({full, {}});
+                        } else {
+                            auto type = full.substr(0, dot);
+                            auto name = full.substr(dot + 1);
+                            if (type.empty() || name.empty())
+                                throw Error("Invalid startup branch '{}' in {}", full, origin);
+                            startupEntries.push_back({std::move(type), std::move(name)});
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    const auto startupFile = projectDirectory_ / "Startup.toml";
+    if (std::filesystem::is_regular_file(startupFile)) {
+        const auto doc = io_.read(startupFile);
+        readStartupOverrides(doc.root(), startupFile.string());
+    }
+    if (std::filesystem::is_regular_file(profilePath)) {
+        const auto doc = io_.read(profilePath);
+        if (const auto* section = doc.get("Lattice")) {
+            if (!asObject(*section)) throw Error("'Lattice' must be a table in '{}'", profilePath.string());
+            readStartupOverrides(*asObject(*section), profilePath.string());
+        }
+    }
+
+    if (nodes_.packages != nullptr) {
+        for (const auto& [pkgId, enabled] : packageOverrides) {
+            if (nodes_.packages->findCandidate(pkgId))
+                nodes_.packages->configureCandidate(pkgId, enabled);
+            else
+                warn(std::format("Unknown package '{}' in startup configuration", pkgId));
+        }
+        nodes_.packages->checkCandidates();
+        nodes_.packages->loadCandidates();
+        nodes_.ops.maintain();
+    }
+
+    declaredStartupBranches_ = std::move(startupEntries);
+    buildStartupBranches(declaredStartupBranches_);
+
+    startupBranches_.clear();
+    for (const auto id : nodes_.registry.children(root_)) {
+        const auto& node = nodes_.registry.require(id);
+        if (node.state == NodeState::Active && packageRoot(node.bp))
+            startupBranches_.emplace(id, nodes_.registry.generation(id));
+    }
+
+    loadProject();
+    loaded_ = true;
+    apply(project_, {}, true);
+    remember(0);
+    applyUserLayer(profilePath, true);
+}
+
 void Serializer::load(std::optional<std::string> path) {
     checkRoot();
     auto suppress = nodes_.mutations.suppress();
@@ -1581,33 +1778,7 @@ void Serializer::load(std::optional<std::string> path) {
         path ? std::filesystem::path(*path) : (document_ ? path_ : std::filesystem::path("user/runtime.yaml"));
     // A first launch has no saved user layer yet. Explicitly requested or
     // previously selected missing files still report normal IO errors.
-    if (!path && !document_ && !std::filesystem::exists(input)) {
-        applyInitialFiles();
-        path_ = input;
-        document_.emplace();
-        seen_ = {nodes_.registry.lastGeneration(), nodes_.exports.size()};
-        return;
-    }
-    Document document;
-    try {
-        document = io_.read(input);
-        auto* section = document.get("Lattice");
-        if (!section) throw Error("'{}' has no [Lattice] section", input.string());
-        if (!asObject(*section)) throw Error("'Lattice' must be a table");
-        user_ = {copy(*section).get<Object>(), {}, false};
-    } catch (...) {
-        applyInitialFiles();
-        throw;
-    }
-    inactivePackages_.clear();
-    for (const auto& [where, line] : document.locations)
-        if (where.starts_with("Lattice.")) user_.origins.emplace(where.substr(8), input.string() + ":" + line);
-    apply(user_, {});
-    applyInitialFiles();
-    seen_ = {nodes_.registry.lastGeneration(), nodes_.exports.size()};
-    path_ = input;
-    document.root().erase("Lattice"); // Retain only unrelated sections; the layer owns explicit values.
-    document_ = std::move(document);
+    applyUserLayer(input, !path && !document_);
 }
 
 std::string Serializer::status() const {
@@ -2023,6 +2194,13 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
             }
         }
         if (childType == InvalidBlueprintId || !branch) {
+            if (owner == root_ && branch &&
+                (name == "Startup" || (nodes_.packages && nodes_.packages->findCandidate(name) &&
+                                       nodes_.packages->findCandidate(name)->status != LoadStatus::Loaded))) {
+                if (!scope.layer.project && scope.since.generation == 0)
+                    inactivePackages_.insert_or_assign(name, copy(item));
+                continue;
+            }
             late.push_back(name);
             continue;
         }

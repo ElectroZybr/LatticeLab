@@ -41,6 +41,8 @@
 #include <wgpu/ShaderFile.hpp>
 #include "TestObject.hpp"
 #include <graphics/Scene.hpp>
+#include <graphics/FrameCapture.hpp>
+#include <graphics/Render.hpp>
 #include <graphics/Viewport.hpp>
 #include <graphics/TransformMode.hpp>
 #include <lattice-tools/Exception.hpp>
@@ -762,4 +764,108 @@ TEST(Graphics_implicitBoundaryOnDevice, Lattice::Fixture) {
     REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0,
             "both geometry paths release their resources");
     REQUIRE(Wgpu::errorCount() == errors, "the numerical surface and frame have no validation errors");
+}
+
+TEST(Graphics_captureFrameRendersBackgroundAndObject, Lattice::Fixture) {
+    Wgpu::Instance instance;
+    std::unique_ptr<Wgpu::Device> native;
+    try {
+        native = std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& e) { SKIP(e.what()); }
+    auto& device = *native;
+    const auto errors = Wgpu::errorCount();
+    {
+        // Default Scene uses BGRA8Unorm: captureFrame must swizzle BGRA->RGBA and unpack 256B rows.
+        Scene scene{device};
+        scene.background = Lattice::Rgb{0.25f, 0.50f, 0.75f};
+        Camera camera;
+        camera.setPosition({0.0f, 0.0f, 3.0f});
+
+        bool invalidThrew = false;
+        try {
+            (void)captureFrame(scene, camera, 0, 32);
+        } catch (const std::invalid_argument&) { invalidThrew = true; }
+        REQUIRE(invalidThrew, "zero capture dimensions are rejected");
+
+        const CapturedFrame frame = captureFrame(scene, camera, 64, 32);
+        REQUIRE(frame.width == 64 && frame.height == 32 && frame.rgba.size() == 64u * 32u * 4u,
+                "captured frame has expected tightly packed RGBA8 dimensions");
+
+        const auto nearByte = [](uint8_t value, uint8_t target) { return std::abs(int(value) - int(target)) <= 2; };
+        for (size_t pixel : {size_t{0}, size_t{63}, size_t{31 * 64}, size_t{31 * 64 + 63}}) {
+            const size_t offset = pixel * 4;
+            REQUIRE(nearByte(frame.rgba[offset + 0], 64) && nearByte(frame.rgba[offset + 1], 128) &&
+                        nearByte(frame.rgba[offset + 2], 191) && nearByte(frame.rgba[offset + 3], 255),
+                    "captured RGBA matches background color across corners");
+        }
+    }
+    REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0,
+            "captureFrame releases temporary GPU resources cleanly");
+    REQUIRE(Wgpu::errorCount() == errors, "captureFrame produces no WebGPU validation errors");
+}
+
+TEST(Graphics_frameCapturerReusesOffscreenAndTapsViewport, Lattice::Fixture) {
+    Wgpu::Instance instance;
+    std::unique_ptr<Wgpu::Device> native;
+    try {
+        native = std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& e) { SKIP(e.what()); }
+    auto& device = *native;
+    const auto errors = Wgpu::errorCount();
+    {
+        Scene scene{device};
+        scene.background = Lattice::Rgb{0.25f, 0.50f, 0.75f};
+        Camera camera;
+        camera.setPosition({0.0f, 0.0f, 3.0f});
+
+        // Standalone offscreen reuse across multiple frames + buffer recycling.
+        FrameCapturer capturer{scene};
+        REQUIRE(capturer.pixelFormat() == PixelFormat::BGRA8, "default scene uses BGRA8");
+        std::vector<RawFrame> collected;
+        for (int i = 0; i < 3; ++i) {
+            while (!capturer.submit(scene, camera, 48, 24)) {
+                if (auto ready = capturer.poll()) collected.push_back(std::move(*ready));
+                device.wait();
+                device.serve();
+            }
+        }
+        for (auto& remaining : capturer.drain()) collected.push_back(std::move(remaining));
+        REQUIRE(collected.size() == 3, "all three offscreen frames returned in FIFO order");
+        REQUIRE(capturer.idle(), "capturer is idle after drain");
+        for (auto& raw : collected) {
+            REQUIRE(raw.width == 48 && raw.height == 24 && raw.pixels.size() == 48u * 24u * 4u);
+            REQUIRE(std::abs(int(raw.pixels[0]) - 191) <= 2 && std::abs(int(raw.pixels[1]) - 128) <= 2 &&
+                        std::abs(int(raw.pixels[2]) - 64) <= 2 && raw.pixels[3] == 255,
+                    "BGRA8 pixels match background without CPU swizzle");
+            capturer.recycle(std::move(raw.pixels));
+        }
+
+        // Shared single-render tap via ViewportCapture inside Render::frame().
+        Render render{device, std::make_unique<TextureTarget>(device, scene.layout().colorFormat())};
+        auto& target = static_cast<TextureTarget&>(render.target());
+        target.resize({32, 16});
+        Viewport viewport{scene};
+        viewport.setCamera(&camera);
+        render.setViewports({&viewport});
+
+        auto tap = std::make_shared<ViewportCapture>();
+        tap->size = glm::uvec2{32, 16};
+        bool copied = false;
+        tap->onFrame = [&](Wgpu::CommandList& commands, Wgpu::Texture& texture) {
+            copied = capturer.copyFrom(commands, texture);
+        };
+        tap->onSubmitted = [&] {
+            if (copied) capturer.beginReadback();
+        };
+        viewport.setCapture(tap);
+
+        render.frame(0.0f);
+        REQUIRE(copied, "ViewportCapture tapped rendered TextureTarget before submit");
+        const auto tapped = capturer.drain();
+        REQUIRE(tapped.size() == 1 && tapped[0].width == 32 && tapped[0].height == 16);
+        REQUIRE(std::abs(int(tapped[0].pixels[0]) - 191) <= 2 && std::abs(int(tapped[0].pixels[2]) - 64) <= 2);
+    }
+    REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0,
+            "FrameCapturer releases all GPU staging and target resources cleanly");
+    REQUIRE(Wgpu::errorCount() == errors, "FrameCapturer produces no WebGPU validation errors");
 }

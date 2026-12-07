@@ -105,5 +105,24 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     const auto edited = callAtoms("rows", {Value{int64_t{251}}, Value{int64_t{1}}}).get<Object>();
     REQUIRE(edited.at("rows").get<Array>()[0].get<Array>()[0].get<double>() == 1.25);
 
+    // steps & sim_time counters + cross-type link propagation via maintain()
+    const ExportId stepsId = nodes.exports.find(branch, "steps");
+    const ExportId simTimeId = nodes.exports.find(branch, "sim_time");
+    REQUIRE((stepsId != InvalidExportId && simTimeId != InvalidExportId), "ClassicMD exports steps and sim_time");
+    CHECK(nodes.exports.value<int64_t>(stepsId) == 3);
+    const double initialSimTime = nodes.exports.value<double>(simTimeId);
+    CHECK(initialSimTime > 0.0);
+
+    double linkedStep = -1.0;
+    const ExportId linkedStepId = NodeBuild{root, nodes}.param("linkedStep", linkedStep);
+    REQUIRE(nodes.exports.link(linkedStepId, stepsId));
+    CHECK(linkedStep == 3.0);
+
+    (void)loop->runSteps(4);
+    CHECK(nodes.exports.value<int64_t>(stepsId) == 7);
+    nodes.ops.maintain();
+    CHECK(linkedStep == 7.0);
+    CHECK(nodes.exports.value<double>(simTimeId) > initialSimTime);
+
     nodes.ops.destroyBranch(root);
 }

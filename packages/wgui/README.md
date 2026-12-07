@@ -22,7 +22,7 @@ nlohmann/json и на Linux `libdbus-1`. Экспорты `bridge`: параме
 ```cpp
 struct PanelView { std::string web; std::string kind; }; // wgui/PanelView.hpp, цель Wgui.api: компонент панели пакета (модуль и kind)
 struct TitleBarWidget;                                  // wgui/TitleBarWidget.hpp, Wgui.api: отдельный веб-виджет рядом с кнопками окна
-class FrameSourceAPI;                                   // wgui/FrameSource.hpp, Wgui.api: кадры области страницы (под окном или панели) — resize, pointer, tick; share(bool) — страница берёт разделяемые буферы GPU, released(buffer) — страница отдала буфер
+class FrameSourceAPI;                                   // wgui/FrameSource.hpp, Wgui.api: кадры области страницы (под окном или панели) — resize, pointer, tick; Frame::contain вписывает кадр с полями под фиксированное разрешение записи; share(bool) — страница берёт разделяемые буферы GPU, released(buffer) — страница отдала буфер
 class TerminalStreamAPI;                                // wgui/TerminalStream.hpp, Wgui.api: двунаправленный байтовый поток панели — write, resize, read, snapshot, closed, exitCode
 class DataStreamAPI;                                    // wgui/DataStream.hpp, Wgui.api: однонаправленный бинарный поток данных панели (графики, таблицы, телеметрия) — configure, poll
 struct FrameSourceAPI::SharedBuffer;                    // кадр в буфере GPU: handle (dmabuf fd), buffer, generation, stride, offset, modifier
@@ -63,9 +63,7 @@ web/panels.vite.js    сборка модуля пакета с панелями
 wgui/platform/        запуск процесса и поиск файлов на каждой ОС
 ```
 
-Как сервис работает Wgui, задаёт конфигурация: `Wgui = ["on", "host"]` завершает приложение с
-закрытием окна (`packages/wgui/lattice.toml`), а `Wgui = "on"` оставляет runtime работать без
-окна. Ресурсы лежат в корне приложения рядом с исполняемым файлом: `packages/wgui/` с собранной страницей `web/`.
+`Wgui` объявляет сервис с `ServiceLaunch::Host` и держит главный поток окна, пока пользователь не закроет приложение. Без загрузки `Wgui` (например, при `Packages.Package.Wgui.enabled = false` в профиле `--user`) runtime работает в headless-режиме. Ресурсы лежат в корне приложения рядом с исполняемым файлом: `packages/wgui/` с собранной страницей `web/`.
 
 Electron берётся из `PATH` по именам `electron43` и `electron42`, это проверенные версии.
 Другой исполняемый файл задаётся переменной `WGUI_ELECTRON`. Без подходящего Electron сервис
@@ -301,7 +299,7 @@ locale = "wgui.shell"
   - `panels`: подменю каталога панелей (`group = "workspace"`, команды `/Wgui/show_panel` и `/Wgui/open_panel`);
   - `widget`: имя реализации `TitleBarWidget` из `PanelCatalog:catalog` (например, `"Lattice-wgui::TreeSearch"`).
 
-Узел `Wgui` также публикует read-only параметры `selected` (`bool`) и `selected_path` (`string`, канонический путь без `Root`) и действия `minimize_window(window)`, `maximize_window(window)`, `close_window(window)`. `open_panel` возвращает имя созданного экземпляра панели. Веб-модуль `wgui` экспортирует `setPanelTitle(panelId, title)` и `setPanelStatus(panelId, status)`.
+Узел `Wgui` также публикует read-only параметры `selected` (`bool`) и `selected_path` (`string`, канонический путь без `Root`) и действия `minimize_window(window)`, `maximize_window(window)`, `close_window(window)` и `screenshot(path, [target], [rect])` (снимок окна, активной панели или прямоугольника `"x,y,width,height"` в `.png`, `.jpg`/`.jpeg`, `.bmp` или `.tga`). `open_panel` возвращает имя созданного экземпляра панели. Веб-модуль `wgui` экспортирует `setPanelTitle(panelId, title)` и `setPanelStatus(panelId, status)`.
 
 Отдельный веб-виджет регистрируется как реализация `TitleBarWidget` с экспортами `web` и `kind`.
 Веб-модуль поставляет его в массиве `titleBarWidgets` как `{ kind, view }`. Wgui автоматически создаёт экземпляры всех `TitleBarWidget` под `PanelCatalog:catalog`, а конфиг шапки ссылается на них через `widget = "<пакет>::<виджет>"`. Виджеты получают `context` с полями `windowName`, `ready`, `connection`, `widgetId`.
@@ -536,7 +534,7 @@ WebSocket на `127.0.0.1` на случайном порту. Подключе�
 xmake f -y --lab_packages=stdio,wgui,lattice-wgui
 xmake build -y Wgui Lattice-wgui
 xmake build -y LatticeLab
-xmake run LatticeLab -c packages/wgui/lattice.toml
+xmake run LatticeLab
 xmake build -y Wgui.tests && xmake run Wgui.tests
 ```
 

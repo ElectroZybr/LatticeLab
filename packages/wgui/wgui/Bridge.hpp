@@ -2,6 +2,7 @@
 
 #include <Lattice/kernel/NodeSystem.hpp>
 #include <chrono>
+#include <cstdint>
 #include <Lattice/kernel/NodeViews.hpp>
 #include <Lattice/kernel/StatusView.hpp>
 #include <Lattice/kernel/TreeView.hpp>
@@ -61,6 +62,22 @@ public:
     void moveWindow(const std::string& name, double x, double y);
     void newWindow();
     void windowCommand(const std::string& name, std::string_view command);
+
+    struct ScreenshotRect {
+        double x = 0;
+        double y = 0;
+        double width = 0;
+        double height = 0;
+    };
+    struct ScreenshotResult {
+        std::string path;
+        uint32_t width = 0;
+        uint32_t height = 0;
+    };
+    /// Captures a window, visible panel, or region to `path` (.png, .jpg/.jpeg, .bmp, .tga).
+    ScreenshotResult screenshot(const std::string& path, std::optional<std::string> target = std::nullopt,
+                                std::optional<ScreenshotRect> rect = std::nullopt,
+                                std::chrono::milliseconds timeout = std::chrono::seconds(10));
     std::string activatePanel(const std::string& kind, const std::string& group, const std::string& window,
                               bool newInstance);
     void closePanel(const std::string& name, int64_t generation);

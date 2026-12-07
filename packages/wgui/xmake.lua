@@ -87,7 +87,7 @@ end
 target("Wgui")
     set_kind("shared")
     add_files("compose.cpp")
-    set_values("lab.files", "electron", "lattice.toml", "THIRD_PARTY_NOTICES.txt",
+    set_values("lab.files", "electron", "THIRD_PARTY_NOTICES.txt",
                "wgui/platform/kwin-placement.js")
     add_deps("Wgui.core", "Wgui.web")
 

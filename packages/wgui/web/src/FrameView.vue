@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from "vue";
 import { client } from "./client.js";
 import * as handoff from "./frameHandoff.js";
+import { computeFrameScale, mapPointerToFrame } from "./frameFit.js";
 
 // Frames of a source drawn on the GPU — a scene, a plot, a picture, anything a package implements FrameSourceAPI for —
 // in an area: the layer under a window (`area` — the window) or a panel (`area` — the panel, `panel`). `source` names
@@ -26,10 +27,15 @@ precision mediump float;
 uniform sampler2D frame;
 uniform vec2 scale;
 uniform bool bytes; // BGRA rows loaded as RGBA; a VideoFrame comes as RGBA
+uniform bool letterbox;
 in vec2 uv;
 out vec4 color;
 void main() {
   vec2 at = 0.5 + (uv - 0.5) * scale;
+  if (letterbox && (at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0)) {
+    color = vec4(0.06, 0.06, 0.07, 1.0);
+    return;
+  }
   vec4 texel = texture(frame, vec2(at.x, 1.0 - at.y));
   color = bytes ? texel.bgra : texel;
 }`;
@@ -46,6 +52,8 @@ let pointed = null;
 let frameSize = null; // of the frame in the texture; none before the first
 let scaleAt = null;
 let bytesAt = null;
+let letterboxAt = null;
+let contain = false;
 let onScreen = null; // the frame in the texture, handed to the view that comes after this one
 let place = null;    // where it was last seen on the page
 let cancelMeet = () => {};
@@ -113,7 +121,9 @@ function draw() {
   if (!frameSize) return;
   const { width, height } = canvas.value;
   gl.viewport(0, 0, width, height);
-  gl.uniform2f(scaleAt, width / frameSize[0], height / frameSize[1]);
+  const [sx, sy] = computeFrameScale(width, height, frameSize[0], frameSize[1], contain);
+  gl.uniform2f(scaleAt, sx, sy);
+  gl.uniform1i(letterboxAt, contain ? 1 : 0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   shown.value = true;
 }
@@ -130,7 +140,13 @@ function receive(frame) {
 function move(event) {
   const bounds = canvas.value.getBoundingClientRect();
   const scale = view.devicePixelRatio || 1;
-  pointed = [(event.clientX - bounds.left) * scale, (event.clientY - bounds.top) * scale];
+  const localX = (event.clientX - bounds.left) * scale;
+  const localY = (event.clientY - bounds.top) * scale;
+  if (contain && frameSize) {
+    pointed = mapPointerToFrame(localX, localY, canvas.value.width, canvas.value.height, frameSize[0], frameSize[1], true);
+  } else {
+    pointed = [localX, localY];
+  }
 }
 
 // Off the area: a source routes the cursor nowhere (a scene lets the controller go to another area).
@@ -143,6 +159,7 @@ onMounted(() => {
   gl.useProgram(shaders);
   scaleAt = gl.getUniformLocation(shaders, "scale");
   bytesAt = gl.getUniformLocation(shaders, "bytes");
+  letterboxAt = gl.getUniformLocation(shaders, "letterbox");
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -165,7 +182,14 @@ onMounted(() => {
     draw();
     // Until its own first frame comes, the view shows what the view before it showed in this place.
     if (showing) cancelMeet = handoff.meet(place, view, (frame) => (latest ? frame.video?.close() : upload(frame)));
-    stream ??= client.frames(props.area, receive, { panel: props.panel, source: props.source });
+    stream ??= client.frames(props.area, receive, {
+      panel: props.panel,
+      source: props.source,
+      onFit: (next) => {
+        contain = next;
+        draw();
+      },
+    });
     stream.open(...size, hz);
   });
   observer.observe(canvas.value);

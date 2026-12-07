@@ -53,8 +53,15 @@ extern "C" void compose(NodeBuild root) {
             },
             {"path"});
     };
+    forward("boot", serializer.action("boot", &Serialization::Serializer::boot, {"profile"}));
     forward("load", serializer.action("load", &Serialization::Serializer::load, {"path"}));
     forward("save", serializer.action("save", &Serialization::Serializer::save, {"path"}));
+    const Lattice::ExportId profileId = nodes.exports.accessor<std::string>(
+        serializer.id(), "profile", [self = serializer.get()] { return self->profile(); },
+        [](const std::string&) {
+            return Lattice::reject(Lattice::ParamError::Invalid, "profile path is selected at startup");
+        });
+    nodes.exports.lock(profileId, true);
     serializer.action("status", [](Serialization::Serializer& self, Lattice::ActionContext& context) {
         context.emit(self.status());
     });

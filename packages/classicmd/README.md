@@ -3,7 +3,7 @@
 Пакет Lattice: `compose.cpp` собирает ветку классической MD. Остальное — обычные классы.
 
 ```text
-ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <steps> (работа: run 100 --watch)
+ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <steps> (работа: run 100 --watch); экспорты steps (read-only count), sim_time (read-only)
 ├── Queue:commands             очередь потока симуляции
 ├── Team:threads               потоки cpu0 для стадий шага: workers (0 — по одному на ядро), grain — строк на поток
 ├── AtomData:data              Data::Rows — справочник элементов: одно поле, Table (view/addRow)
@@ -17,12 +17,13 @@ ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <st
 │   └── forces
 │       ├── walls              Boundaries::WallForce — мягкий слой стенок; cpu
 │       └── lj                 ForceFields::Pairs — Леннард-Джонс: epsilon, sigma, cutoff; cpu
-└── step                       Pipeline: шаг целиком, по порядку детей
-    ├── integrator             слот IntegratorAPI: Integrators::Scheme (dt, по умолчанию 0.002), половины first и second — стадии с ядром cpu
-    ├── program                Parallel::Cpu::Executor: программа шага — first, interactions, second над всеми частями
-    └── publish                Pipeline: публикация полей частей после завершения шага
-        ├── particles          ParticleDynamics::ParticleSource<DataId> (shared ParticleSourceAPI): поля Pos и DataId частей — читателям, без копии
-        └── boundaries         Boundaries::Cpu::BoundaryPublisher (shared BoundarySourceAPI)
+├── step                       Pipeline: шаг целиком, по порядку детей
+│   ├── integrator             слот IntegratorAPI: Integrators::Scheme (dt, по умолчанию 0.002), половины first и second — стадии с ядром cpu
+│   ├── program                Parallel::Cpu::Executor: программа шага — first, interactions, second над всеми частями
+│   └── publish                Pipeline: публикация полей частей после завершения шага
+│       ├── particles          ParticleDynamics::ParticleSource<DataId> (shared ParticleSourceAPI): поля Pos и DataId частей — читателям, без копии
+│       └── boundaries         Boundaries::Cpu::BoundaryPublisher (shared BoundarySourceAPI)
+└── StepClock:clock            lock-free счётчик шагов и симуляционного времени (через afterRun-хук step; уведомляет Exports::markChanged)
 ```
 
 Пакет — только композиция: классы шага лежат в библиотеках, `compose.cpp` описывает дерево. В
