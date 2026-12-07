@@ -1,5 +1,8 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
@@ -12,6 +15,8 @@
 #include <vector>
 
 #include <Lattice/Composition.hpp>
+#include <Lattice/kernel/PipelineAPI.hpp>
+#include <Lattice/kernel/ServiceAPI.hpp>
 #include <capture/ImageWriter.hpp>
 #include <capture/VideoRecorder.hpp>
 #include <graphics/FrameCapture.hpp>
@@ -181,6 +186,51 @@ private:
     Lattice::NodeId sceneNode_;
 };
 
+struct StrictGate {
+    std::atomic<bool> active{false};
+    std::atomic<double> nextThreshold{0.0};
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool pendingCapture = false;
+    double capturedClock = 0.0;
+
+    Lattice::ResolvedExport sourceExport;
+    int8_t sourceComponent = -1;
+    const ServiceAPI* service = nullptr;
+
+    std::optional<double> readSource() const {
+        if (!sourceExport.get) return std::nullopt;
+        const Lattice::Value raw = sourceExport.get(sourceExport.object);
+        const auto coerced = Lattice::Exports::coerceLinkValue(raw, sourceComponent, Lattice::Value{0.0});
+        if (!coerced) return std::nullopt;
+        const double value = coerced->get<double>();
+        return std::isfinite(value) ? std::optional<double>(value) : std::nullopt;
+    }
+
+    void onStep() {
+        if (!active.load(std::memory_order_acquire)) return;
+        const auto cur = readSource();
+        if (!cur) return;
+        if (*cur + 1e-12 < nextThreshold.load(std::memory_order_acquire)) return;
+
+        std::unique_lock lock(mutex);
+        if (!active.load(std::memory_order_acquire)) return;
+        pendingCapture = true;
+        capturedClock = *cur;
+        while (pendingCapture && active.load(std::memory_order_acquire) && !(service && service->retiring()))
+            cv.wait_for(lock, std::chrono::milliseconds(10));
+    }
+
+    void release() {
+        {
+            std::lock_guard lock(mutex);
+            active.store(false, std::memory_order_release);
+            pendingCapture = false;
+        }
+        cv.notify_all();
+    }
+};
+
 class Video final {
 public:
     using Clock = std::chrono::steady_clock;
@@ -201,11 +251,38 @@ public:
     std::string mode = "realtime";
     std::string sync = "off";
     std::string viewport;
+    double clock = 0.0;
+    double interval = 0.0;
 
     bool recording = false;
     int64_t frames = 0;
     int64_t dropped = 0;
     double elapsed_s = 0.0;
+
+    void bindExports(Lattice::ExportId clockId, Lattice::ExportId recordingId, Lattice::ExportId framesId,
+                     Lattice::ExportId droppedId, Lattice::ExportId elapsedId) noexcept {
+        clockId_ = clockId;
+        recordingId_ = recordingId;
+        framesId_ = framesId;
+        droppedId_ = droppedId;
+        elapsedId_ = elapsedId;
+    }
+
+    Lattice::ParamResult setClock(const double& value) {
+        if (!std::isfinite(value)) return Lattice::reject(Lattice::ParamError::Invalid, "clock must be finite");
+        clock = value;
+        if (recording && sessionMode_ == "realtime" && clockLinked_ && !gate_ && !capturingHostStep_) {
+            if (value + 1e-12 >= nextClock_) {
+                if (sessionSync_ == "viewport") {
+                    viewportCaptureDue_ = true;
+                    pendingViewportClock_ = value;
+                } else {
+                    captureHostClockStep(value);
+                }
+            }
+        }
+        return {};
+    }
 
     std::string start(std::optional<std::string> pathOpt, std::optional<int64_t> widthOpt,
                       std::optional<int64_t> heightOpt, std::optional<double> fpsOpt) {
@@ -237,6 +314,8 @@ public:
         Scene* scene = resolveActiveScene(runtime_, sceneNode_);
         if (!scene) throw std::runtime_error("Target scene node is not active");
 
+        const ClockSourceInfo clockInfo = resolveClockSource();
+
         auto capturer = std::make_unique<FrameCapturer>(*scene);
         Capture::VideoConfig cfg{
             .path = outputPath,
@@ -253,13 +332,17 @@ public:
 
         sessionWidth_ = cfg.width;
         sessionHeight_ = cfg.height;
+        sessionFps_ = rate;
         sessionMode_ = mode;
         sessionSync_ = sync;
         sessionCamera_ = camera;
-        framePeriod_ = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / rate));
+        clockLinked_ = (sessionMode_ == "realtime" && clockInfo.linked);
         nextFrameTime_ = Clock::now();
         syncDropped_ = 0;
         copiedThisFrame_ = false;
+        viewportCaptureDue_ = false;
+        pendingViewportClock_ = 0.0;
+        viewportGatePending_ = false;
         viewportNode_ = Lattice::InvalidNodeId;
         viewportGeneration_ = 0;
 
@@ -287,9 +370,54 @@ public:
         dropped = 0;
         elapsed_s = 0.0;
 
+        if (clockLinked_) {
+            std::shared_ptr<StrictGate> gate;
+            if (clockInfo.pipeline) {
+                gate = std::make_shared<StrictGate>();
+                gate->sourceExport = clockInfo.resolved;
+                gate->sourceComponent = clockInfo.component;
+                gate->service = clockInfo.service;
+                pipelineNode_ = clockInfo.pipelineNode;
+                pipelineGeneration_ = clockInfo.pipelineGeneration;
+                gateToken_ = clockInfo.pipeline->addAfterRun([gate] { gate->onStep(); });
+                gate_ = gate;
+                observedClockExports_ = clockInfo.chainExports;
+                paramObserver_ =
+                    runtime_.exports.observeParameters([this](Lattice::ExportId id, Lattice::ParamChange ch) {
+                        if (ch != Lattice::ParamChange::Remove || !gate_) return;
+                        if (std::ranges::find(observedClockExports_, id) != observedClockExports_.end())
+                            gate_->release();
+                    });
+            }
+
+            const double startClock = gate_ ? gate_->readSource().value_or(clock) : clock;
+            nextClock_ = startClock;
+            if (sessionSync_ == "off") {
+                try {
+                    Camera& cam = resolveSceneCamera(runtime_, sceneNode_, sessionCamera_);
+                    captureStrictFrame(*scene, cam);
+                    advanceClockThreshold(startClock);
+                } catch (...) {
+                    (void)finalize(false);
+                    throw;
+                }
+            } else {
+                viewportCaptureDue_ = true;
+                pendingViewportClock_ = startClock;
+                advanceClockThreshold(startClock);
+            }
+            if (gate_) {
+                gate_->nextThreshold.store(nextClock_, std::memory_order_release);
+                gate_->active.store(true, std::memory_order_release);
+            }
+        }
+
+        updateCounters(true);
+
         const auto abs = std::filesystem::absolute(outputPath).lexically_normal().u8string();
-        return std::format("Recording {}x{} @ {:.3g} fps to {} (mode={}, sync={})", sessionWidth_, sessionHeight_, rate,
-                           std::string(abs.begin(), abs.end()), sessionMode_, sessionSync_);
+        return std::format("Recording {}x{} @ {:.3g} fps to {} (mode={}, sync={}{})", sessionWidth_, sessionHeight_,
+                           rate, std::string(abs.begin(), abs.end()), sessionMode_, sessionSync_,
+                           clockLinked_ ? (gate_ ? ", clock=strict" : ", clock=host") : "");
     }
 
     std::string captureSingleFrame() {
@@ -299,12 +427,7 @@ public:
         if (!scene) throw std::runtime_error("Target scene node is not active");
         Camera& cam = resolveSceneCamera(runtime_, sceneNode_, sessionCamera_);
 
-        flushReadyFrames(true);
-        if (!capturer_->submit(*scene, cam, sessionWidth_, sessionHeight_)) {
-            for (auto& frame : capturer_->drain()) enqueueFrame(std::move(frame), true);
-            if (!capturer_->submit(*scene, cam, sessionWidth_, sessionHeight_))
-                throw std::runtime_error("GPU capturer staging buffers remained busy");
-        }
+        captureStrictFrame(*scene, cam);
         for (auto& frame : capturer_->drain()) enqueueFrame(std::move(frame), true);
         updateCounters();
         return std::format("Captured frame {}", frames);
@@ -330,6 +453,16 @@ public:
             return;
         }
 
+        if (gate_) {
+            const auto* pipeNode = runtime_.registry.get(pipelineNode_);
+            if (!pipeNode || pipeNode->state != Lattice::NodeState::Active ||
+                runtime_.registry.generation(pipelineNode_) != pipelineGeneration_) {
+                (void)finalize(false);
+                Logger::warning("Capture", "Video recording stopped because clock pipeline was removed");
+                return;
+            }
+        }
+
         if (sessionSync_ == "viewport") {
             const auto* vpNode = runtime_.registry.get(viewportNode_);
             if (!vpNode || vpNode->state != Lattice::NodeState::Active ||
@@ -340,9 +473,19 @@ public:
             return;
         }
 
-        if (sessionMode_ == "realtime") {
-            const auto now = Clock::now();
-            if (now + std::chrono::microseconds(500) < nextFrameTime_) return;
+        if (sessionMode_ != "realtime") return;
+
+        if (gate_) {
+            bool hasPending = false;
+            double capturedClock = 0.0;
+            {
+                std::lock_guard lock(gate_->mutex);
+                if (gate_->pendingCapture) {
+                    hasPending = true;
+                    capturedClock = gate_->capturedClock;
+                }
+            }
+            if (!hasPending) return;
 
             Scene* scene = resolveActiveScene(runtime_, sceneNode_);
             if (!scene) {
@@ -351,17 +494,43 @@ public:
             }
             try {
                 Camera& cam = resolveSceneCamera(runtime_, sceneNode_, sessionCamera_);
-                if (capturer_->submit(*scene, cam, sessionWidth_, sessionHeight_)) {
-                    advanceSchedule(now);
-                } else {
-                    ++syncDropped_;
-                    advanceSchedule(now);
-                    updateCounters();
+                captureStrictFrame(*scene, cam);
+                advanceClockThreshold(capturedClock);
+                {
+                    std::lock_guard lock(gate_->mutex);
+                    gate_->pendingCapture = false;
                 }
+                gate_->cv.notify_all();
+                updateCounters();
             } catch (const std::exception& error) {
                 (void)finalize(false);
                 Logger::warning("Capture", "Video recording stopped: {}", error.what());
             }
+            return;
+        }
+
+        if (clockLinked_) return;
+
+        const auto now = Clock::now();
+        if (now + std::chrono::microseconds(500) < nextFrameTime_) return;
+
+        Scene* scene = resolveActiveScene(runtime_, sceneNode_);
+        if (!scene) {
+            (void)finalize(false);
+            return;
+        }
+        try {
+            Camera& cam = resolveSceneCamera(runtime_, sceneNode_, sessionCamera_);
+            if (capturer_->submit(*scene, cam, sessionWidth_, sessionHeight_)) {
+                advanceSchedule(now);
+            } else {
+                ++syncDropped_;
+                advanceSchedule(now);
+                updateCounters();
+            }
+        } catch (const std::exception& error) {
+            (void)finalize(false);
+            Logger::warning("Capture", "Video recording stopped: {}", error.what());
         }
     }
 
@@ -373,10 +542,147 @@ public:
     }
 
 private:
+    struct ClockSourceInfo {
+        bool linked = false;
+        Lattice::ExportId sourceId = Lattice::InvalidExportId;
+        Lattice::NodeId sourceOwner = Lattice::InvalidNodeId;
+        int8_t component = -1;
+        Lattice::ResolvedExport resolved;
+        std::vector<Lattice::ExportId> chainExports;
+        Lattice::NodeId pipelineNode = Lattice::InvalidNodeId;
+        uint64_t pipelineGeneration = 0;
+        Lattice::Pipeline* pipeline = nullptr;
+        const ServiceAPI* service = nullptr;
+    };
+
+    ClockSourceInfo resolveClockSource() const {
+        ClockSourceInfo info;
+        if (clockId_ == Lattice::InvalidExportId) return info;
+
+        Lattice::ExportId cur = clockId_;
+        while (const auto* lnk = runtime_.exports.link(cur)) {
+            info.linked = true;
+            if (lnk->target == Lattice::InvalidExportId) {
+                throw std::runtime_error(std::format("Clock link '{}' is broken", lnk->name));
+            }
+            const auto* targetEntry = runtime_.exports.get(lnk->target);
+            const auto* targetNode = targetEntry ? runtime_.registry.get(targetEntry->owner) : nullptr;
+            if (!targetNode || targetNode->state != Lattice::NodeState::Active) {
+                throw std::runtime_error(std::format("Clock target '{}' is not active", lnk->name));
+            }
+            if (lnk->component >= 0) info.component = lnk->component;
+            info.chainExports.push_back(lnk->target);
+            info.sourceId = lnk->target;
+            info.sourceOwner = targetEntry->owner;
+            cur = lnk->target;
+        }
+        if (!info.linked) return info;
+
+        info.resolved = runtime_.exports.resolve(info.sourceId);
+        info.service = runtime_.ops.service(info.sourceOwner);
+
+        const auto pipelineType = runtime_.blueprints.id<Lattice::Pipeline>();
+        if (auto* direct = static_cast<Lattice::Pipeline*>(runtime_.factory.resolve(info.sourceOwner, pipelineType))) {
+            info.pipeline = direct;
+            info.pipelineNode = info.sourceOwner;
+            info.pipelineGeneration = runtime_.registry.generation(info.sourceOwner);
+            return info;
+        }
+
+        for (const Lattice::NodeId childId : runtime_.registry.children(info.sourceOwner)) {
+            const auto* child = runtime_.registry.get(childId);
+            if (!child || child->state != Lattice::NodeState::Active || child->type() != pipelineType) continue;
+            auto* candidate = static_cast<Lattice::Pipeline*>(runtime_.factory.resolve(childId, pipelineType));
+            if (!candidate) continue;
+            if (!info.pipeline || child->name == "step") {
+                info.pipeline = candidate;
+                info.pipelineNode = childId;
+                info.pipelineGeneration = runtime_.registry.generation(childId);
+                if (child->name == "step") break;
+            }
+        }
+        return info;
+    }
+
+    double effectiveInterval() const noexcept {
+        if (interval > 0.0 && std::isfinite(interval)) return std::max(interval, 1e-9);
+        return clockLinked_ ? 1.0 : (1.0 / sessionFps_);
+    }
+
+    void advanceClockThreshold(double captured) {
+        const double step = effectiveInterval();
+        nextClock_ += step;
+        if (nextClock_ <= captured + 1e-12) nextClock_ = captured + step;
+        if (gate_) gate_->nextThreshold.store(nextClock_, std::memory_order_release);
+    }
+
+    void captureStrictFrame(Scene& scene, Camera& cam) {
+        flushReadyFrames(true);
+        if (!capturer_->submit(scene, cam, sessionWidth_, sessionHeight_)) {
+            for (auto& frame : capturer_->drain()) enqueueFrame(std::move(frame), true);
+            if (!capturer_->submit(scene, cam, sessionWidth_, sessionHeight_)) {
+                throw std::runtime_error("GPU capturer staging buffers remained busy");
+            }
+        }
+    }
+
+    void captureHostClockStep(double value) {
+        Scene* scene = resolveActiveScene(runtime_, sceneNode_);
+        if (!scene) return;
+        capturingHostStep_ = true;
+        struct Reset {
+            bool& flag;
+            ~Reset() { flag = false; }
+        } reset{capturingHostStep_};
+        try {
+            Camera& cam = resolveSceneCamera(runtime_, sceneNode_, sessionCamera_);
+            captureStrictFrame(*scene, cam);
+            advanceClockThreshold(value);
+            updateCounters();
+        } catch (const std::exception& error) {
+            (void)finalize(false);
+            Logger::warning("Capture", "Video recording stopped: {}", error.what());
+        }
+    }
+
     void onViewportFrame(Wgpu::CommandList& commands, Wgpu::Texture& texture) {
         copiedThisFrame_ = false;
+        viewportGatePending_ = false;
         if (!recording || !capturer_ || !recorder_) return;
         if (texture.width() != sessionWidth_ || texture.height() != sessionHeight_) return;
+
+        if (clockLinked_) {
+            bool captureGate = false;
+            double capturedClock = 0.0;
+            if (gate_) {
+                std::lock_guard lock(gate_->mutex);
+                if (gate_->pendingCapture) {
+                    captureGate = true;
+                    capturedClock = gate_->capturedClock;
+                }
+            }
+            if (!captureGate && !viewportCaptureDue_) return;
+            if (!captureGate) capturedClock = pendingViewportClock_;
+
+            if (!capturer_->copyFrom(commands, texture)) {
+                flushReadyFrames(true);
+                for (auto& remaining : capturer_->drain()) enqueueFrame(std::move(remaining), true);
+                copiedThisFrame_ = capturer_->copyFrom(commands, texture);
+                if (!copiedThisFrame_) {
+                    ++syncDropped_;
+                    updateCounters();
+                }
+            } else {
+                copiedThisFrame_ = true;
+            }
+            if (copiedThisFrame_) {
+                if (captureGate) advanceClockThreshold(capturedClock);
+                viewportCaptureDue_ = false;
+            }
+            viewportGatePending_ = captureGate;
+            return;
+        }
+
         const auto now = Clock::now();
         if (now + std::chrono::microseconds(500) < nextFrameTime_) return;
         copiedThisFrame_ = capturer_->copyFrom(commands, texture);
@@ -385,14 +691,23 @@ private:
     }
 
     void onViewportSubmitted() {
-        if (!copiedThisFrame_ || !capturer_) return;
-        capturer_->beginReadback();
+        if (copiedThisFrame_ && capturer_) capturer_->beginReadback();
         copiedThisFrame_ = false;
+        if (viewportGatePending_ && gate_) {
+            {
+                std::lock_guard lock(gate_->mutex);
+                gate_->pendingCapture = false;
+            }
+            gate_->cv.notify_all();
+            viewportGatePending_ = false;
+        }
     }
 
     void advanceSchedule(Clock::time_point now) {
-        nextFrameTime_ += framePeriod_;
-        if (nextFrameTime_ + framePeriod_ * 3 < now) nextFrameTime_ = now + framePeriod_;
+        const auto period =
+            std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(effectiveInterval()));
+        nextFrameTime_ += period;
+        if (nextFrameTime_ + period * 3 < now) nextFrameTime_ = now + period;
     }
 
     void enqueueFrame(RawFrame&& frame, bool blockIfFull) {
@@ -407,16 +722,55 @@ private:
         while (auto ready = capturer_->poll()) enqueueFrame(std::move(*ready), blockIfFull);
     }
 
-    void updateCounters() {
+    void updateCounters(bool recordingChanged = false) {
+        if (recordingChanged) runtime_.exports.markChanged(recordingId_);
         if (!recorder_) return;
-        frames = static_cast<int64_t>(recorder_->writtenFrames());
-        dropped = static_cast<int64_t>(recorder_->droppedFrames() + syncDropped_);
-        elapsed_s = recorder_->elapsedSeconds();
+        const int64_t nextFrames = static_cast<int64_t>(recorder_->writtenFrames());
+        const int64_t nextDropped = static_cast<int64_t>(recorder_->droppedFrames() + syncDropped_);
+        const double nextElapsed = recorder_->elapsedSeconds();
+        if (nextFrames != frames) {
+            frames = nextFrames;
+            runtime_.exports.markChanged(framesId_);
+        }
+        if (nextDropped != dropped) {
+            dropped = nextDropped;
+            runtime_.exports.markChanged(droppedId_);
+        }
+        if (nextElapsed != elapsed_s) {
+            elapsed_s = nextElapsed;
+            runtime_.exports.markChanged(elapsedId_);
+        }
     }
 
     Capture::VideoSummary finalize(bool throwOnError) {
+        if (paramObserver_ != 0) {
+            runtime_.exports.unobserveParameters(paramObserver_);
+            paramObserver_ = 0;
+        }
+        observedClockExports_.clear();
+        if (gate_) {
+            gate_->release();
+            if (gateToken_ != 0) {
+                const auto* pipeNode = runtime_.registry.get(pipelineNode_);
+                if (pipeNode && pipeNode->state == Lattice::NodeState::Active &&
+                    runtime_.registry.generation(pipelineNode_) == pipelineGeneration_) {
+                    if (auto* pipe = static_cast<Lattice::Pipeline*>(
+                            runtime_.factory.resolve(pipelineNode_, runtime_.blueprints.id<Lattice::Pipeline>()))) {
+                        pipe->removeAfterRun(gateToken_);
+                    }
+                }
+                gateToken_ = 0;
+            }
+            gate_.reset();
+        }
+        pipelineNode_ = Lattice::InvalidNodeId;
+        pipelineGeneration_ = 0;
         tap_.reset();
         copiedThisFrame_ = false;
+        viewportCaptureDue_ = false;
+        viewportGatePending_ = false;
+        clockLinked_ = false;
+
         if (capturer_ && recorder_) {
             for (auto& remaining : capturer_->drain()) enqueueFrame(std::move(remaining), true);
         }
@@ -427,6 +781,7 @@ private:
             } catch (...) {
                 updateCounters();
                 recording = false;
+                runtime_.exports.markChanged(recordingId_);
                 recorder_.reset();
                 capturer_.reset();
                 if (throwOnError) throw;
@@ -438,6 +793,10 @@ private:
         dropped = static_cast<int64_t>(summary.dropped);
         elapsed_s = summary.elapsedSeconds;
         recording = false;
+        runtime_.exports.markChanged(recordingId_);
+        runtime_.exports.markChanged(framesId_);
+        runtime_.exports.markChanged(droppedId_);
+        runtime_.exports.markChanged(elapsedId_);
         recorder_.reset();
         capturer_.reset();
         return summary;
@@ -449,16 +808,34 @@ private:
     std::unique_ptr<FrameCapturer> capturer_;
     std::unique_ptr<Capture::VideoRecorder> recorder_;
     std::shared_ptr<ViewportCapture> tap_;
+    std::shared_ptr<StrictGate> gate_;
+    uint64_t gateToken_ = 0;
+    uint64_t paramObserver_ = 0;
+    std::vector<Lattice::ExportId> observedClockExports_;
+    Lattice::NodeId pipelineNode_ = Lattice::InvalidNodeId;
+    uint64_t pipelineGeneration_ = 0;
+
+    Lattice::ExportId clockId_ = Lattice::InvalidExportId;
+    Lattice::ExportId recordingId_ = Lattice::InvalidExportId;
+    Lattice::ExportId framesId_ = Lattice::InvalidExportId;
+    Lattice::ExportId droppedId_ = Lattice::InvalidExportId;
+    Lattice::ExportId elapsedId_ = Lattice::InvalidExportId;
 
     uint32_t sessionWidth_ = DefaultWidth;
     uint32_t sessionHeight_ = DefaultHeight;
+    double sessionFps_ = 60.0;
     std::string sessionMode_;
     std::string sessionSync_;
     std::string sessionCamera_;
-    Clock::duration framePeriod_{};
     Clock::time_point nextFrameTime_{};
     uint64_t syncDropped_ = 0;
     bool copiedThisFrame_ = false;
+    bool clockLinked_ = false;
+    bool capturingHostStep_ = false;
+    bool viewportCaptureDue_ = false;
+    bool viewportGatePending_ = false;
+    double pendingViewportClock_ = 0.0;
+    double nextClock_ = 0.0;
     Lattice::NodeId viewportNode_ = Lattice::InvalidNodeId;
     uint64_t viewportGeneration_ = 0;
 };
@@ -510,10 +887,13 @@ extern "C" void compose(NodeBuild root) {
     video.param("mode", &Capture::Video::mode).choices({"realtime", "manual"});
     video.param("sync", &Capture::Video::sync).choices({"off", "viewport"});
     video.param("viewport", &Capture::Video::viewport);
-    video.param("recording", &Capture::Video::recording).locked();
-    video.param("frames", &Capture::Video::frames).locked();
-    video.param("dropped", &Capture::Video::dropped).locked();
-    video.param("elapsed_s", &Capture::Video::elapsed_s).unit("s").locked();
+    const Lattice::ExportId clockId = video.param("clock", &Capture::Video::clock, &Capture::Video::setClock);
+    video.param("interval", &Capture::Video::interval).range(0.0, 1e12);
+    const Lattice::ExportId recordingId = video.param("recording", &Capture::Video::recording).locked();
+    const Lattice::ExportId framesId = video.param("frames", &Capture::Video::frames).locked();
+    const Lattice::ExportId droppedId = video.param("dropped", &Capture::Video::dropped).locked();
+    const Lattice::ExportId elapsedId = video.param("elapsed_s", &Capture::Video::elapsed_s).unit("s").locked();
+    video->bindExports(clockId, recordingId, framesId, droppedId, elapsedId);
     video.action<std::optional<std::string>, std::optional<int64_t>, std::optional<int64_t>, std::optional<double>>(
         "start",
         [](Capture::Video& self, Lattice::ActionContext& context, std::optional<std::string> path,

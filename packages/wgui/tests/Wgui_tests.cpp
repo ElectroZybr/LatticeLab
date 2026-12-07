@@ -1190,3 +1190,92 @@ TEST(Wgui_BridgeScreenshotRoundTripValidationAndErrors, Lattice::Fixture) {
     peer.socket.stop();
     runtime.nodes.ops.destroyBranch(rootId);
 }
+
+TEST(Wgui_BridgeTraceParamLinkHandlesStringsCoercionAndComponents, Lattice::Fixture) {
+    Lattice::Context runtime;
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Panel, composeTestPanel>("Panel"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Group, composeTestGroup>("Group"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Window, composeTestWindow>("Window"), "Wgui");
+    const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
+    const auto wguiId = runtime.nodes.factory.folder(rootId, "Wgui");
+
+    struct Source {
+        std::string color = "#17a7cc";
+        int64_t step = 42;
+        glm::vec3 pos{3.5f, 1.0f, -2.0f};
+    } source;
+    struct Target {
+        std::string color;
+        double stepF = 0.0;
+        double posX = 0.0;
+        int64_t bounded = 5;
+    } target;
+
+    auto srcBuild = NodeBuild{rootId, runtime.nodes}.emplace<Source>("src");
+    *srcBuild = source;
+    const auto srcColorId = srcBuild.param("color", srcBuild->color);
+    const auto srcStepId = srcBuild.param("step", srcBuild->step);
+    const auto srcPosId = srcBuild.param("pos", srcBuild->pos);
+
+    auto dstBuild = NodeBuild{rootId, runtime.nodes}.emplace<Target>("dst");
+    *dstBuild = target;
+    const auto dstColorId = dstBuild.param("color", dstBuild->color);
+    const auto dstStepFId = dstBuild.param("stepF", dstBuild->stepF);
+    const auto dstPosXId = dstBuild.param("posX", dstBuild->posX);
+    const auto dstBoundedId = dstBuild.param("bounded", dstBuild->bounded).range(int64_t{0}, int64_t{50});
+
+    REQUIRE(runtime.nodes.exports.link(dstColorId, srcColorId, "/src/color"));
+    REQUIRE(runtime.nodes.exports.link(dstStepFId, srcStepId, "/src/step"));
+    REQUIRE(runtime.nodes.exports.link(dstPosXId, srcPosId, "/src/pos.x", 0));
+    REQUIRE(runtime.nodes.exports.link(dstBoundedId, srcStepId, "/src/step"));
+    // Next write exceeds dstBounded's range [0..50], keeping bounded at 42 while src/step becomes 100 -> stale.
+    REQUIRE(runtime.nodes.exports.set(srcStepId, Lattice::Value{int64_t{100}}));
+
+    ActionRouter router(ExportsView(runtime.nodes), wguiId);
+    Wgui::PageInput input;
+    Wgui::Bridge bridge(runtime.nodes, wguiId, router, input);
+
+    const std::string url = bridge.url();
+    const uint16_t port = static_cast<uint16_t>(std::stoul(url.substr(url.rfind(':') + 1)));
+    Peer peer(port, bridge.token());
+    REQUIRE(eventually([&] {
+        bridge.tick();
+        return peer.open.load();
+    }));
+
+    auto sendReq = [&](nlohmann::json msg) { peer.socket.sendText(msg.dump()); };
+    auto waitReply = [&](int reqId) -> nlohmann::json {
+        nlohmann::json reply;
+        REQUIRE(eventually([&] {
+            bridge.tick();
+            for (const auto& msg : peer.takeJson()) {
+                if (msg.contains("req") && msg["req"] == reqId) {
+                    reply = msg;
+                    return true;
+                }
+            }
+            return false;
+        }));
+        return reply;
+    };
+
+    sendReq({{"req", 1}, {"op", "hello"}, {"protocol", 2}});
+    REQUIRE(waitReply(1).at("ok") == true);
+
+    sendReq({{"req", 2}, {"op", "node"}, {"id", dstBuild.id()}});
+    const auto nodeReply = waitReply(2);
+    REQUIRE(nodeReply.at("ok") == true);
+
+    std::unordered_map<std::string, std::string> states;
+    for (const auto& entry : nodeReply.at("result").at("exports")) {
+        if (entry.contains("link") && !entry.at("link").is_null())
+            states[entry.at("name").get<std::string>()] = entry.at("link").at("through").at("state").get<std::string>();
+    }
+    CHECK(states.at("color") == "ready");
+    CHECK(states.at("stepF") == "ready");
+    CHECK(states.at("posX") == "ready");
+    CHECK(states.at("bounded") == "stale");
+
+    peer.socket.stop();
+    runtime.nodes.ops.destroyBranch(rootId);
+}

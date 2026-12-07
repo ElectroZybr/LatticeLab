@@ -25,8 +25,11 @@ radiusScale = 0.056                     # Radius 2 → 0.11: half the Lennard-Jo
 [Graphics.main.Walls.vessel]
 material = "walls"                      # how the surface answers light; its color is fillColor
 fillColor = "#8ca6bf"
+surface = "none"
 edges = true
 edgeMode = "visible"
+edgeColor = "#17a7cc"
+edgeWidth = 2.5
 
 [Graphics.main.Light.sun]
 color = "#fff5e6"

@@ -1,4 +1,5 @@
 #include <Lattice/Composition.hpp>
+#include <atomic>
 #include <boundariescpu/BoundaryPublisher.hpp>
 #include <boundariescpu/Domain.hpp>
 #include <boundariescpu/Stages.hpp>
@@ -147,9 +148,59 @@ auto composeStep(NodeBuild step, Machine::CpuDevice& host, const ObjectBuild<Cla
     return step.construct<Pipeline, PipelineAPI>();
 }
 
+class StepClock final {
+public:
+    explicit StepClock(Lattice::Pipeline& step) : step_(&step), hookToken_(step.addAfterRun([this] { onStep(); })) {}
+
+    ~StepClock() { detach(); }
+
+    StepClock(const StepClock&) = delete;
+    StepClock& operator=(const StepClock&) = delete;
+
+    void detach() {
+        if (!step_ || hookToken_ == 0) return;
+        step_->removeAfterRun(hookToken_);
+        hookToken_ = 0;
+        step_ = nullptr;
+    }
+
+    void bindExports(Lattice::Exports& exports, Lattice::ExportId stepsId, Lattice::ExportId simTimeId) noexcept {
+        exports_ = &exports;
+        stepsId_ = stepsId;
+        simTimeId_ = simTimeId;
+    }
+
+    void setDtSource(const float* dt) noexcept { dt_.store(dt, std::memory_order_release); }
+
+    int64_t steps() const noexcept { return steps_.load(std::memory_order_acquire); }
+    double simTime() const noexcept { return simTime_.load(std::memory_order_acquire); }
+
+private:
+    void onStep() {
+        steps_.fetch_add(1, std::memory_order_relaxed);
+        if (const float* dt = dt_.load(std::memory_order_acquire)) {
+            const double next = simTime_.load(std::memory_order_relaxed) + static_cast<double>(*dt);
+            simTime_.store(next, std::memory_order_release);
+        }
+        if (exports_) {
+            exports_->markChanged(stepsId_);
+            exports_->markChanged(simTimeId_);
+        }
+    }
+
+    Lattice::Pipeline* step_ = nullptr;
+    uint64_t hookToken_ = 0;
+    std::atomic<int64_t> steps_{0};
+    std::atomic<double> simTime_{0.0};
+    std::atomic<const float*> dt_{nullptr};
+    Lattice::Exports* exports_ = nullptr;
+    Lattice::ExportId stepsId_ = Lattice::InvalidExportId;
+    Lattice::ExportId simTimeId_ = Lattice::InvalidExportId;
+};
+
 // The branch object is the loop that steps it, run as the branch service; `run <steps>` is
 // a job the console watches (`--watch`): the loop holds it until the next run.
-void composeLoop(NodeBuild& root, const ObjectBuild<Pipeline>& step, const Queue& commands) {
+void composeLoop(NodeBuild& root, ObjectBuild<Pipeline>& step, const Queue& commands) {
     auto loop = root.construct<Tasks::Loop>(step, commands);
     loop.executeOn(commands);
     loop.action<uint64_t>("run",
@@ -158,6 +209,22 @@ void composeLoop(NodeBuild& root, const ObjectBuild<Pipeline>& step, const Queue
                           },
                           {"steps"});
     loop.service(&Tasks::Loop::run, &Tasks::Loop::requestStop);
+
+    auto clock = root.emplace<StepClock>("clock", *step);
+    clock.onRetire(&StepClock::detach);
+    StepClock* clockPtr = clock.operator->();
+    auto& nodes = *loop.runtime();
+    const auto rejectReadOnly = [](const auto&) -> Lattice::ParamResult {
+        return Lattice::reject(Lattice::ParamError::Invalid, "read-only");
+    };
+    const Lattice::ExportId stepsId =
+        nodes.exports.accessor<int64_t>(root.id(), "steps", [clockPtr] { return clockPtr->steps(); }, rejectReadOnly);
+    nodes.exports.setUnit(stepsId, "count");
+    nodes.exports.lock(stepsId, true);
+    const Lattice::ExportId simTimeId = nodes.exports.accessor<double>(
+        root.id(), "sim_time", [clockPtr] { return clockPtr->simTime(); }, rejectReadOnly);
+    nodes.exports.lock(simTimeId, true);
+    clock->bindExports(nodes.exports, stepsId, simTimeId);
 }
 }
 
@@ -238,6 +305,9 @@ void configureProgram(const NodeConfigure& root) {
 extern "C" void configure(NodeConfigure root) {
     Lattice::configurePipelines(root);
     configureProgram(root);
+    const auto schemes = root.collect<Integrators::Scheme>();
+    const float* dt = schemes.size() == 1 ? &schemes.front()->dt : nullptr;
+    for (auto* clock : root.collect<StepClock>()) clock->setDtSource(dt);
     const auto sources = root.collect<ParticleDynamics::ParticleSource<ClassicMD::DataId>>();
     auto* publisher = sources.size() == 1 ? sources.front() : nullptr;
     for (auto* atoms : root.collect<ClassicMD::Atoms>())

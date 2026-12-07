@@ -602,14 +602,16 @@ struct Bridge::State {
     };
 
     ParamLink traceParamLink(Lattice::ExportId id) const {
+        if (!isActiveParameter(id)) return {id, LinkState::Ready};
         bool stale = false;
-        auto value = inspector.value(id);
+        Lattice::Value value = nodes.exports.value(id);
         while (const auto* link = nodes.exports.link(id)) {
             if (!isActiveParameter(link->target)) return {Lattice::InvalidExportId, LinkState::Broken, link->name};
             if (!respectsLayout(id, link->target))
                 return {Lattice::InvalidExportId, LinkState::Incompatible, link->name};
-            auto target = inspector.value(link->target);
-            stale |= value != target;
+            Lattice::Value target = nodes.exports.value(link->target);
+            const auto expected = Lattice::Exports::coerceLinkValue(target, link->component, value);
+            stale |= !expected || StdIo::toJson(*expected) != StdIo::toJson(value);
             value = std::move(target);
             id = link->target;
         }
