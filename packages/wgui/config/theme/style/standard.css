@@ -89,21 +89,24 @@
     background: var(--bg-secondary); border-bottom: 1px solid var(--border);
   }
   :is(.titlebar-menu, .titlebar-menu-list) button,
+  .wgui-context-menu-item,
   .titlebar-action {
     background: transparent; border: 0; border-radius: 0; color: var(--text-secondary); transition: none;
   }
   .titlebar-menu-trigger { padding-inline: 12px; }
-  .titlebar-menu-list {
+  :is(.titlebar-menu-list, .wgui-context-menu) {
     background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
     box-shadow: 0 6px 20px rgb(0 0 0 / 0.35); font-size: var(--list-row-font-size); color: var(--text);
   }
-  .titlebar-menu-list button { padding: 0 10px; }
+  .titlebar-menu-list button, .wgui-context-menu-item { padding: 0 10px; }
   .titlebar-menu-list .titlebar-menu-add { padding: 0; color: var(--text-muted); }
   .titlebar-choice-value { color: var(--text-muted); }
   :where(:root:not([data-input-mode="keyboard"])) :is(.titlebar-menu button, .titlebar-action):hover:not(:disabled) {
     background: var(--bg-tertiary); color: var(--text);
   }
-  :where(:root:not([data-input-mode="keyboard"])) .titlebar-menu-list button:hover:not(:disabled) {
+  :where(:root:not([data-input-mode="keyboard"])) .titlebar-menu-list button:hover:not(:disabled),
+  :where(:root:not([data-input-mode="keyboard"])) .wgui-context-menu-item:hover:not(:disabled),
+  .wgui-context-menu-item.active:not(:disabled) {
     background: var(--bg-hover); color: var(--text);
   }
   :where(:root:not([data-input-mode="keyboard"])) .titlebar-action.titlebar-action-danger:hover:not(:disabled) {
@@ -118,10 +121,13 @@
   :where(:root[data-input-mode="keyboard"]) .titlebar-menu-list button:focus:not(:disabled) {
     background: var(--bg-hover); color: var(--text); outline: none;
   }
-  .titlebar-menu-list button[aria-pressed="true"]:not(:disabled) {
+  .titlebar-menu-list button[aria-pressed="true"]:not(:disabled),
+  .wgui-context-menu-item[aria-checked="true"]:not(:disabled) {
     background: var(--accent-drop); color: var(--text);
   }
-  :where(:root[data-input-mode="keyboard"]) .titlebar-menu-list button[aria-pressed="true"]:focus:not(:disabled) {
+  :where(:root[data-input-mode="keyboard"]) .titlebar-menu-list button[aria-pressed="true"]:focus:not(:disabled),
+  :where(:root[data-input-mode="keyboard"]) .wgui-context-menu-item[aria-checked="true"].active:not(:disabled),
+  :where(:root[data-input-mode="keyboard"]) .wgui-row[role="treeitem"][aria-selected="true"]:focus {
     outline: 1px solid var(--accent); outline-offset: -1px;
   }
   .titlebar-menu-label { padding: 5px 9px 3px; color: var(--text-muted); }
@@ -341,20 +347,6 @@
   .floating-panel-header {
     background: var(--bg-secondary); border-bottom: 1px solid var(--border);
     font-size: 12px; color: var(--text-secondary);
-  }
-  .wgui-context-menu {
-    padding: 0; gap: 0;
-    background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
-    box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
-    font-size: var(--list-row-font-size); color: var(--text);
-  }
-  .wgui-context-menu-item {
-    padding: 0 10px; border: 0; border-radius: 0;
-    background: transparent; color: var(--text-secondary); transition: none;
-  }
-  :where(:root:not([data-input-mode="keyboard"])) .wgui-context-menu-item:hover:not(:disabled),
-  .wgui-context-menu-item.active:not(:disabled) {
-    background: var(--bg-hover); color: var(--text);
   }
   :where(:root:not([data-input-mode="keyboard"])) .wgui-context-menu-item.danger:hover:not(:disabled),
   .wgui-context-menu-item.danger.active:not(:disabled) {

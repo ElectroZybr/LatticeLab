@@ -220,11 +220,11 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     if (changed) onChange();
   }
 
-  function finishGeometry() {
+  function finishGeometry(saveOptions) {
     remember();
     if (fitToStage()) placeAfterResize();
     else place();
-    onChange();
+    onChange(saveOptions);
   }
 
   // The panels around that cover one side exactly take the place; otherwise it is left free.
@@ -520,7 +520,7 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
       }
       held.value = null;
       if (changed.length) animateFold(from, changed);
-      finishGeometry();
+      finishGeometry({ immediate: released && delta !== 0 });
     }
 
     followDivider(event, (event) => {
@@ -578,7 +578,7 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
       }
       held.value = null;
       if (changed.length) animateFold(from, changed);
-      finishGeometry();
+      finishGeometry({ immediate: released && (deltaX !== 0 || deltaY !== 0) });
     }
 
     followDivider(event, (event) => {

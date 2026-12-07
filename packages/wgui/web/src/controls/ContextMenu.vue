@@ -1,5 +1,4 @@
 <script setup>
-import { Check } from "lucide-vue-next";
 import { computed, nextTick, ref, watch } from "vue";
 import { useLocale } from "../locale.js";
 import { boundaryMenuIndex, nextMenuIndex, normalizeMenuItems, placeMenu } from "./contextMenu.js";
@@ -24,7 +23,6 @@ const position = ref(null);
 const activeIndex = ref(-1);
 
 const normalized = computed(() => normalizeMenuItems(props.items));
-const hasChecks = computed(() => normalized.value.some((item) => !item.separator && item.checked !== undefined));
 const hostDocument = computed(() => {
   if (props.target?.ownerDocument) return props.target.ownerDocument;
   if (props.target?.body) return props.target;
@@ -132,7 +130,7 @@ watch([menu, hostDocument], ([element, doc], _, onCleanup) => {
       :aria-label="label || t('context_menu.aria')"
       :style="[
         position ? { left: `${position.left}px`, top: `${position.top}px` } : { left: `${x}px`, top: `${y}px`, visibility: 'hidden' },
-        minWidth ? { minWidth: `${minWidth}px` } : null,
+        minWidth ? { '--wgui-context-menu-min-width': `${minWidth}px` } : null,
       ]"
       @mousedown.prevent
       @contextmenu.prevent.stop
@@ -144,17 +142,15 @@ watch([menu, hostDocument], ([element, doc], _, onCleanup) => {
           type="button"
           class="wgui-context-menu-item"
           :class="{ active: index === activeIndex, danger: item.danger }"
-          role="menuitem"
+          :role="item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'"
           tabindex="-1"
           :disabled="item.disabled"
           :aria-disabled="item.disabled || undefined"
+          :aria-checked="item.checked === undefined ? undefined : Boolean(item.checked)"
           @pointerenter="activeIndex = item.disabled ? -1 : index"
           @pointerleave="activeIndex === index && (activeIndex = -1)"
           @click="activate(item)"
         >
-          <span v-if="hasChecks" class="wgui-context-menu-check" aria-hidden="true">
-            <Check v-if="item.checked" :size="13" />
-          </span>
           <span class="wgui-context-menu-label">{{ item.label }}</span>
           <span v-if="item.shortcut" class="wgui-context-menu-shortcut">{{ item.shortcut }}</span>
         </button>

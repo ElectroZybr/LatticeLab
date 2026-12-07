@@ -52,7 +52,7 @@ function toggle() {
     },
   }));
   openContextMenu(
-    { x: rect.left, y: rect.bottom + 2, target: trigger.value },
+    { x: rect.left, y: rect.bottom, target: trigger.value },
     items,
     {
       label: props.ariaLabel || props.title || "",
@@ -76,7 +76,7 @@ function toggle() {
     :disabled="disabled"
     :title="title"
     :aria-label="ariaLabel || title"
-    aria-haspopup="listbox"
+    aria-haspopup="menu"
     :aria-expanded="isOpen"
     @click="toggle"
     @keydown.enter.prevent.stop="toggle"

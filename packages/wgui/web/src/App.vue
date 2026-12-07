@@ -207,7 +207,7 @@ const areaOptions = {
   restyle: styleTabs,
   requestFold,
   createPanel: createAreaPanel,
-  onChange: () => scheduleSave(),
+  onChange: scheduleSave,
 };
 const areaDock = createAreaDock({
   ...areaOptions,
@@ -919,7 +919,7 @@ async function saveLayout(writeBounds = true) {
   }
 }
 
-function scheduleSave() {
+function scheduleSave({ immediate = false } = {}) {
   if (arranging || movingDivider()) return;
   if (appliedLayout !== layoutSignature.value) {
     void applySelectedLayout();
@@ -930,7 +930,8 @@ function scheduleSave() {
     return;
   }
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveLayout, SaveDelayMs);
+  if (immediate) void saveLayout();
+  else saveTimer = setTimeout(saveLayout, SaveDelayMs);
 }
 
 watch(() => state.value.layoutEdits, applyTreeEdits);

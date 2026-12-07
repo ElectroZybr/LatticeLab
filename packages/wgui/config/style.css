@@ -247,7 +247,8 @@
   .floating-panel-header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .floating-panel-attach { flex: none; display: grid; place-items: center; cursor: pointer; }
   .wgui-context-menu {
-    position: fixed; z-index: 10000; display: flex; flex-direction: column; min-width: 170px;
+    position: fixed; z-index: 10000; display: flex; flex-direction: column;
+    min-width: min(max(172px, var(--wgui-context-menu-min-width, 0px)), calc(100vw - 8px));
     max-width: calc(100vw - 8px); max-height: min(280px, 50vh); overflow: auto;
     box-sizing: border-box; pointer-events: auto; user-select: none;
   }
@@ -255,7 +256,6 @@
     display: flex; align-items: center; gap: 8px; width: 100%; min-height: var(--list-row-height);
     box-sizing: border-box; text-align: start; white-space: nowrap;
   }
-  .wgui-context-menu-check { display: grid; place-items: center; flex: none; width: 14px; }
   .wgui-context-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .wgui-context-menu-shortcut { flex: none; margin-inline-start: 16px; }
   .wgui-context-menu-separator { flex: none; height: 1px; }
