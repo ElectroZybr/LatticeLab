@@ -89,13 +89,26 @@ std::vector<Name> fields() {
 /// Стадия конвейера, которая объявляет свой доступ: по нему исполнитель строит зависимости.
 struct StageAPI : Lattice::PipelineAPI { virtual StageAccess access() const = 0; };
 
+/// Узел, который видит программа шага, в порядке дерева: модель стадии или место тела.
+struct Part { virtual ~Part() = default; };
+
 /// Модель стадии: что читает и пишет. Ядра на устройствах — отдельные типы рядом с ней
 /// (`Cpu::KernelAPI`, позже `Wgpu::KernelAPI`); исполнитель выбирает, где запустить.
-struct StageModelAPI {
-    virtual ~StageModelAPI() = default;
+struct StageModelAPI : Part {
     virtual StageAccess access() const = 0;
     /// Раз за шаг до ядер любой части, на одном потоке: ядра потом только читают модель.
     virtual void prepare() {}
+};
+
+/// Подпрограмма: стадии её поддерева в порядке дерева. Своей работы нет — её стадии встают
+/// туда, где стоит `Body`.
+struct Sequence {};
+
+/// Место тела в программе: обёртка (схема интегратора) ставит его между своими стадиями и не знает,
+/// что оборачивает; подпрограмму даёт Context.
+struct Body final : Part {
+    explicit Body(const Sequence& body) : body(body) {}
+    const Sequence& body;
 };
 
 /// Волна каждой стадии в порядке конвейера: на одну позже последней более ранней стадии, с

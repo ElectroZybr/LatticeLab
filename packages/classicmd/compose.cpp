@@ -7,6 +7,7 @@
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
 #include <expected>
+#include <stdexcept>
 #include <forcefieldscpu/Stages.hpp>
 #include <integrators/Stages.hpp>
 #include <machine/CpuDevice.hpp>
@@ -57,16 +58,16 @@ auto checked(R (T::*set)(V)) {
 template<class Model, class Kernel, class... Args>
 auto composeStage(NodeBuild stage, const Ref<ClassicMD::Atoms>& atoms, const Ref<Tasks::Queue>& commands,
                   Args&&... args) {
-    auto model = stage.construct<Model, Parallel::StageModelAPI>(std::forward<Args>(args)...);
+    auto model = stage.construct<Model, Parallel::StageModelAPI, Parallel::Part>(std::forward<Args>(args)...);
     model.executeOn(commands);
     stage.emplace<Kernel, Parallel::Cpu::KernelAPI>("cpu", model, atoms);
     return model;
 }
 
-// The scheme on the slot of the step: its halves are stages below it, the first before the
-// other stages of the step, the second after them.
+// The scheme on the slot of the step wraps the body of the step: its first half, the body the
+// context gives (the scheme does not know what it wraps), its second half.
 template<class First, class FirstCpu, class Second, class SecondCpu>
-auto composeIntegrator(NodeBuild& slot) {
+auto composeIntegrator(NodeBuild& slot, std::string_view first, std::string_view second) {
     auto scheme = slot.construct<Integrators::Scheme, ParticleDynamics::IntegratorAPI>();
     const auto commands = slot.require<Tasks::Queue>("commands");
     const auto atoms = slot.require<ClassicMD::Atoms>("atoms");
@@ -74,9 +75,20 @@ auto composeIntegrator(NodeBuild& slot) {
     // Lennard-Jones of the step needs a short one.
     scheme->dt = ForceFields::Pairs::StableStep;
     scheme.param("dt", &Integrators::Scheme::dt).range(1e-6f, 0.1f);
-    composeStage<First, FirstCpu>(slot.branch("first"), atoms, commands, scheme->dt);
-    composeStage<Second, SecondCpu>(slot.branch("second"), atoms, commands, scheme->dt);
+    composeStage<First, FirstCpu>(slot.branch(first), atoms, commands, scheme->dt);
+    slot.emplace<Parallel::Body, Parallel::Part>("body", slot.mount<Parallel::Sequence>().ref());
+    composeStage<Second, SecondCpu>(slot.branch(second), atoms, commands, scheme->dt);
     return scheme;
+}
+
+auto composeVerlet(NodeBuild& slot) {
+    return composeIntegrator<Integrators::VerletPredict, Integrators::Cpu::VerletPredict, Integrators::VerletCorrect,
+                             Integrators::Cpu::VerletCorrect>(slot, "predict", "correct");
+}
+
+auto composeKdk(NodeBuild& slot) {
+    return composeIntegrator<Integrators::KdkKickDrift, Integrators::Cpu::KdkKickDrift, Integrators::KdkKick,
+                             Integrators::Cpu::KdkKick>(slot, "drift", "kick");
 }
 
 // The threads of the CPU device every stage of the step splits its rows over: how many
@@ -107,9 +119,9 @@ auto composeSpace(NodeBuild region, const Queue& commands) {
     return std::pair{std::move(space), std::move(laws)};
 }
 
-// What the step runs between the halves of the scheme, in tree order: boundary conditions,
-// then forces.
-void composeInteractions(NodeBuild interactions, const ObjectBuild<ClassicMD::Atoms>& atoms,
+// The body of the step, a subprogram the scheme wraps: boundary conditions, then forces, in
+// tree order.
+auto composeInteractions(NodeBuild interactions, const ObjectBuild<ClassicMD::Atoms>& atoms,
                          const ObjectBuild<Domain>& space, const ObjectBuild<WallLaws>& laws, const Queue& commands) {
     auto boundary = interactions.branch("boundary");
     composeStage<Boundaries::Wrap, Boundaries::Cpu::Wrap>(boundary.branch("wrap"), atoms, commands, space->space());
@@ -123,6 +135,7 @@ void composeInteractions(NodeBuild interactions, const ObjectBuild<ClassicMD::At
     pairs.param("epsilon", pairs->potential.epsilon).range(0.0f, 1e3f);
     pairs.param("sigma", pairs->potential.sigma).range(1e-3f, 10.0f);
     pairs.param("cutoff", pairs->potential.cutoff).range(1e-3f, 30.0f);
+    return interactions.construct<Parallel::Sequence>();
 }
 
 // The step is the program of its stages: the scheme (any IntegratorAPI a package implements,
@@ -163,12 +176,8 @@ void composeLoop(NodeBuild& root, const ObjectBuild<Parallel::Cpu::Executor>& st
 }
 
 constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<ParticleDynamics::IntegratorAPI,
-                            composeIntegrator<Integrators::VerletPredict, Integrators::Cpu::VerletPredict,
-                                              Integrators::VerletCorrect, Integrators::Cpu::VerletCorrect>>("Verlet"),
-    Lattice::implementation<ParticleDynamics::IntegratorAPI,
-                            composeIntegrator<Integrators::KdkKickDrift, Integrators::Cpu::KdkKickDrift,
-                                              Integrators::KdkKick, Integrators::Cpu::KdkKick>>("KDK"),
+    Lattice::implementation<ParticleDynamics::IntegratorAPI, composeVerlet>("Verlet"),
+    Lattice::implementation<ParticleDynamics::IntegratorAPI, composeKdk>("KDK"),
 };
 
 extern "C" constinit const Lattice::Package lattice_package{
@@ -193,37 +202,37 @@ extern "C" void compose(NodeBuild root) {
     auto [space, laws] = composeSpace(root.branch("space"), commands);
     // Временно, до генераторов: атомы не ближе размера атома (σ 0.2) друг к другу.
     ClassicMD::fillRegion(*atoms, host->memory(), *space, AtomCount, 0.05f, 1.0f, 0.2f);
-    composeInteractions(root.branch("interactions"), atoms, space, laws, commands);
+    // The body the scheme of the step wraps: this branch's interactions.
+    auto body = composeInteractions(root.branch("interactions"), atoms, space, laws, commands);
+    root.focus<Parallel::Sequence>().set(body.ref());
     auto step = composeStep(root.branch("step"), *host, atoms, data, space, threads, commands);
     composeLoop(root, step, commands);
 }
 
 namespace {
-// The CPU kernel below a stage's node.
-Parallel::Cpu::Stage stageOf(const NodeConfigure::Entry<Parallel::StageModelAPI>& stage) {
-    const auto kernels = stage.node.children<Parallel::Cpu::KernelAPI>();
-    return {stage.object, kernels.empty() ? nullptr : kernels.front()};
+// The stages of a subtree in tree order; a body takes the stages of its subprogram in its place.
+void appendStages(const NodeConfigure& from, const NodeConfigure& root, std::vector<Parallel::Cpu::Stage>& stages,
+                  int depth = 0) {
+    if (depth > 16) throw std::runtime_error("a body of the step calls itself");
+    for (const auto& [part, node] : from.collectNodes<Parallel::Part>()) {
+        if (const auto* body = dynamic_cast<const Parallel::Body*>(part)) {
+            for (const auto& subprogram : root.collectNodes<Parallel::Sequence>())
+                if (subprogram.object == &body->body) appendStages(subprogram.node, root, stages, depth + 1);
+        } else if (auto* model = dynamic_cast<Parallel::StageModelAPI*>(part)) {
+            const auto kernels = node.children<Parallel::Cpu::KernelAPI>();
+            stages.push_back({model, kernels.empty() ? nullptr : kernels.front()});
+        }
+    }
 }
 
-// The program of the step: the first halves of the scheme, the other stages of the branch in
-// tree order, the rest of the halves, then the opaque stages of the step's node — publication.
-// Without one scheme the step only publishes.
+// The program of the step: the stages of its subtree in tree order — the scheme with the body in
+// it — then the opaque stages of the step's node, publication.
 void configureProgram(const NodeConfigure& root) {
-    const auto schemes = root.collectNodes<ParticleDynamics::IntegratorAPI>();
-    std::vector<Parallel::Cpu::Stage> stages;
-    if (schemes.size() == 1) {
-        const auto halves = schemes.front().node.childNodes<Parallel::StageModelAPI>();
-        const size_t before = std::min(schemes.front().object->before(), halves.size());
-        for (size_t i = 0; i < before; ++i) stages.push_back(stageOf(halves[i]));
-        for (const auto& stage : root.collectNodes<Parallel::StageModelAPI>())
-            if (std::ranges::none_of(halves, [&](const auto& half) { return half.object == stage.object; }))
-                stages.push_back(stageOf(stage));
-        for (size_t i = before; i < halves.size(); ++i) stages.push_back(stageOf(halves[i]));
-    }
     for (auto [program, node] : root.collectNodes<Parallel::Cpu::Executor>()) {
-        auto own = stages;
-        for (auto* opaque : node.children<PipelineAPI>()) own.push_back({.opaque = opaque});
-        program->setStages(std::move(own));
+        std::vector<Parallel::Cpu::Stage> stages;
+        appendStages(node, root, stages);
+        for (auto* opaque : node.children<PipelineAPI>()) stages.push_back({.opaque = opaque});
+        program->setStages(std::move(stages));
     }
 }
 }

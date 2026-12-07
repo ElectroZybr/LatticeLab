@@ -73,6 +73,11 @@ program.setStages({{&predict, &predictCpu}, {&walls, &wallsCpu}, {&correct, &cor
 program.run(); // шаг
 ```
 
+Узлы, которые видит программа в дереве, дают `Parallel::Part`: модель стадии и `Body` — место тела,
+которое обёртка (схема интегратора) ставит между своими стадиями. Тело — подпрограмма
+`Parallel::Sequence`: стадии её поддерева в порядке дерева встают на место `Body`. Обход дерева —
+в `configure` пакета ([декоратор](../../docs/ru/articles/StepRuntime.md#программа-шага)).
+
 ## Области и версии
 
 `Region::whole(extent)` и `Region::range(extent, offset, count)` описывают логические

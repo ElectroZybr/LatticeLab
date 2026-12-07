@@ -137,10 +137,10 @@ walls.emplace<Boundaries::Cpu::WallConstraint, Parallel::Cpu::KernelAPI>("cpu", 
   [`addPairForces`](../../../libs/forcefields/forcefieldscpu/Pairs.hpp#L22).
 - Ядро GPU записывает команды; выход публикуется по завершению очереди, как в
   [`Data::Wgpu::run`](../../../libs/data/datawgpu/Run.hpp#L24).
-- Интегратор отдаёт стадии до и после `interactions` (Verlet: `predict` | `correct`; KDK:
-  `kickDrift` | `kick`) и сам их не вызывает. Иначе половины нельзя разместить отдельно. Схема
-  (`ParticleDynamics::IntegratorAPI`) — узел слота, половины — её дети; первые `before()` идут
-  до остальных стадий шага.
+- Интегратор отдаёт стадии до и после тела (Verlet: `predict` | `correct`; KDK: `drift` |
+  `kick`) и сам их не вызывает. Иначе половины нельзя разместить отдельно. Схема
+  (`ParticleDynamics::IntegratorAPI`) — узел слота, её дети по порядку: половина, `Body`,
+  половина ([декоратор](#программа-шага)).
 - Соседство: `Rows` — строка видит только себя (стенки, интегратор, wrap); `Neighbors(r)` —
   гало в радиусе (сетка соседей); `All` — все части (Леннард-Джонс перебором).
 - Состояние шага — поля частей, генерация пишет поля. `ParticleStorage` и стадии над одной

@@ -10,15 +10,15 @@ ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <st
 ├── Atoms:atoms                поля частей (4 части): Pos, Vel, Force, InvMass, DataId
 ├── space                      Boundaries::Cpu::Domain: коробка (origin, size) и SDF-форма сосуда (shape)
 │   └── laws                   Boundaries::Cpu::WallLaws: law ∈ {hard, soft, open}; hard — restitution [0..1], soft — stiffness, range, exponent
-├── interactions               стадии между половинами интегратора, по порядку дерева
+├── interactions               Parallel::Sequence — тело шага: подпрограмма, которую оборачивает схема; стадии по порядку дерева
 │   ├── boundary
 │   │   ├── wrap               Boundaries::Wrap (StageModelAPI) — заворот по периодическим осям; cpu — ядро
 │   │   └── walls              Boundaries::WallConstraint — выталкивание и отражение; cpu
 │   └── forces
 │       ├── walls              Boundaries::WallForce — мягкий слой стенок; cpu
 │       └── lj                 ForceFields::Pairs — Леннард-Джонс: epsilon, sigma, cutoff; cpu
-└── step                       Parallel::Cpu::Executor: программа шага — first, interactions, second над всеми частями, затем publish
-    ├── integrator             слот IntegratorAPI: Integrators::Scheme (dt, по умолчанию 0.002), половины first и second — стадии с ядром cpu
+└── step                       Parallel::Cpu::Executor: программа шага — поддерево в порядке дерева над всеми частями, затем publish
+    ├── integrator             слот IntegratorAPI: Integrators::Scheme (dt, по умолчанию 0.002) — predict, body, correct (KDK: drift, body, kick); половины — стадии с ядром cpu, body — Parallel::Body
     └── publish                Pipeline: публикация полей частей — барьер программы после всех частей
         ├── particles          ParticleDynamics::ParticleSource<DataId> (shared ParticleSourceAPI): поля Pos и DataId частей — читателям, без копии
         └── boundaries         Boundaries::Cpu::BoundaryPublisher (shared BoundarySourceAPI)
@@ -34,9 +34,11 @@ ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <st
 непрозрачная стадия, барьер. Стадия —
 узел, чей объект — модель (`Parallel::StageModelAPI`: какие поля читает и пишет), а ребёнок
 `cpu` — её ядро. Программа ([исполнение шага](../../docs/ru/articles/StepRuntime.md#программа-шага))
-— стадии над каждой частью атомов: первая половина схемы, стадии ветки в порядке дерева
-(`interactions`: граничные условия, затем силы), вторая половина; затем дети узла `step` с
-`PipelineAPI` (`publish`) — по инструкции-барьеру. Новая сила — узел в
+— стадии поддерева `step` в порядке дерева над каждой частью атомов. Схема — обёртка: между
+половинами стоит `Body`, на его месте встают стадии тела — `interactions` (граничные условия,
+затем силы). Тело схема получает через Context, роль `Parallel::Sequence`: ветка фокусирует её на
+своём `interactions` (параметр `sequence` ветки). Затем дети узла `step` с `PipelineAPI`
+(`publish`) — по инструкции-барьеру. Новая сила — узел в
 `forces`. Интегратор — слот: реализации объявляют пакеты (`Verlet`, `KDK` — этот), выбор —
 `step.integrator` в конфигурации. `configure` пакета: конвейеры берут стадии из своих детей
 (`configurePipelines`), программа — из дерева; новая схема попадает в программу до ухода старой.

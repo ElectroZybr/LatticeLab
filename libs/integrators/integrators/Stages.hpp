@@ -12,12 +12,9 @@ namespace Integrators {
 /// хранилища у них нет — версии неизменяемы, прежняя никуда не делась.
 using PrevForce = Parallel::StepStart<Force>;
 
-/// Схема из двух половин вокруг остальных стадий шага (Verlet, KDK): половины — дети её узла и
-/// читают её шаг по времени.
-struct Scheme final : ParticleDynamics::IntegratorAPI {
-    size_t before() const override { return 1; }
-    float dt = 0.01f;
-};
+/// Схема из двух половин вокруг тела шага (Verlet, KDK): половины и тело между ними — дети её
+/// узла, половины читают её шаг по времени.
+struct Scheme final : ParticleDynamics::IntegratorAPI { float dt = 0.01f; };
 
 /// Verlet, первая половина: частицы — по скоростям и силам начала шага, силы — с нуля.
 struct VerletPredict final : Parallel::StageModelAPI {

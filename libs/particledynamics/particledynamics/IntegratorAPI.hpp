@@ -1,14 +1,9 @@
 #pragma once
 
-#include <cstddef>
-
 namespace ParticleDynamics {
 
-/// Схема шага (Verlet, KDK, термостаты): её половины — стадии-дети её узла по порядку; первые
-/// `before()` идут до остальных стадий шага, прочие — после. Смена схемы не трогает остальное.
-struct IntegratorAPI {
-    virtual ~IntegratorAPI() = default;
-    virtual size_t before() const = 0;
-};
+/// Схема шага (Verlet, KDK, термостаты) — обёртка вокруг тела шага: её стадии и место тела
+/// (`Parallel::Body`) — дети её узла по порядку. Смена схемы не трогает тело.
+struct IntegratorAPI { virtual ~IntegratorAPI() = default; };
 
 }
