@@ -17,6 +17,7 @@ import {
   findActivePanelElement,
   focusGroupHeader,
   focusPanelElement,
+  focusWindowHeader,
   headerDirectionAction,
   headerEdgeOf,
   headerItemsOf,
@@ -24,7 +25,9 @@ import {
   pickCyclicTarget,
   pickDirectionalTarget,
   rememberPanelFocus,
+  stepWindowHeader,
   triggerPanelSearch,
+  windowHeaderTarget,
 } from "./panelFocus.js";
 import { areaSides, inferAreaLinks, updateAreaLinks } from "./areaLinks.js";
 import { scaleAreas } from "./areas.js";
@@ -1459,8 +1462,17 @@ function handleNavVerb(verb, view) {
     return true;
   }
   const direction = DirectionOfVerb[verb];
+  const active = view.document.activeElement;
+  const header = direction && view.document.querySelector("header.titlebar");
+  const windowHeader = windowHeaderTarget(header);
+  if (header?.contains(active)) {
+    if (!windowHeader?.current) return false;
+    if (direction === "left" || direction === "right") {
+      stepWindowHeader(windowHeader, direction);
+      return true;
+    }
+  }
   if (direction) {
-    const active = view.document.activeElement;
     const headerGroupEl = active?.closest?.(".dv-tabs-and-actions-container")?.closest?.(".dv-groupview");
     const headerGroup = headerGroupEl && ready.groups.find((entry) => entry.element === headerGroupEl);
     if (headerGroup) {
@@ -1481,11 +1493,18 @@ function handleNavVerb(verb, view) {
   }
   const includeHeaders = Boolean(direction);
   const targets = collectWindowTargets(view, { includeHeaders });
-  const currentId = currentFocusTargetId(view, targets, includeHeaders);
+  if (windowHeader && (direction === "up" || windowHeader.current)) targets.push(windowHeader);
+  const currentId = windowHeader?.current ? windowHeader.id : currentFocusTargetId(view, targets, includeHeaders);
   const target = direction
     ? pickDirectionalTarget(targets, currentId, direction, { recency: targetRecency })
     : pickCyclicTarget(targets, currentId, verb === "focus_next_panel" ? 1 : -1);
   if (!target) return true;
+  if (target.kind === "window-header") {
+    const source = targets.find(({ id }) => id === currentId);
+    const focused = source?.group?.element.contains(active) && active.getBoundingClientRect();
+    focusWindowHeader(target, focused?.width ? focused : source?.rect);
+    return true;
+  }
   if (target.kind === "scene") {
     target.element.focus({ preventScroll: true });
     return true;

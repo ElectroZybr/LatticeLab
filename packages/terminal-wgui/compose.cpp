@@ -151,8 +151,8 @@ auto composePty(NodeBuild& node) {
     session.param("args", &TerminalWgui::PtySession::args);
     session.param("cwd", &TerminalWgui::PtySession::cwd);
     session.param("title", &TerminalWgui::PtySession::title);
-    session.param("cols", &TerminalWgui::PtySession::cols).range(1, 1024);
-    session.param("rows", &TerminalWgui::PtySession::rows).range(1, 512);
+    session.param("cols", &TerminalWgui::PtySession::cols).range(1, 1024).unit("count");
+    session.param("rows", &TerminalWgui::PtySession::rows).range(1, 512).unit("count");
     session.param("running", &TerminalWgui::PtySession::running);
     session.action("restart", &TerminalWgui::PtySession::restart);
     return session;

@@ -1,14 +1,14 @@
-// Inspector fields and floating editors share a focus-only state and an explicit edit state.
+// Inspector fields, floating editors and title bar widgets share a focus-only state and an explicit edit state.
 // Table cells enter editing through their own compact cell buttons.
 import { isContextMenuOpen } from "./controls/contextMenu.js";
 
-const textSelector = 'input[type="text"], input[type="number"], input:not([type]), textarea';
+const textSelector = 'input[type="text"], input[type="number"], input[type="search"], input:not([type]), textarea';
 const selector = `${textSelector}, input[type="range"]`;
 const rangeNavKeys = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
 const states = new WeakMap();
 
 function fieldOf(element) {
-  return element?.matches?.(selector) && element.closest("[data-export-id], .floating-panel") ? element : null;
+  return element?.matches?.(selector) && element.closest("[data-export-id], .floating-panel, [data-wgui-titlebar-item]") ? element : null;
 }
 
 export function isFieldEditing(element) {

@@ -40,7 +40,7 @@ extern "C" void compose(NodeBuild root) {
                                });
     look.param("font", look->fonts().ui).choices(look->fonts().uiChoices());
     look.param("font_mono", look->fonts().mono).choices(look->fonts().monoChoices());
-    look.param("font_size", look->fonts().size).range(int64_t{8}, int64_t{36});
+    look.param("font_size", look->fonts().size).range(int64_t{8}, int64_t{36}).unit("px");
     look.param("scale", look->scale()).range(int64_t{50}, int64_t{250}).unit("%");
     for (auto& snippet : look->snippets())
         if (snippet.name != "style" && snippet.name != "palette" && snippet.name != "font" &&

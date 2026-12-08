@@ -859,10 +859,10 @@ extern "C" void compose(NodeBuild root) {
     const Lattice::NodeId sceneNode = scene.id();
 
     auto image = root.emplace<Capture::Image>("", *runtime, sceneNode);
-    image.param("width", &Capture::Image::width).range(int64_t{1}, MaxDimension);
-    image.param("height", &Capture::Image::height).range(int64_t{1}, MaxDimension);
+    image.param("width", &Capture::Image::width).range(int64_t{1}, MaxDimension).unit("px");
+    image.param("height", &Capture::Image::height).range(int64_t{1}, MaxDimension).unit("px");
     image.param("format", &Capture::Image::format).choices({"png", "jpg", "bmp", "tga"});
-    image.param("quality", &Capture::Image::quality).range(int64_t{1}, int64_t{100});
+    image.param("quality", &Capture::Image::quality).range(int64_t{1}, int64_t{100}).unit("%");
     image.param("camera", &Capture::Image::camera);
     image.param("dir", &Capture::Image::dir);
     image
@@ -875,8 +875,8 @@ extern "C" void compose(NodeBuild root) {
             {"path", "width", "height", "camera"});
 
     auto video = root.emplace<Capture::Video>("", *runtime, sceneNode);
-    video.param("width", &Capture::Video::width).range(int64_t{2}, MaxDimension);
-    video.param("height", &Capture::Video::height).range(int64_t{2}, MaxDimension);
+    video.param("width", &Capture::Video::width).range(int64_t{2}, MaxDimension).unit("px");
+    video.param("height", &Capture::Video::height).range(int64_t{2}, MaxDimension).unit("px");
     video.param("fps", &Capture::Video::fps).range(1.0, 240.0).unit("fps");
     video.param("format", &Capture::Video::format).choices({"mp4", "mkv", "webm", "mov", "gif"});
     video.param("codec", &Capture::Video::codec);
@@ -890,8 +890,8 @@ extern "C" void compose(NodeBuild root) {
     const Lattice::ExportId clockId = video.param("clock", &Capture::Video::clock, &Capture::Video::setClock);
     video.param("interval", &Capture::Video::interval).range(0.0, 1e12);
     const Lattice::ExportId recordingId = video.param("recording", &Capture::Video::recording).locked();
-    const Lattice::ExportId framesId = video.param("frames", &Capture::Video::frames).locked();
-    const Lattice::ExportId droppedId = video.param("dropped", &Capture::Video::dropped).locked();
+    const Lattice::ExportId framesId = video.param("frames", &Capture::Video::frames).unit("frame").locked();
+    const Lattice::ExportId droppedId = video.param("dropped", &Capture::Video::dropped).unit("frame").locked();
     const Lattice::ExportId elapsedId = video.param("elapsed_s", &Capture::Video::elapsed_s).unit("s").locked();
     video->bindExports(clockId, recordingId, framesId, droppedId, elapsedId);
     video.action<std::optional<std::string>, std::optional<int64_t>, std::optional<int64_t>, std::optional<double>>(

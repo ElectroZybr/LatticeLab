@@ -62,6 +62,8 @@ Units::Engine buildStandardEngine() {
         {"Ang", "1e-10 m", 0.0, "angstrom", "-", "Å"},
         {"eV", "1.602176634e-19 J", 0.0, "electronvolt", "si", "-"},
         {"fps", "frame / s", 0.0, "frames per second", "-", "-"},
+        {"ratio", "1", 0.0, "ratio", "-", "1"},
+        {"%", "0.01", 0.0, "percent", "-", "-"},
     };
     const auto warnings = engine.rebuild(prefixes, units);
     REQUIRE(warnings.empty());
@@ -103,8 +105,16 @@ TEST(Units_EngineAxesFormulasAndSystems, Lattice::Fixture,
     const auto kib = engine.resolve("KiB");
     const auto mib = engine.resolve("MiB");
     const auto minU = engine.resolve("min");
+    const auto ratio = engine.resolve("ratio");
+    const auto percent = engine.resolve("%");
 
     REQUIRE(fs != Units::NoUnit && us != Units::NoUnit && ang != Units::NoUnit);
+    REQUIRE(ratio != Units::NoUnit && percent != Units::NoUnit);
+    REQUIRE(engine.unit(ratio)->quantity == "1");
+    REQUIRE(engine.unit(percent)->quantity == "1");
+    REQUIRE(engine.areCompatible(ratio, percent));
+    REQUIRE(near(engine.convert(100.0, percent, ratio), 1.0));
+    REQUIRE(near(engine.convert(0.25, ratio, percent), 25.0));
     REQUIRE(us == engine.resolve("us"));
     REQUIRE(ang == engine.resolve("Ang"));
     REQUIRE(near(engine.convert(1.0, ms, fs), 1e12));

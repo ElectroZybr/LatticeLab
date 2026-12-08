@@ -36,7 +36,7 @@ Lattice::ObjectBuild<T> exportControls(Lattice::ObjectBuild<T> controller) {
     controller.param("zoom", &TransformController::zoom);
     controller.param("pan", &TransformController::pan);
     controller.param("move", &TransformController::move);
-    controller.param("rotationSpeed", &TransformController::rotationSpeed).range(0.05f, 20.0f);
+    controller.param("rotationSpeed", &TransformController::rotationSpeed).range(0.05f, 20.0f).unit("ratio");
     controller.action("forward", [](TransformController& self) { self.move.z += 1; });
     controller.action("backward", [](TransformController& self) { self.move.z -= 1; });
     controller.action("left", [](TransformController& self) { self.move.x -= 1; });
@@ -72,15 +72,15 @@ void exportMesh(Lattice::ObjectBuild<MeshObject>& mesh) {
     mesh.param("edges", style.edges);
     mesh.param("edgeMode", style.edgeMode).choices({"visible", "hidden-dashed", "hidden-solid"});
     mesh.param("edgeColor", style.edgeColor);
-    mesh.param("edgeWidth", style.edgeWidth).range(0.1f, 16.0f);
-    mesh.param("dashLength", style.dashLength);
+    mesh.param("edgeWidth", style.edgeWidth).range(0.1f, 16.0f).unit("px");
+    mesh.param("dashLength", style.dashLength).unit("px");
     mesh.param("triangles", style.triangles);
     mesh.param("triangleColor", style.triangleColor);
-    mesh.param("triangleWidth", style.triangleWidth).range(0.1f, 16.0f);
-    mesh.param("creaseAngle", style.creaseAngle).range(0.0f, 180.0f);
+    mesh.param("triangleWidth", style.triangleWidth).range(0.1f, 16.0f).unit("px");
+    mesh.param("creaseAngle", style.creaseAngle).range(0.0f, 180.0f).unit("deg");
     mesh.param("cullBack", style.cullBack);
     mesh.param("xray", style.xray);
-    mesh.param("xrayOpacity", style.xrayOpacity).range(0.05f, 1.0f);
+    mesh.param("xrayOpacity", style.xrayOpacity).range(0.05f, 1.0f).unit("ratio");
 }
 
 // Renderers on the slot of a scene object: built on the layout of its scene; their programs
@@ -111,7 +111,7 @@ Lattice::ObjectBuild<In> input(NodeBuild& node, std::string_view name, Args&&...
 auto composeMaterial(NodeBuild& node) {
     auto material = node.constructShared<Material>();
     material.param("color", &Material::color);
-    material.param("opacity", &Material::opacity).range(0.0f, 1.0f);
+    material.param("opacity", &Material::opacity).range(0.0f, 1.0f).unit("ratio");
     material.param("emission", &Material::emission);
     material.param("specular", material->params.x);
     material.param("shininess", material->params.y).range(1.0f, 4096.0f);
@@ -156,7 +156,7 @@ auto composeSpheres(NodeBuild& node) {
     bindParam(spheres, "kind", &Spheres::kind, Spheres::Value::Kind);
     bindParam(spheres, "radius", &Spheres::radius, Spheres::Value::Radius);
     bindParam(spheres, "color", &Spheres::color, Spheres::Value::Color);
-    spheres.param("radiusScale", spheres->radiusScale()).range(1e-4f, 1e4f);
+    spheres.param("radiusScale", spheres->radiusScale()).range(1e-4f, 1e4f).unit("ratio");
     return spheres;
 }
 
@@ -170,7 +170,7 @@ auto composeWalls(NodeBuild& node) {
     // The generator owns geometric construction; the mesh holds its output, the object draws it.
     auto mesh = node.emplace<GpuMesh>("mesh", gpu->device(), std::string("walls"));
     auto generator = node.emplace<BoundaryMesher>("generator", published.get(), *mesh, 128u);
-    generator.param("resolution", &BoundaryMesher::resolution).range(8u, 1024u);
+    generator.param("resolution", &BoundaryMesher::resolution).range(8u, 1024u).unit("count");
     generator.onMaintain([](BoundaryMesher& self) { self.update(); });
     node.focus<Material>();
     node.addSlot<MeshRenderer>("renderer");
@@ -222,7 +222,7 @@ auto composeWindow(NodeBuild& node) {
     auto render =
         node.construct<Render, FrameAPI>(gpu->device(), std::make_unique<SurfaceTarget>(gpu->device(), *window.get()));
     // Global: binds resolve from the controller of the scene, which is not under the window.
-    node.globalParam("cursor", render->cursor());
+    node.globalParam("cursor", render->cursor()).unit("px");
     render->setViewports({viewport});
     render.onRetire([runtime, sceneNode, viewportNode](Render&) {
         if (runtime->registry.require(sceneNode).state == Lattice::NodeState::Active &&

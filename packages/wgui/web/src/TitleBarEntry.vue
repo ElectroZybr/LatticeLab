@@ -178,7 +178,8 @@ function apply(option) {
         <Plus :size="14" aria-hidden="true" />
       </button>
     </div>
-    <button v-else ref="itemEl" type="button" role="switch" :aria-checked="Boolean(current)" :disabled="disabled" @click="apply(!current)">
+    <button v-else ref="itemEl" type="button" role="switch" :aria-checked="Boolean(current)"
+      :disabled="unavailable" :aria-disabled="pending || undefined" @click="apply(!current)">
       <Icon v-if="hasEntryIcon" :name="entry.icon" :size="14" />
       <span class="titlebar-menu-item-label">{{ title }}</span>
       <span v-if="shortcut" class="titlebar-menu-shortcut">{{ shortcut }}</span>

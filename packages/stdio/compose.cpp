@@ -34,7 +34,7 @@ extern "C" void compose(NodeBuild root) {
     auto serializer = root.emplace<Serialization::Serializer>("config", nodes, nodes.ops.root(root.id()), io);
 
     auto autosave = root.emplace<Serialization::Autosave>("autosave", serializer);
-    autosave.param("interval", &Serialization::Autosave::interval).range(1.0, 3600.0);
+    autosave.param("interval", &Serialization::Autosave::interval).range(1.0, 3600.0).unit("s");
     autosave.param("enabled", &Serialization::Autosave::enabled);
     autosave.onMaintain(&Serialization::Autosave::tick);
     autosave.service(&Serialization::Autosave::run, &Serialization::Autosave::requestStop);
@@ -74,11 +74,12 @@ extern "C" void compose(NodeBuild root) {
     serializer.action("revertRow", &Serialization::Serializer::revertRow, {"node", "row"});
     serializer.action("saveVariant", &Serialization::Serializer::saveVariant, {"section", "name"});
     serializer.action("saveConfig", &Serialization::Serializer::saveConfig, {"node", "path", "section"});
-    nodes.exports.accessor<int64_t>(
+    const Lattice::ExportId changesId = nodes.exports.accessor<int64_t>(
         serializer.id(), "changes", [self = serializer.get()] { return int64_t(self->changes()); },
         [](const int64_t&) {
             return Lattice::reject(Lattice::ParamError::Invalid, "changes are counted, not written");
         });
+    nodes.exports.setUnit(changesId, "count");
 }
 
 // The IO reads with the parsers currently below the branch.

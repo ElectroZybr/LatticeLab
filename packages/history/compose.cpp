@@ -37,9 +37,10 @@ History::Filter parseFilter(const NodeSystem& nodes, const std::optional<std::st
 }
 
 void registerReadOnlyCount(NodeSystem& nodes, NodeId id, std::string_view name, auto getter) {
-    nodes.exports.accessor<int64_t>(
+    const auto exportId = nodes.exports.accessor<int64_t>(
         id, std::string{name}, std::move(getter),
         [msg = std::format("{} is read-only", name)](const int64_t&) { return reject(ParamError::Invalid, msg); });
+    nodes.exports.setUnit(exportId, "count");
 }
 
 void emitReplay(ActionContext& context, History::Manager& manager, bool undoMode, const History::Filter& filter) {
@@ -78,7 +79,7 @@ extern "C" void compose(NodeBuild root) {
     auto& nodes = *manager.runtime();
     manager->attach(nodes, nodes.ops.root(root.id()));
 
-    manager.param("limit", &History::Manager::limit, &History::Manager::setLimit);
+    manager.param("limit", &History::Manager::limit, &History::Manager::setLimit).unit("count");
     registerReadOnlyCount(nodes, root.id(), "undoCount",
                           [self = manager.get()] { return static_cast<int64_t>(self->undoCount()); });
     registerReadOnlyCount(nodes, root.id(), "redoCount",

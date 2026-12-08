@@ -71,13 +71,26 @@ function choose(entry) {
   inspectNode(entry.node, entry.id, target, { focus: true });
 }
 
-async function step(direction) {
+async function step(event, direction) {
+  if (event.currentTarget.readOnly) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const wasShown = shown.value;
+  if (direction < 0 && active.value === 0) {
+    opened.value = false;
+    return;
+  }
   opened.value = true;
   const count = entries.value.length;
-  if (!count) return;
-  active.value = (active.value + direction + count) % count;
+  if (!wasShown || !count) return;
+  active.value = Math.min(count - 1, active.value + direction);
   await nextTick();
   list.value?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+}
+
+function confirm() {
+  if (shown.value) choose(entries.value[active.value]);
+  opened.value = false;
 }
 
 function leave(event) {
@@ -93,9 +106,9 @@ function leave(event) {
         :aria-label="t('label')" :placeholder="t('label')" :aria-expanded="shown" :aria-controls="listId"
         :aria-activedescendant="shown && entries.length ? `${listId}-${active}` : undefined"
         :disabled="!ready" maxlength="200" spellcheck="false" autocomplete="off"
-        @focus="opened = true" @click="opened = true" @input="opened = true"
-        @keydown.down.prevent.stop="step(1)" @keydown.up.prevent.stop="step(-1)"
-        @keydown.enter.prevent.stop="choose(entries[active])" @keydown.esc.prevent.stop="opened = false" />
+        @click="opened = true" @input="opened = true"
+        @keydown.down="step($event, 1)" @keydown.up="step($event, -1)"
+        @keydown.enter.prevent.stop="confirm" @keydown.esc.prevent.stop="opened = false" />
     </div>
     <div v-show="shown" class="runtime-search-popup">
       <div v-if="waiting || error || !entries.length" class="runtime-search-message" role="status">

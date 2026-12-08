@@ -55,7 +55,7 @@ async function invoke() {
 
 <template>
   <button ref="buttonEl" type="button" class="titlebar-action" :class="{ 'titlebar-action-danger': action.tone === 'danger' }"
-    :data-wgui-titlebar-item="action.id" :disabled="disabled" :aria-label="label" :title="tooltip" @click="invoke">
+    :data-wgui-titlebar-item="action.id" :aria-disabled="disabled || undefined" :aria-label="label" :title="tooltip" @click="invoke">
     <Icon v-if="hasActionIcon" :name="action.icon" :size="size" />
     <span v-else>{{ label }}</span>
   </button>

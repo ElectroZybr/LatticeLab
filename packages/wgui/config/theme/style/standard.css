@@ -64,7 +64,7 @@
     box-sizing: border-box; background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 3px 12px;
     transition: background 0.12s, border-color 0.12s;
   }
-  :where(:root:not([data-input-mode="keyboard"])) button:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-dim); color: var(--accent-hover); }
+  :where(:root:not([data-input-mode="keyboard"])) button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--accent); background: var(--accent-dim); color: var(--accent-hover); }
   button:focus { outline: none; }
   :where(:root[data-input-mode="keyboard"]) button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
   button:disabled { opacity: 0.5; }
@@ -100,6 +100,7 @@
   .titlebar-action {
     background: transparent; border: 0; border-radius: 0; color: var(--text-secondary); transition: none;
   }
+  .titlebar-action[aria-disabled="true"] > * { opacity: 0.5; }
   .titlebar-menu-trigger { padding-inline: 12px; }
   :is(.titlebar-menu-list, .wgui-context-menu) {
     background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
@@ -108,7 +109,7 @@
   .titlebar-menu-list button, .wgui-context-menu-item { padding: 0 10px; }
   .titlebar-menu-list .titlebar-menu-add { padding: 0; color: var(--text-muted); }
   .titlebar-choice-value { color: var(--text-muted); }
-  :where(:root:not([data-input-mode="keyboard"])) :is(.titlebar-menu button, .titlebar-action):hover:not(:disabled) {
+  :where(:root:not([data-input-mode="keyboard"])) :is(.titlebar-menu button, .titlebar-action):hover:not(:disabled, [aria-disabled="true"]) {
     background: var(--bg-tertiary); color: var(--text);
   }
   :where(:root:not([data-input-mode="keyboard"])) .titlebar-menu-list button:hover:not(:disabled),
@@ -116,7 +117,8 @@
   .wgui-context-menu-item.active:not(:disabled) {
     background: var(--bg-hover); color: var(--text);
   }
-  :where(:root:not([data-input-mode="keyboard"])) .titlebar-action.titlebar-action-danger:hover:not(:disabled) {
+  :where(:root:not([data-input-mode="keyboard"])) .titlebar-action.titlebar-action-danger:hover:not(:disabled, [aria-disabled="true"]),
+  :where(:root[data-input-mode="keyboard"]) .titlebar-action.titlebar-action-danger:focus-visible:not(:disabled) {
     background: var(--danger); color: white;
   }
   .titlebar-menu button[aria-expanded="true"]:not(.titlebar-menu-choice, :disabled),
@@ -145,7 +147,10 @@
   .titlebar-menu-error { padding: 4px 9px; color: var(--danger); }
   .window-controls button { color: var(--text-secondary); }
   .window-controls button:hover { background: var(--bg-tertiary); color: var(--text); }
-  .window-controls .close:hover { background: var(--danger); color: white; }
+  .window-controls .close:hover,
+  :where(:root[data-input-mode="keyboard"]) .window-controls .close:focus-visible {
+    background: var(--danger); color: white; outline: none;
+  }
 
   .dockview-theme-abyss {
     color-scheme: inherit; /* Dockview's default is dark even when the root follows a light palette. */

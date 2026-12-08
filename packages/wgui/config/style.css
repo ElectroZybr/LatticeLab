@@ -52,7 +52,7 @@
   .tab-window-controls .panel-header-action {
     min-inline-size: var(--dv-tabs-and-actions-container-height, 30px);
   }
-  .titlebar-action + [data-wgui-package] { margin-inline-start: 6px; }
+  .titlebar-action[aria-disabled="true"] { cursor: default; }
   .titlebar-items > div[data-wgui-titlebar-item] {
     display: flex; align-items: center; min-inline-size: 0; block-size: 100%;
   }

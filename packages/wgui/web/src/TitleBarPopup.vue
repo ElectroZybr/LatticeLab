@@ -75,36 +75,52 @@ function rows() {
     : [];
 }
 
-function focusEdge(direction = 1) {
-  const target = rows().at(direction > 0 ? 0 : -1);
-  target?.focus({ preventScroll: true });
-  target?.scrollIntoView?.({ block: "nearest" });
+function menuRows() {
+  return [...Map.groupBy(rows(), (button) => button.closest(".titlebar-menu-action") ?? button).values()];
 }
 
-function focusIndex(index) {
-  const target = rows()[index];
+function focusButton(target) {
   if (!target) return false;
   target.focus({ preventScroll: true });
   target.scrollIntoView?.({ block: "nearest" });
   return true;
 }
 
+function focusEdge(direction = 1) {
+  focusButton(menuRows().at(direction > 0 ? 0 : -1)?.[0]);
+}
+
+function focusIndex(index) {
+  return focusButton(rows()[index]);
+}
+
 function focusSelected() {
   const buttons = rows();
   const current = buttons.find((button) => button.getAttribute("aria-pressed") === "true" || button.getAttribute("aria-checked") === "true");
-  const target = current ?? buttons[0];
-  target?.focus({ preventScroll: true });
-  target?.scrollIntoView?.({ block: "nearest" });
+  focusButton(current ?? buttons[0]);
 }
 
 function navigate(direction) {
   view.clearTimeout(hover);
-  const buttons = rows();
-  if (!buttons.length) return;
-  const at = buttons.indexOf(popup.value.ownerDocument.activeElement);
-  if (at < 0) focusEdge(direction);
-  else buttons[(at + direction + buttons.length) % buttons.length].focus({ preventScroll: true });
+  const items = menuRows();
+  const active = popup.value.ownerDocument.activeElement;
+  const index = items.findIndex((row) => row.includes(active));
+  if (index === 0 && direction < 0) {
+    emit("back");
+    return;
+  }
+  const next = items[index < 0 ? (direction > 0 ? 0 : items.length - 1) : index + direction];
+  if (!next) return;
   submenu.value = null;
+  const column = items[index]?.indexOf(active) ?? 0;
+  focusButton(next[column] ?? next[0]);
+}
+
+function navigateAcross(direction) {
+  const active = popup.value.ownerDocument.activeElement;
+  const row = menuRows().find((items) => items.includes(active));
+  if (row && focusButton(row[row.indexOf(active) + direction])) return;
+  if (direction < 0 && props.side) emit("back");
 }
 
 function movingTowardSubmenu(event) {
@@ -129,8 +145,8 @@ function point(event) {
     return;
   }
   const row = event.target.closest("button");
-  if (!row || row.contains(event.relatedTarget)) return;
-  const next = row.disabled ? null : row.getAttribute("aria-controls");
+  if (row?.contains(event.relatedTarget)) return;
+  const next = row && !row.disabled ? row.getAttribute("aria-controls") : null;
   view.clearTimeout(hover);
   if (next === submenu.value) return;
   // Only defer switching when the pointer is crossing a row on its way into the open submenu.
@@ -144,9 +160,15 @@ function trackPointer(event) {
 }
 
 function leave(event) {
-  if (popup.value.contains(event.relatedTarget)) return;
+  const menu = popup.value;
+  const anchor = props.anchor;
+  if (!menu || menu.contains(event.relatedTarget) || anchor?.contains(event.relatedTarget)) return;
   pointer = undefined;
   view.clearTimeout(hover);
+  const doc = menu.ownerDocument;
+  if (!anchor || event.pointerType !== "mouse" || doc.documentElement.dataset.inputMode === "keyboard") return;
+  if (menu.contains(doc.activeElement)) anchor.focus({ preventScroll: true });
+  emit("dismiss");
 }
 
 onMounted(() => {
@@ -165,6 +187,12 @@ watch([() => props.x, () => props.y, () => props.anchor, () => props.minWidth], 
   fit();
 }, { flush: "post" });
 
+watch(() => props.side ? null : props.anchor, (anchor, _, cleanup) => {
+  if (!anchor) return;
+  anchor.addEventListener("pointerleave", leave);
+  cleanup(() => anchor.removeEventListener("pointerleave", leave));
+}, { immediate: true });
+
 onBeforeUnmount(() => {
   view.clearTimeout(hover);
   view.removeEventListener("resize", fit);
@@ -180,7 +208,8 @@ defineExpose({ focusEdge, focusIndex, focusSelected, rows, fit, submenu, el: pop
     :style="minWidth ? { minWidth: `${minWidth}px` } : null"
     @pointerover="point" @pointermove="trackPointer" @pointerleave="leave" @keydown.down.stop.prevent="navigate(1)"
     @keydown.up.stop.prevent="navigate(-1)" @keydown.home.stop.prevent="focusEdge(1)"
-    @keydown.end.stop.prevent="focusEdge(-1)" @keydown.right.stop @keydown.left.stop.prevent="side && emit('back')"
+    @keydown.end.stop.prevent="focusEdge(-1)" @keydown.right.stop.prevent="navigateAcross(1)"
+    @keydown.left.stop.prevent="navigateAcross(-1)"
     @keydown.esc.stop.prevent="emit('back')" @keydown.tab="emit('back')">
     <slot />
   </div>

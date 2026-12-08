@@ -58,6 +58,7 @@ extern "C" void compose(NodeBuild root) {
     const ExportId revId = nodes.exports.accessor<int64_t>(
         root.id(), "revision", [self = manager.get()] { return self->revision(); },
         [](const int64_t&) { return reject(ParamError::Invalid, "revision is read-only"); });
+    nodes.exports.setUnit(revId, "count");
     nodes.exports.lock(revId, true);
 
     root.action<int64_t>("describe",

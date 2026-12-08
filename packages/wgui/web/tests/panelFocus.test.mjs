@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { headerDirectionAction, headerNavigationAction, moveFocusWithin, pickCyclicTarget, pickDirectionalTarget } from "../src/panelFocus.js";
+import {
+  focusWindowHeader, headerDirectionAction, headerNavigationAction, moveFocusWithin, pickCyclicTarget,
+  pickDirectionalTarget, stepWindowHeader, windowHeaderTarget,
+} from "../src/panelFocus.js";
 
 function rect(left, top, width, height) {
   return { left, top, right: left + width, bottom: top + height, width, height };
@@ -96,6 +99,56 @@ test("pickDirectionalTarget moves between panel headers and content targets seam
   assert.equal(pickDirectionalTarget(targets, "inspector:header", "up")?.id, "tree:content");
   assert.equal(pickDirectionalTarget(targets, "inspector:header", "down")?.id, "inspector:content");
   assert.equal(pickDirectionalTarget(targets, "tree:header", "right")?.id, "scene");
+});
+
+test("window header includes unavailable actions, skips popup items and returns below the active control", () => {
+  const doc = { activeElement: null };
+  const item = (x, width, { popup = false, disabled = false, unavailable = false } = {}) => {
+    const el = {
+      tabIndex: 0,
+      isConnected: true,
+      offsetParent: {},
+      disabled,
+      checkVisibility: () => true,
+      closest: (selector) => popup || (unavailable && selector.includes('[aria-disabled="true"]')) ? el : null,
+      contains: (active) => active === el,
+      focus: () => { doc.activeElement = el; },
+      getBoundingClientRect: () => rect(x, 0, width, 28),
+    };
+    return el;
+  };
+  const menu = item(0, 100);
+  const popupItem = item(140, 50, { popup: true });
+  const search = item(350, 300);
+  const disabled = item(700, 100, { disabled: true });
+  const undo = item(825, 40, { unavailable: true });
+  const close = item(960, 40);
+  const controls = [menu, popupItem, search, disabled, undo, close];
+  const bar = {
+    ownerDocument: doc,
+    querySelectorAll: () => controls,
+    contains: (el) => controls.includes(el),
+    getBoundingClientRect: () => rect(0, 0, 1000, 28),
+  };
+  const tree = { id: "tree:header", kind: "header", rect: rect(0, 28, 260, 28) };
+  const scene = { id: "scene", kind: "scene", rect: rect(260, 28, 740, 772) };
+
+  const header = windowHeaderTarget(bar);
+  const entry = pickDirectionalTarget([tree, scene, header], tree.id, "up");
+  assert.equal(entry, header);
+  focusWindowHeader(entry, tree.rect);
+  assert.equal(doc.activeElement, menu);
+  assert.equal(pickDirectionalTarget([tree, scene, windowHeaderTarget(bar)], header.id, "down"), tree);
+  assert.equal(stepWindowHeader(windowHeaderTarget(bar), "right"), true);
+  assert.equal(doc.activeElement, search);
+  assert.equal(pickDirectionalTarget([tree, scene, windowHeaderTarget(bar)], header.id, "down"), scene);
+  assert.equal(stepWindowHeader(windowHeaderTarget(bar), "right"), true);
+  assert.equal(doc.activeElement, undo);
+  assert.equal(stepWindowHeader(windowHeaderTarget(bar), "right"), true);
+  assert.equal(doc.activeElement, close);
+  assert.equal(stepWindowHeader(windowHeaderTarget(bar), "right"), false);
+  popupItem.focus();
+  assert.equal(stepWindowHeader(windowHeaderTarget(bar), "right"), false);
 });
 
 test("moveFocusWithin moves focus across 2D logical controls inside a container", () => {
