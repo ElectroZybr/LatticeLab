@@ -382,6 +382,15 @@ LatticeLab собирается и работает на Linux, Windows и macOS
   не покрываются.
 - GPU-проверки пропускаются без адаптера; после них — ни одной ошибки валидации и ни одного
   живого ресурса устройства.
+- Визуальные изменения в GUI и 3D-сцене проверяй по реальным снимкам, а не только по сборке
+  и тестам:
+  - `Wgui/screenshot <path> [target] [rect]` ([Wgui](../../packages/wgui/README.md#протокол)) —
+    снимок окна, активной или указанной панели (например `nodes-topology`, открыть можно
+    через `Wgui/open_panel <kind>` / `show_panel`) либо прямоугольника `"x,y,w,h"` в запущенном
+    приложении через CLI/`lcli`;
+  - `Capture/Image/save [path] [width] [height] [camera]` ([Capture](../../packages/capture/README.md)) —
+    внеэкранный снимок 3D-сцены напрямую с GPU (работает и в headless без `Wgui`); для
+    серии кадров и динамики — `Capture/Video`.
 
 ## Бенчи
 

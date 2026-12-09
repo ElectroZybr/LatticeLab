@@ -3,6 +3,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <format>
 #include <map>
 #include <set>
@@ -29,7 +30,9 @@
 #include <nodes/Session.hpp>
 #include <nodes/Sessions.hpp>
 #include <nodes/Summary.hpp>
+#include <nodes/TopologyTables.hpp>
 #include <nodes/Transports.hpp>
+#include <nodes/VirtualTopology.hpp>
 
 namespace {
 
@@ -471,6 +474,31 @@ extern "C" constinit const Lattice::Package lattice_package{
 
 // The network of nodes: this machine and the others, each a Node with its devices.
 namespace {
+// Path segment sequence matching Wgui `client.js:#pathOf` (`"/Type:name/..."`).
+std::string wguiPathOf(const Lattice::TreeView& tree, Lattice::NodeId rootNode, Lattice::NodeId id) {
+    std::vector<std::string> parts;
+    for (Lattice::NodeId cur = id; cur != Lattice::InvalidNodeId && cur != rootNode;) {
+        const auto info = tree.info(cur);
+        std::string segment = info.type;
+        if (!info.type.empty() && !info.name.empty())
+            segment += ":" + info.name;
+        else if (segment.empty())
+            segment = info.name;
+        parts.push_back(std::move(segment));
+        cur = info.parent;
+    }
+    if (parts.empty()) return "/";
+    std::string path;
+    for (auto it = parts.rbegin(); it != parts.rend(); ++it) path += "/" + *it;
+    return path;
+}
+
+std::string statusLabel(const Lattice::Status::Snapshot& snapshot) {
+    if (snapshot.state == Lattice::Status::State::Ready)
+        return snapshot.detail.empty() ? std::string{"up"} : snapshot.detail;
+    return std::string{Lattice::Status::name(snapshot.state)};
+}
+
 // The instance of the branch: empty for the node of the machine (`Nodes = "on"`).
 std::string branchInstance(NodeBuild& root) {
     const auto name = root.name();
@@ -489,10 +517,10 @@ extern "C" void compose(NodeBuild root) {
     // The node of the machine: `user/nodes`, its name from there or the machine's. Another instance
     // of the branch (`Nodes.second = "on"`) is another node: its own directory, name and any free port.
     const auto instance = branchInstance(root);
-    auto known = instance.empty()
-                     ? root.emplace<Nodes::KnownNodes>("known", root.mount<IOSubsystem>().ref())
-                     : root.emplace<Nodes::KnownNodes>("known", root.mount<IOSubsystem>().ref(),
-                                                       std::format("user/nodes/{}", instance), "tcp://*:*", instance);
+    auto io = root.mount<IOSubsystem>().ref();
+    auto known = instance.empty() ? root.emplace<Nodes::KnownNodes>("known", *io)
+                                  : root.emplace<Nodes::KnownNodes>(
+                                        "known", *io, std::format("user/nodes/{}", instance), "tcp://*:*", instance);
     auto* runtime = known.ref().runtime();
     std::vector<std::string> failures;
     known->prepare(failures);
@@ -511,24 +539,15 @@ extern "C" void compose(NodeBuild root) {
     network->onMessage = [](const Nodes::Network::Peer& peer, const std::string& text) {
         Logger::info("Nodes", "{}: {}", peer.handshake.name, text);
     };
-    // This node's topology: its piece from its devices, the pieces other nodes tell.
-    auto topology = root.emplace<Nodes::Router>("topology", name);
+    // This node's topology: its piece from its devices, the pieces other nodes tell, plus read-only tables.
+    auto topologyBranch = root.branch("topology");
+    auto topology = topologyBranch.construct<Nodes::Router>(name);
+    auto linksTable = topologyBranch.emplace<Nodes::TopologyTable>("links");
+    Lattice::exportTable(linksTable);
+    auto domainsTable = topologyBranch.emplace<Nodes::TopologyTable>("domains");
+    Lattice::exportTable(domainsTable);
     // What `measure` found to each node, one way: outlives the edge when the node goes for a moment.
     const auto sent = std::make_shared<std::map<std::string, Topology::Measured>>();
-    network->onState = [router = topology.ref(), network = network.get()](const Nodes::Network::Peer& peer,
-                                                                          Nodes::Network::State state) {
-        const auto who = peer.handshake.name.empty() ? peer.address : peer.handshake.name;
-        // A node no longer ready leaves the topology here; it tells its piece again when it comes back.
-        if (state != Nodes::Network::State::Ready && !peer.handshake.name.empty() &&
-            peer.handshake.name != network->name) {
-            router->graph().forget(peer.handshake.name);
-            network->dropPiece(peer.handshake.name);
-        }
-        if (state == Nodes::Network::State::Refused)
-            Logger::warning("Nodes", "{} refused: {}", who, peer.refusal);
-        else
-            Logger::info("Nodes", "{} {}", who, Nodes::Network::stateName(state));
-    };
     network.param("listen", network->listen);
     network.param("encrypt", network->encrypt);
     network.param("beacon", network->beacon);
@@ -690,9 +709,103 @@ extern "C" void compose(NodeBuild root) {
                 return child;
         return Lattice::InvalidNodeId;
     };
+    struct VirtualState {
+        std::string path;
+        uint64_t version = 1;
+        std::vector<std::string> nodes;
+        std::vector<Nodes::DomainMeta> meta;
+        std::unordered_map<Topology::ResourceId, std::string> resources;
+    };
+    const auto virtualState = std::make_shared<VirtualState>();
+
+    const auto syncTopologyTables = [runtime, tree, top, selfNode, others, router = topology.ref(),
+                                     links = linksTable.ref(), domains = domainsTable.ref(), virtualState, name]() {
+        std::vector<Nodes::DomainMeta> meta;
+        if (const auto selfId = selfNode(); selfId != Lattice::InvalidNodeId) {
+            const auto cpuType = runtime->blueprints.find<Machine::CpuDevice>();
+            const auto gpuType = runtime->blueprints.find<Machine::GpuDevice>();
+            for (const auto child : runtime->registry.children(selfId)) {
+                const auto& devName = runtime->registry.require(child).name;
+                if (cpuType != Lattice::InvalidBlueprintId) {
+                    if (auto* cpu = static_cast<Machine::CpuDevice*>(runtime->factory.resolve(child, cpuType))) {
+                        meta.push_back({name,
+                                        devName,
+                                        "cpu",
+                                        {},
+                                        statusLabel(cpu->status.read()),
+                                        wguiPathOf(tree, top, child),
+                                        false});
+                        continue;
+                    }
+                }
+                if (gpuType != Lattice::InvalidBlueprintId) {
+                    if (auto* gpu = static_cast<Machine::GpuDevice*>(runtime->factory.resolve(child, gpuType))) {
+                        meta.push_back({name,
+                                        devName,
+                                        "gpu",
+                                        {},
+                                        statusLabel(gpu->status.read()),
+                                        wguiPathOf(tree, top, child),
+                                        false});
+                    }
+                }
+            }
+        }
+        for (const auto& [id, node] : others()) {
+            const auto desc = node->describe();
+            const auto peerName = !desc.name.empty() ? desc.name : runtime->registry.require(id).name;
+            meta.push_back({peerName, {}, {}, {}, statusLabel(node->status.read()), wguiPathOf(tree, top, id), false});
+        }
+        meta.insert(meta.end(), virtualState->meta.begin(), virtualState->meta.end());
+        Nodes::syncLinksTable(*links, router->graph(), virtualState->resources);
+        Nodes::syncDomainsTable(*domains, router->graph(), meta);
+    };
+    topology.param("virtual", virtualState->path)
+        .setter([virtualState, router = topology.ref(), io,
+                 syncTopologyTables](const std::string& nextPath) -> Lattice::ParamResult {
+            if (nextPath.empty()) {
+                for (const auto& node : virtualState->nodes)
+                    if (node != router->node()) router->graph().forget(node);
+                virtualState->nodes.clear();
+                virtualState->meta.clear();
+                virtualState->resources.clear();
+                virtualState->path.clear();
+                syncTopologyTables();
+                return {};
+            }
+            try {
+                const auto doc = io->read(std::filesystem::path{nextPath});
+                auto parsed = Nodes::parseVirtualTopology(doc.root(), router->node(), ++virtualState->version);
+                auto resourceMap = Nodes::applyVirtualTopology(router->graph(), virtualState->nodes, parsed);
+                virtualState->nodes = std::move(parsed.nodes);
+                virtualState->meta = std::move(parsed.meta);
+                virtualState->resources = std::move(resourceMap);
+                virtualState->path = nextPath;
+                syncTopologyTables();
+                return {};
+            } catch (const std::exception& failure) {
+                return Lattice::reject(Lattice::ParamError::Invalid, failure.what());
+            }
+        });
+    network->onState = [router = topology.ref(), network = network.get(),
+                        syncTopologyTables](const Nodes::Network::Peer& peer, Nodes::Network::State state) {
+        const auto who = peer.handshake.name.empty() ? peer.address : peer.handshake.name;
+        // A node no longer ready leaves the topology here; it tells its piece again when it comes back.
+        if (state != Nodes::Network::State::Ready && !peer.handshake.name.empty() &&
+            peer.handshake.name != network->name) {
+            router->graph().forget(peer.handshake.name);
+            network->dropPiece(peer.handshake.name);
+            syncTopologyTables();
+        }
+        if (state == Nodes::Network::State::Refused)
+            Logger::warning("Nodes", "{} refused: {}", who, peer.refusal);
+        else
+            Logger::info("Nodes", "{} {}", who, Nodes::Network::stateName(state));
+    };
     // Known nodes come once the configuration has set the directory: at the first maintain.
     network.onMaintain([known = known.ref(), apply, addRemote, others, serveSessions, selfNode, runtime, sent,
-                        router = topology.ref(), branch = root.id(), loaded = std::make_shared<bool>(false),
+                        syncTopologyTables, router = topology.ref(), branch = root.id(),
+                        loaded = std::make_shared<bool>(false),
                         nextSummary = std::make_shared<std::chrono::steady_clock::time_point>(),
                         nextCards = std::make_shared<std::chrono::steady_clock::time_point>(),
                         networks = std::make_shared<std::vector<Lattice::SystemInfo::NetworkInfo>>(),
@@ -716,8 +829,9 @@ extern "C" void compose(NodeBuild root) {
         }
         self.serve();
         serveSessions(self);
+        bool graphUpdated = false;
         for (const auto& piece : self.pieces()) try {
-                router->graph().apply(Nodes::PieceWire::decode(piece.bytes));
+                graphUpdated |= router->graph().apply(Nodes::PieceWire::decode(piece.bytes));
             } catch (const std::exception& failure) {
                 Logger::warning("Nodes", "the topology of {}: {}", piece.node, failure.what());
             }
@@ -762,7 +876,9 @@ extern "C" void compose(NodeBuild root) {
             router->setPeers(ready);
             const auto piece = router->graph().summary();
             self.setPiece(piece.version, Nodes::PieceWire::encode(piece));
+            graphUpdated = true;
         }
+        if (graphUpdated) syncTopologyTables();
         // A known node heard somewhere new keeps that address after a restart.
         std::vector<std::string> failures;
         for (const auto& neighbor : self.arrivals()) {
@@ -852,8 +968,8 @@ extern "C" void compose(NodeBuild root) {
     // An edge is measured by the node it leaves: the way back is the `measure` of that node.
     topology.action<std::optional<std::string>>(
         "measure",
-        [runtime, selfNode, sent, network = network.get()](Nodes::Router& self, Lattice::ActionContext& context,
-                                                           std::optional<std::string> device) {
+        [runtime, selfNode, sent, syncTopologyTables, network = network.get()](
+            Nodes::Router& self, Lattice::ActionContext& context, std::optional<std::string> device) {
             std::string nodesReport;
             std::map<std::string, Control::PeerId> ready;
             for (const auto& [id, peer] : network->peers())
@@ -864,11 +980,19 @@ extern "C" void compose(NodeBuild root) {
                 if (device && *device != name) continue;
                 const auto found = Nodes::EdgeBench::measure(Nodes::EdgeBench::NetTarget{network, id});
                 (*sent)[name] = found;
+                for (const auto edgeId : self.graph().edges()) {
+                    const auto& edge = self.graph().edgeAt(edgeId);
+                    if (self.graph().name(edge.from).node == self.node() && self.graph().name(edge.to).node == name)
+                        self.graph().setMeasured(edgeId, found);
+                }
                 nodesReport +=
                     std::format("{}  send {}  {}\n", name, found.bandwidth ? rate(*found.bandwidth) : std::string{"—"},
                                 found.latency ? span(*found.latency) : std::string{"—"});
             }
-            if (toNode) return context.emit(Lattice::Value{nodesReport});
+            if (toNode) {
+                syncTopologyTables();
+                return context.emit(Lattice::Value{nodesReport});
+            }
             const auto node = selfNode();
             if (node == Lattice::InvalidNodeId) throw std::runtime_error("this node has no devices yet");
             const auto cpuType = runtime->blueprints.find<Machine::CpuDevice>();
@@ -881,6 +1005,7 @@ extern "C" void compose(NodeBuild root) {
                         host = &cpu->memory();
             if (!host || gpuType == Lattice::InvalidBlueprintId) {
                 if (nodesReport.empty()) throw std::runtime_error("no host and GPU to measure");
+                syncTopologyTables();
                 return context.emit(Lattice::Value{nodesReport});
             }
             std::string report = nodesReport;
@@ -905,6 +1030,7 @@ extern "C" void compose(NodeBuild root) {
                     report += std::format("      both ways at once: {:.2f}  (1 independent, 0 one after another)\n",
                                           *result.independence);
             }
+            syncTopologyTables();
             if (report.empty())
                 throw std::runtime_error(device ? std::format("no GPU '{}'", *device) : "no GPU to measure");
             context.emit(Lattice::Value{report});
@@ -1072,4 +1198,5 @@ extern "C" void compose(NodeBuild root) {
 
     // This machine is a node like the others, under its own name.
     root.compose("Nodes::Self", name);
+    syncTopologyTables();
 }

@@ -16,7 +16,9 @@
 ```text
 Nodes                      Nodes::Network — связь нод (libs/control, libs/fabric): listen, encrypt, data, address, allow, connect, forget, peers
 ├── known                  Nodes::KnownNodes — user/nodes: свой ключ и файлы известных нод
-├── topology               Nodes::Router — граф Topology: свой кусок и куски других нод; topology, route
+├── topology               Nodes::Router — граф Topology: свой кусок и куски других нод; virtual, topology, route
+│   ├── links              Nodes::TopologyTable — read-only таблица направленных рёбер (паспорт и замер, readBinaryWindow)
+│   └── domains            Nodes::TopologyTable — read-only таблица доменов, исполнителей, статуса и кластера (readBinaryWindow)
 ├── Node:first  self       Nodes::Node, реализация Self — эта машина: status, message, exec; описание (Machine::Node)
 │   ├── cpu0  host         Machine::CpuDevice [shared] — узел NUMA 0, host: домен host-памяти и пул потоков
 │   └── gpu0  ● up         Machine::GpuDevice [shared] — устройство WGPU и его память; actions adapter, resources
@@ -82,6 +84,7 @@ Nodes                      Nodes::Network — связь нод (libs/control, l
   `EdgeUpload` и `EdgeDownload` из `bench/`: обычные бенчи, зашитые в Nodes (их же запускает пакет Checks); пишет в столбец bench, отдельно показывает этапы (память и шина) и насколько встречные копии независимы; на время замера CLI занят;
   `route <откуда> <куда> <размер>` — звенья, ожидаемое время и кто работает на сторонах звена
   (`route desk.gpu0 laptop.gpu0 64M`: `pool → compute`).
+  Параметр `virtual` у `topology` загружает виртуальные ноды и связи из файла (`TOML`/`YAML`/`JSON`) в граф `Topology` и таблицы `links`/`domains` (пример на 2 CPU + 4 GPU и тестовый кластер — `config/nodes/test-topology.toml`; пустая строка очищает виртуальные ноды).
 * **Данные — своим соединением** ([Fabric](../../libs/fabric/README.md)). Порт данных — `data`
   в `self.toml`; по умолчанию порт `listen` плюс один (7402), у ноды на свободном порту — тоже
   свободный. Соединение с готовой нодой поднимается при первой надобности: запрос по каналу

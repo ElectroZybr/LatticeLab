@@ -1,0 +1,121 @@
+# Sample virtual topology for testing Nodes routing and Wgui Topology layout.
+# Load in CLI: Nodes/Router:topology/virtual config/nodes/test-topology.toml
+# Clear in CLI: Nodes/Router:topology/virtual ""
+
+[nodes.server-a]
+cluster = "lab-rack"
+status = "up"
+
+[nodes.server-a.devices]
+cpu0 = { kind = "cpu", threads = 32 }
+cpu1 = { kind = "cpu", threads = 32 }
+gpu0 = { kind = "gpu" }
+gpu1 = { kind = "gpu" }
+gpu2 = { kind = "gpu" }
+gpu3 = { kind = "gpu" }
+
+[nodes.edge-b]
+cluster = "lab-edge"
+status = "up"
+
+[nodes.edge-b.devices]
+cpu0 = { kind = "cpu", threads = 8 }
+gpu0 = { kind = "gpu" }
+
+# Dual-socket NUMA interconnect
+[[links]]
+from = "server-a.cpu0"
+to = "server-a.cpu1"
+transport = "numa"
+duplex = "independent"
+gbps = 40.0
+us = 1.0
+bench_gbps = 38.5
+bench_us = 1.2
+
+# PCIe root complex 0 (cpu0 <-> gpu0, gpu1) sharing downstream bus resource
+[[links]]
+from = "server-a.cpu0"
+to = "server-a.gpu0"
+transport = "pcie 4.0 x16"
+duplex = "independent"
+gbps = 25.0
+us = 8.0
+resources = ["server-a/pcie-sw0"]
+
+[[links]]
+from = "server-a.cpu0"
+to = "server-a.gpu1"
+transport = "pcie 4.0 x16"
+duplex = "independent"
+gbps = 25.0
+us = 8.0
+resources = ["server-a/pcie-sw0"]
+
+# PCIe root complex 1 (cpu1 <-> gpu2, gpu3) sharing downstream bus resource
+[[links]]
+from = "server-a.cpu1"
+to = "server-a.gpu2"
+transport = "pcie 4.0 x16"
+duplex = "independent"
+gbps = 25.0
+us = 8.0
+resources = ["server-a/pcie-sw1"]
+
+[[links]]
+from = "server-a.cpu1"
+to = "server-a.gpu3"
+transport = "pcie 4.0 x16"
+duplex = "independent"
+gbps = 25.0
+us = 8.0
+resources = ["server-a/pcie-sw1"]
+
+# Direct GPU-GPU NVLink pairs
+[[links]]
+from = "server-a.gpu0"
+to = "server-a.gpu1"
+transport = "nvlink"
+duplex = "independent"
+gbps = 150.0
+us = 1.5
+bench_gbps = 142.0
+bench_us = 1.8
+
+[[links]]
+from = "server-a.gpu2"
+to = "server-a.gpu3"
+transport = "nvlink"
+duplex = "independent"
+gbps = 150.0
+us = 1.5
+bench_gbps = 141.0
+bench_us = 1.9
+
+# Edge machine internal PCIe
+[[links]]
+from = "edge-b.cpu0"
+to = "edge-b.gpu0"
+transport = "pcie 3.0 x16"
+duplex = "independent"
+gbps = 12.0
+us = 10.0
+
+# Shared-medium Wi-Fi link between server-a and edge-b
+[[links]]
+from = "server-a.cpu0"
+to = "edge-b.cpu0"
+transport = "wifi"
+duplex = "dependent"
+gbps = 0.3
+us = 350.0
+resources = ["lab/wifi"]
+
+# One-way telemetry stream
+[[links]]
+from = "server-a.cpu1"
+to = "edge-b.cpu0"
+transport = "telemetry"
+duplex = "one-way"
+gbps = 1.0
+us = 120.0
