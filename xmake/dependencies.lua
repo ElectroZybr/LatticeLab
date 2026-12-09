@@ -7,7 +7,7 @@ end
 -- working copy with --lattice_source=../Lattice.
 local lattice_version = "f407db2361ab87767b3816d14f9c0caf7f800281"
 local lattice_packages = {
-    "lattice", "lattice-tools", "lattice-logger", "lattice-sysinfo", "lattice-test", "lbm-runner"
+    "lattice", "lattice-tools", "lattice-messages", "lattice-logger", "lattice-sysinfo", "lattice-test", "lbm-runner"
 }
 local lattice_source = get_config("lattice_source")
 if lattice_source and lattice_source ~= "" then

@@ -1,5 +1,5 @@
 // Electron main process of Wgui: the local workspace pages under their own origin, no remote content.
-const { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, session, sharedTexture } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, screen, session, sharedTexture } = require("electron");
 const fs = require("fs");
 const path = require("path");
 const { pathToFileURL } = require("url");
@@ -55,9 +55,23 @@ ipcMain.on("wgui-window", (event, command) => {
 // KWin tells the windows by this title.
 ipcMain.on("wgui-window-name", (event, name) => BrowserWindow.fromWebContents(event.sender)?.setTitle(`${title} · ${name}`));
 
+let zoomFactor = 1;
+const normalizeZoom = (value) => (typeof value === "number" && Number.isFinite(value) ? Math.min(2.5, Math.max(0.5, value)) : 1);
+function applyZoom(target) {
+  if (!target.isDestroyed()) target.webContents.setZoomFactor(zoomFactor);
+}
+ipcMain.on("wgui-window-zoom", (_, factor) => {
+  zoomFactor = normalizeZoom(factor);
+  for (const win of BrowserWindow.getAllWindows()) applyZoom(win);
+});
+
 const EditActions = new Set(["cut", "copy", "paste", "selectAll"]);
 ipcMain.on("wgui-edit", (event, action) => {
   if (EditActions.has(action)) event.sender[action]();
+});
+ipcMain.handle("wgui-clipboard-read", () => clipboard.readText());
+ipcMain.handle("wgui-clipboard-write", (_, text) => {
+  clipboard.writeText(String(text ?? ""));
 });
 
 function onScreen(x, y, width) {
@@ -202,6 +216,9 @@ function reportState(window) {
 // Send periodic bounds while the user moves or resizes the window.
 app.on("browser-window-created", (_, window) => {
   window.on("page-title-updated", (event) => event.preventDefault());
+  applyZoom(window);
+  window.webContents.on("dom-ready", () => applyZoom(window));
+  window.webContents.on("did-finish-load", () => applyZoom(window));
   const sync = { revision: 0, timer: 0, pending: null, normalBounds: {} };
   windowSync.set(window, sync);
   for (const event of ["move", "resize"]) window.on(event, () => scheduleReport(window, false));
@@ -294,6 +311,85 @@ const IconContentTypes = new Map([
   [".ico", "image/x-icon"],
 ]);
 
+const FontContentTypes = new Map([
+  [".ttf", "font/ttf"],
+  [".otf", "font/otf"],
+  [".woff2", "font/woff2"],
+  [".woff", "font/woff"],
+]);
+
+const FontFormats = new Map([
+  [".ttf", "truetype"],
+  [".otf", "opentype"],
+  [".woff2", "woff2"],
+  [".woff", "woff"],
+]);
+
+let fontWatchers = [];
+
+function fontFolders() {
+  const folders = [];
+  const pkgsRoot = path.join(root, "packages");
+  try {
+    const dirs = fs.readdirSync(pkgsRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+    for (const name of dirs) folders.push(path.join(pkgsRoot, name, "config", "theme", "fonts"));
+  } catch {}
+  folders.push(path.join(root, "config", "theme", "fonts"));
+  folders.push(path.join(root, "user", "config", "theme", "fonts"));
+  return folders;
+}
+
+function scanConfigFonts() {
+  const byName = new Map();
+  for (const folder of fontFolders()) {
+    let entries;
+    try {
+      entries = fs.readdirSync(folder, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+      const ext = path.extname(entry.name).toLowerCase();
+      const format = FontFormats.get(ext);
+      if (!format) continue;
+      const file = path.join(folder, entry.name);
+      try {
+        if (!fs.statSync(file).isFile()) continue;
+      } catch {
+        continue;
+      }
+      const stem = path.basename(entry.name, path.extname(entry.name));
+      if (!stem) continue;
+      const rel = path.relative(root, file).split(path.sep).join("/");
+      byName.set(stem, { name: stem, path: rel, format });
+    }
+  }
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+ipcMain.handle("wgui-fonts", (event) => {
+  if (event.senderFrame?.url.split("#")[0] !== `${origin}/index.html`) return [];
+  for (const watcher of fontWatchers) watcher.close();
+  fontWatchers = [];
+  let timer = null;
+  for (const folder of fontFolders()) {
+    try {
+      if (!fs.statSync(folder).isDirectory()) continue;
+      fontWatchers.push(
+        fs.watch(folder, () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => !event.sender.isDestroyed() && event.sender.send("wgui-fonts-changed"), 100);
+        }),
+      );
+    } catch {}
+  }
+  return scanConfigFonts();
+});
+
 function styleFile(parts) {
   const file = path.normalize(path.join(root, ...parts));
   return [...styleFolders].some((folder) => file.startsWith(folder + path.sep)) ? file : null;
@@ -313,10 +409,25 @@ function iconFile(parts) {
   }
 }
 
+function fontFile(parts) {
+  if (!parts.length || parts.some((part) => !part || part === "." || part === ".." || part.includes("\\"))) return null;
+  const file = path.normalize(path.join(root, ...parts));
+  if (!file.startsWith(root + path.sep)) return null;
+  const rel = path.relative(root, file).split(path.sep).join("/");
+  if (!/^(?:(?:user\/)?config|packages\/[^/]+\/config)\/theme\/fonts\/.+$/.test(rel)) return null;
+  if (!FontContentTypes.has(path.extname(file).toLowerCase())) return null;
+  try {
+    return fs.statSync(file).isFile() ? file : null;
+  } catch {
+    return null;
+  }
+}
+
 function fileOf(pathname) {
   const [, top, name, ...rest] = pathname.split("/");
   if (top === "styles") return styleFile([name, ...rest]);
   if (top === "icons") return iconFile([name, ...rest].filter(Boolean));
+  if (top === "fonts") return fontFile([name, ...rest].filter(Boolean));
   const root = top === "panels" ? panelRoots.get(name) : dist;
   if (!root) return null;
   const file = path.normalize(path.join(root, ...(top === "panels" ? rest : [top, name, ...rest].filter(Boolean))));
@@ -339,6 +450,9 @@ async function serveFile(request) {
   headers.set("Cache-Control", "no-store");
   if (pathname.startsWith("/icons/")) {
     const contentType = IconContentTypes.get(path.extname(file).toLowerCase());
+    if (contentType) headers.set("Content-Type", contentType);
+  } else if (pathname.startsWith("/fonts/")) {
+    const contentType = FontContentTypes.get(path.extname(file).toLowerCase());
     if (contentType) headers.set("Content-Type", contentType);
   }
   const panel = panelStyles.get(file);
@@ -390,7 +504,8 @@ ipcMain.handle("wgui-shared-frames", () => Boolean(handles));
 // The eyedropper over the windows of the page: the color of a point of the asking window, "#rrggbb". Chromium's own
 // EyeDropper sees the whole screen, but cancels at once on Wayland. Bitmaps of Chromium are BGRA on desktops.
 ipcMain.handle("wgui-pixel", async (event, { x, y }) => {
-  const image = await event.sender.capturePage({ x: Math.floor(x), y: Math.floor(y), width: 1, height: 1 });
+  const zoom = event.sender.getZoomFactor() || 1;
+  const image = await event.sender.capturePage({ x: Math.floor(x * zoom), y: Math.floor(y * zoom), width: 1, height: 1 });
   if (image.isEmpty()) return null;
   const [b, g, r] = image.resize({ width: 1, height: 1 }).toBitmap();
   return `#${[r, g, b].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
@@ -452,11 +567,12 @@ ipcMain.handle("wgui-capture", async (event, options = {}) => {
     if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) {
       throw new Error("Screenshot rect must have finite numbers and positive width/height");
     }
+    const zoom = event.sender.getZoomFactor() || 1;
     captureRect = {
-      x: Math.round(x),
-      y: Math.round(y),
-      width: Math.max(1, Math.round(width)),
-      height: Math.max(1, Math.round(height)),
+      x: Math.round(x * zoom),
+      y: Math.round(y * zoom),
+      width: Math.max(1, Math.round(width * zoom)),
+      height: Math.max(1, Math.round(height * zoom)),
     };
   }
   const image = captureRect ? await event.sender.capturePage(captureRect) : await event.sender.capturePage();

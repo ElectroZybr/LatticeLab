@@ -2,7 +2,7 @@
 #include "Serializer.hpp"
 
 #include <exception>
-#include <lattice-logger/Logger.hpp>
+#include <lattice-messages/Messages.hpp>
 
 namespace Serialization {
 
@@ -20,7 +20,7 @@ void Autosave::saveIfChanged() {
     try {
         serializer_.save(std::nullopt);
         saved_ = revision;
-    } catch (const std::exception& error) { Logger::warning("Autosave", "{}", error.what()); }
+    } catch (const std::exception& error) { Lattice::Message::warning("Autosave", "{}", error.what()); }
 }
 
 void Autosave::run() {

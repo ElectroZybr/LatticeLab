@@ -3,13 +3,18 @@ import { test } from "node:test";
 import {
   activeContextMenu,
   boundaryMenuIndex,
+  buildContextMenu,
   closeContextMenu,
   defaultContextMenuItems,
+  findContextCommand,
   isContextMenuOpen,
   nextMenuIndex,
+  normalizeLinkPath,
   normalizeMenuItems,
   openContextMenu,
   placeMenu,
+  registerContextMenu,
+  resolveContextMenuEntries,
   watchContextMenu,
 } from "../src/controls/contextMenu.js";
 
@@ -218,4 +223,133 @@ test("openContextMenu, closeContextMenu, and watchContextMenu manage state and p
 
   stop();
   assert.equal(listeners.has("contextmenu"), false);
+});
+
+test("normalizeLinkPath accepts root-relative and link-prefixed paths only", () => {
+  assert.equal(normalizeLinkPath(" /ClassicMD:Universe1/steps "), "&/ClassicMD:Universe1/steps");
+  assert.equal(normalizeLinkPath("&/Scene/cam.x"), "&/Scene/cam.x");
+  assert.equal(normalizeLinkPath("/"), null);
+  assert.equal(normalizeLinkPath("&/"), null);
+  assert.equal(normalizeLinkPath("hello"), null);
+  assert.equal(normalizeLinkPath(null), null);
+});
+
+test("resolveContextMenuEntries, nested groups, and registerContextMenu build layered context menus", () => {
+  const ran = [];
+  const doc = { activeElement: null, getSelection: () => ({ toString: () => "" }) };
+  const view = { navigator: { userAgent: "Linux" } };
+  doc.defaultView = view;
+
+  const paramRow = {
+    ownerDocument: doc,
+    parentElement: null,
+    closest: () => null,
+  };
+  const input = {
+    tagName: "INPUT",
+    type: "text",
+    value: "42",
+    selectionStart: 0,
+    selectionEnd: 2,
+    readOnly: false,
+    disabled: false,
+    ownerDocument: doc,
+    parentElement: paramRow,
+    closest: (selector) => (selector.includes("input") ? input : null),
+  };
+
+  const stopReg = registerContextMenu(paramRow, "param", () => ({
+    exportPath: "/ClassicMD:Universe1/position",
+    axisPath: "/ClassicMD:Universe1/position.x",
+    commands: {
+      copy_axis_path: { labelArgs: { axis: "x" }, run: () => ran.push("copy_axis") },
+      copy_path: { showBind: false, run: () => ran.push("copy_path") },
+      paste_link: { hidden: true, run: () => ran.push("paste_link") },
+    },
+  }));
+
+  const contextMenus = {
+    param: [
+      { id: "copy-axis", kind: "command", command: "copy_axis_path", bind: "copy_path", label: "context.copy_axis_path", locale: "lattice-wgui.inspector" },
+      { id: "copy", kind: "command", command: "copy_path", bind: "copy_path", label: "context.copy_path", locale: "lattice-wgui.inspector" },
+      { id: "paste", kind: "command", command: "paste_link", bind: "paste_link", label: "context.paste_link", locale: "lattice-wgui.inspector" },
+      { id: "sep", kind: "separator" },
+      {
+        id: "more",
+        kind: "group",
+        label: "More",
+        submenu: true,
+        items: [{ id: "toggle", kind: "toggle", export: 9, label: "Flag", bind: "toggle_flag" }],
+      },
+    ],
+  };
+
+  const built = buildContextMenu({ target: input, view }, { contextMenus, baseContext: { windowName: "main" } });
+  // Editable items come first, separator, then param items (copy_axis, copy, More submenu; trailing separator stripped).
+  assert.equal(built.context.exportPath, "/ClassicMD:Universe1/position");
+  assert.equal(built.context.axisPath, "/ClassicMD:Universe1/position.x");
+  assert.equal(built.items.some((item) => item.command === "cut"), true);
+  assert.equal(built.items.some((item) => item.separator), true);
+  const copyAxis = built.items.find((item) => item.command === "copy_axis_path");
+  const copyFull = built.items.find((item) => item.command === "copy_path");
+  const group = built.items.find((item) => item.kind === "group");
+  assert.deepEqual(copyAxis.labelArgs, { axis: "x" });
+  assert.equal(copyFull.showBind, false);
+  assert.equal(group.submenu, true);
+  assert.equal(group.items[0].bind, "toggle_flag");
+
+  const foundCopy = findContextCommand(input, ["copy_axis_path", "copy_path"]);
+  foundCopy.command.run();
+  assert.deepEqual(ran, ["copy_axis"]);
+
+  const resolvedEmptyGroup = resolveContextMenuEntries(
+    [{ id: "g", kind: "group", label: "Empty", items: [{ id: "h", kind: "command", command: "paste_link", label: "Paste" }] }],
+    { commands: { paste_link: { hidden: true, run: () => {} } } },
+  );
+  assert.deepEqual(resolvedEmptyGroup, []);
+
+  stopReg();
+});
+
+test("resolveContextMenuEntries projects client-side choice commands and strips hidden trailing separators", () => {
+  const chosen = [];
+  const template = [
+    { id: "popout", kind: "command", command: "popout", label: "panel.popout" },
+    { id: "sep", kind: "separator" },
+    { id: "style", kind: "command", command: "tabs_style", label: "tabs.style" },
+  ];
+
+  const expanded = resolveContextMenuEntries(template, {
+    commands: {
+      popout: { disabled: false, run: () => {} },
+      tabs_style: {
+        hidden: false,
+        value: "standard",
+        choices: [
+          { value: "standard", label: "Standard" },
+          { value: "icons", label: "Icons" },
+        ],
+        run: (next) => chosen.push(next),
+      },
+    },
+  });
+  assert.equal(expanded.length, 3);
+  assert.equal(expanded[2].kind, "choice");
+  assert.equal(expanded[2].currentValue, "standard");
+  assert.deepEqual(expanded[2].choices, [
+    { value: "standard", label: "Standard" },
+    { value: "icons", label: "Icons" },
+  ]);
+  expanded[2].run("icons");
+  assert.deepEqual(chosen, ["icons"]);
+
+  const collapsed = resolveContextMenuEntries(template, {
+    commands: {
+      popout: { disabled: true, run: () => {} },
+      tabs_style: { hidden: true, value: "standard", choices: [] },
+    },
+  });
+  assert.equal(collapsed.length, 1);
+  assert.equal(collapsed[0].command, "popout");
+  assert.equal(collapsed[0].disabled, true);
 });

@@ -37,4 +37,21 @@ test("buildTerminalTheme maps dark and light Theme CSS variables to xterm option
   assert.equal(light.theme.selectionBackground, "rgba(7, 102, 120, 0.88)");
   assert.equal(light.theme.selectionForeground, "rgb(255, 255, 255)");
   assert.equal(light.theme.black, "#24292f");
+
+  const transparent = buildTerminalTheme({
+    "--bg": "#eff1f5",
+    "--text": "#4c4f69",
+    "--terminal-bg": "transparent",
+  }, { backgroundColor: "rgba(7, 102, 120, 0.88)", color: "rgb(255, 255, 255)" });
+  assert.equal(transparent.theme.background, "rgba(0, 0, 0, 0)");
+  assert.equal(transparent.theme.cursorAccent, "#eff1f5");
+  assert.equal(transparent.theme.black, "#24292f");
+
+  const translucent = buildTerminalTheme({
+    "--bg": "#1e1e2e",
+    "--text": "#cdd6f4",
+    "--terminal-bg": "rgba(0, 0, 0, 0)",
+  }, { backgroundColor: "rgba(116, 199, 236, 0.88)", color: "rgb(0, 0, 0)" });
+  assert.equal(translucent.theme.background, "rgba(0, 0, 0, 0)");
+  assert.equal(translucent.theme.cursorAccent, "#1e1e2e");
 });

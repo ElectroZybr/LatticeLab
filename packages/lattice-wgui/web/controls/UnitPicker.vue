@@ -148,6 +148,7 @@ onBeforeUnmount(detachOutside);
       :data-wgui-package="owner?.dataset.wguiPackage"
       :anchor="trigger"
       @back="close(true)"
+      @dismiss="close(false)"
     >
       <template v-if="singleUnit">
         <div class="titlebar-menu-label">{{ singleUnit.name }}</div>
@@ -181,6 +182,7 @@ onBeforeUnmount(detachOutside);
             @keydown.right.stop.prevent="openSubmenu(u)"
           >
             <span>{{ u.display }}</span>
+            <span v-if="selected.base === u.symbol && selected.prefix" class="titlebar-choice-value">{{ selected.symbol }}</span>
             <ChevronRight :size="13" aria-hidden="true" />
           </button>
           <button

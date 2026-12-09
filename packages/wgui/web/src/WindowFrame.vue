@@ -5,6 +5,8 @@ import { useClient } from "./useClient.js";
 import FrameView from "./FrameView.vue";
 import TitleBarItems from "./TitleBarItems.vue";
 import WindowControls from "./WindowControls.vue";
+import { isContextMenuOpen, isEditableElement } from "./controls/contextMenu.js";
+import { stepWindowHeader, windowHeaderTarget } from "./panelFocus.js";
 
 // What every window has around its grid: the title bar and, while there is an empty place to see it through, the layer
 // under the grid: the frames of the underlay panel's source for this window.
@@ -40,6 +42,19 @@ function leaveMenus(event) {
   if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) openCategory.value = null;
 }
 
+function navigateHeader(event) {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const direction = event.key === "ArrowLeft" ? "left" : event.key === "ArrowRight" ? "right" : null;
+  if (!direction) return;
+  const editable = isEditableElement(event.target);
+  if ((editable && !editable.readOnly) || event.target.matches('select, input[type="range"], input[type="radio"]')) return;
+  if (isContextMenuOpen(barEl.value.ownerDocument.defaultView)) return;
+  if (stepWindowHeader(windowHeaderTarget(barEl.value), direction)) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}
+
 watch(categories, (available) => {
   if (!available.some(({ id }) => id === openCategory.value)) openCategory.value = null;
 });
@@ -58,7 +73,7 @@ watch(() => openCategory.value !== null, (open, _, cleanup) => {
 
 <template>
   <header v-if="titleBar || (target.wguiWindow && !controlsInTabs)" ref="barEl" class="titlebar"
-    @focusout="leaveMenus" @keydown.esc.stop.prevent="openCategory = null">
+    @focusout="leaveMenus" @keydown="navigateHeader" @keydown.esc.stop.prevent="openCategory = null">
     <div v-if="zones.left.length" class="titlebar-items titlebar-left">
       <TitleBarItems :items="zones.left" :context="context" :open-category="openCategory"
         @update:open-category="setCategory" />

@@ -4,7 +4,7 @@ export { useClient } from "../useClient.js";
 export { revealPanel, setPanelStatus, setPanelTitle } from "../registry.js";
 export { default as ColorSwatch } from "../controls/ColorSwatch.vue";
 export { default as ContextMenu } from "../controls/ContextMenu.vue";
-export { activeContextMenu, closeContextMenu, openContextMenu } from "../controls/contextMenu.js";
+export { activeContextMenu, closeContextMenu, normalizeLinkPath, openContextMenu, readClipboardText, registerContextMenu, useContextTarget, writeClipboardText } from "../controls/contextMenu.js";
 export { effectiveBind, formatShortcut, isMac, matchesExpression, WebNavVerbs } from "../controls/keybinds.js";
 export { default as FloatingPanel } from "../controls/FloatingPanel.vue";
 export { default as NumberDrag } from "../controls/NumberDrag.vue";

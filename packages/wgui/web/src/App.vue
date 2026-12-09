@@ -1,9 +1,8 @@
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowReactive, watch, watchEffect } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowReactive, watch, watchEffect } from "vue";
 import { DockviewVue, getPanelData, themeAbyss } from "dockview-vue";
 import { loadViews, panels, panelsLoaded, PanelMinimum, panelStatuses, panelTitles, setPanelRevealer, titleBarWidgets } from "./registry.js";
 import WindowFrame from "./WindowFrame.vue";
-import WindowControls from "./WindowControls.vue";
 import PanelHeaderBar from "./PanelHeaderBar.vue";
 import PanelTab from "./PanelTab.vue";
 import AreaLayer from "./AreaLayer.vue";
@@ -17,6 +16,7 @@ import {
   findActivePanelElement,
   focusGroupHeader,
   focusPanelElement,
+  focusWindowHeader,
   headerDirectionAction,
   headerEdgeOf,
   headerItemsOf,
@@ -24,7 +24,10 @@ import {
   pickCyclicTarget,
   pickDirectionalTarget,
   rememberPanelFocus,
+  resolveHistoryStack,
+  stepWindowHeader,
   triggerPanelSearch,
+  windowHeaderTarget,
 } from "./panelFocus.js";
 import { areaSides, inferAreaLinks, updateAreaLinks } from "./areaLinks.js";
 import { scaleAreas } from "./areas.js";
@@ -32,7 +35,7 @@ import { boxesOverlap, fillGroupBoxes, layoutGrid, layoutWindows, presetBoxes, s
 import { defaultEdge, holeIdOf, isHole } from "./dockGrid.js";
 import { useClient } from "./useClient.js";
 import { collectBarWidgets, combineWindowTitleBar, resolveTitleBar } from "./titleBarActions.js";
-import { themeWindow } from "./theme.js";
+import { getZoomFactor, resetUiZoom, stepUiZoom, themeWindow } from "./theme.js";
 import { localeLoaded, localeRevision, localeWindow, panelTitle, useLocale } from "./locale.js";
 import { resolveCaptureRect, resolveScreenshotTarget } from "./screenshot.js";
 
@@ -319,9 +322,13 @@ const popoutChrome = computed(() => new Map([...popouts].map(([name, target]) =>
   [name, windowChrome(name, target, popoutDocks.get(name))])));
 const tabWindowControls = computed(() => {
   const controls = new Map();
-  if (mainChrome.value.tabGroup) controls.set(mainChrome.value.tabGroup, window);
+  const items = state.value.connected ? windowControlsItems.value : [];
+  const attach = (chrome, target) => {
+    if (chrome.tabGroup) controls.set(chrome.tabGroup, { target, items, context: windowControlsContext(target) });
+  };
+  attach(mainChrome.value, window);
   for (const [name, chrome] of popoutChrome.value) {
-    if (chrome.tabGroup) controls.set(chrome.tabGroup, popouts.get(name));
+    attach(chrome, popouts.get(name));
   }
   return controls;
 });
@@ -1027,7 +1034,7 @@ watch(
       watchInput(opened);
       watchWebKeybinds(opened, (verb) => handleNavVerb(verb, opened));
       watchWindowFocus(opened);
-      watchContextMenu(opened, tControls);
+      watchContextMenu(opened, tControls, () => contextMenuOptions(opened));
       opened.addEventListener("keydown", (event) => { const dock = dockFor(opened); if (dock) dock.tearing.value = event.ctrlKey; }, true);
       opened.addEventListener("keyup", (event) => { const dock = dockFor(opened); if (dock) dock.tearing.value = event.ctrlKey; }, true);
       trackWindow(name, opened);
@@ -1104,11 +1111,12 @@ function popOut(panel) {
   const { element } = panel.group;
   const bounds = element.getBoundingClientRect();
   const target = element.ownerDocument.defaultView;
+  const zoom = getZoomFactor();
   const position = {
-    left: target.screenX + bounds.left,
-    top: target.screenY + bounds.top,
-    width: Math.max(bounds.width, MinimumWindowWidth),
-    height: Math.max(bounds.height, MinimumWindowHeight),
+    left: target.screenX + Math.round(bounds.left * zoom),
+    top: target.screenY + Math.round(bounds.top * zoom),
+    width: Math.max(Math.round(bounds.width * zoom), MinimumWindowWidth),
+    height: Math.max(Math.round(bounds.height * zoom), MinimumWindowHeight),
   };
   api.value.addPopoutGroup(panel, { popoutUrl, position });
 }
@@ -1122,25 +1130,39 @@ watch([api, localeRevision], ([ready]) => {
   }
 });
 
-// A collapsed group keeps the tabs its strip needs until it opens again.
-function tabMenu({ group, panel }) {
-  const emptySides = ["left", "right", "top", "bottom"].map((side) => ({
-    label: t(`tabs.empty.${side}`),
-    action: () => dockFor(windowOfGroup(group))?.splitEmpty(group, side),
-  }));
-  const detach = { label: t("panel.popout"), action: () => popOut(panel), disabled: !canDetach(panel) };
-  const standard = [detach, "separator", "close", "closeOthers", "separator", ...emptySides];
+function resolveTabContext(tabApi) {
+  const group = tabApi?.group;
+  if (!group) return null;
+  const panel = api.value?.getPanel(tabApi.id) ?? null;
   const current = tabStyles[group.id] ?? { tabs: "standard", edge: "top" };
-  if (current.collapsed) return standard;
-  const item = (label, chosen, tabs, edge) => ({ label: `${chosen ? "✓ " : "\u2003"}${label}`, action: () => applyTabs(group, tabs, edge) });
-  return [
-    ...standard,
-    "separator",
-    ...["standard", "segments", "title", "icons"].map((tabs) => item(t(`tabs.kind.${tabs}`), tabs === current.tabs, tabs, current.edge)),
-    "separator",
-    ...["top", "bottom", "left", "right"].map((edge) => item(t(`tabs.edge.${edge}`), edge === current.edge, current.tabs, edge)),
-  ];
+  const others = group.panels.filter((candidate) => candidate.id !== tabApi.id && !isHole(candidate.id));
+  const styleOptions = ["standard", "segments", "title", "icons"].map((value) => ({ value, label: t(`tabs.kind.${value}`) }));
+  const edgeOptions = ["top", "bottom", "left", "right"].map((value) => ({ value, label: t(`tabs.edge.${value}`) }));
+  return {
+    windowName: nameOfWindow(windowOfGroup(group)) ?? MainWindow,
+    groupName: groupName(group.id) ?? "",
+    panelName: tabApi.id,
+    panelKind: tabApi.component,
+    commands: {
+      popout: { disabled: !panel || !canDetach(panel), run: () => panel && popOut(panel) },
+      close: { run: () => tabApi.close() },
+      close_others: { disabled: !others.length, run: () => others.forEach((other) => other.api.close()) },
+      tabs_style: {
+        hidden: Boolean(current.collapsed),
+        value: current.tabs,
+        choices: styleOptions,
+        run: (tabs) => applyTabs(group, tabs, current.edge),
+      },
+      tabs_edge: {
+        hidden: Boolean(current.collapsed),
+        value: current.edge,
+        choices: edgeOptions,
+        run: (edge) => applyTabs(group, current.tabs, edge),
+      },
+    },
+  };
 }
+provide("resolveTabContext", resolveTabContext);
 
 function applyTabs(group, tabs, edge) {
   styleTabs(group, tabs, edge);
@@ -1218,10 +1240,21 @@ const DirectionOfVerb = {
 };
 
 let focusSeq = 0;
+let lastHistoryStack = null;
 const targetRecency = new Map();
 const recordTargetFocus = (id) => {
   if (id) targetRecency.set(id, ++focusSeq);
 };
+watch(() => state.value.connected, (connected) => {
+  if (!connected) lastHistoryStack = null;
+});
+function syncHistoryStack(target) {
+  if (!state.value.connected) return;
+  const stack = resolveHistoryStack(target, panels);
+  if (!stack || stack === lastHistoryStack) return;
+  lastHistoryStack = stack;
+  client.request("historyStack", { stack }).catch(() => {});
+}
 
 function watchWindowFocus(view) {
   const doc = view.document;
@@ -1243,6 +1276,7 @@ function watchWindowFocus(view) {
   const onPointerDown = (event) => {
     lastPointer = { x: event.clientX, y: event.clientY };
     setInputMode("pointer");
+    syncHistoryStack(event.target);
   };
   const onKeyDownCapture = (event) => {
     if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
@@ -1251,6 +1285,7 @@ function watchWindowFocus(view) {
   const onFocusIn = (event) => {
     const target = event.target;
     rememberPanelFocus(target);
+    syncHistoryStack(target);
     const groupEl = target?.closest?.(".dv-groupview") ?? null;
     const inHeader = Boolean(target?.closest?.(".dv-tabs-and-actions-container"));
     const isScene = Boolean(target?.matches?.(".background-layer .scene"));
@@ -1418,6 +1453,9 @@ function currentFocusTargetId(view, targets, includeHeaders = false) {
 }
 
 function handleNavVerb(verb, view) {
+  if (verb === "ui_zoom_in") return stepUiZoom(1);
+  if (verb === "ui_zoom_out") return stepUiZoom(-1);
+  if (verb === "ui_zoom_reset") return resetUiZoom();
   const ready = api.value;
   if (!ready) return false;
   if (verb === "focus_search") {
@@ -1441,8 +1479,17 @@ function handleNavVerb(verb, view) {
     return true;
   }
   const direction = DirectionOfVerb[verb];
+  const active = view.document.activeElement;
+  const header = direction && view.document.querySelector("header.titlebar");
+  const windowHeader = windowHeaderTarget(header);
+  if (header?.contains(active)) {
+    if (!windowHeader?.current) return false;
+    if (direction === "left" || direction === "right") {
+      stepWindowHeader(windowHeader, direction);
+      return true;
+    }
+  }
   if (direction) {
-    const active = view.document.activeElement;
     const headerGroupEl = active?.closest?.(".dv-tabs-and-actions-container")?.closest?.(".dv-groupview");
     const headerGroup = headerGroupEl && ready.groups.find((entry) => entry.element === headerGroupEl);
     if (headerGroup) {
@@ -1463,11 +1510,18 @@ function handleNavVerb(verb, view) {
   }
   const includeHeaders = Boolean(direction);
   const targets = collectWindowTargets(view, { includeHeaders });
-  const currentId = currentFocusTargetId(view, targets, includeHeaders);
+  if (windowHeader && (direction === "up" || windowHeader.current)) targets.push(windowHeader);
+  const currentId = windowHeader?.current ? windowHeader.id : currentFocusTargetId(view, targets, includeHeaders);
   const target = direction
     ? pickDirectionalTarget(targets, currentId, direction, { recency: targetRecency })
     : pickCyclicTarget(targets, currentId, verb === "focus_next_panel" ? 1 : -1);
   if (!target) return true;
+  if (target.kind === "window-header") {
+    const source = targets.find(({ id }) => id === currentId);
+    const focused = source?.group?.element.contains(active) && active.getBoundingClientRect();
+    focusWindowHeader(target, focused?.width ? focused : source?.rect);
+    return true;
+  }
   if (target.kind === "scene") {
     target.element.focus({ preventScroll: true });
     return true;
@@ -1529,6 +1583,18 @@ async function handleScreenshotRequest(message) {
     client.request("screenshotResult", { id: message.id, ok: false, error: error?.message ?? String(error) }).catch(() => {});
   }
 }
+function contextMenuOptions(targetView = window) {
+  return {
+    contextMenus: state.value.contextMenus,
+    baseContext: {
+      windowName: nameOfWindow(targetView) ?? MainWindow,
+      selected: state.value.selected,
+      selectedPath: state.value.selectedPath ?? "",
+      ready: Boolean(api.value) && panelsLoaded.value && state.value.connected,
+    },
+  };
+}
+
 const followCtrl = (event) => (areaDock.tearing.value = event.ctrlKey);
 const releaseCtrl = () => (areaDock.tearing.value = false);
 const markUnloading = () => (unloading = true);
@@ -1546,7 +1612,7 @@ onMounted(() => {
   stopSyncBinds = syncRouterBinds(client);
   stopWebKeybinds = watchWebKeybinds(window, (verb) => handleNavVerb(verb, window));
   stopWindowFocus = watchWindowFocus(window);
-  stopContextMenu = watchContextMenu(window, tControls);
+  stopContextMenu = watchContextMenu(window, tControls, () => contextMenuOptions(window));
   window.addEventListener("keydown", followCtrl, true);
   window.addEventListener("keyup", followCtrl, true);
   window.addEventListener("blur", releaseCtrl);
@@ -1590,7 +1656,7 @@ onUnmounted(() => {
       :connection="connection"
     />
     <section ref="stage" class="stage" @pointerdown.capture="areaDock.holdGroups($event)">
-      <DockviewVue class="dock" :theme="theme" dnd-strategy="html5" :dnd-edges="false" :popout-url="popoutUrl" :get-tab-context-menu-items="tabMenu" @ready="api = $event.api">
+      <DockviewVue class="dock" :theme="theme" dnd-strategy="html5" :dnd-edges="false" :popout-url="popoutUrl" @ready="api = $event.api">
         <template v-for="(panel, kind) in panels" #[`panel-${kind}`]="{ api: view }">
           <div tabindex="-1" class="wgui-panel" :data-wgui-package="panel.packageName" :data-wgui-panel="kind" :data-wgui-panel-id="view.id">
             <component :is="panel.view" :panel="view.id" />
@@ -1608,12 +1674,8 @@ onUnmounted(() => {
           <PanelHeaderBar v-if="groupZoneItems(group, 'center').length" :items="groupZoneItems(group, 'center')" :context="groupHeaderContext(group)" />
         </template>
         <template #rightHeaderActions="{ group }">
-          <PanelHeaderBar v-if="groupZoneItems(group, 'right').length" :items="groupZoneItems(group, 'right')" :context="groupHeaderContext(group)" />
-          <template v-if="tabWindowControls.has(group.id)">
-            <PanelHeaderBar v-if="state.connected && windowControlsItems.length" :items="windowControlsItems"
-              :context="windowControlsContext(tabWindowControls.get(group.id))" class="tab-window-controls" />
-            <WindowControls v-else :target="tabWindowControls.get(group.id)" class="tab-window-controls" />
-          </template>
+          <PanelHeaderBar :items="groupZoneItems(group, 'right')" :context="groupHeaderContext(group)"
+            :window-controls="tabWindowControls.get(group.id)" />
         </template>
       </DockviewVue>
       <AreaLayer :dock="areaDock" />
@@ -1648,6 +1710,7 @@ onUnmounted(() => {
       :min-width="activeContextMenu.minWidth"
       :initial-index="activeContextMenu.initialIndex"
       :anchor="activeContextMenu.anchor"
+      :context="activeContextMenu.context"
       @dismiss="closeContextMenu($event)"
     />
   </main>

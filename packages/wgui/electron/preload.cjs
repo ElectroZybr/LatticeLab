@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld("wguiWindow", {
   show: () => ipcRenderer.send("wgui-window", "show"),
   restore: (state) => ipcRenderer.send("wgui-window-restore", state),
   setName: (name) => ipcRenderer.send("wgui-window-name", name),
+  setZoom: (factor) => ipcRenderer.send("wgui-window-zoom", factor),
   onState: (callback) => {
     ipcRenderer.on("wgui-window-state", (_, state) => callback(state));
     ipcRenderer.send("wgui-window", "report");
@@ -34,6 +35,10 @@ contextBridge.exposeInMainWorld("wguiStyles", {
   use: (names) => ipcRenderer.invoke("wgui-styles", names),
   onChange: (callback) => ipcRenderer.on("wgui-styles-changed", () => callback()),
 });
+contextBridge.exposeInMainWorld("wguiFonts", {
+  list: () => ipcRenderer.invoke("wgui-fonts"),
+  onChange: (callback) => ipcRenderer.on("wgui-fonts-changed", () => callback()),
+});
 contextBridge.exposeInMainWorld("wguiFrames", {
   available: () => ipcRenderer.invoke("wgui-shared-frames"),
   onFrame: (callback) => (receiveFrame = callback),
@@ -49,6 +54,8 @@ contextBridge.exposeInMainWorld("wguiEdit", {
   copy: () => ipcRenderer.send("wgui-edit", "copy"),
   paste: () => ipcRenderer.send("wgui-edit", "paste"),
   selectAll: () => ipcRenderer.send("wgui-edit", "selectAll"),
+  readText: () => ipcRenderer.invoke("wgui-clipboard-read"),
+  writeText: (text) => ipcRenderer.invoke("wgui-clipboard-write", text),
 });
 
 contextBridge.exposeInMainWorld("wguiDialog", {

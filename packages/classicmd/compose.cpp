@@ -120,8 +120,8 @@ auto composeKdk(NodeBuild& slot) {
 auto composeThreads(NodeBuild& root, Machine::CpuDevice& host, const Queue& commands) {
     auto threads = root.emplace<Tasks::Team>("threads", host.pool());
     threads.executeOn(commands);
-    threads.param("workers", &Tasks::Team::workers).range(0u, uint32_t(host.pool().threads()));
-    threads.param("grain", &Tasks::Team::grain).range(1u, 1u << 24);
+    threads.param("workers", &Tasks::Team::workers).range(0u, uint32_t(host.pool().threads())).unit("count");
+    threads.param("grain", &Tasks::Team::grain).range(1u, 1u << 24).unit("count");
     return threads;
 }
 
@@ -134,7 +134,9 @@ auto composeSpace(NodeBuild region, const Queue& commands) {
     laws.executeOn(commands);
     laws.param("law", &WallLaws::law, checked(&WallLaws::setLaw))
         .choices({WallLaws::LawNames[0], WallLaws::LawNames[1], WallLaws::LawNames[2]});
-    laws.param("restitution", &WallLaws::restitution, checked(&WallLaws::setRestitution)).range(0.0f, 1.0f);
+    laws.param("restitution", &WallLaws::restitution, checked(&WallLaws::setRestitution))
+        .range(0.0f, 1.0f)
+        .unit("ratio");
     laws.param("stiffness", &WallLaws::stiffness, checked(&WallLaws::setStiffness)).range(1e-3f, 1e6f);
     laws.param("range", &WallLaws::range, checked(&WallLaws::setRange)).range(1e-3f, 10.0f);
     laws.param("exponent", &WallLaws::exponent, checked(&WallLaws::setExponent)).range(1.0f, 12.0f);

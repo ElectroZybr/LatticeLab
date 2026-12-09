@@ -13,7 +13,9 @@ void stems(const std::filesystem::path& folder, std::vector<std::string>& out) {
 }
 }
 
-Stylesheets::Stylesheets(const std::vector<std::filesystem::path>& folders) {
+Stylesheets::Stylesheets(const std::vector<std::filesystem::path>& folders,
+                         std::vector<std::filesystem::path> fontFolders)
+    : fonts_(std::move(fontFolders)) {
     std::vector<std::string> snippets;
     for (const auto& folder : folders) stems(folder, snippets);
     std::ranges::sort(snippets);

@@ -32,17 +32,17 @@
 
     --radius: 10px;
     --radius-sm: calc(var(--radius) / 2);
-    --titlebar-height: 28px;
+    --titlebar-height: max(28px, calc(1rem + 15px));
     --panel-padding-block: 14px;
     --panel-padding-inline: 16px;
     --panel-section-gap: 16px;
     --panel-control-gap: 6px;
     --panel-title-font-size: calc(1rem + 3px);
-    --field-height: 30px;
-    --control-height: 26px;
+    --field-height: max(30px, calc(1rem + 17px));
+    --control-height: max(26px, calc(1rem + 13px));
     --field-column-gap: 12px;
     --field-row-gap: 4px;
-    --list-row-height: 26px;
+    --list-row-height: max(26px, calc(1rem + 13px));
     --list-row-font-size: 1rem;
 
     --font-ui: "Roboto Flex", system-ui, sans-serif;
@@ -64,7 +64,7 @@
     box-sizing: border-box; background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 3px 12px;
     transition: background 0.12s, border-color 0.12s;
   }
-  :where(:root:not([data-input-mode="keyboard"])) button:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-dim); color: var(--accent-hover); }
+  :where(:root:not([data-input-mode="keyboard"])) button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--accent); background: var(--accent-dim); color: var(--accent-hover); }
   button:focus { outline: none; }
   :where(:root[data-input-mode="keyboard"]) button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
   button:disabled { opacity: 0.5; }
@@ -92,7 +92,7 @@
   ::-webkit-scrollbar-thumb:vertical { min-height: 24px; }
   ::-webkit-scrollbar-thumb:horizontal { min-width: 24px; }
   .titlebar {
-    gap: 12px; font-size: 12px;
+    gap: 12px; font-size: calc(1rem - 1px);
     background: var(--bg-secondary); border-bottom: 1px solid var(--border);
   }
   :is(.titlebar-menu, .titlebar-menu-list) button,
@@ -100,6 +100,7 @@
   .titlebar-action {
     background: transparent; border: 0; border-radius: 0; color: var(--text-secondary); transition: none;
   }
+  .titlebar-action[aria-disabled="true"] > * { opacity: 0.5; }
   .titlebar-menu-trigger { padding-inline: 12px; }
   :is(.titlebar-menu-list, .wgui-context-menu) {
     background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
@@ -108,7 +109,7 @@
   .titlebar-menu-list button, .wgui-context-menu-item { padding: 0 10px; }
   .titlebar-menu-list .titlebar-menu-add { padding: 0; color: var(--text-muted); }
   .titlebar-choice-value { color: var(--text-muted); }
-  :where(:root:not([data-input-mode="keyboard"])) :is(.titlebar-menu button, .titlebar-action):hover:not(:disabled) {
+  :where(:root:not([data-input-mode="keyboard"])) :is(.titlebar-menu button, .titlebar-action):hover:not(:disabled, [aria-disabled="true"]) {
     background: var(--bg-tertiary); color: var(--text);
   }
   :where(:root:not([data-input-mode="keyboard"])) .titlebar-menu-list button:hover:not(:disabled),
@@ -116,7 +117,8 @@
   .wgui-context-menu-item.active:not(:disabled) {
     background: var(--bg-hover); color: var(--text);
   }
-  :where(:root:not([data-input-mode="keyboard"])) .titlebar-action.titlebar-action-danger:hover:not(:disabled) {
+  :where(:root:not([data-input-mode="keyboard"])) .titlebar-action.titlebar-action-danger:hover:not(:disabled, [aria-disabled="true"]),
+  :where(:root[data-input-mode="keyboard"]) .titlebar-action.titlebar-action-danger:focus-visible:not(:disabled) {
     background: var(--danger); color: white;
   }
   .titlebar-menu button[aria-expanded="true"]:not(.titlebar-menu-choice, :disabled),
@@ -138,17 +140,24 @@
     outline: 1px solid var(--accent); outline-offset: -1px;
   }
   .titlebar-menu-label { padding: 5px 9px 3px; color: var(--text-muted); }
+  .titlebar-menu-list > :not(.titlebar-menu-separator) + .titlebar-menu-section,
+  .titlebar-menu-list > .titlebar-menu-section + :not(.titlebar-menu-section, .titlebar-menu-separator) {
+    border-top: 1px solid var(--border);
+  }
   .titlebar-menu-error { padding: 4px 9px; color: var(--danger); }
   .window-controls button { color: var(--text-secondary); }
   .window-controls button:hover { background: var(--bg-tertiary); color: var(--text); }
-  .window-controls .close:hover { background: var(--danger); color: white; }
+  .window-controls .close:hover,
+  :where(:root[data-input-mode="keyboard"]) .window-controls .close:focus-visible {
+    background: var(--danger); color: white; outline: none;
+  }
 
   .dockview-theme-abyss {
     color-scheme: inherit; /* Dockview's default is dark even when the root follows a light palette. */
     --dv-group-view-background-color: var(--bg);
     --dv-tabs-and-actions-container-background-color: var(--bg-secondary);
-    --dv-tabs-and-actions-container-height: 30px;
-    --dv-tabs-and-actions-container-font-size: 12px;
+    --dv-tabs-and-actions-container-height: max(30px, calc(1rem + 17px));
+    --dv-tabs-and-actions-container-font-size: calc(1rem - 1px);
     --dv-activegroup-visiblepanel-tab-background-color: var(--bg);
     --dv-activegroup-hiddenpanel-tab-background-color: transparent;
     --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg);
@@ -166,12 +175,8 @@
     --dv-drag-over-border-color: var(--accent);
     --dv-icon-hover-background-color: var(--accent-dim);
     --dv-floating-border: 1px solid var(--border);
-    --dv-context-menu-background-color: var(--bg-tertiary);
-    --dv-context-menu-color: var(--text);
   }
   .workspace:not(.layered) .dock { background: var(--bg-secondary); }
-  .dv-context-menu { border-color: var(--border); }
-  .dv-context-menu-separator { background: var(--border); }
   .dv-sash:not(.dv-disabled)::after { background: transparent; transition: background 0.1s; }
   .dv-sash:not(.dv-disabled):hover::after { background: var(--accent); transition-delay: 0.25s; }
   .dv-sash:not(.dv-disabled):active::after { background: var(--accent); transition-delay: 0s; }
@@ -204,7 +209,7 @@
   .tabs-segments .dv-tab { border-radius: var(--radius-sm); }
   .tabs-segments .dv-tab.dv-active-tab { background: var(--bg-tertiary); }
 
-  .tabs-title .dv-tab { font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; color: var(--text-muted); background: transparent; }
+  .tabs-title .dv-tab { font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; font-size: calc(1rem - 2px); color: var(--text-muted); background: transparent; }
   .tabs-title .dv-tab.dv-active-tab { color: var(--text-secondary); }
   :where(:root:not([data-input-mode="keyboard"])) .tabs-title .dv-tab:hover .panel-tab,
   :where(:root[data-input-mode="keyboard"]) .tabs-title .panel-tab:focus { color: var(--text); }
@@ -278,7 +283,7 @@
   .wgui-switch-thumb { background: var(--text-secondary); transition: transform 0.14s, background 0.14s; }
   .wgui-switch.on .wgui-switch-thumb { background: var(--bg); }
   .wgui-chip {
-    padding: 1px 6px; font-size: 11.5px; line-height: 1.35;
+    padding: 1px 6px; font-size: calc(1rem - 1.5px); line-height: 1.35;
     border: 1px solid var(--border); border-radius: var(--radius-sm);
     background: var(--bg-tertiary); color: var(--text);
   }
@@ -289,7 +294,7 @@
     background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
   }
   .wgui-segments button {
-    padding: 3px 6px; font-size: 11px; line-height: 1.25;
+    padding: 3px 6px; font-size: calc(1rem - 2px); line-height: 1.25;
     border: 1px solid transparent; border-radius: max(2px, calc(var(--radius-sm) - 2px));
     background: transparent; color: var(--text-secondary);
   }
@@ -319,7 +324,7 @@
   .wgui-select:focus, .wgui-select[aria-expanded="true"] { border-color: var(--accent); outline: none; }
   :where(:root[data-input-mode="keyboard"]) .wgui-select:focus-visible { outline: none; border-color: var(--accent); }
   .wgui-select.menu-select {
-    height: auto; background: none; border: none; padding: 3px 6px; color: var(--text-secondary); font-size: 12px;
+    height: auto; background: none; border: none; padding: 3px 6px; color: var(--text-secondary); font-size: calc(1rem - 1px);
   }
   :where(:root:not([data-input-mode="keyboard"])) .wgui-select.menu-select:hover:not(:disabled) {
     background: var(--bg-tertiary); border: none; color: var(--text);
@@ -353,15 +358,19 @@
   }
   .floating-panel-header {
     background: var(--bg-secondary); border-bottom: 1px solid var(--border);
-    font-size: 12px; color: var(--text-secondary);
+    font-size: calc(1rem - 1px); color: var(--text-secondary);
   }
-  :where(:root:not([data-input-mode="keyboard"])) .wgui-context-menu-item.danger:hover:not(:disabled),
+  :where(:root:not([data-input-mode="keyboard"])) :is(.wgui-context-menu-item, .titlebar-menu-list button).danger:hover:not(:disabled),
+  :where(:root[data-input-mode="keyboard"]) .titlebar-menu-list button.danger:focus:not(:disabled),
   .wgui-context-menu-item.danger.active:not(:disabled) {
     background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger);
   }
+  .titlebar-menu-list button:disabled,
   .wgui-context-menu-item:disabled { opacity: 0.45; }
-  .wgui-context-menu-shortcut { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-  .wgui-context-menu-separator { margin: 2px 0; background: var(--border); }
+  .titlebar-menu-shortcut,
+  .wgui-context-menu-shortcut { font-size: calc(1rem - 2px); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .titlebar-menu-separator,
+  .wgui-context-menu-separator { background: var(--border); }
   @media (forced-colors: active) {
     .number-slider, .number-slider:hover {
       --range-thumb-color: Highlight;
@@ -380,8 +389,8 @@
   .picker .mark { border-radius: 3px; }
   .picker .compare { border: 1px solid var(--border); border-radius: var(--radius-sm); }
   :where(:root[data-input-mode="keyboard"]) .picker :is(.compare, .swatches) button:focus-visible { outline-offset: -1px; }
-  .picker .channel { font-size: 11px; color: var(--text-secondary); }
-  .picker input[type="text"] { height: auto; padding: 2px 4px; font-family: var(--font-mono); font-size: 12px; }
+  .picker .channel { font-size: calc(1rem - 2px); color: var(--text-secondary); }
+  .picker input[type="text"] { height: auto; padding: 2px 4px; font-family: var(--font-mono); font-size: calc(1rem - 1px); }
   .picker .dropper {
     color: var(--text-secondary);
     background: var(--bg-tertiary); border: 1px solid var(--border); border-radius: var(--radius-sm);
@@ -393,8 +402,8 @@
     border: 2px solid #fff; border-radius: 50%;
     box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5), 0 4px 10px rgb(0 0 0 / 0.4);
   }
-  .error { color: var(--danger); font-size: 12px; }
-  .readonly { color: var(--text-secondary); font-size: 12px; }
+  .error { color: var(--danger); font-size: calc(1rem - 1px); }
+  .readonly { color: var(--text-secondary); font-size: calc(1rem - 1px); }
   .hint { margin: 16px; color: var(--text-secondary); }
-  .overlay-bar { gap: 8px; padding: 2px 6px; border-radius: 4px; background: color-mix(in srgb, var(--bg-secondary) 80%, transparent); font-size: 12px; }
+  .overlay-bar { gap: 8px; padding: 2px 6px; border-radius: 4px; background: color-mix(in srgb, var(--bg-secondary) 80%, transparent); font-size: calc(1rem - 1px); }
 }

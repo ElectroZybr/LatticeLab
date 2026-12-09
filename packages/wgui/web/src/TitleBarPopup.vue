@@ -1,7 +1,16 @@
 <script setup>
-import { onBeforeUnmount, onMounted, provide, ref } from "vue";
+import { onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
+import { placeMenu } from "./controls/contextMenu.js";
 
-const props = defineProps({ anchor: { type: Object, required: true }, side: Boolean });
+const props = defineProps({
+  anchor: { type: Object, default: null },
+  x: { type: Number, default: null },
+  y: { type: Number, default: null },
+  minWidth: { type: Number, default: null },
+  role: { type: String, default: "menu" },
+  label: { type: String, default: "" },
+  side: Boolean,
+});
 const emit = defineEmits(["back", "dismiss"]);
 const popup = ref(null);
 const submenu = ref(null);
@@ -13,9 +22,21 @@ let hover;
 let pointer;
 
 function fit() {
-  if (!popup.value || !props.anchor.isConnected) return;
-  const anchor = props.anchor.getBoundingClientRect();
+  if (!popup.value) return;
   const viewport = popup.value.ownerDocument.documentElement;
+  if (!props.anchor) {
+    popup.value.style.maxHeight = `${Math.max(80, viewport.clientHeight - 8)}px`;
+    const rect = popup.value.getBoundingClientRect();
+    const { left, top } = placeMenu(props.x ?? 0, props.y ?? 0, rect, {
+      width: viewport.clientWidth,
+      height: viewport.clientHeight,
+    });
+    popup.value.style.left = `${left}px`;
+    popup.value.style.top = `${top}px`;
+    return;
+  }
+  if (!props.anchor.isConnected) return;
+  const anchor = props.anchor.getBoundingClientRect();
   let left = anchor.left;
   let top = anchor.bottom;
   if (!props.side) {
@@ -48,28 +69,58 @@ function fit() {
 }
 
 function rows() {
-  return [...popup.value.querySelectorAll("button:not(:disabled)")].filter((row) =>
-    row.closest(".titlebar-menu-list") === popup.value);
+  return popup.value
+    ? [...popup.value.querySelectorAll("button:not(:disabled)")].filter((row) =>
+      row.closest(".titlebar-menu-list") === popup.value)
+    : [];
+}
+
+function menuRows() {
+  return [...Map.groupBy(rows(), (button) => button.closest(".titlebar-menu-action") ?? button).values()];
+}
+
+function focusButton(target) {
+  if (!target) return false;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView?.({ block: "nearest" });
+  return true;
 }
 
 function focusEdge(direction = 1) {
-  rows().at(direction > 0 ? 0 : -1)?.focus({ preventScroll: true });
+  focusButton(menuRows().at(direction > 0 ? 0 : -1)?.[0]);
+}
+
+function focusIndex(index) {
+  return focusButton(rows()[index]);
 }
 
 function focusSelected() {
   const buttons = rows();
-  const current = buttons.find((button) => button.getAttribute("aria-pressed") === "true");
-  (current ?? buttons[0])?.focus({ preventScroll: true });
+  const current = buttons.find((button) => button.getAttribute("aria-pressed") === "true" || button.getAttribute("aria-checked") === "true");
+  focusButton(current ?? buttons[0]);
 }
 
 function navigate(direction) {
   view.clearTimeout(hover);
-  const buttons = rows();
-  if (!buttons.length) return;
-  const at = buttons.indexOf(popup.value.ownerDocument.activeElement);
-  if (at < 0) focusEdge(direction);
-  else buttons[(at + direction + buttons.length) % buttons.length].focus({ preventScroll: true });
+  const items = menuRows();
+  const active = popup.value.ownerDocument.activeElement;
+  const index = items.findIndex((row) => row.includes(active));
+  if (index === 0 && direction < 0) {
+    emit("back");
+    return;
+  }
+  const next = items[index < 0 ? (direction > 0 ? 0 : items.length - 1) : index + direction];
+  if (!next) return;
   submenu.value = null;
+  const column = items[index]?.indexOf(active) ?? 0;
+  focusButton(next[column] ?? next[0]);
+}
+
+function navigateAcross(direction) {
+  const active = popup.value.ownerDocument.activeElement;
+  const row = menuRows().find((items) => items.includes(active));
+  if (row && focusButton(row[row.indexOf(active) + direction])) return;
+  if (direction < 0 && props.side) emit("back");
 }
 
 function movingTowardSubmenu(event) {
@@ -94,8 +145,8 @@ function point(event) {
     return;
   }
   const row = event.target.closest("button");
-  if (!row || row.contains(event.relatedTarget)) return;
-  const next = row.disabled ? null : row.getAttribute("aria-controls");
+  if (row?.contains(event.relatedTarget)) return;
+  const next = row && !row.disabled ? row.getAttribute("aria-controls") : null;
   view.clearTimeout(hover);
   if (next === submenu.value) return;
   // Only defer switching when the pointer is crossing a row on its way into the open submenu.
@@ -109,9 +160,15 @@ function trackPointer(event) {
 }
 
 function leave(event) {
-  if (popup.value.contains(event.relatedTarget)) return;
+  const menu = popup.value;
+  const anchor = props.anchor;
+  if (!menu || menu.contains(event.relatedTarget) || anchor?.contains(event.relatedTarget)) return;
   pointer = undefined;
   view.clearTimeout(hover);
+  const doc = menu.ownerDocument;
+  if (!anchor || event.pointerType !== "mouse" || doc.documentElement.dataset.inputMode === "keyboard") return;
+  if (menu.contains(doc.activeElement)) anchor.focus({ preventScroll: true });
+  emit("dismiss");
 }
 
 onMounted(() => {
@@ -122,8 +179,19 @@ onMounted(() => {
   view.addEventListener("scroll", fit, true);
   observer = new view.ResizeObserver(fit);
   observer.observe(popup.value, { box: "border-box" });
-  observer.observe(props.anchor, { box: "border-box" });
+  if (props.anchor) observer.observe(props.anchor, { box: "border-box" });
 });
+
+watch([() => props.x, () => props.y, () => props.anchor, () => props.minWidth], () => {
+  submenu.value = null;
+  fit();
+}, { flush: "post" });
+
+watch(() => props.side ? null : props.anchor, (anchor, _, cleanup) => {
+  if (!anchor) return;
+  anchor.addEventListener("pointerleave", leave);
+  cleanup(() => anchor.removeEventListener("pointerleave", leave));
+}, { immediate: true });
 
 onBeforeUnmount(() => {
   view.clearTimeout(hover);
@@ -132,14 +200,16 @@ onBeforeUnmount(() => {
   observer.disconnect();
 });
 
-defineExpose({ focusEdge, focusSelected, submenu, el: popup });
+defineExpose({ focusEdge, focusIndex, focusSelected, rows, fit, submenu, el: popup });
 </script>
 
 <template>
-  <div ref="popup" class="titlebar-menu-list" popover="manual"
+  <div ref="popup" class="titlebar-menu-list" popover="manual" :role="role" :aria-label="label || undefined"
+    :style="minWidth ? { minWidth: `${minWidth}px` } : null"
     @pointerover="point" @pointermove="trackPointer" @pointerleave="leave" @keydown.down.stop.prevent="navigate(1)"
     @keydown.up.stop.prevent="navigate(-1)" @keydown.home.stop.prevent="focusEdge(1)"
-    @keydown.end.stop.prevent="focusEdge(-1)" @keydown.right.stop @keydown.left.stop.prevent="side && emit('back')"
+    @keydown.end.stop.prevent="focusEdge(-1)" @keydown.right.stop.prevent="navigateAcross(1)"
+    @keydown.left.stop.prevent="navigateAcross(-1)"
     @keydown.esc.stop.prevent="emit('back')" @keydown.tab="emit('back')">
     <slot />
   </div>

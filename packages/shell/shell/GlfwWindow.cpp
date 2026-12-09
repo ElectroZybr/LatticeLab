@@ -1,6 +1,6 @@
 #include "GlfwWindow.hpp"
 #include <lattice-tools/Exception.hpp>
-#include <lattice-logger/Logger.hpp>
+#include <lattice-messages/Messages.hpp>
 
 #include <format>
 #include <string>
@@ -88,7 +88,7 @@ void GlfwWindow::createWindow() {
                                : platform == GLFW_PLATFORM_WIN32 ? "Win32"
                                : platform == GLFW_PLATFORM_COCOA ? "Cocoa"
                                                                  : "unknown";
-    Logger::info("Window", "created {}x{} at {},{} ({})", w, h, state_.x, state_.y, platformName);
+    Lattice::Message::info("Window", "created {}x{} at {},{} ({})", w, h, state_.x, state_.y, platformName);
     Shell::Platform::decorateWindow(window_);
 
     setupCallbacks();
@@ -111,7 +111,7 @@ void GlfwWindow::setupCallbacks() {
             self->state_.x = x;
             self->state_.y = y;
             self->state_.monitorIndex = self->monitorIndex(self->currentMonitor());
-            Logger::info("Window", "moved {},{}", x, y);
+            Lattice::Message::info("Window", "moved {},{}", x, y);
         }
     });
 
@@ -121,7 +121,7 @@ void GlfwWindow::setupCallbacks() {
             self->state_.width = width;
             self->state_.height = height;
             self->state_.monitorIndex = self->monitorIndex(self->currentMonitor());
-            Logger::info("Window", "resized {}x{}", width, height);
+            Lattice::Message::info("Window", "resized {}x{}", width, height);
         }
     });
 
@@ -130,7 +130,7 @@ void GlfwWindow::setupCallbacks() {
             if (self->state_.fullscreen) return;
 
             self->state_.maximized = maximized == GLFW_TRUE;
-            Logger::info("Window", "{}", self->state_.maximized ? "maximized" : "restored");
+            Lattice::Message::info("Window", "{}", self->state_.maximized ? "maximized" : "restored");
 
             if (!self->state_.maximized)
                 self->syncFromWindow();
@@ -214,12 +214,13 @@ void GlfwWindow::setFullscreen(bool enabled) {
         state_.monitorIndex = monitorIndex(monitor);
         applyFullscreen(monitor);
         state_.fullscreen = true;
-        Logger::info("Window", "fullscreen on (monitor {})", state_.monitorIndex);
+        Lattice::Message::info("Window", "fullscreen on (monitor {})", state_.monitorIndex);
     } else {
         applyWindowed();
         state_.fullscreen = false;
         syncFromWindow();
-        Logger::info("Window", "fullscreen off {}x{} at {},{}", state_.width, state_.height, state_.x, state_.y);
+        Lattice::Message::info("Window", "fullscreen off {}x{} at {},{}", state_.width, state_.height, state_.x,
+                               state_.y);
     }
 }
 

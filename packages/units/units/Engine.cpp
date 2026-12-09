@@ -52,8 +52,8 @@ std::string normalizeExpr(std::string_view expr) {
     return out;
 }
 
-bool isIdentStart(unsigned char ch) noexcept { return std::isalpha(ch) || ch == '_' || ch >= 0x80; }
-bool isIdentChar(unsigned char ch) noexcept { return std::isalnum(ch) || ch == '_' || ch >= 0x80; }
+bool isIdentStart(unsigned char ch) noexcept { return std::isalpha(ch) || ch == '_' || ch == '%' || ch >= 0x80; }
+bool isIdentChar(unsigned char ch) noexcept { return std::isalnum(ch) || ch == '_' || ch == '%' || ch >= 0x80; }
 
 } // namespace
 

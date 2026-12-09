@@ -85,10 +85,10 @@ auto composePanel(NodeBuild& node) {
 auto composeGroup(NodeBuild& node) {
     auto group = node.construct<Group>();
     group.param("active", &Group::active);
-    group.param("left", &Group::left).range(0.0, 1.0);
-    group.param("top", &Group::top).range(0.0, 1.0);
-    group.param("right", &Group::right).range(0.0, 1.0);
-    group.param("bottom", &Group::bottom).range(0.0, 1.0);
+    group.param("left", &Group::left).range(0.0, 1.0).unit("ratio");
+    group.param("top", &Group::top).range(0.0, 1.0).unit("ratio");
+    group.param("right", &Group::right).range(0.0, 1.0).unit("ratio");
+    group.param("bottom", &Group::bottom).range(0.0, 1.0).unit("ratio");
     group.param("tabs", &Group::tabs).choices({"standard", "icons", "segments", "title", "none"});
     group.param("edge", &Group::edge).choices({"top", "bottom", "left", "right"});
     group.param("collapsed", &Group::collapsed);
@@ -97,12 +97,12 @@ auto composeGroup(NodeBuild& node) {
 
 auto composeWindow(NodeBuild& node) {
     auto window = node.construct<Window>();
-    window.param("position", &Window::position).setter([target = window.get()](const glm::vec2& pos) {
+    window.param("position", &Window::position).unit("px").setter([target = window.get()](const glm::vec2& pos) {
         target->position = pos;
         target->placed = true;
         return Lattice::ParamResult{};
     });
-    window.param("size", &Window::size);
+    window.param("size", &Window::size).unit("px");
     window.param("state", &Window::state).choices({"normal", "maximized", "fullscreen"});
     window.param("reference", &Window::reference);
     return window;

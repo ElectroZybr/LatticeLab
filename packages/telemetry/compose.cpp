@@ -101,6 +101,7 @@ extern "C" void compose(NodeBuild root) {
     const ExportId channelsId = nodes.exports.accessor<int64_t>(
         root.id(), "channels", [self = manager.get()] { return static_cast<int64_t>(self->channelCount()); },
         [](const int64_t&) -> ParamResult { return {}; });
+    nodes.exports.setUnit(channelsId, "count");
     nodes.exports.lock(channelsId, true);
     manager.action<std::string, std::string, std::optional<std::string>>(
         "add",

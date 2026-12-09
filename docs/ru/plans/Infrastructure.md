@@ -90,6 +90,23 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
   - [ ] `StdIo` — парсеры и `IOSubsystem`, без `Serialization.core`
   - [ ] Конфигурация загружается и сохраняется как раньше; `[Startup]` включает оба пакета
   - [ ] Ребро `StdIo → Serialization` убрано из [графа](../Dependencies.md#нарушения), `Serialization.tests` не подключает `StdIo`-пакет
+- [ ] **Пакеты без прямой зависимости от StdIo** — потребители работают с абстрактным контрактом документов из Context, а не с конкретным `IOSubsystem` и парсерами диска; `StdIo` остаётся сменным пакетом-провайдером форматов и диска, а `toml++`/`yaml-cpp`/`nlohmann_json` не утекают в `add_deps` других пакетов.
+  ```cpp
+  // ориентировочно
+  struct DocumentIO {
+      virtual ~DocumentIO() = default;
+      virtual Document read(std::string_view uri) const = 0;
+      virtual void write(std::string_view uri, const Document& doc) const = 0;
+      virtual bool supports(std::string_view uri) const = 0;
+  };
+  // в compose.cpp потребителя:
+  auto io = root.mount<DocumentIO>();
+  ```
+  - [ ] Согласовать место header-only контракта `Document` + `DocumentIO` (`../Lattice/libs/lattice-tools/` рядом с `Table` или `libs/` LatticeLab) и адресацию (`std::string_view` URI/путь против `std::filesystem::path`)
+  - [ ] `StdIo::IOSubsystem` реализует `DocumentIO` и публикуется через `emplaceShared<IOSubsystem, DocumentIO>("io", ...)`; зависимости `toml++`/`yaml-cpp`/`nlohmann_json` у `StdIo.core` перестают быть публичными для потребителей
+  - [ ] Отцепить лишнее из `StdIo`: перенести `FileVariants` в `Serialization` (заголовочная граница) и вынести `stdio/Json.hpp` (`Value ↔ nlohmann::json`) из `StdIo.core`, чтобы `Theme`, `Shell` и `Wgui` не тянули пакет диска ради них
+  - [ ] Сквозной перевод первого потребителя (`Actions` или `Nodes`) на `DocumentIO&` без `add_deps("StdIo.core")` и с in-memory заглушкой в тестах; живая загрузка конфигов работает через `Context`
+  - [ ] Перевести оставшихся потребителей (`CLI`, `Wgui`, `Serialization`) на `DocumentIO&`; убрать прямые рёбра на `StdIo` из [графа](../Dependencies.md) и `lattice_package.dependencies`
 - [ ] **Graphics без библиотек симуляции** — рендер рисует общие представления (колонки таблиц, меши), а частицы и стенки к ним привязывает слой симуляции через Lattice ([граф](../Dependencies.md#нарушения)).
   - [ ] Поверхности и каркас по программе формы (`BoundaryMesher`) — в доменном модуле без runtime; Graphics рисует готовый меш `Geometry`
   - [ ] `Spheres` и меш сцены принимают общие входы — таблицы колонок и меш, без `ParticleSourceAPI` и `BoundarySourceAPI`

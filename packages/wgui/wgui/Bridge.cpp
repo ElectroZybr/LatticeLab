@@ -18,6 +18,7 @@
 #include "Transport.hpp"
 
 #include <actions/ActionRouter.hpp>
+#include <lattice-messages/Messages.hpp>
 #include <lattice-tools/TableAPI.hpp>
 #include <stdio/FileVariants.hpp>
 #include <stdio/IOSubsystem.hpp>
@@ -1420,6 +1421,24 @@ struct Bridge::State {
         return {};
     }
 
+    void selectHistoryStack(std::string_view name) {
+        const NodeId treeRoot = nodes.ops.root(instances.id());
+        for (const NodeId child : nodes.registry.children(treeRoot)) {
+            const auto& info = nodes.registry.require(child);
+            if (info.state != Lattice::NodeState::Active) continue;
+            const std::string_view type = info.type() == Lattice::InvalidBlueprintId
+                                              ? std::string_view{}
+                                              : nodes.blueprints.require(info.type()).name;
+            if (type != "History" && info.name != "History") continue;
+            const Lattice::ExportId action = nodes.exports.find(child, "select");
+            if (action == Lattice::InvalidExportId) return;
+            Lattice::ActionContext ctx{child};
+            const std::vector<Lattice::Value> args{Lattice::Value{std::string{name}}};
+            nodes.exports.invoke(action, ctx, args);
+            return;
+        }
+    }
+
     json dispatch(uint64_t id, Client& client, const json& request) {
         const std::string op = request.value("op", "");
         if (op == "hello") {
@@ -1591,6 +1610,7 @@ struct Bridge::State {
             std::optional<ReferenceCounts> counts;
             for (auto& entry : description.at("exports")) {
                 const auto exportId = entry.at("id").get<Lattice::ExportId>();
+                entry["path"] = exportPath(exportId);
                 if (entry.at("kind") != "param") continue;
                 if (!entry.at("link").is_null()) entry["link"] = describeLink(exportId);
                 if (const auto count = referenceCount(exportId, counts); count > 0) entry["referenceCount"] = count;
@@ -1661,6 +1681,10 @@ struct Bridge::State {
         }
         if (op == "invoke")
             return inspector.invoke(request.at("id").get<Lattice::ExportId>(), request.value("args", json::array()));
+        if (op == "historyStack") {
+            selectHistoryStack(request.at("stack").get_ref<const std::string&>());
+            return nullptr;
+        }
         if (op == "locale") {
             if (locales) return locales->payload();
             return json{{"locale", "en"},
@@ -2046,6 +2070,7 @@ struct Bridge::State {
             reply["ok"] = false;
             reply["error"] = failure.error;
         } catch (const std::exception& error) {
+            Lattice::Message::exception("Wgui", error);
             reply["ok"] = false;
             reply["error"] = json{{"code", "Invalid"}, {"message", error.what()}};
         }
@@ -2070,6 +2095,8 @@ struct Bridge::State {
         auto panels = panelTree(groups, &panelViews);
         auto windows = windowStates(panelViews);
         auto panelBarsJson = bars ? bars->projectPanels(nodes, instances.id(), panelViews, linkDesc) : json::object();
+        auto contextMenusJson =
+            bars ? bars->projectContexts(nodes, instances.id(), panelViews, linkDesc) : json::object();
         auto defaultWindowBar =
             bars ? bars->project(nodes, instances.id(), "window", "default", panelViews, linkDesc) : json(nullptr);
         json next{{"nodes", std::move(tree)},
@@ -2077,6 +2104,7 @@ struct Bridge::State {
                   {"panels", std::move(panels)},
                   {"panelViews", std::move(panelViews)},
                   {"panelBars", std::move(panelBarsJson)},
+                  {"contextMenus", std::move(contextMenusJson)},
                   {"windowBar", std::move(defaultWindowBar)},
                   {"selectedPath", selectedPath()},
                   {"windows", std::move(windows)},

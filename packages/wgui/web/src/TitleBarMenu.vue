@@ -56,6 +56,11 @@ function close() {
   emit("update:expanded", false);
 }
 
+function openOnHover(event) {
+  if (event.pointerType === "mouse" && event.buttons === 0 && props.context.ready && !props.expanded)
+    emit("update:expanded", true);
+}
+
 async function navigate(event, direction) {
   if (!props.context.ready) return;
   event.preventDefault();
@@ -69,11 +74,12 @@ async function navigate(event, direction) {
   <div class="titlebar-menu">
     <button ref="trigger" type="button" class="titlebar-menu-trigger" :aria-expanded="expanded" :aria-controls="id"
       :disabled="!context.ready" @click="emit('update:expanded', !expanded)"
+      @pointerenter="openOnHover"
       @keydown.down="navigate($event, 1)" @keydown.up="navigate($event, -1)">
       <Icon v-if="category.icon && hasIcon(category.icon)" :name="category.icon" :size="14" />
       {{ entryTitle(category) }}
     </button>
-    <TitleBarPopup v-if="expanded" :id="id" ref="list" :anchor="trigger" @back="close">
+    <TitleBarPopup v-if="expanded" :id="id" ref="list" :anchor="trigger" @back="close" @dismiss="emit('update:expanded', false)">
       <TitleBarEntry v-for="item in category.items" :key="item.id" :entry="item" :context="context"
         section @done="close" />
     </TitleBarPopup>

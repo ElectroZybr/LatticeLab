@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <format>
-#include <lattice-logger/Logger.hpp>
+#include <lattice-messages/Messages.hpp>
 #include <set>
 #include <stdio/IOSubsystem.hpp>
 #include <stdio/Json.hpp>
@@ -174,7 +174,8 @@ void LocaleCatalog::loadEntries(const std::vector<Entry>& entries) const {
             if (const auto messages = jsonDoc.find("messages"); messages != jsonDoc.end() && messages->is_object())
                 flattenMessages(*messages, entry.prefix, bundle.messages);
         } catch (const std::exception& error) {
-            Logger::warning("Wgui", "Locale file '{}' skipped: {}", entry.file.generic_string(), error.what());
+            Lattice::Message::warning("Wgui", "Locale file '{}' skipped: {}", entry.file.generic_string(),
+                                      error.what());
         }
     }
     bundles_ = std::move(next);

@@ -11,6 +11,12 @@ export function resolveActionArgs(args, context = {}) {
     $kind: context.panelKind ?? "",
     $selected: context.selected ?? "",
     $selectedPath: context.selectedPath ?? "",
+    $exportPath: context.exportPath ?? "",
+    $axisPath: context.axisPath ?? "",
+    $exportId: context.exportId ?? "",
+    $exportName: context.exportName ?? "",
+    $nodePath: context.nodePath ?? "",
+    $nodeId: context.nodeId ?? "",
   };
   return args.map((arg) => (typeof arg === "string" && Object.hasOwn(replacements, arg) ? replacements[arg] : arg));
 }

@@ -88,6 +88,6 @@ export function watchInput(target) {
   target.addEventListener("pointerdown", (event) => overScene(event) && mouseButtons[event.button] && setButton(mouseButtons[event.button], true));
   target.addEventListener("pointerup", (event) => mouseButtons[event.button] && setButton(mouseButtons[event.button], false));
   target.addEventListener("pointermove", moved);
-  target.addEventListener("wheel", (event) => overScene(event) && (change().wheel -= event.deltaY / WheelStep), { passive: true });
+  target.addEventListener("wheel", (event) => !event.defaultPrevented && overScene(event) && (change().wheel -= event.deltaY / WheelStep), { passive: true });
   target.addEventListener("blur", releaseAll);
 }

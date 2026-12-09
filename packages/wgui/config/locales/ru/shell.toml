@@ -11,6 +11,8 @@ fallback = "en"
 "menu.appearance" = "Оформление"
 "menu.palette" = "Цветовая тема"
 "menu.style" = "Стиль интерфейса"
+"menu.font" = "Шрифт"
+"menu.font-mono" = "Моноширинный шрифт"
 "menu.snippets" = "CSS-сниппеты"
 "menu.layout" = "Раскладка"
 "menu.language" = "Язык"
@@ -26,10 +28,14 @@ fallback = "en"
 "window.close" = "Закрыть"
 
 "panel.close" = "Закрыть"
+"panel.close_others" = "Закрыть остальные"
 "panel.popout" = "В отдельное окно"
 
 "area.sash_title" = "Тянуть — двигать край · Ctrl — оторвать подсвеченные панели · Shift — через стыки"
 "area.corner_title" = "Тянуть — двигать обе линии"
+
+"tabs.style" = "Стиль вкладок"
+"tabs.edge" = "Положение вкладок"
 
 "tabs.empty.left" = "Пустое место слева"
 "tabs.empty.right" = "Пустое место справа"

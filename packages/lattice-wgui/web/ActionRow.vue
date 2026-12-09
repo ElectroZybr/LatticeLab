@@ -1,12 +1,25 @@
 <script setup>
 import { ref } from "vue";
-import { client, parseInput } from "wgui";
+import { client, parseInput, useContextTarget, writeClipboardText } from "wgui";
 
 const props = defineProps({ entry: Object, tabStop: Boolean });
+const rowEl = ref(null);
 const texts = ref(props.entry.arguments.map(() => ""));
 const busy = ref(false);
 const output = ref(null);
 const error = ref(null);
+
+useContextTarget(rowEl, "action", () => ({
+  exportPath: props.entry.path ?? "",
+  exportId: props.entry.id,
+  exportName: props.entry.name,
+  commands: {
+    copy_path: {
+      hidden: !props.entry.path,
+      run: () => void writeClipboardText(props.entry.path, rowEl.value?.ownerDocument?.defaultView ?? globalThis.window),
+    },
+  },
+}));
 
 async function run() {
   busy.value = true;
@@ -38,7 +51,7 @@ function onRowKeydown(event) {
 </script>
 
 <template>
-  <div class="row action wgui-field wgui-row" :data-export-id="entry.id" :tabindex="tabStop ? 0 : -1"
+  <div ref="rowEl" class="row action wgui-field wgui-row" :data-export-id="entry.id" :tabindex="tabStop ? 0 : -1"
     @keydown="onRowKeydown">
     <button data-focus-slot="action" :title="entry.name" :disabled="busy" @click="run">{{ entry.name }}</button>
     <div class="arguments">

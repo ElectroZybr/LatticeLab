@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultContextMenuItems, isContextMenuOpen, closeContextMenu } from "../src/controls/contextMenu.js";
+import { defaultContextMenuItems, isContextMenuOpen, closeContextMenu, registerContextMenu } from "../src/controls/contextMenu.js";
 import {
   effectiveBind,
   formatShortcut,
   hasRuntimeKeyBind,
   matchesKeyEvent,
+  matchesWheelExpression,
   parseTriggerExpression,
   routerBinds,
   syncRouterBinds,
   watchWebKeybinds,
   WebNavVerbs,
+  WebZoomVerbs,
 } from "../src/controls/keybinds.js";
 
 test("parseTriggerExpression and matchesKeyEvent handle Mod alias, lists, and layout-independent codes", () => {
@@ -317,4 +319,207 @@ test("terminal elements bypass WebEditVerbs, focus_search, and defaultContextMen
   assert.deepEqual(navActions, ["focus_next_panel"]);
 
   stop();
+});
+
+test("copy_path and paste_link dispatch to registered context providers and respect router overrides", () => {
+  closeContextMenu();
+  routerBinds.value = new Map();
+  const calls = [];
+  const doc = { activeElement: null, getSelection: () => ({ toString: () => "" }) };
+  const view = { navigator: { userAgent: "Linux" } };
+  doc.defaultView = view;
+
+  const row = {
+    ownerDocument: doc,
+    parentElement: null,
+    closest: () => null,
+  };
+  const axisInput = {
+    tagName: "INPUT",
+    type: "text",
+    value: "1.5",
+    ownerDocument: doc,
+    parentElement: row,
+    closest: (selector) => (selector.includes("input") ? axisInput : null),
+  };
+
+  const stopReg = registerContextMenu(row, "param", ({ target }) => ({
+    commands: {
+      copy_axis_path: { hidden: target !== axisInput, run: () => calls.push("copy_axis") },
+      copy_path: { run: () => calls.push("copy_row") },
+      paste_link: { run: () => calls.push("paste_link") },
+    },
+  }));
+
+  const listeners = new Map();
+  const fakeWindow = {
+    navigator: { userAgent: "Linux" },
+    addEventListener: (name, fn, capture) => listeners.set(`${name}:${capture}`, fn),
+    removeEventListener: (name, _fn, capture) => listeners.delete(`${name}:${capture}`),
+  };
+  const stopKeys = watchWebKeybinds(fakeWindow);
+  const onKeydown = listeners.get("keydown:true");
+
+  let prevented = false;
+  onKeydown({
+    code: "KeyC",
+    ctrlKey: true,
+    shiftKey: true,
+    altKey: false,
+    metaKey: false,
+    target: axisInput,
+    view,
+    preventDefault: () => { prevented = true; },
+    stopPropagation: () => {},
+  });
+  assert.equal(prevented, true);
+  assert.deepEqual(calls, ["copy_axis"]);
+
+  routerBinds.value = new Map([["paste_link", "Alt+KeyV"]]);
+  onKeydown({
+    code: "KeyV",
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: true,
+    metaKey: false,
+    target: row,
+    view,
+    preventDefault: () => {},
+    stopPropagation: () => {},
+  });
+  assert.deepEqual(calls, ["copy_axis", "paste_link"]);
+
+  stopKeys();
+  stopReg();
+  routerBinds.value = new Map();
+});
+
+test("WebZoomVerbs and ui_zoom wheel binds match Mod+Equal/Minus/Digit0 and Mod+MouseWheel across repeat and terminals", () => {
+  closeContextMenu();
+  routerBinds.value = new Map([
+    ["ui_zoom_in", "Mod+Equal, Mod+NumpadAdd"],
+    ["ui_zoom_out", "Mod+Minus, Mod+NumpadSubtract"],
+    ["ui_zoom_reset", "Mod+Digit0, Mod+Numpad0"],
+    ["ui_zoom", "Mod+MouseWheel"],
+  ]);
+  assert.equal(WebZoomVerbs.includes("ui_zoom_in"), true);
+  assert.equal(
+    hasRuntimeKeyBind({ code: "Equal", ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }, { navigator: { userAgent: "Linux" } }),
+    false,
+  );
+  assert.equal(
+    matchesWheelExpression({ deltaY: -120, ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }, effectiveBind("ui_zoom"), { mac: false }),
+    true,
+  );
+  assert.equal(
+    matchesWheelExpression({ deltaY: -120, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false }, effectiveBind("ui_zoom"), { mac: false }),
+    false,
+  );
+
+  const actions = [];
+  const listeners = new Map();
+  const fakeWindow = {
+    navigator: { userAgent: "Linux" },
+    addEventListener: (name, fn, opts) => listeners.set(name, { fn, opts }),
+    removeEventListener: (name) => listeners.delete(name),
+  };
+  const doc = { activeElement: null, defaultView: fakeWindow };
+  const terminalTextarea = {
+    tagName: "TEXTAREA",
+    ownerDocument: doc,
+    closest: (selector) => (selector.includes("[data-wgui-terminal]") ? terminalTextarea : null),
+  };
+
+  const stop = watchWebKeybinds(fakeWindow, (verb) => {
+    actions.push(verb);
+    return true;
+  });
+  const onKeydown = listeners.get("keydown").fn;
+  const wheelEntry = listeners.get("wheel");
+  assert.deepEqual(wheelEntry.opts, { capture: true, passive: false });
+
+  let keyPrevented = false;
+  onKeydown({
+    code: "Equal",
+    repeat: true,
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    target: terminalTextarea,
+    view: fakeWindow,
+    preventDefault: () => { keyPrevented = true; },
+    stopPropagation: () => {},
+  });
+  assert.equal(keyPrevented, true);
+
+  let resetRepeatPrevented = false;
+  onKeydown({
+    code: "Digit0",
+    repeat: true,
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    target: terminalTextarea,
+    view: fakeWindow,
+    preventDefault: () => { resetRepeatPrevented = true; },
+    stopPropagation: () => {},
+  });
+  assert.equal(resetRepeatPrevented, false);
+
+  let wheelPrevented = false;
+  let wheelStopped = false;
+  wheelEntry.fn({
+    deltaY: -100,
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    view: fakeWindow,
+    preventDefault: () => { wheelPrevented = true; },
+    stopPropagation: () => { wheelStopped = true; },
+  });
+  wheelEntry.fn({
+    deltaY: 100,
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    view: fakeWindow,
+    preventDefault: () => {},
+    stopPropagation: () => {},
+  });
+  assert.equal(wheelPrevented, true);
+  assert.equal(wheelStopped, true);
+
+  let plainWheelPrevented = false;
+  wheelEntry.fn({
+    deltaY: -100,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    view: fakeWindow,
+    preventDefault: () => { plainWheelPrevented = true; },
+    stopPropagation: () => {},
+  });
+  assert.equal(plainWheelPrevented, false);
+
+  routerBinds.value = new Map([["ui_zoom", ""]]);
+  wheelEntry.fn({
+    deltaY: -100,
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    view: fakeWindow,
+    preventDefault: () => { plainWheelPrevented = true; },
+    stopPropagation: () => {},
+  });
+  assert.equal(plainWheelPrevented, false);
+  assert.deepEqual(actions, ["ui_zoom_in", "ui_zoom_in", "ui_zoom_out"]);
+
+  stop();
+  routerBinds.value = new Map();
 });

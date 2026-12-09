@@ -34,6 +34,12 @@ public:
     nlohmann::json projectPanels(Lattice::NodeSystem& nodes, Lattice::NodeId wguiId, const nlohmann::json& panelViews,
                                  const LinkDescription& describeLink = {}) const;
 
+    nlohmann::json projectContext(Lattice::NodeSystem& nodes, Lattice::NodeId wguiId, std::string_view target,
+                                  const nlohmann::json& panelViews, const LinkDescription& describeLink = {}) const;
+
+    nlohmann::json projectContexts(Lattice::NodeSystem& nodes, Lattice::NodeId wguiId, const nlohmann::json& panelViews,
+                                   const LinkDescription& describeLink = {}) const;
+
     static Lattice::NodeId resolveNodePath(const Lattice::TreeView& tree, Lattice::NodeId from, std::string_view path);
 
 private:

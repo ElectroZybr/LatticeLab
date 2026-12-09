@@ -182,19 +182,52 @@ export function findActivePanelElement(doc, activeGroup) {
   return doc?.activeElement?.closest?.(".wgui-panel") ?? activeGroup?.element?.querySelector?.(".wgui-panel") ?? null;
 }
 
-export function moveFocusWithin(container, currentEl, direction, selector = FocusableSelector) {
-  if (!container || !currentEl) return false;
+function controlTargets(container, selector) {
   const targets = [];
   for (const el of container.querySelectorAll(selector)) {
     if (!isFocusableVisible(el, container)) continue;
     const rect = el.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) targets.push({ id: el, el, rect });
   }
+  return targets;
+}
+
+export function moveFocusWithin(container, currentEl, direction, selector = FocusableSelector) {
+  if (!container || !currentEl) return false;
+  const targets = controlTargets(container, selector);
   const current = targets.some((item) => item.el === currentEl) ? currentEl : null;
   const next = pickDirectionalTarget(targets, current, direction);
   if (!next) return false;
   next.el.focus({ preventScroll: true });
   next.el.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  return true;
+}
+
+export function windowHeaderTarget(header) {
+  if (!header) return null;
+  const controls = controlTargets(header, `${FocusableSelector}, a[href]`).filter(({ el }) =>
+    el.tabIndex >= 0 && !el.closest('.titlebar-menu-list, [role="listbox"], [inert]') &&
+    el.checkVisibility({ visibilityProperty: true }),
+  );
+  if (!controls.length) return null;
+  const active = header.ownerDocument.activeElement;
+  const current = controls.find(({ el }) => el.contains(active));
+  return { id: "window-header", kind: "window-header", rect: current?.rect ?? header.getBoundingClientRect(), controls, current };
+}
+
+export function focusWindowHeader(target, origin) {
+  const x = centerOf(origin ?? target.rect).x;
+  const nearest = target.controls.reduce((best, control) =>
+    Math.abs(centerOf(control.rect).x - x) < Math.abs(centerOf(best.rect).x - x) ? control : best,
+  );
+  nearest.el.focus({ preventScroll: true });
+}
+
+export function stepWindowHeader(target, direction) {
+  if (!target?.current) return false;
+  const next = pickDirectionalTarget(target.controls, target.current.id, direction);
+  if (!next) return false;
+  next.el.focus({ preventScroll: true });
   return true;
 }
 
@@ -251,4 +284,19 @@ export function focusGroupHeader(group) {
   if (!target) return false;
   target.focus({ preventScroll: true });
   return true;
+}
+
+export function resolveHistoryStack(target, registeredPanels = {}) {
+  if (!target?.closest) return null;
+  if (target.closest(".titlebar, [data-wgui-titlebar-item], .titlebar-menu-list, .wgui-context-menu")) return null;
+  if (target.closest(".area-sash, .area-corner, .area-divider, .dv-sash, .dv-tabs-and-actions-container"))
+    return "layout";
+  const panel = target.closest(".wgui-panel, .floating-panel");
+  if (panel) {
+    const kind = panel.dataset?.wguiPanel ?? "";
+    return registeredPanels[kind]?.historyStack || "default";
+  }
+  if (target.closest(".background-layer .scene")) return "scene";
+  if (target.closest(".stage, .popout-area-stage")) return "layout";
+  return null;
 }

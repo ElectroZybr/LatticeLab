@@ -63,6 +63,7 @@ const forward = (...args) => emit("commit", ...args);
     <NumberDrag
       v-for="(number, index) in numbers"
       :key="index"
+      :data-wgui-axis="size ? axes[index] : undefined"
       :value="number"
       :label="size ? axes[index] : undefined"
       v-bind="linkTitle ? { title: linkTitle } : {}"

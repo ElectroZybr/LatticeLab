@@ -1008,6 +1008,11 @@ TEST(Serialization_fileVariants, Lattice::Fixture) {
     loadProject(f, project);
     const auto choice = nodes.exports.find(workspace, "style");
     REQUIRE(choice != InvalidExportId);
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    const auto overridesDoc = serializer.overrides();
+    const auto& choiceIds = overridesDoc.at("choices").require<Array>();
+    REQUIRE(
+        std::ranges::any_of(choiceIds, [choice](const Value& item) { return item.get<int64_t>() == int64_t(choice); }));
     CHECK(nodes.exports.find(workspace, "file") == InvalidExportId);
     CHECK(nodes.exports.value(choice).get<std::string>() == "standard");
     CHECK(style->received == std::vector<std::string>{standard.string()});

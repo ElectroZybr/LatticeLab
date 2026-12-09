@@ -1,0 +1,76 @@
+[context.editable.cut]
+order = 1
+command = "cut"
+bind = "cut"
+label = "context_menu.cut"
+locale = "wgui.controls"
+
+[context.editable.copy]
+order = 2
+command = "copy"
+bind = "copy"
+label = "context_menu.copy"
+locale = "wgui.controls"
+
+[context.editable.paste]
+order = 3
+command = "paste"
+bind = "paste"
+label = "context_menu.paste"
+locale = "wgui.controls"
+
+[context.editable.sep-select]
+order = 4
+kind = "separator"
+
+[context.editable.select-all]
+order = 5
+command = "select_all"
+bind = "select_all"
+label = "context_menu.select_all"
+locale = "wgui.controls"
+
+[context.selection.copy]
+order = 1
+command = "copy"
+bind = "copy"
+label = "context_menu.copy"
+locale = "wgui.controls"
+
+[context.tab.popout]
+order = 1
+command = "popout"
+label = "panel.popout"
+locale = "wgui.shell"
+
+[context.tab.sep-close]
+order = 2
+kind = "separator"
+
+[context.tab.close]
+order = 3
+command = "close"
+label = "panel.close"
+locale = "wgui.shell"
+
+[context.tab.close-others]
+order = 4
+command = "close_others"
+label = "panel.close_others"
+locale = "wgui.shell"
+
+[context.tab.sep-style]
+order = 5
+kind = "separator"
+
+[context.tab.tabs-style]
+order = 6
+command = "tabs_style"
+label = "tabs.style"
+locale = "wgui.shell"
+
+[context.tab.tabs-edge]
+order = 7
+command = "tabs_edge"
+label = "tabs.edge"
+locale = "wgui.shell"

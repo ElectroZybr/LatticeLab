@@ -188,6 +188,7 @@ onMounted(() => {
   term = new Terminal({
     cursorBlink: true,
     allowProposedApi: false,
+    allowTransparency: true,
     convertEol: false,
     scrollback: 5000,
     fontFamily: initialTheme.fontFamily,
