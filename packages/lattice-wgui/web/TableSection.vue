@@ -769,15 +769,6 @@ async function commit(row, column, value) {
 watch(total, (rows) => emit("rows", rows), { immediate: true });
 watch([slotRows, types, hasData, columns, previewRow, editing, hovered, gestureCell], syncAllSlots, { flush: "post" });
 
-function revealCell(event) {
-  if (!scroller || event.target.classList.contains("table-row")) return;
-  const left = scroller.getBoundingClientRect().left + scroller.clientLeft;
-  const cell = event.target.getBoundingClientRect();
-  const right = left + scroller.clientWidth;
-  if (cell.left < left) scroller.scrollLeft -= left - cell.left;
-  else if (cell.right > right) scroller.scrollLeft += cell.right - right;
-}
-
 let animation = 0;
 function onScroll() {
   if (animation) return;
@@ -913,7 +904,7 @@ onBeforeUnmount(() => {
         <span v-for="column in columns" :key="column.name" class="table-column" :title="column.type">{{ column.name }}</span>
       </div>
     </div>
-    <div ref="frame" class="table-frame" :style="{ width: contentWidth }" @focusin="revealCell">
+    <div ref="frame" class="table-frame" :style="{ width: contentWidth }">
       <div ref="body" class="table-body" :style="{ height: `${total * RowHeight}px` }">
         <div
           v-for="(row, slotIndex) in slotRows"

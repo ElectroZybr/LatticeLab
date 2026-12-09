@@ -182,6 +182,10 @@
 
   .wgui-panel { width: 100%; height: 100%; min-width: 0; min-height: 0; }
   .wgui-panel-content { box-sizing: border-box; height: 100%; overflow: auto; }
+  .wgui-panel-empty {
+    display: grid; place-items: center; flex: 1; min-height: 0; width: 100%; height: 100%;
+    margin: 0; box-sizing: border-box; text-align: center; user-select: none;
+  }
   .wgui-panel-toolbar {
     display: flex; flex-wrap: wrap; align-items: center; gap: var(--panel-control-gap); min-width: 0;
   }
@@ -244,7 +248,11 @@
   }
   .floating-panel-header.moving { cursor: grabbing; }
   .floating-panel-header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .floating-panel-attach { flex: none; display: grid; place-items: center; cursor: pointer; }
+  .floating-panel-attach {
+    flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0;
+    background: transparent; color: var(--text-secondary); cursor: pointer;
+  }
+  .floating-panel-attach:hover { background: var(--bg-hover); color: var(--text); }
   .wgui-context-menu {
     max-width: calc(100vw - 8px); max-height: min(320px, calc(100vh - 8px));
     user-select: none;

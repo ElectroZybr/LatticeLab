@@ -90,6 +90,7 @@ const allExportIds = computed(() => [
   ...Array.from({ length: table.value ? tableRows.value : 0 }, (_, row) => `row:${row}`),
 ]);
 const tableRowOf = (id) => (typeof id === "string" && id.startsWith("row:") ? Number(id.slice(4)) : null);
+const rowSelector = "[data-export-id], [data-table-row]";
 
 function focusSaveButton() {
   const saveButton = inspector.value?.querySelector(".inspector-save:not(:disabled)");
@@ -101,7 +102,7 @@ function focusSaveButton() {
 const nav = useRowNavigation({
   panelRoot: inspector,
   container: inspector,
-  rowSelector: "[data-export-id], [data-table-row]",
+  rowSelector,
   ids: allExportIds,
   idOf: (el) => (el.dataset.tableRow !== undefined ? `row:${el.dataset.tableRow}` : Number(el.dataset.exportId)),
   // A table renders a row out of view once it is focused.
@@ -109,6 +110,17 @@ const nav = useRowNavigation({
   onExitTop: focusSaveButton,
   fallbackFocus: focusSaveButton,
 });
+
+function onInspectorFocusIn(event) {
+  nav.onFocusIn(event);
+  const { currentTarget: scroller, target } = event;
+  if (!target.parentElement?.closest(rowSelector) || scroller.scrollWidth <= scroller.clientWidth) return;
+  const left = scroller.getBoundingClientRect().left + scroller.clientLeft;
+  const right = left + scroller.clientWidth;
+  const control = target.getBoundingClientRect();
+  if (control.left < left) scroller.scrollLeft -= left - control.left;
+  else if (control.right > right) scroller.scrollLeft += control.right - right;
+}
 
 function onInspectorKeydown(event) {
   if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -242,10 +254,10 @@ watch(
 </script>
 
 <template>
-  <p v-if="state.selected === null" class="hint">{{ t("empty_selection") }}</p>
-  <p v-else-if="error" class="hint error">{{ error }}</p>
-  <p v-else-if="!node" class="hint">{{ t("loading") }}</p>
-  <div v-else :key="node.id" ref="inspector" class="inspector wgui-panel-content" @pointerdown="nav.onPointerDown" @focusin="nav.onFocusIn" @keydown="onInspectorKeydown">
+  <p v-if="state.selected === null" class="wgui-panel-empty">{{ t("empty_selection") }}</p>
+  <p v-else-if="error" class="wgui-panel-empty error">{{ error }}</p>
+  <p v-else-if="!node" class="wgui-panel-empty">{{ t("loading") }}</p>
+  <div v-else :key="node.id" ref="inspector" class="inspector wgui-panel-content" @pointerdown="nav.onPointerDown" @focusin="onInspectorFocusIn" @keydown="onInspectorKeydown">
     <header>
       <div class="inspector-head-row">
         <div class="inspector-head-title">

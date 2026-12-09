@@ -1,0 +1,204 @@
+:scope.journal-notifications {
+  width: min(260px, calc(100vw - 24px));
+  max-height: min(65vh, 520px);
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.journal-toast-list {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.journal-toast {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.journal-toast + .journal-toast {
+  border-top: 1px solid var(--border);
+}
+
+.journal-toast-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-secondary);
+}
+
+.journal-toast.level-warning .journal-toast-icon { color: var(--warning); }
+.journal-toast.level-error .journal-toast-icon,
+.journal-toast.level-exception .journal-toast-icon { color: var(--danger); }
+.journal-toast.level-ok .journal-toast-icon { color: var(--ok); }
+
+.journal-toast-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.journal-toast-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  font-size: calc(1rem - 2px);
+  color: var(--text-secondary);
+}
+
+.journal-toast-source {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.journal-toast-time {
+  margin-inline-start: auto;
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: calc(1rem - 2px);
+  color: var(--text-muted);
+}
+
+.journal-toast-text {
+  font-size: 1rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.journal-toast-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: calc(1rem - 2px);
+  color: var(--text-muted);
+}
+
+.journal-toast-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+:where(:root:not([data-input-mode="keyboard"])) .journal-toast-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.journal-toast-more {
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  text-align: center;
+  font-size: calc(1rem - 1px);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+:where(:root:not([data-input-mode="keyboard"])) .journal-toast-more:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.journal-count-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: calc(1rem - 2px);
+  color: var(--text-secondary);
+}
+
+.journal-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.journal-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 0 8px;
+}
+
+.journal-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: var(--list-row-height);
+  padding: 4px 12px;
+  font-size: var(--list-row-font-size);
+  line-height: 1.35;
+}
+
+.journal-row-time,
+.journal-row-level,
+.journal-location,
+.journal-code {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: calc(1rem - 2px);
+  color: var(--text-muted);
+}
+
+.journal-row-level {
+  min-width: 62px;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+.journal-row.level-warning .journal-row-level { color: var(--warning); }
+.journal-row.level-error .journal-row-level,
+.journal-row.level-exception .journal-row-level { color: var(--danger); }
+.journal-row.level-ok .journal-row-level { color: var(--ok); }
+
+.journal-row-source {
+  flex: none;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.journal-row-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}

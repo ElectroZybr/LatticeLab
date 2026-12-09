@@ -78,7 +78,7 @@ function depTitle(id) {
 </script>
 
 <template>
-  <p v-if="!pkg" class="hint">{{ t("empty_selection") }}</p>
+  <p v-if="!pkg" class="wgui-panel-empty">{{ t("empty_selection") }}</p>
   <div v-else :key="pkg.id" ref="panelEl" class="package-panel wgui-panel-content" @keydown="onKeydown">
     <header class="package-head">
       <Icon :name="`package/${pkg.id.toLowerCase()}`" fallback="package" :size="20" class="package-head-icon" />

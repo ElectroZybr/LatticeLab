@@ -14,14 +14,10 @@
   height: 100%;
 }
 
-:scope .telemetry-empty {
+:scope .telemetry-plot > .wgui-panel-empty {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
   pointer-events: none;
-  font-size: 12px;
-  color: var(--text-muted);
 }
 
 :scope .telemetry-tooltip {

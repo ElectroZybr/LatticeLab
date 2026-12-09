@@ -1,6 +1,7 @@
 #include "Bridge.hpp"
 #include "BarCatalog.hpp"
 #include "DataStream.hpp"
+#include "FloatingView.hpp"
 #include "FrameSource.hpp"
 #include "GroupBounds.hpp"
 #include "HandleChannel.hpp"
@@ -2088,6 +2089,7 @@ struct Bridge::State {
         if (now < nextStructure) return;
         nextStructure = now + StructurePeriod;
         auto panelViews = catalogViews();
+        auto floatingViewsJson = catalogFloatingViews();
         auto tree = inspector.tree();
         auto stylesheet = styleFile(tree);
         auto groups = json::array();
@@ -2103,6 +2105,7 @@ struct Bridge::State {
                   {"pending", inspector.pending()},
                   {"panels", std::move(panels)},
                   {"panelViews", std::move(panelViews)},
+                  {"floatingViews", std::move(floatingViewsJson)},
                   {"panelBars", std::move(panelBarsJson)},
                   {"contextMenus", std::move(contextMenusJson)},
                   {"windowBar", std::move(defaultWindowBar)},
@@ -2143,21 +2146,29 @@ struct Bridge::State {
         return nullptr;
     }
 
-    // Null until every package panel view and header widget has its child: the interface waits before the layout.
+    // Null until every package panel view, header widget, and floating view has its child: the interface waits.
     json catalogViews() {
         const auto catalog = instances.under("PanelCatalog", "catalog");
         if (!catalog) return json::array();
         const auto panelApi = nodes.blueprints.find<PanelView>();
         const auto widgetApi = nodes.blueprints.find<TitleBarWidget>();
+        const auto floatingApi = nodes.blueprints.find<FloatingView>();
         const uint64_t rev = nodes.blueprints.revision();
         if (viewsRevision != rev) {
             catalog->addEach("PanelView", panelApi);
             catalog->addEach("TitleBarWidget", widgetApi);
+            catalog->addEach("FloatingView", floatingApi);
             viewsRevision = rev;
         }
-        return (catalog->hasEach("PanelView", panelApi) && catalog->hasEach("TitleBarWidget", widgetApi))
+        return (catalog->hasEach("PanelView", panelApi) && catalog->hasEach("TitleBarWidget", widgetApi) &&
+                catalog->hasEach("FloatingView", floatingApi))
                    ? catalog->list("PanelView")
                    : json(nullptr);
+    }
+
+    json catalogFloatingViews() {
+        const auto catalog = instances.under("PanelCatalog", "catalog");
+        return catalog ? catalog->list("FloatingView") : json::array();
     }
 
     json readLink(Lattice::ExportId id) {

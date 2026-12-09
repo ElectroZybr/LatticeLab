@@ -50,9 +50,9 @@
   display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0;
   background: transparent; color: var(--text-secondary);
 }
-.tree-empty { padding: 4px 12px; color: var(--text-secondary); }
-.tree-list { flex: 1; min-height: 0; overflow: auto; padding: 0 0 8px; }
+.tree-list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; padding: 0 0 8px; }
 .tree-row {
+  flex: none;
   display: flex; align-items: center; height: var(--list-row-height); min-width: 0; padding: 0 12px;
   font-size: var(--list-row-font-size); cursor: pointer; white-space: nowrap;
 }
@@ -109,18 +109,16 @@
 }
 .inspector > header code { width: 100%; color: var(--text-secondary); font-size: calc(1rem - 1.5px); word-break: break-all; }
 .inspector-save-error { width: 100%; margin: 2px 0 0; font-size: calc(1rem - 1.5px); color: var(--danger); }
-.inspector { container-type: inline-size; overflow-x: hidden; }
-.inspector:has(> .inspector-table) { overflow-x: auto; }
 :is(.inspector-params, .inspector-actions) {
   display: grid;
   column-gap: var(--field-column-gap);
+  grid-template-columns: max-content minmax(min-content, 1fr);
 }
-.inspector-params { grid-template-columns: fit-content(min(40%, 22ch)) minmax(0, max-content) minmax(0, 1fr); }
-.inspector-actions { grid-template-columns: fit-content(min(50%, 22ch)) minmax(0, 1fr); }
 :is(.inspector-params, .inspector-actions) > * { grid-column: 1 / -1; }
 .inspector :is(.inspector-params, .inspector-actions) > .row { grid-template-columns: subgrid; }
 .inspector-params .param-label { grid-column: 1; }
-.inspector-params .value { grid-column: 2; }
+.inspector-params .value { grid-column: 2; min-inline-size: min-content; }
+:is(.inspector-params .param-label, .inspector-actions .action > button) { max-inline-size: 22ch; }
 .row.action { margin-bottom: 5px; }
 .inspector .inspector-actions > .row.action { margin-bottom: 0; }
 .row.action > button {
@@ -166,12 +164,6 @@
 .vector > .number-drag { flex: 1; min-width: 0; gap: 2px; }
 .vector .number-drag-handle { flex-basis: 12px; }
 .vector input[type="text"] { padding-inline: 4px; }
-@container (width < 270px) {
-  .inspector .inspector-params > .row:has(.vector > :nth-child(3)) { grid-template-columns: minmax(0, 1fr); }
-  .inspector-params .row:has(.vector > :nth-child(3)) > .value { grid-column: 1; }
-  .vector:has(> :nth-child(3)) input[type="text"] { padding-inline: 2px; }
-}
-
 .range .number-drag { flex: 0 1 45%; min-width: 0; }
 
 .row .value > .number-settings,
@@ -222,11 +214,17 @@
 :is(.row .value > .param-unit-badge, .inspector-params .value > .param-locked-value):focus {
   border-color: var(--accent); outline: none;
 }
-.inspector-params .value > input[type="text"] { box-sizing: border-box; inline-size: 26ch; }
-.inspector-params .value :is(.number-drag, .number-slider) { inline-size: 14ch; min-inline-size: 0; }
+.inspector-params .value > .number-fields {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(12ch, 14ch);
+}
+.inspector-params .value > .number-fields.range { grid-template-columns: minmax(7ch, 14ch) minmax(12ch, 14ch); }
+.inspector-params .value .number-slider { inline-size: 100%; }
+.inspector-params .value > input[type="text"],
+.inspector-actions .arguments input { box-sizing: border-box; flex: 0 1 26ch; inline-size: 0; min-inline-size: 18ch; }
+.inspector-actions .arguments input.numeric { flex-basis: 14ch; min-inline-size: 12ch; }
 .inspector-params .value > .wgui-select { inline-size: max-content; }
-.inspector-params .value :is(.vector, .range) > .number-drag { flex: 0 1 auto; }
 .inspector-params .value > .color { inline-size: calc(12ch + 34px); }
+.inspector-params .value > :is(.wgui-select, .color, .param-locked-value) { flex-shrink: 0; }
 
 :scope.param-references-popup { width: 336px; }
 .param-reference-list { display: grid; gap: 3px; padding: 6px 0 0; margin: 0; list-style: none; }
@@ -258,9 +256,6 @@
 .color :is(input[type="text"], .table-cell-value) { flex: 1; width: 0; }
 .color span.swatch { cursor: default; }
 
-.arguments input { box-sizing: border-box; flex: 0 1 auto; inline-size: 26ch; min-inline-size: 0; }
-.arguments input.numeric { inline-size: 14ch; }
-
 .packages-panel {
   display: flex; flex-direction: column; height: 100%; color: var(--text); overflow: hidden;
 }
@@ -281,8 +276,6 @@
   background: color-mix(in srgb, var(--danger) 12%, var(--bg-tertiary));
 }
 .packages-filters button span { opacity: 0.7; font-variant-numeric: tabular-nums; }
-
-.packages-notice { margin: 0; padding: 10px 12px; font-size: calc(1rem - 1px); }
 
 .packages-list {
   flex: 1; min-height: 0; overflow: auto; padding: 4px 0 8px;
@@ -432,13 +425,20 @@
 .inspector-table .table-cell { display: flex; align-items: center; min-width: 0; height: 100%; contain: layout style paint; }
 .inspector-table .table-cell > * { flex: 1; min-width: 0; }
 .inspector-table .table-cell > input[type="checkbox"] { flex: 0 0 auto; margin: 0 auto; }
+/* The value can change every frame. Size the field without inspecting its text. */
+.inspector-table :is(.table-cell .readonly, .table-cell-value) {
+  box-sizing: border-box; block-size: calc(1lh + 10px); contain: size;
+  font: inherit; line-height: normal; text-align: left; align-content: center;
+  padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-secondary); color: var(--text); outline: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  cursor: text; transition: border-color 0.12s;
+}
 .inspector-table .table-cell .readonly,
 .inspector-table .table-cell-value.readonly {
-  box-sizing: border-box; font: inherit; line-height: normal; text-align: left;
-  padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-  border-radius: var(--radius-sm); background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
-  color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  cursor: default; outline: none;
+  border-color: color-mix(in srgb, var(--border) 60%, transparent);
+  background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+  color: var(--text-secondary); cursor: default;
 }
 :where(:root:not([data-input-mode="keyboard"])) .inspector-table .table-cell-value.readonly:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--border) 60%, transparent);
@@ -446,13 +446,6 @@
   color: var(--text-secondary);
 }
 .inspector-table .table-cell-value.readonly:focus { border-color: var(--accent); }
-.inspector-table .table-cell-value {
-  box-sizing: border-box; font: inherit; line-height: normal; text-align: left;
-  padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm);
-  background: var(--bg-secondary); color: var(--text); outline: none;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  cursor: text; transition: border-color 0.12s;
-}
 .inspector-table .table-cell-value.numeric { cursor: ew-resize; }
 :where(:root:not([data-input-mode="keyboard"])) .inspector-table .table-cell-value:hover:not(:disabled) {
   border-color: var(--border); background: var(--bg-secondary); color: var(--text);

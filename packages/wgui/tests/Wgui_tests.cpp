@@ -31,6 +31,7 @@
 #include <wgui/Panel.hpp>
 #include <wgui/PanelView.hpp>
 #include <wgui/TerminalStream.hpp>
+#include <wgui/FloatingView.hpp>
 #include <wgui/TitleBarWidget.hpp>
 #include <wgui/Transport.hpp>
 
@@ -619,6 +620,12 @@ auto composeTestTitleBarWidget(NodeBuild& node) {
     widget.param("kind", &TitleBarWidget::kind);
     return widget;
 }
+auto composeTestFloatingView(NodeBuild& node) {
+    auto view = node.construct<FloatingView>(FloatingView{"packages/test/web", "mock-floating"});
+    view.param("web", &FloatingView::web);
+    view.param("kind", &FloatingView::kind);
+    return view;
+}
 
 struct BarTempDir {
     std::filesystem::path root;
@@ -659,6 +666,8 @@ TEST(Wgui_BarCatalogLayersItemsAndPolling, Lattice::Fixture) {
                                                "Test");
     runtime.nodes.blueprints.addImplementation(
         Lattice::implementation<TitleBarWidget, composeTestTitleBarWidget>("MockWidget"), "Mock");
+    runtime.nodes.blueprints.addImplementation(
+        Lattice::implementation<FloatingView, composeTestFloatingView>("MockFloating"), "Mock");
 
     const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
     const auto wguiId = runtime.nodes.factory.folder(rootId, "Wgui");
@@ -879,6 +888,8 @@ TEST(Wgui_BridgeBarCatalogSelectionAndWindowCommand, Lattice::Fixture) {
                                                "Test");
     runtime.nodes.blueprints.addImplementation(
         Lattice::implementation<TitleBarWidget, composeTestTitleBarWidget>("MockWidget"), "Mock");
+    runtime.nodes.blueprints.addImplementation(
+        Lattice::implementation<FloatingView, composeTestFloatingView>("MockFloating"), "Mock");
 
     const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
     const auto wguiId = runtime.nodes.factory.folder(rootId, "Wgui");
@@ -952,6 +963,9 @@ args = ["$selectedPath"]
     CHECK(snap.at("panelBars").at("terminal").at("zones").at("right")[0].at("fallback") == "new-term");
     REQUIRE(snap.at("windows").size() == 1);
     CHECK(snap.at("windows")[0].at("titleBar").at("zones").at("center")[0].at("widgetKind") == "mock-widget");
+    REQUIRE(snap.at("floatingViews").size() == 1);
+    CHECK(snap.at("floatingViews")[0].at("kind") == "mock-floating");
+    CHECK(snap.at("floatingViews")[0].at("web") == "packages/test/web");
 
     CHECK(!bridge.hasSelected());
     CHECK(bridge.selectedPath().empty());

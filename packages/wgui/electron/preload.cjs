@@ -65,3 +65,7 @@ contextBridge.exposeInMainWorld("wguiDialog", {
 contextBridge.exposeInMainWorld("wguiCapture", {
   save: (options) => ipcRenderer.invoke("wgui-capture", options),
 });
+
+contextBridge.exposeInMainWorld("wguiNotify", {
+  show: (options) => ipcRenderer.send("wgui-notify", options),
+});

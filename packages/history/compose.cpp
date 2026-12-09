@@ -70,7 +70,7 @@ auto composeStack(NodeBuild& node) {
 }
 
 constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<History::Stack, composeStack>("Journal"),
+    Lattice::implementation<History::Stack, composeStack>("UndoStack"),
 };
 
 } // namespace
@@ -91,7 +91,7 @@ extern "C" void compose(NodeBuild root) {
     auto& nodes = *manager.runtime();
     manager->attach(nodes, nodes.ops.root(root.id()), root.id());
     manager.onMaintain(&History::Manager::maintain);
-    root.compose("History::Journal", "default");
+    root.compose("History::UndoStack", "default");
 
     manager.param("limit", &History::Manager::limit, &History::Manager::setLimit).unit("count");
     const auto activeId = nodes.exports.accessor<std::string>(

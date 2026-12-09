@@ -1,0 +1,11 @@
+[messages]
+title = "Journal"
+
+"notifications.title" = "Notifications"
+"notifications.dismiss" = "Dismiss"
+"notifications.more" = "+{count} more in Journal"
+
+"panel.inspect" = "Journal settings"
+"panel.mark_read" = "Mark all read"
+"panel.clear" = "Clear journal"
+"panel.empty" = "No messages"

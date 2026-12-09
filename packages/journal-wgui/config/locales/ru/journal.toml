@@ -1,0 +1,11 @@
+[messages]
+title = "Журнал"
+
+"notifications.title" = "Уведомления"
+"notifications.dismiss" = "Скрыть"
+"notifications.more" = "Ещё {count} в журнале"
+
+"panel.inspect" = "Настройки журнала"
+"panel.mark_read" = "Отметить прочитанными"
+"panel.clear" = "Очистить журнал"
+"panel.empty" = "Сообщений нет"

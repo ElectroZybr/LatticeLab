@@ -10,6 +10,7 @@
 "number_drag.live" = "Drag to change. Alt for fine, Shift for fast"
 
 "floating.attach" = "Pin to field"
+"floating.attach_anchor" = "Pin to anchor"
 "number.invalid" = "Invalid number"
 
 "context_menu.aria" = "Context menu"

@@ -623,7 +623,7 @@ onBeforeUnmount(() => {
     @pointerleave="onPointerLeave"
   >
     <canvas ref="canvasRef" class="telemetry-canvas" />
-    <div v-if="emptyMessage" class="telemetry-empty">{{ emptyMessage }}</div>
+    <div v-if="emptyMessage" class="wgui-panel-empty">{{ emptyMessage }}</div>
     <div v-if="hover" class="telemetry-tooltip" :style="tooltipStyle">
       <span class="telemetry-tooltip-y">{{ formatWithUnit(hover.y, yUnitSymbol) }}</span>
       <span class="telemetry-tooltip-x">{{ formatWithUnit(hover.x, xUnitSymbol) }}</span>

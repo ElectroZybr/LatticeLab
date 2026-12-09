@@ -6,6 +6,7 @@ import { loadStyles } from "./theme.js";
 
 export const panels = reactive({});
 export const titleBarWidgets = reactive({});
+export const floatingViews = reactive({});
 export const panelsLoaded = ref(false);
 export const panelTitles = reactive({});
 export const panelStatuses = reactive({});
@@ -47,10 +48,10 @@ function packageOf(name) {
   return sep === -1 ? name : name.slice(0, sep);
 }
 
-// Both kinds of views use the same web module and stylesheets.
-export async function loadViews(panelViews, headerViews) {
+// All kinds of views use the same web module and stylesheets.
+export async function loadViews(panelViews, headerViews, overlayViews = []) {
   const modulesToLoad = new Map(); // packageName → web
-  for (const { name, implementation, web, kind } of [...panelViews, ...headerViews]) {
+  for (const { name, implementation, web, kind } of [...panelViews, ...headerViews, ...overlayViews]) {
     if (!kind || !web) continue;
     const packageName = packageOf(implementation ?? name);
     if (!loadedModules.has(packageName)) modulesToLoad.set(packageName, web);
@@ -70,7 +71,8 @@ export async function loadViews(panelViews, headerViews) {
 
   const panelsChanged = reconcile(panels, panelViews, "panels", ({ kind }) => kind);
   const headerChanged = reconcile(titleBarWidgets, headerViews, "titleBarWidgets", ({ id }) => String(id));
-  if (panelsChanged || headerChanged || !panelsLoaded.value) await loadStyles();
+  const floatingChanged = reconcile(floatingViews, overlayViews, "floatingViews", ({ kind }) => kind);
+  if (panelsChanged || headerChanged || floatingChanged || !panelsLoaded.value) await loadStyles();
   panelsLoaded.value = true;
 }
 
