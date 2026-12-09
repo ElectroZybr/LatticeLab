@@ -93,9 +93,11 @@ struct StageAPI : Lattice::PipelineAPI { virtual StageAccess access() const = 0;
 struct Part { virtual ~Part() = default; };
 
 /// Модель стадии: что читает и пишет. Ядра на устройствах — отдельные типы рядом с ней
-/// (`Cpu::KernelAPI`, позже `Wgpu::KernelAPI`); исполнитель выбирает, где запустить.
+/// (`Cpu::KernelAPI`, `Wgpu::KernelAPI`); исполнитель выбирает, где запустить.
 struct StageModelAPI : Part {
     virtual StageAccess access() const = 0;
+    /// Человекочитаемое имя стадии для таблицы размещения и программы (опционально).
+    virtual std::string_view stageName() const { return {}; }
     /// Раз за шаг до ядер любой части, на одном потоке: ядра потом только читают модель.
     virtual void prepare() {}
 };

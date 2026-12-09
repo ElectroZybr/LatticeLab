@@ -3,26 +3,27 @@
 Пакет Lattice: `compose.cpp` собирает ветку классической MD. Остальное — обычные классы.
 
 ```text
-ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <steps> (работа: run 100 --watch); экспорты steps (read-only count), sim_time (read-only)
+ClassicMD:<name> [service]     Simulation (Tasks::Loop + счётчики шагов) — шагает step; action run <steps>; экспорты steps (read-only count), sim_time (read-only)
 ├── Queue:commands             очередь потока симуляции
 ├── Team:threads               потоки cpu0 для стадий шага: workers (0 — по одному на ядро), grain — строк на поток
 ├── AtomData:data              Data::Rows — справочник элементов: одно поле, Table (view/addRow)
 ├── Atoms:atoms                поля частей (4 части): Pos, Vel, Force, InvMass, DataId; экспорты таблицы (TableAdapter)
 ├── space                      Boundaries::Cpu::Domain: SDF-форма сосуда (shape); коробка и периодичность — из формы
 │   └── laws                   Boundaries::Cpu::WallLaws: law ∈ {hard, soft, open}; hard — restitution [0..1], soft — stiffness, range, exponent
-├── interactions               Parallel::Sequence — тело шага: подпрограмма, которую оборачивает схема; стадии по порядку дерева
-│   ├── boundary
-│   │   ├── wrap               Boundaries::Wrap (StageModelAPI) — заворот по периодическим осям; cpu — ядро
-│   │   └── walls              Boundaries::WallConstraint — выталкивание и отражение; cpu
-│   └── forces
-│       ├── walls              Boundaries::WallForce — мягкий слой стенок; cpu
-│       └── lj                 ForceFields::Pairs — Леннард-Джонс: epsilon, sigma, cutoff; cpu
-├── step                       Parallel::Cpu::Executor: программа шага — поддерево в порядке дерева над всеми частями, затем publish
-│   ├── integrator             слот IntegratorAPI: Integrators::Scheme (dt, по умолчанию 0.002) — predict, body, correct (KDK: drift, body, kick); половины — стадии с ядром cpu, body — Parallel::Body
-│   └── publish                Pipeline: публикация полей частей — барьер программы после всех частей
-│       ├── particles          ParticleDynamics::ParticleSource<DataId> (shared ParticleSourceAPI): поля Pos и DataId частей — читателям, без копии
-│       └── boundaries         Boundaries::Cpu::BoundaryPublisher (shared BoundarySourceAPI)
-└── StepClock:clock            lock-free счётчик шагов и симуляционного времени (через afterRun-хук publish; уведомляет Exports::markChanged)
+└── step                       Parallel::Hybrid::Program: программа шага — поддерево в порядке дерева над всеми частями, затем publish
+    ├── interactions           Parallel::Sequence — тело шага: подпрограмма, которую оборачивает схема; стадии по порядку дерева
+    │   ├── boundary
+    │   │   ├── wrap           Boundaries::Wrap (StageModelAPI) — заворот по периодическим осям; cpu / gpu
+    │   │   └── walls          Boundaries::WallConstraint — выталкивание и отражение; cpu / gpu
+    │   └── forces
+    │       ├── walls          Boundaries::WallForce — мягкий слой стенок; cpu / gpu
+    │       └── lj             ForceFields::Pairs — Леннард-Джонс: epsilon, sigma, cutoff; cpu / gpu
+    ├── integrator             слот IntegratorAPI: Integrators::Scheme (dt, по умолчанию 0.002) — predict, body, correct (KDK: drift, body, kick); половины — стадии с ядрами cpu / gpu, body — Parallel::Body
+    ├── placement              Parallel::PlacementTable — редактируемые правила размещения (`stage | parts | device`)
+    ├── program                Parallel::ProgramTable — read-only таблица текущей программы (`id | kind | stage | part | device | inputs | outputs | after | us`)
+    └── publish                Pipeline: публикация полей частей — барьер программы после всех частей
+        ├── particles          ParticleDynamics::ParticleSource<DataId> (shared ParticleSourceAPI): поля Pos и DataId частей — читателям, без копии
+        └── boundaries         Boundaries::Cpu::BoundaryPublisher (shared BoundarySourceAPI)
 ```
 
 Пакет — только композиция: классы шага лежат в библиотеках, `compose.cpp` описывает дерево. В
@@ -37,8 +38,8 @@ ClassicMD:<name> [service]     Tasks::Loop — шагает step; action run <st
 `cpu` — её ядро. Программа ([исполнение шага](../../docs/ru/articles/StepRuntime.md#программа-шага))
 — стадии поддерева `step` в порядке дерева над каждой частью атомов. Схема — обёртка: между
 половинами стоит `Body`, на его месте встают стадии тела — `interactions` (граничные условия,
-затем силы). Тело схема получает через Context, роль `Parallel::Sequence`: ветка фокусирует её на
-своём `interactions` (параметр `sequence` ветки). Затем дети узла `step` с `PipelineAPI`
+затем силы). Тело схема получает через Context, роль `Parallel::Sequence`: `step` фокусирует её на
+своём `interactions` (параметр `sequence` узла `step`). Затем дети узла `step` с `PipelineAPI`
 (`publish`) — по инструкции-барьеру. Новая сила — узел в
 `forces`. Интегратор — слот: реализации объявляют пакеты (`Verlet`, `KDK` — этот), выбор —
 `step.integrator` в конфигурации. `configure` пакета: конвейеры берут стадии из своих детей

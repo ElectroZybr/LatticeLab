@@ -7,15 +7,20 @@
 #include <boundaries/Shape.hpp>
 #include <boundariescpu/BoundaryPublisher.hpp>
 #include <boundariescpu/Stages.hpp>
+#include <boundarieswgpu/Stages.hpp>
 #include <classicmd/AtomData.hpp>
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
 #include <forcefieldscpu/Stages.hpp>
+#include <forcefieldswgpu/Stages.hpp>
 #include <integrators/Stages.hpp>
+#include <integratorswgpu/Stages.hpp>
 #include <parallelcpu/Executor.hpp>
+#include <parallelwgpu/Program.hpp>
 #include <particledynamics/ParticleSource.hpp>
 #include <tasks/Team.hpp>
 #include <transfercpu/Domain.hpp>
+#include <transferwgpu/Domain.hpp>
 
 namespace {
 
@@ -248,4 +253,252 @@ TEST(ClassicMD_settersRefuseBadValues, Lattice::Fixture) {
     REQUIRE((!shape && shape.error().begin > 0 && world.domain.version() == version), "a bad shape says where");
     REQUIRE((world.domain.setShapeText("sphere(1)") && world.domain.version() > version), "a good one is taken");
     REQUIRE((!world.laws.setLaw("sticky") && world.laws.law == "hard"), "an unknown law is refused");
+}
+
+// Hybrid (lj 0..1 on gpu0) and all-GPU multi-step MD match pure-CPU trajectories without WGPU
+// errors or resource leaks, and keep GPU-resident fields (Vel, Force) on GPU across steps.
+TEST(ClassicMD_hybridAndGpuStepMatchCpu, Lattice::Fixture) {
+    ::Wgpu::Instance instance;
+    std::unique_ptr<::Wgpu::Device> device;
+    try {
+        device = std::make_unique<::Wgpu::Device>(instance);
+    } catch (const std::exception& error) { SKIP(error.what()); }
+    const uint64_t errorsBefore = ::Wgpu::errorCount();
+    {
+        auto runMode = [&](std::vector<Parallel::PlacementRule> rules, bool expectGpuPersistenceOnStep2) {
+            Inline executor;
+            Transfer::Cpu::Domain host{{1}, executor};
+            Transfer::Wgpu::Domain gpu{{2}, *device, executor};
+            ClassicMD::Atoms atoms({.parts = 4, .capacity = 64});
+            Boundaries::Cpu::Domain domain{Boundaries::Shape::sphere(1.5f)};
+            Boundaries::Cpu::WallLaws laws{domain};
+            Tasks::Pool pool{4};
+            Tasks::Team team{pool, 0, 64};
+            const float dt = ForceFields::Pairs::StableStep;
+
+            Integrators::VerletPredict predict{dt};
+            Integrators::Cpu::VerletPredict predictCpu{predict, atoms};
+            Integrators::Wgpu::VerletPredict predictGpu{predict, atoms, *device};
+            Boundaries::Wrap wrap{domain.space()};
+            Boundaries::Cpu::Wrap wrapCpu{wrap, atoms};
+            Boundaries::Wgpu::Wrap wrapGpu{wrap, atoms, *device};
+            Boundaries::WallConstraint walls{laws};
+            Boundaries::Cpu::WallConstraint wallsCpu{walls, atoms};
+            Boundaries::Wgpu::WallConstraint wallsGpu{walls, atoms, *device};
+            Boundaries::WallForce wallForce{laws};
+            Boundaries::Cpu::WallForce wallForceCpu{wallForce, atoms};
+            Boundaries::Wgpu::WallForce wallForceGpu{wallForce, atoms, *device};
+            ForceFields::Pairs pairs{domain.space()};
+            ForceFields::Cpu::Pairs pairsCpu{pairs, atoms};
+            ForceFields::Wgpu::Pairs pairsGpu{pairs, atoms, *device};
+            Integrators::VerletCorrect correct{dt};
+            Integrators::Cpu::VerletCorrect correctCpu{correct, atoms};
+            Integrators::Wgpu::VerletCorrect correctGpu{correct, atoms, *device};
+
+            ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms, host};
+            Boundaries::Cpu::BoundaryPublisher boundaries{domain, host.provider()};
+            Lattice::Pipeline publish;
+            publish.setStages({&particles, &boundaries});
+
+            Parallel::PlacementTable placement{{"cpu0", "gpu0"}, std::move(rules)};
+            Parallel::ProgramTable programTable;
+            Parallel::Hybrid::Program exec{atoms.parts(), host,         team, Parallel::Hybrid::GpuTarget{*device, gpu},
+                                           &placement,    &programTable};
+            exec.setStages({
+                {"predict", &predict, &predictCpu, &predictGpu},
+                {"wrap", &wrap, &wrapCpu, &wrapGpu},
+                {"boundary/walls", &walls, &wallsCpu, &wallsGpu},
+                {"forces/walls", &wallForce, &wallForceCpu, &wallForceGpu},
+                {"lj", &pairs, &pairsCpu, &pairsGpu},
+                {"correct", &correct, &correctCpu, &correctGpu},
+                {.name = "publish", .opaque = &publish, .barrierReads = Parallel::fields<Pos>()},
+            });
+
+            ClassicMD::fillRegion(atoms, host, domain, 200, 0.05f, 1.0f, pairs.potential.sigma);
+            exec.run();
+            exec.run();
+            if (expectGpuPersistenceOnStep2) {
+                for (const auto& inst : exec.program().instructions) {
+                    if (inst.kind == Parallel::InstructionKind::Copy && inst.fromDevice == 0 && inst.device == 1 &&
+                        inst.copyField) {
+                        REQUIRE((inst.copyField->field != typeid(Vel) && inst.copyField->field != typeid(Force)),
+                                "Vel and Force stay on GPU across steps (only read-only InvMass and published Pos come "
+                                "from cpu0)");
+                    }
+                }
+            }
+            for (int step = 2; step < 10; ++step) exec.run();
+
+            std::vector<glm::vec3> state;
+            for (size_t part = 0; part < atoms.parts().count(); ++part) {
+                const auto pLease = atoms.parts().field<Pos>(part).source().latest()->read();
+                const auto p = Data::Cpu::read<Pos>(pLease, atoms.rows(part));
+                const auto vLease = atoms.parts().field<Vel>(part).source().latest()->read();
+                const auto vDelivery = atoms.parts().field<Vel>(part).read(vLease.snapshot(), host);
+                while (vDelivery.completion().status() == Transfer::Completion::Status::Pending) gpu.serve();
+                vDelivery.completion().requireReady();
+                const auto vLeaseHost = vDelivery.read();
+                const auto v = Data::Cpu::read<Vel>(vLeaseHost, atoms.rows(part));
+                for (size_t r = 0; r < p.rows(); ++r) {
+                    state.push_back({p.column<Pos::X>()[r], p.column<Pos::Y>()[r], p.column<Pos::Z>()[r]});
+                    state.push_back({v.column<Vel::X>()[r], v.column<Vel::Y>()[r], v.column<Vel::Z>()[r]});
+                }
+            }
+
+            particles.particles().close();
+            while (!particles.particles().idle()) gpu.serve();
+            atoms.parts().close();
+            while (!atoms.parts().idle()) gpu.serve();
+            gpu.close();
+            while (gpu.drain().status() == Transfer::Completion::Status::Pending) gpu.serve();
+            return state;
+        };
+
+        const auto cpu = runMode({{"*", "*", "cpu0"}}, false);
+        const auto hybrid = runMode({{"*", "*", "cpu0"}, {"lj", "0..1", "gpu0"}}, false);
+        const auto allGpu = runMode({{"*", "*", "gpu0"}}, true);
+
+        REQUIRE((cpu.size() == hybrid.size() && cpu.size() == allGpu.size()));
+        for (size_t i = 0; i < cpu.size(); ++i) {
+            const float errH = glm::length(cpu[i] - hybrid[i]);
+            const float errG = glm::length(cpu[i] - allGpu[i]);
+            REQUIRE((errH < 5e-3f && errG < 5e-3f), "hybrid and all-GPU match pure CPU trajectory");
+        }
+    }
+    REQUIRE((::Wgpu::errorCount() == errorsBefore), "zero WGPU validation errors");
+    REQUIRE((device->resources().size() == 0), "zero leaked GPU resources");
+}
+
+// Default cube(10) + 1000 atoms (250/part, capacity 256): switching live from CPU to all-GPU or
+// LJ-GPU matches pure-CPU trajectory within tolerance, keeps published CPU Pos headers valid
+// for Graphics/Spheres (rows() == rows(part)), and leaks zero WGPU resources or errors.
+TEST(ClassicMD_gpuSwitchPreservesHeadersAndMatchesCpu, Lattice::Fixture) {
+    ::Wgpu::Instance instance;
+    std::unique_ptr<::Wgpu::Device> device;
+    try {
+        device = std::make_unique<::Wgpu::Device>(instance);
+    } catch (const std::exception& error) { SKIP(error.what()); }
+    const uint64_t errorsBefore = ::Wgpu::errorCount();
+    {
+        constexpr size_t AtomCount = 1000;
+        constexpr size_t Parts = 4;
+
+        auto runScenario = [&](const std::vector<Parallel::PlacementRule>& switchRules, bool verifyCpuHeaders) {
+            Inline executor;
+            Transfer::Cpu::Domain host{{1}, executor};
+            Transfer::Wgpu::Domain gpu{{2}, *device, executor};
+            ClassicMD::Atoms atoms({.parts = Parts, .capacity = AtomCount / Parts});
+            Boundaries::Cpu::Domain domain; // cube(10)
+            Boundaries::Cpu::WallLaws laws{domain};
+            Tasks::Pool pool{4};
+            Tasks::Team team{pool, 0, 64};
+            const float dt = ForceFields::Pairs::StableStep;
+
+            Integrators::VerletPredict predict{dt};
+            Integrators::Cpu::VerletPredict predictCpu{predict, atoms};
+            Integrators::Wgpu::VerletPredict predictGpu{predict, atoms, *device};
+            Boundaries::Wrap wrap{domain.space()};
+            Boundaries::Cpu::Wrap wrapCpu{wrap, atoms};
+            Boundaries::Wgpu::Wrap wrapGpu{wrap, atoms, *device};
+            Boundaries::WallConstraint walls{laws};
+            Boundaries::Cpu::WallConstraint wallsCpu{walls, atoms};
+            Boundaries::Wgpu::WallConstraint wallsGpu{walls, atoms, *device};
+            Boundaries::WallForce wallForce{laws};
+            Boundaries::Cpu::WallForce wallForceCpu{wallForce, atoms};
+            Boundaries::Wgpu::WallForce wallForceGpu{wallForce, atoms, *device};
+            ForceFields::Pairs pairs{domain.space()};
+            ForceFields::Cpu::Pairs pairsCpu{pairs, atoms};
+            ForceFields::Wgpu::Pairs pairsGpu{pairs, atoms, *device};
+            Integrators::VerletCorrect correct{dt};
+            Integrators::Cpu::VerletCorrect correctCpu{correct, atoms};
+            Integrators::Wgpu::VerletCorrect correctGpu{correct, atoms, *device};
+
+            ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms, host};
+            Boundaries::Cpu::BoundaryPublisher boundaries{domain, host.provider()};
+            Lattice::Pipeline publish;
+            publish.setStages({&particles, &boundaries});
+
+            Parallel::PlacementTable placement{{"cpu0", "gpu0"}};
+            Parallel::ProgramTable programTable;
+            Parallel::Hybrid::Program exec{atoms.parts(), host,         team, Parallel::Hybrid::GpuTarget{*device, gpu},
+                                           &placement,    &programTable};
+            exec.setStages({
+                {"predict", &predict, &predictCpu, &predictGpu},
+                {"wrap", &wrap, &wrapCpu, &wrapGpu},
+                {"boundary/walls", &walls, &wallsCpu, &wallsGpu},
+                {"forces/walls", &wallForce, &wallForceCpu, &wallForceGpu},
+                {"lj", &pairs, &pairsCpu, &pairsGpu},
+                {"correct", &correct, &correctCpu, &correctGpu},
+                {.name = "publish", .opaque = &publish, .barrierReads = Parallel::fields<Pos>()},
+            });
+
+            ClassicMD::fillRegion(atoms, host, domain, AtomCount, 0.05f, 1.0f, pairs.potential.sigma);
+            for (int step = 0; step < 50; ++step) exec.run();
+
+            if (!switchRules.empty()) {
+                placement.resize(0);
+                for (const auto& rule : switchRules) (void)placement.addRule(rule);
+            }
+            for (int step = 50; step < 150; ++step) exec.run();
+
+            if (verifyCpuHeaders) {
+                const auto posId = atoms.parts().id<Pos>();
+                const auto& posSchema = atoms.parts().schema(posId);
+                for (size_t part = 0; part < Parts; ++part) {
+                    const auto latest = atoms.parts().field<Pos>(part).source().latest();
+                    REQUIRE((latest.has_value()), "published Pos exists after GPU step");
+                    REQUIRE((latest->domain() == host.provider().domain()), "published Pos is on host CPU domain");
+                    const auto lease = latest->read();
+                    REQUIRE((Data::Cpu::columns(lease, posSchema).rows() == atoms.rows(part)),
+                            "GPU->CPU copy preserved Pos FieldSchema::Header rows for Graphics/Spheres");
+                }
+            }
+
+            std::vector<glm::vec3> state;
+            state.reserve(AtomCount * 2);
+            for (size_t part = 0; part < atoms.parts().count(); ++part) {
+                const auto pLease = atoms.parts().field<Pos>(part).source().latest()->read();
+                const auto p = Data::Cpu::read<Pos>(pLease, atoms.rows(part));
+                const auto vLease = atoms.parts().field<Vel>(part).source().latest()->read();
+                const auto vDelivery = atoms.parts().field<Vel>(part).read(vLease.snapshot(), host);
+                while (vDelivery.completion().status() == Transfer::Completion::Status::Pending) gpu.serve();
+                vDelivery.completion().requireReady();
+                const auto vLeaseHost = vDelivery.read();
+                const auto v = Data::Cpu::read<Vel>(vLeaseHost, atoms.rows(part));
+                for (size_t r = 0; r < p.rows(); ++r) {
+                    const glm::vec3 pos{p.column<Pos::X>()[r], p.column<Pos::Y>()[r], p.column<Pos::Z>()[r]};
+                    const glm::vec3 vel{v.column<Vel::X>()[r], v.column<Vel::Y>()[r], v.column<Vel::Z>()[r]};
+                    REQUIRE((std::isfinite(pos.x) && std::isfinite(pos.y) && std::isfinite(pos.z)), "pos finite");
+                    REQUIRE((std::isfinite(vel.x) && std::isfinite(vel.y) && std::isfinite(vel.z)), "vel finite");
+                    REQUIRE((std::abs(pos.x) <= 5.01f && std::abs(pos.y) <= 5.01f && std::abs(pos.z) <= 5.01f),
+                            "atoms remain inside cube(10)");
+                    state.push_back(pos);
+                    state.push_back(vel);
+                }
+            }
+
+            particles.particles().close();
+            while (!particles.particles().idle()) gpu.serve();
+            atoms.parts().close();
+            while (!atoms.parts().idle()) gpu.serve();
+            gpu.close();
+            while (gpu.drain().status() == Transfer::Completion::Status::Pending) gpu.serve();
+            return state;
+        };
+
+        const auto cpu = runScenario({}, false);
+        const auto switchedAllGpu = runScenario({{"*", "*", "gpu0"}}, true);
+        const auto switchedLjGpu = runScenario({{"*", "*", "cpu0"}, {"lj", "*", "gpu0"}}, false);
+
+        REQUIRE(
+            (cpu.size() == AtomCount * 2 && switchedAllGpu.size() == cpu.size() && switchedLjGpu.size() == cpu.size()));
+        for (size_t i = 0; i < cpu.size(); ++i) {
+            const float errAllGpu = glm::length(cpu[i] - switchedAllGpu[i]);
+            const float errLjGpu = glm::length(cpu[i] - switchedLjGpu[i]);
+            REQUIRE((errAllGpu < 5e-3f && errLjGpu < 5e-3f),
+                    "live switch to GPU matches pure CPU trajectory in cube(10)");
+        }
+    }
+    REQUIRE((::Wgpu::errorCount() == errorsBefore), "zero WGPU validation errors");
+    REQUIRE((device->resources().size() == 0), "zero leaked GPU resources");
 }

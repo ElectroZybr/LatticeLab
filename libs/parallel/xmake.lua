@@ -13,16 +13,17 @@ target("Parallel.cpu")
     -- Ядра над полями частей и исполнитель программы шага: виды полей — из Data.
     add_deps("Parallel", "Tasks", "Data", {public = true})
 
--- Ядра над полями частей на GPU.
+-- Ядра над полями частей на GPU и гибридный исполнитель (CPU + WGPU).
 target("Parallel.wgpu")
-    set_kind("headeronly")
+    set_kind("static")
+    add_files("parallelwgpu/*.cpp")
     add_headerfiles("(parallelwgpu/*.hpp)")
-    add_deps("Parallel", "Data.wgpu", {public = true})
+    add_deps("Parallel.cpu", "Data.wgpu", {public = true})
 
 target("Parallel.tests")
     add_rules("lab.test")
     add_files("tests/*.cpp")
-    add_deps("Parallel.cpu", "Data", "Geometry")
+    add_deps("Parallel.wgpu", "Data", "Geometry", "Transfer.wgpu", "Wgpu")
 
 target("Parallel.bench")
     add_rules("lab.bench")

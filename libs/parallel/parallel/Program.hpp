@@ -1,8 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
+#include <string>
+#include <typeindex>
+#include <utility>
 #include <vector>
 
 #include "Stage.hpp"
@@ -18,14 +22,25 @@ struct Input {
     uint32_t producer;
 };
 
-/// Задача шага: стадия над одной частью или непрозрачная стадия целиком.
+enum class InstructionKind : uint8_t { Run, Copy, Barrier };
+
+/// Задача шага: стадия над одной частью, перенос версии между устройствами или барьер.
 struct Instruction {
-    uint32_t stage, part;
+    InstructionKind kind = InstructionKind::Run;
+    uint32_t stage = 0, part = 0;
     /// Непрозрачная стадия: ждёт все инструкции до себя, все после ждут её; part — 0.
     bool barrier = false;
+    /// Индекс устройства исполнения (или домена назначения для Copy): 0 = cpu0, 1 = gpu0, ...
+    uint32_t device = 0;
+    /// Для Copy: устройство-источник, копируемое поле, исходный производитель (или StepStart),
+    /// и флаг публикации копии обратно в таблицу (для Barrier-читателей на host).
+    uint32_t fromDevice = 0;
+    std::optional<Name> copyField;
+    uint32_t copyProducer = Input::StepStart;
+    bool publishCopy = false;
     std::vector<Input> inputs;
     std::vector<Name> outputs;
-    /// Инструкции, чьи выходы она читает, по возрастанию.
+    /// Инструкции, от которых эта инструкция зависит, по возрастанию без повторов.
     std::vector<uint32_t> after;
 };
 
@@ -35,9 +50,27 @@ struct Program {
     size_t parts = 0;
 };
 
+/// Описание стадии для построения гетерогенной программы шага с размещением по устройствам.
+struct StageBuildSpec {
+    std::string name;
+    std::optional<StageAccess> access; // std::nullopt => Barrier
+    /// Для Barrier: поля, которые непрозрачная стадия требует в памяти barrierDevice.
+    std::vector<Name> barrierReads;
+    /// Индекс устройства для каждой части (пусто => 0 для всех частей).
+    std::vector<uint32_t> partDevices;
+    uint32_t barrierDevice = 0;
+};
+
+using FieldPartKey = std::pair<std::type_index, uint32_t>;
+using DomainMap = std::map<FieldPartKey, uint32_t>;
+
 /// Стадии в порядке шага над `parts` частями — по инструкции на часть. Поле, которое стадия
 /// пишет, она читает в своей части; только читаемое — во всех частях своего охвата (`All`,
 /// пока и `Neighbors`), `StepStart` — в своей. Стадия без доступа (nullopt) — барьер.
 Program build(std::span<const std::optional<StageAccess>> stages, size_t parts);
+
+/// Гетерогенная версия build: размещает части стадий по устройствам и автоматически вставляет
+/// дедуплицированные Copy-инструкции при переходе версий между доменами памяти.
+Program build(std::span<const StageBuildSpec> stages, size_t parts, const DomainMap& initialDomains = {});
 
 }

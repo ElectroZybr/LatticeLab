@@ -6,10 +6,10 @@
 #include <Lattice/kernel/PipelineAPI.hpp>
 #include <filesystem>
 #include <nodes/Network.hpp>
-#include <parallelcpu/Executor.hpp>
+#include <parallel/ProgramTables.hpp>
+#include <parallelwgpu/Program.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
 #include <particledynamics/ParticleSource.hpp>
-#include <tasks/Loop.hpp>
 
 using namespace Lattice;
 
@@ -37,10 +37,25 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     const auto branch = nodes.builder.add(root, runtime.blueprints.resolve("ClassicMD"), "Universe1");
     // The configuration chooses the integrator (config/ClassicMD.toml); here the test does.
     const auto step = nodes.registry.find("step", branch);
+    const auto interactions = nodes.registry.find("interactions", step);
+    REQUIRE((nodes.registry.find("interactions", branch) == InvalidNodeId && interactions != InvalidNodeId),
+            "interactions subprogram lives inside step, not directly on branch root");
     const auto slot = nodes.registry.find("integrator", step, runtime.blueprints.id<ParticleDynamics::IntegratorAPI>());
     REQUIRE((nodes.choices.select(slot, "Verlet")), "Verlet is an implementation of the slot");
     nodes.ops.maintain();
-    auto* loop = static_cast<Tasks::Loop*>(nodes.factory.resolve(branch, runtime.blueprints.id<Tasks::Loop>()));
+    const auto runId = nodes.exports.find(branch, "run");
+    const ExportId stepsId = nodes.exports.find(branch, "steps");
+    const ExportId simTimeId = nodes.exports.find(branch, "sim_time");
+    REQUIRE((runId != InvalidExportId && stepsId != InvalidExportId && simTimeId != InvalidExportId),
+            "ClassicMD exports run, steps and sim_time on the root node");
+    REQUIRE((nodes.registry.find("clock", branch) == InvalidNodeId),
+            "counters belong to ClassicMD root node (no separate StepClock node)");
+    const auto runSteps = [&](uint64_t count) -> Async::Job {
+        ActionContext ctx{branch};
+        const std::vector<Value> args{Value{static_cast<int64_t>(count)}};
+        nodes.exports.invoke(runId, ctx, args);
+        return std::get<ActionView>(ctx.output().front()).as<Async::Job>();
+    };
     using Publisher = ParticleDynamics::ParticleSource<ClassicMD::DataId>;
     const auto publish = nodes.registry.find("publish", step);
     const auto particles = nodes.registry.find("particles", publish, runtime.blueprints.id<Publisher>());
@@ -48,12 +63,22 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
         particles == InvalidNodeId
             ? nullptr
             : static_cast<Publisher*>(nodes.factory.resolve(particles, runtime.blueprints.id<Publisher>()));
-    REQUIRE((loop && publisher), "the loop is the branch object, the publisher a stage of its step");
+    REQUIRE((publisher != nullptr), "the publisher is a stage of its step");
     REQUIRE((nodes.factory.resolve(slot, runtime.blueprints.id<ParticleDynamics::IntegratorAPI>()) != nullptr),
             "the slot holds the integrator");
-    auto* program = static_cast<Parallel::Cpu::Executor*>(
-        nodes.factory.resolve(step, runtime.blueprints.id<Parallel::Cpu::Executor>()));
-    REQUIRE((program != nullptr), "the step is the program");
+    auto* program = static_cast<Parallel::Hybrid::Program*>(
+        nodes.factory.resolve(step, runtime.blueprints.id<Parallel::Hybrid::Program>()));
+    REQUIRE((program != nullptr), "the step is the hybrid program");
+    const auto placementNode =
+        nodes.registry.find("placement", step, runtime.blueprints.id<Parallel::PlacementTable>());
+    const auto programTableNode = nodes.registry.find("program", step, runtime.blueprints.id<Parallel::ProgramTable>());
+    REQUIRE((placementNode != InvalidNodeId && programTableNode != InvalidNodeId),
+            "step exposes transparent placement and program tables");
+    auto* placement = static_cast<Parallel::PlacementTable*>(
+        nodes.factory.resolve(placementNode, runtime.blueprints.id<Parallel::PlacementTable>()));
+    auto* progTable = static_cast<Parallel::ProgramTable*>(
+        nodes.factory.resolve(programTableNode, runtime.blueprints.id<Parallel::ProgramTable>()));
+    REQUIRE((placement->rows() == 1 && placement->cell(2, 0).get<std::string>() == "cpu0"));
     // Published versions reach their replica when the CPU device is served (maintain).
     const auto published = [&](size_t part = 0) {
         auto& publication = publisher->particles();
@@ -62,8 +87,8 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     };
     nodes.ops.maintain();
     const auto before = published();
-    const auto job = loop->runSteps(3);
-    REQUIRE((loop->steps() == 3 && job.progress().done == 3 &&
+    const auto job = runSteps(3);
+    REQUIRE((nodes.exports.value<int64_t>(stepsId) == 3 && job.progress().done == 3 &&
              job.completion().status() == Async::Completion::Status::Ready),
             "without the service the steps run at once");
     nodes.ops.maintain();
@@ -104,9 +129,6 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     REQUIRE(edited.at("rows").get<Array>()[0].get<Array>()[0].get<double>() == 1.25);
 
     // steps & sim_time counters + cross-type link propagation via maintain()
-    const ExportId stepsId = nodes.exports.find(branch, "steps");
-    const ExportId simTimeId = nodes.exports.find(branch, "sim_time");
-    REQUIRE((stepsId != InvalidExportId && simTimeId != InvalidExportId), "ClassicMD exports steps and sim_time");
     CHECK(nodes.exports.value<int64_t>(stepsId) == 3);
     const double initialSimTime = nodes.exports.value<double>(simTimeId);
     CHECK(initialSimTime > 0.0);
@@ -116,11 +138,52 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     REQUIRE(nodes.exports.link(linkedStepId, stepsId));
     CHECK(linkedStep == 3.0);
 
-    (void)loop->runSteps(4);
+    (void)runSteps(4);
     CHECK(nodes.exports.value<int64_t>(stepsId) == 7);
     nodes.ops.maintain();
     CHECK(linkedStep == 7.0);
     CHECK(nodes.exports.value<double>(simTimeId) > initialSimTime);
+
+    // Edit placement to place `lj` on gpu0 for parts 0..1, run 2 steps and inspect program table.
+    REQUIRE((progTable->rows() == 25), "program table reflects all 25 pure-CPU instructions");
+    {
+        ActionContext ctx{placementNode};
+        const std::vector<Value> emptyArgs;
+        nodes.exports.invoke(nodes.exports.find(placementNode, "addRow"), ctx, emptyArgs);
+    }
+    const auto setPlacement = [&](int64_t row, std::string_view col, std::string_view val) {
+        ActionContext ctx{placementNode};
+        const std::vector<Value> args{Value{row}, Value{std::string(col)}, Value{std::string(val)}};
+        nodes.exports.invoke(nodes.exports.find(placementNode, "set"), ctx, args);
+    };
+    setPlacement(1, "stage", "lj");
+    setPlacement(1, "parts", "0..1");
+    setPlacement(1, "device", "gpu0");
+    const auto beforeHybrid = published(0);
+    const auto hybridJob = runSteps(2);
+    REQUIRE((hybridJob.completion().status() == Async::Completion::Status::Ready));
+    nodes.ops.maintain();
+    REQUIRE((published(0) && published(0) != beforeHybrid), "hybrid GPU/CPU steps still publish particles");
+
+    bool sawCopy = false;
+    bool sawGpuRun = false;
+    for (const auto& inst : program->program().instructions) {
+        if (inst.kind == Parallel::InstructionKind::Copy) sawCopy = true;
+        if (inst.kind == Parallel::InstructionKind::Run && inst.device == 1) sawGpuRun = true;
+    }
+    REQUIRE((sawCopy && sawGpuRun), "hybrid placement generated Copy and GPU Run instructions");
+    REQUIRE((progTable->rows() == program->program().instructions.size()));
+
+    // Switching integrator Verlet -> KDK rebuilds the step while preserving `interactions` under `step`.
+    // Step 1 pulls Force(0..1) back from gpu0 to cpu0; step 2 settles to the 25 pure-CPU instructions.
+    setPlacement(1, "device", "cpu0");
+    REQUIRE((nodes.choices.select(slot, "KDK")), "KDK is an implementation of the slot");
+    nodes.ops.maintain();
+    REQUIRE((nodes.registry.find("interactions", step) == interactions),
+            "interactions node stays intact across integrator replacement");
+    REQUIRE((runSteps(1).completion().status() == Async::Completion::Status::Ready));
+    REQUIRE((runSteps(1).completion().status() == Async::Completion::Status::Ready));
+    REQUIRE((program->program().instructions.size() == 6 * 4 + 1), "KDK program rebuilds cleanly");
 
     nodes.ops.destroyBranch(root);
 }

@@ -1,7 +1,10 @@
 #include <lattice-test/Tests.hpp>
 #include <parallel/Program.hpp>
+#include <parallel/ProgramTables.hpp>
 #include <parallelcpu/Executor.hpp>
+#include <parallelwgpu/Program.hpp>
 #include <transfercpu/Domain.hpp>
+#include <algorithm>
 
 namespace {
 
@@ -177,4 +180,180 @@ TEST(Parallel_cpu_executor_steps_by_the_program, Lattice::Fixture) {
     REQUIRE((step.program().instructions.size() == 2 && latest<Pos>(parts, 1) == expected), "new stages, new program");
     REQUIRE((publish.runs == 2), "the opaque stage left with the old stages");
     parts.close();
+}
+
+// Heterogeneous build automatically inserts deduplicated Copy instructions on domain transitions,
+// respects StepStart initial domains, and brings Barrier reads back to the barrier domain.
+TEST(Parallel_build_inserts_deduplicated_copies_and_respects_step_start_domains, Lattice::Fixture) {
+    // 1. drift(Pos, Vel -> Pos) on cpu0, measure(Reach::All: StartPos, Pos -> Vel) with both parts on gpu0,
+    //    damp(Vel -> Vel) on cpu0, publish(Barrier needing Pos on cpu0).
+    const std::vector<Parallel::StageBuildSpec> specs{
+        {.name = "drift",
+         .access = access(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),
+         .partDevices = {0, 0}},
+        {.name = "measure",
+         .access = access(Parallel::fields<StartPos, Pos>(), Parallel::fields<Vel>(), Parallel::Reach::All),
+         .partDevices = {1, 1}},
+        {.name = "damp", .access = access(Parallel::fields<Vel>(), Parallel::fields<Vel>()), .partDevices = {0, 0}},
+        {.name = "publish", .access = std::nullopt, .barrierReads = Parallel::fields<Pos>(), .barrierDevice = 0},
+    };
+    const Parallel::DomainMap initialDomains{
+        {{typeid(Pos), 0}, 0},
+        {{typeid(Pos), 1}, 0},
+        {{typeid(Vel), 0}, 1}, // GPU-resident from a previous step!
+        {{typeid(Vel), 1}, 0},
+    };
+    const auto program = Parallel::build(specs, 2, initialDomains);
+
+    const auto countCopies = [&](Parallel::Name field, uint32_t fromDev, uint32_t toDev) {
+        size_t n = 0;
+        for (const auto& inst : program.instructions) {
+            if (inst.kind == Parallel::InstructionKind::Copy && inst.copyField &&
+                inst.copyField->field == field.field && inst.fromDevice == fromDev && inst.device == toDev)
+                ++n;
+        }
+        return n;
+    };
+
+    const Parallel::Name posName = Parallel::fields<Pos>().front();
+    const Parallel::Name velName = Parallel::fields<Vel>().front();
+
+    // drift needs Vel(p0) from initial gpu0 -> Copy(Vel, p0, gpu0->cpu0) == 1.
+    REQUIRE((countCopies(velName, 1, 0) == 3),
+            "Vel(p0) copied gpu0->cpu0 before drift, then Vel(p0,p1) copied gpu0->cpu0 before damp");
+    // measure (Reach::All on both parts, both on gpu0) needs StartPos(p0,p1) AND Pos(p0,p1 from drift).
+    // Deduplication ensures each (field, part, producer) is copied cpu0->gpu0 at most once!
+    REQUIRE((countCopies(posName, 0, 1) == 4),
+            "StartPos(p0,p1) and drift Pos(p0,p1) copied cpu0->gpu0 once per version");
+    // publish reads Pos on cpu0 while Pos was last written by drift on cpu0: zero copies for Pos at barrier!
+    bool anyPublishCopy = false;
+    for (const auto& inst : program.instructions)
+        if (inst.kind == Parallel::InstructionKind::Copy && inst.publishCopy) anyPublishCopy = true;
+    REQUIRE((!anyPublishCopy), "Pos already lives on cpu0 when publish runs");
+
+    // 2. When initial Pos is already on gpu0 and all Run stages are on gpu0, zero cpu0->gpu0 copies happen,
+    //    and the publish barrier inserts one Copy(Pos, gpu0->cpu0, publishCopy=true) per part.
+    const std::vector<Parallel::StageBuildSpec> allGpu{
+        {.name = "drift",
+         .access = access(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),
+         .partDevices = {1, 1}},
+        {.name = "publish", .access = std::nullopt, .barrierReads = Parallel::fields<Pos>(), .barrierDevice = 0},
+    };
+    const Parallel::DomainMap gpuStart{
+        {{typeid(Pos), 0}, 1},
+        {{typeid(Pos), 1}, 1},
+        {{typeid(Vel), 0}, 1},
+        {{typeid(Vel), 1}, 1},
+    };
+    const auto gpuProg = Parallel::build(allGpu, 2, gpuStart);
+    REQUIRE((gpuProg.instructions.size() == 5), "2 Run + 2 barrier Copy(Pos) + 1 Barrier");
+    REQUIRE((gpuProg.instructions[0].kind == Parallel::InstructionKind::Run && gpuProg.instructions[0].device == 1 &&
+             gpuProg.instructions[1].kind == Parallel::InstructionKind::Run && gpuProg.instructions[1].device == 1 &&
+             gpuProg.instructions[2].kind == Parallel::InstructionKind::Copy && gpuProg.instructions[2].publishCopy &&
+             gpuProg.instructions[2].fromDevice == 1 && gpuProg.instructions[2].device == 0 &&
+             gpuProg.instructions[3].kind == Parallel::InstructionKind::Copy && gpuProg.instructions[3].publishCopy &&
+             gpuProg.instructions[4].kind == Parallel::InstructionKind::Barrier),
+            "zero copies before GPU drift; two publish copies before barrier");
+}
+
+// PlacementTable parses ranges, enforces device/range validation, resolves last-matching rules,
+// and ProgramTable exposes read-only binary windows of the active program.
+TEST(Parallel_placement_and_program_tables, Lattice::Fixture) {
+    REQUIRE((Parallel::parsePartRange("*")->all));
+    REQUIRE((Parallel::parsePartRange("2")->begin == 2 && Parallel::parsePartRange("2")->end == 2));
+    REQUIRE((Parallel::parsePartRange("0..3")->begin == 0 && Parallel::parsePartRange("0..3")->end == 3));
+    REQUIRE((!Parallel::parsePartRange("") && !Parallel::parsePartRange("3..1") && !Parallel::parsePartRange("-1") &&
+             !Parallel::parsePartRange("abc") && !Parallel::parsePartRange("0..")));
+
+    Parallel::PlacementTable placement{{"cpu0", "gpu0"}};
+    const uint64_t v0 = placement.version();
+    REQUIRE((placement.rows() == 1 && placement.columns() == 3 && placement.cell(0, 0).get<std::string>() == "*" &&
+             placement.cell(1, 0).get<std::string>() == "*" && placement.cell(2, 0).get<std::string>() == "cpu0"));
+
+    placement.addRule({"lj", "0..1", "gpu0"});
+    REQUIRE((placement.version() > v0));
+    const auto rules = placement.rules();
+    REQUIRE((Parallel::resolvePlacement(rules, "predict", 0) == "cpu0"));
+    REQUIRE((Parallel::resolvePlacement(rules, "lj", 0) == "gpu0"));
+    REQUIRE((Parallel::resolvePlacement(rules, "lj", 1) == "gpu0"));
+    REQUIRE((Parallel::resolvePlacement(rules, "lj", 2) == "cpu0"));
+
+    bool rejectedRange = false;
+    try {
+        placement.set(1, 1, Lattice::Value{std::string("3..1")});
+    } catch (const std::exception&) { rejectedRange = true; }
+    REQUIRE((rejectedRange), "PlacementTable rejects inverted range");
+
+    bool rejectedDevice = false;
+    try {
+        placement.set(2, 1, Lattice::Value{std::string("tpu9")});
+    } catch (const std::exception&) { rejectedDevice = true; }
+    REQUIRE((rejectedDevice), "PlacementTable rejects unknown device");
+
+    std::vector<std::byte> bin;
+    uint64_t pStamp = 0;
+    REQUIRE((placement.readBinaryWindow(0, 10, bin, pStamp) && !bin.empty() && pStamp != 0));
+    REQUIRE((placement.readBinaryWindow(0, 10, bin, pStamp) && bin.empty()));
+
+    const std::vector<Parallel::StageBuildSpec> specs{
+        {.name = "predict",
+         .access = access(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),
+         .partDevices = {0}},
+        {.name = "lj", .access = access(Parallel::fields<Pos>(), Parallel::fields<Vel>()), .partDevices = {1}},
+        {.name = "publish", .access = std::nullopt, .barrierReads = {}, .barrierDevice = 0},
+    };
+    const auto prog = Parallel::build(specs, 1);
+    Parallel::ProgramTable progTable;
+    REQUIRE((progTable.columns() == 9 && !progTable.columnEditable(0)));
+    bool roThrew = false;
+    try {
+        progTable.resize(1);
+    } catch (const std::exception&) { roThrew = true; }
+    REQUIRE((roThrew), "ProgramTable refuses resize");
+
+    const std::vector<std::string> stageNames{"predict", "lj", "publish"};
+    const std::vector<std::string> devNames{"cpu0", "gpu0"};
+    const std::vector<double> timings(prog.instructions.size(), 12.5);
+    progTable.update(prog, stageNames, devNames, timings);
+    REQUIRE((progTable.rows() == prog.instructions.size()));
+    REQUIRE((progTable.cell(1, 1).get<std::string>() == "copy" &&
+             progTable.cell(4, 1).get<std::string>() == "cpu0 -> gpu0" && progTable.cell(8, 1).get<double>() == 12.5));
+
+    uint64_t tStamp = 0;
+    REQUIRE((progTable.readBinaryWindow(0, 100, bin, tStamp) && !bin.empty() && tStamp != 0));
+    REQUIRE((progTable.readBinaryWindow(0, 100, bin, tStamp) && bin.empty()));
+
+    // Contiguous ranges in `inputs` and `after` collapse to `A..B`; non-contiguous stay comma-separated.
+    const std::vector<Parallel::StageBuildSpec> rangeSpecs{
+        {.name = "predict",
+         .access = access(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),
+         .partDevices = {0, 0, 0, 0}},
+        {.name = "lj",
+         .access = access(Parallel::fields<Pos>(), Parallel::fields<Vel>(), Parallel::Reach::All),
+         .partDevices = {0, 0, 0, 0}},
+        {.name = "publish", .access = std::nullopt, .barrierReads = {}, .barrierDevice = 0},
+    };
+    const auto rangeProg = Parallel::build(rangeSpecs, 4);
+    Parallel::ProgramTable rangeTable;
+    const std::vector<std::string> rangeStages{"predict", "lj", "publish"};
+    const std::vector<std::string> rangeDevs{"cpu0"};
+    rangeTable.update(rangeProg, rangeStages, rangeDevs);
+    REQUIRE((rangeTable.cell(5, 4).get<std::string>() == "Pos(p0..3@0..3)" &&
+             rangeTable.cell(7, 4).get<std::string>() == "0..3"),
+            "contiguous Reach::All inputs and dependencies collapse into ranges");
+    REQUIRE((rangeTable.cell(7, 8).get<std::string>() == "0..7"), "barrier dependencies collapse into a single range");
+
+    Parallel::Program gapProg;
+    gapProg.parts = 4;
+    gapProg.instructions.push_back({.stage = 0,
+                                    .part = 0,
+                                    .inputs = {{Parallel::fields<Pos>().front(), 0, 0},
+                                               {Parallel::fields<Pos>().front(), 1, 1},
+                                               {Parallel::fields<Pos>().front(), 3, 5}},
+                                    .after = {0, 1, 2, 5, 7, 8}});
+    const std::vector<std::string> gapStages{"gap"};
+    rangeTable.update(gapProg, gapStages, rangeDevs);
+    REQUIRE((rangeTable.cell(5, 0).get<std::string>() == "Pos(p0..1@0..1), Pos(p3@5)" &&
+             rangeTable.cell(7, 0).get<std::string>() == "0..2, 5, 7..8"),
+            "non-contiguous runs stay comma-separated");
 }

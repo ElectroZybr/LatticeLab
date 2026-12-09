@@ -475,23 +475,16 @@ void Device::readBuffer(Buffer& buffer, uint64_t offset, std::span<std::byte> ou
     wgpuCommandEncoderCopyBufferToBuffer(commands.encoder(), buffer.native(), offset, readback_, 0, size);
     commands.submit();
 
-    struct Mapping {
-        std::atomic<bool> done = false;
-        WGPUMapAsyncStatus status = WGPUMapAsyncStatus_Error;
-    } mapping;
+    struct Mapping { WGPUMapAsyncStatus status = WGPUMapAsyncStatus_Error; } mapping;
     WGPUBufferMapCallbackInfo callback{};
-    callback.mode = WGPUCallbackMode_AllowProcessEvents;
+    callback.mode = WGPUCallbackMode_WaitAnyOnly;
     callback.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* data, void*) {
-        auto& self = *static_cast<Mapping*>(data);
-        self.status = status;
-        self.done = true;
+        static_cast<Mapping*>(data)->status = status;
     };
     callback.userdata1 = &mapping;
-    wgpuBufferMapAsync(readback_, WGPUMapMode_Read, 0, size, callback);
-    while (!mapping.done) {
-        wgpuDeviceTick(device_);
-        wgpuInstanceProcessEvents(instance_);
-    }
+    WGPUFutureWaitInfo future{wgpuBufferMapAsync(readback_, WGPUMapMode_Read, 0, size, callback), false};
+    if (wgpuInstanceWaitAny(instance_, 1, &future, UINT64_MAX) != WGPUWaitStatus_Success)
+        throw Lattice::Exception<Device>("readBuffer: wait failed");
     if (mapping.status != WGPUMapAsyncStatus_Success)
         throw Lattice::Exception<Device>("readBuffer: mapping failed ({})", static_cast<int>(mapping.status));
     const auto* data = static_cast<const std::byte*>(wgpuBufferGetConstMappedRange(readback_, 0, size));

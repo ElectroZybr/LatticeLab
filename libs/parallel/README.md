@@ -67,6 +67,16 @@ struct CpuDrift final : Parallel::Cpu::KernelAPI {
 (`setStages`, из `configure`; ждёт конца шага), программа строится заново на
 следующем шаге, `prepare()` модели — раз за шаг.
 
+Гетерогенная перегрузка `Parallel::build(specs, parts, initialDomains)` принимает размещение частей
+стадий по устройствам и начальные домены версий, вставляя дедуплицированные `InstructionKind::Copy`
+при переходе между доменами памяти и перед барьерами с `barrierReads`. Прозрачные таблицы
+`<parallel/ProgramTables.hpp>` (`PlacementTable` с правилами `stage | parts | device` и
+диапазонами `A..B`, и read-only `ProgramTable` с `readBinaryWindow` и замером `us` по инструкциям)
+позволяют инспектировать и менять размещение в реальном времени. `Parallel::Hybrid::Program`
+(`Parallel.wgpu`) исполняет программу по `cpu0` и `gpu0`, группируя подряд идущие GPU-стадии в
+общий `Wgpu::CommandList`, маршрутизируя работу GPU на поток владельца устройства и перестраивая
+программу только при смене стадий, версии `PlacementTable` или начальных доменов версий.
+
 ```cpp
 Parallel::Cpu::Executor program{atoms.parts(), memory, team};
 program.setStages({{&predict, &predictCpu}, {&walls, &wallsCpu}, {&correct, &correctCpu}});
