@@ -18,6 +18,7 @@
 #include "Transport.hpp"
 
 #include <actions/ActionRouter.hpp>
+#include <lattice-messages/Messages.hpp>
 #include <lattice-tools/TableAPI.hpp>
 #include <stdio/FileVariants.hpp>
 #include <stdio/IOSubsystem.hpp>
@@ -2069,6 +2070,7 @@ struct Bridge::State {
             reply["ok"] = false;
             reply["error"] = failure.error;
         } catch (const std::exception& error) {
+            Lattice::Message::exception("Wgui", error);
             reply["ok"] = false;
             reply["error"] = json{{"code", "Invalid"}, {"message", error.what()}};
         }

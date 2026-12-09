@@ -5,7 +5,7 @@
 #include <cstring>
 #include <utility>
 
-#include <lattice-logger/Logger.hpp>
+#include <lattice-messages/Messages.hpp>
 #include <lattice-tools/Exception.hpp>
 
 namespace History {
@@ -275,8 +275,8 @@ Stack::StepOutcome Stack::stepOnce(bool undoMode, std::string* report) {
         return StepOutcome::Applied;
     }
 
-    Logger::warning("History", "Skipped invalid {} entry '{}' ({})", undoMode ? "undo" : "redo", entries_[index].label,
-                    entries_[index].category);
+    Lattice::Message::warning("History", "Skipped invalid {} entry '{}' ({})", undoMode ? "undo" : "redo",
+                              entries_[index].label, entries_[index].category);
     entries_.erase(entries_.begin() + static_cast<ptrdiff_t>(index));
     if (undoMode) --cursor_;
     ++stamp_;

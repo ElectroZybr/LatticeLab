@@ -5,7 +5,7 @@
 #include <dbus/dbus.h>
 #include <format>
 #include <fstream>
-#include <lattice-logger/Logger.hpp>
+#include <lattice-messages/Messages.hpp>
 #include <sstream>
 #include <string_view>
 #include <system_error>
@@ -48,7 +48,8 @@ Message call(DBusConnection* connection, const Message& request) {
     Message reply(dbus_connection_send_with_reply_and_block(connection, request.get(), CallTimeoutMs, &error),
                   dbus_message_unref);
     if (!reply && dbus_error_is_set(&error))
-        Logger::warning("Wgui", "KWin D-Bus call failed: {}", error.message ? error.message : "unknown error");
+        Lattice::Message::warning("Wgui", "KWin D-Bus call failed: {}",
+                                  error.message ? error.message : "unknown error");
     dbus_error_free(&error);
     return reply;
 }
@@ -115,7 +116,7 @@ public:
         dbus_int32_t id = -1;
         if (!loaded || !dbus_message_get_args(loaded.get(), nullptr, DBUS_TYPE_INT32, &id, DBUS_TYPE_INVALID) ||
             id < 0) {
-            Logger::warning("Wgui", "KWin placement: failed to load script '{}'", filePath);
+            Lattice::Message::warning("Wgui", "KWin placement: failed to load script '{}'", filePath);
             return false;
         }
         const std::string path = std::format("/Scripting/Script{}", id);
@@ -126,7 +127,7 @@ public:
         // KWin can reuse an occupied script ID after unloading an earlier script.
         // The named script is loaded, but run() can reach the script already registered at that path.
         if (call(connection_, methodCall(ScriptingPath, ScriptingInterface, "start"))) return true;
-        Logger::warning("Wgui", "KWin placement: failed to start '{}'", plugin_);
+        Lattice::Message::warning("Wgui", "KWin placement: failed to start '{}'", plugin_);
         return false;
     }
 
@@ -232,7 +233,7 @@ std::unique_ptr<Placement> startPlacement(const fs::path& script, int pid, Place
     const char* runtimeDirectory = std::getenv("XDG_RUNTIME_DIR");
     std::ifstream source(script);
     if (!runtimeDirectory || !source) {
-        Logger::warning("Wgui", "KWin placement skipped (XDG_RUNTIME_DIR or '{}' missing)", script.string());
+        Lattice::Message::warning("Wgui", "KWin placement skipped (XDG_RUNTIME_DIR or '{}' missing)", script.string());
         return nullptr;
     }
 
@@ -240,8 +241,8 @@ std::unique_ptr<Placement> startPlacement(const fs::path& script, int pid, Place
     dbus_error_init(&error);
     DBusConnection* connection = dbus_bus_get_private(DBUS_BUS_SESSION, &error);
     if (!connection) {
-        Logger::warning("Wgui", "KWin placement: session D-Bus unavailable: {}",
-                        error.message ? error.message : "unknown error");
+        Lattice::Message::warning("Wgui", "KWin placement: session D-Bus unavailable: {}",
+                                  error.message ? error.message : "unknown error");
         dbus_error_free(&error);
         return nullptr;
     }
@@ -250,7 +251,7 @@ std::unique_ptr<Placement> startPlacement(const fs::path& script, int pid, Place
 
     const char* uniqueName = dbus_bus_get_unique_name(connection);
     if (!uniqueName) {
-        Logger::warning("Wgui", "KWin placement: D-Bus connection has no unique name");
+        Lattice::Message::warning("Wgui", "KWin placement: D-Bus connection has no unique name");
         dbus_connection_close(connection);
         dbus_connection_unref(connection);
         return nullptr;

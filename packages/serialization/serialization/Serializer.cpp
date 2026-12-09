@@ -2,7 +2,7 @@
 #include <Lattice/kernel/NodeViews.hpp>
 #include <Lattice/kernel/PackageManager.hpp>
 #include <Lattice/kernel/Requirements.hpp>
-#include <lattice-logger/Logger.hpp>
+#include <lattice-messages/Messages.hpp>
 #include <data/Color.hpp>
 #include <stdio/FileVariants.hpp>
 #include <algorithm>
@@ -1573,7 +1573,7 @@ Object Serializer::snapshot(NodeId owner, bool includeResourceChoices) const {
 void Serializer::warn(std::string text) {
     // Configuration applies again to every new node: a skipped key is reported once.
     if (!warned_.insert(text).second) return;
-    Logger::warning("Serializer", "{}", text);
+    Lattice::Message::warning("Serializer", "{}", text);
     warnings_.push_back(std::move(text));
 }
 

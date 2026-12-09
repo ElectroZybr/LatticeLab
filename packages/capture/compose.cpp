@@ -23,7 +23,7 @@
 #include <graphics/Scene.hpp>
 #include <graphics/Viewport.hpp>
 #include <graphics/objects/Camera.hpp>
-#include <lattice-logger/Logger.hpp>
+#include <lattice-messages/Messages.hpp>
 
 namespace {
 
@@ -449,7 +449,7 @@ public:
         if (recorder_->failed()) {
             const std::string err = recorder_->failureMessage();
             (void)finalize(false);
-            Logger::warning("Capture", "Video recording stopped after ffmpeg error: {}", err);
+            Lattice::Message::warning("Capture", "Video recording stopped after ffmpeg error: {}", err);
             return;
         }
 
@@ -458,7 +458,7 @@ public:
             if (!pipeNode || pipeNode->state != Lattice::NodeState::Active ||
                 runtime_.registry.generation(pipelineNode_) != pipelineGeneration_) {
                 (void)finalize(false);
-                Logger::warning("Capture", "Video recording stopped because clock pipeline was removed");
+                Lattice::Message::warning("Capture", "Video recording stopped because clock pipeline was removed");
                 return;
             }
         }
@@ -468,7 +468,7 @@ public:
             if (!vpNode || vpNode->state != Lattice::NodeState::Active ||
                 runtime_.registry.generation(viewportNode_) != viewportGeneration_) {
                 (void)finalize(false);
-                Logger::warning("Capture", "Video recording stopped because synced viewport was removed");
+                Lattice::Message::warning("Capture", "Video recording stopped because synced viewport was removed");
             }
             return;
         }
@@ -504,7 +504,7 @@ public:
                 updateCounters();
             } catch (const std::exception& error) {
                 (void)finalize(false);
-                Logger::warning("Capture", "Video recording stopped: {}", error.what());
+                Lattice::Message::warning("Capture", "Video recording stopped: {}", error.what());
             }
             return;
         }
@@ -530,7 +530,7 @@ public:
             }
         } catch (const std::exception& error) {
             (void)finalize(false);
-            Logger::warning("Capture", "Video recording stopped: {}", error.what());
+            Lattice::Message::warning("Capture", "Video recording stopped: {}", error.what());
         }
     }
 
@@ -641,7 +641,7 @@ private:
             updateCounters();
         } catch (const std::exception& error) {
             (void)finalize(false);
-            Logger::warning("Capture", "Video recording stopped: {}", error.what());
+            Lattice::Message::warning("Capture", "Video recording stopped: {}", error.what());
         }
     }
 

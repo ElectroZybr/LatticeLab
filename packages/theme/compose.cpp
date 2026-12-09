@@ -1,5 +1,5 @@
 #include <Lattice/Composition.hpp>
-#include <lattice-logger/Logger.hpp>
+#include <lattice-messages/Messages.hpp>
 #include <lattice-tools/TextTheme.hpp>
 #include <stdio/FileVariants.hpp>
 #include <theme/Palette.hpp>
@@ -47,5 +47,5 @@ extern "C" void compose(NodeBuild root) {
             snippet.name != "font_mono" && snippet.name != "font_size" && snippet.name != "scale")
             look.param(snippet.name, snippet.enabled);
         else
-            Logger::warning("Theme", "snippet '{}' has the name of another param: skipped", snippet.name);
+            Lattice::Message::warning("Theme", "snippet '{}' has the name of another param: skipped", snippet.name);
 }

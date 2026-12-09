@@ -5,7 +5,7 @@
 #include <utility>
 
 #include <Lattice/kernel/NodeViews.hpp>
-#include <lattice-logger/Logger.hpp>
+#include <lattice-messages/Messages.hpp>
 
 namespace History::detail {
 namespace {
@@ -62,8 +62,8 @@ void mergeTrailing(std::vector<Step>& steps, size_t floor, T incoming, auto same
 bool applyParamStep(Lattice::NodeSystem& nodes, Lattice::NodeId root, const ParamStep& param, bool undoMode) {
     const Lattice::ExportId target = resolveParamExport(nodes, root, param);
     if (target == Lattice::InvalidExportId) {
-        Logger::warning("History", "Export '{}' on '{}' is no longer available", param.m.exportName,
-                        param.fallbackPath);
+        Lattice::Message::warning("History", "Export '{}' on '{}' is no longer available", param.m.exportName,
+                                  param.fallbackPath);
         return false;
     }
     const auto& snap = undoMode ? param.m.before : param.m.after;
@@ -78,7 +78,8 @@ bool applyParamStep(Lattice::NodeSystem& nodes, Lattice::NodeId root, const Para
         result = nodes.exports.set(target, snap.value);
     }
     if (!result) {
-        Logger::warning("History", "Failed to apply '{}': {}", param.m.exportName, result.rejection().message);
+        Lattice::Message::warning("History", "Failed to apply '{}': {}", param.m.exportName,
+                                  result.rejection().message);
         return false;
     }
     return true;
@@ -90,19 +91,20 @@ bool applyTreeMoveStep(Lattice::NodeSystem& nodes, const Lattice::TreeMoveMutati
     Lattice::NodeId dstBefore = undoMode ? move.oldBefore : move.newBefore;
     const uint64_t dstBeforeGen = undoMode ? move.oldBeforeGeneration : move.newBeforeGeneration;
     if (!isAlive(nodes, move.node, move.generation) || !isAlive(nodes, dstParent, dstParentGen)) {
-        Logger::warning("History", "Moved node #{} or destination #{} is no longer active", move.node, dstParent);
+        Lattice::Message::warning("History", "Moved node #{} or destination #{} is no longer active", move.node,
+                                  dstParent);
         return false;
     }
     if (dstBefore != Lattice::InvalidNodeId &&
         (!isAlive(nodes, dstBefore, dstBeforeGen) || nodes.registry.require(dstBefore).parent != dstParent)) {
-        Logger::warning("History", "Sibling #{} moved away; appending node #{} to end", dstBefore, move.node);
+        Lattice::Message::warning("History", "Sibling #{} moved away; appending node #{} to end", dstBefore, move.node);
         dstBefore = Lattice::InvalidNodeId;
     }
     try {
         nodes.builder.move(move.node, dstParent, dstBefore);
         return true;
     } catch (const std::exception& error) {
-        Logger::warning("History", "Failed to replay move of #{}: {}", move.node, error.what());
+        Lattice::Message::warning("History", "Failed to replay move of #{}: {}", move.node, error.what());
         return false;
     }
 }
@@ -110,12 +112,12 @@ bool applyTreeMoveStep(Lattice::NodeSystem& nodes, const Lattice::TreeMoveMutati
 bool applyTableCellStep(Lattice::NodeSystem& nodes, Lattice::NodeId root, const TableCellStep& cell, bool undoMode) {
     const Lattice::NodeId node = resolveNode(nodes, root, cell.m.node, cell.m.generation, cell.fallbackPath);
     if (node == Lattice::InvalidNodeId) {
-        Logger::warning("History", "Table node '{}' is no longer available", cell.fallbackPath);
+        Lattice::Message::warning("History", "Table node '{}' is no longer available", cell.fallbackPath);
         return false;
     }
     const Lattice::ExportId setAction = nodes.exports.find(node, "set");
     if (setAction == Lattice::InvalidExportId) {
-        Logger::warning("History", "Table node '{}' has no 'set' action", cell.fallbackPath);
+        Lattice::Message::warning("History", "Table node '{}' has no 'set' action", cell.fallbackPath);
         return false;
     }
     const auto& value = undoMode ? cell.m.before : cell.m.after;
@@ -126,24 +128,25 @@ bool applyTableCellStep(Lattice::NodeSystem& nodes, Lattice::NodeId root, const 
         nodes.exports.invoke(setAction, ctx, args);
         return true;
     } catch (const std::exception& error) {
-        Logger::warning("History", "Failed to apply table cell {}[{}]: {}", cell.m.column, cell.m.row, error.what());
+        Lattice::Message::warning("History", "Failed to apply table cell {}[{}]: {}", cell.m.column, cell.m.row,
+                                  error.what());
         return false;
     }
 }
 
 bool applyCustomStep(const Lattice::NodeSystem& nodes, const Lattice::CustomMutation& custom, bool undoMode) {
     if (custom.owner != Lattice::InvalidNodeId && !isAlive(nodes, custom.owner, custom.generation)) {
-        Logger::warning("History", "Owner #{} of '{}' is no longer active", custom.owner, custom.label);
+        Lattice::Message::warning("History", "Owner #{} of '{}' is no longer active", custom.owner, custom.label);
         return false;
     }
     const auto& fn = undoMode ? custom.undo : custom.redo;
     if (!fn) return false;
     try {
         const bool ok = fn();
-        if (!ok) Logger::warning("History", "Custom step '{}' returned false", custom.label);
+        if (!ok) Lattice::Message::warning("History", "Custom step '{}' returned false", custom.label);
         return ok;
     } catch (const std::exception& error) {
-        Logger::warning("History", "Custom step '{}' failed: {}", custom.label, error.what());
+        Lattice::Message::warning("History", "Custom step '{}' failed: {}", custom.label, error.what());
         return false;
     }
 }

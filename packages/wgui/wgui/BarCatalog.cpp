@@ -7,7 +7,7 @@
 #include <array>
 #include <cctype>
 #include <format>
-#include <lattice-logger/Logger.hpp>
+#include <lattice-messages/Messages.hpp>
 #include <memory>
 #include <stdio/IOSubsystem.hpp>
 #include <stdio/Json.hpp>
@@ -443,7 +443,7 @@ void BarCatalog::loadFiles(const std::vector<FileEntry>& entries) {
                 }
             }
         } catch (const std::exception& error) {
-            Logger::warning("Wgui", "Bar config '{}' skipped: {}", entry.file.generic_string(), error.what());
+            Lattice::Message::warning("Wgui", "Bar config '{}' skipped: {}", entry.file.generic_string(), error.what());
         }
     }
     catalog_ = std::move(next);

@@ -4,7 +4,7 @@
 #include <format>
 #include <utility>
 
-#include <lattice-logger/Logger.hpp>
+#include <lattice-messages/Messages.hpp>
 #include <lattice-tools/Exception.hpp>
 
 namespace {
@@ -120,7 +120,7 @@ std::optional<ActionRouter::TriggerChain> ActionRouter::parseTriggerChain(std::s
     if (begin == end) return std::nullopt;
     TriggerChain chain;
     if (!parseSingleChain(expression.substr(begin, end - begin), begin, kind, chain)) {
-        Logger::warning("ActionRouter", "invalid trigger chain '{}'", expression);
+        Lattice::Message::warning("ActionRouter", "invalid trigger chain '{}'", expression);
         return std::nullopt;
     }
     return chain;
@@ -209,8 +209,8 @@ void ActionRouter::upsert(std::string_view verb, std::string_view expression, Ac
                           double delta) {
     std::vector<TriggerChain> chains;
     if (auto result = parseTriggerList(expression, inputKindFor(target), chains); !result) {
-        Logger::warning("ActionRouter", "invalid trigger '{}' for '{}': {}", expression, verb,
-                        result.rejection().message);
+        Lattice::Message::warning("ActionRouter", "invalid trigger '{}' for '{}': {}", expression, verb,
+                                  result.rejection().message);
         return;
     }
 
@@ -247,7 +247,7 @@ void ActionRouter::upsert(std::string_view verb, std::string_view expression, Ac
     byVerb_.emplace(key, row);
     resolve(bindings_[row]);
     ++revision_;
-    Logger::info("ActionRouter", "bound '{}' ➜ '{}'", expression, verb);
+    Lattice::Message::info("ActionRouter", "bound '{}' ➜ '{}'", expression, verb);
 }
 
 void ActionRouter::bind(std::string_view verb, std::string_view trigger, ActionMode mode) {

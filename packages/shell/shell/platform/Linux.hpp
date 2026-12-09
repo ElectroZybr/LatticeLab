@@ -1,7 +1,7 @@
 #pragma once
 
 // Lattice headers go before native X11 headers: X11 defines macros such as None.
-#include <lattice-logger/Logger.hpp>
+#include <lattice-messages/Messages.hpp>
 
 #include "../NativeWindow.hpp"
 
@@ -78,7 +78,7 @@ inline std::filesystem::path xdgDataHome() {
 inline bool installDesktopIcon(const std::filesystem::path& iconPng) {
     const auto data = xdgDataHome();
     if (data.empty()) {
-        Logger::warning("Window", "cannot install desktop icon: no HOME/XDG_DATA_HOME");
+        Lattice::Message::warning("Window", "cannot install desktop icon: no HOME/XDG_DATA_HOME");
         return false;
     }
 
@@ -91,7 +91,7 @@ inline bool installDesktopIcon(const std::filesystem::path& iconPng) {
     const auto iconDst = iconDir / std::format("{}.png", kAppId);
     std::filesystem::copy_file(iconPng, iconDst, std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
-        Logger::warning("Window", "failed to copy icon to {}: {}", iconDst.string(), ec.message());
+        Lattice::Message::warning("Window", "failed to copy icon to {}: {}", iconDst.string(), ec.message());
         return false;
     }
 
@@ -99,7 +99,7 @@ inline bool installDesktopIcon(const std::filesystem::path& iconPng) {
     const auto exe = executableDirectory() / "LatticeLab";
     std::ofstream out(desktop);
     if (!out) {
-        Logger::warning("Window", "failed to write {}", desktop.string());
+        Lattice::Message::warning("Window", "failed to write {}", desktop.string());
         return false;
     }
     out << "[Desktop Entry]\n"
@@ -111,7 +111,7 @@ inline bool installDesktopIcon(const std::filesystem::path& iconPng) {
         << "Terminal=false\n"
         << "Categories=Science;Education;\n";
     out.close();
-    Logger::info("Window", "Wayland app icon via {} (Icon={})", desktop.string(), iconDst.string());
+    Lattice::Message::info("Window", "Wayland app icon via {} (Icon={})", desktop.string(), iconDst.string());
     return true;
 }
 
@@ -119,14 +119,14 @@ inline bool applyX11Icon(GLFWwindow* window, const std::filesystem::path& iconPn
     int w = 0, h = 0, c = 0;
     unsigned char* pixels = stbi_load(iconPng.string().c_str(), &w, &h, &c, 4);
     if (!pixels) {
-        Logger::warning("Window", "icon decode failed: {} ({})", iconPng.string(),
-                        stbi_failure_reason() ? stbi_failure_reason() : "unknown");
+        Lattice::Message::warning("Window", "icon decode failed: {} ({})", iconPng.string(),
+                                  stbi_failure_reason() ? stbi_failure_reason() : "unknown");
         return false;
     }
     GLFWimage icon{w, h, pixels};
     glfwSetWindowIcon(window, 1, &icon);
     stbi_image_free(pixels);
-    Logger::info("Window", "X11 icon {}x{} from {}", w, h, iconPng.string());
+    Lattice::Message::info("Window", "X11 icon {}x{} from {}", w, h, iconPng.string());
     return true;
 }
 }
@@ -136,7 +136,7 @@ namespace Shell::Platform {
 inline void prepareWindow() {
     const auto iconPath = Detail::findIconPath();
     if (iconPath.empty())
-        Logger::warning("Window", "icon not found (assets/icon.png from cwd/exe/plugin)");
+        Lattice::Message::warning("Window", "icon not found (assets/icon.png from cwd/exe/plugin)");
     else if (glfwGetPlatform() == GLFW_PLATFORM_WAYLAND)
         Detail::installDesktopIcon(iconPath);
 }
@@ -158,7 +158,7 @@ inline NativeWindow nativeWindow(GLFWwindow* window) {
         native.display = glfwGetX11Display();
         native.window = reinterpret_cast<void*>(static_cast<uintptr_t>(glfwGetX11Window(window)));
     } else
-        Logger::error("Window", "unsupported glfw platform {}", platform);
+        Lattice::Message::error("Window", "unsupported glfw platform {}", platform);
     return native;
 }
 
