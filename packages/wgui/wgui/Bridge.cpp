@@ -1420,6 +1420,24 @@ struct Bridge::State {
         return {};
     }
 
+    void selectHistoryStack(std::string_view name) {
+        const NodeId treeRoot = nodes.ops.root(instances.id());
+        for (const NodeId child : nodes.registry.children(treeRoot)) {
+            const auto& info = nodes.registry.require(child);
+            if (info.state != Lattice::NodeState::Active) continue;
+            const std::string_view type = info.type() == Lattice::InvalidBlueprintId
+                                              ? std::string_view{}
+                                              : nodes.blueprints.require(info.type()).name;
+            if (type != "History" && info.name != "History") continue;
+            const Lattice::ExportId action = nodes.exports.find(child, "select");
+            if (action == Lattice::InvalidExportId) return;
+            Lattice::ActionContext ctx{child};
+            const std::vector<Lattice::Value> args{Lattice::Value{std::string{name}}};
+            nodes.exports.invoke(action, ctx, args);
+            return;
+        }
+    }
+
     json dispatch(uint64_t id, Client& client, const json& request) {
         const std::string op = request.value("op", "");
         if (op == "hello") {
@@ -1662,6 +1680,10 @@ struct Bridge::State {
         }
         if (op == "invoke")
             return inspector.invoke(request.at("id").get<Lattice::ExportId>(), request.value("args", json::array()));
+        if (op == "historyStack") {
+            selectHistoryStack(request.at("stack").get_ref<const std::string&>());
+            return nullptr;
+        }
         if (op == "locale") {
             if (locales) return locales->payload();
             return json{{"locale", "en"},

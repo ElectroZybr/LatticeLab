@@ -3,6 +3,7 @@
 
 #include <stdio/Json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <format>
 
@@ -191,8 +192,14 @@ json Inspector::table(Lattice::NodeId id) const {
         auto described = StdIo::toJson(call(columns, {}));
         if (set == Lattice::InvalidExportId)
             for (auto& column : described) column["editable"] = false;
+        const bool anyEditable =
+            std::ranges::any_of(described, [](const json& column) { return column.value("editable", false); });
+        if (!anyEditable) {
+            if (const auto addRow = ownedAction(id, "addRow"); addRow != Lattice::InvalidExportId)
+                actions.push_back(addRow);
+        }
         json result{{"columns", std::move(described)}, {"actions", std::move(actions)}};
-        if (set != Lattice::InvalidExportId) {
+        if (set != Lattice::InvalidExportId && anyEditable) {
             result["setExport"] = set;
             result["locked"] = exports_.locked(set);
         }

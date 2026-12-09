@@ -285,3 +285,18 @@ export function focusGroupHeader(group) {
   target.focus({ preventScroll: true });
   return true;
 }
+
+export function resolveHistoryStack(target, registeredPanels = {}) {
+  if (!target?.closest) return null;
+  if (target.closest(".titlebar, [data-wgui-titlebar-item], .titlebar-menu-list, .wgui-context-menu")) return null;
+  if (target.closest(".area-sash, .area-corner, .area-divider, .dv-sash, .dv-tabs-and-actions-container"))
+    return "layout";
+  const panel = target.closest(".wgui-panel, .floating-panel");
+  if (panel) {
+    const kind = panel.dataset?.wguiPanel ?? "";
+    return registeredPanels[kind]?.historyStack || "default";
+  }
+  if (target.closest(".background-layer .scene")) return "scene";
+  if (target.closest(".stage, .popout-area-stage")) return "layout";
+  return null;
+}

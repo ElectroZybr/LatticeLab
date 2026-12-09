@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   focusWindowHeader, headerDirectionAction, headerNavigationAction, moveFocusWithin, pickCyclicTarget,
-  pickDirectionalTarget, stepWindowHeader, windowHeaderTarget,
+  pickDirectionalTarget, resolveHistoryStack, stepWindowHeader, windowHeaderTarget,
 } from "../src/panelFocus.js";
 
 function rect(left, top, width, height) {
@@ -214,4 +214,60 @@ test("pickDirectionalTarget uses recency, skips headers, and defaults to top-mos
     { id: "bottomRight", kind: "group", rect: rect(260, 310, 400, 290) },
   ];
   assert.equal(pickDirectionalTarget(grazingTargets, "bottomLeft", "right")?.id, "bottomRight");
+});
+
+test("resolveHistoryStack maps focused areas to default, scene, layout, and preserves active stack in bars", () => {
+  const makeNode = (tokens, dataset = {}, parent = null) => {
+    const matchOne = (selector) => {
+      if (selector.includes(".")) {
+        return selector.split(",").some((part) => {
+          const classes = part.trim().split(/\s+/).filter(Boolean);
+          if (classes.length === 1) return tokens.includes(classes[0]);
+          if (classes.length === 2) return tokens.includes(classes[1]) && parent?.closest?.(classes[0]);
+          return false;
+        });
+      }
+      const attr = selector.trim();
+      return attr.startsWith("[") && tokens.includes(attr);
+    };
+    const el = {
+      dataset,
+      closest: (selector) => {
+        if (matchOne(selector)) return el;
+        return parent?.closest?.(selector) ?? null;
+      },
+    };
+    return el;
+  };
+
+  const registeredPanels = {
+    inspector: { kind: "inspector" },
+    scene: { kind: "scene", historyStack: "scene" },
+  };
+
+  const inspectorPanel = makeNode([".wgui-panel"], { wguiPanel: "inspector" });
+  const inspectorInput = makeNode([], {}, inspectorPanel);
+  assert.equal(resolveHistoryStack(inspectorInput, registeredPanels), "default");
+
+  const floatingInspector = makeNode([".floating-panel"], { wguiPanel: "inspector" });
+  assert.equal(resolveHistoryStack(floatingInspector, registeredPanels), "default");
+
+  const scenePanel = makeNode([".wgui-panel"], { wguiPanel: "scene" });
+  const sceneCanvas = makeNode([], {}, scenePanel);
+  assert.equal(resolveHistoryStack(sceneCanvas, registeredPanels), "scene");
+
+  const background = makeNode([".background-layer"]);
+  const bgScene = makeNode([".scene"], {}, background);
+  assert.equal(resolveHistoryStack(bgScene, registeredPanels), "scene");
+
+  assert.equal(resolveHistoryStack(makeNode([".area-sash"]), registeredPanels), "layout");
+  assert.equal(resolveHistoryStack(makeNode([".area-corner"]), registeredPanels), "layout");
+  assert.equal(resolveHistoryStack(makeNode([".dv-tabs-and-actions-container"]), registeredPanels), "layout");
+  assert.equal(resolveHistoryStack(makeNode([".stage"]), registeredPanels), "layout");
+
+  const titlebar = makeNode([".titlebar"]);
+  const undoBtn = makeNode(["[data-wgui-titlebar-item]"], {}, titlebar);
+  assert.equal(resolveHistoryStack(undoBtn, registeredPanels), null);
+  assert.equal(resolveHistoryStack(makeNode([".titlebar-menu-list"]), registeredPanels), null);
+  assert.equal(resolveHistoryStack(makeNode([".wgui-context-menu"]), registeredPanels), null);
 });

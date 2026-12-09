@@ -192,6 +192,8 @@ TEST(Wgui_InspectorReadsAndWritesTableCells, Lattice::Fixture) {
     REQUIRE(node.contains("table"));
     CHECK(node.at("table").at("columns").size() == 3);
     CHECK(node.at("table").at("actions").size() == 4);
+    CHECK(node.at("table").contains("setExport"));
+    CHECK(node.at("table").contains("locked"));
 
     inspector.setCell(tableId, 1, "radius", 2);
     inspector.setCell(tableId, 1, "offset", nlohmann::json::array({1, 2, 3}));
@@ -208,6 +210,45 @@ TEST(Wgui_InspectorReadsAndWritesTableCells, Lattice::Fixture) {
     CHECK(window.at("rows")[0][0] == "C");
     CHECK(window.at("rows")[1][1] == 2.0);
     CHECK(window.at("rows")[1][2] == nlohmann::json::array({1.0, 2.0, 3.0}));
+    runtime.nodes.ops.destroyBranch(rootId);
+}
+
+TEST(Wgui_InspectorHidesAddRowAndLockForReadOnlyTable, Lattice::Fixture) {
+    struct ReadOnlyTable final : Lattice::Table {
+        std::vector<int64_t> values{10, 20};
+        Lattice::TableType colType = Lattice::tableType<int64_t>();
+        size_t rows() const noexcept override { return values.size(); }
+        size_t columns() const noexcept override { return 1; }
+        Lattice::ColumnView column(size_t index) const override {
+            if (index != 0) throw Lattice::Exception<Lattice::Table>("bad column");
+            return {"id", colType, values.data(), values.size(), sizeof(int64_t)};
+        }
+        void resize(size_t) override { throw Lattice::Exception<Lattice::Table>("read-only"); }
+        bool columnEditable(size_t) const override { return false; }
+
+    protected:
+        void* mutableElement(size_t, size_t) override { throw Lattice::Exception<Lattice::Table>("read-only"); }
+    };
+
+    Lattice::Context runtime;
+    const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
+    Lattice::NodeId tableId = Lattice::InvalidNodeId;
+    {
+        ::NodeBuild root{rootId, runtime.nodes};
+        auto table = root.emplace<ReadOnlyTable, Lattice::Table>("readonly");
+        Lattice::exportTable(table);
+        tableId = table.id();
+    }
+    Wgui::Inspector inspector(ExportsView(runtime.nodes), Lattice::TreeView(runtime.nodes),
+                              Lattice::StatusView(runtime.nodes), rootId);
+
+    const auto node = inspector.node(tableId);
+    REQUIRE(node.contains("table"));
+    CHECK(node.at("table").at("columns").size() == 1);
+    CHECK(!node.at("table").at("columns")[0].at("editable").get<bool>());
+    CHECK(node.at("table").at("actions").size() == 5);
+    CHECK(!node.at("table").contains("setExport"));
+    CHECK(!node.at("table").contains("locked"));
     runtime.nodes.ops.destroyBranch(rootId);
 }
 
@@ -1360,5 +1401,66 @@ label = "Run"
     CHECK(deep.at("items")[0].at("bind") == "run_tool");
     CHECK(deep.at("items")[0].at("args") == nlohmann::json::array({"$exportPath"}));
 
+    runtime.nodes.ops.destroyBranch(rootId);
+}
+
+TEST(Wgui_BridgeHistoryStackSelectsActiveHistory, Lattice::Fixture) {
+    Lattice::Context runtime;
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Panel, composeTestPanel>("Panel"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Group, composeTestGroup>("Group"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Window, composeTestWindow>("Window"), "Wgui");
+
+    const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
+    const auto wguiId = runtime.nodes.factory.folder(rootId, "Wgui");
+    ActionRouter router(ExportsView(runtime.nodes), wguiId);
+    Wgui::PageInput input;
+    Wgui::Bridge bridge(runtime.nodes, wguiId, router, input);
+
+    const std::string url = bridge.url();
+    const uint16_t port = static_cast<uint16_t>(std::stoul(url.substr(url.rfind(':') + 1)));
+    Peer peer(port, bridge.token());
+    REQUIRE(eventually([&] {
+        bridge.tick();
+        return peer.open.load();
+    }));
+
+    const auto sendReq = [&](nlohmann::json msg) { peer.socket.sendText(msg.dump()); };
+    const auto waitReply = [&](int reqId) {
+        nlohmann::json found;
+        REQUIRE(eventually([&] {
+            bridge.tick();
+            for (const auto& msg : peer.takeJson()) {
+                if (msg.contains("req") && msg["req"] == reqId) {
+                    found = msg;
+                    return true;
+                }
+            }
+            return false;
+        }));
+        return found;
+    };
+
+    // Without /History node, historyStack is a safe no-op
+    sendReq({{"req", 1}, {"op", "historyStack"}, {"stack", "layout"}});
+    CHECK(waitReply(1).at("ok") == true);
+
+    // With /History node exposing select(stack), historyStack forwards the active stack
+    std::string selected;
+    {
+        ::NodeBuild root{rootId, runtime.nodes};
+        auto history = root.branch("History");
+        history.action<std::string>(
+            "select", [&](Lattice::ActionContext&, const std::string& stack) { selected = stack; }, {"stack"});
+    }
+
+    sendReq({{"req", 2}, {"op", "historyStack"}, {"stack", "scene"}});
+    CHECK(waitReply(2).at("ok") == true);
+    CHECK(selected == "scene");
+
+    sendReq({{"req", 3}, {"op", "historyStack"}, {"stack", "layout"}});
+    CHECK(waitReply(3).at("ok") == true);
+    CHECK(selected == "layout");
+
+    peer.socket.stop();
     runtime.nodes.ops.destroyBranch(rootId);
 }

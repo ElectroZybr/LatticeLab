@@ -24,6 +24,7 @@ import {
   pickCyclicTarget,
   pickDirectionalTarget,
   rememberPanelFocus,
+  resolveHistoryStack,
   stepWindowHeader,
   triggerPanelSearch,
   windowHeaderTarget,
@@ -1239,10 +1240,21 @@ const DirectionOfVerb = {
 };
 
 let focusSeq = 0;
+let lastHistoryStack = null;
 const targetRecency = new Map();
 const recordTargetFocus = (id) => {
   if (id) targetRecency.set(id, ++focusSeq);
 };
+watch(() => state.value.connected, (connected) => {
+  if (!connected) lastHistoryStack = null;
+});
+function syncHistoryStack(target) {
+  if (!state.value.connected) return;
+  const stack = resolveHistoryStack(target, panels);
+  if (!stack || stack === lastHistoryStack) return;
+  lastHistoryStack = stack;
+  client.request("historyStack", { stack }).catch(() => {});
+}
 
 function watchWindowFocus(view) {
   const doc = view.document;
@@ -1264,6 +1276,7 @@ function watchWindowFocus(view) {
   const onPointerDown = (event) => {
     lastPointer = { x: event.clientX, y: event.clientY };
     setInputMode("pointer");
+    syncHistoryStack(event.target);
   };
   const onKeyDownCapture = (event) => {
     if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
@@ -1272,6 +1285,7 @@ function watchWindowFocus(view) {
   const onFocusIn = (event) => {
     const target = event.target;
     rememberPanelFocus(target);
+    syncHistoryStack(target);
     const groupEl = target?.closest?.(".dv-groupview") ?? null;
     const inHeader = Boolean(target?.closest?.(".dv-tabs-and-actions-container"));
     const isScene = Boolean(target?.matches?.(".background-layer .scene"));

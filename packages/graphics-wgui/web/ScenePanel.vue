@@ -2,7 +2,7 @@
 import { Box } from "lucide-vue-next";
 
 const Source = "Graphics-wgui::Frames";
-export const panel = { kind: "scene", title: "Scene", icon: Box, underlay: true, frames: Source };
+export const panel = { kind: "scene", title: "Scene", icon: Box, underlay: true, frames: Source, historyStack: "scene" };
 </script>
 
 <script setup>
