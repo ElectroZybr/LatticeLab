@@ -3,7 +3,6 @@ import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, sha
 import { DockviewVue, getPanelData, themeAbyss } from "dockview-vue";
 import { loadViews, panels, panelsLoaded, PanelMinimum, panelStatuses, panelTitles, setPanelRevealer, titleBarWidgets } from "./registry.js";
 import WindowFrame from "./WindowFrame.vue";
-import WindowControls from "./WindowControls.vue";
 import PanelHeaderBar from "./PanelHeaderBar.vue";
 import PanelTab from "./PanelTab.vue";
 import AreaLayer from "./AreaLayer.vue";
@@ -322,9 +321,13 @@ const popoutChrome = computed(() => new Map([...popouts].map(([name, target]) =>
   [name, windowChrome(name, target, popoutDocks.get(name))])));
 const tabWindowControls = computed(() => {
   const controls = new Map();
-  if (mainChrome.value.tabGroup) controls.set(mainChrome.value.tabGroup, window);
+  const items = state.value.connected ? windowControlsItems.value : [];
+  const attach = (chrome, target) => {
+    if (chrome.tabGroup) controls.set(chrome.tabGroup, { target, items, context: windowControlsContext(target) });
+  };
+  attach(mainChrome.value, window);
   for (const [name, chrome] of popoutChrome.value) {
-    if (chrome.tabGroup) controls.set(chrome.tabGroup, popouts.get(name));
+    attach(chrome, popouts.get(name));
   }
   return controls;
 });
@@ -1657,12 +1660,8 @@ onUnmounted(() => {
           <PanelHeaderBar v-if="groupZoneItems(group, 'center').length" :items="groupZoneItems(group, 'center')" :context="groupHeaderContext(group)" />
         </template>
         <template #rightHeaderActions="{ group }">
-          <PanelHeaderBar v-if="groupZoneItems(group, 'right').length" :items="groupZoneItems(group, 'right')" :context="groupHeaderContext(group)" />
-          <template v-if="tabWindowControls.has(group.id)">
-            <PanelHeaderBar v-if="state.connected && windowControlsItems.length" :items="windowControlsItems"
-              :context="windowControlsContext(tabWindowControls.get(group.id))" class="tab-window-controls" />
-            <WindowControls v-else :target="tabWindowControls.get(group.id)" class="tab-window-controls" />
-          </template>
+          <PanelHeaderBar :items="groupZoneItems(group, 'right')" :context="groupHeaderContext(group)"
+            :window-controls="tabWindowControls.get(group.id)" />
         </template>
       </DockviewVue>
       <AreaLayer :dock="areaDock" />

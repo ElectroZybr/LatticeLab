@@ -45,13 +45,7 @@
     block-size: 100%; min-inline-size: var(--window-header-height);
     padding: 0 6px; border: 0; background: transparent; white-space: nowrap; cursor: pointer;
   }
-  .titlebar-right > .titlebar-action,
-  .tab-window-controls .panel-header-action {
-    min-inline-size: var(--window-header-height); padding-inline: 0;
-  }
-  .tab-window-controls .panel-header-action {
-    min-inline-size: var(--dv-tabs-and-actions-container-height, 30px);
-  }
+  .titlebar-right > .titlebar-action { padding-inline: 0; }
   .titlebar-action[aria-disabled="true"] { cursor: default; }
   .titlebar-items > div[data-wgui-titlebar-item] {
     display: flex; align-items: center; min-inline-size: 0; block-size: 100%;
@@ -140,6 +134,8 @@
   .panel-header-bar .panel-header-action {
     block-size: 100%; min-inline-size: var(--dv-tabs-and-actions-container-height, 30px); padding-inline: 6px;
   }
+  .tab-window-controls { display: flex; flex: none; }
+  .tab-window-controls > .titlebar-action { padding-inline: 0; }
   .panel-header-bar .titlebar-menu-trigger {
     block-size: 100%; padding-inline: 10px; white-space: nowrap;
   }
