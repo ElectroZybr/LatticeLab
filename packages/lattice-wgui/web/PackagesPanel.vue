@@ -320,14 +320,14 @@ function displayedEnabled(pkg) {
       </div>
     </div>
 
-    <p v-if="packagesState.panelError" class="hint error packages-notice">{{ packagesState.panelError }}</p>
-    <p v-else-if="packagesState.packagesNodeId === null && state.connected" class="hint packages-notice">
+    <p v-if="packagesState.panelError" class="wgui-panel-empty error">{{ packagesState.panelError }}</p>
+    <p v-else-if="packagesState.packagesNodeId === null && state.connected" class="wgui-panel-empty">
       {{ t("missing_node") }}
     </p>
-    <p v-else-if="packagesState.loading" class="hint packages-notice">{{ t("loading") }}</p>
+    <p v-else-if="packagesState.loading" class="wgui-panel-empty">{{ t("loading") }}</p>
 
     <div v-else ref="listEl" class="packages-list" role="listbox" :aria-label="t('list.aria')" @pointerdown="nav.onPointerDown" @focusin="nav.onFocusIn" @keydown="nav.onKeydown">
-      <p v-if="!visible.length" class="hint packages-notice">{{ t("empty") }}</p>
+      <p v-if="!visible.length" class="wgui-panel-empty">{{ t("empty") }}</p>
       <div
         v-for="pkg in visible"
         :key="pkg.id"

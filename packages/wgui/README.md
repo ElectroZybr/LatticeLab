@@ -22,6 +22,7 @@ nlohmann/json и на Linux `libdbus-1`. Экспорты `bridge`: параме
 ```cpp
 struct PanelView { std::string web; std::string kind; }; // wgui/PanelView.hpp, цель Wgui.api: компонент панели пакета (модуль и kind)
 struct TitleBarWidget;                                  // wgui/TitleBarWidget.hpp, Wgui.api: отдельный веб-виджет рядом с кнопками окна
+struct FloatingView;                                    // wgui/FloatingView.hpp, Wgui.api: плавающее окно/оверлей на уровне окна (экспорт floatingViews)
 class FrameSourceAPI;                                   // wgui/FrameSource.hpp, Wgui.api: кадры области страницы (под окном или панели) — resize, pointer, tick; Frame::contain вписывает кадр с полями под фиксированное разрешение записи; share(bool) — страница берёт разделяемые буферы GPU, released(buffer) — страница отдала буфер
 class TerminalStreamAPI;                                // wgui/TerminalStream.hpp, Wgui.api: двунаправленный байтовый поток панели — write, resize, read, snapshot, closed, exitCode
 class DataStreamAPI;                                    // wgui/DataStream.hpp, Wgui.api: однонаправленный бинарный поток данных панели (графики, таблицы, телеметрия) — configure, poll
@@ -47,7 +48,8 @@ Wgui [service]        Workspace: процесс Electron
 ├── FileVariants:layoutVariants  загружает выбранный файл Wgui/layout
 ├── PanelCatalog:catalog
 │   ├── PanelView:<пакет::панель>  путь к веб-модулю пакета и kind панели
-│   └── TitleBarWidget:<пакет::виджет>  веб-виджет шапки и его веб-модуль
+│   ├── TitleBarWidget:<пакет::виджет>  веб-виджет шапки и его веб-модуль
+│   └── FloatingView:<пакет::виджет>  немодальное плавающее окно пакета и его веб-модуль
 ├── Window:<имя>      логическое окно: position, size, state, reference
 │   └── Group:<имя>   left, top, right, bottom, оформление tabs и edge, состояние collapsed, активная вкладка active
 │       └── Panel:<имя>  открытая панель: kind, group и дочерние настройки
@@ -345,7 +347,8 @@ locale = "wgui.shell"
 
 ### Оформление панели
 
-Для содержимого панели используйте `wgui-panel-content`, для группы полей — `wgui-panel-section`,
+Для содержимого панели используйте `wgui-panel-content`, для пустого состояния панели
+(нет данных, ничего не выбрано, загрузка, ошибка с `.error`) — `wgui-panel-empty`, для группы полей — `wgui-panel-section`,
 для строки с подписью — `wgui-field`. `wgui-panel-toolbar` раскладывает кнопки и поля в строку
 с переносом. `wgui-row` (+ `.selected`), `wgui-icon-btn`, `wgui-ghost-btn`, `wgui-switch` (с `.wgui-switch-thumb`),
 `wgui-chip`, `wgui-segments` и `wgui-link-btn` дают готовые элементы с темами и раздельным hover/focus для мыши и клавиатуры. `hint` и `error` дают общие стили подсказок и ошибок. Инспектор `Lattice-wgui`

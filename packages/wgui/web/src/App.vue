@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowReactive, watch, watchEffect } from "vue";
 import { DockviewVue, getPanelData, themeAbyss } from "dockview-vue";
-import { loadViews, panels, panelsLoaded, PanelMinimum, panelStatuses, panelTitles, setPanelRevealer, titleBarWidgets } from "./registry.js";
+import { floatingViews, loadViews, panels, panelsLoaded, PanelMinimum, panelStatuses, panelTitles, setPanelRevealer, titleBarWidgets } from "./registry.js";
 import WindowFrame from "./WindowFrame.vue";
 import PanelHeaderBar from "./PanelHeaderBar.vue";
 import PanelTab from "./PanelTab.vue";
@@ -948,9 +948,9 @@ watch(layoutSignature, () => {
   if (appliedLayout) applySelectedLayout();
 });
 
-// Panels and title bar widgets use the same package modules.
+// Panels, floating views, and title bar widgets use the same package modules.
 const viewSignature = computed(() => {
-  const { panelViews, windows, panelBars: bars = {}, groups = [], windowBar } = state.value;
+  const { panelViews, floatingViews: overlays = [], windows, panelBars: bars = {}, groups = [], windowBar } = state.value;
   if (!panelViews) return null;
   const widgets = [
     ...windows.flatMap(({ titleBar }) => collectBarWidgets(titleBar)),
@@ -958,7 +958,7 @@ const viewSignature = computed(() => {
     ...groups.flatMap(({ titleBar }) => collectBarWidgets(titleBar)),
     ...collectBarWidgets(windowBar),
   ];
-  return JSON.stringify([panelViews, widgets]);
+  return JSON.stringify([panelViews, widgets, overlays]);
 });
 watch(viewSignature, (signature) => {
   if (!signature) return;
@@ -1700,6 +1700,13 @@ onUnmounted(() => {
         </button>
       </div>
     </Teleport>
+    <component
+      v-for="(floating, kind) in floatingViews"
+      :key="kind"
+      :is="floating.view"
+      :package-name="floating.packageName"
+      :ready="Boolean(api) && panelsLoaded && state.connected"
+    />
     <ContextMenu
       v-if="activeContextMenu"
       :x="activeContextMenu.x"

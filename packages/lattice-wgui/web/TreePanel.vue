@@ -251,8 +251,8 @@ useContextTarget(list, "node", ({ target }) => {
       </label>
       <div v-if="choiceError" class="error">{{ choiceError }}</div>
     </div>
-    <div v-if="needle && !visible.length" class="tree-empty" role="status">{{ t("empty") }}</div>
     <div ref="list" class="tree-list" role="tree" :aria-label="t('list.aria')" @pointerdown="nav.onPointerDown" @focusin="nav.onFocusIn" @keydown="nav.onKeydown">
+      <div v-if="needle && !visible.length" class="wgui-panel-empty" role="status">{{ t("empty") }}</div>
       <div
         v-for="row in visible"
         :key="row.node.id"

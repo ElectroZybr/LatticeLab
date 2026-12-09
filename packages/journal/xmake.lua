@@ -1,0 +1,16 @@
+target("Journal.core")
+    set_kind("static")
+    add_files("journal/*.cpp")
+    add_includedirs(".", {public = true})
+    add_deps("Lattice", {public = true})
+
+target("Journal")
+    set_kind("shared")
+    add_files("compose.cpp")
+    add_deps("Journal.core")
+
+target("Journal.tests")
+    add_rules("lab.test")
+    add_files("tests/*.cpp")
+    add_deps("Journal.core")
+    add_deps("Journal", {inherit = false})

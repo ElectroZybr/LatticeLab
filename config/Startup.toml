@@ -3,6 +3,7 @@ Shell = { enabled = false }
 
 [Startup]
 branches = [
+    "Journal",
     "Units",
     "History",
     "Telemetry",
@@ -13,6 +14,7 @@ branches = [
     "Graphics.main",
     "Capture",
     "Wgui",
+    "Journal-wgui",
     "Shell",
     "CLI",
     "CLI-wgui",

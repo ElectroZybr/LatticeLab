@@ -1,5 +1,5 @@
 // Electron main process of Wgui: the local workspace pages under their own origin, no remote content.
-const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, screen, session, sharedTexture } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, Notification, protocol, screen, session, sharedTexture } = require("electron");
 const fs = require("fs");
 const path = require("path");
 const { pathToFileURL } = require("url");
@@ -54,6 +54,15 @@ ipcMain.on("wgui-window", (event, command) => {
 
 // KWin tells the windows by this title.
 ipcMain.on("wgui-window-name", (event, name) => BrowserWindow.fromWebContents(event.sender)?.setTitle(`${title} · ${name}`));
+
+ipcMain.on("wgui-notify", (_, options) => {
+  if (!Notification.isSupported?.()) return;
+  const heading = String(options?.title ?? title);
+  const body = String(options?.body ?? "");
+  if (!heading && !body) return;
+  const notification = new Notification({ title: heading, body, silent: Boolean(options?.silent) });
+  notification.show();
+});
 
 let zoomFactor = 1;
 const normalizeZoom = (value) => (typeof value === "number" && Number.isFinite(value) ? Math.min(2.5, Math.max(0.5, value)) : 1);

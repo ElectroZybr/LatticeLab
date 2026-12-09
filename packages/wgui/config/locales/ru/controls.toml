@@ -10,6 +10,7 @@
 "number_drag.live" = "Потяните для изменения. Alt — точнее, Shift — быстрее"
 
 "floating.attach" = "Привязать к полю"
+"floating.attach_anchor" = "Вернуть к якорю"
 "number.invalid" = "Некорректное число"
 
 "context_menu.aria" = "Контекстное меню"

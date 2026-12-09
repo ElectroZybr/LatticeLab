@@ -243,6 +243,8 @@
   .tabs-icons .panel-tab-icon { width: 18px; height: 18px; }
 
   .wgui-panel-content { color: var(--text); padding: var(--panel-padding-block) var(--panel-padding-inline); }
+  .wgui-panel-empty { padding: 16px; font-size: calc(1rem - 1px); color: var(--text-muted); }
+  .wgui-panel-empty.error { color: var(--danger); }
   .wgui-panel-section > :is(h2, h3, h4) {
     margin: var(--panel-section-gap) 0 var(--panel-control-gap);
     font-size: calc(1rem - 2px); font-weight: 600; color: var(--heading); text-transform: uppercase; letter-spacing: 0.07em;

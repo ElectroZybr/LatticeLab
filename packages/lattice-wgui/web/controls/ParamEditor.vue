@@ -45,7 +45,7 @@ const forward = (...args) => emit("commit", ...args);
   <Select v-else-if="rules.choices" :title="linkTitle" :model-value="value" :options="rules.choices"
     @update:model-value="commitChoice" />
   <input v-else-if="type === 'bool'" type="checkbox" :title="linkTitle" :checked="!!value" @change="emit('commit', $event.target.checked)" />
-  <div v-else-if="isNumeric(type)" :class="{ vector: size, range: percent }">
+  <div v-else-if="isNumeric(type)" class="number-fields" :class="{ vector: size, range: percent }">
     <NumberSlider
       v-if="percent > 0"
       :value="sliderValue ?? value"

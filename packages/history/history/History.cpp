@@ -120,7 +120,7 @@ struct Manager::Impl {
 
     void maintain() {
         if (!nodes || owner == Lattice::InvalidNodeId || pending.empty()) return;
-        const auto bp = nodes->blueprints.resolve("History::Journal");
+        const auto bp = nodes->blueprints.resolve("History::UndoStack");
         if (bp == Lattice::InvalidBlueprintId) return;
 
         std::vector<std::string> names;
@@ -256,7 +256,7 @@ Lattice::NodeId Manager::addStack(const std::string& name) {
         if (stack && stack->name() == name) throw Error("History stack '{}' already exists", name);
 
     if (impl_->owner != Lattice::InvalidNodeId) {
-        const auto bp = impl_->nodes->blueprints.resolve("History::Journal");
+        const auto bp = impl_->nodes->blueprints.resolve("History::UndoStack");
         if (bp != Lattice::InvalidBlueprintId) return impl_->materializeStack(name, bp);
     }
     impl_->ensureMutableStack(name);

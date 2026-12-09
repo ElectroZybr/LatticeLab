@@ -21,5 +21,8 @@ export { hasIcon, iconsLoaded, iconsRevision, resolveIcon } from "../icons.js";
 export { moveFocusWithin, usePanelFocus } from "../panelFocus.js";
 export { rowControlsOf, stepRowControl, useRowNavigation } from "../rowNavigation.js";
 export { saveFileDialog } from "../dialog.js";
+export function notifySystem(options) {
+  globalThis.window?.wguiNotify?.show?.(options);
+}
 // The frames of a source drawn on the GPU, with its settings over them.
 export { default as FrameView } from "../FrameView.vue";

@@ -1,0 +1,15 @@
+[panel.journal.mark-read]
+order = 1
+action = "/Journal/markRead"
+enabledBy = "/Journal/unreadCount"
+icon = "check-check"
+label = "panel.mark_read"
+locale = "journal-wgui.journal"
+
+[panel.journal.clear]
+order = 2
+action = "/Journal/clear"
+enabledBy = "/Journal/totalCount"
+icon = "trash-2"
+label = "panel.clear"
+locale = "journal-wgui.journal"
