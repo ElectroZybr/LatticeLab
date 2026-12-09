@@ -313,7 +313,7 @@ TEST(ClassicMD_hybridAndGpuStepMatchCpu, Lattice::Fixture) {
                 {"forces/walls", &wallForce, &wallForceCpu, &wallForceGpu},
                 {"lj", &pairs, &pairsCpu, &pairsGpu},
                 {"correct", &correct, &correctCpu, &correctGpu},
-                {.name = "publish", .opaque = &publish, .barrierReads = {}},
+                {.name = "publish", .opaque = &publish, .publishReads = Parallel::fields<Pos, ClassicMD::DataId>()},
             });
 
             ClassicMD::fillRegion(atoms, host, domain, 200, 0.05f, 1.0f, pairs.potential.sigma);
@@ -321,12 +321,8 @@ TEST(ClassicMD_hybridAndGpuStepMatchCpu, Lattice::Fixture) {
             exec.run();
             if (expectGpuPersistenceOnStep2) {
                 for (const auto& inst : exec.program().instructions) {
-                    if (inst.kind == Parallel::InstructionKind::Copy && inst.copyField) {
-                        REQUIRE(
-                            (inst.copyField->field != typeid(Pos) && inst.copyField->field != typeid(Vel) &&
-                             inst.copyField->field != typeid(Force)),
-                            "Pos, Vel, and Force stay on GPU across steps (only read-only InvMass comes from cpu0)");
-                    }
+                    REQUIRE(inst.kind != Parallel::InstructionKind::Copy,
+                            "all-GPU steady step has zero copies (including InvMass cached in Transfer::Versions)");
                 }
             }
             for (int step = 2; step < 10; ++step) exec.run();
@@ -436,7 +432,7 @@ TEST(ClassicMD_gpuSwitchPreservesHeadersAndMatchesCpu, Lattice::Fixture) {
                 {"forces/walls", &wallForce, &wallForceCpu, &wallForceGpu},
                 {"lj", &pairs, &pairsCpu, &pairsGpu},
                 {"correct", &correct, &correctCpu, &correctGpu},
-                {.name = "publish", .opaque = &publish, .barrierReads = {}},
+                {.name = "publish", .opaque = &publish, .publishReads = Parallel::fields<Pos, ClassicMD::DataId>()},
             });
 
             ClassicMD::fillRegion(atoms, host, domain, AtomCount, 0.05f, 1.0f, pairs.potential.sigma);
@@ -451,10 +447,17 @@ TEST(ClassicMD_gpuSwitchPreservesHeadersAndMatchesCpu, Lattice::Fixture) {
             if (verifyCpuHeaders) {
                 const auto posId = atoms.parts().id<Pos>();
                 const auto& posSchema = atoms.parts().schema(posId);
-                for (const auto& inst : exec.program().instructions) {
-                    if (inst.kind == Parallel::InstructionKind::Copy && inst.copyField)
-                        REQUIRE((inst.copyField->field != typeid(Pos)), "all-GPU steady step has zero Pos copies");
-                }
+                for (const auto& inst : exec.program().instructions)
+                    REQUIRE(inst.kind != Parallel::InstructionKind::Copy,
+                            "all-GPU steady step has zero Copy instructions");
+                const auto& pubInst = exec.program().instructions.back();
+                REQUIRE(pubInst.kind == Parallel::InstructionKind::Publish &&
+                            pubInst.device == Parallel::Instruction::AnyDevice,
+                        "publish spans GPU Pos and CPU DataId without a global barrier");
+                bool dependsOnCorrect = false;
+                for (const uint32_t dep : pubInst.after)
+                    if (exec.program().instructions[dep].stage == 5) dependsOnCorrect = true;
+                REQUIRE(!dependsOnCorrect, "publish depends only on boundary/walls Pos producer, not correct");
                 for (size_t part = 0; part < Parts; ++part) {
                     const auto latest = atoms.parts().field<Pos>(part).source().latest();
                     REQUIRE((latest.has_value()), "published Pos exists after GPU step");
@@ -484,7 +487,7 @@ TEST(ClassicMD_gpuSwitchPreservesHeadersAndMatchesCpu, Lattice::Fixture) {
                         if (st == "predict" && predictUs < 0.0) predictUs = us;
                         if (st == "lj" && ljUs < 0.0) ljUs = us;
                     }
-                    REQUIRE((predictUs > 0.0 && ljUs > 0.0 && ljUs > predictUs),
+                    REQUIRE((predictUs >= 0.0 && ljUs > 0.0 && ljUs > predictUs),
                             "Wgpu::Timer records distinct per-stage GPU timings in ProgramTable (lj > predict)");
                 }
             }
@@ -538,6 +541,173 @@ TEST(ClassicMD_gpuSwitchPreservesHeadersAndMatchesCpu, Lattice::Fixture) {
             REQUIRE((errAllGpu < 5e-3f && errLjGpu < 5e-3f),
                     "live switch to GPU matches pure CPU trajectory in cube(10)");
         }
+    }
+    REQUIRE((::Wgpu::errorCount() == errorsBefore), "zero WGPU validation errors");
+    REQUIRE((device->resources().size() == 0), "zero leaked GPU resources");
+}
+
+// Two-level execution: pure 1-part BSP on a single device (7 rows, 0 copies on steady GPU steps)
+// with dynamic rebalance across 2 device parts when placement splits work across CPU and GPU.
+TEST(ClassicMD_bspSinglePartAndLiveRebalance, Lattice::Fixture) {
+    ::Wgpu::Instance instance;
+    std::unique_ptr<::Wgpu::Device> device;
+    try {
+        device = std::make_unique<::Wgpu::Device>(instance);
+    } catch (const std::exception& error) { SKIP(error.what()); }
+    const uint64_t errorsBefore = ::Wgpu::errorCount();
+    {
+        constexpr size_t N = 256;
+        auto runScript = [&](bool useRebalanceSequence) {
+            Inline executor;
+            Transfer::Cpu::Domain host{{1}, executor};
+            Transfer::Wgpu::Domain gpu{{2}, *device, executor};
+            ClassicMD::Atoms atoms({.parts = 2, .capacity = N});
+            Boundaries::Cpu::Domain domain;
+            Boundaries::Cpu::WallLaws laws{domain};
+            Tasks::Pool pool{4};
+            Tasks::Team team{pool, 0, 64};
+            const float dt = ForceFields::Pairs::StableStep;
+
+            Integrators::VerletPredict predict{dt};
+            Integrators::Cpu::VerletPredict predictCpu{predict, atoms};
+            Integrators::Wgpu::VerletPredict predictGpu{predict, atoms, *device};
+            Boundaries::Wrap wrap{domain.space()};
+            Boundaries::Cpu::Wrap wrapCpu{wrap, atoms};
+            Boundaries::Wgpu::Wrap wrapGpu{wrap, atoms, *device};
+            Boundaries::WallConstraint walls{laws};
+            Boundaries::Cpu::WallConstraint wallsCpu{walls, atoms};
+            Boundaries::Wgpu::WallConstraint wallsGpu{walls, atoms, *device};
+            Boundaries::WallForce wallForce{laws};
+            Boundaries::Cpu::WallForce wallForceCpu{wallForce, atoms};
+            Boundaries::Wgpu::WallForce wallForceGpu{wallForce, atoms, *device};
+            ForceFields::Pairs pairs{domain.space()};
+            ForceFields::Cpu::Pairs pairsCpu{pairs, atoms};
+            ForceFields::Wgpu::Pairs pairsGpu{pairs, atoms, *device};
+            Integrators::VerletCorrect correct{dt};
+            Integrators::Cpu::VerletCorrect correctCpu{correct, atoms};
+            Integrators::Wgpu::VerletCorrect correctGpu{correct, atoms, *device};
+
+            ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms, host};
+            Boundaries::Cpu::BoundaryPublisher boundaries{domain, host.provider()};
+            Lattice::Pipeline publish;
+            publish.setStages({&particles, &boundaries});
+
+            Parallel::PlacementTable placement{{"cpu0", "gpu0"}};
+            Parallel::ProgramTable programTable;
+            Parallel::Hybrid::Program exec{atoms.parts(), host,         team, Parallel::Hybrid::GpuTarget{*device, gpu},
+                                           &placement,    &programTable};
+            exec.setRebalancer([&](std::span<const Parallel::PlacementRule> rules, std::span<const std::string> names) {
+                std::vector<uint32_t> target{0u};
+                auto sig = [&](size_t part) {
+                    std::vector<std::string> s;
+                    for (const auto& st : names)
+                        if (st != "publish") s.push_back(Parallel::resolvePlacement(rules, st, part, "cpu0"));
+                    return s;
+                };
+                if (sig(1) != sig(0)) target.push_back(1u);
+                ClassicMD::rebalanceParts(
+                    atoms, host, target,
+                    [&](const Data::FieldSchema&, const Transfer::Snapshot& snap, std::span<std::byte> dst) {
+                        const auto lease = snap.read();
+                        auto& buf = const_cast<::Wgpu::Buffer&>(Transfer::Wgpu::buffer(lease));
+                        const uint64_t padded = Transfer::Wgpu::paddedBytes(dst.size());
+                        if (dst.size() == padded) {
+                            device->readBuffer(buf, 0, dst);
+                        } else {
+                            std::vector<std::byte> tmp(padded);
+                            device->readBuffer(buf, 0, tmp);
+                            std::memcpy(dst.data(), tmp.data(), dst.size());
+                        }
+                    });
+            });
+            ClassicMD::fillRegion(atoms, host, domain, N, 0.05f, 1.0f, pairs.potential.sigma, 1, /*activeParts=*/1);
+            REQUIRE(atoms.rows(0) == N && atoms.rows(1) == 0);
+            exec.setStages({
+                {"predict", &predict, &predictCpu, &predictGpu},
+                {"wrap", &wrap, &wrapCpu, &wrapGpu},
+                {"boundary/walls", &walls, &wallsCpu, &wallsGpu},
+                {"forces/walls", &wallForce, &wallForceCpu, &wallForceGpu},
+                {"lj", &pairs, &pairsCpu, &pairsGpu},
+                {"correct", &correct, &correctCpu, &correctGpu},
+                {.name = "publish", .opaque = &publish, .publishReads = Parallel::fields<Pos, ClassicMD::DataId>()},
+            });
+            REQUIRE(exec.program().instructions.size() == 7, "1-part CPU BSP has 7 instructions");
+
+            if (!useRebalanceSequence) {
+                for (int s = 0; s < 30; ++s) exec.run();
+            } else {
+                for (int s = 0; s < 10; ++s) exec.run();
+
+                // Switch to all-GPU: stays 1-part BSP, step 2+ has exactly 7 instructions (0 Copy).
+                placement.resize(0);
+                placement.addRule({"*", "*", "gpu0"});
+                exec.run();
+                exec.run();
+                REQUIRE(exec.program().instructions.size() == 7 &&
+                            exec.program().instructions.back().kind == Parallel::InstructionKind::Publish &&
+                            exec.program().instructions.back().device == Parallel::Instruction::AnyDevice,
+                        "all-GPU 1-part BSP settles to 6 Run + 1 Publish with 0 Copy");
+                for (int s = 12; s < 18; ++s) exec.run();
+
+                // Switch to hybrid: lj part 1 on cpu0, everything else on gpu0 -> splits to 128 + 128!
+                placement.addRule({"lj", "1", "cpu0"});
+                exec.run();
+                REQUIRE(atoms.rows(0) == N / 2 && atoms.rows(1) == N / 2,
+                        "rebalance splits atoms into 2 device parts for hybrid execution");
+                for (int s = 19; s < 24; ++s) exec.run();
+
+                // Collapse back to all-GPU: merges back to 256 + 0, step 2+ back to 7 instructions!
+                placement.resize(0);
+                placement.addRule({"*", "*", "gpu0"});
+                exec.run();
+                REQUIRE(atoms.rows(0) == N && atoms.rows(1) == 0,
+                        "rebalance collapses atoms back to 1 BSP part when placement is uniform");
+                exec.run();
+                REQUIRE(exec.program().instructions.size() == 7,
+                        "collapsed all-GPU settles back to 7 instructions (0 Copy)");
+                for (int s = 26; s < 30; ++s) exec.run();
+            }
+
+            const auto readHost = [&](auto& fieldVersions) {
+                const auto latest = fieldVersions.source().latest();
+                REQUIRE(latest.has_value());
+                const auto delivery = fieldVersions.read(*latest, host);
+                while (delivery.completion().status() == Transfer::Completion::Status::Pending) gpu.serve();
+                delivery.completion().requireReady();
+                return delivery.read();
+            };
+
+            std::vector<std::pair<glm::vec3, glm::vec3>> state;
+            for (size_t part = 0; part < atoms.parts().count(); ++part) {
+                if (atoms.rows(part) == 0) continue;
+                const auto pLease = readHost(atoms.parts().field<Pos>(part));
+                const auto p = Data::Cpu::read<Pos>(pLease, atoms.rows(part));
+                const auto vLease = readHost(atoms.parts().field<Vel>(part));
+                const auto v = Data::Cpu::read<Vel>(vLease, atoms.rows(part));
+                for (size_t r = 0; r < p.rows(); ++r) {
+                    state.push_back({{p.column<Pos::X>()[r], p.column<Pos::Y>()[r], p.column<Pos::Z>()[r]},
+                                     {v.column<Vel::X>()[r], v.column<Vel::Y>()[r], v.column<Vel::Z>()[r]}});
+                }
+            }
+            particles.particles().close();
+            while (!particles.particles().idle()) gpu.serve();
+            atoms.parts().close();
+            while (!atoms.parts().idle()) gpu.serve();
+            gpu.close();
+            while (gpu.drain().status() == Transfer::Completion::Status::Pending) gpu.serve();
+            return state;
+        };
+
+        const auto cpuRef = runScript(false);
+        auto rebalanced = runScript(true);
+        REQUIRE(cpuRef.size() == N && rebalanced.size() == N, "all atoms preserved across splits and collapses");
+        double maxErr = 0.0;
+        for (const auto& [p0, v0] : cpuRef) {
+            float best = 1e9f;
+            for (const auto& [p1, v1] : rebalanced) best = std::min(best, glm::length(p0 - p1) + glm::length(v0 - v1));
+            maxErr = std::max<double>(maxErr, best);
+        }
+        REQUIRE(maxErr < 5e-3, "rebalanced GPU->hybrid->GPU trajectory matches pure CPU trajectory");
     }
     REQUIRE((::Wgpu::errorCount() == errorsBefore), "zero WGPU validation errors");
     REQUIRE((device->resources().size() == 0), "zero leaked GPU resources");

@@ -403,6 +403,7 @@ public:
     void update(const Program& program, std::span<const std::string> stageNames,
                 std::span<const std::string> deviceNames, std::span<const double> timingsUs = {}) {
         const auto devName = [&](uint32_t dev) -> std::string {
+            if (dev == Instruction::AnyDevice) return "any";
             return dev < deviceNames.size() ? deviceNames[dev] : std::format("dev{}", dev);
         };
         const auto stageName = [&](uint32_t stage) -> std::string {
@@ -427,9 +428,10 @@ public:
         for (size_t i = 0; i < n; ++i) {
             const auto& inst = program.instructions[i];
             colId[i] = static_cast<int64_t>(i);
-            colKind[i] = inst.kind == InstructionKind::Run    ? "run"
-                         : inst.kind == InstructionKind::Copy ? "copy"
-                                                              : "barrier";
+            colKind[i] = inst.kind == InstructionKind::Run       ? "run"
+                         : inst.kind == InstructionKind::Copy    ? "copy"
+                         : inst.kind == InstructionKind::Publish ? "publish"
+                                                                 : "barrier";
             colPart[i] = static_cast<int64_t>(inst.part);
             colUs[i] = i < timingsUs.size() ? timingsUs[i] : 0.0;
 

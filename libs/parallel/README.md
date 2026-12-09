@@ -67,17 +67,23 @@ struct CpuDrift final : Parallel::Cpu::KernelAPI {
 (`setStages`, из `configure`; ждёт конца шага), программа строится заново на
 следующем шаге, `prepare()` модели — раз за шаг.
 
-Гетерогенная перегрузка `Parallel::build(specs, parts, initialDomains)` принимает размещение частей
-стадий по устройствам и начальные домены версий, вставляя дедуплицированные `InstructionKind::Copy`
-при переходе между доменами памяти и перед барьерами с `barrierReads`. Прозрачные таблицы
+Гетерогенная перегрузка `Parallel::build(specs, parts, context)` принимает размещение частей
+стадий по устройствам, список активных частей (`BuildContext::activeParts`) и множество доменов,
+где уже резидентна начальная версия (`BuildContext::resident`), вставляя дедуплицированные
+`InstructionKind::Copy` при реальном отсутствии версии в домене назначения, и отделяет точку
+публикации `InstructionKind::Publish` (`publishReads`, без глобального барьера и `Copy`) от
+жёстких барьеров `InstructionKind::Barrier` (`barrierReads`). Прозрачные таблицы
 `<parallel/ProgramTables.hpp>` (`PlacementTable` с правилами `stage | parts | device` и
 диапазонами `A..B`, и read-only `ProgramTable` с `readBinaryWindow` и замером `us` по инструкциям)
 позволяют инспектировать и менять размещение в реальном времени. `Parallel::Hybrid::Program`
-(`Parallel.wgpu`) исполняет программу по `cpu0` и `gpu0`, отправляет готовые GPU-стадии
-неблокирующим `Wgpu::CommandList`, параллельно исполняет готовые CPU-инструкции (`cpu0 ∥ gpu0`),
-штампует заголовок `FieldSchema::Header` на GPU (при смене буфера/строк), измеряет время стадий
-через `Wgpu::Timer` и перестраивает программу только при смене стадий, версии `PlacementTable`
-или начальных доменов версий.
+(`Parallel.wgpu`) исполняет программу по `cpu0` и `gpu0` поверх `Transfer::Versions` (без
+отдельных самодельных пулов копирования, так что read-only поля вроде `InvMass` копируются один
+раз), отправляет готовые GPU-стадии неблокирующим `Wgpu::CommandList`, параллельно исполняет
+готовые CPU-инструкции (`cpu0 ∥ gpu0`), штампует заголовок `FieldSchema::Header` на GPU (при
+смене буфера/строк), измеряет время стадий через `Wgpu::Timer`, поддерживает динамическое
+переразбиение частей через `setRebalancer` (1 часть на устройство — BSP внутри устройства, DAG
+между устройствами) и перестраивает программу только при смене стадий, версии `PlacementTable`
+или `BuildContext`.
 
 ```cpp
 Parallel::Cpu::Executor program{atoms.parts(), memory, team};

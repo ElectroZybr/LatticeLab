@@ -62,7 +62,6 @@ void Program::cancel() { cancelled_.store(true, std::memory_order_release); }
 void Program::close() {
     cancel();
     std::lock_guard lock(mutex_);
-    copyPools_.clear();
     gpuHeaderCache_.clear();
     gpuTimer_.reset();
 }
@@ -72,30 +71,54 @@ std::vector<std::string> Program::deviceNames() const {
     return {"cpu0"};
 }
 
+void Program::setRebalancer(Rebalancer rebalancer) {
+    std::lock_guard lock(mutex_);
+    rebalancer_ = std::move(rebalancer);
+    stale_ = true;
+}
+
+void Program::computeStageNamesLocked() {
+    stageNames_.clear();
+    stageNames_.reserve(stages_.size());
+    for (size_t s = 0; s < stages_.size(); ++s) {
+        const auto& stage = stages_[s];
+        stageNames_.push_back(!stage.name.empty() ? stage.name
+                                                  : (stage.model && !stage.model->stageName().empty()
+                                                         ? std::string(stage.model->stageName())
+                                                         : std::format("stage{}", s)));
+    }
+}
+
 void Program::setStages(std::vector<Stage> stages) {
     for (const auto& stage : stages)
         if (!stage.opaque && (!stage.model || !stage.cpu)) throw Error("a stage without a model or a CPU kernel");
     std::lock_guard lock(mutex_);
     stages_ = std::move(stages);
+    computeStageNamesLocked();
     stale_ = true;
     if (!stages_.empty()) {
-        const auto domains = collectInitialDomains();
+        const auto rules = placement_ ? placement_->rules() : std::vector<PlacementRule>{};
         const uint64_t placementVer = placement_ ? placement_->version() : 0;
-        rebuildLocked(domains, placementVer);
+        if (rebalancer_) rebalancer_(rules, stageNames_);
+        const auto context = collectBuildContext();
+        rebuildLocked(context, placementVer);
     } else {
         program_ = {};
-        stageNames_.clear();
         if (programTable_) programTable_->update(program_, stageNames_, deviceNames(), {});
         stale_ = false;
     }
 }
 
-DomainMap Program::collectInitialDomains() {
-    DomainMap domains;
+BuildContext Program::collectBuildContext() {
+    BuildContext context;
+    for (uint32_t part = 0; part < table_.count(); ++part) {
+        if (table_.rows(part) > 0) context.activeParts.push_back(part);
+    }
     std::set<std::type_index> watchedFields;
     for (const auto& stage : stages_) {
         if (stage.opaque) {
             for (const auto& r : stage.barrierReads) watchedFields.insert(r.field);
+            for (const auto& r : stage.publishReads) watchedFields.insert(r.field);
         } else if (stage.model) {
             const auto access = stage.model->access();
             for (const auto& r : access.reads) watchedFields.insert(r.field);
@@ -105,40 +128,42 @@ DomainMap Program::collectInitialDomains() {
     const auto gpuDomain = gpu_ ? std::optional{gpu_->memory.provider().domain()} : std::nullopt;
     for (const auto& fieldType : watchedFields) {
         if (!table_.find(fieldType)) continue;
-        for (uint32_t part = 0; part < table_.count(); ++part) {
-            if (const auto snap = table_.field(fieldType, part).source().latest()) {
-                const uint32_t dev = (gpuDomain && snap->domain() == *gpuDomain) ? 1u : 0u;
-                domains.emplace(FieldPartKey{fieldType, part}, dev);
+        for (const uint32_t part : context.activeParts) {
+            auto& versions = table_.field(fieldType, part);
+            if (const auto snap = versions.source().latest()) {
+                const uint32_t owner = (gpuDomain && snap->domain() == *gpuDomain) ? 1u : 0u;
+                std::vector<uint32_t> devs{owner};
+                if (owner == 0u && gpu_ && versions.resident(*snap, gpu_->memory))
+                    devs.push_back(1u);
+                else if (owner == 1u && versions.resident(*snap, cpuMemory_))
+                    devs.push_back(0u);
+                context.resident.emplace(FieldPartKey{fieldType, part}, std::move(devs));
             }
         }
     }
-    return domains;
+    return context;
 }
 
-void Program::rebuildLocked(const DomainMap& initialDomains, uint64_t placementVersion) {
+void Program::rebuildLocked(const BuildContext& context, uint64_t placementVersion) {
     const auto rules = placement_ ? placement_->rules() : std::vector<PlacementRule>{};
     std::vector<StageBuildSpec> specs;
     specs.reserve(stages_.size());
-    stageNames_.clear();
-    stageNames_.reserve(stages_.size());
+    computeStageNamesLocked();
 
     for (size_t s = 0; s < stages_.size(); ++s) {
         const auto& stage = stages_[s];
-        const std::string name = !stage.name.empty() ? stage.name
-                                                     : (stage.model && !stage.model->stageName().empty()
-                                                            ? std::string(stage.model->stageName())
-                                                            : std::format("stage{}", s));
-        stageNames_.push_back(name);
+        const std::string& name = stageNames_[s];
         if (stage.opaque) {
             specs.push_back({.name = name,
                              .access = std::nullopt,
                              .barrierReads = stage.barrierReads,
+                             .publishReads = stage.publishReads,
                              .partDevices = {},
                              .barrierDevice = 0});
             continue;
         }
         std::vector<uint32_t> partDevices(table_.count(), 0u);
-        for (size_t part = 0; part < table_.count(); ++part) {
+        for (const uint32_t part : context.activeParts) {
             const std::string dev = resolvePlacement(rules, name, part, "cpu0");
             if (dev == "cpu0") {
                 if (!stage.cpu) throw Error("Stage '{}' has no CPU kernel", name);
@@ -154,11 +179,12 @@ void Program::rebuildLocked(const DomainMap& initialDomains, uint64_t placementV
         specs.push_back({.name = name,
                          .access = stage.model->access(),
                          .barrierReads = {},
+                         .publishReads = {},
                          .partDevices = std::move(partDevices),
                          .barrierDevice = 0});
     }
 
-    program_ = Parallel::build(specs, table_.count(), initialDomains);
+    program_ = Parallel::build(specs, table_.count(), context);
     const size_t n = program_.instructions.size();
     dependents_.assign(n, {});
     for (size_t idx = 0; idx < n; ++idx) {
@@ -180,9 +206,10 @@ void Program::rebuildLocked(const DomainMap& initialDomains, uint64_t placementV
     }
     hasGpuTimings_ = false;
     lastMeasuredTimingsUs_.assign(n, 0.0);
+    hasMeasuredTiming_.assign(n, 0);
     if (gpu_ && gpu_->device.has(::Wgpu::Feature::Timestamps))
         gpuTimer_ = std::make_unique<::Wgpu::Timer>(gpu_->device, 1024, "parallel/step");
-    builtInitialDomains_ = initialDomains;
+    builtContext_ = context;
     builtPlacementVersion_ = placementVersion;
     stale_ = false;
     if (programTable_) {
@@ -210,29 +237,18 @@ void Program::ensureGpuHeader(std::type_index fieldType, uint32_t part, Transfer
     gpuHeaderCache_[native] = {schemaKey, rows};
 }
 
-Transfer::WriteLease Program::acquireCopyBuffer(uint32_t device, std::type_index field, uint32_t part,
-                                                Transfer::Layout layout) {
-    Transfer::StorageProviderAPI& provider = (device == 1u) ? gpu_->memory.provider() : cpuMemory_.provider();
-    const CopyPoolKey key{device, field, part};
-    auto it = copyPools_.find(key);
-    if (it == copyPools_.end() || it->second->layout() != layout) {
-        it = copyPools_
-                 .insert_or_assign(
-                     key, std::make_unique<Transfer::BufferPool>(provider, layout, Transfer::PoolLimits{.buffers = 4}))
-                 .first;
-    }
-    if (auto lease = it->second->acquire()) return std::move(*lease);
-    return provider.allocate(layout);
-}
-
 void Program::run() {
     std::lock_guard lock(mutex_);
     if (cancelled_.load(std::memory_order_acquire) || stages_.empty()) return;
 
-    const auto currentDomains = collectInitialDomains();
     const uint64_t placementVer = placement_ ? placement_->version() : 0;
-    if (stale_ || placementVer != builtPlacementVersion_ || currentDomains != builtInitialDomains_)
-        rebuildLocked(currentDomains, placementVer);
+    if (rebalancer_ && (stale_ || placementVer != builtPlacementVersion_)) {
+        const auto rules = placement_ ? placement_->rules() : std::vector<PlacementRule>{};
+        rebalancer_(rules, stageNames_);
+    }
+    const auto currentContext = collectBuildContext();
+    if (stale_ || placementVer != builtPlacementVersion_ || currentContext != builtContext_)
+        rebuildLocked(currentContext, placementVer);
 
     const size_t instCount = program_.instructions.size();
     std::vector<double> timingsUs(instCount, 0.0);
@@ -251,17 +267,29 @@ void Program::run() {
         }
     }
 
-    std::map<FieldPartKey, Transfer::Snapshot> stepStartSnaps;
-    const auto captureStartSnap = [&](const Name& fieldName, uint32_t part) {
-        const FieldPartKey key{fieldName.field, part};
+    std::map<std::tuple<std::type_index, uint32_t, Transfer::DomainId>, Transfer::Snapshot> stepStartSnaps;
+    const auto captureStartSnap = [&](const Name& fieldName, uint32_t part, Transfer::DomainAPI& domain) {
+        const auto domId = domain.provider().domain();
+        const std::tuple<std::type_index, uint32_t, Transfer::DomainId> key{fieldName.field, part, domId};
         if (stepStartSnaps.contains(key)) return;
-        const auto latest = table_.field(fieldName.field, part).source().latest();
+        auto& versions = table_.field(fieldName.field, part);
+        const auto latest = versions.source().latest();
         if (!latest) throw Error("field '{}' of part {} has no version yet", fieldName.text, part);
-        stepStartSnaps.emplace(key, *latest);
+        if (auto local = versions.find(*latest, domain))
+            stepStartSnaps.emplace(key, std::move(*local));
+        else
+            stepStartSnaps.emplace(key, *latest);
     };
     for (const auto& inst : program_.instructions) {
+        if (inst.kind == InstructionKind::Copy && inst.copyProducer == Input::StepStart) {
+            Transfer::DomainAPI& srcDomain = (inst.fromDevice == 1u) ? gpu_->memory : cpuMemory_;
+            captureStartSnap(*inst.copyField, inst.part, srcDomain);
+            continue;
+        }
+        if (inst.kind != InstructionKind::Run) continue;
+        Transfer::DomainAPI& runDomain = (inst.device == 1u) ? gpu_->memory : cpuMemory_;
         for (const auto& in : inst.inputs) {
-            if (in.producer == Input::StepStart) captureStartSnap(in.name, in.part);
+            if (in.producer == Input::StepStart) captureStartSnap(in.name, in.part, runDomain);
         }
     }
 
@@ -269,8 +297,18 @@ void Program::run() {
     std::vector<std::optional<Transfer::ReadLease>> copiedLeases(instCount);
     std::vector<bool> prepared(stages_.size(), false);
 
-    const auto resolveSnapshot = [&](std::type_index field, uint32_t part, uint32_t producer) -> Transfer::Snapshot {
-        if (producer == Input::StepStart) return stepStartSnaps.at({field, part});
+    const auto resolveSnapshot = [&](std::type_index field, uint32_t part, uint32_t producer,
+                                     Transfer::DomainAPI& domain) -> Transfer::Snapshot {
+        if (producer == Input::StepStart) {
+            const auto domId = domain.provider().domain();
+            const std::tuple<std::type_index, uint32_t, Transfer::DomainId> key{field, part, domId};
+            if (const auto it = stepStartSnaps.find(key); it != stepStartSnaps.end()) {
+                if (it->second.domain() == domId) return it->second;
+                if (auto local = table_.field(field, part).find(it->second, domain)) return *local;
+            }
+            throw Error("field '{}' of part {} StepStart is not resident in domain {}", field.name(), part,
+                        domId.value);
+        }
         const auto& map = producedSnaps.at(producer);
         const auto it = map.find(field);
         if (it == map.end())
@@ -283,7 +321,11 @@ void Program::run() {
             if (in.producer == Input::StepStart) {
                 const FieldPartKey startKey{in.name.field, in.part};
                 const auto it = remainingStartUses.find(startKey);
-                if (it != remainingStartUses.end() && --it->second == 0) stepStartSnaps.erase(startKey);
+                if (it != remainingStartUses.end() && --it->second == 0) {
+                    std::erase_if(stepStartSnaps, [&](const auto& entry) {
+                        return std::get<0>(entry.first) == in.name.field && std::get<1>(entry.first) == in.part;
+                    });
+                }
                 continue;
             }
             const ProducerFieldKey key{in.producer, in.name.field};
@@ -336,21 +378,27 @@ void Program::run() {
                     const auto& gInst = program_.instructions[k];
                     const double us = table_.rows(gInst.part) > 0 ? perStageInstUs[gInst.stage] : 0.0;
                     timingsUs[k] = us;
-                    if (k < lastMeasuredTimingsUs_.size()) lastMeasuredTimingsUs_[k] = us;
+                    if (k < lastMeasuredTimingsUs_.size()) {
+                        lastMeasuredTimingsUs_[k] = us;
+                        hasMeasuredTiming_[k] = 1;
+                    }
                 }
             } else {
                 const double perInst =
                     elapsedUs(gpuBatchWallStart, wallEnd) / static_cast<double>(inFlightGpuInsts.size());
                 for (const size_t k : inFlightGpuInsts) {
                     timingsUs[k] = perInst;
-                    if (k < lastMeasuredTimingsUs_.size()) lastMeasuredTimingsUs_[k] = perInst;
+                    if (k < lastMeasuredTimingsUs_.size()) {
+                        lastMeasuredTimingsUs_[k] = perInst;
+                        hasMeasuredTiming_[k] = 1;
+                    }
                 }
             }
         } else if (hasGpuTimings_ && lastMeasuredTimingsUs_.size() == instCount) {
             const double fallback =
                 elapsedUs(gpuBatchWallStart, wallEnd) / static_cast<double>(inFlightGpuInsts.size());
             for (const size_t k : inFlightGpuInsts)
-                timingsUs[k] = lastMeasuredTimingsUs_[k] > 0.0 ? lastMeasuredTimingsUs_[k] : fallback;
+                timingsUs[k] = hasMeasuredTiming_[k] ? lastMeasuredTimingsUs_[k] : fallback;
         } else {
             const double perInst = elapsedUs(gpuBatchWallStart, wallEnd) / static_cast<double>(inFlightGpuInsts.size());
             for (const size_t k : inFlightGpuInsts) timingsUs[k] = perInst;
@@ -388,48 +436,50 @@ void Program::run() {
         const auto t0 = std::chrono::steady_clock::now();
         const auto& inst = program_.instructions[idx];
         const Name& fieldName = *inst.copyField;
-        const auto srcSnap = resolveSnapshot(fieldName.field, inst.part, inst.copyProducer);
+        auto& versions = table_.field(fieldName.field, inst.part);
+        Transfer::DomainAPI& srcDomain = (inst.fromDevice == 1u) ? gpu_->memory : cpuMemory_;
+        const auto srcSnap = resolveSnapshot(fieldName.field, inst.part, inst.copyProducer, srcDomain);
 
-        if (inst.fromDevice == 0u && inst.device == 1u) {
-            if (!gpu_) throw Error("Copy to gpu0 without a GPU target");
-            const auto srcRead = srcSnap.read();
-            const auto srcBytes = Transfer::Cpu::map(srcRead);
-            auto dstWrite = acquireCopyBuffer(1u, fieldName.field, inst.part, srcSnap.layout());
-            writeCpuBytesToGpu(gpu_->device, Transfer::Wgpu::buffer(dstWrite), srcBytes);
-            gpuHeaderCache_.erase(Transfer::Wgpu::buffer(dstWrite).native());
-            auto gpuSnap = Transfer::Candidate{srcSnap, std::move(dstWrite)}.seal();
-            copiedLeases[idx].emplace(gpuSnap.read());
-        } else if (inst.fromDevice == 1u && inst.device == 0u) {
-            if (!gpu_) throw Error("Copy from gpu0 without a GPU target");
-            const auto srcRead = srcSnap.read();
-            auto& srcBuf = const_cast<::Wgpu::Buffer&>(Transfer::Wgpu::buffer(srcRead));
-            const uint64_t logical = srcSnap.layout().bytes;
-            const auto fieldId = table_.find(fieldName.field);
-            const auto readIntoCpu = [&](Transfer::WriteLease& write) {
+        if (inst.fromDevice == inst.device) {
+            copiedLeases[idx].emplace(srcSnap.read());
+        } else {
+            if ((inst.fromDevice == 1u || inst.device == 1u) && !gpu_)
+                throw Error("GPU Copy instruction '{}' without a GPU target", fieldName.text);
+            Transfer::DomainAPI& dstDomain = (inst.device == 1u) ? gpu_->memory : cpuMemory_;
+            auto dstWrite = versions.write(dstDomain);
+            if (!dstWrite)
+                throw Error("no free {} buffer for field '{}' of part {}", inst.device == 1u ? "GPU" : "CPU",
+                            fieldName.text, inst.part);
+
+            if (inst.fromDevice == 0u && inst.device == 1u) {
+                const auto srcRead = srcSnap.read();
+                const auto srcBytes = Transfer::Cpu::map(srcRead);
+                writeCpuBytesToGpu(gpu_->device, Transfer::Wgpu::buffer(*dstWrite), srcBytes);
+                gpuHeaderCache_.erase(Transfer::Wgpu::buffer(*dstWrite).native());
+            } else if (inst.fromDevice == 1u && inst.device == 0u) {
+                const auto srcRead = srcSnap.read();
+                auto& srcBuf = const_cast<::Wgpu::Buffer&>(Transfer::Wgpu::buffer(srcRead));
+                const uint64_t logical = srcSnap.layout().bytes;
+                const auto fieldId = table_.find(fieldName.field);
                 if (fieldId) {
                     const auto& schema = table_.schema(*fieldId);
-                    readGpuBytesToCpu(gpu_->device, srcBuf, schema.header(), Transfer::Cpu::map(write));
-                    Data::Cpu::columns(write, schema).setRows(table_.rows(inst.part));
+                    readGpuBytesToCpu(gpu_->device, srcBuf, schema.header(), Transfer::Cpu::map(*dstWrite));
+                    Data::Cpu::columns(*dstWrite, schema).setRows(table_.rows(inst.part));
                 } else {
-                    readGpuBytesToCpu(gpu_->device, srcBuf, logical, Transfer::Cpu::map(write));
+                    readGpuBytesToCpu(gpu_->device, srcBuf, logical, Transfer::Cpu::map(*dstWrite));
                 }
-            };
+            } else {
+                throw Error("unsupported Copy direction {} -> {}", inst.fromDevice, inst.device);
+            }
+
             if (inst.publishCopy) {
-                auto& versions = table_.field(fieldName.field, inst.part);
-                auto write = versions.write(cpuMemory_);
-                if (!write)
-                    throw Error("no free CPU buffer to publish field '{}' of part {}", fieldName.text, inst.part);
-                readIntoCpu(*write);
-                auto pubSnap = versions.publish(std::move(*write));
+                auto pubSnap = versions.publish(std::move(*dstWrite));
                 if (remainingUses.contains({uint32_t(idx), fieldName.field})) copiedLeases[idx].emplace(pubSnap.read());
             } else {
-                auto dstWrite = acquireCopyBuffer(0u, fieldName.field, inst.part, srcSnap.layout());
-                readIntoCpu(dstWrite);
-                auto cpuSnap = Transfer::Candidate{srcSnap, std::move(dstWrite)}.seal();
-                copiedLeases[idx].emplace(cpuSnap.read());
+                auto cachedSnap = versions.place(srcSnap, std::move(*dstWrite));
+                if (remainingUses.contains({uint32_t(idx), fieldName.field}))
+                    copiedLeases[idx].emplace(cachedSnap.read());
             }
-        } else {
-            copiedLeases[idx].emplace(srcSnap.read());
         }
 
         const auto t1 = std::chrono::steady_clock::now();
@@ -455,8 +505,8 @@ void Program::run() {
                 program_.instructions[input.producer].kind == InstructionKind::Copy) {
                 io.input(input.name.tag, input.part, *copiedLeases[input.producer], table_.rows(input.part));
             } else {
-                const auto& lease =
-                    reads.emplace_back(resolveSnapshot(input.name.field, input.part, input.producer).read());
+                const auto& lease = reads.emplace_back(
+                    resolveSnapshot(input.name.field, input.part, input.producer, cpuMemory_).read());
                 io.input(input.name.tag, input.part, lease, table_.rows(input.part));
             }
         }
@@ -480,7 +530,7 @@ void Program::run() {
         releaseConsumedOne(idx);
     };
 
-    const auto runBarrier = [&](size_t idx) {
+    const auto runOpaque = [&](size_t idx) {
         const auto t0 = std::chrono::steady_clock::now();
         const auto& inst = program_.instructions[idx];
         stages_[inst.stage].opaque->run();
@@ -505,7 +555,9 @@ void Program::run() {
             drainedGpuFeeders = false;
             for (size_t idx = 0; idx < instCount; ++idx) {
                 const auto kind = program_.instructions[idx].kind;
-                if (kind == InstructionKind::Barrier || !feedsGpu_[idx] || !isReadyHost(idx)) continue;
+                if (kind == InstructionKind::Barrier || kind == InstructionKind::Publish || !feedsGpu_[idx] ||
+                    !isReadyHost(idx))
+                    continue;
                 if (kind == InstructionKind::Copy)
                     runHostCopy(idx);
                 else
@@ -562,7 +614,7 @@ void Program::run() {
                                      table_.rows(input.part));
                         } else {
                             const auto& lease = inFlightGpuPins.emplace_back(
-                                resolveSnapshot(input.name.field, input.part, input.producer).read());
+                                resolveSnapshot(input.name.field, input.part, input.producer, gpu_->memory).read());
                             io.input(input.name.tag, input.part, lease, table_.rows(input.part));
                         }
                     }
@@ -611,14 +663,17 @@ void Program::run() {
             }
         }
         if (nextHost) {
-            if (program_.instructions[*nextHost].kind == InstructionKind::Copy)
+            const auto kind = program_.instructions[*nextHost].kind;
+            if (kind == InstructionKind::Copy)
                 runHostCopy(*nextHost);
+            else if (kind == InstructionKind::Publish)
+                runOpaque(*nextHost);
             else
                 runCpuStage(*nextHost);
             continue;
         }
         if (nextBarrier) {
-            runBarrier(*nextBarrier);
+            runOpaque(*nextBarrier);
             continue;
         }
 

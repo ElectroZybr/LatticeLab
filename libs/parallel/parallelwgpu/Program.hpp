@@ -2,12 +2,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
-#include <tuple>
 #include <typeindex>
 #include <unordered_map>
 #include <utility>
@@ -19,7 +20,6 @@
 #include <parallel/ProgramTables.hpp>
 #include <parallelcpu/Kernel.hpp>
 #include <tasks/Team.hpp>
-#include <transfer/BufferPool.hpp>
 #include <wgpu/Device.hpp>
 #include <wgpu/Timer.hpp>
 
@@ -27,7 +27,7 @@
 
 namespace Parallel::Hybrid {
 
-/// Стадия гибридной программы шага: модель и ядра (CPU / WGPU) или непрозрачная стадия-барьер.
+/// Стадия гибридной программы шага: модель и ядра (CPU / WGPU) или непрозрачная стадия-барьер / публикация.
 struct Stage {
     std::string name;
     StageModelAPI* model = nullptr;
@@ -36,6 +36,8 @@ struct Stage {
     Lattice::PipelineAPI* opaque = nullptr;
     /// Поля, которые непрозрачная стадия-барьер требует в памяти cpu0 (публикуются через Copy перед барьером).
     std::vector<Name> barrierReads;
+    /// Поля, которые точка публикации читает напрямую в их текущем домене (без Copy и глобального барьера).
+    std::vector<Name> publishReads;
 };
 
 /// Целевое GPU-устройство и его домен памяти.
@@ -57,7 +59,10 @@ public:
 
     ~Program() override;
 
+    using Rebalancer = std::function<void(std::span<const PlacementRule>, std::span<const std::string>)>;
+
     void setStages(std::vector<Stage> stages);
+    void setRebalancer(Rebalancer rebalancer);
     void run() override;
     void cancel();
     void close();
@@ -66,12 +71,9 @@ public:
     std::vector<std::string> deviceNames() const;
 
 private:
-    using CopyPoolKey = std::tuple<uint32_t, std::type_index, uint32_t>;
-
-    DomainMap collectInitialDomains();
-    void rebuildLocked(const DomainMap& initialDomains, uint64_t placementVersion);
-    Transfer::WriteLease acquireCopyBuffer(uint32_t device, std::type_index field, uint32_t part,
-                                           Transfer::Layout layout);
+    void computeStageNamesLocked();
+    BuildContext collectBuildContext();
+    void rebuildLocked(const BuildContext& context, uint64_t placementVersion);
     void ensureGpuHeader(std::type_index fieldType, uint32_t part, Transfer::WriteLease& gpuWrite);
 
     Data::Table& table_;
@@ -80,20 +82,21 @@ private:
     std::optional<GpuTarget> gpu_;
     const PlacementTable* placement_ = nullptr;
     ProgramTable* programTable_ = nullptr;
+    Rebalancer rebalancer_;
 
     std::mutex mutex_;
     std::vector<Stage> stages_;
     std::vector<std::string> stageNames_;
     bool stale_ = true;
     uint64_t builtPlacementVersion_ = 0;
-    DomainMap builtInitialDomains_;
+    BuildContext builtContext_;
     ::Parallel::Program program_;
     std::vector<std::vector<uint32_t>> dependents_;
     std::vector<bool> feedsGpu_;
-    std::map<CopyPoolKey, std::unique_ptr<Transfer::BufferPool>> copyPools_;
     std::unique_ptr<::Wgpu::Timer> gpuTimer_;
     std::unordered_map<WGPUBuffer, std::pair<uint64_t, size_t>> gpuHeaderCache_;
     std::vector<double> lastMeasuredTimingsUs_;
+    std::vector<uint8_t> hasMeasuredTiming_;
     std::chrono::steady_clock::time_point lastGpuMeasureAt_{};
     bool hasGpuTimings_ = false;
     std::atomic<bool> cancelled_{false};

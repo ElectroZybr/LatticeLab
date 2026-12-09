@@ -341,4 +341,49 @@ TEST(Transfer_versions_move_only_the_requested_version, Lattice::Fixture) {
     positions.close();
     REQUIRE((positions.idle()));
 }
+
+TEST(Transfer_versions_placeAndResidentCache, Lattice::Fixture) {
+    InlineExecutor executor;
+    Cpu::Domain host{Host, executor}, other{DomainId{9}, executor};
+    Versions field{Dataset, {64}, {.buffers = 2}};
+    const auto v1 = versionOf(field, host, std::byte{3});
+    REQUIRE(field.resident(v1, host), "writer domain always holds its published snapshot");
+    REQUIRE(!field.resident(v1, other), "other domain has no resident copy yet");
+    REQUIRE(!field.find(v1, other).has_value());
+
+    {
+        auto write = field.write(other);
+        REQUIRE(write.has_value());
+        std::ranges::copy(Cpu::map(v1.read()), Cpu::map(*write).begin());
+        const auto placed1 = field.place(v1, std::move(*write));
+        REQUIRE(placed1.stamp() == v1.stamp());
+        REQUIRE(placed1.domain() == DomainId{9});
+        REQUIRE(field.resident(v1, other));
+        const auto found = field.find(v1, other);
+        REQUIRE((found && found->stamp() == v1.stamp() && found->domain() == DomainId{9}));
+        const auto cachedDelivery = field.read(v1, other);
+        REQUIRE((cachedDelivery.completion().status() == Completion::Status::Ready &&
+                 cachedDelivery.read().stamp() == v1.stamp() && field.stats().copiedBytes == 0),
+                "read() uses placed resident copy with zero extra copies");
+    }
+
+    const auto v2 = versionOf(field, host, std::byte{4});
+    REQUIRE(!field.resident(v2, other), "stale cached copy for v1 must not satisfy v2");
+    auto write2 = field.write(other);
+    REQUIRE(write2.has_value());
+    std::ranges::copy(Cpu::map(v2.read()), Cpu::map(*write2).begin());
+    const auto placed2 = field.place(v2, std::move(*write2));
+    REQUIRE((field.resident(v2, other) && !field.resident(v1, other)));
+
+    // Old buffer from placed1 was released back to pool when placed2 replaced it; another write succeeds.
+    auto write3 = field.write(other);
+    REQUIRE(write3.has_value(), "replaced cached snapshot returned its buffer to the pool");
+    (void)placed2;
+    write3.reset();
+
+    field.relayout({128});
+    REQUIRE(!field.resident(v2, other), "relayout invalidates cached domain copies");
+    field.close();
+    REQUIRE(field.idle());
+}
 }

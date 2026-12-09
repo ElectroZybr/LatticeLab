@@ -29,8 +29,42 @@ Snapshot Versions::publish(WriteLease write, Completion produced) {
 }
 
 Delivery Versions::read(const Snapshot& version, DomainAPI& domain) {
-    if (version.domain() == domain.provider().domain()) return Delivery{version};
+    if (auto local = find(version, domain)) return Delivery{std::move(*local)};
     return Delivery{reader(version, domain).link->request(version)};
+}
+
+bool Versions::resident(const Snapshot& version, DomainAPI& domain) const { return find(version, domain).has_value(); }
+
+std::optional<Snapshot> Versions::find(const Snapshot& version, DomainAPI& domain) const {
+    const DomainId target = domain.provider().domain();
+    if (version.domain() == target) return version;
+    {
+        std::lock_guard lock(cacheMutex_);
+        for (const auto& [dom, snap] : cached_) {
+            if (dom == target && snap.stamp() == version.stamp()) return snap;
+        }
+    }
+    for (const auto& reader : readers_) {
+        if (reader.to != target) continue;
+        if (auto current = reader.replica->latest(); current && current->stamp() == version.stamp()) return *current;
+    }
+    return std::nullopt;
+}
+
+Snapshot Versions::place(const Snapshot& sourceVersion, WriteLease dstWrite) {
+    if (sourceVersion.stamp().dataset != source_.dataset())
+        throw Lattice::Exception<Versions>("cannot place snapshot of another dataset");
+    Snapshot placed = Candidate{sourceVersion, std::move(dstWrite)}.seal();
+    const DomainId target = placed.domain();
+    std::lock_guard lock(cacheMutex_);
+    for (auto& [dom, snap] : cached_) {
+        if (dom == target) {
+            snap = placed;
+            return placed;
+        }
+    }
+    cached_.emplace_back(target, placed);
+    return placed;
 }
 
 Versions::Reader& Versions::reader(const Snapshot& version, DomainAPI& to) {
@@ -53,6 +87,10 @@ Versions::Reader& Versions::reader(const Snapshot& version, DomainAPI& to) {
 }
 
 void Versions::relayout(Layout layout) {
+    {
+        std::lock_guard lock(cacheMutex_);
+        cached_.clear();
+    }
     layout_ = layout;
     writers_.clear();
 }
@@ -69,6 +107,10 @@ TransferStats Versions::stats() const {
 }
 
 void Versions::close() {
+    {
+        std::lock_guard lock(cacheMutex_);
+        cached_.clear();
+    }
     for (auto& reader : readers_) reader.link->close();
     source_.close();
 }

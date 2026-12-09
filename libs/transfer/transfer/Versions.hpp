@@ -1,7 +1,9 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "BufferPool.hpp"
@@ -45,6 +47,12 @@ public:
     Snapshot publish(WriteLease write, Completion produced = {});
     /// Версия `version` в домене читателя; без копии, если она там записана.
     Delivery read(const Snapshot& version, DomainAPI& domain);
+    /// Есть ли точный снимок `version` в домене `domain` (владельцем, в Replica или в кэше place()).
+    bool resident(const Snapshot& version, DomainAPI& domain) const;
+    /// Точный снимок `version` в домене `domain`, если он уже там размещён; иначе пусто.
+    std::optional<Snapshot> find(const Snapshot& version, DomainAPI& domain) const;
+    /// Закрепляет внешне скопированную версию `sourceVersion` в буфере `dstWrite` для повторных чтений.
+    Snapshot place(const Snapshot& sourceVersion, WriteLease dstWrite);
 
     /// Новая раскладка следующих версий (ёмкость, колонки); прежние версии живут в своей.
     void relayout(Layout layout);
@@ -73,8 +81,10 @@ private:
     Layout layout_;
     PoolLimits limits_;
     Source source_;
+    mutable std::mutex cacheMutex_;
     std::vector<Writer> writers_;
     std::vector<Reader> readers_;
+    std::vector<std::pair<DomainId, Snapshot>> cached_;
 };
 
 }

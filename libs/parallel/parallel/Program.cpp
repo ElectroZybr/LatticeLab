@@ -15,8 +15,19 @@ void normalizeAfter(std::vector<uint32_t>& after) {
 
 } // namespace
 
-Program build(std::span<const StageBuildSpec> stages, size_t parts, const DomainMap& initialDomains) {
+Program build(std::span<const StageBuildSpec> stages, size_t parts, const BuildContext& context) {
     Program program{.parts = parts};
+    std::vector<uint32_t> activeParts;
+    if (context.activeParts.empty()) {
+        activeParts.reserve(parts);
+        for (uint32_t part = 0; part < parts; ++part) activeParts.push_back(part);
+    } else {
+        activeParts.reserve(context.activeParts.size());
+        for (const uint32_t part : context.activeParts)
+            if (part < parts) activeParts.push_back(part);
+        normalizeAfter(activeParts);
+    }
+
     std::map<FieldPartKey, uint32_t> written;
     std::map<FieldPartKey, uint32_t> writtenDevice;
     using CopyKey = std::tuple<std::type_index, uint32_t, uint32_t, uint32_t>;
@@ -24,10 +35,21 @@ Program build(std::span<const StageBuildSpec> stages, size_t parts, const Domain
     std::optional<uint32_t> fence;
     std::vector<uint32_t> since; // инструкции после последнего барьера
 
+    const auto startSourceDevice = [&](const FieldPartKey& key) -> uint32_t {
+        if (const auto it = context.resident.find(key); it != context.resident.end() && !it->second.empty())
+            return it->second.front();
+        return 0u;
+    };
+
+    const auto isResidentAtStart = [&](const FieldPartKey& key, uint32_t device) -> bool {
+        if (const auto it = context.resident.find(key); it != context.resident.end() && !it->second.empty())
+            return std::ranges::find(it->second, device) != it->second.end();
+        return device == 0u;
+    };
+
     const auto domainOf = [&](const FieldPartKey& key) -> uint32_t {
         if (const auto it = writtenDevice.find(key); it != writtenDevice.end()) return it->second;
-        if (const auto it = initialDomains.find(key); it != initialDomains.end()) return it->second;
-        return 0;
+        return startSourceDevice(key);
     };
 
     const auto ensureCopy = [&](uint32_t currentStage, const Name& fieldName, uint32_t part, uint32_t origProducer,
@@ -69,16 +91,43 @@ Program build(std::span<const StageBuildSpec> stages, size_t parts, const Domain
 
     for (uint32_t stage = 0; stage < stages.size(); ++stage) {
         const auto& spec = stages[stage];
-        if (!spec.access) {
-            for (const auto& read : spec.barrierReads) {
-                for (uint32_t part = 0; part < parts; ++part) {
+        if (!spec.access && !spec.publishReads.empty()) {
+            Instruction pub{.kind = InstructionKind::Publish, .stage = stage, .part = 0, .barrier = false};
+            std::optional<uint32_t> commonDevice;
+            bool mixedDevices = false;
+            for (const auto& read : spec.publishReads) {
+                for (const uint32_t part : activeParts) {
                     const FieldPartKey key{read.field, part};
                     const auto producerIt = written.find(key);
                     const uint32_t origProducer =
                         (read.stepStart || producerIt == written.end()) ? Input::StepStart : producerIt->second;
-                    const uint32_t srcDevice = (origProducer == Input::StepStart)
-                                                   ? (initialDomains.contains(key) ? initialDomains.at(key) : 0u)
-                                                   : domainOf(key);
+                    const uint32_t dev = (origProducer == Input::StepStart) ? startSourceDevice(key) : domainOf(key);
+                    if (!commonDevice)
+                        commonDevice = dev;
+                    else if (*commonDevice != dev)
+                        mixedDevices = true;
+                    pub.inputs.push_back({read, part, origProducer});
+                    if (origProducer != Input::StepStart) pub.after.push_back(origProducer);
+                }
+            }
+            if (fence) pub.after.push_back(*fence);
+            normalizeAfter(pub.after);
+            pub.device = mixedDevices ? Instruction::AnyDevice : commonDevice.value_or(spec.barrierDevice);
+            const auto pubIdx = uint32_t(program.instructions.size());
+            since.push_back(pubIdx);
+            program.instructions.push_back(std::move(pub));
+            continue;
+        }
+        if (!spec.access) {
+            for (const auto& read : spec.barrierReads) {
+                for (const uint32_t part : activeParts) {
+                    const FieldPartKey key{read.field, part};
+                    const auto producerIt = written.find(key);
+                    const uint32_t origProducer =
+                        (read.stepStart || producerIt == written.end()) ? Input::StepStart : producerIt->second;
+                    if (origProducer == Input::StepStart && isResidentAtStart(key, spec.barrierDevice)) continue;
+                    const uint32_t srcDevice =
+                        (origProducer == Input::StepStart) ? startSourceDevice(key) : domainOf(key);
                     (void)ensureCopy(stage, read, part, origProducer, srcDevice, spec.barrierDevice, true);
                 }
             }
@@ -102,31 +151,50 @@ Program build(std::span<const StageBuildSpec> stages, size_t parts, const Domain
         };
 
         // Pass 1: resolve inputs and emit deduplicated Copy instructions before stage runs.
-        std::vector<std::vector<Input>> resolvedInputs(parts);
-        for (uint32_t part = 0; part < parts; ++part) {
+        std::map<uint32_t, std::vector<Input>> resolvedInputs;
+        for (const uint32_t part : activeParts) {
             const uint32_t dstDevice = partDevice(part);
+            auto& inputs = resolvedInputs[part];
             for (const auto& read : access.reads) {
                 const bool own = read.stepStart || access.reach == Reach::Rows ||
                                  std::ranges::find(access.writes, read.field,
                                                    [](const Name& name) { return name.field; }) != access.writes.end();
-                for (uint32_t from = own ? part : 0; from < (own ? part + 1 : parts); ++from) {
+                if (own) {
+                    const FieldPartKey key{read.field, part};
+                    const auto producerIt = written.find(key);
+                    const uint32_t origProducer =
+                        (read.stepStart || producerIt == written.end()) ? Input::StepStart : producerIt->second;
+                    uint32_t actualProducer = origProducer;
+                    if (origProducer == Input::StepStart) {
+                        if (!isResidentAtStart(key, dstDevice))
+                            actualProducer =
+                                ensureCopy(stage, read, part, origProducer, startSourceDevice(key), dstDevice, false);
+                    } else {
+                        actualProducer = ensureCopy(stage, read, part, origProducer, domainOf(key), dstDevice, false);
+                    }
+                    inputs.push_back({read, part, actualProducer});
+                    continue;
+                }
+                for (const uint32_t from : activeParts) {
                     const FieldPartKey key{read.field, from};
                     const auto producerIt = written.find(key);
                     const uint32_t origProducer =
                         (read.stepStart || producerIt == written.end()) ? Input::StepStart : producerIt->second;
-                    const uint32_t srcDevice = (origProducer == Input::StepStart)
-                                                   ? (initialDomains.contains(key) ? initialDomains.at(key) : 0u)
-                                                   : domainOf(key);
-                    const uint32_t actualProducer =
-                        ensureCopy(stage, read, from, origProducer, srcDevice, dstDevice, false);
-                    resolvedInputs[part].push_back({read, from, actualProducer});
+                    uint32_t actualProducer = origProducer;
+                    if (origProducer == Input::StepStart) {
+                        if (!isResidentAtStart(key, dstDevice))
+                            actualProducer =
+                                ensureCopy(stage, read, from, origProducer, startSourceDevice(key), dstDevice, false);
+                    } else {
+                        actualProducer = ensureCopy(stage, read, from, origProducer, domainOf(key), dstDevice, false);
+                    }
+                    inputs.push_back({read, from, actualProducer});
                 }
             }
         }
 
         // Pass 2: group parts stably by device so consecutive GPU parts can batch cleanly.
-        std::vector<uint32_t> order(parts);
-        for (uint32_t part = 0; part < parts; ++part) order[part] = part;
+        std::vector<uint32_t> order = activeParts;
         std::ranges::stable_sort(order, [&](uint32_t a, uint32_t b) { return partDevice(a) < partDevice(b); });
 
         struct Emitted {
@@ -135,7 +203,7 @@ Program build(std::span<const StageBuildSpec> stages, size_t parts, const Domain
             uint32_t device;
         };
         std::vector<Emitted> emitted;
-        emitted.reserve(parts);
+        emitted.reserve(order.size());
         for (const uint32_t part : order) {
             const uint32_t dev = partDevice(part);
             Instruction instruction{.kind = InstructionKind::Run,
@@ -167,11 +235,17 @@ Program build(std::span<const StageBuildSpec> stages, size_t parts, const Domain
     return program;
 }
 
+Program build(std::span<const StageBuildSpec> stages, size_t parts, const DomainMap& initialDomains) {
+    BuildContext context;
+    for (const auto& [key, dev] : initialDomains) context.resident[key] = {dev};
+    return build(stages, parts, context);
+}
+
 Program build(std::span<const std::optional<StageAccess>> stages, size_t parts) {
     std::vector<StageBuildSpec> specs;
     specs.reserve(stages.size());
     for (const auto& stage : stages) specs.push_back({.access = stage});
-    return build(specs, parts, {});
+    return build(specs, parts, BuildContext{});
 }
 
 }

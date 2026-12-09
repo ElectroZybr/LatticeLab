@@ -58,6 +58,19 @@
   background: var(--glass-border);
 }
 
+.inspector-table .table-head-frame {
+  background: transparent;
+  container: table-head / scroll-state;
+}
+
+@container table-head scroll-state(stuck: top) {
+  .table-head-frame > .table-head {
+    background: var(--glass-header);
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    backdrop-filter: blur(var(--glass-blur));
+  }
+}
+
 :is(.titlebar-menu-list, .wgui-context-menu, .floating-panel, .runtime-search-popup, .overlay-bar) {
   background: var(--glass-bg-strong);
   border: 1px solid var(--glass-border);

@@ -28,7 +28,9 @@ void Pairs::record(::Wgpu::CommandList& commands, const Parallel::Wgpu::PartIo& 
     const auto force = io.read<Force>();
     const auto next = io.write<Force>();
     const size_t parts = particles_.parts().count();
+    bool isFirst = true;
     for (size_t part = 0; part < parts; ++part) {
+        if (particles_.rows(part) == 0) continue;
         const auto other = io.read<Pos>(part);
         const Params params{.period = glm::vec3(space.periodic()) * space.size(),
                             .rows = uint32_t(io.rows()),
@@ -37,7 +39,7 @@ void Pairs::record(::Wgpu::CommandList& commands, const Parallel::Wgpu::PartIo& 
                             .capacity = uint32_t(mine.capacity()),
                             .otherRows = uint32_t(other.rows()),
                             .same = part == io.part(),
-                            .first = part == 0,
+                            .first = isFirst ? 1u : 0u,
                             .epsilon = model_.potential.epsilon,
                             .sigma = model_.potential.sigma,
                             .cutoff = model_.potential.cutoff,
@@ -47,6 +49,7 @@ void Pairs::record(::Wgpu::CommandList& commands, const Parallel::Wgpu::PartIo& 
             Data::Wgpu::binding(3, next),
             ::Wgpu::Binding{.binding = 4, .buffer = &params_.write(io.part() * parts + part, params)}};
         kernel_.record(commands, io.rows(), bindings, timer);
+        isFirst = false;
     }
 }
 

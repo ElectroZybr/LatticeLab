@@ -34,8 +34,8 @@
 
 namespace {
 
-// Временно, до генераторов: столько атомов в стольких частях.
-constexpr size_t AtomCount = 1000, Parts = 4;
+// Временно, до генераторов: общее число атомов; число частей — по слотам устройств (1 часть на устройство).
+constexpr size_t AtomCount = 1000;
 
 using Boundaries::Cpu::Domain;
 using Boundaries::Cpu::WallLaws;
@@ -203,6 +203,40 @@ auto composeStep(NodeBuild step, Machine::CpuDevice& host, Machine::GpuDevice* g
     auto program = step.construct<Parallel::Hybrid::Program, PipelineAPI>(atoms->parts(), host.memory(), threads,
                                                                           std::move(gpuTarget), placement.operator->(),
                                                                           programTable.operator->());
+    program->setRebalancer([atomsPtr = atoms.operator->(), &hostMemory = host.memory(),
+                            gpuDevice = gpu ? &gpu->device() : nullptr,
+                            slots = atoms->parts().count()](std::span<const Parallel::PlacementRule> rules,
+                                                            std::span<const std::string> stageNames) {
+        std::vector<uint32_t> targetParts{0u};
+        const auto signatureOf = [&](size_t part) {
+            std::vector<std::string> sig;
+            sig.reserve(stageNames.size());
+            for (const auto& st : stageNames)
+                if (st != "publish") sig.push_back(Parallel::resolvePlacement(rules, st, part, "cpu0"));
+            return sig;
+        };
+        const auto baseSig = signatureOf(0);
+        for (size_t part = 1; part < slots; ++part) {
+            if (signatureOf(part) != baseSig) targetParts.push_back(uint32_t(part));
+        }
+        ClassicMD::RemoteFieldReader remoteReader;
+        if (gpuDevice) {
+            remoteReader = [gpuDevice](const Data::FieldSchema&, const Transfer::Snapshot& snap,
+                                       std::span<std::byte> dst) {
+                const auto lease = snap.read();
+                auto& buf = const_cast<Wgpu::Buffer&>(Transfer::Wgpu::buffer(lease));
+                const uint64_t padded = Transfer::Wgpu::paddedBytes(dst.size());
+                if (dst.size() == padded) {
+                    gpuDevice->readBuffer(buf, 0, dst);
+                } else {
+                    std::vector<std::byte> tmp(padded);
+                    gpuDevice->readBuffer(buf, 0, tmp);
+                    std::memcpy(dst.data(), tmp.data(), dst.size());
+                }
+            };
+        }
+        if (ClassicMD::rebalanceParts(*atomsPtr, hostMemory, targetParts, remoteReader)) atomsPtr->notifyEdited();
+    });
     program.executeOn(commands);
     program.onRetire(&Parallel::Hybrid::Program::cancel);
     return program;
@@ -825,12 +859,13 @@ extern "C" void compose(NodeBuild root) {
     auto data = root.emplace<ClassicMD::AtomData, Data::Rows, Lattice::Table>("data", host->memory());
     data.executeOn(commands);
     Lattice::exportTable(data);
+    const size_t deviceSlots = gpu ? 2u : 1u;
     auto atoms =
-        root.emplace<ClassicMD::Atoms>("atoms", Data::Table::Shape{.parts = Parts, .capacity = AtomCount / Parts});
+        root.emplace<ClassicMD::Atoms>("atoms", Data::Table::Shape{.parts = deviceSlots, .capacity = AtomCount});
     atoms.executeOn(commands);
     auto [space, laws] = composeSpace(root.branch("space"), commands);
     // Временно, до генераторов: атомы не ближе размера атома (σ 0.2) друг к другу.
-    ClassicMD::fillRegion(*atoms, host->memory(), *space, AtomCount, 0.05f, 1.0f, 0.2f);
+    ClassicMD::fillRegion(*atoms, host->memory(), *space, AtomCount, 0.05f, 1.0f, 0.2f, 1, /*activeParts=*/1);
     auto step = composeStep(root.branch("step"), *host, gpu, atoms, data, space, laws, threads, commands);
     auto* atomsPtr = atoms.operator->();
     auto* queuePtr = commands.operator->();
@@ -899,13 +934,23 @@ void configureProgram(const NodeConfigure& root) {
     for (auto [program, node] : root.collectNodes<Parallel::Hybrid::Program>()) {
         std::vector<Parallel::Hybrid::Stage> stages;
         appendStages(node, root, stages);
+        std::vector<Parallel::Name> publishReads;
+        for (auto* childPipeline : node.collect<PipelineAPI>()) {
+            const auto* stageReader = dynamic_cast<const Parallel::StageAPI*>(childPipeline);
+            if (!stageReader) continue;
+            for (const auto& name : stageReader->access().reads) {
+                if (std::ranges::find(publishReads, name.field, &Parallel::Name::field) == publishReads.end())
+                    publishReads.push_back(name);
+            }
+        }
         for (auto* opaque : node.children<PipelineAPI>())
             stages.push_back({.name = "publish",
                               .model = nullptr,
                               .cpu = nullptr,
                               .gpu = nullptr,
                               .opaque = opaque,
-                              .barrierReads = {}});
+                              .barrierReads = {},
+                              .publishReads = publishReads});
         program->setStages(std::move(stages));
     }
 }

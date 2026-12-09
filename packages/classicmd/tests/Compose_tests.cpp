@@ -93,16 +93,16 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
             "without the service the steps run at once");
     nodes.ops.maintain();
     REQUIRE((before && published() && published() != before), "a step publishes the particles");
-    REQUIRE((program->program().instructions.size() == 6 * 4 + 1 && program->program().instructions.back().barrier),
-            "the program: two halves of Verlet, wrap, two walls, pairs — over four parts, then publication");
+    REQUIRE((program->program().instructions.size() == 6 + 1 &&
+             program->program().instructions.back().kind == Parallel::InstructionKind::Publish),
+            "the program: two halves of Verlet, wrap, two walls, pairs — on 1 active BSP part, then publication");
     const auto writes = [&](size_t instruction) {
         std::vector<std::string_view> names;
         for (const auto& name : program->program().instructions[instruction].outputs) names.push_back(name.text);
         return names;
     };
     REQUIRE((writes(0) == std::vector<std::string_view>{"Pos", "Force"} &&
-             writes(4 * 4) == std::vector<std::string_view>{"Force"} &&
-             writes(5 * 4) == std::vector<std::string_view>{"Vel"}),
+             writes(4) == std::vector<std::string_view>{"Force"} && writes(5) == std::vector<std::string_view>{"Vel"}),
             "the first half first, pairs before the second half, the second half last");
 
     const auto atomsNode = nodes.registry.find("atoms", branch, runtime.blueprints.id<ClassicMD::Atoms>());
@@ -117,14 +117,14 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
              cols.back().get<Object>().at("name").get<std::string>() == "DataId"));
     const auto window = callAtoms("rows", {Value{int64_t{248}}, Value{int64_t{5}}}).get<Object>();
     REQUIRE((window.at("total").get<int64_t>() == 1000 && window.at("rows").get<Array>().size() == 5));
-    const auto beforeEdit = published(1);
+    const auto beforeEdit = published(0);
     {
         ActionContext ctx{atomsNode};
         const std::vector<Value> args{Value{int64_t{251}}, Value{"x"}, Value{1.25}};
         nodes.exports.invoke(nodes.exports.find(atomsNode, "set"), ctx, args);
     }
     nodes.ops.maintain();
-    REQUIRE((published(1) && published(1) != beforeEdit), "editing an atom publishes immediately without stepping");
+    REQUIRE((published(0) && published(0) != beforeEdit), "editing an atom publishes immediately without stepping");
     const auto edited = callAtoms("rows", {Value{int64_t{251}}, Value{int64_t{1}}}).get<Object>();
     REQUIRE(edited.at("rows").get<Array>()[0].get<Array>()[0].get<double>() == 1.25);
 
@@ -144,8 +144,8 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     CHECK(linkedStep == 7.0);
     CHECK(nodes.exports.value<double>(simTimeId) > initialSimTime);
 
-    // Edit placement to place `lj` on gpu0 for parts 0..1, run 2 steps and inspect program table.
-    REQUIRE((progTable->rows() == 25), "program table reflects all 25 pure-CPU instructions");
+    // Edit placement to place `lj` on gpu0 for part 1: dynamically rebalances atoms across parts 0..1.
+    REQUIRE((progTable->rows() == 7), "program table reflects all 7 pure-CPU BSP instructions");
     {
         ActionContext ctx{placementNode};
         const std::vector<Value> emptyArgs;
@@ -157,7 +157,7 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
         nodes.exports.invoke(nodes.exports.find(placementNode, "set"), ctx, args);
     };
     setPlacement(1, "stage", "lj");
-    setPlacement(1, "parts", "0..1");
+    setPlacement(1, "parts", "1");
     setPlacement(1, "device", "gpu0");
     const auto beforeHybrid = published(0);
     const auto hybridJob = runSteps(2);
@@ -174,8 +174,8 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     REQUIRE((sawCopy && sawGpuRun), "hybrid placement generated Copy and GPU Run instructions");
     REQUIRE((progTable->rows() == program->program().instructions.size()));
 
-    // Switching integrator Verlet -> KDK rebuilds the step while preserving `interactions` under `step`.
-    // Step 1 pulls Force(0..1) back from gpu0 to cpu0; step 2 settles to the 25 pure-CPU instructions.
+    // Switching integrator Verlet -> KDK rebuilds the step while preserving `interactions` under `step`,
+    // and collapsing placement back to all-CPU merges atoms back to 1 BSP part (7 instructions).
     setPlacement(1, "device", "cpu0");
     REQUIRE((nodes.choices.select(slot, "KDK")), "KDK is an implementation of the slot");
     nodes.ops.maintain();
@@ -183,7 +183,7 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
             "interactions node stays intact across integrator replacement");
     REQUIRE((runSteps(1).completion().status() == Async::Completion::Status::Ready));
     REQUIRE((runSteps(1).completion().status() == Async::Completion::Status::Ready));
-    REQUIRE((program->program().instructions.size() == 6 * 4 + 1), "KDK program rebuilds cleanly");
+    REQUIRE((program->program().instructions.size() == 6 + 1), "KDK program rebuilds and collapses back to 7 BSP rows");
 
     nodes.ops.destroyBranch(root);
 }

@@ -357,3 +357,55 @@ TEST(Parallel_placement_and_program_tables, Lattice::Fixture) {
              rangeTable.cell(7, 0).get<std::string>() == "0..2, 5, 7..8"),
             "non-contiguous runs stay comma-separated");
 }
+
+TEST(Parallel_build_supports_resident_sets_active_parts_and_publish_kind, Lattice::Fixture) {
+    const std::vector<Parallel::StageBuildSpec> specs{
+        {.name = "drift",
+         .access = access(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),
+         .partDevices = {1, 0}},
+        {.name = "measure",
+         .access = access(Parallel::fields<Pos>(), Parallel::fields<Vel>(), Parallel::Reach::All),
+         .partDevices = {1, 0}},
+        {.name = "publish", .access = std::nullopt, .publishReads = Parallel::fields<Pos>()},
+        {.name = "damp", .access = access(Parallel::fields<Vel>(), Parallel::fields<Vel>()), .partDevices = {1, 0}},
+    };
+    Parallel::BuildContext ctx;
+    // Pos(p0) and Vel(p0) are already resident in both cpu0 and gpu0 (0, 1).
+    ctx.resident[Parallel::FieldPartKey{typeid(Pos), 0}] = {0, 1};
+    ctx.resident[Parallel::FieldPartKey{typeid(Vel), 0}] = {0, 1};
+    ctx.activeParts = {0}; // part 1 inactive (empty): completely omitted from Run, Reach::All and Publish!
+
+    const auto prog = Parallel::build(specs, 2, ctx);
+    REQUIRE(prog.instructions.size() == 4, "zero copies + 2 runs (drift, measure) + 1 publish + 1 run (damp)");
+    REQUIRE(prog.instructions[0].kind == Parallel::InstructionKind::Run);
+    REQUIRE(prog.instructions[0].part == 0 && prog.instructions[0].device == 1);
+    REQUIRE(prog.instructions[1].inputs.size() == 1 && prog.instructions[1].inputs[0].part == 0,
+            "Reach::All skips inactive part 1");
+    REQUIRE(prog.instructions[2].kind == Parallel::InstructionKind::Publish);
+    REQUIRE(prog.instructions[2].device == 1 && prog.instructions[2].after == std::vector<uint32_t>{0},
+            "Publish depends directly on drift (Pos producer) without a global barrier");
+    REQUIRE(prog.instructions[3].kind == Parallel::InstructionKind::Run &&
+                prog.instructions[3].after == std::vector<uint32_t>{1},
+            "Publish does not act as a fence blocking damp");
+
+    // Multi-device Publish gets AnyDevice when published parts reside on different devices.
+    Parallel::BuildContext twoPartCtx;
+    twoPartCtx.resident[Parallel::FieldPartKey{typeid(Pos), 0}] = {0, 1};
+    twoPartCtx.resident[Parallel::FieldPartKey{typeid(Pos), 1}] = {0};
+    twoPartCtx.resident[Parallel::FieldPartKey{typeid(Vel), 0}] = {0, 1};
+    twoPartCtx.resident[Parallel::FieldPartKey{typeid(Vel), 1}] = {0};
+    twoPartCtx.activeParts = {0, 1};
+    const auto splitProg = Parallel::build(specs, 2, twoPartCtx);
+    const auto pubIt =
+        std::ranges::find(splitProg.instructions, Parallel::InstructionKind::Publish, &Parallel::Instruction::kind);
+    REQUIRE(pubIt != splitProg.instructions.end() && pubIt->device == Parallel::Instruction::AnyDevice,
+            "Publish spanning gpu0 and cpu0 uses AnyDevice");
+
+    const std::vector<std::string> stageNames{"drift", "measure", "publish", "damp"};
+    const std::vector<std::string> devNames{"cpu0", "gpu0"};
+    Parallel::ProgramTable table;
+    table.update(splitProg, stageNames, devNames);
+    const auto rowIdx = static_cast<size_t>(std::distance(splitProg.instructions.begin(), pubIt));
+    REQUIRE(table.cell(1, rowIdx).get<std::string>() == "publish");
+    REQUIRE(table.cell(4, rowIdx).get<std::string>() == "any");
+}

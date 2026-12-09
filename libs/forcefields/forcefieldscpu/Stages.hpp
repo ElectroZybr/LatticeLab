@@ -38,6 +38,10 @@ public:
         Data::carry(force, io.read<Force>(), begin, end);
         std::vector<Positions> parts;
         for (size_t part = 0; part < particles_.parts().count(); ++part) {
+            if (particles_.rows(part) == 0) {
+                parts.push_back({});
+                continue;
+            }
             const auto pos = io.read<Pos>(part);
             parts.push_back({pos.column<Pos::X>(), pos.column<Pos::Y>(), pos.column<Pos::Z>()});
         }
