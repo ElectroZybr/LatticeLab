@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -8,6 +9,8 @@
 #include <string>
 #include <tuple>
 #include <typeindex>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <Lattice/kernel/PipelineAPI.hpp>
@@ -18,6 +21,7 @@
 #include <tasks/Team.hpp>
 #include <transfer/BufferPool.hpp>
 #include <wgpu/Device.hpp>
+#include <wgpu/Timer.hpp>
 
 #include "Kernel.hpp"
 
@@ -68,6 +72,7 @@ private:
     void rebuildLocked(const DomainMap& initialDomains, uint64_t placementVersion);
     Transfer::WriteLease acquireCopyBuffer(uint32_t device, std::type_index field, uint32_t part,
                                            Transfer::Layout layout);
+    void ensureGpuHeader(std::type_index fieldType, uint32_t part, Transfer::WriteLease& gpuWrite);
 
     Data::Table& table_;
     Transfer::DomainAPI& cpuMemory_;
@@ -83,7 +88,14 @@ private:
     uint64_t builtPlacementVersion_ = 0;
     DomainMap builtInitialDomains_;
     ::Parallel::Program program_;
+    std::vector<std::vector<uint32_t>> dependents_;
+    std::vector<bool> feedsGpu_;
     std::map<CopyPoolKey, std::unique_ptr<Transfer::BufferPool>> copyPools_;
+    std::unique_ptr<::Wgpu::Timer> gpuTimer_;
+    std::unordered_map<WGPUBuffer, std::pair<uint64_t, size_t>> gpuHeaderCache_;
+    std::vector<double> lastMeasuredTimingsUs_;
+    std::chrono::steady_clock::time_point lastGpuMeasureAt_{};
+    bool hasGpuTimings_ = false;
     std::atomic<bool> cancelled_{false};
 };
 

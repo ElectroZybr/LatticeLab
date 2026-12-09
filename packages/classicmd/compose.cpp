@@ -905,7 +905,7 @@ void configureProgram(const NodeConfigure& root) {
                               .cpu = nullptr,
                               .gpu = nullptr,
                               .opaque = opaque,
-                              .barrierReads = Parallel::fields<Pos>()});
+                              .barrierReads = {}});
         program->setStages(std::move(stages));
     }
 }

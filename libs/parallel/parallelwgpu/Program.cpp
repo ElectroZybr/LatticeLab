@@ -50,7 +50,10 @@ void readGpuBytesToCpu(::Wgpu::Device& device, ::Wgpu::Buffer& src, uint64_t log
 Program::Program(Data::Table& table, Transfer::DomainAPI& cpuMemory, const Tasks::Team& team,
                  std::optional<GpuTarget> gpu, const PlacementTable* placement, ProgramTable* programTable)
     : table_(table), cpuMemory_(cpuMemory), team_(team), gpu_(std::move(gpu)), placement_(placement),
-      programTable_(programTable) {}
+      programTable_(programTable) {
+    if (gpu_ && gpu_->device.has(::Wgpu::Feature::Timestamps))
+        gpuTimer_ = std::make_unique<::Wgpu::Timer>(gpu_->device, 1024, "parallel/step");
+}
 
 Program::~Program() { close(); }
 
@@ -60,6 +63,8 @@ void Program::close() {
     cancel();
     std::lock_guard lock(mutex_);
     copyPools_.clear();
+    gpuHeaderCache_.clear();
+    gpuTimer_.reset();
 }
 
 std::vector<std::string> Program::deviceNames() const {
@@ -154,6 +159,29 @@ void Program::rebuildLocked(const DomainMap& initialDomains, uint64_t placementV
     }
 
     program_ = Parallel::build(specs, table_.count(), initialDomains);
+    const size_t n = program_.instructions.size();
+    dependents_.assign(n, {});
+    for (size_t idx = 0; idx < n; ++idx) {
+        for (const uint32_t dep : program_.instructions[idx].after) {
+            if (dep < dependents_.size()) dependents_[dep].push_back(uint32_t(idx));
+        }
+    }
+    feedsGpu_.assign(n, false);
+    for (size_t idx = n; idx-- > 0;) {
+        const auto& inst = program_.instructions[idx];
+        bool feeds = (inst.kind == InstructionKind::Run && inst.device == 1u);
+        for (const uint32_t child : dependents_[idx]) {
+            if (feedsGpu_[child]) {
+                feeds = true;
+                break;
+            }
+        }
+        feedsGpu_[idx] = feeds;
+    }
+    hasGpuTimings_ = false;
+    lastMeasuredTimingsUs_.assign(n, 0.0);
+    if (gpu_ && gpu_->device.has(::Wgpu::Feature::Timestamps))
+        gpuTimer_ = std::make_unique<::Wgpu::Timer>(gpu_->device, 1024, "parallel/step");
     builtInitialDomains_ = initialDomains;
     builtPlacementVersion_ = placementVersion;
     stale_ = false;
@@ -161,6 +189,25 @@ void Program::rebuildLocked(const DomainMap& initialDomains, uint64_t placementV
         std::vector<double> zeros(program_.instructions.size(), 0.0);
         programTable_->update(program_, stageNames_, deviceNames(), zeros);
     }
+}
+
+void Program::ensureGpuHeader(std::type_index fieldType, uint32_t part, Transfer::WriteLease& gpuWrite) {
+    if (!gpu_) return;
+    const auto fieldId = table_.find(fieldType);
+    if (!fieldId) return;
+    const auto& schema = table_.schema(*fieldId);
+    const size_t rows = table_.rows(part);
+    const uint64_t schemaKey = schema.key();
+    auto& buf = Transfer::Wgpu::buffer(gpuWrite);
+    const WGPUBuffer native = buf.native();
+    if (const auto it = gpuHeaderCache_.find(native);
+        it != gpuHeaderCache_.end() && it->second.first == schemaKey && it->second.second == rows) {
+        return;
+    }
+    const Data::FieldSchema::Header header{
+        uint32_t(rows), uint32_t(schema.capacity), uint32_t(schema.columns.size()), 0, schemaKey, 0};
+    gpu_->device.writeBuffer(buf, schema.header(), std::as_bytes(std::span(&header, 1)));
+    gpuHeaderCache_[native] = {schemaKey, rows};
 }
 
 Transfer::WriteLease Program::acquireCopyBuffer(uint32_t device, std::type_index field, uint32_t part,
@@ -231,162 +278,262 @@ void Program::run() {
         return it->second;
     };
 
-    const auto releaseConsumed = [&](size_t begin, size_t end) {
-        for (size_t k = begin; k < end; ++k) {
-            for (const auto& in : program_.instructions[k].inputs) {
-                if (in.producer == Input::StepStart) {
-                    const FieldPartKey startKey{in.name.field, in.part};
-                    const auto it = remainingStartUses.find(startKey);
-                    if (it != remainingStartUses.end() && --it->second == 0) stepStartSnaps.erase(startKey);
-                    continue;
-                }
-                const ProducerFieldKey key{in.producer, in.name.field};
-                const auto it = remainingUses.find(key);
-                if (it != remainingUses.end() && --it->second == 0) {
-                    if (program_.instructions[in.producer].kind == InstructionKind::Copy)
-                        copiedLeases[in.producer].reset();
-                    else
-                        producedSnaps[in.producer].erase(in.name.field);
-                }
+    const auto releaseConsumedOne = [&](size_t idx) {
+        for (const auto& in : program_.instructions[idx].inputs) {
+            if (in.producer == Input::StepStart) {
+                const FieldPartKey startKey{in.name.field, in.part};
+                const auto it = remainingStartUses.find(startKey);
+                if (it != remainingStartUses.end() && --it->second == 0) stepStartSnaps.erase(startKey);
+                continue;
+            }
+            const ProducerFieldKey key{in.producer, in.name.field};
+            const auto it = remainingUses.find(key);
+            if (it != remainingUses.end() && --it->second == 0) {
+                if (program_.instructions[in.producer].kind == InstructionKind::Copy)
+                    copiedLeases[in.producer].reset();
+                else
+                    producedSnaps[in.producer].erase(in.name.field);
             }
         }
     };
 
-    size_t i = 0;
-    while (i < instCount) {
-        if (cancelled_.load(std::memory_order_acquire)) return;
-        const auto& inst = program_.instructions[i];
+    enum class InstState : uint8_t { Pending, SubmittedGpu, Done };
+    std::vector<InstState> instState(instCount, InstState::Pending);
+    size_t doneCount = 0;
 
-        if (inst.kind == InstructionKind::Barrier) {
-            const auto t0 = std::chrono::steady_clock::now();
-            stages_[inst.stage].opaque->run();
-            const auto t1 = std::chrono::steady_clock::now();
-            timingsUs[i] = elapsedUs(t0, t1);
-            releaseConsumed(i, i + 1);
-            ++i;
-            continue;
-        }
+    const auto stepNow = std::chrono::steady_clock::now();
+    const bool measureGpu = gpuTimer_ && gpuTimer_->available() && programTable_ != nullptr &&
+                            (!hasGpuTimings_ || (stepNow - lastGpuMeasureAt_) >= std::chrono::milliseconds(50));
 
-        if (inst.kind == InstructionKind::Copy) {
-            const auto t0 = std::chrono::steady_clock::now();
-            const Name& fieldName = *inst.copyField;
-            const auto srcSnap = resolveSnapshot(fieldName.field, inst.part, inst.copyProducer);
+    std::vector<size_t> inFlightGpuInsts;
+    std::deque<Transfer::ReadLease> inFlightGpuPins;
+    std::chrono::steady_clock::time_point gpuBatchWallStart{};
+    bool gpuTimerUsedInBatch = false;
 
-            if (inst.fromDevice == 0u && inst.device == 1u) {
-                if (!gpu_) throw Error("Copy to gpu0 without a GPU target");
-                const auto srcRead = srcSnap.read();
-                const auto srcBytes = Transfer::Cpu::map(srcRead);
-                auto dstWrite = acquireCopyBuffer(1u, fieldName.field, inst.part, srcSnap.layout());
-                writeCpuBytesToGpu(gpu_->device, Transfer::Wgpu::buffer(dstWrite), srcBytes);
-                auto gpuSnap = Transfer::Candidate{srcSnap, std::move(dstWrite)}.seal();
-                copiedLeases[i].emplace(gpuSnap.read());
-            } else if (inst.fromDevice == 1u && inst.device == 0u) {
-                if (!gpu_) throw Error("Copy from gpu0 without a GPU target");
-                const auto srcRead = srcSnap.read();
-                auto& srcBuf = const_cast<::Wgpu::Buffer&>(Transfer::Wgpu::buffer(srcRead));
-                const uint64_t logical = srcSnap.layout().bytes;
-                const auto fieldId = table_.find(fieldName.field);
-                const auto readIntoCpu = [&](Transfer::WriteLease& write) {
-                    if (fieldId) {
-                        const auto& schema = table_.schema(*fieldId);
-                        readGpuBytesToCpu(gpu_->device, srcBuf, schema.header(), Transfer::Cpu::map(write));
-                        Data::Cpu::columns(write, schema).setRows(table_.rows(inst.part));
-                    } else {
-                        readGpuBytesToCpu(gpu_->device, srcBuf, logical, Transfer::Cpu::map(write));
-                    }
-                };
-                if (inst.publishCopy) {
-                    auto& versions = table_.field(fieldName.field, inst.part);
-                    auto write = versions.write(cpuMemory_);
-                    if (!write)
-                        throw Error("no free CPU buffer to publish field '{}' of part {}", fieldName.text, inst.part);
-                    readIntoCpu(*write);
-                    auto pubSnap = versions.publish(std::move(*write));
-                    if (remainingUses.contains({uint32_t(i), fieldName.field})) copiedLeases[i].emplace(pubSnap.read());
-                } else {
-                    auto dstWrite = acquireCopyBuffer(0u, fieldName.field, inst.part, srcSnap.layout());
-                    readIntoCpu(dstWrite);
-                    auto cpuSnap = Transfer::Candidate{srcSnap, std::move(dstWrite)}.seal();
-                    copiedLeases[i].emplace(cpuSnap.read());
+    const auto flushGpu = [&]() {
+        if (inFlightGpuInsts.empty()) return;
+        gpu_->device.wait();
+        const auto wallEnd = std::chrono::steady_clock::now();
+        if (gpuTimerUsedInBatch && gpuTimer_) {
+            std::vector<::Wgpu::Timer::Interval> intervals;
+            for (const auto& iv : gpuTimer_->read())
+                if (iv.count > 0) intervals.push_back(iv);
+            std::vector<uint32_t> distinctStages;
+            std::map<uint32_t, size_t> stageCounts;
+            for (const size_t k : inFlightGpuInsts) {
+                const auto& gInst = program_.instructions[k];
+                if (table_.rows(gInst.part) == 0) continue;
+                if (!stageCounts.contains(gInst.stage)) distinctStages.push_back(gInst.stage);
+                ++stageCounts[gInst.stage];
+            }
+            if (intervals.size() == distinctStages.size()) {
+                std::map<uint32_t, double> perStageInstUs;
+                for (size_t m = 0; m < distinctStages.size(); ++m) {
+                    const uint32_t st = distinctStages[m];
+                    perStageInstUs[st] = (intervals[m].nanoseconds * 1e-3) / static_cast<double>(stageCounts[st]);
+                }
+                for (const size_t k : inFlightGpuInsts) {
+                    const auto& gInst = program_.instructions[k];
+                    const double us = table_.rows(gInst.part) > 0 ? perStageInstUs[gInst.stage] : 0.0;
+                    timingsUs[k] = us;
+                    if (k < lastMeasuredTimingsUs_.size()) lastMeasuredTimingsUs_[k] = us;
                 }
             } else {
-                copiedLeases[i].emplace(srcSnap.read());
-            }
-
-            const auto t1 = std::chrono::steady_clock::now();
-            timingsUs[i] = elapsedUs(t0, t1);
-            releaseConsumed(i, i + 1);
-            ++i;
-            continue;
-        }
-
-        if (inst.device == 0u) {
-            const auto t0 = std::chrono::steady_clock::now();
-            auto& stage = stages_[inst.stage];
-            if (!prepared[inst.stage]) {
-                stage.model->prepare();
-                prepared[inst.stage] = true;
-            }
-            Cpu::PartIo io{inst.part, table_.rows(inst.part)};
-            std::vector<Transfer::ReadLease> reads;
-            reads.reserve(inst.inputs.size());
-            for (const auto& input : inst.inputs) {
-                if (input.producer != Input::StepStart &&
-                    program_.instructions[input.producer].kind == InstructionKind::Copy) {
-                    io.input(input.name.tag, input.part, *copiedLeases[input.producer], table_.rows(input.part));
-                } else {
-                    const auto& lease =
-                        reads.emplace_back(resolveSnapshot(input.name.field, input.part, input.producer).read());
-                    io.input(input.name.tag, input.part, lease, table_.rows(input.part));
+                const double perInst =
+                    elapsedUs(gpuBatchWallStart, wallEnd) / static_cast<double>(inFlightGpuInsts.size());
+                for (const size_t k : inFlightGpuInsts) {
+                    timingsUs[k] = perInst;
+                    if (k < lastMeasuredTimingsUs_.size()) lastMeasuredTimingsUs_[k] = perInst;
                 }
             }
-            std::vector<Transfer::WriteLease> writes;
-            writes.reserve(inst.outputs.size());
-            for (const auto& output : inst.outputs) {
-                auto write = table_.field(output.field, inst.part).write(cpuMemory_);
-                if (!write) throw Error("no free CPU buffer for field '{}' of part {}", output.text, inst.part);
-                io.output(output.tag, writes.emplace_back(std::move(*write)));
-            }
-            Cpu::run(team_, *stage.cpu, io);
-            for (size_t o = 0; o < writes.size(); ++o) {
-                auto snap = table_.field(inst.outputs[o].field, inst.part).publish(std::move(writes[o]));
-                producedSnaps[i].emplace(inst.outputs[o].field, std::move(snap));
-            }
-            reads.clear();
-            const auto t1 = std::chrono::steady_clock::now();
-            timingsUs[i] = elapsedUs(t0, t1);
-            releaseConsumed(i, i + 1);
-            ++i;
-            continue;
+        } else if (hasGpuTimings_ && lastMeasuredTimingsUs_.size() == instCount) {
+            const double fallback =
+                elapsedUs(gpuBatchWallStart, wallEnd) / static_cast<double>(inFlightGpuInsts.size());
+            for (const size_t k : inFlightGpuInsts)
+                timingsUs[k] = lastMeasuredTimingsUs_[k] > 0.0 ? lastMeasuredTimingsUs_[k] : fallback;
+        } else {
+            const double perInst = elapsedUs(gpuBatchWallStart, wallEnd) / static_cast<double>(inFlightGpuInsts.size());
+            for (const size_t k : inFlightGpuInsts) timingsUs[k] = perInst;
         }
 
-        // Batch contiguous GPU Run instructions into minimal CommandList submissions.
-        size_t batchEnd = i;
-        while (batchEnd < instCount && program_.instructions[batchEnd].kind == InstructionKind::Run &&
-               program_.instructions[batchEnd].device == 1u) {
-            if (!prepared[program_.instructions[batchEnd].stage]) {
-                stages_[program_.instructions[batchEnd].stage].model->prepare();
-                prepared[program_.instructions[batchEnd].stage] = true;
+        inFlightGpuPins.clear();
+        for (const size_t k : inFlightGpuInsts) {
+            instState[k] = InstState::Done;
+            ++doneCount;
+            releaseConsumedOne(k);
+        }
+        inFlightGpuInsts.clear();
+        gpuTimerUsedInBatch = false;
+    };
+
+    const auto isReadyHost = [&](size_t idx) -> bool {
+        if (instState[idx] != InstState::Pending) return false;
+        const auto& inst = program_.instructions[idx];
+        if (inst.kind == InstructionKind::Run && inst.device == 1u) return false;
+        for (const uint32_t dep : inst.after)
+            if (instState[dep] != InstState::Done) return false;
+        return true;
+    };
+
+    const auto isReadyGpu = [&](size_t idx) -> bool {
+        if (instState[idx] != InstState::Pending) return false;
+        const auto& inst = program_.instructions[idx];
+        if (inst.kind != InstructionKind::Run || inst.device != 1u) return false;
+        for (const uint32_t dep : inst.after)
+            if (instState[dep] == InstState::Pending) return false;
+        return true;
+    };
+
+    const auto runHostCopy = [&](size_t idx) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto& inst = program_.instructions[idx];
+        const Name& fieldName = *inst.copyField;
+        const auto srcSnap = resolveSnapshot(fieldName.field, inst.part, inst.copyProducer);
+
+        if (inst.fromDevice == 0u && inst.device == 1u) {
+            if (!gpu_) throw Error("Copy to gpu0 without a GPU target");
+            const auto srcRead = srcSnap.read();
+            const auto srcBytes = Transfer::Cpu::map(srcRead);
+            auto dstWrite = acquireCopyBuffer(1u, fieldName.field, inst.part, srcSnap.layout());
+            writeCpuBytesToGpu(gpu_->device, Transfer::Wgpu::buffer(dstWrite), srcBytes);
+            gpuHeaderCache_.erase(Transfer::Wgpu::buffer(dstWrite).native());
+            auto gpuSnap = Transfer::Candidate{srcSnap, std::move(dstWrite)}.seal();
+            copiedLeases[idx].emplace(gpuSnap.read());
+        } else if (inst.fromDevice == 1u && inst.device == 0u) {
+            if (!gpu_) throw Error("Copy from gpu0 without a GPU target");
+            const auto srcRead = srcSnap.read();
+            auto& srcBuf = const_cast<::Wgpu::Buffer&>(Transfer::Wgpu::buffer(srcRead));
+            const uint64_t logical = srcSnap.layout().bytes;
+            const auto fieldId = table_.find(fieldName.field);
+            const auto readIntoCpu = [&](Transfer::WriteLease& write) {
+                if (fieldId) {
+                    const auto& schema = table_.schema(*fieldId);
+                    readGpuBytesToCpu(gpu_->device, srcBuf, schema.header(), Transfer::Cpu::map(write));
+                    Data::Cpu::columns(write, schema).setRows(table_.rows(inst.part));
+                } else {
+                    readGpuBytesToCpu(gpu_->device, srcBuf, logical, Transfer::Cpu::map(write));
+                }
+            };
+            if (inst.publishCopy) {
+                auto& versions = table_.field(fieldName.field, inst.part);
+                auto write = versions.write(cpuMemory_);
+                if (!write)
+                    throw Error("no free CPU buffer to publish field '{}' of part {}", fieldName.text, inst.part);
+                readIntoCpu(*write);
+                auto pubSnap = versions.publish(std::move(*write));
+                if (remainingUses.contains({uint32_t(idx), fieldName.field})) copiedLeases[idx].emplace(pubSnap.read());
+            } else {
+                auto dstWrite = acquireCopyBuffer(0u, fieldName.field, inst.part, srcSnap.layout());
+                readIntoCpu(dstWrite);
+                auto cpuSnap = Transfer::Candidate{srcSnap, std::move(dstWrite)}.seal();
+                copiedLeases[idx].emplace(cpuSnap.read());
             }
-            ++batchEnd;
+        } else {
+            copiedLeases[idx].emplace(srcSnap.read());
         }
 
-        size_t cursor = i;
-        while (cursor < batchEnd) {
-            if (cancelled_.load(std::memory_order_acquire)) return;
-            const size_t chunkStart = cursor;
-            const auto t0 = std::chrono::steady_clock::now();
-            std::deque<Transfer::ReadLease> batchPins;
+        const auto t1 = std::chrono::steady_clock::now();
+        timingsUs[idx] = elapsedUs(t0, t1);
+        instState[idx] = InstState::Done;
+        ++doneCount;
+        releaseConsumedOne(idx);
+    };
 
-            {
-                ::Wgpu::CommandList commands{gpu_->device};
-                std::set<std::pair<Wgpu::KernelAPI*, uint32_t>> usedUniformSlots;
-                size_t recorded = 0;
+    const auto runCpuStage = [&](size_t idx) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto& inst = program_.instructions[idx];
+        auto& stage = stages_[inst.stage];
+        if (!prepared[inst.stage]) {
+            stage.model->prepare();
+            prepared[inst.stage] = true;
+        }
+        Cpu::PartIo io{inst.part, table_.rows(inst.part)};
+        std::vector<Transfer::ReadLease> reads;
+        reads.reserve(inst.inputs.size());
+        for (const auto& input : inst.inputs) {
+            if (input.producer != Input::StepStart &&
+                program_.instructions[input.producer].kind == InstructionKind::Copy) {
+                io.input(input.name.tag, input.part, *copiedLeases[input.producer], table_.rows(input.part));
+            } else {
+                const auto& lease =
+                    reads.emplace_back(resolveSnapshot(input.name.field, input.part, input.producer).read());
+                io.input(input.name.tag, input.part, lease, table_.rows(input.part));
+            }
+        }
+        std::vector<Transfer::WriteLease> writes;
+        writes.reserve(inst.outputs.size());
+        for (const auto& output : inst.outputs) {
+            auto write = table_.field(output.field, inst.part).write(cpuMemory_);
+            if (!write) throw Error("no free CPU buffer for field '{}' of part {}", output.text, inst.part);
+            io.output(output.tag, writes.emplace_back(std::move(*write)));
+        }
+        Cpu::run(team_, *stage.cpu, io);
+        for (size_t o = 0; o < writes.size(); ++o) {
+            auto snap = table_.field(inst.outputs[o].field, inst.part).publish(std::move(writes[o]));
+            producedSnaps[idx].emplace(inst.outputs[o].field, std::move(snap));
+        }
+        reads.clear();
+        const auto t1 = std::chrono::steady_clock::now();
+        timingsUs[idx] = elapsedUs(t0, t1);
+        instState[idx] = InstState::Done;
+        ++doneCount;
+        releaseConsumedOne(idx);
+    };
 
-                while (cursor < batchEnd) {
-                    const auto& gInst = program_.instructions[cursor];
+    const auto runBarrier = [&](size_t idx) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto& inst = program_.instructions[idx];
+        stages_[inst.stage].opaque->run();
+        const auto t1 = std::chrono::steady_clock::now();
+        timingsUs[idx] = elapsedUs(t0, t1);
+        instState[idx] = InstState::Done;
+        ++doneCount;
+        releaseConsumedOne(idx);
+    };
+
+    while (doneCount < instCount) {
+        if (cancelled_.load(std::memory_order_acquire)) {
+            flushGpu();
+            return;
+        }
+
+        // Priority 1: drain ready host feeders (CPU runs / CPU->GPU uploads) that unlock GPU instructions
+        // so all currently reachable GPU work can be batched into a single CommandList.
+        bool didWork = false;
+        bool drainedGpuFeeders = true;
+        while (drainedGpuFeeders) {
+            drainedGpuFeeders = false;
+            for (size_t idx = 0; idx < instCount; ++idx) {
+                const auto kind = program_.instructions[idx].kind;
+                if (kind == InstructionKind::Barrier || !feedsGpu_[idx] || !isReadyHost(idx)) continue;
+                if (kind == InstructionKind::Copy)
+                    runHostCopy(idx);
+                else
+                    runCpuStage(idx);
+                didWork = true;
+                drainedGpuFeeders = true;
+            }
+        }
+
+        // Priority 2: submit a non-blocking GPU batch when no GPU batch is currently in flight.
+        if (gpu_ && inFlightGpuInsts.empty()) {
+            ::Wgpu::CommandList commands{gpu_->device};
+            std::set<std::pair<Wgpu::KernelAPI*, uint32_t>> usedUniformSlots;
+            size_t recorded = 0;
+
+            bool addedInPass = true;
+            while (addedInPass) {
+                addedInPass = false;
+                for (size_t idx = 0; idx < instCount; ++idx) {
+                    if (!isReadyGpu(idx)) continue;
+                    const auto& gInst = program_.instructions[idx];
                     Wgpu::KernelAPI* kernel = stages_[gInst.stage].gpu;
-                    if (recorded > 0 && usedUniformSlots.contains({kernel, gInst.part})) break;
+                    if (recorded > 0 && usedUniformSlots.contains({kernel, gInst.part})) continue;
+
+                    if (!prepared[gInst.stage]) {
+                        stages_[gInst.stage].model->prepare();
+                        prepared[gInst.stage] = true;
+                    }
 
                     std::vector<Transfer::WriteLease> outLeases;
                     outLeases.reserve(gInst.outputs.size());
@@ -400,9 +547,12 @@ void Program::run() {
                         outLeases.push_back(std::move(*write));
                     }
                     if (poolFull) {
-                        if (recorded > 0) break;
+                        if (recorded > 0) continue;
                         throw Error("no free GPU buffer for stage '{}' part {}", stageNames_[gInst.stage], gInst.part);
                     }
+
+                    for (size_t o = 0; o < outLeases.size(); ++o)
+                        ensureGpuHeader(gInst.outputs[o].field, gInst.part, outLeases[o]);
 
                     Wgpu::PartIo io{gInst.part, table_.rows(gInst.part)};
                     for (const auto& input : gInst.inputs) {
@@ -411,37 +561,78 @@ void Program::run() {
                             io.input(input.name.tag, input.part, *copiedLeases[input.producer],
                                      table_.rows(input.part));
                         } else {
-                            const auto& lease = batchPins.emplace_back(
+                            const auto& lease = inFlightGpuPins.emplace_back(
                                 resolveSnapshot(input.name.field, input.part, input.producer).read());
                             io.input(input.name.tag, input.part, lease, table_.rows(input.part));
                         }
                     }
                     for (size_t o = 0; o < outLeases.size(); ++o) io.output(gInst.outputs[o].tag, outLeases[o]);
 
-                    kernel->record(commands, io);
+                    if (measureGpu) {
+                        auto* prevTimer = kernel->timer;
+                        kernel->timer = gpuTimer_.get();
+                        kernel->record(commands, io);
+                        kernel->timer = prevTimer;
+                        if (table_.rows(gInst.part) > 0) gpuTimerUsedInBatch = true;
+                    } else {
+                        kernel->record(commands, io);
+                    }
 
                     for (size_t o = 0; o < outLeases.size(); ++o) {
                         auto snap = table_.field(gInst.outputs[o].field, gInst.part).publish(std::move(outLeases[o]));
-                        producedSnaps[cursor].emplace(gInst.outputs[o].field, snap);
-                        batchPins.emplace_back(snap.read());
+                        producedSnaps[idx].emplace(gInst.outputs[o].field, snap);
+                        inFlightGpuPins.emplace_back(snap.read());
                     }
                     usedUniformSlots.insert({kernel, gInst.part});
+                    instState[idx] = InstState::SubmittedGpu;
+                    inFlightGpuInsts.push_back(idx);
                     ++recorded;
-                    ++cursor;
+                    addedInPass = true;
                 }
-
-                commands.submit();
             }
 
-            gpu_->device.wait();
-            batchPins.clear();
-            releaseConsumed(chunkStart, cursor);
-
-            const auto t1 = std::chrono::steady_clock::now();
-            const double perInst = elapsedUs(t0, t1) / static_cast<double>(cursor - chunkStart);
-            for (size_t k = chunkStart; k < cursor; ++k) timingsUs[k] = perInst;
+            if (recorded > 0) {
+                gpuBatchWallStart = std::chrono::steady_clock::now();
+                commands.submit();
+                didWork = true;
+            }
         }
-        i = batchEnd;
+
+        // Priority 3: run ready host work concurrently while the submitted GPU batch executes.
+        std::optional<size_t> nextHost;
+        std::optional<size_t> nextBarrier;
+        for (size_t idx = 0; idx < instCount; ++idx) {
+            if (!isReadyHost(idx)) continue;
+            if (program_.instructions[idx].kind == InstructionKind::Barrier) {
+                if (!nextBarrier) nextBarrier = idx;
+            } else {
+                nextHost = idx;
+                break;
+            }
+        }
+        if (nextHost) {
+            if (program_.instructions[*nextHost].kind == InstructionKind::Copy)
+                runHostCopy(*nextHost);
+            else
+                runCpuStage(*nextHost);
+            continue;
+        }
+        if (nextBarrier) {
+            runBarrier(*nextBarrier);
+            continue;
+        }
+
+        // Priority 4: wait for the in-flight GPU batch when no host work can proceed without it.
+        if (!inFlightGpuInsts.empty()) {
+            flushGpu();
+            continue;
+        }
+        if (!didWork) throw Error("deadlock while executing step program");
+    }
+
+    if (measureGpu) {
+        hasGpuTimings_ = true;
+        lastGpuMeasureAt_ = stepNow;
     }
 
     if (programTable_) programTable_->update(program_, stageNames_, deviceNames(), timingsUs);

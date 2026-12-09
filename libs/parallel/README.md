@@ -73,9 +73,11 @@ struct CpuDrift final : Parallel::Cpu::KernelAPI {
 `<parallel/ProgramTables.hpp>` (`PlacementTable` с правилами `stage | parts | device` и
 диапазонами `A..B`, и read-only `ProgramTable` с `readBinaryWindow` и замером `us` по инструкциям)
 позволяют инспектировать и менять размещение в реальном времени. `Parallel::Hybrid::Program`
-(`Parallel.wgpu`) исполняет программу по `cpu0` и `gpu0`, группируя подряд идущие GPU-стадии в
-общий `Wgpu::CommandList`, маршрутизируя работу GPU на поток владельца устройства и перестраивая
-программу только при смене стадий, версии `PlacementTable` или начальных доменов версий.
+(`Parallel.wgpu`) исполняет программу по `cpu0` и `gpu0`, отправляет готовые GPU-стадии
+неблокирующим `Wgpu::CommandList`, параллельно исполняет готовые CPU-инструкции (`cpu0 ∥ gpu0`),
+штампует заголовок `FieldSchema::Header` на GPU (при смене буфера/строк), измеряет время стадий
+через `Wgpu::Timer` и перестраивает программу только при смене стадий, версии `PlacementTable`
+или начальных доменов версий.
 
 ```cpp
 Parallel::Cpu::Executor program{atoms.parts(), memory, team};

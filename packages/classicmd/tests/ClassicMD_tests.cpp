@@ -11,6 +11,7 @@
 #include <classicmd/AtomData.hpp>
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
+#include <data/FieldInput.hpp>
 #include <forcefieldscpu/Stages.hpp>
 #include <forcefieldswgpu/Stages.hpp>
 #include <integrators/Stages.hpp>
@@ -21,6 +22,7 @@
 #include <tasks/Team.hpp>
 #include <transfercpu/Domain.hpp>
 #include <transferwgpu/Domain.hpp>
+#include <transferwgpu/Storage.hpp>
 
 namespace {
 
@@ -311,7 +313,7 @@ TEST(ClassicMD_hybridAndGpuStepMatchCpu, Lattice::Fixture) {
                 {"forces/walls", &wallForce, &wallForceCpu, &wallForceGpu},
                 {"lj", &pairs, &pairsCpu, &pairsGpu},
                 {"correct", &correct, &correctCpu, &correctGpu},
-                {.name = "publish", .opaque = &publish, .barrierReads = Parallel::fields<Pos>()},
+                {.name = "publish", .opaque = &publish, .barrierReads = {}},
             });
 
             ClassicMD::fillRegion(atoms, host, domain, 200, 0.05f, 1.0f, pairs.potential.sigma);
@@ -319,26 +321,31 @@ TEST(ClassicMD_hybridAndGpuStepMatchCpu, Lattice::Fixture) {
             exec.run();
             if (expectGpuPersistenceOnStep2) {
                 for (const auto& inst : exec.program().instructions) {
-                    if (inst.kind == Parallel::InstructionKind::Copy && inst.fromDevice == 0 && inst.device == 1 &&
-                        inst.copyField) {
-                        REQUIRE((inst.copyField->field != typeid(Vel) && inst.copyField->field != typeid(Force)),
-                                "Vel and Force stay on GPU across steps (only read-only InvMass and published Pos come "
-                                "from cpu0)");
+                    if (inst.kind == Parallel::InstructionKind::Copy && inst.copyField) {
+                        REQUIRE(
+                            (inst.copyField->field != typeid(Pos) && inst.copyField->field != typeid(Vel) &&
+                             inst.copyField->field != typeid(Force)),
+                            "Pos, Vel, and Force stay on GPU across steps (only read-only InvMass comes from cpu0)");
                     }
                 }
             }
             for (int step = 2; step < 10; ++step) exec.run();
 
+            const auto readHost = [&](auto& fieldVersions) {
+                const auto latest = fieldVersions.source().latest();
+                REQUIRE((latest.has_value()));
+                const auto delivery = fieldVersions.read(*latest, host);
+                while (delivery.completion().status() == Transfer::Completion::Status::Pending) gpu.serve();
+                delivery.completion().requireReady();
+                return delivery.read();
+            };
+
             std::vector<glm::vec3> state;
             for (size_t part = 0; part < atoms.parts().count(); ++part) {
-                const auto pLease = atoms.parts().field<Pos>(part).source().latest()->read();
+                const auto pLease = readHost(atoms.parts().field<Pos>(part));
                 const auto p = Data::Cpu::read<Pos>(pLease, atoms.rows(part));
-                const auto vLease = atoms.parts().field<Vel>(part).source().latest()->read();
-                const auto vDelivery = atoms.parts().field<Vel>(part).read(vLease.snapshot(), host);
-                while (vDelivery.completion().status() == Transfer::Completion::Status::Pending) gpu.serve();
-                vDelivery.completion().requireReady();
-                const auto vLeaseHost = vDelivery.read();
-                const auto v = Data::Cpu::read<Vel>(vLeaseHost, atoms.rows(part));
+                const auto vLease = readHost(atoms.parts().field<Vel>(part));
+                const auto v = Data::Cpu::read<Vel>(vLease, atoms.rows(part));
                 for (size_t r = 0; r < p.rows(); ++r) {
                     state.push_back({p.column<Pos::X>()[r], p.column<Pos::Y>()[r], p.column<Pos::Z>()[r]});
                     state.push_back({v.column<Vel::X>()[r], v.column<Vel::Y>()[r], v.column<Vel::Z>()[r]});
@@ -429,7 +436,7 @@ TEST(ClassicMD_gpuSwitchPreservesHeadersAndMatchesCpu, Lattice::Fixture) {
                 {"forces/walls", &wallForce, &wallForceCpu, &wallForceGpu},
                 {"lj", &pairs, &pairsCpu, &pairsGpu},
                 {"correct", &correct, &correctCpu, &correctGpu},
-                {.name = "publish", .opaque = &publish, .barrierReads = Parallel::fields<Pos>()},
+                {.name = "publish", .opaque = &publish, .barrierReads = {}},
             });
 
             ClassicMD::fillRegion(atoms, host, domain, AtomCount, 0.05f, 1.0f, pairs.potential.sigma);
@@ -444,27 +451,60 @@ TEST(ClassicMD_gpuSwitchPreservesHeadersAndMatchesCpu, Lattice::Fixture) {
             if (verifyCpuHeaders) {
                 const auto posId = atoms.parts().id<Pos>();
                 const auto& posSchema = atoms.parts().schema(posId);
+                for (const auto& inst : exec.program().instructions) {
+                    if (inst.kind == Parallel::InstructionKind::Copy && inst.copyField)
+                        REQUIRE((inst.copyField->field != typeid(Pos)), "all-GPU steady step has zero Pos copies");
+                }
                 for (size_t part = 0; part < Parts; ++part) {
                     const auto latest = atoms.parts().field<Pos>(part).source().latest();
                     REQUIRE((latest.has_value()), "published Pos exists after GPU step");
-                    REQUIRE((latest->domain() == host.provider().domain()), "published Pos is on host CPU domain");
-                    const auto lease = latest->read();
-                    REQUIRE((Data::Cpu::columns(lease, posSchema).rows() == atoms.rows(part)),
-                            "GPU->CPU copy preserved Pos FieldSchema::Header rows for Graphics/Spheres");
+                    REQUIRE((latest->domain() == gpu.provider().domain()),
+                            "published Pos stays on gpu0 without CPU roundtrip");
+                    const auto gpuLease = latest->read();
+                    auto& posBuf = const_cast<::Wgpu::Buffer&>(Transfer::Wgpu::buffer(gpuLease));
+                    Data::FieldSchema::Header header{};
+                    device->readBuffer(posBuf, posSchema.header(), std::as_writable_bytes(std::span{&header, 1}));
+                    REQUIRE((header.rows == atoms.rows(part) && header.key == posSchema.key()),
+                            "GPU Pos buffer carries valid FieldSchema::Header rows for Graphics/Spheres");
+
+                    Data::FieldInput gpuReader{particles.particles(), posId, part, gpu};
+                    for (int t = 0; t < 4 && !gpuReader.latest(); ++t) gpu.serve();
+                    REQUIRE((gpuReader.latest().has_value()), "FieldInput sees GPU-published Pos");
+                    REQUIRE((Transfer::Wgpu::buffer(*gpuReader.latest()->lease()).native() == posBuf.native()),
+                            "FieldInput aliases the GPU Pos buffer with zero copy");
+                    gpuReader.close();
+                    while (!gpuReader.idle()) gpu.serve();
+                }
+                if (device->has(::Wgpu::Feature::Timestamps)) {
+                    double predictUs = -1.0;
+                    double ljUs = -1.0;
+                    for (size_t row = 0; row < programTable.rows(); ++row) {
+                        const auto st = programTable.cell(2, row).get<std::string>();
+                        const double us = programTable.cell(8, row).get<double>();
+                        if (st == "predict" && predictUs < 0.0) predictUs = us;
+                        if (st == "lj" && ljUs < 0.0) ljUs = us;
+                    }
+                    REQUIRE((predictUs > 0.0 && ljUs > 0.0 && ljUs > predictUs),
+                            "Wgpu::Timer records distinct per-stage GPU timings in ProgramTable (lj > predict)");
                 }
             }
+
+            const auto readHost = [&](auto& fieldVersions) {
+                const auto latest = fieldVersions.source().latest();
+                REQUIRE((latest.has_value()));
+                const auto delivery = fieldVersions.read(*latest, host);
+                while (delivery.completion().status() == Transfer::Completion::Status::Pending) gpu.serve();
+                delivery.completion().requireReady();
+                return delivery.read();
+            };
 
             std::vector<glm::vec3> state;
             state.reserve(AtomCount * 2);
             for (size_t part = 0; part < atoms.parts().count(); ++part) {
-                const auto pLease = atoms.parts().field<Pos>(part).source().latest()->read();
+                const auto pLease = readHost(atoms.parts().field<Pos>(part));
                 const auto p = Data::Cpu::read<Pos>(pLease, atoms.rows(part));
-                const auto vLease = atoms.parts().field<Vel>(part).source().latest()->read();
-                const auto vDelivery = atoms.parts().field<Vel>(part).read(vLease.snapshot(), host);
-                while (vDelivery.completion().status() == Transfer::Completion::Status::Pending) gpu.serve();
-                vDelivery.completion().requireReady();
-                const auto vLeaseHost = vDelivery.read();
-                const auto v = Data::Cpu::read<Vel>(vLeaseHost, atoms.rows(part));
+                const auto vLease = readHost(atoms.parts().field<Vel>(part));
+                const auto v = Data::Cpu::read<Vel>(vLease, atoms.rows(part));
                 for (size_t r = 0; r < p.rows(); ++r) {
                     const glm::vec3 pos{p.column<Pos::X>()[r], p.column<Pos::Y>()[r], p.column<Pos::Z>()[r]};
                     const glm::vec3 vel{v.column<Vel::X>()[r], v.column<Vel::Y>()[r], v.column<Vel::Z>()[r]};
