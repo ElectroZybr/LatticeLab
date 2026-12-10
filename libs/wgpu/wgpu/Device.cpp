@@ -258,7 +258,16 @@ WGPUDevice Instance::createDevice(WGPUAdapter& selectedAdapter, Detail::LostStat
     const bool haveLimits = wgpuAdapterGetLimits(adapter, &limits) == WGPUStatus_Success;
     limits.nextInChain = nullptr;
 
+    // Native desktop app: disable WebGPU's browser side-channel timestamp quantization so GPU
+    // pass timers keep hardware precision instead of snapping to 16.384/65.536 us buckets.
+    constexpr const char* kDisabledToggles[] = {"timestamp_quantization"};
+    WGPUDawnTogglesDescriptor toggles{};
+    toggles.chain.sType = WGPUSType_DawnTogglesDescriptor;
+    toggles.disabledToggleCount = 1;
+    toggles.disabledToggles = kDisabledToggles;
+
     WGPUDeviceDescriptor desc{};
+    desc.nextInChain = &toggles.chain;
     desc.requiredFeatureCount = features.size();
     desc.requiredFeatures = features.data();
     if (haveLimits) desc.requiredLimits = &limits;
