@@ -9,6 +9,7 @@
 #include <Lattice/kernel/NodeViews.hpp>
 #include <Lattice/kernel/TreeView.hpp>
 #include <lattice-logger/LogMode.hpp>
+#include <lattice-tools/TextFormatter.hpp>
 
 #include "Terminal.hpp"
 

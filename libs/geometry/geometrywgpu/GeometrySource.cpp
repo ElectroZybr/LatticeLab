@@ -2,16 +2,16 @@
 
 #include <filesystem>
 
-#include <boundaries/Program.hpp>
+#include <geometry/Program.hpp>
 #include <wgpu/ShaderFile.hpp>
 
 #include "GpuGeometry.hpp"
 
-namespace Boundaries::Wgpu {
+namespace Geometry::Wgpu {
 
 namespace {
 
-using Op = Boundaries::Op;
+using Op = ::Geometry::Op;
 
 void requireOp(const std::string& text, std::string_view name, Op op) {
     ::Wgpu::requireShaderConstant(text, name, int64_t(op), "geometry");
@@ -22,13 +22,9 @@ static_assert(Op::InfiniteCylinder < Op::Union && Op::SmoothUnion < Op::Round &&
 
 }
 
-std::string moduleShader(std::string_view file) {
-    return ::Wgpu::readShader(std::filesystem::path(BOUNDARIES_SHADERS) / file);
-}
-
 // The machine mirrors the C++ code: a mismatch fails when the shader is requested, not in a simulation.
 std::string geometrySource() {
-    auto text = moduleShader("Geometry.wgsl");
+    auto text = ::Wgpu::readShader(std::filesystem::path(GEOMETRY_SHADERS) / "Geometry.wgsl");
     ::Wgpu::requireShaderConstant(text, "GEOMETRY_DEPTH", MaxDepth, "geometry");
     requireOp(text, "OP_SPHERE", Op::Sphere);
     requireOp(text, "OP_BOX", Op::Box);

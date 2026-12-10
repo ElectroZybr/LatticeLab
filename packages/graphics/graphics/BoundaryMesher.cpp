@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <span>
+#include <geometry/ShapeSource.hpp>
 #include <lattice-tools/Exception.hpp>
 #include <transfercpu/Storage.hpp>
 #include "BrepMesh.hpp"
@@ -13,7 +14,7 @@ BoundaryMesher::BoundaryMesher(Transfer::Input* input, GpuMesh& mesh, uint32_t r
 
 BoundaryMesher::~BoundaryMesher() = default;
 
-void BoundaryMesher::set(const Boundaries::Space& space, Boundaries::Program program) {
+void BoundaryMesher::set(const Geometry::Space& space, Geometry::Program program) {
     space_ = space;
     program_ = std::move(program);
     ++version_;
@@ -22,7 +23,7 @@ void BoundaryMesher::set(const Boundaries::Space& space, Boundaries::Program pro
 bool BoundaryMesher::update() {
     if (input_)
         if (const auto latest = input_->latest(); latest && latest->stamp() != arrived_) {
-            auto published = Boundaries::Published::decode(Transfer::Cpu::map(*latest));
+            auto published = Geometry::PublishedShape::decode(Transfer::Cpu::map(*latest));
             set(published.space, std::move(published.program));
             arrived_ = latest->stamp();
         }

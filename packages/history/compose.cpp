@@ -11,14 +11,6 @@
 namespace {
 using namespace Lattice;
 
-void registerReadOnlyCount(NodeSystem& nodes, NodeId id, std::string_view name, auto getter) {
-    const auto exportId = nodes.exports.accessor<int64_t>(
-        id, std::string{name}, std::move(getter),
-        [msg = std::format("{} is read-only", name)](const int64_t&) { return reject(ParamError::Invalid, msg); });
-    nodes.exports.setUnit(exportId, "count");
-    nodes.exports.lock(exportId, true);
-}
-
 void emitReplayResult(ActionContext& context, bool ok, bool undoMode, const std::string& report) {
     const char* verb = undoMode ? "undo" : "redo";
     context.emit(Value{ok ? std::format("{}: {}", verb, report) : std::format("nothing to {}", verb)});
@@ -43,17 +35,14 @@ void emitHistory(ActionContext& context, const History::Manager& manager, std::s
 
 auto composeStack(NodeBuild& node) {
     auto stack = node.construct<History::Stack>();
-    auto& nodes = *stack.runtime();
-    const std::string name = nodes.registry.require(node.id()).name;
-    stack->attach(nodes, nodes.ops.root(node.id()), name);
+    stack->attach(*stack.runtime(), node.tree().root(node.id()), std::string(node.name()));
 
     stack.param("limit", &History::Stack::limit, &History::Stack::setLimit).unit("count");
-    registerReadOnlyCount(nodes, node.id(), "cursor",
-                          [self = stack.get()] { return static_cast<int64_t>(self->cursor()); });
-    registerReadOnlyCount(nodes, node.id(), "undoCount",
-                          [self = stack.get()] { return static_cast<int64_t>(self->undoCount()); });
-    registerReadOnlyCount(nodes, node.id(), "redoCount",
-                          [self = stack.get()] { return static_cast<int64_t>(self->redoCount()); });
+    stack.param("cursor", [](const History::Stack& self) { return static_cast<int64_t>(self.cursor()); }).unit("count");
+    stack.param("undoCount", [](const History::Stack& self) { return static_cast<int64_t>(self.undoCount()); })
+        .unit("count");
+    stack.param("redoCount", [](const History::Stack& self) { return static_cast<int64_t>(self.redoCount()); })
+        .unit("count");
 
     stack.action("undo", [](History::Stack& self, ActionContext& ctx) {
         std::string report;
@@ -88,22 +77,18 @@ extern "C" constinit const Lattice::Package lattice_package{
 
 extern "C" void compose(NodeBuild root) {
     auto manager = root.construct<History::Manager>();
-    auto& nodes = *manager.runtime();
-    manager->attach(nodes, nodes.ops.root(root.id()), root.id());
+    manager->attach(*manager.runtime(), root.tree().root(root.id()), root.id());
     manager.onMaintain(&History::Manager::maintain);
     root.compose("History::UndoStack", "default");
 
     manager.param("limit", &History::Manager::limit, &History::Manager::setLimit).unit("count");
-    const auto activeId = nodes.exports.accessor<std::string>(
-        root.id(), "active", [self = manager.get()] { return self->activeStack(); },
-        [](const std::string&) { return reject(ParamError::Invalid, "active is read-only"); });
-    nodes.exports.lock(activeId, true);
-    registerReadOnlyCount(nodes, root.id(), "undoCount",
-                          [self = manager.get()] { return static_cast<int64_t>(self->undoCount()); });
-    registerReadOnlyCount(nodes, root.id(), "redoCount",
-                          [self = manager.get()] { return static_cast<int64_t>(self->redoCount()); });
-    registerReadOnlyCount(nodes, root.id(), "stacks",
-                          [self = manager.get()] { return static_cast<int64_t>(self->stackCount()); });
+    manager.param("active", [](const History::Manager& self) { return self.activeStack(); });
+    manager.param("undoCount", [](const History::Manager& self) { return static_cast<int64_t>(self.undoCount()); })
+        .unit("count");
+    manager.param("redoCount", [](const History::Manager& self) { return static_cast<int64_t>(self.redoCount()); })
+        .unit("count");
+    manager.param("stacks", [](const History::Manager& self) { return static_cast<int64_t>(self.stackCount()); })
+        .unit("count");
 
     manager.action<std::string>(
         "select", [](History::Manager& self, ActionContext&, const std::string& stack) { self.selectStack(stack); },

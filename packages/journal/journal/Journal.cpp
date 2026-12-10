@@ -455,6 +455,7 @@ void Manager::recomputeCounters() noexcept {
 
 void Manager::bumpChanged() {
     ++stamp_;
+    revision.bump();
     if (onChanged_) onChanged_();
 }
 

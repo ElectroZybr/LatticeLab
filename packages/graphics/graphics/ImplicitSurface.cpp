@@ -7,8 +7,8 @@
 #include <span>
 #include <string>
 
-#include <boundarieswgpu/Codegen.hpp>
-#include <boundarieswgpu/GeometrySource.hpp>
+#include <geometrywgpu/Codegen.hpp>
+#include <geometrywgpu/GeometrySource.hpp>
 #include <lattice-tools/Exception.hpp>
 #include <wgpu/CommandList.hpp>
 #include <wgpu/ComputePass.hpp>
@@ -59,9 +59,9 @@ std::unique_ptr<Wgpu::Buffer> storage(Wgpu::Device& device, uint64_t bytes, cons
 }
 
 struct ImplicitSurface::Pipelines {
-    Pipelines(Wgpu::Device& device, Wgpu::BindingLayout& layout, const Boundaries::Program& program)
-        : shader(device, {.source = Boundaries::Wgpu::geometrySource() +
-                                    Boundaries::Wgpu::generateDistance(program, "sdfDistance") + kernelSource(),
+    Pipelines(Wgpu::Device& device, Wgpu::BindingLayout& layout, const Geometry::Program& program)
+        : shader(device, {.source = Geometry::Wgpu::geometrySource() +
+                                    Geometry::Wgpu::generateDistance(program, "sdfDistance") + kernelSource(),
                           .label = "implicit-surface"}),
           clear(device, shader, {.layouts = {&layout}, .entry = "clear", .label = "implicit-surface/clear"}),
           classify(device, shader, {.layouts = {&layout}, .entry = "classify", .label = "implicit-surface/classify"}),
@@ -85,7 +85,7 @@ ImplicitSurface::ImplicitSurface(Wgpu::Device& device, GpuMesh& mesh)
 
 ImplicitSurface::~ImplicitSurface() = default;
 
-void ImplicitSurface::prepare(const Boundaries::Wgpu::GpuGeometry& geometry, const Boundaries::Space& space,
+void ImplicitSurface::prepare(const Geometry::Wgpu::GpuGeometry& geometry, const Geometry::Space& space,
                               uint32_t resolution) {
     if (!resolution) throw Error("resolution must be positive");
     const glm::vec3 size = space.size();
@@ -105,7 +105,7 @@ void ImplicitSurface::prepare(const Boundaries::Wgpu::GpuGeometry& geometry, con
         capacity_[2] = capacity_[1] * 7;
         brickOf_.reset();
     }
-    const auto structure = Boundaries::Wgpu::structure(geometry.program());
+    const auto structure = Geometry::Wgpu::structure(geometry.program());
     if (!pipelines_ || structure != structure_) {
         structure_ = structure;
         pipelines_.reset();
@@ -113,7 +113,7 @@ void ImplicitSurface::prepare(const Boundaries::Wgpu::GpuGeometry& geometry, con
     }
 }
 
-void ImplicitSurface::bind(const Boundaries::Wgpu::GpuGeometry& geometry) {
+void ImplicitSurface::bind(const Geometry::Wgpu::GpuGeometry& geometry) {
     if (!brickOf_ || brickOf_->size() < uint64_t(capacity_[0]) * 4) {
         brickOf_ = storage(device_, uint64_t(capacity_[0]) * 4, "implicit-surface/brick-of");
         slotData_ = storage(device_, uint64_t(capacity_[0]) * SlotWords * 4, "implicit-surface/slot-data");
@@ -148,7 +148,7 @@ void ImplicitSurface::dispatch() {
     commands.submit();
 }
 
-bool ImplicitSurface::run(const Boundaries::Wgpu::GpuGeometry& geometry) {
+bool ImplicitSurface::run(const Geometry::Wgpu::GpuGeometry& geometry) {
     bind(geometry);
     const uint64_t total = uint64_t(bricks_.x) * bricks_.y * bricks_.z;
     const Params params{.origin = glm::vec4(origin_, cell_),
@@ -172,8 +172,8 @@ bool ImplicitSurface::run(const Boundaries::Wgpu::GpuGeometry& geometry) {
     return fits;
 }
 
-void ImplicitSurface::build(const Boundaries::Space& space, Boundaries::Program program, uint32_t resolution) {
-    const Boundaries::Wgpu::GpuGeometry geometry{device_, std::move(program)};
+void ImplicitSurface::build(const Geometry::Space& space, Geometry::Program program, uint32_t resolution) {
+    const Geometry::Wgpu::GpuGeometry geometry{device_, std::move(program)};
     const uint64_t before = Wgpu::errorCount();
     prepare(geometry, space, resolution);
     bool fits = false;

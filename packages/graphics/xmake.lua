@@ -9,23 +9,21 @@ target("Graphics.core")
     add_includedirs(".", {public = true})
     add_packages("glm", {public = true})
     add_packages("opencascade")
-    -- Boundaries.wgpu: the geometry machine, for the surface of published boundaries.
-    add_deps("Wgpu", "Shell.core", "Boundaries.wgpu", {public = true})
+    -- Geometry.wgpu: the geometry machine, for the surface of published CSG/SDF shapes.
+    add_deps("Wgpu", "Shell.core", "Geometry.wgpu", {public = true})
     add_deps("Transfer.wgpu", {public = true})
-    add_deps("Boundaries.cpu")
 
 -- Composition: the scene (a branch from [Startup]) and the frame of a window (Shell nests it).
 target("Graphics")
     set_kind("shared")
     add_files("compose.cpp")
-    -- ParticleDynamics: the contract of published particles, not a simulation.
-    add_deps("Lattice", "Graphics.core", "ParticleDynamics", "Machine.wgpu")
+    add_deps("Lattice", "Graphics.core", "Machine.wgpu")
     set_values("lab.files", "config")
 
 target("Graphics.tests")
     add_rules("lab.test")
     add_files("tests/*.cpp")
-    add_deps("Graphics.core", "Boundaries.cpu", "Transfer.tasks")
+    add_deps("Graphics.core", "Transfer.tasks")
     add_defines("TEST_SHADERS=\"" .. path.join(os.scriptdir(), "tests/shaders"):gsub("\\", "/") .. "\"")
 
 -- Frame costs of scene objects on the GPU (BmRunner, no runtime): xmake run Graphics.bench [name]

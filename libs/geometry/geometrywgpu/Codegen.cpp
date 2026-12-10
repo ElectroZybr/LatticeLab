@@ -4,7 +4,7 @@
 
 #include <lattice-tools/Exception.hpp>
 
-namespace Boundaries::Wgpu {
+namespace Geometry::Wgpu {
 
 namespace {
 

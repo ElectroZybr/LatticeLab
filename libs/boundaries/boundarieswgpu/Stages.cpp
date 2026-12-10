@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstring>
+#include <filesystem>
 
 #include <boundaries/Materials.hpp>
 #include <wgpu/ShaderFile.hpp>
@@ -39,6 +40,10 @@ struct ForceParams {
     return {.source = geometrySource() + kernel, .label = file};
 }
 
+}
+
+std::string moduleShader(std::string_view file) {
+    return ::Wgpu::readShader(std::filesystem::path(BOUNDARIES_SHADERS) / file);
 }
 
 Wrap::Wrap(const Boundaries::Wrap& model, const ParticleDynamics::Particles& particles, ::Wgpu::Device& device)

@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -175,8 +176,14 @@ public:
     void closeData(const std::string& key, const std::string& why);
     static constexpr Fabric::Tag EchoTag = 1;
 
+    /// Sets or replaces the handler called for `run` and remote `Exec` requests.
+    void setRun(Run run) { run_ = std::move(run); }
+
     /// Output of `line` run here, as a peer's command line runs.
-    std::string run(std::string_view line) { return run_(line); }
+    std::string run(std::string_view line) {
+        if (!run_) throw std::runtime_error("no command handler on this node");
+        return run_(line);
+    }
 
     /// Output of `line` run on `peer`; fails when the peer refuses or is silent past `timeout`
     /// (Control::Channel::Timeout).

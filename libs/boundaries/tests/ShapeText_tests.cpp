@@ -9,7 +9,6 @@
 #include <boundariescpu/Geometry.hpp>
 
 using namespace Boundaries;
-using Boundaries::Cpu::Geometry;
 
 namespace {
 
@@ -18,7 +17,7 @@ void same(std::string_view text, const Shape& expected) {
     const auto parsed = parseShape(text);
     REQUIRE((parsed.has_value()),
             std::format("'{}' does not parse: {}", text, parsed ? std::string{} : parsed.error().message));
-    const Geometry a{*parsed}, b{expected};
+    const Boundaries::Cpu::Geometry a{*parsed}, b{expected};
     for (float x = -3.0f; x <= 3.0f; x += 0.5f)
         for (float y = -3.0f; y <= 3.0f; y += 0.5f)
             for (float z = -3.0f; z <= 3.0f; z += 0.75f)

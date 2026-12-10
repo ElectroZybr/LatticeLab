@@ -1,11 +1,11 @@
 #pragma once
 
 #include <TopoDS_Shape.hxx>
-#include <boundaries/Program.hpp>
-#include <boundaries/Space.hpp>
+#include <geometry/Program.hpp>
+#include <geometry/Space.hpp>
 
 namespace Brep {
 // Internal conversion: a primitive's conventional distance <= level, in world coordinates.
-TopoDS_Shape primitive(const Boundaries::Instruction&, double level, const Boundaries::Space&);
-TopoDS_Shape box(const Boundaries::Space&);
+TopoDS_Shape primitive(const Geometry::Instruction&, double level, const Geometry::Space&);
+TopoDS_Shape box(const Geometry::Space&);
 }

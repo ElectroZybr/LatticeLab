@@ -80,10 +80,9 @@ Lattice::ExportId findTerminalOpenAction(const Lattice::TreeView& tree, const Ex
     return found.front().second;
 }
 
-void openCliTerminal(Lattice::NodeSystem& runtime, Lattice::NodeId selfId, Lattice::ActionContext& context,
-                     const std::string& path, const std::string& group, const std::string& window) {
-    const Lattice::TreeView tree{runtime};
-    const ExportsView exports{runtime};
+void openCliTerminal(const Lattice::TreeView& tree, const ::ExportsView& exports, Lattice::NodeId selfId,
+                     Lattice::ActionContext& context, const std::string& path, const std::string& group,
+                     const std::string& window) {
     const auto rootId = tree.root(selfId);
 
     const std::string socket = findCliSocket(tree, exports, rootId);
@@ -126,15 +125,16 @@ extern "C" constinit const Lattice::Package lattice_package{
 };
 
 extern "C" void compose(NodeBuild root) {
-    auto launcher = root.construct<Launcher>();
-    auto& runtime = *launcher.runtime();
+    root.construct<Launcher>();
+    const auto tree = root.tree();
+    const auto exports = root.exports();
     const auto selfId = root.id();
 
     root.action<std::string, std::string, std::string>(
         "open",
-        [&runtime, selfId](Lattice::ActionContext& context, const std::string& path, const std::string& group,
-                           const std::string& window) {
-            openCliTerminal(runtime, selfId, context, path, group, window);
+        [tree, exports, selfId](Lattice::ActionContext& context, const std::string& path, const std::string& group,
+                                const std::string& window) {
+            openCliTerminal(tree, exports, selfId, context, path, group, window);
         },
         {"path", "group", "window"});
 }

@@ -147,12 +147,13 @@ TEST(Scheduler_multiProgramLoadBalancing, Lattice::Fixture) {
     auto programsTable = NodeBuild{schedNode, nodes}.emplace<Scheduler::ProgramsTable>("programs");
     auto modelTable = NodeBuild{schedNode, nodes}.emplace<Scheduler::ModelTable>("model");
     auto manager = NodeBuild{schedNode, nodes}.construct<Scheduler::Manager>(programsTable, modelTable);
-    manager->attach(nodes, root, schedNode);
+    manager->setPrograms({{heavyBuild.id(), "heavy", heavyBuild.get()}, {lightBuild.id(), "light", lightBuild.get()}});
     manager.onMaintain(&Scheduler::Manager::maintain);
     manager.onRetire(&Scheduler::Manager::close);
 
     auto manualNode = NodeBuild{schedNode, nodes}.emplace<Scheduler::ManualPolicy, Scheduler::PolicyAPI>("policy");
     const Lattice::NodeId manualId = manualNode.id();
+    manager->setPolicy(manualNode.get());
 
     heavyBuild->step();
     lightBuild->step();
@@ -167,6 +168,7 @@ TEST(Scheduler_multiProgramLoadBalancing, Lattice::Fixture) {
     heftNode->warmupSteps = 2;
     heftNode->replanInterval = 20;
     heftNode->hysteresis = 0.15;
+    manager->setPolicy(heftNode.get());
     nodes.ops.maintain();
     for (int i = 0; i < 8; ++i) {
         heavyBuild->step();
@@ -185,7 +187,8 @@ TEST(Scheduler_multiProgramLoadBalancing, Lattice::Fixture) {
 
     // Switching back to Manual clears observers and model table cleanly.
     nodes.ops.destroyBranch(heftId);
-    (void)NodeBuild{schedNode, nodes}.emplace<Scheduler::ManualPolicy, Scheduler::PolicyAPI>("policy");
+    auto manualAgain = NodeBuild{schedNode, nodes}.emplace<Scheduler::ManualPolicy, Scheduler::PolicyAPI>("policy");
+    manager->setPolicy(manualAgain.get());
     nodes.ops.maintain();
     REQUIRE(!heavyBuild->hasObserver() && !lightBuild->hasObserver());
     REQUIRE(modelTable->rows() == 0);
@@ -220,13 +223,15 @@ TEST(Scheduler_usesTopologyTransferCosts, Lattice::Fixture) {
     auto programsTable = NodeBuild{schedNode, nodes}.emplace<Scheduler::ProgramsTable>("programs");
     auto modelTable = NodeBuild{schedNode, nodes}.emplace<Scheduler::ModelTable>("model");
     auto manager = NodeBuild{schedNode, nodes}.construct<Scheduler::Manager>(programsTable, modelTable);
-    manager->attach(nodes, root, schedNode);
+    manager->setPrograms({{progBuild.id(), "prog", progBuild.get()}});
+    manager->setTopology(topoBuild.get());
     manager.onMaintain(&Scheduler::Manager::maintain);
     manager.onRetire(&Scheduler::Manager::close);
 
     auto heftNode = NodeBuild{schedNode, nodes}.emplace<Scheduler::HeftPolicy, Scheduler::PolicyAPI>("policy");
     heftNode->warmupSteps = 2;
     heftNode->replanInterval = 20;
+    manager->setPolicy(heftNode.get());
     nodes.ops.maintain();
 
     for (int i = 0; i < 8; ++i) {

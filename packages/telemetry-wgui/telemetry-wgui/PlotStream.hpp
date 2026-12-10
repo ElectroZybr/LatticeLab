@@ -2,11 +2,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <Lattice/kernel/Consts.hpp>
-#include <Lattice/kernel/NodeSystem.hpp>
 #include <telemetry/Channel.hpp>
 #include <wgui/DataStream.hpp>
 
@@ -32,13 +33,11 @@ static_assert(sizeof(PlotHeader) == 64);
 /// Streams downsampled 1D TimeSeries data and summary stats of a Telemetry::Channel over Wgui::DataStreamAPI.
 class PlotStream final : public DataStreamAPI {
 public:
-    PlotStream() = default;
-    PlotStream(Lattice::NodeSystem& nodes, Lattice::NodeId root) noexcept : nodes_(&nodes), root_(root) {}
+    using FindChannel = std::function<const Telemetry::Channel*(Lattice::NodeId id, std::string_view name)>;
 
-    void attach(Lattice::NodeSystem& nodes, Lattice::NodeId root) noexcept {
-        nodes_ = &nodes;
-        root_ = root;
-    }
+    explicit PlotStream(FindChannel find = {}) : find_(std::move(find)) {}
+
+    void setFinder(FindChannel find) { find_ = std::move(find); }
 
     void configure(const std::string& paramsJson) override;
     bool poll(std::vector<std::byte>& out, uint64_t& stamp) override;
@@ -46,8 +45,7 @@ public:
 private:
     const Telemetry::Channel* resolveChannel() const;
 
-    Lattice::NodeSystem* nodes_ = nullptr;
-    Lattice::NodeId root_ = Lattice::InvalidNodeId;
+    FindChannel find_;
     Lattice::NodeId channelNode_ = Lattice::InvalidNodeId;
     std::string channelName_;
     uint32_t maxPoints_ = 1024;

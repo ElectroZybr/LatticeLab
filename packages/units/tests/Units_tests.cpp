@@ -162,18 +162,20 @@ TEST(Units_LatticeSerializationAndTelemetry, Lattice::Fixture,
     DLLoader libraries;
     Context runtime;
     PackageManager packages{runtime.blueprints, libraries};
-    for (const auto* name : {"stdio", "units", "telemetry"}) packages.scanDirectory(project / "packages" / name);
+    for (const auto* name : {"stdio", "serialization", "units", "telemetry"})
+        packages.scanDirectory(project / "packages" / name);
     packages.checkCandidates();
-    REQUIRE(packages.loadCandidates() == 3);
+    REQUIRE(packages.loadCandidates() == 4);
 
     auto& nodes = runtime.nodes;
     const auto root = nodes.factory.folder(InvalidNodeId, "Root");
     const auto stdioNode = nodes.builder.add(root, runtime.blueprints.resolve("StdIo"), "");
+    const auto serNode = nodes.builder.add(root, runtime.blueprints.resolve("Serialization"), "");
     const auto unitsNode = nodes.builder.add(root, runtime.blueprints.resolve("Units"), "");
     const auto telemetryNode = nodes.builder.add(root, runtime.blueprints.resolve("Telemetry"), "");
     const auto autosaveNode =
-        nodes.registry.find("autosave", stdioNode, runtime.blueprints.resolve("Serialization::Autosave"));
-    if (autosaveNode != InvalidNodeId) nodes.builder.del(stdioNode, autosaveNode);
+        nodes.registry.find("autosave", serNode, runtime.blueprints.resolve("Serialization::Autosave"));
+    if (autosaveNode != InvalidNodeId) nodes.builder.del(serNode, autosaveNode);
 
     ExportId drawnExport = InvalidExportId;
     ExportId lengthExport = InvalidExportId;
@@ -194,7 +196,7 @@ TEST(Units_LatticeSerializationAndTelemetry, Lattice::Fixture,
         return std::vector<ActionOutput>(ctx.output().begin(), ctx.output().end());
     };
 
-    invokeAction(stdioNode, "load");
+    invokeAction(serNode, "load");
     nodes.ops.maintain();
 
     const uint16_t lengthUnit = nodes.exports.unit(lengthExport);

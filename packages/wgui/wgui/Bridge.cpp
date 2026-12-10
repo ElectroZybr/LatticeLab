@@ -355,7 +355,8 @@ struct Bridge::State {
             window["placed"] = windowObj && windowObj->placed;
             if (windowObj && windowObj->openWhenEmpty) window["openWhenEmpty"] = true;
             if (bars) {
-                if (auto bar = bars->project(nodes, instances.id(), "window", windowName, panelViews,
+                if (auto bar = bars->project(Lattice::TreeView{nodes}, ::ExportsView{nodes}, instances.id(), "window",
+                                             windowName, panelViews,
                                              [this](Lattice::ExportId exportId) { return describeLink(exportId); });
                     !bar.is_null())
                     window["titleBar"] = std::move(bar);
@@ -1147,7 +1148,8 @@ struct Bridge::State {
                 group["links"] = std::move(links);
                 group["window"] = windowName;
                 if (panelViews && bars) {
-                    if (auto bar = bars->project(nodes, instances.id(), "group", name, *panelViews,
+                    if (auto bar = bars->project(Lattice::TreeView{nodes}, ::ExportsView{nodes}, instances.id(),
+                                                 "group", name, *panelViews,
                                                  [this](Lattice::ExportId exportId) { return describeLink(exportId); });
                         !bar.is_null())
                         group["titleBar"] = std::move(bar);
@@ -2096,11 +2098,15 @@ struct Bridge::State {
         const auto linkDesc = [this](Lattice::ExportId exportId) { return describeLink(exportId); };
         auto panels = panelTree(groups, &panelViews);
         auto windows = windowStates(panelViews);
-        auto panelBarsJson = bars ? bars->projectPanels(nodes, instances.id(), panelViews, linkDesc) : json::object();
+        const Lattice::TreeView treeView{nodes};
+        const ::ExportsView exportsView{nodes};
+        auto panelBarsJson =
+            bars ? bars->projectPanels(treeView, exportsView, instances.id(), panelViews, linkDesc) : json::object();
         auto contextMenusJson =
-            bars ? bars->projectContexts(nodes, instances.id(), panelViews, linkDesc) : json::object();
+            bars ? bars->projectContexts(treeView, exportsView, instances.id(), panelViews, linkDesc) : json::object();
         auto defaultWindowBar =
-            bars ? bars->project(nodes, instances.id(), "window", "default", panelViews, linkDesc) : json(nullptr);
+            bars ? bars->project(treeView, exportsView, instances.id(), "window", "default", panelViews, linkDesc)
+                 : json(nullptr);
         json next{{"nodes", std::move(tree)},
                   {"pending", inspector.pending()},
                   {"panels", std::move(panels)},

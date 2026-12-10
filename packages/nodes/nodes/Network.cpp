@@ -532,6 +532,7 @@ void Network::handle(Control::Channel& channel) {
     });
     channel.onRequest(Exec, [this](Control::Channel::Request& request) {
         if (peers_.at(request.peer()).state != State::Ready) return request.refuse("handshake first");
+        if (!run_) return request.refuse("no command handler on this node");
         auto reader = request.read();
         const auto line = reader.string();
         reader.finish();

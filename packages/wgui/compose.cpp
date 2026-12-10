@@ -47,11 +47,11 @@ auto composePanel(NodeBuild& node) {
     panel.param("kind", &Panel::kind);
     auto& runtime = *panel.runtime();
     const auto id = node.id();
-    runtime.exports.accessor<std::string>(
-        id, "group",
-        [&runtime, id] {
-            const auto& parent = runtime.registry.require(runtime.registry.require(id).parent);
-            return parent.type() == runtime.blueprints.id<Group>() ? parent.name : std::string{};
+    node.param(
+        "group",
+        [tree = node.tree(), id] {
+            const auto parent = tree.info(tree.parent(id));
+            return parent.type == "Group" ? parent.name : std::string{};
         },
         [&runtime, id](const std::string& name) -> Lattice::ParamResult {
             const auto windowType = runtime.blueprints.id<Window>();
@@ -138,7 +138,7 @@ extern "C" void compose(NodeBuild root) {
     router.action("remove", &ActionRouter::remove, {"verb"});
 
     auto input = root.emplace<Wgui::PageInput, InputAPI>("input");
-    auto binds = root.emplace<BindsLoader, LoaderAPI>("bindsLoader", router, io.ref());
+    auto binds = root.emplace<BindsLoader, LoaderAPI>("bindsLoader", router, io);
     binds.action("load", &BindsLoader::loadFile, {"path"});
     root.emplace<FileVariants>(
         "bindsVariants", "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
@@ -146,9 +146,9 @@ extern "C" void compose(NodeBuild root) {
         FileVariants::Editing{[loader = binds.get()] { return loader->capture(); },
                               [target = router.get()] { return target->changes(); }});
 
-    auto bridge = root.emplace<Wgui::Bridge>("bridge", *io.ref().runtime(), root.id(), router, input);
-    bridge->useLocales(*io.ref().get());
-    bridge->useBars(*io.ref().get());
+    auto bridge = root.emplace<Wgui::Bridge>("bridge", *io.runtime(), root.id(), router, input);
+    bridge->useLocales(*io.get());
+    bridge->useBars(*io.get());
     bridge->useIcons();
     bridge.param("tick_ms", bridge->tickMs).unit("ms").locked();
     bridge.param("peak_ms", bridge->peakMs).unit("ms").locked();
@@ -156,7 +156,7 @@ extern "C" void compose(NodeBuild root) {
 
     root.emplace<FileVariants>(
         "layoutVariants", "layout", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
-        [target = bridge.get(), files = io.ref().get()](const std::filesystem::path& file) {
+        [target = bridge.get(), files = io.get()](const std::filesystem::path& file) {
             return target->loadLayout(*files, file);
         },
         FileVariants::Editing{[target = bridge.get()] { return target->captureLayout(); },
@@ -167,16 +167,12 @@ extern "C" void compose(NodeBuild root) {
     workspace.param("snap_px", bridge->snapPx).unit("px").setter([view = bridge.get()](int64_t px) {
         return view->setSnapPx(px);
     });
-    workspace.runtime()->exports.accessor<std::string>(
-        root.id(), "locale", [view = bridge.get()] { return view->locale(); },
+    root.param(
+        "locale", [view = bridge.get()] { return view->locale(); },
         [view = bridge.get()](const std::string& code) { return view->setLocale(code); },
         [view = bridge.get()] { return view->localeChoices(); });
-    workspace.runtime()->exports.accessor<bool>(
-        root.id(), "selected", [view = bridge.get()] { return view->hasSelected(); },
-        [](bool) { return Lattice::reject(Lattice::ParamError::Invalid, "selected is read-only"); });
-    workspace.runtime()->exports.accessor<std::string>(
-        root.id(), "selected_path", [view = bridge.get()] { return view->selectedPath(); },
-        [](const std::string&) { return Lattice::reject(Lattice::ParamError::Invalid, "selected_path is read-only"); });
+    root.param("selected", [view = bridge.get()] { return view->hasSelected(); });
+    root.param("selected_path", [view = bridge.get()] { return view->selectedPath(); });
     workspace.action("reload_locales", [view = bridge.get()](Wgui::Workspace&) { view->reloadLocales(); });
     workspace.action("reload_bars", [view = bridge.get()](Wgui::Workspace&) { view->reloadBars(); });
     workspace.action("reload_icons", [view = bridge.get()](Wgui::Workspace&) { view->reloadIcons(); });

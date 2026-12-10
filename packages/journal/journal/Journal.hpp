@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include <Lattice/kernel/Revision.hpp>
 #include <lattice-messages/Messages.hpp>
 #include <lattice-tools/Param.hpp>
 #include <lattice-tools/TableAPI.hpp>
@@ -82,6 +83,7 @@ public:
     Manager(const Manager&) = delete;
     Manager& operator=(const Manager&) = delete;
 
+    Lattice::Revision revision;
     void setOnChanged(std::function<void()> callback);
 
     Lattice::ParamResult setLimit(int64_t next);

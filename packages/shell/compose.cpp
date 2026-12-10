@@ -36,7 +36,7 @@ extern "C" constinit const Lattice::Package lattice_package{
     .license = "MIT",
     .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
-    .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}, {.id = "Graphics", .min = {1, 0, 0}}},
+    .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}},
     .implementations = implementations,
 };
 
@@ -48,7 +48,7 @@ extern "C" void compose(NodeBuild root) {
     router.action("edit", &ActionRouter::edit, {"verb", "triggers", "mode", "op", "delta"});
     router.action("remove", &ActionRouter::remove, {"verb"});
 
-    auto binds = root.emplace<BindsLoader, LoaderAPI>("bindsLoader", router, io.ref());
+    auto binds = root.emplace<BindsLoader, LoaderAPI>("bindsLoader", router, io);
     binds.action("load", &BindsLoader::loadFile, {"path"});
     root.emplace<FileVariants>(
         "bindsVariants", "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
@@ -56,8 +56,8 @@ extern "C" void compose(NodeBuild root) {
         FileVariants::Editing{[loader = binds.get()] { return loader->capture(); },
                               [target = router.get()] { return target->changes(); }});
 
-    root.addSlot<WindowAPI>("window");               // filled from the implementations of WindowAPI
-    root.compose("Graphics::WindowFrame", "render"); // the frame of the window: a viewport of the scene
+    root.addSlot<WindowAPI>("window"); // filled from the implementations of WindowAPI
+    root.addSlot<FrameAPI>("render");  // filled by a graphics package providing FrameAPI
 
     auto loop = root.construct<WindowSystem>(router);
     loop.service(&WindowSystem::run, &WindowSystem::requestStop, ServiceLaunch::Host);

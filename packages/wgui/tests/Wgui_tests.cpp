@@ -815,7 +815,8 @@ enabled = false
     Wgui::BarCatalog catalog(files.io, {dir.root / "pkg-a", dir.root / "pkg-b", dir.root / "user"});
     const nlohmann::json panelViews = nlohmann::json::array({{{"name", "Test::Terminal"}, {"kind", "terminal"}}});
 
-    const auto mainBar = catalog.project(runtime.nodes, wguiId, "window", "main", panelViews);
+    const auto mainBar = catalog.project(Lattice::TreeView{runtime.nodes}, ::ExportsView{runtime.nodes}, wguiId,
+                                         "window", "main", panelViews);
     REQUIRE(mainBar.is_object());
     const auto& left = mainBar.at("zones").at("left");
     REQUIRE(left.size() == 2);
@@ -844,7 +845,8 @@ enabled = false
     CHECK(center[1].at("id") == widgetId);
     CHECK(center[1].at("widgetKind") == "mock-widget");
 
-    const auto defaultWin = catalog.project(runtime.nodes, wguiId, "window", "default", panelViews);
+    const auto defaultWin = catalog.project(Lattice::TreeView{runtime.nodes}, ::ExportsView{runtime.nodes}, wguiId,
+                                            "window", "default", panelViews);
     REQUIRE(defaultWin.is_object());
     const auto& winRight = defaultWin.at("zones").at("right");
     REQUIRE(winRight.size() == 2);
@@ -852,7 +854,8 @@ enabled = false
     CHECK(winRight[1].at("fallback") == "close");
     CHECK(winRight[1].at("tone") == "danger");
 
-    auto panelBars = catalog.projectPanels(runtime.nodes, wguiId, panelViews);
+    auto panelBars =
+        catalog.projectPanels(Lattice::TreeView{runtime.nodes}, ::ExportsView{runtime.nodes}, wguiId, panelViews);
     REQUIRE(panelBars.contains("terminal"));
     auto termRight = panelBars.at("terminal").at("zones").at("right");
     REQUIRE(termRight.size() == 2);
@@ -869,7 +872,8 @@ order = 0
 enabled = true
 )");
     REQUIRE(catalog.poll());
-    panelBars = catalog.projectPanels(runtime.nodes, wguiId, panelViews);
+    panelBars =
+        catalog.projectPanels(Lattice::TreeView{runtime.nodes}, ::ExportsView{runtime.nodes}, wguiId, panelViews);
     termRight = panelBars.at("terminal").at("zones").at("right");
     REQUIRE(termRight.size() == 3);
     CHECK(termRight[2].at("fallback") == "restart");
@@ -1278,7 +1282,7 @@ TEST(Wgui_BridgeTraceParamLinkHandlesStringsCoercionAndComponents, Lattice::Fixt
     const auto dstColorId = dstBuild.param("color", dstBuild->color);
     const auto dstStepFId = dstBuild.param("stepF", dstBuild->stepF);
     const auto dstPosXId = dstBuild.param("posX", dstBuild->posX);
-    const auto dstBoundedId = dstBuild.param("bounded", dstBuild->bounded).range(int64_t{0}, int64_t{50});
+    const Lattice::ExportId dstBoundedId = dstBuild.param("bounded", dstBuild->bounded).range(int64_t{0}, int64_t{50});
 
     REQUIRE(runtime.nodes.exports.link(dstColorId, srcColorId, "/src/color"));
     REQUIRE(runtime.nodes.exports.link(dstStepFId, srcStepId, "/src/step"));
@@ -1395,7 +1399,8 @@ label = "Run"
 )");
 
     Wgui::BarCatalog catalog(files.io, {dir.root / "pkg"});
-    const auto contexts = catalog.projectContexts(runtime.nodes, wguiId, nlohmann::json::array());
+    const auto contexts = catalog.projectContexts(Lattice::TreeView{runtime.nodes}, ::ExportsView{runtime.nodes},
+                                                  wguiId, nlohmann::json::array());
     REQUIRE(contexts.contains("param"));
     const auto& paramMenu = contexts.at("param");
     REQUIRE(paramMenu.size() == 3);

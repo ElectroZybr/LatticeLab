@@ -95,14 +95,15 @@ Camera& resolveSceneCamera(Lattice::NodeSystem& runtime, Lattice::NodeId sceneNo
 
     if (cameras.size() == 1) return *cameras.front().second;
 
+    Scene* scene = resolveActiveScene(runtime, sceneNode);
     const auto viewportType = runtime.blueprints.id<Viewport>();
     std::vector<Camera*> viewportCameras;
-    for (const auto childId : runtime.registry.children(sceneNode)) {
-        const auto& child = runtime.registry.require(childId);
-        if (child.state != Lattice::NodeState::Active || child.type() != viewportType) continue;
-        auto* viewport = static_cast<Viewport*>(runtime.factory.resolve(childId, viewportType));
-        if (viewport && viewport->camera() &&
-            std::ranges::find(viewportCameras, viewport->camera()) == viewportCameras.end())
+    for (const auto vpId : runtime.query.collect(runtime.ops.root(sceneNode), viewportType)) {
+        const auto& vpNode = runtime.registry.require(vpId);
+        if (vpNode.state != Lattice::NodeState::Active) continue;
+        auto* viewport = static_cast<Viewport*>(runtime.factory.resolve(vpId, viewportType));
+        if (!viewport || (scene && &viewport->scene() != scene)) continue;
+        if (viewport->camera() && std::ranges::find(viewportCameras, viewport->camera()) == viewportCameras.end())
             viewportCameras.push_back(viewport->camera());
     }
     if (viewportCameras.size() == 1) return *viewportCameras.front();
@@ -112,21 +113,38 @@ Camera& resolveSceneCamera(Lattice::NodeSystem& runtime, Lattice::NodeId sceneNo
 
 Lattice::NodeId resolveSceneViewportNode(Lattice::NodeSystem& runtime, Lattice::NodeId sceneNode,
                                          const std::string& requestedName) {
+    Scene* scene = resolveActiveScene(runtime, sceneNode);
+    if (!scene) throw std::runtime_error("Scene is unavailable");
     const auto viewportType = runtime.blueprints.id<Viewport>();
     std::vector<std::pair<std::string, Lattice::NodeId>> viewports;
     std::vector<std::string> names;
-    for (const auto childId : runtime.registry.children(sceneNode)) {
-        const auto& child = runtime.registry.require(childId);
-        if (child.state != Lattice::NodeState::Active || child.type() != viewportType) continue;
-        viewports.emplace_back(child.name, childId);
-        names.push_back(child.name);
+    for (const auto vpId : runtime.query.collect(runtime.ops.root(sceneNode), viewportType)) {
+        const auto& vpNode = runtime.registry.require(vpId);
+        if (vpNode.state != Lattice::NodeState::Active) continue;
+        auto* viewport = static_cast<Viewport*>(runtime.factory.resolve(vpId, viewportType));
+        if (!viewport || &viewport->scene() != scene) continue;
+        std::string label = runtime.ops.stringPath(vpId);
+        viewports.emplace_back(label, vpId);
+        names.push_back(std::move(label));
     }
 
     if (viewports.empty()) throw std::runtime_error("No active Viewport in scene to synchronize with");
 
     if (!requestedName.empty()) {
-        for (const auto& [name, id] : viewports)
+        std::vector<std::pair<std::string, Lattice::NodeId>> shortMatches;
+        for (const auto& [name, id] : viewports) {
             if (name == requestedName) return id;
+            const auto& node = runtime.registry.require(id);
+            const auto& parent = runtime.registry.require(node.parent);
+            if (node.name == requestedName || parent.name == requestedName) shortMatches.emplace_back(name, id);
+        }
+        if (shortMatches.size() == 1) return shortMatches.front().second;
+        if (shortMatches.size() > 1) {
+            std::vector<std::string> ambiguous;
+            for (const auto& [name, _] : shortMatches) ambiguous.push_back(name);
+            throw std::invalid_argument(
+                std::format("Ambiguous viewport '{}': {}", requestedName, joinNames(ambiguous)));
+        }
         throw std::invalid_argument(
             std::format("Unknown viewport '{}'; available: {}", requestedName, joinNames(names)));
     }
@@ -259,14 +277,12 @@ public:
     int64_t dropped = 0;
     double elapsed_s = 0.0;
 
-    void bindExports(Lattice::ExportId clockId, Lattice::ExportId recordingId, Lattice::ExportId framesId,
-                     Lattice::ExportId droppedId, Lattice::ExportId elapsedId) noexcept {
-        clockId_ = clockId;
-        recordingId_ = recordingId;
-        framesId_ = framesId;
-        droppedId_ = droppedId;
-        elapsedId_ = elapsedId;
-    }
+    Lattice::Revision recordingRev;
+    Lattice::Revision framesRev;
+    Lattice::Revision droppedRev;
+    Lattice::Revision elapsedRev;
+
+    void bindClock(Lattice::ExportId clockId) noexcept { clockId_ = clockId; }
 
     Lattice::ParamResult setClock(const double& value) {
         if (!std::isfinite(value)) return Lattice::reject(Lattice::ParamError::Invalid, "clock must be finite");
@@ -723,22 +739,22 @@ private:
     }
 
     void updateCounters(bool recordingChanged = false) {
-        if (recordingChanged) runtime_.exports.markChanged(recordingId_);
+        if (recordingChanged) recordingRev.bump();
         if (!recorder_) return;
         const int64_t nextFrames = static_cast<int64_t>(recorder_->writtenFrames());
         const int64_t nextDropped = static_cast<int64_t>(recorder_->droppedFrames() + syncDropped_);
         const double nextElapsed = recorder_->elapsedSeconds();
         if (nextFrames != frames) {
             frames = nextFrames;
-            runtime_.exports.markChanged(framesId_);
+            framesRev.bump();
         }
         if (nextDropped != dropped) {
             dropped = nextDropped;
-            runtime_.exports.markChanged(droppedId_);
+            droppedRev.bump();
         }
         if (nextElapsed != elapsed_s) {
             elapsed_s = nextElapsed;
-            runtime_.exports.markChanged(elapsedId_);
+            elapsedRev.bump();
         }
     }
 
@@ -781,7 +797,7 @@ private:
             } catch (...) {
                 updateCounters();
                 recording = false;
-                runtime_.exports.markChanged(recordingId_);
+                recordingRev.bump();
                 recorder_.reset();
                 capturer_.reset();
                 if (throwOnError) throw;
@@ -793,10 +809,10 @@ private:
         dropped = static_cast<int64_t>(summary.dropped);
         elapsed_s = summary.elapsedSeconds;
         recording = false;
-        runtime_.exports.markChanged(recordingId_);
-        runtime_.exports.markChanged(framesId_);
-        runtime_.exports.markChanged(droppedId_);
-        runtime_.exports.markChanged(elapsedId_);
+        recordingRev.bump();
+        framesRev.bump();
+        droppedRev.bump();
+        elapsedRev.bump();
         recorder_.reset();
         capturer_.reset();
         return summary;
@@ -816,10 +832,6 @@ private:
     uint64_t pipelineGeneration_ = 0;
 
     Lattice::ExportId clockId_ = Lattice::InvalidExportId;
-    Lattice::ExportId recordingId_ = Lattice::InvalidExportId;
-    Lattice::ExportId framesId_ = Lattice::InvalidExportId;
-    Lattice::ExportId droppedId_ = Lattice::InvalidExportId;
-    Lattice::ExportId elapsedId_ = Lattice::InvalidExportId;
 
     uint32_t sessionWidth_ = DefaultWidth;
     uint32_t sessionHeight_ = DefaultHeight;
@@ -854,7 +866,7 @@ extern "C" constinit const Lattice::Package lattice_package{
 };
 
 extern "C" void compose(NodeBuild root) {
-    auto scene = root.mount<Scene>().ref();
+    auto scene = root.mount<Scene>();
     auto* runtime = scene.runtime();
     const Lattice::NodeId sceneNode = scene.id();
 
@@ -889,11 +901,11 @@ extern "C" void compose(NodeBuild root) {
     video.param("viewport", &Capture::Video::viewport);
     const Lattice::ExportId clockId = video.param("clock", &Capture::Video::clock, &Capture::Video::setClock);
     video.param("interval", &Capture::Video::interval).range(0.0, 1e12);
-    const Lattice::ExportId recordingId = video.param("recording", &Capture::Video::recording).locked();
-    const Lattice::ExportId framesId = video.param("frames", &Capture::Video::frames).unit("frame").locked();
-    const Lattice::ExportId droppedId = video.param("dropped", &Capture::Video::dropped).unit("frame").locked();
-    const Lattice::ExportId elapsedId = video.param("elapsed_s", &Capture::Video::elapsed_s).unit("s").locked();
-    video->bindExports(clockId, recordingId, framesId, droppedId, elapsedId);
+    video.param("recording", &Capture::Video::recording).locked().watch(video->recordingRev);
+    video.param("frames", &Capture::Video::frames).unit("frame").locked().watch(video->framesRev);
+    video.param("dropped", &Capture::Video::dropped).unit("frame").locked().watch(video->droppedRev);
+    video.param("elapsed_s", &Capture::Video::elapsed_s).unit("s").locked().watch(video->elapsedRev);
+    video->bindClock(clockId);
     video.action<std::optional<std::string>, std::optional<int64_t>, std::optional<int64_t>, std::optional<double>>(
         "start",
         [](Capture::Video& self, Lattice::ActionContext& context, std::optional<std::string> path,

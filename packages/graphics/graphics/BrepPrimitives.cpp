@@ -23,10 +23,10 @@
 
 namespace Brep {
 namespace {
-using Error = Lattice::Exception<Boundaries::Program>;
+using Error = Lattice::Exception<Geometry::Program>;
 
 gp_Pnt point(glm::vec3 p) { return {p.x, p.y, p.z}; }
-TopoDS_Shape capsule(const Boundaries::Instruction&, double level);
+TopoDS_Shape capsule(const Geometry::Instruction&, double level);
 
 TopoDS_Shape joined(const TopoDS_Shape& a, const TopoDS_Shape& b) {
     BRepAlgoAPI_Fuse operation{a, b};
@@ -36,7 +36,7 @@ TopoDS_Shape joined(const TopoDS_Shape& a, const TopoDS_Shape& b) {
 }
 
 TopoDS_Shape segmentBody(glm::vec3 a, glm::vec3 b, double radius) {
-    Boundaries::Instruction segment;
+    Geometry::Instruction segment;
     segment.params[0] = glm::vec4(a, 0);
     segment.params[1] = glm::vec4(b, radius);
     return capsule(segment, 0);
@@ -92,7 +92,7 @@ TopoDS_Shape boxPrimitive(glm::vec3 half, double level) {
     return fillet(shape, std::max(0.0, level));
 }
 
-TopoDS_Shape capsule(const Boundaries::Instruction& i, double level) {
+TopoDS_Shape capsule(const Geometry::Instruction& i, double level) {
     const glm::vec3 a{i.params[0]}, b{i.params[1]};
     const double radius = i.params[1].w + level, length = glm::length(b - a);
     if (radius <= 0) return {};
@@ -131,15 +131,15 @@ TopoDS_Shape cylinder(double radius, double half, double level) {
     return BRepPrimAPI_MakeRevol(face, gp_Ax1{{0, 0, 0}, {0, 1, 0}}).Shape();
 }
 
-gp_Trsf transform(const Boundaries::Instruction& i) {
+gp_Trsf transform(const Geometry::Instruction& i) {
     gp_Trsf result;
     result.SetValues(i.local[0].x, i.local[0].y, i.local[0].z, i.local[0].w, i.local[1].x, i.local[1].y, i.local[1].z,
                      i.local[1].w, i.local[2].x, i.local[2].y, i.local[2].z, i.local[2].w);
     return result.Inverted();
 }
 
-TopoDS_Shape localPrimitive(const Boundaries::Instruction& i, double level, double reach) {
-    using enum Boundaries::Op;
+TopoDS_Shape localPrimitive(const Geometry::Instruction& i, double level, double reach) {
+    using enum Geometry::Op;
     const glm::vec4 q = i.params[0];
     switch (i.op) {
     case Sphere: return q.x + level > 0 ? BRepPrimAPI_MakeSphere(q.x + level).Shape() : TopoDS_Shape{};
@@ -158,7 +158,7 @@ TopoDS_Shape localPrimitive(const Boundaries::Instruction& i, double level, doub
 }
 }
 
-TopoDS_Shape primitive(const Boundaries::Instruction& i, double level, const Boundaries::Space& space) {
+TopoDS_Shape primitive(const Geometry::Instruction& i, double level, const Geometry::Space& space) {
     const double reach = (glm::length(space.origin()) + glm::length(space.size()) +
                           glm::length(glm::vec3(i.local[0].w, i.local[1].w, i.local[2].w))) *
                              4 / i.scale +
@@ -167,7 +167,7 @@ TopoDS_Shape primitive(const Boundaries::Instruction& i, double level, const Bou
     return shape.IsNull() ? shape : BRepBuilderAPI_Transform(shape, transform(i), true).Shape();
 }
 
-TopoDS_Shape box(const Boundaries::Space& space) {
+TopoDS_Shape box(const Geometry::Space& space) {
     return BRepPrimAPI_MakeBox(point(space.origin()), point(space.origin() + space.size())).Shape();
 }
 }

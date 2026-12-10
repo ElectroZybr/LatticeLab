@@ -40,7 +40,7 @@ TEST(TelemetryWgui_PlotStreamBinaryDownsampleAndDedup, PlotFixture,
     src.param("value", &Metric::value);
 
     auto chBuild = rootBuild.emplace<Telemetry::Channel>("fps");
-    chBuild->attach(nodes, fixture.root);
+    chBuild->attach(ExportsView{nodes}, TreeView{nodes}, StatusView{nodes}, fixture.root);
     REQUIRE(chBuild->setPeriodMs(0.0));
     REQUIRE(chBuild->setXScale("index"));
     REQUIRE(chBuild->setSource("/src/value"));
@@ -50,7 +50,9 @@ TEST(TelemetryWgui_PlotStreamBinaryDownsampleAndDedup, PlotFixture,
         chBuild->tick();
     }
 
-    TelemetryWgui::PlotStream stream(nodes, fixture.root);
+    TelemetryWgui::PlotStream stream([&](NodeId id, std::string_view name) -> const Telemetry::Channel* {
+        return (id == chBuild.id() || name == "fps") ? chBuild.get() : nullptr;
+    });
     stream.configure(R"({"channel":"fps","maxPoints":20})");
 
     std::vector<std::byte> out;

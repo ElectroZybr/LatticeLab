@@ -30,12 +30,11 @@ std::string nodePath(const TreeView& tree, NodeId root, NodeId node) {
     return prefix.empty() ? "/" + path : path.substr(prefix.size());
 }
 
-ExportId parameter(NodeSystem& nodes, const TreeView& tree, NodeId root, const std::string& target) {
+ExportId parameter(const ::ExportsView& exports, const TreeView& tree, NodeId root, const std::string& target) {
     if (target.starts_with('#')) {
         ExportId id = InvalidExportId;
         const auto [end, error] = std::from_chars(target.data() + 1, target.data() + target.size(), id);
-        if (const auto* entry = nodes.exports.get(id);
-            error == std::errc{} && end == target.data() + target.size() && entry && entry->owner != InvalidNodeId)
+        if (error == std::errc{} && end == target.data() + target.size() && exports.owner(id) != InvalidNodeId)
             return id;
         return InvalidExportId;
     }
@@ -43,17 +42,16 @@ ExportId parameter(NodeSystem& nodes, const TreeView& tree, NodeId root, const s
     if (slash == std::string::npos) return InvalidExportId;
     const auto owner = target.substr(0, std::max<size_t>(1, slash));
     for (const auto entry : tree.subtree(root))
-        if (nodePath(tree, root, entry.id) == owner) return nodes.exports.find(entry.id, target.substr(slash + 1));
+        if (nodePath(tree, root, entry.id) == owner) return exports.find(entry.id, target.substr(slash + 1));
     return InvalidExportId;
 }
 
-NodeId profile(NodeSystem& nodes, const TreeView& tree, NodeId root, const std::string& target) {
+NodeId profile(const ::ExportsView& exports, const TreeView& tree, NodeId root, const std::string& target) {
     NodeId found = InvalidNodeId;
     for (const auto node : tree.children(root)) {
         const auto info = tree.info(node);
         if (info.state != NodeState::Active || info.type != "Profile" || info.implementation != "Editor") continue;
-        const auto configured = nodes.exports.find(node, "target");
-        const auto value = ExportsView{nodes}.value(configured);
+        const auto value = exports.value(exports.find(node, "target"));
         if (!value || value->get<std::string>() != target) continue;
         if (found != InvalidNodeId) throw Error("multiple editor settings for '{}'", target);
         found = node;
@@ -61,22 +59,23 @@ NodeId profile(NodeSystem& nodes, const TreeView& tree, NodeId root, const std::
     return found;
 }
 
-NodeId createProfile(NodeSystem& nodes, const TreeView& tree, NodeId root, const std::string& target) {
+NodeId createProfile(const ::ExportsView& exports, const TreeView& tree, NodeId root,
+                     const Collection<EditorSettings::Profile>& editors, const std::string& target) {
     const auto children = tree.children(root);
     std::string name;
     for (size_t index = 1;; ++index) {
         name = std::format("editor{}", index);
         if (std::ranges::none_of(children, [&](auto child) { return tree.name(child) == name; })) break;
     }
-    const auto id = nodes.builder.add(root, nodes.blueprints.resolve("ParamSettings::Editor"), name);
-    const auto result = nodes.exports.set(nodes.exports.find(id, "target"), target);
+    const auto id = editors.add(name, "ParamSettings::Editor");
+    const auto result = exports.set(exports.resolveExport(exports.find(id, "target")), target);
     if (!result) throw Error("editor target: {}", result.rejection().message);
     return id;
 }
 
-EditorSettings::Profile readProfile(NodeSystem& nodes, NodeId owner) {
+EditorSettings::Profile readProfile(const ::ExportsView& exports, NodeId owner) {
     EditorSettings::Profile result;
-    const auto read = [&](std::string_view name) { return ExportsView{nodes}.value(nodes.exports.find(owner, name)); };
+    const auto read = [&](std::string_view name) { return exports.value(exports.find(owner, name)); };
     if (const auto value = read("step")) result.step = value->get<double>();
     if (const auto value = read("scale")) result.scale = value->get<std::string>();
     if (const auto value = read("sensitivity")) result.sensitivity = value->get<double>();
@@ -85,23 +84,20 @@ EditorSettings::Profile readProfile(NodeSystem& nodes, NodeId owner) {
     return result;
 }
 
-Object resolve(NodeSystem& nodes, NodeId branch, const EditorSettings::Profile& defaults, const std::string& target,
-               bool create) {
-    const TreeView tree{nodes};
+Object resolve(const ::ExportsView& exports, const TreeView& tree, const Collection<EditorSettings::Profile>& editors,
+               NodeId branch, const EditorSettings::Profile& defaults, const std::string& target, bool create) {
     const auto root = tree.root(branch);
-    const auto id = parameter(nodes, tree, root, target);
-    ExportsView exports{nodes};
+    const auto id = parameter(exports, tree, root, target);
     const auto value = exports.value(id);
     if (!value || !(value->is<double>() || value->is<int64_t>() || value->is<glm::vec2>() || value->is<glm::vec3>() ||
                     value->is<glm::vec4>()))
         throw Error("'{}' is not a numeric export", target);
-    const auto* entry = nodes.exports.get(id);
-    auto path = nodePath(tree, root, entry->owner);
+    auto path = nodePath(tree, root, exports.owner(id));
     if (path != "/") path += '/';
-    path += entry->name;
-    auto owner = profile(nodes, tree, branch, path);
-    if (create && owner == InvalidNodeId) owner = createProfile(nodes, tree, branch, path);
-    const auto editor = owner == InvalidNodeId ? defaults : readProfile(nodes, owner);
+    path += exports.name(id);
+    auto owner = profile(exports, tree, branch, path);
+    if (create && owner == InvalidNodeId) owner = createProfile(exports, tree, branch, editors, path);
+    const auto editor = owner == InvalidNodeId ? defaults : readProfile(exports, owner);
     auto result = editor.resolve(value->is<int64_t>(), exports.rules(id));
     if (owner != InvalidNodeId) result.emplace("owner", static_cast<int64_t>(owner));
     return result;
@@ -123,9 +119,10 @@ extern "C" void compose(NodeBuild root) {
     auto defaults = root.construct<EditorSettings::Profile>();
     root.action<std::string, std::optional<bool>>(
         "resolve",
-        [runtime = defaults.runtime(), branch = root.id(),
+        [exports = root.exports(), tree = root.tree(), editors = root.collection<EditorSettings::Profile>(),
+         branch = root.id(),
          settings = &*defaults](ActionContext& context, std::string target, std::optional<bool> create) {
-            context.emit(resolve(*runtime, branch, *settings, target, create.value_or(false)));
+            context.emit(resolve(exports, tree, editors, branch, *settings, target, create.value_or(false)));
         },
         {"target", "create"});
 }

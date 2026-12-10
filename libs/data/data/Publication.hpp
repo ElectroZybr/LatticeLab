@@ -142,4 +142,12 @@ private:
     std::vector<Entry> entries_;
 };
 
+/// Published tabular data for readers: a Data::Publication of part fields and an optional lookup table
+/// indexed by a key column (e.g. per-kind properties). Readers bind columns by name.
+struct PublishedSource {
+    virtual ~PublishedSource() = default;
+    virtual Publication& publication() = 0;
+    virtual Table* lookup() { return nullptr; }
+};
+
 } // namespace Data

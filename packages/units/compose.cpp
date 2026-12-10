@@ -43,8 +43,7 @@ extern "C" void compose(NodeBuild root) {
     auto system = root.emplace<Units::DisplaySystem>("system");
 
     auto manager = root.construct<Units::Manager>(prefixes.get(), units.get(), system.get());
-    auto& nodes = *manager.runtime();
-    manager->attach(nodes, root.id());
+    manager->attach(root.exports(), root.tree());
 
     for (const auto& entry : Units::DisplaySystem::fields()) {
         system.param(entry.name, system.get()->*(entry.field))
@@ -55,11 +54,9 @@ extern "C" void compose(NodeBuild root) {
             });
     }
 
-    const ExportId revId = nodes.exports.accessor<int64_t>(
-        root.id(), "revision", [self = manager.get()] { return self->revision(); },
-        [](const int64_t&) { return reject(ParamError::Invalid, "revision is read-only"); });
-    nodes.exports.setUnit(revId, "count");
-    nodes.exports.lock(revId, true);
+    manager.param("revision", [](const Units::Manager& self) { return self.revision(); })
+        .unit("count")
+        .watch(manager->revisionMark);
 
     root.action<int64_t>("describe",
                          [self = manager.get()](ActionContext& ctx, int64_t id) {

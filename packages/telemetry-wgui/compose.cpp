@@ -1,5 +1,6 @@
 #include <Lattice/Composition.hpp>
 #include <telemetry-wgui/PlotStream.hpp>
+#include <telemetry/Manager.hpp>
 #include <wgui/DataStream.hpp>
 #include <wgui/PanelView.hpp>
 
@@ -13,10 +14,13 @@ auto composePlot(NodeBuild& node) {
 }
 
 auto composePlotStream(NodeBuild& node) {
-    auto stream = node.construct<TelemetryWgui::PlotStream, DataStreamAPI>();
-    auto& runtime = *stream.runtime();
-    stream->attach(runtime, runtime.ops.root(node.id()));
-    return stream;
+    auto manager = node.focus<Telemetry::Manager>();
+    return node.construct<TelemetryWgui::PlotStream, DataStreamAPI>(
+        [manager](Lattice::NodeId id, std::string_view name) -> const Telemetry::Channel* {
+            auto* m = manager.get();
+            if (!m) return nullptr;
+            return id != Lattice::InvalidNodeId ? m->findChannel(id) : m->findChannel(name);
+        });
 }
 
 constinit const Lattice::Implementation implementations[] = {

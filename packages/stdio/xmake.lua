@@ -1,6 +1,4 @@
--- The serializer module has no branch of its own; StdIo composes it.
-includes("../serialization")
-
+-- Document IO package (YAML, TOML, TSV, JSON).
 target("StdIo.api")
     set_kind("headeronly")
     add_includedirs(".", {public = true})
@@ -17,7 +15,7 @@ target("StdIo.core")
 target("StdIo")
     set_kind("shared")
     add_files("compose.cpp")
-    add_deps("Lattice", "StdIo.core", "Serialization.core")
+    add_deps("Lattice", "StdIo.core")
 
 target("StdIo.tests")
     add_rules("lab.test")

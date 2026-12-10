@@ -26,6 +26,7 @@
 
 using namespace Boundaries;
 using namespace Boundaries::Cpu;
+using Field = Boundaries::Cpu::Geometry;
 using Lattice::Benchmarks::Phase;
 using Lattice::Benchmarks::Run;
 using Lattice::Benchmarks::Trace;
@@ -148,12 +149,12 @@ BENCH_GROUPED(Space, MinimumImage, Points, "minimum image of consecutive separat
 BENCH_GROUP(Geometry) { bench.config.sizes = Sizes; }
 
 BENCH_GROUPED(Geometry, EvaluateBlocks, Points, "tube with a mixer, SoA in blocks of 64") {
-    const Geometry geometry{tube()};
+    const Field geometry{tube()};
     bench.measure<Points>([&](Points& points) { geometry.evaluate(points.x, points.y, points.z, points.out); });
 }
 
 BENCH_GROUPED(Geometry, SamplePoints, Points, "same program, one point at a time") {
-    const Geometry geometry{tube()};
+    const Field geometry{tube()};
     bench.measure<Points>([&](Points& points) {
         float sum = 0;
         for (size_t i = 0; i < points.x.size(); ++i) sum += geometry.distance({points.x[i], points.y[i], points.z[i]});
@@ -162,7 +163,7 @@ BENCH_GROUPED(Geometry, SamplePoints, Points, "same program, one point at a time
 }
 
 BENCH_GROUPED(Geometry, Normals, Points, "normal per point (four evaluations)") {
-    const Geometry geometry{tube()};
+    const Field geometry{tube()};
     bench.measure<Points>([&](Points& points) {
         float sum = 0;
         for (size_t i = 0; i < points.x.size(); ++i) sum += geometry.normal({points.x[i], points.y[i], points.z[i]}).x;
@@ -369,7 +370,7 @@ BENCH_WORK(Walls, Constrain, TubeInput, "hard tube walls: project and reflect th
 }
 
 BENCH_IMPLEMENTATION(Walls, Constrain, "cpu", TubeParticles) {
-    const Geometry geometry{tube()};
+    const Field geometry{tube()};
     const Walls walls{geometry};
     impl.axis<Tasks::Workers>();
     impl.output([](TubeParticles& p) { return p.state(); });
@@ -394,7 +395,7 @@ BENCH_WORK(Walls, SoftForces, TubeInput, "soft tube walls, layer 0.5 thick") {
 }
 
 BENCH_IMPLEMENTATION(Walls, SoftForces, "cpu", TubeParticles) {
-    const Geometry geometry{tube()};
+    const Field geometry{tube()};
     const Walls walls{geometry, {Laws::Soft::make(10, 0.5f, 6)}};
     impl.axis<Tasks::Workers>();
     impl.output([](TubeParticles& p) { return p.state(); });

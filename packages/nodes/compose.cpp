@@ -11,9 +11,7 @@
 
 #include <Lattice/Composition.hpp>
 #include <Lattice/Lattice.hpp>
-#include <cli/CLI.hpp>
 #include <bench/EdgeBench.hpp>
-#include <cli/Command.hpp>
 #include <lattice-logger/Logger.hpp>
 #include <lattice-tools/TableFormatter.hpp>
 #include <lattice-tools/TreeFormatter.hpp>
@@ -24,11 +22,9 @@
 #include <nodes/KnownNodes.hpp>
 #include <nodes/Links.hpp>
 #include <nodes/Network.hpp>
+#include <nodes/Node.hpp>
 #include <nodes/Piece.hpp>
 #include <nodes/Router.hpp>
-#include <nodes/Node.hpp>
-#include <nodes/Session.hpp>
-#include <nodes/Sessions.hpp>
 #include <nodes/Summary.hpp>
 #include <nodes/TopologyTables.hpp>
 #include <nodes/Transports.hpp>
@@ -391,7 +387,7 @@ void addDevices(Lattice::TreeFormatter::TreeNode& node, const Nodes::Summary& su
 // This machine: the node and its devices. Consumers mount a device by its type (CpuDevice,
 // GpuDevice) for local access.
 auto composeSelf(NodeBuild& slot) {
-    auto node = slot.construct<Nodes::Node>(slot.mount<Nodes::Network>().ref(), std::make_unique<Machine::Node>());
+    auto node = slot.construct<Nodes::Node>(slot.mount<Nodes::Network>(), std::make_unique<Machine::Node>());
     exportNode(node);
     auto& machine = *node->machine();
 
@@ -429,12 +425,13 @@ auto composeSelf(NodeBuild& slot) {
 // Another node: its address, its key and how far it is trusted.
 template<bool Asking>
 auto composeOther(NodeBuild& slot) {
-    auto node = slot.construct<Nodes::Node>(slot.mount<Nodes::Network>().ref());
+    auto node = slot.construct<Nodes::Node>(slot.mount<Nodes::Network>());
     node.param("address", node->address);
     node.param("key", node->key);
-    auto trust = node.param("trust", node->trust)
-                     .choices({"reject", "once", "trust"})
-                     .setter([self = node.ref()](const std::string& choice) { return self->setTrust(choice); });
+    auto trust = node.param("trust", node->trust);
+    trust.choices({"reject", "once", "trust"}).setter([self = node.ref()](const std::string& choice) {
+        return self->setTrust(choice);
+    });
     // A node that asks: its trust is a question of the kernel until someone answers it.
     if constexpr (Asking) {
         node->trust.clear();
@@ -448,14 +445,10 @@ auto composeOther(NodeBuild& slot) {
 auto composeRemote(NodeBuild& slot) { return composeOther<false>(slot); }
 auto composeAsking(NodeBuild& slot) { return composeOther<true>(slot); }
 
-// The terminal of a session another node opened here; Nodes sets its peer and number.
-auto composeSessionTerminal(NodeBuild& slot) { return slot.construct<Nodes::ChannelTerminal, Console::Terminal>(); }
-
 constinit const Lattice::Implementation implementations[] = {
     Lattice::implementation<Nodes::Node, composeSelf>("Self"),
     Lattice::implementation<Nodes::Node, composeRemote>("Remote"),
     Lattice::implementation<Nodes::Node, composeAsking>("Asking"),
-    Lattice::implementation<Console::Terminal, composeSessionTerminal>("Session"),
 };
 
 }
@@ -507,17 +500,13 @@ std::string branchInstance(NodeBuild& root) {
 }
 
 extern "C" void compose(NodeBuild root) {
-    // The network of nodes: a peer's command line runs here as if typed in this CLI.
     auto exports = root.exports();
     auto tree = root.tree();
-    auto commands = std::make_shared<Console::CommandDispatcher>();
-    commands->setExports(exports);
-    commands->setTree(tree);
     const auto top = tree.root(root.id());
     // The node of the machine: `user/nodes`, its name from there or the machine's. Another instance
     // of the branch (`Nodes.second = "on"`) is another node: its own directory, name and any free port.
     const auto instance = branchInstance(root);
-    auto io = root.mount<IOSubsystem>().ref();
+    auto io = root.mount<IOSubsystem>();
     auto known = instance.empty() ? root.emplace<Nodes::KnownNodes>("known", *io)
                                   : root.emplace<Nodes::KnownNodes>(
                                         "known", *io, std::format("user/nodes/{}", instance), "tcp://*:*", instance);
@@ -526,22 +515,15 @@ extern "C" void compose(NodeBuild root) {
     known->prepare(failures);
     const auto name = known->name(failures);
     for (const auto& failure : failures) Logger::warning("Nodes", "{}", failure);
-    auto network = root.constructShared<Nodes::Network>(
-        name, std::vector<Control::PackageVersion>{{"Nodes", 1, 0, 0}},
-        [commands, tree, top](std::string_view line) {
-            Nodes::CaptureTerminal terminal;
-            terminal.attach();
-            terminal.setCurrent(top, tree.path(top));
-            commands->execute(terminal, line);
-            return terminal.take();
-        },
-        [known = known.ref()] { return known->keys(); });
+    auto network =
+        root.constructShared<Nodes::Network>(name, std::vector<Control::PackageVersion>{{"Nodes", 1, 0, 0}},
+                                             Nodes::Network::Run{}, [known = known.ref()] { return known->keys(); });
     network->onMessage = [](const Nodes::Network::Peer& peer, const std::string& text) {
         Logger::info("Nodes", "{}: {}", peer.handshake.name, text);
     };
     // This node's topology: its piece from its devices, the pieces other nodes tell, plus read-only tables.
     auto topologyBranch = root.branch("topology");
-    auto topology = topologyBranch.construct<Nodes::Router, Topology::TopologyAPI>(name);
+    auto topology = topologyBranch.constructShared<Nodes::Router, Topology::TopologyAPI>(name);
     auto linksTable = topologyBranch.emplace<Nodes::TopologyTable>("links");
     Lattice::exportTable(linksTable);
     auto domainsTable = topologyBranch.emplace<Nodes::TopologyTable>("domains");
@@ -588,119 +570,8 @@ extern "C" void compose(NodeBuild root) {
                 result.emplace_back(child, node);
         return result;
     };
-    // `session <name>`: the CLI's terminal goes to the other node of that name.
-    auto sessions =
-        root.emplace<Nodes::Sessions>("sessions", [runtime, branch = root.id()](std::string_view name) -> Nodes::Node* {
-            const auto type = runtime->blueprints.id<Nodes::Node>();
-            const auto node = runtime->registry.find(name, branch, type);
-            auto* found = node == Lattice::InvalidNodeId
-                              ? nullptr
-                              : static_cast<Nodes::Node*>(runtime->factory.resolve(node, type));
-            return found && !found->self() ? found : nullptr;
-        });
-    // Sessions other nodes opened here: a terminal each in the branch of the CLI, served like the local one.
-    const auto cli = root.focus<Console::CLI>();
-    const auto terminals = [runtime, cli, network = network.get()] {
-        std::vector<std::pair<Lattice::NodeId, Nodes::ChannelTerminal*>> result;
-        const auto branch = cli.id();
-        const auto type = runtime->blueprints.find<Nodes::ChannelTerminal>();
-        if (branch == Lattice::InvalidNodeId || type == Lattice::InvalidBlueprintId) return result;
-        for (const auto child : runtime->registry.children(branch))
-            if (auto* terminal = static_cast<Nodes::ChannelTerminal*>(runtime->factory.resolve(child, type));
-                terminal && terminal->network == network)
-                result.emplace_back(child, terminal);
-        return result;
-    };
-    const auto removeTerminal = [runtime](Lattice::NodeId node) {
-        const auto parent = runtime->registry.require(node).parent;
-        // A retiring CLI takes its terminals itself.
-        if (runtime->registry.require(parent).state == Lattice::NodeState::Active) runtime->builder.del(parent, node);
-    };
-    const auto refuseSession = [](Nodes::Network& self, const Nodes::Network::SessionMessage& message,
-                                  std::string_view why) {
-        self.sendSession(message.peer, message.session, Nodes::Network::SessionPart::Text,
-                         Nodes::SessionWire::text(std::format("{}\n", why)));
-        self.sendSession(message.peer, message.session, Nodes::Network::SessionPart::Closed);
-    };
-    // A peer opens a few sessions at most: the network does not fill the tree.
-    constexpr size_t SessionsPerPeer = 8;
-    // Called by the maintain of the network after serve(): an object has one maintain.
-    const auto serveSessions = [cli, terminals, removeTerminal, refuseSession, others, runtime,
-                                SessionsPerPeer](Nodes::Network& self) {
-        using Part = Nodes::Network::SessionPart;
-        for (auto& message : self.sessionMessages()) {
-            // What a session of ours there showed: to the node it runs on.
-            if (message.part >= Part::Text) {
-                const auto* peer = self.peer(message.peer);
-                for (const auto& [id, node] : others())
-                    if (peer && node->key == peer->key) node->deliver(message);
-                continue;
-            }
-            const auto open = terminals();
-            const auto found = std::ranges::find_if(open, [&](const auto& entry) {
-                return entry.second->peer == message.peer && entry.second->session == message.session;
-            });
-            if (found != open.end()) {
-                try {
-                    found->second->receive(message.part, message.body);
-                } catch (const std::exception&) {
-                    refuseSession(self, message, "a broken session part: the session ends");
-                    removeTerminal(found->first);
-                }
-                continue;
-            }
-            if (message.part != Part::Open) continue;
-            const auto branch = cli.id();
-            if (branch == Lattice::InvalidNodeId) {
-                refuseSession(self, message, "no CLI on this node");
-                continue;
-            }
-            if (std::ranges::count_if(open, [&](const auto& entry) { return entry.second->peer == message.peer; }) >=
-                SessionsPerPeer) {
-                refuseSession(self, message, std::format("{} sessions are open from there already", SessionsPerPeer));
-                continue;
-            }
-            const auto* peer = self.peer(message.peer);
-            const auto who = peer && !peer->handshake.name.empty() ? peer->handshake.name : std::string{"node"};
-            // Two nodes may share a name: the terminal takes the first free number.
-            const auto type = runtime->blueprints.id<Console::Terminal>();
-            std::string name;
-            for (size_t n = 1; name.empty() || runtime->registry.find(name, branch, type) != Lattice::InvalidNodeId;
-                 ++n)
-                name = std::format("{}-{}", who, n);
-            try {
-                const auto node = runtime->builder.add(branch, runtime->blueprints.resolve("Nodes::Session"), name);
-                auto* terminal = static_cast<Nodes::ChannelTerminal*>(
-                    runtime->factory.resolve(node, runtime->blueprints.id<Nodes::ChannelTerminal>()));
-                terminal->network = &self;
-                terminal->peer = message.peer;
-                terminal->session = message.session;
-            } catch (const std::exception& failure) {
-                refuseSession(self, message, failure.what());
-                continue;
-            }
-            Logger::info("Nodes", "{} opened a session here", who);
-        }
-        // What each CLI showed goes back; a closed session or a lost node takes its terminal away.
-        for (const auto& [node, terminal] : terminals()) {
-            bool closed = false;
-            for (auto& [part, body] : terminal->take()) {
-                closed |= part == Part::Closed;
-                self.sendSession(terminal->peer, terminal->session, part, body);
-            }
-            const auto* peer = self.peer(terminal->peer);
-            if (closed || !peer || peer->state != Nodes::Network::State::Ready) removeTerminal(node);
-        }
-    };
-    // Peers learn at once that this node goes, its sessions too; the sockets keep a moment to send it.
-    network.onRetire([terminals, removeTerminal, cli, sessions = sessions.ref()](Nodes::Network& self) {
-        if (auto* target = cli.get()) target->forget(*sessions);
-        for (const auto& [node, terminal] : terminals()) {
-            self.sendSession(terminal->peer, terminal->session, Nodes::Network::SessionPart::Closed);
-            removeTerminal(node);
-        }
-        self.leave();
-    });
+    // Peers learn at once that this node goes; the sockets keep a moment to send it.
+    network.onRetire([](Nodes::Network& self) { self.leave(); });
     // The node of this machine among the children: the one with the devices.
     const auto selfNode = [runtime, branch = root.id()] {
         const auto type = runtime->blueprints.id<Nodes::Node>();
@@ -803,9 +674,8 @@ extern "C" void compose(NodeBuild root) {
             Logger::info("Nodes", "{} {}", who, Nodes::Network::stateName(state));
     };
     // Known nodes come once the configuration has set the directory: at the first maintain.
-    network.onMaintain([known = known.ref(), apply, addRemote, others, serveSessions, selfNode, runtime, sent,
-                        syncTopologyTables, router = topology.ref(), branch = root.id(),
-                        loaded = std::make_shared<bool>(false),
+    network.onMaintain([known = known.ref(), apply, addRemote, others, selfNode, runtime, sent, syncTopologyTables,
+                        router = topology.ref(), branch = root.id(), loaded = std::make_shared<bool>(false),
                         nextSummary = std::make_shared<std::chrono::steady_clock::time_point>(),
                         nextCards = std::make_shared<std::chrono::steady_clock::time_point>(),
                         networks = std::make_shared<std::vector<Lattice::SystemInfo::NetworkInfo>>(),
@@ -828,7 +698,6 @@ extern "C" void compose(NodeBuild root) {
             for (const auto& failure : failures) Logger::warning("Nodes", "{}", failure);
         }
         self.serve();
-        serveSessions(self);
         bool graphUpdated = false;
         for (const auto& piece : self.pieces()) try {
                 graphUpdated |= router->graph().apply(Nodes::PieceWire::decode(piece.bytes));
@@ -931,14 +800,6 @@ extern "C" void compose(NodeBuild root) {
         }
     });
     // `devices`: every node and its devices — this one as it is, the others as they said.
-    network.action<std::string>(
-        "session",
-        [cli, sessions = sessions.ref()](Nodes::Network&, Lattice::ActionContext& context, std::string node) {
-            auto* target = cli.get();
-            if (!target) throw std::runtime_error("no CLI here to open a session from");
-            target->openSession(context, *sessions, std::move(node));
-        },
-        {"node"});
     network.action("devices", [runtime, selfNode, others](Nodes::Network& self, Lattice::ActionContext& context) {
         Lattice::TreeFormatter output("Nodes", Lattice::TextTheme::system());
         if (const auto node = selfNode(); node != Lattice::InvalidNodeId)

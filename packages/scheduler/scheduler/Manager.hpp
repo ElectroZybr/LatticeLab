@@ -1,13 +1,14 @@
 #pragma once
 
-#include <Lattice/kernel/NodeSystem.hpp>
+#include <Lattice/kernel/Consts.hpp>
+#include <Lattice/kernel/Revision.hpp>
 #include <atomic>
 #include <cstdint>
-#include <functional>
 #include <map>
 #include <memory>
 #include <parallel/Planner.hpp>
 #include <string>
+#include <topology/Graph.hpp>
 #include <vector>
 
 #include "Tables.hpp"
@@ -46,12 +47,20 @@ private:
 /// и балансирует нагрузку устройств между активными программами.
 class Manager final {
 public:
+    struct ProgramRef {
+        Lattice::NodeId id = Lattice::InvalidNodeId;
+        std::string path;
+        Parallel::SchedulableAPI* program = nullptr;
+    };
+
     Manager(ProgramsTable& programsTable, ModelTable& modelTable)
         : programsTable_(programsTable), modelTable_(modelTable) {}
 
-    void attach(Lattice::NodeSystem& nodes, Lattice::NodeId root, Lattice::NodeId owner);
-    void setOnProgramsCountChanged(std::function<void()> cb);
+    void setPrograms(std::vector<ProgramRef> programs);
+    void setTopology(const Topology::TopologyAPI* topology) noexcept { topology_ = topology; }
+    void setPolicy(PolicyAPI* policy) noexcept { policy_ = policy; }
 
+    Lattice::Revision programsRevision;
     size_t programCount() const noexcept { return programCount_.load(std::memory_order_acquire); }
 
     void maintain();
@@ -72,10 +81,9 @@ private:
 
     ProgramsTable& programsTable_;
     ModelTable& modelTable_;
-    Lattice::NodeSystem* nodes_ = nullptr;
-    Lattice::NodeId root_ = Lattice::InvalidNodeId;
-    Lattice::NodeId owner_ = Lattice::InvalidNodeId;
-    std::function<void()> onProgramsCountChanged_;
+    std::vector<ProgramRef> programs_;
+    const Topology::TopologyAPI* topology_ = nullptr;
+    PolicyAPI* policy_ = nullptr;
     std::atomic<size_t> programCount_{0};
     PolicyAPI::Mode lastMode_ = PolicyAPI::Mode::Manual;
     std::map<Lattice::NodeId, ProgramEntry> entries_;

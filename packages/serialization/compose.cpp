@@ -1,0 +1,71 @@
+#include <optional>
+#include <string>
+
+#include <Lattice/Composition.hpp>
+#include <serialization/Autosave.hpp>
+#include <serialization/Serializer.hpp>
+#include <stdio/IOSubsystem.hpp>
+
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "Serialization",
+    .name = "Serialization",
+    .description = "Runtime configuration serializer, project/user layers, variants, and autosave",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {1, 0, 0},
+    .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}},
+    .lifecycle = Lattice::PackageLifecycle::RestartRequired,
+};
+
+extern "C" void compose(NodeBuild root) {
+    Lattice::Ref<IOSubsystem> io;
+    try {
+        io = root.mount<IOSubsystem>();
+    } catch (const Lattice::ChoiceRequired&) { throw; } catch (const Lattice::ExceptionBase&) {
+        root.compose("StdIo", "io");
+        io = root.mount<IOSubsystem>();
+    }
+
+    auto& nodes = *io.runtime();
+    auto serializer = root.emplace<Serialization::Serializer>("config", nodes, nodes.ops.root(root.id()), io);
+
+    auto autosave = root.emplace<Serialization::Autosave>("autosave", serializer);
+    autosave.param("interval", &Serialization::Autosave::interval).range(1.0, 3600.0).unit("s");
+    autosave.param("enabled", &Serialization::Autosave::enabled);
+    autosave.onMaintain(&Serialization::Autosave::tick);
+    autosave.service(&Serialization::Autosave::run, &Serialization::Autosave::requestStop);
+
+    // Startup calls load/boot on the composition root. Forward through Exports so a
+    // retired serializer rejects the call instead of using a stale pointer.
+    const auto forward = [&](std::string_view name, Lattice::ExportId target) {
+        root.action<std::optional<std::string>>(
+            name,
+            [exports = &nodes.exports, target](Lattice::ActionContext& context, std::optional<std::string> path) {
+                if (path) {
+                    const Lattice::Value argument{*path};
+                    exports->invoke(target, context, {&argument, 1});
+                } else
+                    exports->invoke(target, context);
+            },
+            {"path"});
+    };
+    forward("boot", serializer.action("boot", &Serialization::Serializer::boot, {"profile"}));
+    forward("load", serializer.action("load", &Serialization::Serializer::load, {"path"}));
+    forward("save", serializer.action("save", &Serialization::Serializer::save, {"path"}));
+    serializer.param("profile", [](const Serialization::Serializer& self) { return self.profile(); });
+    serializer.action("status", [](Serialization::Serializer& self, Lattice::ActionContext& context) {
+        context.emit(self.status());
+    });
+    // The user's values against the configuration: interfaces show a way back (revert) and keep them as a variant.
+    serializer.action("overrides", [](Serialization::Serializer& self, Lattice::ActionContext& context) {
+        context.emit(Lattice::Value{self.overrides()});
+    });
+    serializer.action("revert", &Serialization::Serializer::revert, {"param"});
+    serializer.action("revertRange", &Serialization::Serializer::revertRange, {"param"});
+    serializer.action("revertRow", &Serialization::Serializer::revertRow, {"node", "row"});
+    serializer.action("saveVariant", &Serialization::Serializer::saveVariant, {"section", "name"});
+    serializer.action("saveConfig", &Serialization::Serializer::saveConfig, {"node", "path", "section"});
+    serializer.param("changes", [](const Serialization::Serializer& self) { return int64_t(self.changes()); })
+        .unit("count");
+}

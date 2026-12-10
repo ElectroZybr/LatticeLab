@@ -111,16 +111,16 @@ struct VtTerminal::Impl {
 
     /// Everything already typed or pasted up to the end of a line, drawn once.
     Terminal::Input pollInput() {
+        std::lock_guard lock(mutex);
+        if (!started) return {};
         bool edited = false;
         while (true) {
             int byte = readByte(0);
             if (byte < 0) {
-                std::lock_guard lock(mutex);
                 if (edited) redrawUnlocked();
                 return {.closed = byte == ByteChannel::EndOfInput, .complete = completionRequestUnlocked()};
             }
 
-            std::lock_guard lock(mutex);
             if (menu) return menuKeyUnlocked(byte);
             const auto key = decodeKey(byte, [this](int timeout) { return readByte(timeout); });
             if (!key.text.empty()) {

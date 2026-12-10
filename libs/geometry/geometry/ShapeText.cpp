@@ -10,7 +10,7 @@
 
 #include <lattice-tools/Exception.hpp>
 
-namespace Boundaries {
+namespace Geometry {
 namespace {
 
 // One function of the language: its arguments ('s' — a shape, 'n' — a number) and how it builds.

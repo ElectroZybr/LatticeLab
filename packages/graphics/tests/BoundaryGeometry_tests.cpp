@@ -4,13 +4,13 @@
 #include <cmath>
 #include <map>
 #include <tuple>
-#include <boundaries/Shape.hpp>
-#include <boundariescpu/Geometry.hpp>
+#include <geometry/Shape.hpp>
+#include <geometry/Field.hpp>
 #include <graphics/BrepMesh.hpp>
 
 namespace {
-using Boundaries::Shape;
-const Boundaries::Space space{glm::vec3(-2), glm::vec3(4)};
+using Geometry::Shape;
+const Geometry::Space space{glm::vec3(-2), glm::vec3(4)};
 constexpr double tolerance = 0.001;
 
 MeshData build(const Shape& shape, double error = tolerance) {
@@ -21,7 +21,7 @@ MeshData build(const Shape& shape, double error = tolerance) {
 }
 
 void onSurface(const MeshData& mesh, const Shape& shape) {
-    const Boundaries::Cpu::Geometry field{shape};
+    const Geometry::Field field{shape};
     for (const auto& v : mesh.vertices) {
         REQUIRE(std::abs(field.distance(v.position)) < 1e-4f, "vertices are on the original implicit surface");
         REQUIRE(glm::length(v.normal) > 0.99f, "surface normals are defined, including at poles");
@@ -152,7 +152,7 @@ TEST(Graphics_boundaryIntersectionsWithSmoothSurfaces, Lattice::Fixture) {
     const Shape cut = blend & Shape::halfSpace({0, 1, 0}, 0);
     const auto edges = Brep::curves(cut.compile(), space, 0.005);
     REQUIRE(!edges.empty(), "a plane cutting a smooth blend has an intersection frame");
-    const Boundaries::Cpu::Geometry field{cut};
+    const Geometry::Field field{cut};
     size_t sharp = 0;
     for (const auto& edge : edges) {
         if (edge.kind != MeshEdge::Sharp) continue;

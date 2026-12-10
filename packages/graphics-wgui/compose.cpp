@@ -1,5 +1,3 @@
-#include <format>
-
 #include <Lattice/Composition.hpp>
 #include <graphics-wgui/SceneFrames.hpp>
 #include <graphics/Scene.hpp>
@@ -16,29 +14,17 @@ auto composeScene(NodeBuild& node) {
     return view;
 }
 
-// Frames of an area of Wgui: a viewport under the scene, named after the source, removed with it. The configuration
-// may have restored the viewport with its camera already: then it is taken as it is.
+// Frames of an area of Wgui: owns a viewport over the mounted scene.
 auto composeFrames(NodeBuild& node) {
-    auto scene = node.mount<Scene>().ref();
-    auto* runtime = scene.runtime();
-    const auto sceneNode = scene.id();
-    const auto name = std::format("wgui-{}", node.name());
-    auto viewportNode = runtime->registry.find(name, sceneNode, runtime->blueprints.id<Viewport>());
-    if (viewportNode == Lattice::InvalidNodeId)
-        viewportNode = runtime->builder.add(sceneNode, runtime->blueprints.resolve("Graphics::Viewport"), name);
-    runtime->dependencies.retain(node.id(), viewportNode);
-    auto* viewport = static_cast<Viewport*>(runtime->factory.resolve(viewportNode, runtime->blueprints.id<Viewport>()));
+    auto scene = node.mount<Scene>();
+    node.compose("Graphics::Viewport", "viewport");
+    auto viewport = node.require<Viewport>("viewport");
 
-    auto frames = node.construct<SceneFrames, FrameSourceAPI>(scene->layout().device(), *viewport);
+    auto frames = node.construct<SceneFrames, FrameSourceAPI>(scene->layout().device(), viewport);
     frames.param("delivery", &SceneFrames::delivery).choices({"shared", "copy"});
     frames.param("drawn", &SceneFrames::drawn).unit("frame").locked();
     frames.param("frame_ms", &SceneFrames::frameMs).unit("ms").locked();
     frames.param("fps", &SceneFrames::fps).unit("fps").locked();
-    frames.onRetire([runtime, sceneNode, viewportNode](SceneFrames&) {
-        if (runtime->registry.require(sceneNode).state == Lattice::NodeState::Active &&
-            runtime->registry.get(viewportNode))
-            runtime->builder.del(sceneNode, viewportNode);
-    });
     frames.readyToDestroy([](const SceneFrames& self) { return self.idle(); });
     return frames;
 }

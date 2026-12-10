@@ -5,7 +5,6 @@
 #include <nodes/Network.hpp>
 #include <nodes/Piece.hpp>
 #include <nodes/PullSink.hpp>
-#include <nodes/Session.hpp>
 #include <nodes/Summary.hpp>
 #include <chrono>
 #include <functional>
@@ -119,9 +118,18 @@ TEST(Nodes_strangerAsksAndWaitsForTheAnswer, Lattice::Fixture) {
     }
 }
 
-// The parts of a session cross the network whole; a broken body is an error, not a guess.
+// The parts of a session cross the network whole; an empty handler refuses run/exec cleanly.
 TEST(Nodes_sessionPartsCrossTheNetwork, Lattice::Fixture) {
     using Part = Nodes::Network::SessionPart;
+    Nodes::Network bare{"bare", {}, Nodes::Network::Run{}, [] { return Control::Keys::generate(); }};
+    bare.listen = "tcp://127.0.0.1:*";
+    bare.beacon = false;
+    bool refusedRun = false;
+    try {
+        bare.run("pwd");
+    } catch (const std::exception&) { refusedRun = true; }
+    REQUIRE(refusedRun, "an empty command handler fails on run");
+
     auto host = network("tcp://127.0.0.1:*");
     auto guest = network("tcp://127.0.0.1:*");
     host.pingPeriod = guest.pingPeriod = std::chrono::milliseconds{20};
@@ -131,32 +139,30 @@ TEST(Nodes_sessionPartsCrossTheNetwork, Lattice::Fixture) {
     host.answer(host.requests().front().key, Nodes::Network::Answer::Once);
     REQUIRE(settle(host, guest, [&] { return guest.peer(link)->state == Nodes::Network::State::Ready; }));
 
+    Control::Bytes payload;
+    Control::Writer{payload}.string("ls");
     std::vector<Nodes::Network::SessionMessage> got;
-    REQUIRE(guest.sendSession(link, 7, Part::Line, Nodes::SessionWire::text("ls")));
+    REQUIRE(guest.sendSession(link, 7, Part::Line, payload));
     REQUIRE(settle(host, guest,
                    [&] {
                        for (auto& message : host.sessionMessages()) got.push_back(std::move(message));
                        return !got.empty();
                    }),
-            "the line arrives");
+            "the session part arrives");
     REQUIRE(got.front().session == 7 && got.front().part == Part::Line);
-    REQUIRE(Nodes::SessionWire::text(got.front().body) == "ls");
+    Control::Reader reader{got.front().body};
+    REQUIRE(reader.string() == "ls");
+    reader.finish();
 
-    const Console::Terminal::Menu menu{
-        .command = "trust", .name = "trust", .current = "", .options = {"a", "b"}, .selected = 1};
-    const auto back = Nodes::SessionWire::menu(Nodes::SessionWire::menu(menu));
-    REQUIRE(back.command == menu.command && back.options == menu.options && back.selected == 1,
-            "a menu survives the wire");
-    const auto completion = Nodes::SessionWire::completion(Nodes::SessionWire::completion({"c", {"cd", "cli"}}));
-    REQUIRE((completion.text == "c" && completion.lines == std::vector<std::string>{"cd", "cli"}));
-
-    auto truncated = Nodes::SessionWire::menu(menu);
-    truncated.resize(truncated.size() / 2);
-    bool refused = false;
-    try {
-        Nodes::SessionWire::menu(truncated);
-    } catch (const std::exception&) { refused = true; }
-    REQUIRE(refused, "a truncated part is refused");
+    bare.setRun({});
+    bare.start();
+    const auto bareLink = guest.connect(bare.address(), bare.publicKey());
+    REQUIRE(settle(bare, guest, [&] { return bare.requests().size() == 1; }));
+    bare.answer(bare.requests().front().key, Nodes::Network::Answer::Once);
+    REQUIRE(settle(bare, guest, [&] { return guest.peer(bareLink)->state == Nodes::Network::State::Ready; }));
+    auto execResult = guest.exec(bareLink, "pwd", std::chrono::seconds{1});
+    REQUIRE(settle(bare, guest, [&] { return execResult.status() != Async::Completion::Status::Pending; }));
+    CHECK(execResult.status() == Async::Completion::Status::Failed, "empty command handler refuses remote exec");
 }
 
 // A node says what it is when the connection is ready and again when that changes.

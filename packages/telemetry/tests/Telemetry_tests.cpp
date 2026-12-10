@@ -201,7 +201,7 @@ TEST(Telemetry_ChannelModesReconnectAndExport, RuntimeFixture,
     Telemetry::Channel ch;
     RecordingSink sink;
     ch.setSinks({&sink});
-    ch.attach(nodes, fixture.root);
+    ch.attach(ExportsView{nodes}, TreeView{nodes}, StatusView{nodes}, fixture.root);
     REQUIRE(ch.setPeriodMs(0.0));
     REQUIRE(ch.setXSource("/sim/sim_time"));
     REQUIRE(ch.setSource("/sim/velocity.y"));
@@ -222,7 +222,7 @@ TEST(Telemetry_ChannelModesReconnectAndExport, RuntimeFixture,
 
     // Status latency source in ms.
     Telemetry::Channel statusCh;
-    statusCh.attach(nodes, fixture.root);
+    statusCh.attach(ExportsView{nodes}, TreeView{nodes}, StatusView{nodes}, fixture.root);
     REQUIRE(statusCh.setPeriodMs(0.0));
     REQUIRE(statusCh.setXScale("index"));
     REQUIRE(statusCh.setSource("status:/sim"));
@@ -233,7 +233,7 @@ TEST(Telemetry_ChannelModesReconnectAndExport, RuntimeFixture,
 
     // On-change channel + graceful disconnect & automatic reconnect after target retirement.
     Telemetry::Channel onChange;
-    onChange.attach(nodes, fixture.root);
+    onChange.attach(ExportsView{nodes}, TreeView{nodes}, StatusView{nodes}, fixture.root);
     REQUIRE(onChange.setMode("on_change"));
     REQUIRE(onChange.setXScale("index"));
     REQUIRE(onChange.setSource("/sim/temperature"));

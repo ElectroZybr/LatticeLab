@@ -5,7 +5,6 @@
 #include <optional>
 #include <string_view>
 
-#include <Lattice/kernel/StatusView.hpp>
 #include <lattice-tools/Exception.hpp>
 
 namespace Telemetry {
@@ -35,19 +34,11 @@ std::optional<double> valueToDouble(const Lattice::Value& value, int component) 
     return std::nullopt;
 }
 
-bool validNode(const Lattice::NodeSystem& nodes, Lattice::NodeId id, uint64_t generation) {
-    const auto* node = nodes.registry.get(id);
-    return node && node->state == Lattice::NodeState::Active && nodes.registry.generation(id) == generation;
+bool validNode(const Lattice::TreeView& tree, Lattice::NodeId id, uint64_t generation) {
+    return tree.contains(id) && tree.info(id).state == Lattice::NodeState::Active && tree.generation(id) == generation;
 }
 
-std::string pathSegment(const Lattice::NodeSystem& nodes, Lattice::NodeId id) {
-    const auto& node = nodes.registry.require(id);
-    if (node.type() == Lattice::InvalidBlueprintId) return node.name;
-    const auto type = nodes.blueprints.require(node.type()).shortName();
-    return node.name.empty() ? type : (type + ":" + node.name);
-}
-
-Lattice::NodeId resolveNodePath(const Lattice::NodeSystem& nodes, Lattice::NodeId root, std::string_view path) {
+Lattice::NodeId resolveNodePath(const Lattice::TreeView& tree, Lattice::NodeId root, std::string_view path) {
     Lattice::NodeId current = root;
     size_t begin = 0;
     while (begin < path.size()) {
@@ -56,12 +47,9 @@ Lattice::NodeId resolveNodePath(const Lattice::NodeSystem& nodes, Lattice::NodeI
         const std::string_view segment = path.substr(begin, end - begin);
         if (!segment.empty()) {
             Lattice::NodeId next = Lattice::InvalidNodeId;
-            for (const Lattice::NodeId child : nodes.registry.children(current)) {
-                const auto& node = nodes.registry.require(child);
-                const std::string shortType = node.type() != Lattice::InvalidBlueprintId
-                                                  ? nodes.blueprints.require(node.type()).shortName()
-                                                  : std::string{};
-                if (node.name == segment || pathSegment(nodes, child) == segment || shortType == segment) {
+            for (const Lattice::NodeId child : tree.children(current)) {
+                const auto info = tree.info(child);
+                if (info.name == segment || tree.label(child) == segment || info.type == segment) {
                     next = child;
                     break;
                 }
@@ -82,27 +70,32 @@ Channel::Channel() : series_(static_cast<size_t>(capacity)), table_(std::make_sh
 
 Channel::~Channel() { detach(); }
 
-void Channel::attach(Lattice::NodeSystem& nodes, Lattice::NodeId root) {
+void Channel::attach(::ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses,
+                     Lattice::NodeId root) {
     detach();
-    nodes_ = &nodes;
+    exports_ = exports;
+    tree_ = tree;
+    statuses_ = statuses;
     root_ = root;
-    paramObserver_ = nodes_->exports.observeParameters(
+    paramObserver_ = exports_.observeParameters(
         [this](Lattice::ExportId id, Lattice::ParamChange change) { onParamChange(id, change); });
     statusObserver_ =
-        nodes_->ops.observeStatus([this](Lattice::NodeId id, const Lattice::Status::Snapshot&) { onStatusChange(id); });
-    buildObserver_ = nodes_->ops.observeBuilds([this] { resolveBindings(); });
+        statuses_.observe([this](Lattice::NodeId id, const Lattice::Status::Snapshot&) { onStatusChange(id); });
+    buildObserver_ = tree_.observeBuilds([this] { resolveBindings(); });
     resolveBindings();
 }
 
 void Channel::detach() {
-    if (!nodes_) return;
-    if (paramObserver_ != 0) nodes_->exports.unobserveParameters(paramObserver_);
-    if (statusObserver_ != 0) nodes_->ops.unobserveStatus(statusObserver_);
-    if (buildObserver_ != 0) nodes_->ops.unobserveBuilds(buildObserver_);
+    if (!tree_) return;
+    if (paramObserver_ != 0) exports_.unobserveParameters(paramObserver_);
+    if (statusObserver_ != 0) statuses_.unobserve(statusObserver_);
+    if (buildObserver_ != 0) tree_.unobserveBuilds(buildObserver_);
     paramObserver_ = 0;
     statusObserver_ = 0;
     buildObserver_ = 0;
-    nodes_ = nullptr;
+    exports_ = {};
+    tree_ = {};
+    statuses_ = {};
     root_ = Lattice::InvalidNodeId;
     yBinding_ = {};
     xBinding_ = {};
@@ -111,8 +104,8 @@ void Channel::detach() {
 
 bool Channel::connected() const noexcept {
     if (mode == "step") return true;
-    if (!nodes_ || !yBinding_.bound()) return false;
-    return validNode(*nodes_, yBinding_.nodeId, yBinding_.nodeGeneration);
+    if (!tree_ || !yBinding_.bound()) return false;
+    return validNode(tree_, yBinding_.nodeId, yBinding_.nodeGeneration);
 }
 
 Lattice::ParamResult Channel::setSource(const std::string& path) {
@@ -179,9 +172,9 @@ void Channel::tick() {
 
     stepQueue_.drain([this](const Sample& sample) { recordSample(sample.x, sample.y); });
 
-    if (nodes_ && unitsStale()) updateUnits();
+    if (exports_ && unitsStale()) updateUnits();
 
-    if (mode != "periodic" || !nodes_) return;
+    if (mode != "periodic" || !tree_) return;
     if (!yBinding_.bound()) resolveBindings();
     if (!yBinding_.bound()) return;
 
@@ -197,7 +190,7 @@ void Channel::tick() {
 }
 
 void Channel::resolveBindings() {
-    if (!nodes_) return;
+    if (!tree_) return;
     if (!source.empty() && !yBinding_.bound()) yBinding_ = resolveSpec(source);
     if (!xSource.empty() && !xBinding_.bound()) xBinding_ = resolveSpec(xSource);
     updateUnits();
@@ -205,33 +198,28 @@ void Channel::resolveBindings() {
 }
 
 Lattice::NodeId Channel::findUnitsNode() const {
-    if (!nodes_ || root_ == Lattice::InvalidNodeId) return Lattice::InvalidNodeId;
-    for (const Lattice::NodeId child : nodes_->registry.children(root_)) {
-        const auto* node = nodes_->registry.get(child);
-        if (!node || node->state != Lattice::NodeState::Active) continue;
-        if (node->name == "Units") return child;
-        if (node->type() != Lattice::InvalidBlueprintId &&
-            nodes_->blueprints.require(node->type()).shortName() == "Units")
-            return child;
+    if (!tree_ || root_ == Lattice::InvalidNodeId) return Lattice::InvalidNodeId;
+    for (const Lattice::NodeId child : tree_.children(root_)) {
+        const auto info = tree_.info(child);
+        if (info.state != Lattice::NodeState::Active) continue;
+        if (info.name == "Units" || info.type == "Units") return child;
     }
     return Lattice::InvalidNodeId;
 }
 
 uint16_t Channel::resolveUnit(std::string_view expr) const {
-    return nodes_ ? nodes_->exports.internUnit(expr) : uint16_t{0};
+    return exports_ ? exports_.internUnit(expr) : uint16_t{0};
 }
 
 uint16_t Channel::divideUnit(uint16_t y, uint16_t x) const {
-    if (y == 0u || x == 0u) return 0u;
+    if (!exports_ || y == 0u || x == 0u) return 0u;
     const Lattice::NodeId unitsId = findUnitsNode();
     if (unitsId == Lattice::InvalidNodeId) return 0u;
-    const Lattice::ExportId actionId = nodes_->exports.find(unitsId, "divide");
-    if (actionId == Lattice::InvalidExportId) return 0u;
-    const auto resolved = nodes_->exports.resolve(actionId);
-    if (!resolved.invoke) return 0u;
+    const Lattice::ExportId actionId = exports_.find(unitsId, "divide");
+    if (actionId == Lattice::InvalidExportId || exports_.kind(actionId) != Lattice::ExportKind::Action) return 0u;
     Lattice::ActionContext context;
     const std::array args{Lattice::Value{static_cast<int64_t>(y)}, Lattice::Value{static_cast<int64_t>(x)}};
-    resolved.invoke(resolved.object, context, args);
+    exports_.invoke(actionId, context, args);
     for (const auto& item : context.output()) {
         if (const auto* val = std::get_if<Lattice::Value>(&item); val && val->is<int64_t>()) {
             const int64_t id = val->get<int64_t>();
@@ -242,10 +230,9 @@ uint16_t Channel::divideUnit(uint16_t y, uint16_t x) const {
 }
 
 bool Channel::unitsStale() const noexcept {
-    if (!nodes_) return false;
-    if (yBinding_.kind == SourceBinding::Kind::Param && nodes_->exports.unit(yBinding_.exportId) != yUnit_) return true;
-    if (!xSource.empty() && xBinding_.kind == SourceBinding::Kind::Param &&
-        nodes_->exports.unit(xBinding_.exportId) != xUnit_)
+    if (!exports_) return false;
+    if (yBinding_.kind == SourceBinding::Kind::Param && exports_.unit(yBinding_.exportId) != yUnit_) return true;
+    if (!xSource.empty() && xBinding_.kind == SourceBinding::Kind::Param && exports_.unit(xBinding_.exportId) != xUnit_)
         return true;
     if (yUnit_ != 0u && xUnit_ != 0u && rateUnit_ == 0u && findUnitsNode() != Lattice::InvalidNodeId) return true;
     return false;
@@ -253,16 +240,16 @@ bool Channel::unitsStale() const noexcept {
 
 void Channel::updateUnits() {
     uint16_t nextY = 0u;
-    if (nodes_ && yBinding_.bound()) {
+    if (exports_ && yBinding_.bound()) {
         if (yBinding_.kind == SourceBinding::Kind::Param)
-            nextY = nodes_->exports.unit(yBinding_.exportId);
+            nextY = exports_.unit(yBinding_.exportId);
         else if (yBinding_.kind == SourceBinding::Kind::StatusLatency)
             nextY = resolveUnit("ms");
     }
     uint16_t nextX = (xScale == "index") ? resolveUnit("count") : resolveUnit("s");
-    if (nodes_ && !xSource.empty() && xBinding_.bound()) {
+    if (exports_ && !xSource.empty() && xBinding_.bound()) {
         if (xBinding_.kind == SourceBinding::Kind::Param)
-            nextX = nodes_->exports.unit(xBinding_.exportId);
+            nextX = exports_.unit(xBinding_.exportId);
         else if (xBinding_.kind == SourceBinding::Kind::StatusLatency)
             nextX = resolveUnit("ms");
     }
@@ -273,12 +260,12 @@ void Channel::updateUnits() {
     xUnit_ = nextX;
     rateUnit_ = nextRate;
 
-    if (nodes_ && owner_ != Lattice::InvalidNodeId) {
+    if (exports_ && owner_ != Lattice::InvalidNodeId) {
         for (const auto name : {"last", "min", "max", "avg"})
-            if (const auto id = nodes_->exports.find(owner_, name); id != Lattice::InvalidExportId)
-                nodes_->exports.setUnit(id, yUnit_);
-        if (const auto id = nodes_->exports.find(owner_, "rate"); id != Lattice::InvalidExportId)
-            nodes_->exports.setUnit(id, rateUnit_);
+            if (const auto id = exports_.find(owner_, name); id != Lattice::InvalidExportId)
+                exports_.setUnit(id, yUnit_);
+        if (const auto id = exports_.find(owner_, "rate"); id != Lattice::InvalidExportId)
+            exports_.setUnit(id, rateUnit_);
     }
 }
 
@@ -292,7 +279,7 @@ void Channel::updateStatus() {
 }
 
 SourceBinding Channel::resolveSpec(std::string_view spec) const {
-    if (!nodes_ || spec.empty()) return {};
+    if (!tree_ || !exports_ || spec.empty()) return {};
 
     if (spec.starts_with("status:")) {
         std::string_view rest = spec.substr(7);
@@ -303,41 +290,39 @@ SourceBinding Channel::resolveSpec(std::string_view spec) const {
         } else if (rest.ends_with(".latency")) {
             rest.remove_suffix(8);
         }
-        const Lattice::NodeId node = resolveNodePath(*nodes_, root_, rest);
+        const Lattice::NodeId node = resolveNodePath(tree_, root_, rest);
         if (node == Lattice::InvalidNodeId) return {};
-        return {kind, Lattice::InvalidExportId, node, nodes_->registry.generation(node), -1, std::string(spec)};
+        return {kind, Lattice::InvalidExportId, node, tree_.generation(node), -1, std::string(spec)};
     }
 
     const size_t slash = spec.rfind('/');
     if (slash == std::string_view::npos || slash + 1 >= spec.size()) return {};
     const std::string_view nodePath = (slash == 0) ? std::string_view{"/"} : spec.substr(0, slash);
     std::string_view exportName = spec.substr(slash + 1);
-    const Lattice::NodeId node = resolveNodePath(*nodes_, root_, nodePath);
+    const Lattice::NodeId node = resolveNodePath(tree_, root_, nodePath);
     if (node == Lattice::InvalidNodeId) return {};
 
-    Lattice::ExportId id = nodes_->exports.find(node, exportName);
+    Lattice::ExportId id = exports_.find(node, exportName);
     int component = -1;
     if (id == Lattice::InvalidExportId) {
         std::string_view base = exportName;
         component = parseComponent(base);
-        if (component >= 0) id = nodes_->exports.find(node, base);
+        if (component >= 0) id = exports_.find(node, base);
     }
     if (id == Lattice::InvalidExportId) return {};
-    const auto* entry = nodes_->exports.get(id);
-    if (!entry || entry->kind != Lattice::ExportKind::Param) return {};
-    return {SourceBinding::Kind::Param, id, node, nodes_->registry.generation(node), component, std::string(spec)};
+    if (exports_.kind(id) != Lattice::ExportKind::Param) return {};
+    return {SourceBinding::Kind::Param, id, node, tree_.generation(node), component, std::string(spec)};
 }
 
 std::optional<double> Channel::readBinding(const SourceBinding& binding) const {
-    if (!nodes_ || !binding.bound()) return std::nullopt;
-    if (!validNode(*nodes_, binding.nodeId, binding.nodeGeneration)) return std::nullopt;
+    if (!tree_ || !exports_ || !binding.bound()) return std::nullopt;
+    if (!validNode(tree_, binding.nodeId, binding.nodeGeneration)) return std::nullopt;
 
     if (binding.kind == SourceBinding::Kind::Param) {
-        const auto resolved = nodes_->exports.resolve(binding.exportId);
-        if (!resolved.get) return std::nullopt;
-        return valueToDouble(resolved.get(resolved.object), binding.component);
+        const auto val = exports_.value(binding.exportId);
+        return val ? valueToDouble(*val, binding.component) : std::nullopt;
     }
-    const auto snap = Lattice::StatusView{*nodes_}.status(binding.nodeId);
+    const auto snap = statuses_.status(binding.nodeId);
     if (!snap) return std::nullopt;
     if (binding.kind == SourceBinding::Kind::StatusState) return static_cast<double>(snap->state);
     if (!snap->latency) return std::nullopt;

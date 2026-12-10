@@ -12,9 +12,8 @@
 
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
-#include <boundaries/Shape.hpp>
-#include <boundaries/Space.hpp>
-#include <boundariescpu/Domain.hpp>
+#include <geometry/Shape.hpp>
+#include <geometry/Space.hpp>
 #include <graphics/objects/Camera.hpp>
 #include <graphics/GpuMesh.hpp>
 #include <graphics/objects/Light.hpp>
@@ -45,8 +44,8 @@ Wgpu::Device& device() {
 
 /// The container drawn by the Graphics demo: a rounded cylinder minus a sphere joined
 /// with a bar, in the box [-2, 2]³.
-Boundaries::Program container() {
-    using Boundaries::Shape;
+Geometry::Program container() {
+    using Geometry::Shape;
     const auto vessel = Shape::cylinder(1.4f, 1.4f).rounded(0.3f);
     const auto obstacle =
         Shape::smoothUnion(Shape::sphere(0.5f), Shape::capsule({-1.2f, 0.0f, 0.0f}, {1.2f, 0.0f, 0.0f}, 0.15f), 0.25f);
@@ -165,8 +164,8 @@ BENCH_GROUPED(Mesh, Transparent, MeshFrame, "the same torus at half opacity, bot
 
 namespace {
 
-Boundaries::Shape analyticContainer() {
-    using Boundaries::Shape;
+Geometry::Shape analyticContainer() {
+    using Geometry::Shape;
     return Shape::box(glm::vec3(5)).rounded(0.5f) | Shape::capsule({0, -7.5f, 0}, {0, 7.5f, 0}, 4);
 }
 
@@ -178,9 +177,9 @@ struct ContainerMesh : Lattice::Fixture {
         object.setRenderer(&renderer);
         if (analytic) {
             const auto shape = analyticContainer();
-            mesher.set(Boundaries::Cpu::Domain::spaceOf(shape), shape.compile());
+            mesher.set(Geometry::spaceOf(shape), shape.compile());
         } else
-            mesher.set(Boundaries::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), container());
+            mesher.set(Geometry::Space(glm::vec3(-2.0f), glm::vec3(4.0f)), container());
         mesher.build();
         target.scene.setObjects({&object});
     }

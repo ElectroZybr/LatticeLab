@@ -1,4 +1,4 @@
-#include "Geometry.hpp"
+#include "Field.hpp"
 
 #include <algorithm>
 #include <array>
@@ -7,9 +7,9 @@
 
 #include <lattice-tools/Exception.hpp>
 
-namespace Boundaries::Cpu {
+namespace Geometry {
 
-using Error = Lattice::Exception<Geometry>;
+using Error = Lattice::Exception<Field>;
 
 namespace {
 
@@ -20,7 +20,7 @@ constexpr size_t Block = 64;
 // negation (positive where particles may be). Gradients are exact where the distance
 // is differentiable; on medial surfaces one side is taken.
 
-struct Field {
+struct LocalField {
     float d;
     glm::vec3 g;
 };
@@ -30,12 +30,12 @@ glm::vec3 direction(glm::vec3 v, glm::vec3 fallback) {
     return length > 0.0f ? v / length : fallback;
 }
 
-Field sphere(glm::vec3 p, const glm::vec4* q) {
+LocalField sphere(glm::vec3 p, const glm::vec4* q) {
     const float length = glm::length(p);
     return {length - q[0].x, length > 0.0f ? p / length : glm::vec3(0, 1, 0)};
 }
 
-Field box(glm::vec3 p, const glm::vec4* q) {
+LocalField box(glm::vec3 p, const glm::vec4* q) {
     const glm::vec3 d = glm::abs(p) - glm::vec3(q[0]);
     const glm::vec3 s(p.x < 0 ? -1.0f : 1.0f, p.y < 0 ? -1.0f : 1.0f, p.z < 0 ? -1.0f : 1.0f);
     const glm::vec3 outside = glm::max(d, glm::vec3(0.0f));
@@ -49,7 +49,7 @@ Field box(glm::vec3 p, const glm::vec4* q) {
     return {inside, g};
 }
 
-Field capsule(glm::vec3 p, const glm::vec4* q) {
+LocalField capsule(glm::vec3 p, const glm::vec4* q) {
     const glm::vec3 a(q[0]), b(q[1]);
     const glm::vec3 pa = p - a, ba = b - a;
     const float length = glm::dot(ba, ba);
@@ -58,7 +58,7 @@ Field capsule(glm::vec3 p, const glm::vec4* q) {
     return {glm::length(v) - q[1].w, direction(v, glm::vec3(0, 1, 0))};
 }
 
-Field cylinder(glm::vec3 p, const glm::vec4* q) {
+LocalField cylinder(glm::vec3 p, const glm::vec4* q) {
     const float radial = glm::length(glm::vec2(p.x, p.z));
     const glm::vec3 out = radial > 0.0f ? glm::vec3(p.x, 0, p.z) / radial : glm::vec3(1, 0, 0);
     const glm::vec3 up(0, p.y < 0 ? -1.0f : 1.0f, 0);
@@ -67,12 +67,14 @@ Field cylinder(glm::vec3 p, const glm::vec4* q) {
     const float length = glm::length(outside);
     if (length > 0.0f)
         return {length + std::min(std::max(d.x, d.y), 0.0f), (outside.x * out + outside.y * up) / length};
-    return d.x >= d.y ? Field{d.x, out} : Field{d.y, up};
+    return d.x >= d.y ? LocalField{d.x, out} : LocalField{d.y, up};
 }
 
-Field halfSpace(glm::vec3 p, const glm::vec4* q) { return {glm::dot(glm::vec3(q[0]), p) - q[0].w, glm::vec3(q[0])}; }
+LocalField halfSpace(glm::vec3 p, const glm::vec4* q) {
+    return {glm::dot(glm::vec3(q[0]), p) - q[0].w, glm::vec3(q[0])};
+}
 
-Field infiniteCylinder(glm::vec3 p, const glm::vec4* q) {
+LocalField infiniteCylinder(glm::vec3 p, const glm::vec4* q) {
     const float radial = glm::length(glm::vec2(p.x, p.z));
     return {radial - q[0].x, radial > 0.0f ? glm::vec3(p.x, 0, p.z) / radial : glm::vec3(1, 0, 0)};
 }
@@ -130,7 +132,7 @@ void evaluatePrimitive(const Instruction& instruction, Primitive primitive, size
     for (size_t i = 0; i < count; ++i) {
         const glm::vec4 p(x[i], y[i], z[i], 1.0f);
         const glm::vec3 local(glm::dot(r0, p), glm::dot(r1, p), glm::dot(r2, p));
-        const Field field = primitive(local, instruction.params);
+        const LocalField field = primitive(local, instruction.params);
         out.d[i] = instruction.scale * field.d;
         if constexpr (Gradient) {
             const glm::vec3 g = field.g;
@@ -143,14 +145,13 @@ void evaluatePrimitive(const Instruction& instruction, Primitive primitive, size
 
 }
 
-Geometry::Geometry(Program program) : program_(std::move(program)) {
+Field::Field(Program program) : program_(std::move(program)) {
     if (program_.code.empty() || program_.depth == 0) throw Error("geometry program is empty");
 }
 
 template<bool Gradient>
-void Geometry::run(std::span<const float> x, std::span<const float> y, std::span<const float> z,
-                   std::span<float> distance, std::span<uint32_t> primitive, std::span<float> nx, std::span<float> ny,
-                   std::span<float> nz) const {
+void Field::run(std::span<const float> x, std::span<const float> y, std::span<const float> z, std::span<float> distance,
+                std::span<uint32_t> primitive, std::span<float> nx, std::span<float> ny, std::span<float> nz) const {
     const size_t count = x.size();
     if (y.size() != count || z.size() != count || distance.size() != count)
         throw Error("evaluate: columns differ in length");
@@ -297,15 +298,15 @@ void Geometry::run(std::span<const float> x, std::span<const float> y, std::span
     }
 }
 
-void Geometry::evaluate(std::span<const float> x, std::span<const float> y, std::span<const float> z,
-                        std::span<float> distance, std::span<uint32_t> material) const {
+void Field::evaluate(std::span<const float> x, std::span<const float> y, std::span<const float> z,
+                     std::span<float> distance, std::span<uint32_t> material) const {
     if (!material.empty() && material.size() != distance.size())
         throw Error("evaluate: material column differs in length");
     run<false>(x, y, z, distance, material, {}, {}, {});
     for (uint32_t& value : material) value = program_.code[value].material;
 }
 
-Sample Geometry::sample(glm::vec3 point) const {
+Sample Field::sample(glm::vec3 point) const {
     float distance = 0.0f;
     uint32_t owner = 0;
     run<false>({&point.x, 1}, {&point.y, 1}, {&point.z, 1}, {&distance, 1}, {&owner, 1}, {}, {}, {});
@@ -313,8 +314,8 @@ Sample Geometry::sample(glm::vec3 point) const {
     return {distance, primitive.material, primitive.motion};
 }
 
-void Geometry::normals(std::span<const float> x, std::span<const float> y, std::span<const float> z,
-                       std::span<float> nx, std::span<float> ny, std::span<float> nz) const {
+void Field::normals(std::span<const float> x, std::span<const float> y, std::span<const float> z, std::span<float> nx,
+                    std::span<float> ny, std::span<float> nz) const {
     const size_t count = x.size();
     if (nx.size() != count || ny.size() != count || nz.size() != count)
         throw Error("normals: columns differ in length");
@@ -331,7 +332,7 @@ void Geometry::normals(std::span<const float> x, std::span<const float> y, std::
     run<true>(x, y, z, distance, {}, nx, ny, nz);
 }
 
-glm::vec3 Geometry::normal(glm::vec3 point) const {
+glm::vec3 Field::normal(glm::vec3 point) const {
     float distance = 0.0f;
     glm::vec3 n;
     run<true>({&point.x, 1}, {&point.y, 1}, {&point.z, 1}, {&distance, 1}, {}, {&n.x, 1}, {&n.y, 1}, {&n.z, 1});

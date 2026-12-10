@@ -20,7 +20,7 @@ int runApplication(int argc, char** argv) {
     Lattice::SystemInfo::Output::print();
 
     Lattice::Runtime runtime;
-    runtime.bootstrap("StdIo");
+    runtime.bootstrap("Serialization");
 
     std::vector<char*> forwarded;
     forwarded.reserve(argc);

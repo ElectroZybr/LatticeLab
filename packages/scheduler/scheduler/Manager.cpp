@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
-#include <queue>
 #include <set>
 #include <topology/Graph.hpp>
 #include <utility>
@@ -70,30 +69,6 @@ std::string formatPlacementSummary(const Parallel::PlacementTable* table) {
     return out;
 }
 
-template<class Interface>
-std::vector<std::pair<Lattice::NodeId, std::string>> discoverNodes(Lattice::NodeSystem& nodes, Lattice::NodeId root) {
-    std::vector<std::pair<Lattice::NodeId, std::string>> found;
-    if (root == Lattice::InvalidNodeId || !nodes.registry.get(root)) return found;
-    const auto bp = nodes.blueprints.find<Interface>();
-    if (bp == Lattice::InvalidBlueprintId) return found;
-
-    std::queue<std::pair<Lattice::NodeId, std::string>> q;
-    q.push({root, {}});
-    while (!q.empty()) {
-        auto [id, path] = std::move(q.front());
-        q.pop();
-        if (nodes.query.resolve(id, bp)) {
-            found.push_back({id, path.empty() ? nodes.registry.require(id).name : path});
-        }
-        for (const Lattice::NodeId child : nodes.registry.children(id)) {
-            const std::string& childName = nodes.registry.require(child).name;
-            const std::string childPath = path.empty() ? childName : std::format("{}/{}", path, childName);
-            q.push({child, childPath});
-        }
-    }
-    return found;
-}
-
 /// Образец (latencyUs, invBandwidthUsPerByte) для пары устройств, снятый на host-потоке из TopologyAPI.
 struct LinkSample {
     double latencyUs = 0.0;
@@ -131,82 +106,54 @@ Parallel::TransferCostFn buildTopologyTransferFn(const Topology::TopologyAPI* to
 
 } // namespace
 
-void Manager::attach(Lattice::NodeSystem& nodes, Lattice::NodeId root, Lattice::NodeId owner) {
-    nodes_ = &nodes;
-    root_ = root;
-    owner_ = owner;
-}
-
-void Manager::setOnProgramsCountChanged(std::function<void()> cb) { onProgramsCountChanged_ = std::move(cb); }
-
-void Manager::close() {
-    if (nodes_ && root_ != Lattice::InvalidNodeId && nodes_->registry.get(root_)) {
-        const auto bp = nodes_->blueprints.find<Parallel::SchedulableAPI>();
-        if (bp != Lattice::InvalidBlueprintId) {
-            for (const auto& [id, path] : discoverNodes<Parallel::SchedulableAPI>(*nodes_, root_)) {
-                (void)path;
-                if (auto* sched = static_cast<Parallel::SchedulableAPI*>(nodes_->query.resolve(id, bp))) {
-                    sched->setObserver({});
-                    sched->setWantFreshTimings(false);
-                }
-            }
+void Manager::setPrograms(std::vector<ProgramRef> programs) {
+    std::set<Lattice::NodeId> nextIds;
+    for (const auto& ref : programs)
+        if (ref.program) nextIds.insert(ref.id);
+    for (const auto& prev : programs_) {
+        if (prev.program && !nextIds.contains(prev.id)) {
+            prev.program->setObserver({});
+            prev.program->setWantFreshTimings(false);
         }
     }
+    programs_.clear();
+    programs_.reserve(programs.size());
+    for (auto& ref : programs)
+        if (ref.program) programs_.push_back(std::move(ref));
+    const size_t prevCount = programCount_.exchange(programs_.size(), std::memory_order_release);
+    if (prevCount != programs_.size()) programsRevision.bump();
+}
+
+void Manager::close() {
+    for (const auto& ref : programs_) {
+        if (ref.program) {
+            ref.program->setObserver({});
+            ref.program->setWantFreshTimings(false);
+        }
+    }
+    programs_.clear();
     entries_.clear();
-    onProgramsCountChanged_ = {};
-    nodes_ = nullptr;
-    root_ = Lattice::InvalidNodeId;
-    owner_ = Lattice::InvalidNodeId;
+    topology_ = nullptr;
+    policy_ = nullptr;
+    if (programCount_.exchange(0, std::memory_order_release) != 0) programsRevision.bump();
 }
 
 void Manager::maintain() {
-    if (!nodes_ || root_ == Lattice::InvalidNodeId || !nodes_->registry.get(root_)) return;
-
-    const auto schedBp = nodes_->blueprints.find<Parallel::SchedulableAPI>();
-    const auto livePrograms = (schedBp != Lattice::InvalidBlueprintId)
-                                  ? discoverNodes<Parallel::SchedulableAPI>(*nodes_, root_)
-                                  : std::vector<std::pair<Lattice::NodeId, std::string>>{};
-
-    const size_t prevCount = programCount_.exchange(livePrograms.size(), std::memory_order_release);
-    if (prevCount != livePrograms.size() && onProgramsCountChanged_) onProgramsCountChanged_();
-
     std::set<Lattice::NodeId> liveIds;
-    for (const auto& [id, path] : livePrograms) {
-        (void)path;
-        liveIds.insert(id);
-    }
+    for (const auto& ref : programs_) liveIds.insert(ref.id);
     std::erase_if(entries_, [&](const auto& item) { return !liveIds.contains(item.first); });
 
-    const auto topoBp = nodes_->blueprints.find<Topology::TopologyAPI>();
-    const auto topoNodes = (topoBp != Lattice::InvalidBlueprintId)
-                               ? discoverNodes<Topology::TopologyAPI>(*nodes_, root_)
-                               : std::vector<std::pair<Lattice::NodeId, std::string>>{};
-    const Topology::TopologyAPI* topology =
-        !topoNodes.empty()
-            ? static_cast<const Topology::TopologyAPI*>(nodes_->query.resolve(topoNodes.front().first, topoBp))
-            : nullptr;
-
-    PolicyAPI* currentPolicy = nullptr;
-    if (owner_ != Lattice::InvalidNodeId && nodes_->registry.get(owner_)) {
-        const auto policyBp = nodes_->blueprints.find<PolicyAPI>();
-        if (policyBp != Lattice::InvalidBlueprintId) {
-            for (const Lattice::NodeId child : nodes_->registry.children(owner_)) {
-                if (auto* found = static_cast<PolicyAPI*>(nodes_->query.resolve(child, policyBp))) {
-                    currentPolicy = found;
-                    break;
-                }
-            }
-        }
-    }
+    const Topology::TopologyAPI* topology = topology_;
+    PolicyAPI* currentPolicy = policy_;
 
     const PolicyAPI::Mode mode = currentPolicy ? currentPolicy->mode() : PolicyAPI::Mode::Manual;
     if (mode == PolicyAPI::Mode::Manual) {
         std::vector<ProgramRow> programRows;
-        programRows.reserve(livePrograms.size());
-        for (const auto& [id, path] : livePrograms) {
-            auto* sched = static_cast<Parallel::SchedulableAPI*>(nodes_->query.resolve(id, schedBp));
+        programRows.reserve(programs_.size());
+        for (const auto& ref : programs_) {
+            auto* sched = ref.program;
             if (!sched) continue;
-            if (const auto it = entries_.find(id); it != entries_.end() && it->second.observerAttached) {
+            if (const auto it = entries_.find(ref.id); it != entries_.end() && it->second.observerAttached) {
                 sched->setObserver({});
                 sched->setWantFreshTimings(false);
                 it->second.observerAttached = false;
@@ -217,7 +164,7 @@ void Manager::maintain() {
 
             Parallel::SchedulableAPI::Snapshot snap;
             const double actual = sched->latestSnapshot(snap) ? snapshotActualUs(snap) : 0.0;
-            programRows.push_back({.program = path,
+            programRows.push_back({.program = ref.path,
                                    .phase = "manual",
                                    .placement = formatPlacementSummary(sched->placementTable()),
                                    .predictedUs = 0.0,
@@ -236,11 +183,11 @@ void Manager::maintain() {
     const uint64_t reprofileEpoch = heft->reprofileEpoch();
 
     // Step 1: update/create entries, sync policy params and topology transfer model, attach observers.
-    for (const auto& [id, path] : livePrograms) {
-        auto* sched = static_cast<Parallel::SchedulableAPI*>(nodes_->query.resolve(id, schedBp));
+    for (const auto& ref : programs_) {
+        auto* sched = ref.program;
         if (!sched) continue;
-        auto& entry = entries_[id];
-        entry.path = path;
+        auto& entry = entries_[ref.id];
+        entry.path = ref.path;
         if (!entry.planner) {
             entry.planner = std::make_shared<Parallel::HeftPlanner>();
             entry.reprofileEpochSeen = reprofileEpoch;
@@ -287,15 +234,16 @@ void Manager::maintain() {
     // Step 2: coordinate device load globally across all active programs.
     struct ActiveRef {
         Lattice::NodeId id;
+        Parallel::SchedulableAPI* program;
         double predictedUs = 0.0;
         std::string path;
     };
     std::vector<ActiveRef> activeRefs;
-    for (const auto& [id, path] : livePrograms) {
-        const auto it = entries_.find(id);
+    for (const auto& ref : programs_) {
+        const auto it = entries_.find(ref.id);
         if (it == entries_.end() || !it->second.hasSnapshot) continue;
         if (it->second.planner->phase() != "active") continue;
-        activeRefs.push_back({id, it->second.planner->predictedUs(), path});
+        activeRefs.push_back({ref.id, ref.program, it->second.planner->predictedUs(), ref.path});
     }
     std::ranges::sort(activeRefs, [](const ActiveRef& a, const ActiveRef& b) {
         if (a.predictedUs != b.predictedUs) return a.predictedUs > b.predictedUs;
@@ -305,7 +253,7 @@ void Manager::maintain() {
     if (activeRefs.size() >= 2) {
         std::vector<double> cumulativeLoad;
         for (const auto& ref : activeRefs) {
-            auto* sched = static_cast<Parallel::SchedulableAPI*>(nodes_->query.resolve(ref.id, schedBp));
+            auto* sched = ref.program;
             auto& entry = entries_.at(ref.id);
             const size_t devCount = entry.lastSnapshot.deviceNames.size();
             std::vector<double> ext(devCount, 0.0);
@@ -326,9 +274,8 @@ void Manager::maintain() {
             for (size_t d = 0; d < load.size(); ++d) cumulativeLoad[d] += load[d];
         }
     } else {
-        for (const auto& [id, path] : livePrograms) {
-            (void)path;
-            auto it = entries_.find(id);
+        for (const auto& ref : programs_) {
+            auto it = entries_.find(ref.id);
             if (it == entries_.end()) continue;
             if (!it->second.lastExternalLoad.empty()) {
                 it->second.planner->setExternalDeviceLoad({});
@@ -340,14 +287,14 @@ void Manager::maintain() {
     // Step 3: publish transparent read-only tables.
     std::vector<ProgramRow> programRows;
     std::vector<ModelRow> modelRows;
-    programRows.reserve(livePrograms.size());
-    for (const auto& [id, path] : livePrograms) {
-        auto* sched = static_cast<Parallel::SchedulableAPI*>(nodes_->query.resolve(id, schedBp));
+    programRows.reserve(programs_.size());
+    for (const auto& ref : programs_) {
+        auto* sched = ref.program;
         if (!sched) continue;
-        const auto& entry = entries_.at(id);
+        const auto& entry = entries_.at(ref.id);
         double actual = entry.planner->lastActualUs();
         if (actual <= 0.0 && entry.hasSnapshot) actual = snapshotActualUs(entry.lastSnapshot);
-        programRows.push_back({.program = path,
+        programRows.push_back({.program = ref.path,
                                .phase = entry.planner->phase(),
                                .placement = formatPlacementSummary(sched->placementTable()),
                                .predictedUs = entry.planner->predictedUs(),
@@ -358,7 +305,7 @@ void Manager::maintain() {
             const std::string devName = (entry.hasSnapshot && st.device < entry.lastSnapshot.deviceNames.size())
                                             ? entry.lastSnapshot.deviceNames[st.device]
                                             : std::format("dev{}", st.device);
-            modelRows.push_back({.program = path,
+            modelRows.push_back({.program = ref.path,
                                  .stage = st.stage,
                                  .device = devName,
                                  .rows = static_cast<int64_t>(st.rows),

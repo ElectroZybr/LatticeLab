@@ -10,10 +10,12 @@
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
 #include <cstring>
+#include <data/Publication.hpp>
 #include <data/TableAdapter.hpp>
 #include <expected>
 #include <forcefieldscpu/Stages.hpp>
 #include <forcefieldswgpu/Stages.hpp>
+#include <geometry/ShapeSource.hpp>
 #include <integrators/Stages.hpp>
 #include <integratorswgpu/Stages.hpp>
 #include <machine/CpuDevice.hpp>
@@ -47,7 +49,7 @@ using Queue = ObjectBuild<Tasks::Queue>;
 
 Machine::GpuDevice* tryMountGpu(NodeBuild& node) {
     try {
-        return node.mount<Machine::GpuDevice>().ref().operator->();
+        return node.mount<Machine::GpuDevice>().get();
     } catch (...) { return nullptr; }
 }
 
@@ -97,7 +99,7 @@ auto composeIntegrator(NodeBuild& slot, std::string_view first, std::string_view
     scheme->dt = ForceFields::Pairs::StableStep;
     scheme.param("dt", &Integrators::Scheme::dt).range(1e-6f, 0.1f);
     composeStage<First, FirstCpu, FirstGpu>(slot.branch(first), atoms, commands, gpu, scheme->dt);
-    slot.emplace<Parallel::Body, Parallel::Part>("body", slot.mount<Parallel::Sequence>().ref());
+    slot.emplace<Parallel::Body, Parallel::Part>("body", slot.mount<Parallel::Sequence>());
     composeStage<Second, SecondCpu, SecondGpu>(slot.branch(second), atoms, commands, gpu, scheme->dt);
     return scheme;
 }
@@ -179,11 +181,11 @@ auto composeStep(NodeBuild step, Machine::CpuDevice& host, Machine::GpuDevice* g
     auto& memory = host.memory().provider();
     auto particles =
         publish.emplaceShared<ParticleDynamics::ParticleSource<ClassicMD::DataId>, ParticleDynamics::ParticleSourceAPI,
-                              PipelineAPI>("particles", atoms, host.memory(), &data->table());
+                              Data::PublishedSource, PipelineAPI>("particles", atoms, host.memory(), &data->table());
     particles.executeOn(commands);
     publish
-        .emplaceShared<Boundaries::Cpu::BoundaryPublisher, Boundaries::BoundarySourceAPI, PipelineAPI>("boundaries",
-                                                                                                       space, memory)
+        .emplaceShared<Boundaries::Cpu::BoundaryPublisher, Boundaries::BoundarySourceAPI, Geometry::ShapeSourceAPI,
+                       PipelineAPI>("boundaries", space, memory)
         .executeOn(commands);
     publish.construct<Pipeline, PipelineAPI>();
 
@@ -200,7 +202,7 @@ auto composeStep(NodeBuild step, Machine::CpuDevice& host, Machine::GpuDevice* g
     std::optional<Parallel::Hybrid::GpuTarget> gpuTarget;
     if (gpu) gpuTarget.emplace(Parallel::Hybrid::GpuTarget{gpu->device(), gpu->memory()});
 
-    auto program = step.construct<Parallel::Hybrid::Program, PipelineAPI, Parallel::SchedulableAPI>(
+    auto program = step.constructShared<Parallel::Hybrid::Program, PipelineAPI, Parallel::SchedulableAPI>(
         atoms->parts(), host.memory(), threads, std::move(gpuTarget), placement.operator->(),
         programTable.operator->());
     program->setRebalancer([atomsPtr = atoms.operator->(), &hostMemory = host.memory(),
@@ -256,11 +258,7 @@ public:
     void requestStop() { loop_.requestStop(); }
     const Async::Job& runSteps(uint64_t count) { return loop_.runSteps(count); }
 
-    void bindExports(Lattice::Exports& exports, Lattice::ExportId stepsId, Lattice::ExportId simTimeId) noexcept {
-        exports_ = &exports;
-        stepsId_ = stepsId;
-        simTimeId_ = simTimeId;
-    }
+    Lattice::Revision revision;
 
     void setDtSource(const float* dt) noexcept { dt_.store(dt, std::memory_order_release); }
 
@@ -284,10 +282,7 @@ private:
             const double next = simTime_.load(std::memory_order_relaxed) + static_cast<double>(*dt);
             simTime_.store(next, std::memory_order_release);
         }
-        if (exports_) {
-            exports_->markChanged(stepsId_);
-            exports_->markChanged(simTimeId_);
-        }
+        revision.bump();
     }
 
     StepProxy stepProxy_;
@@ -295,9 +290,6 @@ private:
     std::atomic<int64_t> steps_{0};
     std::atomic<double> simTime_{0.0};
     std::atomic<const float*> dt_{nullptr};
-    Lattice::Exports* exports_ = nullptr;
-    Lattice::ExportId stepsId_ = Lattice::InvalidExportId;
-    Lattice::ExportId simTimeId_ = Lattice::InvalidExportId;
 };
 
 // Table wrapper around ClassicMD::Atoms when a GPU device is present: delegates edits and
@@ -815,20 +807,8 @@ void composeLoop(NodeBuild& root, const ObjectBuild<Parallel::Hybrid::Program>& 
                          },
                          {"steps"});
     sim.service(&Simulation::run, &Simulation::requestStop);
-
-    Simulation* simPtr = sim.operator->();
-    auto& nodes = *sim.runtime();
-    const auto rejectReadOnly = [](const auto&) -> Lattice::ParamResult {
-        return Lattice::reject(Lattice::ParamError::Invalid, "read-only");
-    };
-    const Lattice::ExportId stepsId =
-        nodes.exports.accessor<int64_t>(root.id(), "steps", [simPtr] { return simPtr->steps(); }, rejectReadOnly);
-    nodes.exports.setUnit(stepsId, "count");
-    nodes.exports.lock(stepsId, true);
-    const Lattice::ExportId simTimeId =
-        nodes.exports.accessor<double>(root.id(), "sim_time", [simPtr] { return simPtr->simTime(); }, rejectReadOnly);
-    nodes.exports.lock(simTimeId, true);
-    sim->bindExports(nodes.exports, stepsId, simTimeId);
+    sim.param("steps", [](const Simulation& self) { return self.steps(); }).unit("count").watch(sim->revision);
+    sim.param("sim_time", [](const Simulation& self) { return self.simTime(); }).watch(sim->revision);
 }
 } // namespace
 
@@ -853,7 +833,7 @@ extern "C" constinit const Lattice::Package lattice_package{
 // calls never overlap a step.
 extern "C" void compose(NodeBuild root) {
     auto commands = root.emplace<Tasks::Queue>("commands");
-    auto host = root.mount<Machine::CpuDevice>().ref();
+    auto host = root.mount<Machine::CpuDevice>();
     Machine::GpuDevice* gpu = tryMountGpu(root);
     auto threads = composeThreads(root, *host, commands);
     auto data = root.emplace<ClassicMD::AtomData, Data::Rows, Lattice::Table>("data", host->memory());
@@ -918,6 +898,12 @@ void appendStages(const NodeConfigure& from, const NodeConfigure& root, std::vec
         } else if (auto* model = dynamic_cast<Parallel::StageModelAPI*>(part)) {
             const auto cpuKernels = node.children<Parallel::Cpu::KernelAPI>();
             const auto gpuKernels = node.children<Parallel::Wgpu::KernelAPI>();
+            if (cpuKernels.size() > 1)
+                throw Lattice::Exception<Parallel::Hybrid::Program>("Stage '{}' has {} CPU kernels; expected at most 1",
+                                                                    stageNameOf(model), cpuKernels.size());
+            if (gpuKernels.size() > 1)
+                throw Lattice::Exception<Parallel::Hybrid::Program>("Stage '{}' has {} GPU kernels; expected at most 1",
+                                                                    stageNameOf(model), gpuKernels.size());
             stages.push_back({.name = stageNameOf(model),
                               .model = model,
                               .cpu = cpuKernels.empty() ? nullptr : cpuKernels.front(),

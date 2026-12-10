@@ -16,44 +16,35 @@ namespace {
 
 class AttachHost final {
 public:
-    AttachHost(Lattice::NodeSystem& runtime, Lattice::NodeId cliId, Lattice::StatusView statuses)
-        : runtime_(runtime), cliId_(cliId), statuses_(statuses) {}
+    AttachHost(Console::CLI& cli, Lattice::Collection<Console::Terminal> terminals, Lattice::StatusView statuses,
+               Lattice::NodeId cliId)
+        : cli_(cli), terminals_(terminals), statuses_(statuses), cliId_(cliId) {}
 
     const std::string& address() const noexcept { return server_.address(); }
 
     std::optional<Console::AttachServer::PendingSession> takePending() { return std::exchange(pending_, std::nullopt); }
 
     void maintain() {
-        const auto cliType = runtime_.blueprints.find<Console::CLI>();
-        auto* cli = cliType != Lattice::InvalidBlueprintId
-                        ? static_cast<Console::CLI*>(runtime_.factory.resolve(cliId_, cliType))
-                        : nullptr;
-        if (!cli) return;
-
         const auto status = statuses_.status(cliId_);
         const bool isHost = status && status->detail == "host";
-        cli->setStayOpen(!isHost);
+        cli_.setStayOpen(!isHost);
 
         server_.poll();
-        const auto impl = runtime_.blueprints.find("CLI::Attached");
-        if (impl != Lattice::InvalidBlueprintId) {
-            while (auto next = server_.takePending()) {
-                pending_ = std::move(*next);
-                const std::string name = std::format("session-{}", nextId_++);
-                try {
-                    attached_.push_back(runtime_.builder.add(cliId_, impl, name));
-                } catch (...) { pending_.reset(); }
-            }
+        while (auto next = server_.takePending()) {
+            pending_ = std::move(*next);
+            const std::string name = std::format("session-{}", nextId_++);
+            try {
+                terminals_.add(name, "CLI::Attached");
+                attached_.push_back(name);
+            } catch (...) { pending_.reset(); }
         }
 
-        const auto streamType = runtime_.blueprints.find<Console::StreamTerminal>();
-        if (streamType == Lattice::InvalidBlueprintId) return;
-        std::erase_if(attached_, [&](Lattice::NodeId id) {
-            const auto* node = runtime_.registry.get(id);
-            if (!node || node->state != Lattice::NodeState::Active) return !node;
-            auto* stream = static_cast<Console::StreamTerminal*>(runtime_.factory.resolve(id, streamType));
+        std::erase_if(attached_, [&](const std::string& name) {
+            auto ref = terminals_.find(name);
+            if (!ref) return true;
+            auto* stream = dynamic_cast<Console::StreamTerminal*>(ref.get());
             if (!stream || stream->done()) {
-                runtime_.builder.del(cliId_, id);
+                terminals_.remove(ref.id());
                 return true;
             }
             return false;
@@ -61,13 +52,14 @@ public:
     }
 
 private:
-    Lattice::NodeSystem& runtime_;
-    Lattice::NodeId cliId_;
+    Console::CLI& cli_;
+    Lattice::Collection<Console::Terminal> terminals_;
     Lattice::StatusView statuses_;
+    Lattice::NodeId cliId_;
     Console::AttachServer server_;
     std::optional<Console::AttachServer::PendingSession> pending_;
     uint64_t nextId_ = 1;
-    std::vector<Lattice::NodeId> attached_;
+    std::vector<std::string> attached_;
 };
 
 template<class T>
@@ -79,17 +71,14 @@ void exportStyle(Lattice::ObjectBuild<T>& terminal) {
 }
 
 auto composeAttached(NodeBuild& node) {
-    auto owner = node.owner<Console::CLI>();
-    auto* runtime = owner.runtime();
-    NodeBuild parent{owner.id(), *runtime};
-    auto keys = parent.require<Console::KeyBindings>("keys");
-    auto attach = parent.require<AttachHost>("attach");
+    auto keys = node.require<Console::KeyBindings>("keys");
+    auto attach = node.require<AttachHost>("attach");
     auto terminal = node.construct<Console::StreamTerminal, Console::Terminal>(keys, attach->takePending());
     exportStyle(terminal);
-    runtime->exports.accessor<bool>(
-        node.id(), "logs", [ptr = terminal.get()] { return ptr->receiveLogs(); },
-        [ptr = terminal.get()](bool value) {
-            ptr->setReceiveLogs(value);
+    terminal.param(
+        "logs", [](const Console::StreamTerminal& self) { return self.receiveLogs(); },
+        [](Console::StreamTerminal& self, const bool& value) {
+            self.setReceiveLogs(value);
             return Lattice::ParamResult{};
         });
     return terminal;
@@ -120,7 +109,7 @@ extern "C" void compose(NodeBuild root) {
     keys.action("edit", &Console::KeyBindings::edit, {"verb", "triggers"});
     root.emplace<FileVariants>(
         "bindsVariants", "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
-        [target = keys.get(), files = io.ref().get()](const std::filesystem::path& file) {
+        [target = keys.get(), files = io.get()](const std::filesystem::path& file) {
             return target->loadPreset(*files, file);
         },
         FileVariants::Editing{[target = keys.get()] { return target->capture(); },
@@ -129,19 +118,18 @@ extern "C" void compose(NodeBuild root) {
     auto local = root.emplace<Console::LocalTerminal, Console::Terminal>("local", keys);
     exportStyle(local);
 
-    auto attach = root.emplace<AttachHost>("attach", *keys.runtime(), root.id(), root.statuses());
-    attach.onMaintain(&AttachHost::maintain);
-
     // Shared: Nodes finds it for `session` and builds the terminals of sessions other nodes open here.
     auto cli = root.constructShared<Console::CLI>(root.exports(), root.tree(), root.statuses(), root.id());
+
+    auto attach =
+        root.emplace<AttachHost>("attach", *cli, root.collection<Console::Terminal>(), root.statuses(), root.id());
+    attach.onMaintain(&AttachHost::maintain);
 
     // Colors of its marks in the shared text theme (its markup names them); the palette's by default: config/cli.toml.
     auto& theme = Lattice::TextTheme::system();
     cli.param("param_color", theme.style(theme.find("param")));
     cli.param("action_color", theme.style(theme.find("action")));
-    cli.runtime()->exports.accessor<std::string>(
-        root.id(), "socket", [ptr = attach.get()] { return ptr->address(); },
-        [](const std::string&) { return Lattice::reject(Lattice::ParamError::Invalid, "socket is read-only"); });
+    root.param("socket", [ptr = attach.get()] { return ptr->address(); });
 
     cli.globalAction("ls", &Console::CLI::showList);
     cli.globalAction("help", &Console::CLI::showHelp);

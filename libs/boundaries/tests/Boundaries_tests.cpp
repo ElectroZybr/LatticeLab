@@ -18,6 +18,7 @@
 
 using namespace Boundaries;
 using namespace Boundaries::Cpu;
+using Field = Boundaries::Cpu::Geometry;
 
 namespace {
 
@@ -82,24 +83,24 @@ TEST(Boundaries_spaceWrapsAndTakesMinimumImage, Lattice::Fixture) {
 }
 
 TEST(Boundaries_primitivesGiveExactDistances, Lattice::Fixture) {
-    const Geometry sphere{Shape::sphere(1)};
+    const Field sphere{Shape::sphere(1)};
     REQUIRE((near(sphere.distance({0, 0, 0}), 1) && near(sphere.distance({2, 0, 0}), -1)),
             "sphere: positive inside the region, negative in the wall");
 
-    const Geometry box{Shape::box({1, 2, 3})};
+    const Field box{Shape::box({1, 2, 3})};
     REQUIRE((near(box.distance({0, 0, 0}), 1) && near(box.distance({2, 0, 0}), -1)), "box faces");
     REQUIRE((near(box.distance({2, 3, 0}), -std::sqrt(2.0f))), "box edge");
 
-    const Geometry capsule{Shape::capsule({0, -1, 0}, {0, 1, 0}, 0.5f)};
+    const Field capsule{Shape::capsule({0, -1, 0}, {0, 1, 0}, 0.5f)};
     REQUIRE((near(capsule.distance({0, 0, 0}), 0.5f) && near(capsule.distance({0, 2, 0}), -0.5f)), "capsule");
 
-    const Geometry cylinder{Shape::cylinder(1, 1)};
+    const Field cylinder{Shape::cylinder(1, 1)};
     REQUIRE((near(cylinder.distance({0, 1.5f, 0}), -0.5f) && near(cylinder.distance({2, 0, 0}), -1)), "cylinder");
 
-    const Geometry floor{Shape::halfSpace({0, 2, 0}, 0)};
+    const Field floor{Shape::halfSpace({0, 2, 0}, 0)};
     REQUIRE((near(floor.distance({0, -2, 0}), 2) && near(floor.distance({0, 3, 0}), -3)), "half-space");
 
-    const Geometry pipe{Shape::infiniteCylinder(1)};
+    const Field pipe{Shape::infiniteCylinder(1)};
     REQUIRE((near(pipe.distance({0, 100, 0}), 1)), "infinite cylinder along y");
 
     REQUIRE((throws([] { Shape::sphere(0); }) && throws([] { Shape::box({1, -1, 1}); })), "invalid sizes");
@@ -107,70 +108,69 @@ TEST(Boundaries_primitivesGiveExactDistances, Lattice::Fixture) {
 
 TEST(Boundaries_booleansAndBlends, Lattice::Fixture) {
     const auto two = [] { return Shape::sphere(1) | std::move(Shape::sphere(1)).translated({3, 0, 0}); };
-    REQUIRE((near(Geometry{two()}.distance({3, 0, 0}), 1)), "union keeps both spheres");
+    REQUIRE((near(Field{two()}.distance({3, 0, 0}), 1)), "union keeps both spheres");
 
     // Box minus a sphere: the hole is wall; next to it the hole's surface is the nearest.
-    const Geometry holed{Shape::box({1, 1, 1}) - Shape::sphere(0.5f)};
+    const Field holed{Shape::box({1, 1, 1}) - Shape::sphere(0.5f)};
     REQUIRE((near(holed.distance({0, 0, 0}), -0.5f) && near(holed.distance({0.75f, 0, 0}), 0.25f)), "subtraction");
 
-    const Geometry lens{Shape::sphere(1) & std::move(Shape::sphere(1)).translated({1, 0, 0})};
+    const Field lens{Shape::sphere(1) & std::move(Shape::sphere(1)).translated({1, 0, 0})};
     REQUIRE((near(lens.distance({0.5f, 0, 0}), 0.5f) && lens.distance({-0.5f, 0, 0}) < 0), "intersection");
 
     // A blend only adds material between the shapes.
-    const Geometry blended{
-        Shape::smoothUnion(Shape::sphere(1), std::move(Shape::sphere(1)).translated({2.5f, 0, 0}), 1)};
+    const Field blended{Shape::smoothUnion(Shape::sphere(1), std::move(Shape::sphere(1)).translated({2.5f, 0, 0}), 1)};
     REQUIRE((blended.distance({1.25f, 0, 0}) >
-             Geometry{Shape::sphere(1) | std::move(Shape::sphere(1)).translated({2.5f, 0, 0})}.distance({1.25f, 0, 0})),
+             Field{Shape::sphere(1) | std::move(Shape::sphere(1)).translated({2.5f, 0, 0})}.distance({1.25f, 0, 0})),
             "smooth union fills the gap");
 
-    REQUIRE((near(Geometry{std::move(Shape::box({1, 1, 1})).inflated(0.1f)}.distance({0, 0, 0}), 1.1f)), "inflation");
+    REQUIRE((near(Field{std::move(Shape::box({1, 1, 1})).inflated(0.1f)}.distance({0, 0, 0}), 1.1f)), "inflation");
     // Rounding keeps the size: the faces stay, the corner is a sphere of the radius.
-    const Geometry rounded{std::move(Shape::box({1, 1, 1})).rounded(0.2f)};
+    const Field rounded{std::move(Shape::box({1, 1, 1})).rounded(0.2f)};
     REQUIRE((near(rounded.distance({0, 0, 0}), 1) && near(rounded.distance({1, 0.5f, 0}), 0) &&
              near(rounded.distance({1, 1, 1}), 0.2f - std::sqrt(3.0f) * 0.2f)),
             "rounding in the size");
     // A hole is cut the other way: it keeps its size too, the box around it rounds.
-    const Geometry roundedHole{(Shape::box({1, 1, 1}) - Shape::sphere(0.5f)).rounded(0.2f)};
+    const Field roundedHole{(Shape::box({1, 1, 1}) - Shape::sphere(0.5f)).rounded(0.2f)};
     REQUIRE((near(roundedHole.distance({0.5f, 0, 0}), 0) && near(roundedHole.distance({1, 0, 0.5f}), 0)),
             "rounding a difference");
     // A larger rounding over a smaller one is the larger one.
-    const Geometry twice{std::move(std::move(Shape::box({1, 1, 1})).rounded(0.1f)).rounded(0.3f)};
-    const Geometry once{std::move(Shape::box({1, 1, 1})).rounded(0.3f)};
+    const Field twice{std::move(std::move(Shape::box({1, 1, 1})).rounded(0.1f)).rounded(0.3f)};
+    const Field once{std::move(Shape::box({1, 1, 1})).rounded(0.3f)};
     REQUIRE((near(twice.distance({1, 1, 1}), once.distance({1, 1, 1}))), "nested rounding");
     REQUIRE((throws([] { std::move(Shape::box({1, 0.1f, 1})).rounded(0.2f); })), "radius larger than the shape");
-    const Geometry layer{std::move(Shape::sphere(1)).shell(0.1f)};
+    const Field layer{std::move(Shape::sphere(1)).shell(0.1f)};
     REQUIRE((near(layer.distance({1, 0, 0}), 0.1f) && near(layer.distance({0, 0, 0}), -0.9f)), "shell");
 }
 
 TEST(Boundaries_transformsKeepDistancesExact, Lattice::Fixture) {
-    const Geometry moved{std::move(Shape::sphere(1)).scaled(2).translated({5, 0, 0})};
+    const Field moved{std::move(Shape::sphere(1)).scaled(2).translated({5, 0, 0})};
     REQUIRE((near(moved.distance({5, 0, 0}), 2) && near(moved.distance({8, 0, 0}), -1)), "scale then move");
 
     const auto quarter = glm::angleAxis(glm::radians(90.0f), glm::vec3(0, 0, 1));
-    const Geometry turned{std::move(Shape::box({1, 0.5f, 0.5f})).rotated(quarter)};
+    const Field turned{std::move(Shape::box({1, 0.5f, 0.5f})).rotated(quarter)};
     REQUIRE((near(turned.distance({0, 0.9f, 0}), 0.1f) && turned.distance({0.9f, 0, 0}) < 0), "rotation");
 
     // Distance parameters of operations scale with the shape.
-    const Geometry big{std::move(std::move(Shape::box({1, 1, 1})).inflated(0.1f)).scaled(2)};
+    const Field big{std::move(std::move(Shape::box({1, 1, 1})).inflated(0.1f)).scaled(2)};
     REQUIRE((near(big.distance({0, 0, 0}), 2.2f)), "inflation radius scales");
-    const Geometry scaledRound{std::move(std::move(Shape::box({1, 1, 1})).scaled(2)).rounded(0.4f)};
+    const Field scaledRound{std::move(std::move(Shape::box({1, 1, 1})).scaled(2)).rounded(0.4f)};
     REQUIRE((near(scaledRound.distance({2, 1, 0}), 0) &&
              near(scaledRound.distance({2, 2, 2}), 0.4f - std::sqrt(3.0f) * 0.4f)),
             "rounding a scaled primitive");
 }
 
 TEST(Boundaries_materialOfTheNearestSurface, Lattice::Fixture) {
-    const Geometry holed{std::move(Shape::box({1, 1, 1})).material(1) - std::move(Shape::sphere(0.5f)).material(2)};
+    const Field holed{std::move(Shape::box({1, 1, 1})).material(1) - std::move(Shape::sphere(0.5f)).material(2)};
     REQUIRE((holed.sample({0.6f, 0, 0}).material == 2 && holed.sample({0.95f, 0, 0}).material == 1),
             "material follows the surface that decides the distance");
-    const Geometry turning{std::move(Shape::sphere(1)).motion(3)};
+    const Field turning{std::move(Shape::sphere(1)).motion(3)};
     REQUIRE((turning.sample({0, 0, 0}).motion == 3), "motion index is carried like material");
 }
 
 TEST(Boundaries_normalsPointIntoTheRegion, Lattice::Fixture) {
-    const Geometry sphere{Shape::sphere(1)};
+    const Field sphere{Shape::sphere(1)};
     REQUIRE((near(sphere.normal({0.5f, 0, 0}), {-1, 0, 0}, 1e-3f)), "toward the centre, away from the wall");
-    const Geometry floor{Shape::halfSpace({0, 1, 0}, 0)};
+    const Field floor{Shape::halfSpace({0, 1, 0}, 0)};
     REQUIRE((near(floor.normal({3, -1, 7}), {0, -1, 0}, 1e-3f)), "half-space normal");
 }
 
@@ -191,7 +191,7 @@ TEST(Boundaries_analyticNormalsMatchTheDistance, Lattice::Fixture) {
     std::mt19937 random(11);
     std::uniform_real_distribution<float> coordinate(-2.5f, 2.5f);
     for (const auto& shape : shapes) {
-        const Geometry geometry{shape};
+        const Field geometry{shape};
         size_t agree = 0, total = 0;
         for (int i = 0; i < 500; ++i) {
             const glm::vec3 p(coordinate(random), coordinate(random), coordinate(random));
@@ -211,8 +211,8 @@ TEST(Boundaries_analyticNormalsMatchTheDistance, Lattice::Fixture) {
 }
 
 TEST(Boundaries_batchesMatchPointsAndStayLipschitz, Lattice::Fixture) {
-    const Geometry geometry{(Shape::box({2, 2, 2}) - Shape::sphere(1)) |
-                            std::move(Shape::capsule({0, 0, 0}, {3, 0, 0}, 0.3f)).translated({0, 1, 0})};
+    const Field geometry{(Shape::box({2, 2, 2}) - Shape::sphere(1)) |
+                         std::move(Shape::capsule({0, 0, 0}, {3, 0, 0}, 0.3f)).translated({0, 1, 0})};
     std::mt19937 random(7);
     std::uniform_real_distribution<float> coordinate(-3, 3);
     std::vector<float> x(200), y(200), z(200), d(200);
@@ -233,7 +233,7 @@ TEST(Boundaries_batchesMatchPointsAndStayLipschitz, Lattice::Fixture) {
 }
 
 TEST(Boundaries_hardWallsReflect, Lattice::Fixture) {
-    const Geometry sphere{Shape::sphere(1)};
+    const Field sphere{Shape::sphere(1)};
     const Walls walls{sphere};
     Particles p(2);
     Particles::fill(p.x, {1.2f, 0.5f});
@@ -255,7 +255,7 @@ TEST(Boundaries_hardWallsReflect, Lattice::Fixture) {
 
 TEST(Boundaries_softWallsPushBack, Lattice::Fixture) {
     // Region y <= 10: the wall is above. Layer 1 thick, harmonic.
-    const Geometry ceiling{Shape::halfSpace({0, 1, 0}, 10)};
+    const Field ceiling{Shape::halfSpace({0, 1, 0}, 10)};
     const auto soft = Laws::Soft::make(2, 1, 2);
     const Walls walls{ceiling, {soft}};
     Particles p(3);
@@ -270,12 +270,12 @@ TEST(Boundaries_softWallsPushBack, Lattice::Fixture) {
     REQUIRE((near(p.fy[2], -dU / (2 * h), 1e-2f)), "F = −dU/dy");
 
     REQUIRE((throws([&] { Walls{ceiling, {Laws::Soft::make(0, 1)}}; })), "invalid soft parameters");
-    REQUIRE((throws([&] { Walls{Geometry{std::move(Shape::sphere(1)).material(3)}}; })), "missing material");
+    REQUIRE((throws([&] { Walls{Field{std::move(Shape::sphere(1)).material(3)}}; })), "missing material");
 }
 
 TEST(Boundaries_materialsChooseTheLaw, Lattice::Fixture) {
     // Box with a hole: box faces soft, the hole hard.
-    const Geometry holed{std::move(Shape::box({2, 2, 2})).material(0) - std::move(Shape::sphere(0.5f)).material(1)};
+    const Field holed{std::move(Shape::box({2, 2, 2})).material(0) - std::move(Shape::sphere(0.5f)).material(1)};
     const Walls walls{holed, {Laws::Soft::make(1, 0.5f), Laws::Hard::make()}};
     Particles p(2);
     Particles::fill(p.x, {1.8f, 0.4f});
@@ -287,7 +287,7 @@ TEST(Boundaries_materialsChooseTheLaw, Lattice::Fixture) {
 }
 
 TEST(Boundaries_wallsCoverEveryChunk, Lattice::Fixture) {
-    const Geometry sphere{Shape::sphere(1)};
+    const Field sphere{Shape::sphere(1)};
     const Walls walls{sphere};
     Particles p(1000); // several chunks of 256
     for (size_t i = 0; i < p.x.size(); ++i) p.x[i] = 1.5f, p.vx[i] = 1;
@@ -299,7 +299,7 @@ TEST(Boundaries_wallsCoverEveryChunk, Lattice::Fixture) {
 
 /// Stages over partitions on a pool give the same particles as one pass over all rows.
 TEST(Boundaries_partitionsMatchOnePass, Lattice::Fixture) {
-    const Geometry geometry{Shape::capsule({0, -2, 0}, {0, 2, 0}, 1.8f) - Shape::sphere(0.5f)};
+    const Field geometry{Shape::capsule({0, -2, 0}, {0, 2, 0}, 1.8f) - Shape::sphere(0.5f)};
     const Walls walls{geometry, {Laws::Hard::make(0.8f), Laws::Soft::make(10, 0.5f, 6)}};
     const Walls soft{geometry, {Laws::Soft::make(10, 0.5f, 6)}};
     std::mt19937 random(9);
@@ -326,8 +326,8 @@ TEST(Boundaries_partitionsMatchOnePass, Lattice::Fixture) {
 TEST(Boundaries_periodicSeamsAreChecked, Lattice::Fixture) {
     const Space space{{-5, -5, -5}, {10, 10, 10}, {true, false, false}};
     const auto alongX = glm::angleAxis(glm::radians(90.0f), glm::vec3(0, 0, 1));
-    checkPeriodicSeams(space, Geometry{std::move(Shape::infiniteCylinder(2)).rotated(alongX)});
-    REQUIRE((throws([&] { checkPeriodicSeams(space, Geometry{std::move(Shape::sphere(2)).translated({3, 0, 0})}); })),
+    checkPeriodicSeams(space, Field{std::move(Shape::infiniteCylinder(2)).rotated(alongX)});
+    REQUIRE((throws([&] { checkPeriodicSeams(space, Field{std::move(Shape::sphere(2)).translated({3, 0, 0})}); })),
             "an off-centre sphere tears at the periodic seam");
 }
 

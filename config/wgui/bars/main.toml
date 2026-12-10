@@ -13,14 +13,14 @@ locale = "titlebar"
 [window.main.save-settings]
 menu = "file"
 order = 2
-action = "/StdIo/save"
+action = "/Serialization/save"
 label = "save-settings"
 locale = "titlebar"
 
 [window.main.save-settings-automatically]
 menu = "file"
 order = 3
-toggle = "/StdIo/Autosave:autosave/enabled"
+toggle = "/Serialization/Autosave:autosave/enabled"
 label = "autosave"
 locale = "titlebar"
 

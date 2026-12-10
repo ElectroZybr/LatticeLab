@@ -1,0 +1,17 @@
+includes("../nodes")
+includes("../cli")
+
+target("Nodes-cli")
+    set_kind("shared")
+    add_files("compose.cpp")
+    add_includedirs(".")
+    add_deps("Lattice", "Nodes.core", "CLI.core")
+
+target("Nodes-cli.tests")
+    add_rules("lab.test")
+    add_files("tests/*.cpp")
+    add_includedirs(".")
+    add_deps("Lattice", "Nodes.core", "CLI.core")
+    add_deps("StdIo", "CLI", "Nodes", "Nodes-cli", {inherit = false})
+    add_packages("lattice-logger")
+    set_rundir(path.absolute("../..", os.scriptdir()))

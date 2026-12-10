@@ -1,7 +1,5 @@
 #include <Lattice/Composition.hpp>
 
-#include <array>
-#include <format>
 #include <optional>
 #include <string>
 
@@ -11,15 +9,6 @@ namespace {
 using namespace Lattice;
 
 using Error = Exception<Journal::Manager>;
-
-ExportId registerReadOnlyCount(NodeSystem& nodes, NodeId id, std::string_view name, auto getter) {
-    const auto exportId = nodes.exports.accessor<int64_t>(
-        id, std::string{name}, std::move(getter),
-        [msg = std::format("{} is read-only", name)](const int64_t&) { return reject(ParamError::Invalid, msg); });
-    nodes.exports.setUnit(exportId, "count");
-    nodes.exports.lock(exportId, true);
-    return exportId;
-}
 
 Value entryToValue(const Journal::Entry& entry) {
     Object obj;
@@ -52,7 +41,6 @@ extern "C" constinit const Lattice::Package lattice_package{
 
 extern "C" void compose(NodeBuild root) {
     auto manager = root.construct<Journal::Manager>();
-    auto& nodes = *manager.runtime();
     manager.onMaintain(&Journal::Manager::maintain);
 
     manager.param("limit", &Journal::Manager::limit, &Journal::Manager::setLimit).range(1.0, 1000.0).unit("count");
@@ -67,22 +55,24 @@ extern "C" void compose(NodeBuild root) {
     manager.param("mutedSources", &Journal::Manager::mutedSources, &Journal::Manager::setMutedSources);
     manager.param("allowedSources", &Journal::Manager::allowedSources, &Journal::Manager::setAllowedSources);
 
-    const std::array<ExportId, 5> countIds = {
-        registerReadOnlyCount(nodes, root.id(), "totalCount",
-                              [self = manager.get()] { return static_cast<int64_t>(self->totalCount()); }),
-        registerReadOnlyCount(nodes, root.id(), "unreadCount",
-                              [self = manager.get()] { return static_cast<int64_t>(self->unreadCount()); }),
-        registerReadOnlyCount(nodes, root.id(), "unreadWarnings",
-                              [self = manager.get()] { return static_cast<int64_t>(self->unreadWarnings()); }),
-        registerReadOnlyCount(nodes, root.id(), "unreadErrors",
-                              [self = manager.get()] { return static_cast<int64_t>(self->unreadErrors()); }),
-        registerReadOnlyCount(nodes, root.id(), "activeCount",
-                              [self = manager.get()] { return static_cast<int64_t>(self->activeCount()); }),
-    };
-
-    manager->setOnChanged([&nodes, countIds] {
-        for (ExportId id : countIds) nodes.exports.markChanged(id);
-    });
+    manager.param("totalCount", [](const Journal::Manager& self) { return static_cast<int64_t>(self.totalCount()); })
+        .unit("count")
+        .watch(manager->revision);
+    manager.param("unreadCount", [](const Journal::Manager& self) { return static_cast<int64_t>(self.unreadCount()); })
+        .unit("count")
+        .watch(manager->revision);
+    manager
+        .param("unreadWarnings",
+               [](const Journal::Manager& self) { return static_cast<int64_t>(self.unreadWarnings()); })
+        .unit("count")
+        .watch(manager->revision);
+    manager
+        .param("unreadErrors", [](const Journal::Manager& self) { return static_cast<int64_t>(self.unreadErrors()); })
+        .unit("count")
+        .watch(manager->revision);
+    manager.param("activeCount", [](const Journal::Manager& self) { return static_cast<int64_t>(self.activeCount()); })
+        .unit("count")
+        .watch(manager->revision);
 
     manager.action("markRead", &Journal::Manager::markRead);
     manager.action<int64_t>(

@@ -491,15 +491,14 @@ Lattice::NodeId BarCatalog::resolveNodePath(const Lattice::TreeView& tree, Latti
     }
 }
 
-json BarCatalog::project(Lattice::NodeSystem& nodes, NodeId wguiId, std::string_view scope, std::string_view target,
-                         const json& panelViews, const LinkDescription& describeLink) const {
+json BarCatalog::project(const Lattice::TreeView& tree, const ::ExportsView& exports, NodeId wguiId,
+                         std::string_view scope, std::string_view target, const json& panelViews,
+                         const LinkDescription& describeLink) const {
     const auto scopeIt = catalog_.find(scope);
     if (scopeIt == catalog_.end()) return nullptr;
     const auto targetIt = scopeIt->second.find(target);
     if (targetIt == scopeIt->second.end()) return nullptr;
 
-    const Lattice::TreeView tree{nodes};
-    const ExportsView exports{nodes};
     const auto defaultItemZone = scope == "window" ? std::string_view{"center"} : std::string_view{"right"};
     const auto defaultCategoryZone = scope == "window" ? std::string_view{"left"} : std::string_view{"right"};
 
@@ -574,27 +573,25 @@ json BarCatalog::project(Lattice::NodeSystem& nodes, NodeId wguiId, std::string_
     return {{"zones", std::move(zones)}};
 }
 
-json BarCatalog::projectPanels(Lattice::NodeSystem& nodes, NodeId wguiId, const json& panelViews,
-                               const LinkDescription& describeLink) const {
+json BarCatalog::projectPanels(const Lattice::TreeView& tree, const ::ExportsView& exports, NodeId wguiId,
+                               const json& panelViews, const LinkDescription& describeLink) const {
     json result = json::object();
     const auto scopeIt = catalog_.find("panel");
     if (scopeIt == catalog_.end()) return result;
     for (const auto& [kind, _] : scopeIt->second) {
-        if (auto bar = project(nodes, wguiId, "panel", kind, panelViews, describeLink); !bar.is_null())
+        if (auto bar = project(tree, exports, wguiId, "panel", kind, panelViews, describeLink); !bar.is_null())
             result[kind] = std::move(bar);
     }
     return result;
 }
 
-json BarCatalog::projectContext(Lattice::NodeSystem& nodes, NodeId wguiId, std::string_view target,
-                                const json& panelViews, const LinkDescription& describeLink) const {
+json BarCatalog::projectContext(const Lattice::TreeView& tree, const ::ExportsView& exports, NodeId wguiId,
+                                std::string_view target, const json& panelViews,
+                                const LinkDescription& describeLink) const {
     const auto scopeIt = catalog_.find("context");
     if (scopeIt == catalog_.end()) return nullptr;
     const auto targetIt = scopeIt->second.find(target);
     if (targetIt == scopeIt->second.end()) return nullptr;
-
-    const Lattice::TreeView tree{nodes};
-    const ExportsView exports{nodes};
 
     std::vector<RankedItem> rootItems;
     std::map<std::string, std::unique_ptr<MenuNode>, std::less<>> topMenus;
@@ -641,13 +638,13 @@ json BarCatalog::projectContext(Lattice::NodeSystem& nodes, NodeId wguiId, std::
     return result.empty() ? json(nullptr) : result;
 }
 
-json BarCatalog::projectContexts(Lattice::NodeSystem& nodes, NodeId wguiId, const json& panelViews,
-                                 const LinkDescription& describeLink) const {
+json BarCatalog::projectContexts(const Lattice::TreeView& tree, const ::ExportsView& exports, NodeId wguiId,
+                                 const json& panelViews, const LinkDescription& describeLink) const {
     json result = json::object();
     const auto scopeIt = catalog_.find("context");
     if (scopeIt == catalog_.end()) return result;
     for (const auto& [target, _] : scopeIt->second) {
-        if (auto menu = projectContext(nodes, wguiId, target, panelViews, describeLink); !menu.is_null())
+        if (auto menu = projectContext(tree, exports, wguiId, target, panelViews, describeLink); !menu.is_null())
             result[target] = std::move(menu);
     }
     return result;

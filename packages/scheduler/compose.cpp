@@ -37,7 +37,7 @@ extern "C" constinit const Lattice::Package lattice_package{
 };
 
 extern "C" void compose(NodeBuild root) {
-    root.addSlot<Scheduler::PolicyAPI>("policy");
+    auto policySlot = root.addSlot<Scheduler::PolicyAPI>("policy");
 
     auto programsTable = root.emplace<Scheduler::ProgramsTable, Lattice::Table>("programs");
     Lattice::exportTable(programsTable);
@@ -46,18 +46,26 @@ extern "C" void compose(NodeBuild root) {
     Lattice::exportTable(modelTable);
 
     auto manager = root.construct<Scheduler::Manager>(programsTable, modelTable);
-    auto& nodes = *manager.runtime();
-    manager->attach(nodes, nodes.ops.root(root.id()), root.id());
-    manager.onMaintain(&Scheduler::Manager::maintain);
+    manager.onMaintain([policySlot](Scheduler::Manager& self) {
+        self.setPolicy(policySlot.get());
+        self.maintain();
+    });
     manager.onRetire(&Scheduler::Manager::close);
 
-    Scheduler::Manager* managerPtr = manager.operator->();
-    const ExportId countId = nodes.exports.accessor<int64_t>(
-        root.id(), "programs_count", [managerPtr] { return static_cast<int64_t>(managerPtr->programCount()); },
-        [](const int64_t&) -> ParamResult { return Lattice::reject(ParamError::Invalid, "read-only"); });
-    nodes.exports.setUnit(countId, "count");
-    nodes.exports.lock(countId, true);
-    manager->setOnProgramsCountChanged([exports = &nodes.exports, countId] { exports->markChanged(countId); });
+    manager
+        .param("programs_count",
+               [](const Scheduler::Manager& self) { return static_cast<int64_t>(self.programCount()); })
+        .unit("count")
+        .watch(manager->programsRevision);
 }
 
-extern "C" void configure(NodeConfigure) {}
+extern "C" void configure(NodeConfigure root) {
+    auto* manager = root.self<Scheduler::Manager>();
+    if (!manager) return;
+    manager->setPolicy(root.find<Scheduler::PolicyAPI>("policy"));
+    manager->setTopology(root.focus<Topology::TopologyAPI>());
+    std::vector<Scheduler::Manager::ProgramRef> programs;
+    for (const auto& entry : root.candidateNodes<Parallel::SchedulableAPI>())
+        programs.push_back({entry.node.id(), entry.node.path(), entry.object});
+    manager->setPrograms(std::move(programs));
+}

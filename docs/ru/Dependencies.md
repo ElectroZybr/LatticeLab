@@ -12,7 +12,7 @@
 | Слой | Цвет | Модули |
 | --- | --- | --- |
 | Симуляция | оранжевый | ClassicMD |
-| Инфраструктурные пакеты | фиолетовый | Graphics, Capture, Nodes, Nodes-wgui, Scheduler, Shell, Serialization, StdIo, Actions, CLI, Checks, History, Journal, Telemetry, Theme, ParamSettings, Units, Wgui, Lattice-wgui, Graphics-wgui, Journal-wgui, Terminal-wgui, CLI-wgui, Telemetry-wgui |
+| Инфраструктурные пакеты | фиолетовый | Graphics, Capture, Nodes, Nodes-cli, Nodes-wgui, Scheduler, Shell, Serialization, StdIo, Actions, CLI, Checks, History, Journal, Telemetry, Theme, ParamSettings, Units, Wgui, Lattice-wgui, Graphics-wgui, Journal-wgui, Terminal-wgui, CLI-wgui, Telemetry-wgui |
 | Библиотеки симуляции | зелёный | Integrators, ForceFields, ParticleDynamics, Boundaries |
 | Инфраструктура | голубой | Algorithms, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async |
 | Ядро Lattice | серый пунктир | Lattice — внешний, runtime |
@@ -47,15 +47,12 @@ flowchart TD
 
     ClassicMD --> Integrators & ForceFields & Machine & Lattice
 
-    Graphics --> Shell & Machine
+    Graphics --> Shell & Machine & Geometry
     Capture --> Graphics
-    Graphics -. слой .-> Boundaries
-    Graphics -. слой .-> ParticleDynamics
     Nodes --> Machine & Transfer & Control & Fabric & Topology & StdIo
-    Nodes -. интерфейс .-> CLI
+    Nodes-cli --> Nodes & CLI
     Scheduler --> Parallel & Topology & Lattice
     Serialization --> StdIo & Data
-    Serialization -. цикл .- StdIo
     Shell --> Actions
     Actions --> StdIo
     StdIo & Checks & ParamSettings & History & Journal & Units & Telemetry --> Lattice
@@ -82,10 +79,10 @@ flowchart TD
     Integrators --> ParticleDynamics
     ForceFields --> Boundaries
     ParticleDynamics --> Parallel
-    Boundaries --> ParticleDynamics
+    Boundaries --> ParticleDynamics & Geometry
 
     Algorithms --> Tasks
-    Geometry --> Data
+    Geometry --> Data & Wgpu
     Parallel --> Data
     Machine --> Transfer
     Data --> Transfer
@@ -99,7 +96,7 @@ flowchart TD
     Tasks ~~~ Lattice
 
     class ClassicMD simulation
-    class Graphics,Capture,Nodes,Nodes-wgui,Scheduler,Shell,Serialization,StdIo,Actions,CLI,Checks,History,Journal,Telemetry,Theme,ParamSettings,Units,Wgui,Lattice-wgui,Graphics-wgui,Journal-wgui,Terminal-wgui,CLI-wgui,Telemetry-wgui infrapackage
+    class Graphics,Capture,Nodes,Nodes-cli,Nodes-wgui,Scheduler,Shell,Serialization,StdIo,Actions,CLI,Checks,History,Journal,Telemetry,Theme,ParamSettings,Units,Wgui,Lattice-wgui,Graphics-wgui,Journal-wgui,Terminal-wgui,CLI-wgui,Telemetry-wgui infrapackage
     class Integrators,ForceFields,ParticleDynamics,Boundaries simlib
     class Algorithms,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async infra
     class Lattice core
@@ -107,9 +104,4 @@ flowchart TD
 
 ## Нарушения
 
-| Ребро | Что не так | Исправление |
-| --- | --- | --- |
-| `Graphics → Boundaries` | Инфраструктурный пакет зависит от библиотеки симуляции: `BoundaryMesher` строит поверхности и кромки по программе формы (`Program`, CPU-геометрия, `GpuGeometry` для неявных участков), `composeWalls` ищет `BoundarySourceAPI` | [Graphics без библиотек симуляции](plans/Infrastructure.md#границы-модулей) |
-| `Graphics → ParticleDynamics` | Инфраструктурный пакет зависит от библиотеки симуляции: `composeSpheres` ищет `ParticleSourceAPI` | [Graphics без библиотек симуляции](plans/Infrastructure.md#границы-модулей) |
-| `Nodes → CLI` | Функциональный пакет зависит от интерфейса: сеть нод выполняет удалённые строки через `CommandDispatcher` и `CaptureTerminal`, сессии — `cli/Remote.hpp`, `cli/Terminal.hpp`, терминалы в ветке CLI, действие `session` вызывает `CLI::openSession` | [Nodes без CLI](plans/Infrastructure.md#границы-модулей) |
-| `StdIo → Serialization` | Цикл StdIo ⇄ Serialization: `StdIo` подключает `Serialization.core` ради `Serializer`, тот — `stdio/IOSubsystem.hpp`; так же `Serialization.tests` подключает `StdIo` | [Serialization — свой пакет](plans/Infrastructure.md#границы-модулей) |
+Активных нарушений графа зависимостей нет (ранее зафиксированные рёбра `Graphics → Boundaries`, `Graphics → ParticleDynamics`, `Nodes → CLI` и цикл `StdIo ⇄ Serialization` разведены; см. [план инфраструктуры](plans/Infrastructure.md#границы-модулей)).

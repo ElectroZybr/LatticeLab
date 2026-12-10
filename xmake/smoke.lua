@@ -16,7 +16,7 @@ local function check(archivefile)
             for _, filename in ipairs({executable, path.join(root, "config", "Startup.toml"), path.join(root, "LICENSE")}) do
                 assert(os.isfile(filename), "missing release file: " .. filename)
             end
-            for _, directory in ipairs({"config", "assets", "libs/boundaries/shaders", "packages/graphics/shaders"}) do
+            for _, directory in ipairs({"config", "assets", "libs/geometry/shaders", "libs/boundaries/shaders", "packages/graphics/shaders"}) do
                 assert(os.isdir(path.join(root, directory)), "missing release directory: " .. directory)
             end
             local modules = {}

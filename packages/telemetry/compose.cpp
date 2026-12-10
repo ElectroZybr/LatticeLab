@@ -12,9 +12,8 @@ using namespace Lattice;
 
 auto composeChannel(NodeBuild& node) {
     auto channel = node.construct<Telemetry::Channel>();
-    auto& nodes = *channel.runtime();
     channel->setOwner(node.id());
-    channel->attach(nodes, nodes.ops.root(node.id()));
+    channel->attach(node.exports(), node.tree(), node.statuses(), node.tree().root(node.id()));
 
     channel.param("source", &Telemetry::Channel::source, &Telemetry::Channel::setSource);
     channel.param("x_source", &Telemetry::Channel::xSource, &Telemetry::Channel::setXSource);
@@ -30,44 +29,26 @@ auto composeChannel(NodeBuild& node) {
     channel.param("enabled", &Telemetry::Channel::enabled);
     channel.status(channel->status);
 
-    auto& stats = channel->series().mutableStats();
-    const ExportId countId = nodes.exports.accessor<int64_t>(
-        node.id(), "count", [self = channel.get()] { return static_cast<int64_t>(self->series().stats().count); },
-        [self = channel.get()](const int64_t& value) -> ParamResult {
-            self->series().mutableStats().count = value < 0 ? 0u : static_cast<uint64_t>(value);
-            return {};
-        });
-    nodes.exports.setUnit(countId, "count");
-    nodes.exports.lock(countId, true);
-    const ExportId droppedId = nodes.exports.accessor<int64_t>(
-        node.id(), "dropped", [self = channel.get()] { return static_cast<int64_t>(self->stepQueue().dropped()); },
-        [self = channel.get()](const int64_t& value) -> ParamResult {
-            self->stepQueue().setDropped(value < 0 ? 0u : static_cast<uint64_t>(value));
-            return {};
-        });
-    nodes.exports.setUnit(droppedId, "count");
-    nodes.exports.lock(droppedId, true);
-    const auto metricParam = [&](std::string_view name, double& field, auto read) {
-        const ExportId id = nodes.exports.accessor<double>(
-            node.id(), name, std::move(read), [self = channel.get(), &field](const double& value) -> ParamResult {
-                (void)self->series().stats();
-                field = value;
-                return {};
-            });
-        nodes.exports.lock(id, true);
-    };
-    metricParam("last", stats.last, [self = channel.get()] { return self->series().stats().last; });
-    metricParam("min", stats.min, [self = channel.get()] { return self->series().stats().min; });
-    metricParam("max", stats.max, [self = channel.get()] { return self->series().stats().max; });
-    metricParam("avg", stats.avg, [self = channel.get()] { return self->series().stats().avg; });
-    metricParam("rate", stats.rate, [self = channel.get()] { return self->series().stats().rate; });
+    channel
+        .param("count",
+               [](const Telemetry::Channel& self) { return static_cast<int64_t>(self.series().stats().count); })
+        .unit("count");
+    channel
+        .param("dropped",
+               [](const Telemetry::Channel& self) { return static_cast<int64_t>(self.stepQueue().dropped()); })
+        .unit("count");
+    channel.param("last", [](const Telemetry::Channel& self) { return self.series().stats().last; });
+    channel.param("min", [](const Telemetry::Channel& self) { return self.series().stats().min; });
+    channel.param("max", [](const Telemetry::Channel& self) { return self.series().stats().max; });
+    channel.param("avg", [](const Telemetry::Channel& self) { return self.series().stats().avg; });
+    channel.param("rate", [](const Telemetry::Channel& self) { return self.series().stats().rate; });
 
     channel.action("clear", &Telemetry::Channel::clear);
     channel.action<std::string>(
         "export", [](Telemetry::Channel& self, const std::string& path) { self.exportFile(path); }, {"path"});
     Lattice::exportTable(channel, channel->table());
-    if (const auto setId = nodes.exports.find(node.id(), "set"); setId != InvalidExportId)
-        nodes.exports.lock(setId, true);
+    if (const auto setId = node.exports().find(node.id(), "set"); setId != InvalidExportId)
+        (void)node.exports().setLocked(setId, true);
     return channel;
 }
 
@@ -93,16 +74,12 @@ extern "C" constinit const Lattice::Package lattice_package{
 };
 
 extern "C" void compose(NodeBuild root) {
-    auto manager = root.construct<Telemetry::Manager>();
-    auto& nodes = *manager.runtime();
-    manager->attach(nodes, root.id());
+    auto manager = root.constructShared<Telemetry::Manager>();
+    manager->attach(root.collection<Telemetry::Channel>());
     manager.onMaintain(&Telemetry::Manager::maintain);
 
-    const ExportId channelsId = nodes.exports.accessor<int64_t>(
-        root.id(), "channels", [self = manager.get()] { return static_cast<int64_t>(self->channelCount()); },
-        [](const int64_t&) -> ParamResult { return {}; });
-    nodes.exports.setUnit(channelsId, "count");
-    nodes.exports.lock(channelsId, true);
+    manager.param("channels", [](const Telemetry::Manager& self) { return static_cast<int64_t>(self.channelCount()); })
+        .unit("count");
     manager.action<std::string, std::string, std::optional<std::string>>(
         "add",
         [](Telemetry::Manager& self, ActionContext& context, const std::string& name, const std::string& source,
@@ -115,5 +92,10 @@ extern "C" void compose(NodeBuild root) {
 }
 
 extern "C" void configure(NodeConfigure root) {
-    if (auto manager = root.self<Telemetry::Manager>()) manager->setChannels(root.children<Telemetry::Channel>());
+    if (auto manager = root.self<Telemetry::Manager>()) {
+        std::vector<Telemetry::Manager::ChannelEntry> entries;
+        for (const auto& entry : root.childNodes<Telemetry::Channel>())
+            entries.push_back({entry.node.id(), std::string{entry.node.name()}, entry.object});
+        manager->setChannels(std::move(entries));
+    }
 }

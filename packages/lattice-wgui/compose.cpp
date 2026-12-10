@@ -82,14 +82,14 @@ auto composeTreeSearch(NodeBuild& node) {
     auto widget = node.construct<TitleBarWidget>(TitleBarWidget{WGUI_PANELS, "tree-search"});
     widget.param("web", &TitleBarWidget::web);
     widget.param("kind", &TitleBarWidget::kind);
-    auto& runtime = *widget.runtime();
-    const Lattice::TreeView tree{runtime};
-    node.action<std::string>("search",
-                             [tree, exports = ExportsView{runtime}, root = tree.root(widget.id())](
-                                 Lattice::ActionContext& context, const std::string& query) {
-                                 context.emit(Lattice::Value{searchTree(tree, exports, root, query)});
-                             },
-                             {"query"});
+    const Lattice::TreeView tree = node.tree();
+    const ::ExportsView exports = node.exports();
+    node.action<std::string>(
+        "search",
+        [tree, exports, root = tree.root(widget.id())](Lattice::ActionContext& context, const std::string& query) {
+            context.emit(Lattice::Value{searchTree(tree, exports, root, query)});
+        },
+        {"query"});
     return widget;
 }
 

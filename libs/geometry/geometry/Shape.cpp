@@ -7,7 +7,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <lattice-tools/Exception.hpp>
 
-namespace Boundaries {
+namespace Geometry {
 
 using Error = Lattice::Exception<Shape>;
 
@@ -358,6 +358,28 @@ Program Shape::compile() const {
     }
     if (depth != 1) throw Error("program leaves {} shapes on the stack, expected one", depth);
     return program;
+}
+
+Space spaceOf(const Shape& shape, float marginFraction) {
+    const Bounds bounds = shape.bounds();
+    if (bounds.empty()) throw Error("the shape holds nothing");
+    const glm::vec3 period = shape.period();
+    constexpr std::string_view Axes = "xyz";
+    float largest = 0.0f;
+    for (int axis = 0; axis < 3; ++axis) {
+        if (period[axis] > 0.0f) continue;
+        if (!std::isfinite(bounds.min[axis]) || !std::isfinite(bounds.max[axis]))
+            throw Error("the shape is open along {}: close it, or repeat it along {} with periodic(...)", Axes[axis],
+                        Axes[axis]);
+        largest = std::max(largest, bounds.max[axis] - bounds.min[axis]);
+    }
+    const float margin = marginFraction * largest;
+    glm::vec3 origin, size;
+    for (int axis = 0; axis < 3; ++axis) {
+        origin[axis] = period[axis] > 0.0f ? -period[axis] * 0.5f : bounds.min[axis] - margin;
+        size[axis] = period[axis] > 0.0f ? period[axis] : bounds.max[axis] - bounds.min[axis] + 2.0f * margin;
+    }
+    return Space(origin, size, glm::greaterThan(period, glm::vec3(0.0f)));
 }
 
 }

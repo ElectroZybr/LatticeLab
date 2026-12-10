@@ -78,8 +78,6 @@ std::string formatTreeNode(const Lattice::TreeNodeInfo& node, std::optional<Latt
         line += !node.implementation.empty() ? std::format("<mut2>::</><a2>{}</> <a2>S</>", node.implementation)
                                              : "<mut2>:</><a2>empty</> <a2>S</>";
         break;
-
-    case Lattice::NodeKind::Binding: line = std::format("{} <action>λ</>", node.name); break;
     }
 
     line += std::format(" <mut2>#{}</>", node.id);

@@ -1,4 +1,4 @@
-#include "BoundarySource.hpp"
+#include "ShapeSource.hpp"
 
 #include <cstring>
 #include <type_traits>
@@ -6,7 +6,7 @@
 #include <glm/vec4.hpp>
 #include <lattice-tools/Exception.hpp>
 
-namespace Boundaries {
+namespace Geometry {
 
 namespace {
 
@@ -21,11 +21,13 @@ static_assert(std::is_trivially_copyable_v<Instruction>);
 
 }
 
-uint64_t Published::bytes(const Program& program) { return sizeof(Header) + program.code.size() * sizeof(Instruction); }
+uint64_t PublishedShape::bytes(const Program& program) {
+    return sizeof(Header) + program.code.size() * sizeof(Instruction);
+}
 
-void Published::encode(std::span<std::byte> out, const Space& space, const Program& program) {
+void PublishedShape::encode(std::span<std::byte> out, const Space& space, const Program& program) {
     if (out.size() != bytes(program))
-        throw Lattice::Exception<Published>("{} bytes for boundaries of {}", out.size(), bytes(program));
+        throw Lattice::Exception<PublishedShape>("{} bytes for geometry block of {}", out.size(), bytes(program));
     const Header header{
         .origin = glm::vec4(space.origin(), float(program.depth)),
         .size = glm::vec4(space.size(), 0.0f),
@@ -36,9 +38,9 @@ void Published::encode(std::span<std::byte> out, const Space& space, const Progr
         std::memcpy(out.data() + sizeof(header), program.code.data(), program.code.size() * sizeof(Instruction));
 }
 
-Published Published::decode(std::span<const std::byte> in) {
+PublishedShape PublishedShape::decode(std::span<const std::byte> in) {
     if (in.size() < sizeof(Header) || (in.size() - sizeof(Header)) % sizeof(Instruction))
-        throw Lattice::Exception<Published>("{} bytes are not a boundaries block", in.size());
+        throw Lattice::Exception<PublishedShape>("{} bytes are not a geometry block", in.size());
     Header header;
     std::memcpy(&header, in.data(), sizeof(header));
     Program program;

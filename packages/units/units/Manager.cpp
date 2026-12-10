@@ -70,20 +70,20 @@ Lattice::ParamResult DisplaySystem::assign(std::string DisplaySystem::* field, c
 
 Manager::~Manager() { detach(); }
 
-void Manager::attach(Lattice::NodeSystem& nodes, Lattice::NodeId owner) {
+void Manager::attach(::ExportsView exports, Lattice::TreeView tree) {
     detach();
-    nodes_ = &nodes;
-    owner_ = owner;
-    buildObserver_ = nodes.ops.observeBuilds([this] { syncIfStale(); });
+    exports_ = exports;
+    tree_ = tree;
+    buildObserver_ = tree_.observeBuilds([this] { syncIfStale(); });
     status.set(Lattice::Status::State::Ready);
 }
 
 void Manager::detach() {
-    if (!nodes_) return;
-    if (buildObserver_ != 0) nodes_->ops.unobserveBuilds(buildObserver_);
+    if (!exports_) return;
+    if (buildObserver_ != 0) tree_.unobserveBuilds(buildObserver_);
     buildObserver_ = 0;
-    nodes_ = nullptr;
-    owner_ = Lattice::InvalidNodeId;
+    exports_ = {};
+    tree_ = {};
 }
 
 uint64_t Manager::combinedVersion() const noexcept {
@@ -94,7 +94,7 @@ uint64_t Manager::combinedVersion() const noexcept {
 }
 
 void Manager::syncIfStale() {
-    if (combinedVersion() != lastVersion_ || (nodes_ && nodes_->exports.unitCount() != lastUnitCount_)) sync();
+    if (combinedVersion() != lastVersion_ || (exports_ && exports_.unitCount() != lastUnitCount_)) sync();
 }
 
 void Manager::sync() {
@@ -133,10 +133,10 @@ void Manager::sync() {
         }
     }
 
-    if (nodes_) {
-        const uint16_t count = nodes_->exports.unitCount();
+    if (exports_) {
+        const uint16_t count = exports_.unitCount();
         for (uint16_t kid = 1; kid <= count; ++kid) {
-            const std::string_view sym = nodes_->exports.unitSymbol(kid);
+            const std::string_view sym = exports_.unitSymbol(kid);
             if (!sym.empty() && engine_.resolve(sym) == NoUnit)
                 warnings.push_back(std::format("unknown unit '{}'", sym));
         }
@@ -145,6 +145,7 @@ void Manager::sync() {
 
     lastVersion_ = combinedVersion();
     ++revision_;
+    revisionMark.bump();
     if (warnings.empty())
         status.set(Lattice::Status::State::Ready);
     else
@@ -154,8 +155,8 @@ void Manager::sync() {
 
 std::optional<Lattice::Object> Manager::describe(int64_t kernelUnitId) {
     syncIfStale();
-    if (!nodes_ || kernelUnitId <= 0 || kernelUnitId > UINT16_MAX) return std::nullopt;
-    const std::string_view sym = nodes_->exports.unitSymbol(static_cast<uint16_t>(kernelUnitId));
+    if (!exports_ || kernelUnitId <= 0 || kernelUnitId > UINT16_MAX) return std::nullopt;
+    const std::string_view sym = exports_.unitSymbol(static_cast<uint16_t>(kernelUnitId));
     if (sym.empty()) return std::nullopt;
 
     const auto info = engine_.unit(engine_.resolve(sym));
@@ -231,19 +232,19 @@ int64_t Manager::resolve(const std::string& expr) {
     const UnitId id = engine_.resolve(expr);
     if (id == NoUnit) return 0;
     const auto info = engine_.unit(id);
-    if (!nodes_ || !info) return static_cast<int64_t>(id);
-    return static_cast<int64_t>(nodes_->exports.internUnit(info->symbol));
+    if (!exports_ || !info) return static_cast<int64_t>(id);
+    return static_cast<int64_t>(exports_.internUnit(info->symbol));
 }
 
 int64_t Manager::divide(int64_t numKernelId, int64_t denKernelId) {
     syncIfStale();
-    if (!nodes_ || numKernelId <= 0 || denKernelId <= 0 || numKernelId > UINT16_MAX || denKernelId > UINT16_MAX)
+    if (!exports_ || numKernelId <= 0 || denKernelId <= 0 || numKernelId > UINT16_MAX || denKernelId > UINT16_MAX)
         return 0;
-    const UnitId ny = engine_.resolve(nodes_->exports.unitSymbol(static_cast<uint16_t>(numKernelId)));
-    const UnitId nx = engine_.resolve(nodes_->exports.unitSymbol(static_cast<uint16_t>(denKernelId)));
+    const UnitId ny = engine_.resolve(exports_.unitSymbol(static_cast<uint16_t>(numKernelId)));
+    const UnitId nx = engine_.resolve(exports_.unitSymbol(static_cast<uint16_t>(denKernelId)));
     const UnitId res = engine_.divide(ny, nx);
     const auto info = engine_.unit(res);
-    return info ? static_cast<int64_t>(nodes_->exports.internUnit(info->symbol)) : 0;
+    return info ? static_cast<int64_t>(exports_.internUnit(info->symbol)) : 0;
 }
 
 double Manager::convert(double value, const std::string& from, const std::string& to) {

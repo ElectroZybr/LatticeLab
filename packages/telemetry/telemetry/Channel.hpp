@@ -11,8 +11,9 @@
 
 #include <Lattice/kernel/Consts.hpp>
 #include <Lattice/kernel/Exports.hpp>
-#include <Lattice/kernel/NodeSystem.hpp>
-#include <Lattice/kernel/Status.hpp>
+#include <Lattice/kernel/NodeViews.hpp>
+#include <Lattice/kernel/StatusView.hpp>
+#include <Lattice/kernel/TreeView.hpp>
 #include <lattice-tools/Param.hpp>
 
 #include "Sink.hpp"
@@ -53,7 +54,7 @@ public:
     Channel(const Channel&) = delete;
     Channel& operator=(const Channel&) = delete;
 
-    void attach(Lattice::NodeSystem& nodes, Lattice::NodeId root);
+    void attach(::ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId root);
     void detach();
     void tick();
     void clear();
@@ -95,7 +96,9 @@ private:
     void onParamChange(Lattice::ExportId id, Lattice::ParamChange change);
     void onStatusChange(Lattice::NodeId id);
 
-    Lattice::NodeSystem* nodes_ = nullptr;
+    ::ExportsView exports_;
+    Lattice::TreeView tree_;
+    Lattice::StatusView statuses_;
     Lattice::NodeId root_ = Lattice::InvalidNodeId;
     Lattice::NodeId owner_ = Lattice::InvalidNodeId;
     uint64_t paramObserver_ = 0;

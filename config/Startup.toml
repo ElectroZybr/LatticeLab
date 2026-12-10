@@ -18,6 +18,7 @@ branches = [
     "Journal-wgui",
     "Shell",
     "CLI",
+    "Nodes-cli",
     "CLI-wgui",
     "Checks",
 ]

@@ -9,8 +9,10 @@
 #include <vector>
 
 #include <Lattice/kernel/Consts.hpp>
-#include <Lattice/kernel/NodeSystem.hpp>
+#include <Lattice/kernel/NodeViews.hpp>
+#include <Lattice/kernel/Revision.hpp>
 #include <Lattice/kernel/Status.hpp>
+#include <Lattice/kernel/TreeView.hpp>
 #include <lattice-tools/Param.hpp>
 #include <lattice-tools/TableAPI.hpp>
 #include <lattice-tools/Value.hpp>
@@ -73,11 +75,12 @@ public:
         : prefixes_(prefixes), units_(units), system_(system) {}
     ~Manager();
 
-    void attach(Lattice::NodeSystem& nodes, Lattice::NodeId owner);
+    void attach(::ExportsView exports, Lattice::TreeView tree);
     void detach();
     void maintain() { syncIfStale(); }
     void sync();
     int64_t revision() const noexcept { return revision_; }
+    Lattice::Revision revisionMark;
 
     std::optional<Lattice::Object> describe(int64_t kernelUnitId);
     int64_t resolve(const std::string& expr);
@@ -88,8 +91,8 @@ private:
     uint64_t combinedVersion() const noexcept;
     void syncIfStale();
 
-    Lattice::NodeSystem* nodes_ = nullptr;
-    Lattice::NodeId owner_ = Lattice::InvalidNodeId;
+    ::ExportsView exports_;
+    Lattice::TreeView tree_;
     uint64_t buildObserver_ = 0;
 
     ObservedTable* prefixes_ = nullptr;

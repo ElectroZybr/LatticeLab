@@ -4,7 +4,7 @@
 
 #include <lattice-tools/Exception.hpp>
 
-namespace Boundaries {
+namespace Geometry {
 
 using Error = Lattice::Exception<Space>;
 

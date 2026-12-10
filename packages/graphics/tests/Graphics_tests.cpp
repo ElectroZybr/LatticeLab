@@ -11,7 +11,8 @@
 #include <iostream>
 #include <span>
 #include <stdexcept>
-#include <boundaries/Shape.hpp>
+#include <geometry/Shape.hpp>
+#include <geometry/ShapeSource.hpp>
 #include <graphics/objects/Camera.hpp>
 #include <graphics/GpuMesh.hpp>
 #include <graphics/objects/MeshObject.hpp>
@@ -19,7 +20,7 @@
 #include <graphics/RenderPass.hpp>
 #include <graphics/BoundaryMesher.hpp>
 #include <graphics/BrepMesh.hpp>
-#include <boundariescpu/Geometry.hpp>
+#include <geometry/Field.hpp>
 #include <graphics/LightingModel.hpp>
 #include <graphics/RenderLayout.hpp>
 #include <graphics/Attribute.hpp>
@@ -392,8 +393,8 @@ void geometricFrameIsDrawn(Wgpu::Device& device) {
     camera.setPosition({0, 0, 3});
     Viewport viewport{scene};
     viewport.setCamera(&camera);
-    const Boundaries::Space space{glm::vec3(-2), glm::vec3(4)};
-    const auto data = *Brep::mesh(Boundaries::Shape::box(glm::vec3(0.6f)).compile(), space, 0.001);
+    const Geometry::Space space{glm::vec3(-2), glm::vec3(4)};
+    const auto data = *Brep::mesh(Geometry::Shape::box(glm::vec3(0.6f)).compile(), space, 0.001);
     GpuMesh mesh{device, data};
     ShadedMesh renderer{scene.layout()};
     MeshObject object{mesh};
@@ -410,7 +411,7 @@ void geometricFrameIsDrawn(Wgpu::Device& device) {
     }
     checkFrameModes(device, viewport, object);
     object.setRotation({1, 0, 0, 0});
-    mesh.upload(*Brep::mesh(Boundaries::Shape::sphere(0.7f).compile(), space, 0.001));
+    mesh.upload(*Brep::mesh(Geometry::Shape::sphere(0.7f).compile(), space, 0.001));
     const auto pixels = drawFrame(device, viewport);
     for (size_t i = 0; i < pixels.size(); i += 4) REQUIRE(pixels[i] == 0, "a sphere draws no silhouette or seam");
     auto clipped = data;
@@ -701,13 +702,13 @@ TEST(Graphics_wallsOfPublishedBoundaries, Lattice::Fixture) {
         Domains domains{device};
         Transfer::Cpu::Provider owner{{1}};
         Transfer::Source source{{9, 5}};
-        const Boundaries::Space space{glm::vec3(-1.0f), glm::vec3(2.0f)};
-        const auto publishShape = [&](const Boundaries::Shape& shape) {
+        const Geometry::Space space{glm::vec3(-1.0f), glm::vec3(2.0f)};
+        const auto publishShape = [&](const Geometry::Shape& shape) {
             const auto program = shape.compile();
-            auto write = owner.allocate({.bytes = Boundaries::Published::bytes(program),
+            auto write = owner.allocate({.bytes = Geometry::PublishedShape::bytes(program),
                                          .alignment = 16,
-                                         .schema = Boundaries::Published::Schema});
-            Boundaries::Published::encode(Transfer::Cpu::map(write), space, program);
+                                         .schema = Geometry::PublishedShape::Schema});
+            Geometry::PublishedShape::encode(Transfer::Cpu::map(write), space, program);
             source.publish(std::move(write));
         };
         Transfer::Input boundaries{source, domains.host};
@@ -715,12 +716,12 @@ TEST(Graphics_wallsOfPublishedBoundaries, Lattice::Fixture) {
             GpuMesh mesh{device};
             BoundaryMesher mesher{&boundaries, mesh, 32};
             REQUIRE((!mesher.update() && mesh.indexCount() == 0), "nothing published, no surface");
-            publishShape(Boundaries::Shape::sphere(0.61f));
+            publishShape(Geometry::Shape::sphere(0.61f));
             domains.serveUntil([&] { return bool(boundaries.latest()); });
             REQUIRE((mesher.update() && mesh.indexCount() > 0), "published boundaries build the net");
             const auto sphere = mesh.indexCount();
             REQUIRE((!mesher.update()), "the same version is not rebuilt");
-            publishShape(Boundaries::Shape::sphere(0.83f));
+            publishShape(Geometry::Shape::sphere(0.83f));
             bool rebuilt = false;
             domains.serveUntil([&] { return rebuilt = rebuilt || mesher.update(); });
             REQUIRE((mesh.indexCount() != sphere), "a new shape rebuilds the surface");
@@ -741,13 +742,13 @@ TEST(Graphics_implicitBoundaryOnDevice, Lattice::Fixture) {
     auto& device = *native;
     const auto errors = Wgpu::errorCount();
     {
-        using Boundaries::Shape;
+        using Geometry::Shape;
         const Shape shape = Shape::smoothUnion(Shape::sphere(0.6f).translated({-0.4f, 0, 0}),
                                                Shape::sphere(0.6f).translated({0.4f, 0, 0}), 0.3f);
-        const Boundaries::Cpu::Geometry field{shape};
+        const Geometry::Field field{shape};
         GpuMesh mesh{device};
         BoundaryMesher generator{nullptr, mesh, 48};
-        generator.set(Boundaries::Space{glm::vec3(-1.2f), glm::vec3(2.4f)}, shape.compile());
+        generator.set(Geometry::Space{glm::vec3(-1.2f), glm::vec3(2.4f)}, shape.compile());
         REQUIRE(generator.update() && mesh.indexCount() > 0 && mesh.edgeCount() > 0,
                 "the implicit surface and its analytic blend boundaries are built");
         std::vector<uint32_t> indices(mesh.indexCount());
@@ -758,7 +759,7 @@ TEST(Graphics_implicitBoundaryOnDevice, Lattice::Fixture) {
             REQUIRE(std::abs(field.distance(v.position)) < 0.15f * 2.4f / 48,
                     "numerical vertices follow the original smooth formula");
         REQUIRE(!generator.update(), "an unchanged expression does not rebuild");
-        generator.set(Boundaries::Space{glm::vec3(-1.2f), glm::vec3(2.4f)}, Shape::sphere(0.6f).compile());
+        generator.set(Geometry::Space{glm::vec3(-1.2f), glm::vec3(2.4f)}, Shape::sphere(0.6f).compile());
         REQUIRE(generator.update() && mesh.edgeCount() == 0, "switching back to an analytic sphere removes old curves");
     }
     REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0,

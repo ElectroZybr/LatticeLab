@@ -12,12 +12,15 @@ namespace ParticleDynamics {
 /// of a step (Data::Publication) — positions and the kind — and the table of kinds they index.
 /// Readers take columns by name from the schemas of the fields, never the simulation's storage
 /// or thread.
-struct ParticleSourceAPI {
+struct ParticleSourceAPI : Data::PublishedSource {
     virtual ~ParticleSourceAPI() = default;
 
     virtual Data::Publication& particles() = 0;
     /// A row per kind of particle, indexed by the kind column; null when the particles have no kinds.
     virtual Data::Table* kinds() { return nullptr; }
+
+    Data::Publication& publication() override { return particles(); }
+    Data::Table* lookup() override { return kinds(); }
 };
 
 /// The point of a step where readers get the particles: the latest versions of positions and

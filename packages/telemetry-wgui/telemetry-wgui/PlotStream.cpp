@@ -50,23 +50,8 @@ void PlotStream::configure(const std::string& paramsJson) {
 }
 
 const Telemetry::Channel* PlotStream::resolveChannel() const {
-    if (!nodes_) return nullptr;
-    const auto bp = nodes_->blueprints.find<Telemetry::Channel>();
-    if (bp == Lattice::InvalidBlueprintId) return nullptr;
-
-    if (channelNode_ != Lattice::InvalidNodeId) {
-        const auto* node = nodes_->registry.get(channelNode_);
-        if (!node || node->state != Lattice::NodeState::Active) return nullptr;
-        return static_cast<const Telemetry::Channel*>(nodes_->query.resolve(channelNode_, bp));
-    }
-    if (channelName_.empty()) return nullptr;
-
-    for (const Lattice::NodeId id : nodes_->ops.collectTree(root_)) {
-        const auto* node = nodes_->registry.get(id);
-        if (!node || node->state != Lattice::NodeState::Active || node->name != channelName_) continue;
-        if (auto* channel = static_cast<const Telemetry::Channel*>(nodes_->query.resolve(id, bp))) return channel;
-    }
-    return nullptr;
+    if (!find_ || (channelNode_ == Lattice::InvalidNodeId && channelName_.empty())) return nullptr;
+    return find_(channelNode_, channelName_);
 }
 
 bool PlotStream::poll(std::vector<std::byte>& out, uint64_t& stamp) {

@@ -85,11 +85,11 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
             cli, actions, stdio (форматы), serialization, wgpu, bench
 ```
 
-- [ ] **Serialization — свой пакет** — форматы не знают о сохранении состояния runtime. Делать вместе с конфигурацией проекта или сразу после.
-  - [ ] Пакет `Serialization` с `compose`: `Serializer` над `IOSubsystem`, найденным через Context; действия `load`, `save`, `status`
-  - [ ] `StdIo` — парсеры и `IOSubsystem`, без `Serialization.core`
-  - [ ] Конфигурация загружается и сохраняется как раньше; `[Startup]` включает оба пакета
-  - [ ] Ребро `StdIo → Serialization` убрано из [графа](../Dependencies.md#нарушения), `Serialization.tests` не подключает `StdIo`-пакет
+- [x] **Serialization — свой пакет** — форматы не знают о сохранении состояния runtime (2026-12-10).
+  - [x] Пакет `Serialization` с `compose`: `Serializer` над `IOSubsystem`, найденным через Context (с автовложением `StdIo` в корень при bootstrap); действия `load`, `save`, `Autosave`
+  - [x] `StdIo` — парсеры и `IOSubsystem`, без `Serialization.core`
+  - [x] Конфигурация загружается и сохраняется как раньше; запуск через `Serialization` (`main.cpp`, `config/wgui/bars/main.toml`)
+  - [x] Ребро `StdIo → Serialization` убрано из [графа](../Dependencies.md), `Serialization.tests` не зависит от пакета `StdIo`
 - [ ] **Пакеты без прямой зависимости от StdIo** — потребители работают с абстрактным контрактом документов из Context, а не с конкретным `IOSubsystem` и парсерами диска; `StdIo` остаётся сменным пакетом-провайдером форматов и диска, а `toml++`/`yaml-cpp`/`nlohmann_json` не утекают в `add_deps` других пакетов.
   ```cpp
   // ориентировочно
@@ -107,15 +107,15 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
   - [ ] Отцепить лишнее из `StdIo`: перенести `FileVariants` в `Serialization` (заголовочная граница) и вынести `stdio/Json.hpp` (`Value ↔ nlohmann::json`) из `StdIo.core`, чтобы `Theme`, `Shell` и `Wgui` не тянули пакет диска ради них
   - [ ] Сквозной перевод первого потребителя (`Actions` или `Nodes`) на `DocumentIO&` без `add_deps("StdIo.core")` и с in-memory заглушкой в тестах; живая загрузка конфигов работает через `Context`
   - [ ] Перевести оставшихся потребителей (`CLI`, `Wgui`, `Serialization`) на `DocumentIO&`; убрать прямые рёбра на `StdIo` из [графа](../Dependencies.md) и `lattice_package.dependencies`
-- [ ] **Graphics без библиотек симуляции** — рендер рисует общие представления (колонки таблиц, меши), а частицы и стенки к ним привязывает слой симуляции через Lattice ([граф](../Dependencies.md#нарушения)).
-  - [ ] Поверхности и каркас по программе формы (`BoundaryMesher`) — в доменном модуле без runtime; Graphics рисует готовый меш `Geometry`
-  - [ ] `Spheres` и меш сцены принимают общие входы — таблицы колонок и меш, без `ParticleSourceAPI` и `BoundarySourceAPI`
-  - [ ] Объекты сцены для частиц и сосуда объявляет слой симуляции (ClassicMD или свой пакет — решить) реализациями каталога сцены; `config/Scene.toml` работает как раньше
-  - [ ] Рёбра `Graphics → Boundaries` и `Graphics → ParticleDynamics` убраны из графа, тесты Graphics без `Boundaries.cpu`
-- [ ] **Nodes без CLI** — сеть нод не знает о консоли: удалённые команды и сессии CLI — в адаптере `Nodes-cli`, как `Graphics-wgui` для рендера ([граф](../Dependencies.md#нарушения)).
-  - [ ] `Nodes` даёт канал байтов между нодами (открыть к ноде по имени, сообщения, закрытие) и запрос «выполнить с другой ноды» без типов `Console::*`; протокол сессий `Network.hpp` обобщён
-  - [ ] Пакет `Nodes-cli` → `Nodes`, `CLI`: `Session`, `Sessions`, `ChannelTerminal`, `CaptureTerminal`, выполнение удалённых строк через `CommandDispatcher`, действие `session`; для пользователя всё как раньше
-  - [ ] Ребро `Nodes → CLI` убрано из графа, `Nodes` и `Nodes.tests` не подключают `CLI.core`; `session` между двумя нодами (`Nodes.second = "on"`) работает
+- [x] **Graphics без библиотек симуляции** — рендер рисует общие представления (колонки таблиц, меши, SDF-геометрию), без `Boundaries` и `ParticleDynamics` ([граф](../Dependencies.md)) (2026-12-10).
+  - [x] Выделен общий движок CSG/SDF (`Program`, `Space`, `Shape`, `ShapeText`, `ShapeSourceAPI`, CPU `Field`, `Geometry.wgpu` + `Geometry.wgsl`) в `libs/geometry` (без `Boundaries`), и общий контракт `Data::PublishedSource` в `libs/data` (`ParticleSourceAPI` наследует его); `BoundarySourceAPI` и заголовки `boundaries/` реэкспортируют типы `Geometry`
+  - [x] `BoundaryMesher`, `Brep*`, `Implicit*`, `Spheres` и `Walls` работают с общими контрактами `Data::PublishedSource` и `Geometry::ShapeSourceAPI` + `Geometry.wgpu`
+  - [x] `ClassicMD` публикует `Data::PublishedSource` на `particles` и `Geometry::ShapeSourceAPI` на `boundaries`; `config/Scene.toml` и `ScenePanel.vue` работают как раньше
+  - [x] Рёбра `Graphics → Boundaries` и `Graphics → ParticleDynamics` убраны из графа, `Graphics` и `Graphics.tests` не зависят от `Boundaries` и `ParticleDynamics`
+- [x] **Nodes без CLI** — сеть нод не знает о консоли: удалённые команды и сессии CLI — в адаптере `Nodes-cli`, как `Graphics-wgui` для рендера ([граф](../Dependencies.md)) (2026-12-10).
+  - [x] `Nodes::Network` и `Nodes::Node` (`Nodes.core`) не зависят от `CLI`; добавлен `Network::setRun(...)` и отказ при пустом обработчике команд
+  - [x] Создан пакет-адаптер `Nodes-cli` → `Nodes`, `CLI`: `NodesCli::SessionWire`, `ChannelTerminal` (`Nodes-cli::Session`), `CaptureTerminal`, `Sessions`, привязка всех активных веток `Nodes` через `configure` + `candidateNodes<Nodes::Network>()`, действие `/Nodes-cli/session`
+  - [x] Ребро `Nodes → CLI` убрано из графа, `Nodes`, `Nodes.tests` и `ClassicMD.tests` не подключают `CLI.core`; `Nodes-cli.tests` проверяет wire-протокол, `exec`/`session` между сетями и работу с несколькими ветками `Nodes` (`second`)
 - [x] **Wgpu ниже Data** — снять цикл Transfer → Wgpu → Data → Transfer ([граф](../Dependencies.md#нарушения)).
 - [x] **Контракты источников симуляции** — рендер берёт частицы и границы по отдельности, опубликованными данными.
 - [x] **Граничные условия и Domain — в `libs/boundaries`** — обвязка стенок нужна любой симуляции частиц, а не только MD.

@@ -15,14 +15,14 @@
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopoDS.hxx>
-#include <boundariescpu/Geometry.hpp>
+#include <geometry/Field.hpp>
 #include <lattice-tools/Exception.hpp>
 #include "BrepProgram.hpp"
 #include "CurveGraph.hpp"
 
 namespace Brep {
 namespace {
-using Error = Lattice::Exception<Boundaries::Program>;
+using Error = Lattice::Exception<Geometry::Program>;
 
 glm::vec3 vector(const gp_Pnt& p) { return {p.X(), p.Y(), p.Z()}; }
 glm::vec3 vector(const gp_Dir& p) { return {p.X(), p.Y(), p.Z()}; }
@@ -43,7 +43,7 @@ glm::vec3 surfaceNormal(BRepAdaptor_Surface& surface, double u, double v) {
 }
 
 // Clipping the infinite primitives to Space creates artificial closing faces. They are neither walls nor edges.
-bool realFace(const TopoDS_Face& face, const Boundaries::Cpu::Geometry& field, double tolerance) {
+bool realFace(const TopoDS_Face& face, const Geometry::Field& field, double tolerance) {
     TopLoc_Location location;
     const auto mesh = BRep_Tool::Triangulation(face, location);
     if (mesh.IsNull()) return false;
@@ -136,7 +136,7 @@ void appendCurve(std::span<const glm::vec3> points, MeshEdge::Kind kind, std::ve
     }
 }
 
-std::vector<MeshEdge> shapeEdges(const TopoDS_Shape& shape, const Boundaries::Cpu::Geometry& field, double tolerance,
+std::vector<MeshEdge> shapeEdges(const TopoDS_Shape& shape, const Geometry::Field& field, double tolerance,
                                  bool clipped) {
     std::vector<MeshEdge> edges;
     TopTools_IndexedDataMapOfShapeListOfShape adjacent;
@@ -156,7 +156,7 @@ std::vector<MeshEdge> shapeEdges(const TopoDS_Shape& shape, const Boundaries::Cp
     return edges;
 }
 
-MeshData triangulate(const TopoDS_Shape& shape, const Boundaries::Cpu::Geometry& field, double tolerance) {
+MeshData triangulate(const TopoDS_Shape& shape, const Geometry::Field& field, double tolerance) {
     MeshData result;
     result.edges.emplace();
     if (shape.IsNull()) return result;
@@ -170,8 +170,8 @@ MeshData triangulate(const TopoDS_Shape& shape, const Boundaries::Cpu::Geometry&
     return result;
 }
 
-void clipCurve(const MeshEdge& edge, const Boundaries::Cpu::Geometry& field, const Boundaries::Space& space,
-               double tolerance, std::vector<MeshEdge>& result) {
+void clipCurve(const MeshEdge& edge, const Geometry::Field& field, const Geometry::Space& space, double tolerance,
+               std::vector<MeshEdge>& result) {
     const double length = glm::length(edge.second - edge.first);
     const auto count = std::max(1u, uint32_t(std::ceil(length / (2 * tolerance))));
     int start = -1;
@@ -194,18 +194,18 @@ void clipCurve(const MeshEdge& edge, const Boundaries::Cpu::Geometry& field, con
 }
 }
 
-std::optional<MeshData> mesh(const Boundaries::Program& program, const Boundaries::Space& space, double tolerance) {
+std::optional<MeshData> mesh(const Geometry::Program& program, const Geometry::Space& space, double tolerance) {
     try {
         const Program expression{program, space};
         const auto shape = expression.solid();
         if (!shape) return {};
-        return triangulate(*shape, Boundaries::Cpu::Geometry{program}, tolerance);
+        return triangulate(*shape, Geometry::Field{program}, tolerance);
     } catch (const Standard_Failure& error) { throw Error("Open CASCADE: {}", error.GetMessageString()); }
 }
 
-std::vector<MeshEdge> curves(const Boundaries::Program& program, const Boundaries::Space& space, double tolerance) {
+std::vector<MeshEdge> curves(const Geometry::Program& program, const Geometry::Space& space, double tolerance) {
     try {
-        const Boundaries::Cpu::Geometry field{program};
+        const Geometry::Field field{program};
         std::vector<MeshEdge> result;
         for (const auto& source : Program{program, space}.curves()) {
             if (source.shape.IsNull() && !source.implicit) continue;

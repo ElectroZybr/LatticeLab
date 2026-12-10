@@ -8,13 +8,13 @@
 #include <utility>
 #include <vector>
 
+#include <Lattice/kernel/Node.hpp>
 #include <cli/Remote.hpp>
 #include <cli/Terminal.hpp>
 #include <control/Wire.hpp>
+#include <nodes/Network.hpp>
 
-#include "Network.hpp"
-
-namespace Nodes {
+namespace NodesCli {
 
 /// What a CLI session sends between nodes, as bytes of its parts.
 namespace SessionWire {
@@ -70,22 +70,36 @@ inline Console::Terminal::Completion completion(std::span<const std::byte> bytes
     return value;
 }
 
-}
+} // namespace SessionWire
+
+/// A terminal that keeps what a command prints: the answer to a peer's command line.
+class CaptureTerminal final : public Console::Terminal {
+    std::string text_;
+
+protected:
+    void onAttach() override {}
+    void onDetach() override {}
+    Input onPoll() override { return {}; }
+    void onWrite(std::string_view text) override { text_ += text; }
+    void onPathChanged(std::string) override {}
+
+public:
+    std::string take() { return std::exchange(text_, {}); }
+};
 
 /**
  @brief The terminal of a session another node opened here.
 
  Its lines come from the network and what the CLI shows goes back. The CLI thread polls and
- writes it; the owner thread (Nodes) moves both queues through the network.
+ writes it; Nodes-cli's maintain moves both queues through the owning Nodes::Network branch.
 */
 class ChannelTerminal final : public Console::Terminal {
 public:
-    using Part = Network::SessionPart;
+    using Part = Nodes::Network::SessionPart;
     using Outgoing = std::pair<Part, Control::Bytes>;
 
-    /// The network, the connection and the number of the session there; set by Nodes when it builds
-    /// the terminal (a child built from the implementation takes no arguments).
-    const Network* network = nullptr;
+    /// Owning Nodes branch, connection, and remote session id; set when created under CLI.
+    Lattice::NodeId networkId = Lattice::InvalidNodeId;
     Control::PeerId peer = 0;
     uint64_t session = 0;
 
@@ -142,4 +156,4 @@ private:
     std::vector<Outgoing> outbox_;
 };
 
-}
+} // namespace NodesCli

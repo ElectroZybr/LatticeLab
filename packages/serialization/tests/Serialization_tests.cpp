@@ -108,18 +108,21 @@ struct SerializerFixture {
     NodeId root = InvalidNodeId;
     NodeId serializer = InvalidNodeId;
     NodeId ioBranch = InvalidNodeId;
+    NodeId serBranch = InvalidNodeId;
     IOSubsystem* io = nullptr;
     std::filesystem::path directory;
     explicit SerializerFixture(const std::filesystem::path& project) {
         packages.scanDirectory(project / "packages/stdio");
+        packages.scanDirectory(project / "packages/serialization");
         packages.checkCandidates();
-        REQUIRE((packages.loadCandidates() == 1), "Failed to load the real StdIo package");
+        REQUIRE((packages.loadCandidates() == 2), "Failed to load the real StdIo and Serialization packages");
         runtime.blueprints.addComposition("TestRun", composeRun);
         root = runtime.nodes.factory.folder(InvalidNodeId, "root");
         ioBranch = runtime.nodes.builder.add(root, runtime.blueprints.resolve("StdIo"), "io-package");
         io = NodeBuild{root, runtime.nodes}.focus<IOSubsystem>().get();
         REQUIRE((io != nullptr), "StdIo did not publish its service");
-        serializer = findSerializer(ioBranch);
+        serBranch = runtime.nodes.builder.add(root, runtime.blueprints.resolve("Serialization"), "serialization");
+        serializer = findSerializer(serBranch);
         directory =
             std::filesystem::temp_directory_path() /
             ("latticelab-serialization-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -133,15 +136,15 @@ struct SerializerFixture {
     NodeId findSerializer(NodeId branch) {
         const auto id =
             runtime.nodes.registry.find("config", branch, runtime.blueprints.id<Serialization::Serializer>());
-        REQUIRE((id != InvalidNodeId), "StdIo did not compose its serializer");
+        REQUIRE((id != InvalidNodeId), "Serialization did not compose its serializer");
         return id;
     }
-    // Startup and users call load/save on the StdIo branch root.
+    // Startup and users call load/save on the Serialization branch root.
     void action(std::string_view name, std::optional<std::string> file = {}) {
         auto& nodes = runtime.nodes;
-        const auto id = nodes.exports.find(ioBranch, name);
+        const auto id = nodes.exports.find(serBranch, name);
         REQUIRE((id != InvalidExportId), "Package action is missing");
-        ActionContext context{ioBranch};
+        ActionContext context{serBranch};
         if (file) {
             const Value value{*file};
             nodes.exports.invoke(id, context, std::span<const Value>{&value, 1});
@@ -616,7 +619,8 @@ TEST(Serialization_compositionLifetime, Lattice::Fixture) {
     REQUIRE((f.settings()->dt == .125), "Unrelated simulation branch was removed");
     f.ioBranch = nodes.builder.add(f.root, f.runtime.blueprints.resolve("StdIo"), "io-package");
     f.io = NodeBuild{f.root, nodes}.focus<IOSubsystem>().get();
-    f.serializer = f.findSerializer(f.ioBranch);
+    f.serBranch = nodes.builder.add(f.root, f.runtime.blueprints.resolve("Serialization"), "serialization");
+    f.serializer = f.findSerializer(f.serBranch);
     f.load(configuration(Object{{"dt", .75}}));
     REQUIRE((f.settings()->dt == .75), "Rebuilt IO/Serialization did not work");
 }
@@ -626,9 +630,12 @@ TEST(Serialization_separateIOBranches, Lattice::Fixture) {
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
     const auto first = detail::reference<IOSubsystem>(nodes, f.ioBranch);
-    const auto other = nodes.builder.add(f.root, f.runtime.blueprints.resolve("StdIo"), "other-io");
-    const auto second = detail::reference<IOSubsystem>(nodes, other);
-    REQUIRE((nodes.dependencies.retained(f.findSerializer(other), second.id())),
+    const auto otherIo = nodes.builder.add(f.root, f.runtime.blueprints.resolve("StdIo"), "other-io");
+    const auto second = detail::reference<IOSubsystem>(nodes, otherIo);
+    const auto secondHolder = nodes.factory.folder(f.root, "second-holder");
+    NodeBuild{secondHolder, nodes}.focus<IOSubsystem>(second);
+    const auto otherSer = nodes.builder.add(secondHolder, f.runtime.blueprints.resolve("Serialization"), "other-ser");
+    REQUIRE((nodes.dependencies.retained(f.findSerializer(otherSer), second.id())),
             "Serializer did not use its branch IO");
     REQUIRE((nodes.dependencies.retained(f.serializer, first.id())), "Existing serializer was rebound");
 }
@@ -708,14 +715,16 @@ TEST(Serialization_keepsInactivePackageSettings, Lattice::Fixture) {
     SerializerFixture f(project);
     const auto path = f.directory / "user/runtime.yaml";
     const std::string disabled = "    disabled:\n      autosave:\n        interval: 9 # setting for another startup\n";
-    writeFile(path, "# Profile selection\nLattice:\n  StdIo:\n    io-package:\n      autosave:\n        interval: 5\n" +
-                        disabled);
+    writeFile(
+        path,
+        "# Profile selection\nLattice:\n  Serialization:\n    serialization:\n      autosave:\n        interval: 5\n" +
+            disabled);
     loadProject(f, project);
 
     auto& nodes = f.runtime.nodes;
-    const auto stdio = nodes.blueprints.resolve("StdIo");
-    CHECK(nodes.registry.find("disabled", f.root, stdio) == InvalidNodeId);
-    const auto autosave = nodes.registry.find("autosave", f.ioBranch, nodes.blueprints.id<Serialization::Autosave>());
+    const auto serialization = nodes.blueprints.resolve("Serialization");
+    CHECK(nodes.registry.find("disabled", f.root, serialization) == InvalidNodeId);
+    const auto autosave = nodes.registry.find("autosave", f.serBranch, nodes.blueprints.id<Serialization::Autosave>());
     const auto interval = nodes.exports.find(autosave, "interval");
     CHECK(nodes.exports.value(interval).get<double>() == 5);
     REQUIRE(nodes.exports.set(interval, Value{8.0}));
@@ -729,7 +738,8 @@ TEST(Serialization_keepsInactivePackageSettings, Lattice::Fixture) {
 
     SerializerFixture enabled(project);
     auto& enabledNodes = enabled.runtime.nodes;
-    const auto started = enabledNodes.builder.add(enabled.root, enabledNodes.blueprints.resolve("StdIo"), "disabled");
+    const auto started =
+        enabledNodes.builder.add(enabled.root, enabledNodes.blueprints.resolve("Serialization"), "disabled");
     enabled.action("load", path.string());
     const auto restored =
         enabledNodes.registry.find("autosave", started, enabledNodes.blueprints.id<Serialization::Autosave>());
@@ -1945,7 +1955,7 @@ branches = ["TestRun.alpha"]
     REQUIRE(dt != InvalidExportId);
     REQUIRE(iterations != InvalidExportId);
 
-    // `profile` accessor on StdIo/config reflects user/agent.yaml and is read-only.
+    // `profile` accessor on Serialization/config reflects user/agent.yaml and is read-only.
     const ExportId profileExport = nodes.exports.find(f.serializer, "profile");
     REQUIRE(profileExport != InvalidExportId);
     CHECK(nodes.exports.value(profileExport).get<std::string>() == "user/agent.yaml");

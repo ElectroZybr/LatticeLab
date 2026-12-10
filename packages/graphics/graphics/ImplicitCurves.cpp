@@ -4,7 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
-#include <boundariescpu/Geometry.hpp>
+#include <geometry/Field.hpp>
 #include <lattice-tools/Exception.hpp>
 
 namespace {
@@ -16,7 +16,7 @@ constexpr std::array<std::array<int, 4>, 6> tetrahedra{
 constexpr std::array<glm::ivec3, 4> faces{{{0, 1, 2}, {0, 1, 3}, {0, 2, 3}, {1, 2, 3}}};
 
 struct Fields {
-    Boundaries::Cpu::Geometry first, second;
+    Geometry::Field first, second;
     glm::dvec2 levels;
     glm::dvec2 value(glm::dvec3 p) const { return glm::dvec2(first.distance(p), second.distance(p)) + levels; }
 };
@@ -88,13 +88,11 @@ std::vector<MeshEdge> cellCurves(const Fields& field, glm::dvec3 origin, glm::dv
 
 class Tracer {
 public:
-    Tracer(const ImplicitIntersection& curve, const Boundaries::Space& space, double tolerance)
-        : field_{Boundaries::Cpu::Geometry{curve.first},
-                 Boundaries::Cpu::Geometry{curve.second},
-                 {curve.firstLevel, curve.secondLevel}},
+    Tracer(const ImplicitIntersection& curve, const Geometry::Space& space, double tolerance)
+        : field_{Geometry::Field{curve.first}, Geometry::Field{curve.second}, {curve.firstLevel, curve.secondLevel}},
           tolerance_(tolerance),
           cell_(0.5 * std::sqrt(tolerance * std::max({space.size().x, space.size().y, space.size().z}))) {}
-    std::vector<MeshEdge> trace(const Boundaries::Space& space) {
+    std::vector<MeshEdge> trace(const Geometry::Space& space) {
         visit(space.origin(), space.size(), 0);
         return std::move(edges_);
     }
@@ -125,7 +123,7 @@ private:
 };
 }
 
-std::vector<MeshEdge> implicitCurves(const ImplicitIntersection& curve, const Boundaries::Space& space,
+std::vector<MeshEdge> implicitCurves(const ImplicitIntersection& curve, const Geometry::Space& space,
                                      double tolerance) {
     const bool same = curve.first.code.size() == curve.second.code.size() &&
                       std::equal(curve.first.code.begin(), curve.first.code.end(), curve.second.code.begin(),
