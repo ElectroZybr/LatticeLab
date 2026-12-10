@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -241,6 +242,13 @@ private:
     std::vector<ExecutorState> executors_;
     /// Outgoing edges of each domain, for the search.
     std::vector<std::vector<EdgeId>> outgoing_;
+};
+
+/// Read-only route cost query over the node/cluster topology graph (for Context consumers).
+struct TopologyAPI {
+    virtual ~TopologyAPI() = default;
+    virtual std::optional<double> transferUs(std::string_view fromDevice, std::string_view toDevice,
+                                             uint64_t bytes) const = 0;
 };
 
 }

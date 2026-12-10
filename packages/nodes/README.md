@@ -16,7 +16,7 @@
 ```text
 Nodes                      Nodes::Network — связь нод (libs/control, libs/fabric): listen, encrypt, data, address, allow, connect, forget, peers
 ├── known                  Nodes::KnownNodes — user/nodes: свой ключ и файлы известных нод
-├── topology               Nodes::Router — граф Topology: свой кусок и куски других нод; virtual, topology, route
+├── topology               Nodes::Router (Topology::TopologyAPI) — граф Topology: свой кусок и куски других нод; virtual, topology, route
 │   ├── links              Nodes::TopologyTable — read-only таблица направленных рёбер (паспорт и замер, readBinaryWindow)
 │   └── domains            Nodes::TopologyTable — read-only таблица доменов, исполнителей, статуса и кластера (readBinaryWindow)
 ├── Node:first  self       Nodes::Node, реализация Self — эта машина: status, message, exec; описание (Machine::Node)

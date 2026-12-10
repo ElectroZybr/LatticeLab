@@ -12,7 +12,7 @@
 | Слой | Цвет | Модули |
 | --- | --- | --- |
 | Симуляция | оранжевый | ClassicMD |
-| Инфраструктурные пакеты | фиолетовый | Graphics, Capture, Nodes, Nodes-wgui, Shell, Serialization, StdIo, Actions, CLI, Checks, History, Journal, Telemetry, Theme, ParamSettings, Units, Wgui, Lattice-wgui, Graphics-wgui, Journal-wgui, Terminal-wgui, CLI-wgui, Telemetry-wgui |
+| Инфраструктурные пакеты | фиолетовый | Graphics, Capture, Nodes, Nodes-wgui, Scheduler, Shell, Serialization, StdIo, Actions, CLI, Checks, History, Journal, Telemetry, Theme, ParamSettings, Units, Wgui, Lattice-wgui, Graphics-wgui, Journal-wgui, Terminal-wgui, CLI-wgui, Telemetry-wgui |
 | Библиотеки симуляции | зелёный | Integrators, ForceFields, ParticleDynamics, Boundaries |
 | Инфраструктура | голубой | Algorithms, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async |
 | Ядро Lattice | серый пунктир | Lattice — внешний, runtime |
@@ -53,6 +53,7 @@ flowchart TD
     Graphics -. слой .-> ParticleDynamics
     Nodes --> Machine & Transfer & Control & Fabric & Topology & StdIo
     Nodes -. интерфейс .-> CLI
+    Scheduler --> Parallel & Topology & Lattice
     Serialization --> StdIo & Data
     Serialization -. цикл .- StdIo
     Shell --> Actions
@@ -98,7 +99,7 @@ flowchart TD
     Tasks ~~~ Lattice
 
     class ClassicMD simulation
-    class Graphics,Capture,Nodes,Nodes-wgui,Shell,Serialization,StdIo,Actions,CLI,Checks,History,Journal,Telemetry,Theme,ParamSettings,Units,Wgui,Lattice-wgui,Graphics-wgui,Journal-wgui,Terminal-wgui,CLI-wgui,Telemetry-wgui infrapackage
+    class Graphics,Capture,Nodes,Nodes-wgui,Scheduler,Shell,Serialization,StdIo,Actions,CLI,Checks,History,Journal,Telemetry,Theme,ParamSettings,Units,Wgui,Lattice-wgui,Graphics-wgui,Journal-wgui,Terminal-wgui,CLI-wgui,Telemetry-wgui infrapackage
     class Integrators,ForceFields,ParticleDynamics,Boundaries simlib
     class Algorithms,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async infra
     class Lattice core

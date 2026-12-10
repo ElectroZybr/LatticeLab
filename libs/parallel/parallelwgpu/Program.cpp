@@ -48,7 +48,7 @@ void readGpuBytesToCpu(::Wgpu::Device& device, ::Wgpu::Buffer& src, uint64_t log
 } // namespace
 
 Program::Program(Data::Table& table, Transfer::DomainAPI& cpuMemory, const Tasks::Team& team,
-                 std::optional<GpuTarget> gpu, const PlacementTable* placement, ProgramTable* programTable)
+                 std::optional<GpuTarget> gpu, PlacementTable* placement, ProgramTable* programTable)
     : table_(table), cpuMemory_(cpuMemory), team_(team), gpu_(std::move(gpu)), placement_(placement),
       programTable_(programTable) {
     if (gpu_ && gpu_->device.has(::Wgpu::Feature::Timestamps))
@@ -61,9 +61,29 @@ void Program::cancel() { cancelled_.store(true, std::memory_order_release); }
 
 void Program::close() {
     cancel();
+    {
+        std::lock_guard obsLock(observerMutex_);
+        observer_ = {};
+    }
+    externalWantFresh_.store(false, std::memory_order_release);
     std::lock_guard lock(mutex_);
+    planner_ = nullptr;
     gpuHeaderCache_.clear();
     gpuTimer_.reset();
+}
+
+bool Program::latestSnapshot(SchedulableAPI::Snapshot& out) const {
+    std::lock_guard lock(snapshotMutex_);
+    if (!hasSnapshot_) return false;
+    out = latestSnapshot_;
+    return true;
+}
+
+void Program::setWantFreshTimings(bool want) noexcept { externalWantFresh_.store(want, std::memory_order_release); }
+
+void Program::setObserver(SchedulableAPI::Observer observer) {
+    std::lock_guard lock(observerMutex_);
+    observer_ = std::move(observer);
 }
 
 std::vector<std::string> Program::deviceNames() const {
@@ -77,15 +97,34 @@ void Program::setRebalancer(Rebalancer rebalancer) {
     stale_ = true;
 }
 
+void Program::setPlanner(PlannerAPI* planner) {
+    std::lock_guard lock(mutex_);
+    planner_ = planner;
+}
+
 void Program::computeStageNamesLocked() {
     stageNames_.clear();
     stageNames_.reserve(stages_.size());
+    plannerStages_.clear();
+    plannerStages_.reserve(stages_.size());
     for (size_t s = 0; s < stages_.size(); ++s) {
         const auto& stage = stages_[s];
-        stageNames_.push_back(!stage.name.empty() ? stage.name
-                                                  : (stage.model && !stage.model->stageName().empty()
-                                                         ? std::string(stage.model->stageName())
-                                                         : std::format("stage{}", s)));
+        std::string name = !stage.name.empty() ? stage.name
+                                               : (stage.model && !stage.model->stageName().empty()
+                                                      ? std::string(stage.model->stageName())
+                                                      : std::format("stage{}", s));
+        PlannerStageInfo info;
+        info.name = name;
+        if (stage.opaque) {
+            info.barrierReads = stage.barrierReads;
+            info.publishReads = stage.publishReads;
+        } else if (stage.model) {
+            info.access = stage.model->access();
+            if (stage.cpu) info.supportedDevices.push_back(0u);
+            if (gpu_ && stage.gpu) info.supportedDevices.push_back(1u);
+        }
+        stageNames_.push_back(std::move(name));
+        plannerStages_.push_back(std::move(info));
     }
 }
 
@@ -185,6 +224,21 @@ void Program::rebuildLocked(const BuildContext& context, uint64_t placementVersi
     }
 
     program_ = Parallel::build(specs, table_.count(), context);
+    fieldBufferBytes_.clear();
+    for (const auto& stage : stages_) {
+        const auto recordField = [&](std::type_index field) {
+            if (fieldBufferBytes_.contains(field)) return;
+            if (const auto id = table_.find(field)) fieldBufferBytes_.emplace(field, table_.schema(*id).bytes());
+        };
+        if (stage.opaque) {
+            for (const auto& r : stage.barrierReads) recordField(r.field);
+            for (const auto& r : stage.publishReads) recordField(r.field);
+        } else if (stage.model) {
+            const auto access = stage.model->access();
+            for (const auto& r : access.reads) recordField(r.field);
+            for (const auto& w : access.writes) recordField(w.field);
+        }
+    }
     const size_t n = program_.instructions.size();
     dependents_.assign(n, {});
     for (size_t idx = 0; idx < n; ++idx) {
@@ -343,14 +397,25 @@ void Program::run() {
     std::vector<InstState> instState(instCount, InstState::Pending);
     size_t doneCount = 0;
 
+    SchedulableAPI::Observer stepObserver;
+    {
+        std::lock_guard obsLock(observerMutex_);
+        stepObserver = observer_;
+    }
+
     const auto stepNow = std::chrono::steady_clock::now();
-    const bool measureGpu = gpuTimer_ && gpuTimer_->available() && programTable_ != nullptr &&
-                            (!hasGpuTimings_ || (stepNow - lastGpuMeasureAt_) >= std::chrono::milliseconds(50));
+    const bool plannerWantsFresh =
+        externalWantFresh_.load(std::memory_order_acquire) || (planner_ && planner_->wantsFreshTimings());
+    const bool measureGpu =
+        gpuTimer_ && gpuTimer_->available() &&
+        (programTable_ != nullptr || planner_ != nullptr || bool(stepObserver) || plannerWantsFresh) &&
+        (plannerWantsFresh || !hasGpuTimings_ || (stepNow - lastGpuMeasureAt_) >= std::chrono::milliseconds(50));
 
     std::vector<size_t> inFlightGpuInsts;
     std::deque<Transfer::ReadLease> inFlightGpuPins;
     std::chrono::steady_clock::time_point gpuBatchWallStart{};
     bool gpuTimerUsedInBatch = false;
+    bool anyGpuTimerMeasured = false;
 
     const auto flushGpu = [&]() {
         if (inFlightGpuInsts.empty()) return;
@@ -369,6 +434,7 @@ void Program::run() {
                 ++stageCounts[gInst.stage];
             }
             if (intervals.size() == distinctStages.size()) {
+                anyGpuTimerMeasured = true;
                 std::map<uint32_t, double> perStageInstUs;
                 for (size_t m = 0; m < distinctStages.size(); ++m) {
                     const uint32_t st = distinctStages[m];
@@ -691,6 +757,45 @@ void Program::run() {
     }
 
     if (programTable_) programTable_->update(program_, stageNames_, deviceNames(), timingsUs);
+
+    const size_t partsCount = table_.count();
+    std::vector<size_t> partRows(partsCount, 0);
+    size_t totalRows = 0;
+    for (size_t p = 0; p < partsCount; ++p) {
+        partRows[p] = table_.rows(p);
+        totalRows += partRows[p];
+    }
+    std::vector<std::string> devs = deviceNames();
+    {
+        std::lock_guard snapLock(snapshotMutex_);
+        latestSnapshot_.stepSequence = ++stepSequence_;
+        latestSnapshot_.partRows = partRows;
+        latestSnapshot_.totalRows = totalRows;
+        latestSnapshot_.deviceNames = devs;
+        latestSnapshot_.stages = plannerStages_;
+        latestSnapshot_.fieldBufferBytes = fieldBufferBytes_;
+        latestSnapshot_.program = program_;
+        latestSnapshot_.instructionTimingsUs = timingsUs;
+        latestSnapshot_.gpuTimingsFresh = anyGpuTimerMeasured;
+        hasSnapshot_ = true;
+    }
+
+    if (placement_ && (stepObserver || planner_)) {
+        const StepObservation obs{
+            .partRows = partRows,
+            .totalRows = totalRows,
+            .deviceNames = devs,
+            .stages = plannerStages_,
+            .fieldBufferBytes = &fieldBufferBytes_,
+            .program = &program_,
+            .instructionTimingsUs = timingsUs,
+            .gpuTimingsFresh = anyGpuTimerMeasured,
+        };
+        if (stepObserver)
+            stepObserver(obs, *placement_);
+        else if (planner_)
+            planner_->observe(obs, *placement_);
+    }
 }
 
 } // namespace Parallel::Hybrid

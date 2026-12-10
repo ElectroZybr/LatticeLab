@@ -10,7 +10,7 @@ ClassicMD:<name> [service]     Simulation (Tasks::Loop + счётчики шаг
 ├── Atoms:atoms                поля частей (4 части): Pos, Vel, Force, InvMass, DataId; экспорты таблицы (TableAdapter)
 ├── space                      Boundaries::Cpu::Domain: SDF-форма сосуда (shape); коробка и периодичность — из формы
 │   └── laws                   Boundaries::Cpu::WallLaws: law ∈ {hard, soft, open}; hard — restitution [0..1], soft — stiffness, range, exponent
-└── step                       Parallel::Hybrid::Program: программа шага — поддерево в порядке дерева над всеми частями, затем publish
+└── step                       Parallel::Hybrid::Program (SchedulableAPI): программа шага — поддерево в порядке дерева над всеми частями, затем publish
     ├── interactions           Parallel::Sequence — тело шага: подпрограмма, которую оборачивает схема; стадии по порядку дерева
     │   ├── boundary
     │   │   ├── wrap           Boundaries::Wrap (StageModelAPI) — заворот по периодическим осям; cpu / gpu

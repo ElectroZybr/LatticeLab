@@ -20,7 +20,7 @@ target("ClassicMD.tests")
     add_deps("ClassicMD.core", "Lattice", "Control", "Fabric", "Transfer.fabric", "Topology", "StdIo.core", "CLI.core",
              "Integrators.wgpu", "Boundaries.wgpu", "ForceFields.wgpu", "Machine.wgpu", "Parallel.wgpu", "Wgpu")
     -- The real packages, loaded by the composition test.
-    add_deps("ClassicMD", "Nodes", "StdIo", {inherit = false})
+    add_deps("ClassicMD", "Nodes", "Scheduler", "StdIo", {inherit = false})
     add_packages("lattice-logger")
     set_rundir(path.absolute("../..", os.scriptdir()))
 

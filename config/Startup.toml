@@ -10,6 +10,7 @@ branches = [
     "Theme",
     "ParamSettings",
     "Nodes",
+    "Scheduler",
     "ClassicMD.Universe1",
     "Graphics.main",
     "Capture",

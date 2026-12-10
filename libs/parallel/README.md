@@ -83,7 +83,13 @@ struct CpuDrift final : Parallel::Cpu::KernelAPI {
 смене буфера/строк), измеряет время стадий через `Wgpu::Timer`, поддерживает динамическое
 переразбиение частей через `setRebalancer` (1 часть на устройство — BSP внутри устройства, DAG
 между устройствами) и перестраивает программу только при смене стадий, версии `PlacementTable`
-или `BuildContext`.
+или `BuildContext`. Кроме того, `<parallel/Heft.hpp>` и `<parallel/Planner.hpp>` дают чистый
+алгоритм `planHeft` (upward rank + insertion-based EFT), скользящую модель стоимости `CostModel`
+(медианное окно по замерам `(stage, device, rows)` и `Copy`), профилирование установившегося
+шага `evaluateSteadyStateProfile` / `evaluateSteadyStateMakespan`, политику `PlannerAPI`
+(`ManualPlanner` / `HeftPlanner` с поддержкой внешней нагрузки устройств) и контракт
+`SchedulableAPI` (`Parallel::Hybrid::Program`), позволяющий внешнему пакету `Scheduler`
+наблюдать за всеми программами и управлять их `PlacementTable`.
 
 ```cpp
 Parallel::Cpu::Executor program{atoms.parts(), memory, team};

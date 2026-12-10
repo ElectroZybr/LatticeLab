@@ -6,6 +6,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <topology/Graph.hpp>
@@ -22,7 +23,7 @@ namespace Nodes {
  of its time. A change of the devices changes only what changed: domains and edges of other
  nodes into this one stay. Plain C++, no runtime: the composition gives the devices.
 */
-class Router {
+class Router final : public Topology::TopologyAPI {
 public:
     /// What is known of a real link: replaces the default label and bandwidth.
     struct Link {
@@ -79,6 +80,16 @@ public:
     const Topology::Graph& graph() const noexcept { return graph_; }
     Topology::Graph& graph() noexcept { return graph_; }
     const std::string& node() const noexcept { return graph_.self(); }
+
+    std::optional<double> transferUs(std::string_view fromDevice, std::string_view toDevice,
+                                     uint64_t bytes) const override {
+        if (fromDevice == toDevice || bytes == 0) return 0.0;
+        const auto from = graph_.find({graph_.self(), std::string(fromDevice)});
+        const auto to = graph_.find({graph_.self(), std::string(toDevice)});
+        if (!from || !to) return std::nullopt;
+        const auto route = graph_.route(*from, *to, bytes);
+        return route.found ? std::optional<double>{route.time.count() * 1e6} : std::nullopt;
+    }
 
     /// The devices of this node now; the first CPU is the host the GPUs hang on.
     void setDevices(const std::vector<Device>& devices) {

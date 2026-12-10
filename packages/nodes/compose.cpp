@@ -541,7 +541,7 @@ extern "C" void compose(NodeBuild root) {
     };
     // This node's topology: its piece from its devices, the pieces other nodes tell, plus read-only tables.
     auto topologyBranch = root.branch("topology");
-    auto topology = topologyBranch.construct<Nodes::Router>(name);
+    auto topology = topologyBranch.construct<Nodes::Router, Topology::TopologyAPI>(name);
     auto linksTable = topologyBranch.emplace<Nodes::TopologyTable>("links");
     Lattice::exportTable(linksTable);
     auto domainsTable = topologyBranch.emplace<Nodes::TopologyTable>("domains");

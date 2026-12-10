@@ -26,6 +26,8 @@ struct PlacementRule {
     std::string stage;
     std::string parts;
     std::string device;
+
+    bool operator==(const PlacementRule&) const = default;
 };
 
 struct PartRange {
@@ -299,6 +301,46 @@ public:
         table_.values<std::string>("parts")[row] = pts;
         table_.values<std::string>("device")[row] = dev;
         bumpLocked();
+    }
+
+    /// Атомарно заменяет всю таблицу правил; возвращает false, если набор правил не изменился.
+    bool replaceRules(std::vector<PlacementRule> rules) {
+        for (auto& rule : rules) {
+            rule.stage = std::string(detail::trimAscii(rule.stage));
+            rule.parts = std::string(detail::trimAscii(rule.parts));
+            rule.device = std::string(detail::trimAscii(rule.device));
+        }
+        std::lock_guard lock(mutex_);
+        for (const auto& rule : rules) {
+            validateCell(0, rule.stage);
+            validateCell(1, rule.parts);
+            validateCell(2, rule.device);
+        }
+        const size_t cur = table_.rows();
+        if (cur == rules.size()) {
+            const auto stages = table_.values<std::string>("stage");
+            const auto parts = table_.values<std::string>("parts");
+            const auto devices = table_.values<std::string>("device");
+            bool same = true;
+            for (size_t i = 0; i < cur; ++i) {
+                if (stages[i] != rules[i].stage || parts[i] != rules[i].parts || devices[i] != rules[i].device) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return false;
+        }
+        table_.resize(rules.size());
+        auto stages = table_.values<std::string>("stage");
+        auto parts = table_.values<std::string>("parts");
+        auto devices = table_.values<std::string>("device");
+        for (size_t i = 0; i < rules.size(); ++i) {
+            stages[i] = std::move(rules[i].stage);
+            parts[i] = std::move(rules[i].parts);
+            devices[i] = std::move(rules[i].device);
+        }
+        bumpLocked();
+        return true;
     }
 
     size_t rows() const noexcept override {

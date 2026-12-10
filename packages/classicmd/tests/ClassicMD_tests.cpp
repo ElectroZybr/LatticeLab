@@ -16,6 +16,7 @@
 #include <forcefieldswgpu/Stages.hpp>
 #include <integrators/Stages.hpp>
 #include <integratorswgpu/Stages.hpp>
+#include <parallel/Planner.hpp>
 #include <parallelcpu/Executor.hpp>
 #include <parallelwgpu/Program.hpp>
 #include <particledynamics/ParticleSource.hpp>
@@ -708,6 +709,94 @@ TEST(ClassicMD_bspSinglePartAndLiveRebalance, Lattice::Fixture) {
             maxErr = std::max<double>(maxErr, best);
         }
         REQUIRE(maxErr < 5e-3, "rebalanced GPU->hybrid->GPU trajectory matches pure CPU trajectory");
+    }
+    REQUIRE((::Wgpu::errorCount() == errorsBefore), "zero WGPU validation errors");
+    REQUIRE((device->resources().size() == 0), "zero leaked GPU resources");
+}
+
+TEST(ClassicMD_heftPlannerAutoSelectsGpu, Lattice::Fixture) {
+    ::Wgpu::Instance instance;
+    std::unique_ptr<::Wgpu::Device> device;
+    try {
+        device = std::make_unique<::Wgpu::Device>(instance);
+    } catch (const std::exception& error) { SKIP(error.what()); }
+    if (!device->has(::Wgpu::Feature::Timestamps)) SKIP("GPU timestamps are required for HEFT profiling");
+
+    const uint64_t errorsBefore = ::Wgpu::errorCount();
+    {
+        constexpr size_t N = 1000;
+        Inline executor;
+        Transfer::Cpu::Domain host{{1}, executor};
+        Transfer::Wgpu::Domain gpu{{2}, *device, executor};
+        Tasks::Pool pool{4};
+        Tasks::Team team{pool, 0, 64};
+
+        ClassicMD::Atoms atoms({.parts = 2, .capacity = N});
+        Boundaries::Cpu::Domain domain;
+        Boundaries::Cpu::WallLaws laws{domain};
+        REQUIRE(laws.setLaw("soft").has_value());
+
+        const float dt = ForceFields::Pairs::StableStep;
+        Integrators::VerletPredict predict{dt};
+        Integrators::Cpu::VerletPredict predictCpu{predict, atoms};
+        Integrators::Wgpu::VerletPredict predictGpu{predict, atoms, *device};
+        Boundaries::Wrap wrap{domain.space()};
+        Boundaries::Cpu::Wrap wrapCpu{wrap, atoms};
+        Boundaries::Wgpu::Wrap wrapGpu{wrap, atoms, *device};
+        Boundaries::WallConstraint walls{laws};
+        Boundaries::Cpu::WallConstraint wallsCpu{walls, atoms};
+        Boundaries::Wgpu::WallConstraint wallsGpu{walls, atoms, *device};
+        Boundaries::WallForce wallForce{laws};
+        Boundaries::Cpu::WallForce wallForceCpu{wallForce, atoms};
+        Boundaries::Wgpu::WallForce wallForceGpu{wallForce, atoms, *device};
+        ForceFields::Pairs pairs{domain.space()};
+        ForceFields::Cpu::Pairs pairsCpu{pairs, atoms};
+        ForceFields::Wgpu::Pairs pairsGpu{pairs, atoms, *device};
+        Integrators::VerletCorrect correct{dt};
+        Integrators::Cpu::VerletCorrect correctCpu{correct, atoms};
+        Integrators::Wgpu::VerletCorrect correctGpu{correct, atoms, *device};
+
+        ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms, host};
+        Boundaries::Cpu::BoundaryPublisher boundaries{domain, host.provider()};
+        Lattice::Pipeline publish;
+        publish.setStages({&particles, &boundaries});
+
+        Parallel::PlacementTable placement{{"cpu0", "gpu0"}};
+        Parallel::ProgramTable programTable;
+        Parallel::HeftPlanner planner;
+        planner.warmupSteps = 4;
+        Parallel::Hybrid::Program exec{atoms.parts(), host,         team, Parallel::Hybrid::GpuTarget{*device, gpu},
+                                       &placement,    &programTable};
+        exec.setPlanner(&planner);
+        ClassicMD::fillRegion(atoms, host, domain, N, 0.05f, 1.0f, pairs.potential.sigma, 1, /*activeParts=*/1);
+        exec.setStages({
+            {"predict", &predict, &predictCpu, &predictGpu},
+            {"wrap", &wrap, &wrapCpu, &wrapGpu},
+            {"boundary/walls", &walls, &wallsCpu, &wallsGpu},
+            {"forces/walls", &wallForce, &wallForceCpu, &wallForceGpu},
+            {"lj", &pairs, &pairsCpu, &pairsGpu},
+            {"correct", &correct, &correctCpu, &correctGpu},
+            {.name = "publish", .opaque = &publish, .publishReads = Parallel::fields<Pos, ClassicMD::DataId>()},
+        });
+
+        for (int s = 0; s < 16; ++s) {
+            exec.run();
+            if (planner.phase() == "active") break;
+        }
+        exec.run(); // one steady-state step on the chosen plan
+
+        REQUIRE(planner.phase() == "active", "HeftPlanner probes cpu0 & gpu0 and activates plan");
+        REQUIRE(planner.predictedUs() > 0.0 && planner.replans() >= 1);
+        REQUIRE(placement.rows() == 1 && placement.cell(2, 0).get<std::string>() == "gpu0",
+                "HeftPlanner chooses 1-part all-GPU BSP on 1000 atoms");
+        REQUIRE(exec.program().instructions.size() == 7, "chosen all-GPU BSP has 7 instructions");
+
+        particles.particles().close();
+        while (!particles.particles().idle()) gpu.serve();
+        atoms.parts().close();
+        while (!atoms.parts().idle()) gpu.serve();
+        gpu.close();
+        while (gpu.drain().status() == Transfer::Completion::Status::Pending) gpu.serve();
     }
     REQUIRE((::Wgpu::errorCount() == errorsBefore), "zero WGPU validation errors");
     REQUIRE((device->resources().size() == 0), "zero leaked GPU resources");

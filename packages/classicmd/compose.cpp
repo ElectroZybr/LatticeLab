@@ -200,9 +200,9 @@ auto composeStep(NodeBuild step, Machine::CpuDevice& host, Machine::GpuDevice* g
     std::optional<Parallel::Hybrid::GpuTarget> gpuTarget;
     if (gpu) gpuTarget.emplace(Parallel::Hybrid::GpuTarget{gpu->device(), gpu->memory()});
 
-    auto program = step.construct<Parallel::Hybrid::Program, PipelineAPI>(atoms->parts(), host.memory(), threads,
-                                                                          std::move(gpuTarget), placement.operator->(),
-                                                                          programTable.operator->());
+    auto program = step.construct<Parallel::Hybrid::Program, PipelineAPI, Parallel::SchedulableAPI>(
+        atoms->parts(), host.memory(), threads, std::move(gpuTarget), placement.operator->(),
+        programTable.operator->());
     program->setRebalancer([atomsPtr = atoms.operator->(), &hostMemory = host.memory(),
                             gpuDevice = gpu ? &gpu->device() : nullptr,
                             slots = atoms->parts().count()](std::span<const Parallel::PlacementRule> rules,

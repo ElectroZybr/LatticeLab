@@ -6,6 +6,7 @@
 #include <Lattice/kernel/PipelineAPI.hpp>
 #include <filesystem>
 #include <nodes/Network.hpp>
+#include <parallel/Planner.hpp>
 #include <parallel/ProgramTables.hpp>
 #include <parallelwgpu/Program.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
@@ -20,9 +21,10 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     DLLoader libraries;
     Context runtime;
     PackageManager packages{runtime.blueprints, libraries};
-    for (const auto* name : {"stdio", "nodes", "classicmd"}) packages.scanDirectory(project / "packages" / name);
+    for (const auto* name : {"stdio", "nodes", "scheduler", "classicmd"})
+        packages.scanDirectory(project / "packages" / name);
     packages.checkCandidates();
-    REQUIRE((packages.loadCandidates() == 3), "StdIo, Nodes and ClassicMD load");
+    REQUIRE((packages.loadCandidates() == 4), "StdIo, Nodes, Scheduler and ClassicMD load");
     auto& nodes = runtime.nodes;
     const auto root = nodes.factory.folder(InvalidNodeId, "root");
     NodeBuild{root, nodes}.emplaceShared<Nodes::Network>(
@@ -35,6 +37,10 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
         SKIP(error.what()); // the devices of this machine: without a GPU there is no node
     }
     const auto branch = nodes.builder.add(root, runtime.blueprints.resolve("ClassicMD"), "Universe1");
+    const auto schedulerBranch = nodes.builder.add(root, runtime.blueprints.resolve("Scheduler"), "Scheduler");
+    const ExportId policyParam = nodes.exports.find(schedulerBranch, "policy");
+    REQUIRE((policyParam != InvalidExportId), "Scheduler exposes policy choice");
+    REQUIRE((nodes.exports.set(policyParam, Value{"Manual"})), "Manual is an implementation of Scheduler/policy");
     // The configuration chooses the integrator (config/ClassicMD.toml); here the test does.
     const auto step = nodes.registry.find("step", branch);
     const auto interactions = nodes.registry.find("interactions", step);
@@ -184,6 +190,33 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     REQUIRE((runSteps(1).completion().status() == Async::Completion::Status::Ready));
     REQUIRE((runSteps(1).completion().status() == Async::Completion::Status::Ready));
     REQUIRE((program->program().instructions.size() == 6 + 1), "KDK program rebuilds and collapses back to 7 BSP rows");
+
+    // Scheduling lives in the global Scheduler package rather than inside ClassicMD/step.
+    const auto findChildByName = [&](NodeId parent, std::string_view name) {
+        for (const NodeId child : nodes.registry.children(parent))
+            if (nodes.registry.require(child).name == name) return child;
+        return InvalidNodeId;
+    };
+    REQUIRE((findChildByName(step, "planner") == InvalidNodeId), "ClassicMD/step no longer owns a local planner");
+    const auto schedulerProgramsId = findChildByName(schedulerBranch, "programs");
+    const auto schedulerModelId = findChildByName(schedulerBranch, "model");
+    auto* schedPrograms = static_cast<Lattice::Table*>(
+        nodes.factory.resolve(schedulerProgramsId, runtime.blueprints.id<Lattice::Table>()));
+    auto* schedModel =
+        static_cast<Lattice::Table*>(nodes.factory.resolve(schedulerModelId, runtime.blueprints.id<Lattice::Table>()));
+    REQUIRE((schedPrograms != nullptr && schedModel != nullptr), "Scheduler exposes programs and model tables");
+
+    REQUIRE((nodes.exports.set(policyParam, Value{"HEFT"})), "HEFT is an implementation of Scheduler/policy");
+    nodes.ops.maintain();
+    for (int s = 0; s < 15; ++s) {
+        REQUIRE((runSteps(1).completion().status() == Async::Completion::Status::Ready));
+        nodes.ops.maintain();
+    }
+    REQUIRE((placement->cell(2, 0).get<std::string>() == "gpu0"),
+            "Scheduler HEFT automatically switches ClassicMD:Universe1/step placement from cpu0 to gpu0");
+    REQUIRE((schedPrograms->rows() == 1 && schedPrograms->cell(1, 0).get<std::string>() == "active"),
+            "Scheduler/programs shows active managed ClassicMD step");
+    REQUIRE((schedModel->rows() > 0), "Scheduler/model records measured stage costs");
 
     nodes.ops.destroyBranch(root);
 }
