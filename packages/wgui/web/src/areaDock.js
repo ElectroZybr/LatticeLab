@@ -66,20 +66,51 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     };
   }
 
-  function place() {
-    const floating = placeGroup ? [] : dock().component.floatingGroups;
-    for (const area of visibleAreas.value) {
-      if (area.group === null) continue;
-      if (placeGroup) {
-        placeGroup(area);
-        continue;
+  const placed = new WeakMap();
+
+  function applyOverlayBounds(entry, area, prev, force) {
+    const overlay = entry.overlay;
+    if (!overlay?.element) {
+      entry.position(rectOf(area));
+      return;
+    }
+    const { style } = overlay.element;
+    if (force || !prev) {
+      style.right = "auto";
+      style.bottom = "auto";
+      overlay.horiziontalAlignment = "left";
+      overlay.verticalAlignment = "top";
+    }
+    if (force || !prev || prev.x !== area.x) style.left = `${area.x}px`;
+    if (force || !prev || prev.y !== area.y) style.top = `${area.y}px`;
+    if (force || !prev || prev.w !== area.w) style.width = `${area.w}px`;
+    if (force || !prev || prev.h !== area.h) style.height = `${area.h}px`;
+  }
+
+  function place(force = false) {
+    const current = visibleAreas.value;
+    if (placeGroup) {
+      for (const area of current) {
+        if (area.group !== null) placeGroup(area);
       }
-      const entry = floating.find((candidate) => candidate.group.id === area.group);
+      onGaps(empties.value.length);
+      return;
+    }
+    const byGroup = new Map(dock().component.floatingGroups.map((entry) => [entry.group.id, entry]));
+    const toLayout = [];
+    for (const area of current) {
+      if (area.group === null) continue;
+      const entry = byGroup.get(area.group);
       if (!entry) continue;
       followModel(entry);
-      entry.position(rectOf(area));
-      entry.gridview.layout(area.w, area.h);
+      const prev = placed.get(entry);
+      if (!force && prev && prev.x === area.x && prev.y === area.y && prev.w === area.w && prev.h === area.h) continue;
+      applyOverlayBounds(entry, area, prev, force);
+      const resized = force || !prev || prev.w !== area.w || prev.h !== area.h;
+      placed.set(entry, { x: area.x, y: area.y, w: area.w, h: area.h });
+      if (resized) toLayout.push([entry, area.w, area.h]);
     }
+    for (const [entry, w, h] of toLayout) entry.gridview.layout(w, h);
     onGaps(empties.value.length);
   }
 
@@ -184,7 +215,7 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
     areas.value = settle(inferLinks ? inferAreaLinks(placed, size) : updateAreaLinks(placed, placed, false));
     remember();
     if (changed.length) animateFold(from, changed);
-    else place();
+    else place(true);
   }
 
   function geometry() {
@@ -209,9 +240,9 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
   function placeAfterResize() {
     const view = stage()?.ownerDocument.defaultView;
     if (!view) return;
-    place();
+    place(true);
     // Dockview can reposition its floating groups after this observer.
-    view.requestAnimationFrame(() => { if (stage()) place(); });
+    view.requestAnimationFrame(() => { if (stage()) place(true); });
   }
 
   function resized() {
@@ -224,7 +255,7 @@ export function createAreaDock({ dock, stage, nameOf, acceptsGroup, placeGroup, 
   function finishGeometry(saveOptions) {
     remember();
     if (fitToStage()) placeAfterResize();
-    else place();
+    else place(true);
     onChange(saveOptions);
   }
 

@@ -84,9 +84,17 @@ const actions = computed(() => entries.value.filter((entry) => entry.kind === "a
 // at hand above a long one.
 const tableRows = ref(0);
 watch(() => node.value?.id, () => { tableRows.value = 0; });
+const paramIds = computed((prev) => {
+  const next = params.value.map((entry) => entry.id);
+  return prev && prev.length === next.length && next.every((id, i) => id === prev[i]) ? prev : next;
+});
+const actionIds = computed((prev) => {
+  const next = actions.value.map((entry) => entry.id);
+  return prev && prev.length === next.length && next.every((id, i) => id === prev[i]) ? prev : next;
+});
 const allExportIds = computed(() => [
-  ...params.value.map((entry) => entry.id),
-  ...actions.value.map((entry) => entry.id),
+  ...paramIds.value,
+  ...actionIds.value,
   ...Array.from({ length: table.value ? tableRows.value : 0 }, (_, row) => `row:${row}`),
 ]);
 const tableRowOf = (id) => (typeof id === "string" && id.startsWith("row:") ? Number(id.slice(4)) : null);

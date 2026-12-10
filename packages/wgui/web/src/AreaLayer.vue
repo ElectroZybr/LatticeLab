@@ -8,8 +8,8 @@ const { t } = useLocale("wgui", "shell");
 <template>
   <div class="area-layer" :class="{ resizing: dock.held.value }">
     <div
-      v-for="empty in dock.empties.value"
-      :key="empty.id"
+      v-for="(empty, index) in dock.empties.value"
+      :key="index"
       class="area-empty"
       :class="{ over: dock.hovered.value === empty.id }"
       :style="{ left: `${empty.x}px`, top: `${empty.y}px`, width: `${empty.w}px`, height: `${empty.h}px` }"

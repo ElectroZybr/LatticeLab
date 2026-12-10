@@ -337,6 +337,8 @@ function dockFor(target) {
   return target === window ? areaDock : popoutDocks.get(nameOfWindow(target));
 }
 
+const popoutPlaced = new WeakMap();
+
 function placePopoutGroup(area) {
   const group = api.value.getGroup(area.group);
   if (!group) return;
@@ -350,10 +352,18 @@ function placePopoutGroup(area) {
     };
   }
   const { element } = group;
+  const prev = popoutPlaced.get(group);
+  if (prev && prev.x === area.x && prev.y === area.y && prev.w === area.w && prev.h === area.h && element.classList.contains("wgui-area-group")) {
+    return;
+  }
   element.classList.add("wgui-area-group");
-  for (const [property, value] of Object.entries({ x: area.x, y: area.y, w: area.w, h: area.h }))
-    element.style.setProperty(`--area-${property}`, `${value}px`);
-  group.layout(area.w, area.h);
+  if (!prev || prev.x !== area.x) element.style.setProperty("--area-x", `${area.x}px`);
+  if (!prev || prev.y !== area.y) element.style.setProperty("--area-y", `${area.y}px`);
+  if (!prev || prev.w !== area.w) element.style.setProperty("--area-w", `${area.w}px`);
+  if (!prev || prev.h !== area.h) element.style.setProperty("--area-h", `${area.h}px`);
+  const resized = !prev || prev.w !== area.w || prev.h !== area.h;
+  popoutPlaced.set(group, { x: area.x, y: area.y, w: area.w, h: area.h });
+  if (resized) group.layout(area.w, area.h);
 }
 
 function styleTabs(group, tabs, edge = defaultEdge(tabs)) {

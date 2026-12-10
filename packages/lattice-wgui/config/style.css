@@ -392,47 +392,66 @@
 .inspector-table .table-lock { width: 22px; height: 22px; padding: 0; color: var(--text-muted); }
 .inspector-table .table-lock.active { color: var(--text-secondary); }
 /* The inspector owns both scroll axes. The header and rows share the same table width. */
-.inspector-table :is(.table-frame, .table-head-frame) {
+.inspector-table .table-head-frame {
   min-width: calc(100% + 2 * var(--panel-padding-inline));
   margin-inline: calc(-1 * var(--panel-padding-inline));
+  position: sticky; top: calc(-1 * var(--panel-padding-block)); z-index: 2; background: var(--bg);
 }
-.inspector-table .table-frame { contain: layout style; }
+.inspector-table .table-frame {
+  margin-inline: calc(-1 * var(--panel-padding-inline));
+  contain: layout style;
+}
 .inspector-table .table-grid {
   display: grid; column-gap: 3px; align-items: center; box-sizing: border-box;
   padding-inline: var(--table-gutter) var(--panel-padding-inline); min-width: 100%;
 }
 /* The header sticks to the very top of the panel, over its padding, as one opaque strip. Its font is the rows' font:
    the header and the rows get the same tracks. */
-.inspector-table .table-head-frame {
-  position: sticky; top: calc(-1 * var(--panel-padding-block)); z-index: 2; background: var(--bg);
-}
 .inspector-table .table-head { height: var(--list-row-height); color: var(--text-secondary); }
 .inspector-table .table-column {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 9px; font-size: calc(1rem - 1.5px);
 }
-.inspector-table .table-body { position: relative; min-width: 100%; contain: layout style paint; }
+.inspector-table .table-body { position: relative; width: 100%; contain: layout style paint; }
+.inspector-table .table-canvas-wrap {
+  position: absolute; top: 0; left: 0; width: 100%; overflow: clip; pointer-events: none; z-index: 0;
+}
+.inspector-table .table-canvas { display: block; pointer-events: none; }
 .inspector-table .table-row {
-  position: absolute; top: 0; left: 0; right: 0; scroll-margin-top: var(--list-row-height);
+  position: absolute; top: 0; left: 0; width: 100%; scroll-margin-top: var(--list-row-height);
   contain: strict;
+}
+.inspector-table .table-active-row {
+  position: absolute; top: 0; left: 0; width: 100%; pointer-events: none; z-index: 2;
+}
+.inspector-table .table-active-cell {
+  position: absolute; top: 0; left: 0; pointer-events: auto;
 }
 .inspector-table .table-row:focus-within { z-index: 1; }
 .inspector-table .table-probe { position: absolute; width: 0; padding: 0; border: 0; visibility: hidden; pointer-events: none; }
+.inspector-table .table-theme-probe { position: absolute; top: 0; left: 0; width: 0; visibility: hidden; pointer-events: none; }
+.inspector-table .table-probe-tokens {
+  box-sizing: content-box; width: 0; height: 0; overflow: hidden;
+  color: var(--accent); background-color: var(--bg-hover);
+  border: 1px solid transparent;
+  border-top-color: var(--danger); border-bottom-color: var(--warning); border-left-color: var(--bg-secondary);
+  padding: var(--list-row-height) var(--panel-padding-inline) var(--panel-padding-block) var(--table-gutter);
+}
 .inspector-table .table-revert {
-  position: absolute; left: calc((var(--table-gutter) - 20px) / 2 + 3px); top: 50%; transform: translateY(-50%);
+  position: absolute; left: calc((var(--table-gutter) - 20px) / 2 + 3px); z-index: 2; transform: translateY(-50%);
   width: 20px; height: 22px; padding: 0; color: var(--warning);
 }
 .inspector-table .table-index { color: var(--text-secondary); font-size: calc(1rem - 1.5px); text-align: center; }
-.inspector-table .table-cell { display: flex; align-items: center; min-width: 0; height: 100%; contain: layout style paint; }
+.inspector-table .table-cell { display: flex; align-items: center; min-width: 0; height: 100%; }
 .inspector-table .table-cell > * { flex: 1; min-width: 0; }
 .inspector-table .table-cell > input[type="checkbox"] { flex: 0 0 auto; margin: 0 auto; }
-/* The value can change every frame. Size the field without inspecting its text. */
+/* The value can change every frame. Isolate layout/style/size inside the button without creating a PaintLayer per cell. */
 .inspector-table :is(.table-cell .readonly, .table-cell-value) {
-  box-sizing: border-box; block-size: calc(1lh + 10px); contain: size;
-  font: inherit; line-height: normal; text-align: left; align-content: center;
+  box-sizing: border-box; height: var(--control-height, 26px); contain: layout style size;
+  font: inherit; line-height: calc(var(--control-height, 26px) - 2px); text-align: left;
   padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius-sm);
   background: var(--bg-secondary); color: var(--text); outline: none;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  cursor: text; transition: border-color 0.12s;
+  overflow: clip; text-overflow: ellipsis; white-space: nowrap;
+  cursor: text;
 }
 .inspector-table .table-cell .readonly,
 .inspector-table .table-cell-value.readonly {
@@ -451,6 +470,24 @@
   border-color: var(--border); background: var(--bg-secondary); color: var(--text);
 }
 .inspector-table .table-cell-value:focus { border-color: var(--accent); outline: none; }
+.inspector-table .table-cell :is(input[type="text"], .wgui-select, .swatch):focus {
+  border-color: var(--accent);
+}
+.inspector-table .table-row-anchor,
+.inspector-table .table-row-anchor:hover,
+.inspector-table .table-row-anchor:focus,
+.inspector-table .table-row-anchor:focus-within {
+  pointer-events: none; z-index: 1; background: transparent;
+}
+.inspector-table .table-row-anchor .table-cell { pointer-events: none; }
+.inspector-table .table-row-anchor .table-cell :is(.table-cell-value, .table-cell-value.readonly, .readonly, .table-color-trigger) {
+  background: transparent; border-color: transparent; color: transparent; box-shadow: none;
+}
+.inspector-table .table-row-anchor .table-cell :is(.table-cell-value, .table-cell-value.readonly, .table-color-trigger):focus {
+  border-color: var(--accent);
+}
+.inspector-table .table-row-anchor input[type="checkbox"] { opacity: 0; }
+.inspector-table .table-row-anchor input[type="checkbox"]:focus-visible { opacity: 1; }
 .inspector-table .table-cell.invalid :is(input[type="text"], .table-cell-value) { border-color: var(--danger); }
 .inspector-table .table-error { margin: 4px 0 0; font-size: calc(1rem - 1.5px); color: var(--danger); }
 

@@ -1,12 +1,22 @@
 <script setup>
-// The rows of a table node (Lattice::exportTable) as rows of the inspector: the panel scrolls them with the rest, only
-// a fixed pool of rows near the view (plus an off-screen focused row) stays mounted, and live binary-capable tables
-// stream their visible window at 60 Hz straight into existing DOM cells via typed arrays and `textContent`.
+// The rows of a table node (Lattice::exportTable) as rows of the inspector: the panel scrolls them with the rest,
+// a single quantized Canvas2D surface streams visible cells directly from typed arrays at display refresh rate, and
+// at most one active DOM cell overlay and one keyboard-navigation anchor row stay mounted.
 import { Lock, Unlock } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { client, formatValue, hexColor, useLocale } from "wgui";
+import { client, formatValue, hexColor, themeVersion, useLocale } from "wgui";
 import { overrides, revertRow } from "./config.js";
 import ParamEditor from "./controls/ParamEditor.vue";
+import {
+  CanvasQuant,
+  computeCanvasWindow,
+  computeColumnLayout,
+  createTableCanvasRenderer,
+  hitTestCell,
+  MaxFullCanvasWidth,
+  quantizeUp,
+  readTableTheme,
+} from "./tableCanvas.js";
 
 const props = defineProps({ node: Number, table: Object, focused: Number, tabStop: Number });
 const emit = defineEmits(["rows"]); // the row count, for the inspector's navigation
@@ -14,7 +24,7 @@ const { t } = useLocale("lattice-wgui", "inspector");
 
 const RowHeight = 30; // a field and a gap: fields of neighbouring rows do not touch
 const Overscan = 4;
-const PoolStep = 16; // allocate pooled rows in chunks so vertical resizes rarely reshuffle `row % regular`
+const CanvasOverscan = 2;
 const PollMs = 400;
 const MaxWidth = 320; // px
 const MinWidth = 32; // px, the narrowest column
@@ -22,6 +32,7 @@ const FieldChrome = 20;
 const Swatch = 28 + 6;
 const VectorGap = 4;
 const Checkbox = 20;
+const ColumnGap = 3; // px, as in the stylesheet
 const EmptyRules = Object.freeze({});
 
 // BinaryColumnType codes from Lattice::BinaryColumnType.
@@ -39,18 +50,26 @@ const utf8Decoder = new TextDecoder();
 
 const body = ref(null);
 const frame = ref(null);
+const canvasWrapEl = ref(null);
+const canvasEl = ref(null);
 const probe = ref(null); // a hidden field and a header label: the fonts the widths are measured in
 const probeLabel = ref(null);
+const probeField = ref(null);
+const probeReadonly = ref(null);
+const probeIndex = ref(null);
+const probeTokens = ref(null);
 const total = ref(0);
 const start = ref(0); // the first row near the view
 const count = ref(0);
-const poolSize = ref(0); // fixed number of reusable DOM row slots
 const hasData = ref(false);
 const colKinds = shallowRef([]); // BinaryColumnType when known from binary stream
 const types = shallowRef([]);
 const widths = shallowRef([]); // px per column, only grows while the node is shown
 const error = ref(null);
 const previewRow = ref(null);
+const hoverRow = ref(-1);
+const pendingAnchorRow = ref(null);
+const anchorRowFocused = ref(false);
 const hovered = ref(null); // { row, col }
 const editing = ref(null); // { row, col }
 const gestureCell = ref(null); // { row, col }
@@ -58,7 +77,11 @@ const columns = computed(() => props.table?.columns ?? []);
 const tableLocked = computed(() => Boolean(props.table?.locked));
 const canToggleLock = computed(() => props.table?.setExport !== undefined);
 const cellEditable = (column) => Boolean(column?.editable && !tableLocked.value);
-watch(tableLocked, (locked) => { if (locked) editing.value = null; });
+const editableFlags = computed(() => columns.value.map((col) => cellEditable(col)));
+watch(tableLocked, (locked) => {
+  if (locked) editing.value = null;
+  scheduleDraw();
+});
 async function toggleTableLock() {
   if (!canToggleLock.value) return;
   try {
@@ -68,8 +91,6 @@ async function toggleTableLock() {
   }
 }
 
-const slotRowsRefs = []; // slotIndex -> HTMLElement
-const slotCellsCache = []; // slotIndex -> { rowEl, colCount, cells: HTMLElement[] }
 let scroller = null;
 let latest = 0;
 let timer = null;
@@ -85,26 +106,27 @@ let stream = null;
 let streamSupported = true;
 let pendingBinary = null;
 let binaryRaf = 0;
+let drawRaf = 0;
+let renderer = null;
 let latestBinary = null; // { firstRow, rowCount, colTypes, cols }
 let jsonRows = new Map(); // row -> values[] (fallback for non-binary tables or edits)
 let lastScrollerHeight = -1;
+let lastScrollerWidth = -1;
 let lastScrollTop = 0;
+let lastScrollLeft = 0;
+let lastWrapX = 0;
+let lastWrapY = 0;
+let lastWrapH = -1;
+let lastWrapW = "";
+let bodyOffsetTop = -1;
+let cachedTableTheme = null;
 let configuredStart = -1;
 let configuredCount = -1;
 let displayHz = 60;
 let hzProbeRaf = 0;
 
-function setSlotRef(slotIndex, el) {
-  slotRowsRefs[slotIndex] = el;
-  if (!el || slotCellsCache[slotIndex]?.rowEl !== el) slotCellsCache[slotIndex] = null;
-}
-
 function sameCell(a, row, col) {
   return a !== null && a.row === row && a.col === col;
-}
-
-function isEditorActive(row, col) {
-  return row >= 0 && (sameCell(hovered.value, row, col) || sameCell(editing.value, row, col) || sameCell(gestureCell.value, row, col));
 }
 
 function startGesture(row, col) {
@@ -120,7 +142,7 @@ function endGesture(row, col) {
   const active = doc?.activeElement;
   const cellEl = body.value?.querySelector(`[data-table-row="${row}"] [data-table-col="${col}"]`);
   if (!sameCell(editing.value, row, col) || cellEl?.contains(active)) return;
-  if (cellEl && active === doc.body) finishCell(row, col, cellEl);
+  if (cellEl && active === doc.body) finishCell(row, col);
   else editing.value = null;
 }
 
@@ -173,21 +195,120 @@ function cellValue(row, column) {
   return jsonRows.get(row)?.[column];
 }
 
-function onCellEnter(row, col) {
-  if (row < 0) return;
+function isEditableNonBool(row, col) {
+  if (row < 0 || col < 0 || row >= total.value) return false;
   const column = columns.value[col];
-  if (!cellEditable(column) || !types.value[col] || types.value[col] === "bool" || !hasRowData(row)) return;
-  hovered.value = { row, col };
+  return Boolean(cellEditable(column) && types.value[col] && types.value[col] !== "bool" && hasRowData(row));
 }
 
-function onCellLeave(row, col) {
-  if (sameCell(hovered.value, row, col)) hovered.value = null;
+function onBodyPointerMove(event) {
+  if (gestureCell.value) return;
+  const target = event.target;
+  if (target?.closest?.(".table-active-cell")) return;
+  if (target?.closest?.(".table-revert")) {
+    if (hovered.value) hovered.value = null;
+    if (hoverRow.value !== -1) {
+      hoverRow.value = -1;
+      scheduleDraw();
+    }
+    return;
+  }
+  if (target !== body.value) return;
+  const hit = hitTestCell(event.offsetX, event.offsetY, columnLayout.value, RowHeight, total.value);
+  if (!hit) {
+    if (hoverRow.value !== -1) {
+      hoverRow.value = -1;
+      scheduleDraw();
+    }
+    if (hovered.value) hovered.value = null;
+    body.value.style.cursor = "";
+    body.value.removeAttribute("title");
+    return;
+  }
+  if (hoverRow.value !== hit.row) {
+    hoverRow.value = hit.row;
+    scheduleDraw();
+  }
+  if (hit.col < 0) {
+    if (hovered.value) hovered.value = null;
+    body.value.style.cursor = "";
+    body.value.removeAttribute("title");
+    return;
+  }
+  const col = hit.col;
+  const column = columns.value[col];
+  const colType = types.value[col];
+  if (column?.type) body.value.title = column.type;
+  else body.value.removeAttribute("title");
+
+  if (isEditableNonBool(hit.row, col)) {
+    body.value.style.cursor = (colType === "float" || colType === "int") ? "ew-resize" : isColorColumn(col, hit.row) ? "pointer" : "text";
+    if (!sameCell(hovered.value, hit.row, col)) hovered.value = { row: hit.row, col };
+  } else {
+    body.value.style.cursor = (cellEditable(column) && colType === "bool" && hasRowData(hit.row)) ? "pointer" : "";
+    if (hovered.value) hovered.value = null;
+  }
+}
+
+function onBodyPointerLeave(event) {
+  if (gestureCell.value) return;
+  if (event.relatedTarget && body.value?.contains(event.relatedTarget)) return;
+  if (hoverRow.value !== -1) {
+    hoverRow.value = -1;
+    scheduleDraw();
+  }
+  if (hovered.value) hovered.value = null;
+  if (body.value) {
+    body.value.style.cursor = "";
+    body.value.removeAttribute("title");
+  }
+}
+
+function focusAnchorCell(row, col) {
+  pendingAnchorRow.value = row;
+  void nextTick(() => {
+    const selector = col >= 0
+      ? `.table-row-anchor[data-table-row="${row}"] [data-focus-slot="col:${col}"]`
+      : `.table-row-anchor[data-table-row="${row}"]`;
+    const el = body.value?.querySelector(selector);
+    el?.focus({ preventScroll: true });
+    pendingAnchorRow.value = null;
+  });
+}
+
+function focusActiveControl(col, openPalette = false) {
+  void nextTick(() => {
+    const cellEl = body.value?.querySelector(`.table-active-cell[data-table-col="${col}"]`);
+    const control = cellEl?.querySelector(openPalette ? "button.swatch" : 'input:not([type="hidden"]), button:not(.swatch)');
+    if (!control) return;
+    control.dataset.focusSlot = cellFocusSlot(col, control);
+    control.focus({ preventScroll: true });
+    if (openPalette) control.click();
+    else control.select?.();
+  });
+}
+
+function onBodyClick(event) {
+  if (event.target !== body.value) return;
+  const hit = hitTestCell(event.offsetX, event.offsetY, columnLayout.value, RowHeight, total.value);
+  if (!hit || hit.col < 0) return;
+  const { row, col } = hit;
+  const column = columns.value[col];
+  if (cellEditable(column) && types.value[col] === "bool" && hasRowData(row)) {
+    void commit(row, col, !Boolean(cellValue(row, col)));
+    focusAnchorCell(row, col);
+    return;
+  }
+  if (isEditableNonBool(row, col)) {
+    editing.value = { row, col };
+    focusActiveControl(col, false);
+    return;
+  }
+  focusAnchorCell(row, col);
 }
 
 function onCellPointerDown(row, col) {
-  if (row < 0) return;
-  const column = columns.value[col];
-  if (!cellEditable(column) || !types.value[col] || types.value[col] === "bool" || !hasRowData(row)) return;
+  if (!isEditableNonBool(row, col)) return;
   editing.value = { row, col };
 }
 
@@ -210,19 +331,13 @@ function onCellFocusOut(event, row, col) {
 
 function activateCell(row, col, triggerEl) {
   if (row < 0) return;
+  const column = columns.value[col];
+  if (!cellEditable(column) || !types.value[col] || types.value[col] === "bool" || !hasRowData(row)) return;
   const openPalette = triggerEl.matches(".table-color-trigger");
   const rowEl = triggerEl?.closest?.("[data-table-row]");
   if (rowEl && triggerEl?.ownerDocument?.activeElement === triggerEl) rowEl.focus({ preventScroll: true });
   editing.value = { row, col };
-  void nextTick(() => {
-    const cellEl = body.value?.querySelector(`[data-table-row="${row}"] [data-table-col="${col}"]`);
-    const control = cellEl?.querySelector(openPalette ? "button.swatch" : 'input:not([type="hidden"]), button:not(.swatch)');
-    if (!control) return;
-    control.dataset.focusSlot = cellFocusSlot(col, control);
-    control.focus({ preventScroll: true });
-    if (openPalette) control.click();
-    else control.select?.();
-  });
+  focusActiveControl(col, openPalette);
 }
 
 function onCellButtonKeydown(event, row, col) {
@@ -233,17 +348,14 @@ function onCellButtonKeydown(event, row, col) {
   activateCell(row, col, event.currentTarget);
 }
 
-function finishCell(row, col, cellEl) {
-  const rowEl = cellEl.closest("[data-table-row]");
-  if (!rowEl) return;
-  // Moving focus commits the input via blur before its editor is replaced.
-  rowEl.focus({ preventScroll: true });
+function finishCell(row, col) {
+  const anchorEl = body.value?.querySelector(`.table-row-anchor[data-table-row="${row}"]`);
+  // Moving focus off the input commits the draft via blur before its editor is unmounted.
+  if (anchorEl) anchorEl.focus({ preventScroll: true });
+  else body.value?.ownerDocument?.activeElement?.blur?.();
   editing.value = null;
   if (sameCell(hovered.value, row, col)) hovered.value = null;
-  void nextTick(() => {
-    if (rowEl.dataset.tableRow !== String(row) || rowEl.ownerDocument.activeElement !== rowEl) return;
-    cellEl.querySelector(".table-cell-value")?.focus({ preventScroll: true });
-  });
+  focusAnchorCell(row, col);
 }
 
 function onCellEditorKeydown(event, row, col) {
@@ -251,7 +363,33 @@ function onCellEditorKeydown(event, row, col) {
   if (!sameCell(editing.value, row, col)) return;
   event.preventDefault();
   event.stopPropagation();
-  finishCell(row, col, event.currentTarget);
+  finishCell(row, col);
+}
+
+function onCellEditorEscape(event, row, col) {
+  if (!sameCell(editing.value, row, col)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  editing.value = null;
+  if (sameCell(hovered.value, row, col)) hovered.value = null;
+  focusAnchorCell(row, col);
+}
+
+function onAnchorFocusIn(event) {
+  if (hovered.value) hovered.value = null;
+  const wholeRow = event.target === event.currentTarget;
+  if (anchorRowFocused.value !== wholeRow) {
+    anchorRowFocused.value = wholeRow;
+    scheduleDraw();
+  }
+}
+
+function onAnchorFocusOut(event) {
+  if (event.currentTarget?.contains(event.relatedTarget)) return;
+  if (anchorRowFocused.value) {
+    anchorRowFocused.value = false;
+    scheduleDraw();
+  }
 }
 
 function rowOverrides(row) {
@@ -286,12 +424,12 @@ async function revert(row) {
     previewRow.value = null;
     error.value = null;
     if (!streamSupported) await load();
+    else scheduleDraw();
   } catch (failure) {
     error.value = { row, column: 0, message: failure.message };
   }
 }
 
-const ColumnGap = 3; // px, as in the stylesheet
 const indexWidth = computed(() => {
   const digits = String(Math.max(total.value - 1, 0));
   const fonts = cachedFonts ?? readFonts();
@@ -307,23 +445,59 @@ const contentWidth = computed(() => {
 const gridColumns = computed(() =>
   [`${indexWidth.value}px`, ...columns.value.map((_, c) => `${widths.value[c] ?? 64}px`)].join(" "));
 
-// Fixed reusable pool indexed by `slotIndex`: existing visible rows stay anchored to their slot index `row % regularCount`
-// so scrolling only repositions the recycled slot(s) instead of shifting or remounting DOM nodes.
-const slotRows = computed(() => {
-  const slots = Math.max(poolSize.value, 0);
-  const result = new Array(slots).fill(-1);
-  if (slots === 0 || total.value <= 0) return result;
-  const regular = Math.max(1, slots - 1);
-  const end = Math.min(total.value, start.value + count.value);
-  const maxVisible = Math.min(end, start.value + regular);
-  for (let row = start.value; row < maxVisible; ++row) {
-    result[row % regular] = row;
+const tableTheme = computed(() => {
+  // Re-read theme tokens whenever stylesheet or palette changes.
+  void themeVersion.value;
+  void client.state.styleFile;
+  if (cachedTableTheme) return cachedTableTheme;
+  if (!probeField.value || !probeReadonly.value || !probeIndex.value || !probeTokens.value) return null;
+  cachedTableTheme = readTableTheme(
+    { field: probeField.value, readonly: probeReadonly.value, index: probeIndex.value, tokens: probeTokens.value },
+    ensureContext(probe.value),
+  );
+  return cachedTableTheme;
+});
+
+const columnLayout = computed(() => {
+  const colWidths = columns.value.map((_, c) => widths.value[c] ?? 64);
+  const gutterPx = tableTheme.value?.gutterPx ?? 34;
+  const paddingInlinePx = tableTheme.value?.paddingInlinePx ?? 16;
+  return computeColumnLayout(gutterPx, indexWidth.value, colWidths, ColumnGap, paddingInlinePx);
+});
+
+const anchorRow = computed(() => {
+  const candidate = pendingAnchorRow.value ?? props.focused ?? props.tabStop;
+  if (candidate == null || candidate < 0 || candidate >= total.value) return null;
+  return candidate;
+});
+watch(() => props.focused, () => {
+  pendingAnchorRow.value = null;
+  if (anchorRowFocused.value) scheduleDraw();
+});
+
+const activeOverlay = computed(() => {
+  const cell = editing.value ?? gestureCell.value ?? hovered.value;
+  if (!cell) return null;
+  const { row, col } = cell;
+  if (!isEditableNonBool(row, col)) return null;
+  const layout = columnLayout.value;
+  if (col >= layout.colLefts.length) return null;
+  const left = layout.colLefts[col];
+  const width = layout.colRights[col] - left;
+  return { row, col, column: columns.value[col], type: types.value[col], left, width };
+});
+
+const visibleOverriddenRows = computed(() => {
+  if (!overrides.available || total.value <= 0) return [];
+  const tableMap = overrides.tables.get(props.node);
+  if (!tableMap || !tableMap.size) return [];
+  const from = start.value;
+  const to = Math.min(total.value - 1, start.value + count.value);
+  const rows = [];
+  for (const row of tableMap.keys()) {
+    if (row >= from && row <= to) rows.push(row);
   }
-  if (slots > 1 && props.focused != null && props.focused >= 0 && props.focused < total.value &&
-      (props.focused < start.value || props.focused >= maxVisible)) {
-    result[regular] = props.focused;
-  }
-  return result;
+  return rows;
 });
 
 // Cache font strings once instead of calling getComputedStyle per cell on every refresh/scroll frame.
@@ -426,63 +600,90 @@ function growFromBinary(decoded) {
   if (next.some((width, c) => width !== current[c])) widths.value = next;
 }
 
-function setNodeText(el, text) {
-  const firstChild = el.firstChild;
-  if (firstChild && firstChild.nodeType === 3 && !firstChild.nextSibling) {
-    if (firstChild.nodeValue !== text) firstChild.nodeValue = text;
-  } else if (el.textContent !== text) {
-    el.textContent = text;
+function drawNow() {
+  if (drawRaf) {
+    cancelAnimationFrame(drawRaf);
+    drawRaf = 0;
   }
-}
+  if (!alive || !canvasEl.value || !scroller) return;
+  renderer ??= createTableCanvasRenderer(canvasEl.value);
+  const theme = tableTheme.value;
+  const layout = columnLayout.value;
+  if (!theme || !layout) return;
 
-function getSlotCells(slotIndex, rowEl, colCount) {
-  const cached = slotCellsCache[slotIndex];
-  if (cached && cached.rowEl === rowEl && cached.colCount === colCount) return cached.cells;
-  const cells = new Array(colCount);
-  const children = rowEl.children;
-  for (let i = 0; i < children.length; ++i) {
-    const child = children[i];
-    const colAttr = child.dataset?.tableCol;
-    if (colAttr !== undefined) cells[Number(colAttr)] = child;
+  const scrollerH = lastScrollerHeight > 0 ? lastScrollerHeight : scroller.clientHeight;
+  const scrollerW = lastScrollerWidth > 0 ? lastScrollerWidth : scroller.clientWidth;
+
+  if (bodyOffsetTop < 0 && body.value) {
+    lastScrollTop = scroller.scrollTop;
+    lastScrollLeft = scroller.scrollLeft;
+    bodyOffsetTop = body.value.getBoundingClientRect().top - scroller.getBoundingClientRect().top + lastScrollTop;
   }
-  slotCellsCache[slotIndex] = { rowEl, colCount, cells };
-  return cells;
-}
 
-// Update idle DOM cells directly inside each pooled row element to avoid reactive Vue churn at 60 Hz.
-function syncSlotDom(slotIndex) {
-  const rowEl = slotRowsRefs[slotIndex];
-  const row = slotRows.value[slotIndex];
-  if (!rowEl || row == null || row < 0 || row >= total.value) return;
-  const colTypes = types.value;
-  const cols = columns.value;
-  const cells = getSlotCells(slotIndex, rowEl, cols.length);
-
-  for (let c = 0; c < cols.length; ++c) {
-    if (!cols[c]?.readable || isEditorActive(row, c)) continue;
-    const cellEl = cells[c];
-    const first = cellEl?.firstElementChild;
-    if (!first) continue;
-    const val = cellValue(row, c);
-    const colType = colTypes[c];
-    if (first.type === "checkbox") {
-      const checked = Boolean(val);
-      if (first.checked !== checked) first.checked = checked;
-    } else if (first.classList.contains("color")) {
-      const swatch = first.firstElementChild;
-      const btn = swatch?.nextElementSibling;
-      const color = hexColor(val) ?? "";
-      if (swatch && swatch.style.background !== color) swatch.style.background = color;
-      if (swatch && swatch.title !== color) swatch.title = color;
-      if (btn) setNodeText(btn, val ?? "");
-    } else {
-      setNodeText(first, val === undefined ? "" : formatValue(val, colType));
+  const { wrapHeight: effectiveWrapH, canvasOffsetY, firstRow, lastRow } = computeCanvasWindow(
+    total.value,
+    RowHeight,
+    scrollerH,
+    lastScrollTop,
+    bodyOffsetTop,
+    CanvasOverscan,
+    CanvasQuant,
+  );
+  const fullMode = layout.totalWidth <= MaxFullCanvasWidth;
+  const drawOffsetX = fullMode ? 0 : Math.max(0, Math.min(Math.max(0, layout.totalWidth - scrollerW), lastScrollLeft));
+  const wrapEl = canvasWrapEl.value;
+  if (wrapEl) {
+    const nextW = fullMode ? "100%" : `${Math.ceil(Math.min(Math.max(1, layout.totalWidth - drawOffsetX), scrollerW + 64))}px`;
+    if (lastWrapH !== effectiveWrapH) {
+      lastWrapH = effectiveWrapH;
+      wrapEl.style.height = `${effectiveWrapH}px`;
+    }
+    if (lastWrapW !== nextW) {
+      lastWrapW = nextW;
+      wrapEl.style.width = nextW;
+    }
+    if (lastWrapX !== drawOffsetX || lastWrapY !== canvasOffsetY) {
+      lastWrapX = drawOffsetX;
+      lastWrapY = canvasOffsetY;
+      wrapEl.style.transform = (drawOffsetX || canvasOffsetY) ? `translate(${drawOffsetX}px, ${canvasOffsetY}px)` : "";
     }
   }
+  const overlay = activeOverlay.value;
+  const dpr = canvasEl.value.ownerDocument.defaultView?.devicePixelRatio || 1;
+
+  renderer.draw({
+    total: total.value,
+    rowHeight: RowHeight,
+    canvasOffsetY,
+    drawOffsetX,
+    visibleHeight: Math.max(1, effectiveWrapH),
+    visibleWidth: Math.max(1, scrollerW),
+    scrollLeft: lastScrollLeft,
+    firstRow,
+    lastRow,
+    layout,
+    columns: columns.value,
+    colTypes: types.value,
+    editableFlags: editableFlags.value,
+    hasData: hasData.value,
+    theme,
+    dpr,
+    hoverRow: hoverRow.value,
+    focusedRow: anchorRowFocused.value && anchorRow.value !== null ? anchorRow.value : -1,
+    activeOverlayCell: overlay ? { row: overlay.row, col: overlay.col } : null,
+    error: error.value,
+    previewRow: previewRow.value,
+    readCell: cellValue,
+    isPreview,
+    isColorColumn,
+    formatValue,
+    hexColor,
+  });
 }
 
-function syncAllSlots() {
-  for (let i = 0; i < slotRowsRefs.length; ++i) syncSlotDom(i);
+function scheduleDraw() {
+  if (!alive || drawRaf) return;
+  drawRaf = requestAnimationFrame(drawNow);
 }
 
 function uiTypeForBinary(kind) {
@@ -603,33 +804,15 @@ function applyPendingBinary() {
   if (!decoded) return;
   latestBinary = decoded;
 
-  let structural = false;
-  if (total.value !== decoded.totalRows) {
-    total.value = decoded.totalRows;
-    structural = true;
-  }
-  if (colKinds.value.length !== decoded.colTypes.length) {
-    colKinds.value = Array.from(decoded.colTypes);
-    structural = true;
-  }
-  if (types.value.length !== decoded.colTypes.length) {
-    types.value = Array.from(decoded.colTypes, uiTypeForBinary);
-    structural = true;
-  }
-  if (!hasData.value) {
-    hasData.value = true;
-    structural = true;
-  }
+  const wasEmpty = total.value === 0;
+  if (total.value !== decoded.totalRows) total.value = decoded.totalRows;
+  if (wasEmpty && total.value > 0) void nextTick(() => { bodyOffsetTop = -1; });
+  if (colKinds.value.length !== decoded.colTypes.length) colKinds.value = Array.from(decoded.colTypes);
+  if (types.value.length !== decoded.colTypes.length) types.value = Array.from(decoded.colTypes, uiTypeForBinary);
+  if (!hasData.value) hasData.value = true;
+  if (widths.value.length < decoded.colTypes.length) growFromBinary(decoded);
 
-  if (widths.value.length < decoded.colTypes.length) {
-    growFromBinary(decoded);
-  }
-
-  if (structural) {
-    void nextTick(syncAllSlots);
-  } else {
-    syncAllSlots();
-  }
+  drawNow();
 }
 
 function findScroller(element) {
@@ -641,15 +824,22 @@ function findScroller(element) {
 }
 
 // The rows of the view from where the body is in the panel.
-function measure() {
+function measure(knownHeight) {
   if (!body.value || !scroller) return;
-  const top = body.value.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  const scrollerHeight = knownHeight ?? scroller.clientHeight;
+  if (bodyOffsetTop < 0) {
+    lastScrollTop = scroller.scrollTop;
+    lastScrollLeft = scroller.scrollLeft;
+    bodyOffsetTop = body.value.getBoundingClientRect().top - scroller.getBoundingClientRect().top + lastScrollTop;
+  }
+  const top = bodyOffsetTop - lastScrollTop;
   const first = Math.max(0, Math.floor(-top / RowHeight));
+  const neededVisible = Math.max(1, Math.ceil(scrollerHeight / RowHeight));
   start.value = Math.max(0, first - Overscan);
-  const nextCount = Math.ceil(scroller.clientHeight / RowHeight) + 2 * Overscan;
-  count.value = nextCount;
-  const neededPool = Math.max(nextCount, 1) + 1;
-  if (poolSize.value < neededPool) poolSize.value = Math.ceil(neededPool / PoolStep) * PoolStep;
+  const desiredCount = neededVisible + 2 * Overscan;
+  if (count.value === 0 || count.value < neededVisible + Overscan || count.value > neededVisible + 3 * Overscan) {
+    count.value = desiredCount;
+  }
 }
 
 function configureStream() {
@@ -708,8 +898,10 @@ function openStream() {
   });
 }
 
-function requestLoad(force = true) {
-  measure();
+function requestLoad(force = true, knownHeight, immediateDraw = false) {
+  measure(knownHeight);
+  if (immediateDraw) drawNow();
+  else scheduleDraw();
   if (streamSupported) {
     configureStream();
     return;
@@ -734,12 +926,14 @@ async function load() {
     if (request !== latest) return;
     loadedStart = reqStart;
     loadedCount = count.value;
+    const wasEmpty = total.value === 0;
     total.value = window.total;
+    if (wasEmpty && total.value > 0) void nextTick(() => { bodyOffsetTop = -1; });
     if (window.types?.length) types.value = window.types;
     jsonRows = new Map(window.rows.map((row, index) => [reqStart + index, row]));
     hasData.value = true;
     grow(window.rows);
-    void nextTick(syncAllSlots);
+    scheduleDraw();
   } catch (failure) {
     if (request === latest) error.value = { message: failure.message };
   } finally {
@@ -764,23 +958,41 @@ async function commit(row, column, value) {
     error.value = { row, column, message: failure.message };
   }
   if (!streamSupported) await load();
+  else scheduleDraw();
 }
 
 watch(total, (rows) => emit("rows", rows), { immediate: true });
-watch([slotRows, types, hasData, columns, previewRow, editing, hovered, gestureCell], syncAllSlots, { flush: "post" });
+watch([widths, columns, types, hasData, previewRow, activeOverlay, error], () => scheduleDraw(), { flush: "post" });
+watch([() => themeVersion.value, () => client.state.styleFile], () => {
+  cachedFonts = null;
+  cachedTableTheme = null;
+  bodyOffsetTop = -1;
+  void nextTick(scheduleDraw);
+});
 
 let animation = 0;
-function onScroll() {
+let pendingHeight;
+function onScroll(knownHeight) {
+  if (knownHeight !== undefined) pendingHeight = knownHeight;
   if (animation) return;
   animation = requestAnimationFrame(() => {
     animation = 0;
-    requestLoad(false);
+    const h = pendingHeight;
+    pendingHeight = undefined;
+    requestLoad(false, h, true);
   });
 }
 
 function onInspectorScroll() {
-  if (lastScrollTop === scroller.scrollTop) return;
-  lastScrollTop = scroller.scrollTop;
+  const nextTop = scroller.scrollTop;
+  const nextLeft = scroller.scrollLeft;
+  if (lastScrollTop === nextTop && lastScrollLeft === nextLeft) return;
+  lastScrollTop = nextTop;
+  lastScrollLeft = nextLeft;
+  if (!editing.value && !gestureCell.value) {
+    if (hovered.value) hovered.value = null;
+    if (hoverRow.value !== -1) hoverRow.value = -1;
+  }
   onScroll();
 }
 
@@ -796,12 +1008,21 @@ watch(() => props.node, () => {
   loadedCount = -1;
   configuredStart = -1;
   configuredCount = -1;
+  lastWrapX = 0;
+  lastWrapY = 0;
+  lastWrapH = -1;
+  lastWrapW = "";
+  bodyOffsetTop = -1;
   cachedFonts = null;
   latestBinary = null;
   pendingBinary = null;
   if (binaryRaf) {
     cancelAnimationFrame(binaryRaf);
     binaryRaf = 0;
+  }
+  if (drawRaf) {
+    cancelAnimationFrame(drawRaf);
+    drawRaf = 0;
   }
   jsonRows = new Map();
   hasData.value = false;
@@ -811,27 +1032,40 @@ watch(() => props.node, () => {
   total.value = 0;
   error.value = null;
   previewRow.value = null;
+  hoverRow.value = -1;
+  pendingAnchorRow.value = null;
+  anchorRowFocused.value = false;
   hovered.value = null;
   editing.value = null;
   gestureCell.value = null;
   editGesture = null;
   openStream();
 });
-watch(() => client.state.styleFile, () => {
-  cachedFonts = null;
-});
 onMounted(() => {
   scroller = findScroller(frame.value);
   lastScrollerHeight = scroller?.clientHeight ?? -1;
+  lastScrollerWidth = scroller?.clientWidth ?? -1;
   lastScrollTop = scroller?.scrollTop ?? 0;
+  lastScrollLeft = scroller?.scrollLeft ?? 0;
   scroller?.addEventListener("scroll", onInspectorScroll, { passive: true });
   const Observer = body.value?.ownerDocument.defaultView.ResizeObserver;
   if (Observer && scroller) {
     resize = new Observer((entries) => {
-      const nextHeight = Math.round(entries[0]?.contentRect.height ?? scroller.clientHeight);
-      if (nextHeight === lastScrollerHeight) return;
+      const rect = entries[0]?.contentRect;
+      const nextHeight = Math.round(rect?.height ?? scroller.clientHeight);
+      const nextWidth = Math.round(rect?.width ?? scroller.clientWidth);
+      const widthChanged = nextWidth !== lastScrollerWidth;
+      const heightChanged = nextHeight !== lastScrollerHeight;
+      if (!widthChanged && !heightChanged) return;
+      // ResizeObserver fires with clean layout; read scroll & offset here so rAF never forces a reflow.
+      lastScrollTop = scroller.scrollTop;
+      lastScrollLeft = scroller.scrollLeft;
+      if ((widthChanged || bodyOffsetTop < 0) && body.value) {
+        bodyOffsetTop = body.value.getBoundingClientRect().top - scroller.getBoundingClientRect().top + lastScrollTop;
+      }
+      lastScrollerWidth = nextWidth;
       lastScrollerHeight = nextHeight;
-      onScroll();
+      onScroll(nextHeight);
     });
     resize.observe(scroller);
   }
@@ -875,9 +1109,9 @@ onBeforeUnmount(() => {
   resize?.disconnect();
   if (animation) cancelAnimationFrame(animation);
   if (binaryRaf) cancelAnimationFrame(binaryRaf);
+  if (drawRaf) cancelAnimationFrame(drawRaf);
   if (hzProbeRaf) (body.value?.ownerDocument.defaultView ?? window).cancelAnimationFrame(hzProbeRaf);
-  slotRowsRefs.length = 0;
-  slotCellsCache.length = 0;
+  renderer = null;
 });
 </script>
 
@@ -898,6 +1132,10 @@ onBeforeUnmount(() => {
     </div>
     <input ref="probe" class="table-probe" type="text" tabindex="-1" aria-hidden="true" />
     <span ref="probeLabel" class="table-column table-probe" aria-hidden="true" />
+    <input ref="probeField" class="table-theme-probe" type="text" tabindex="-1" aria-hidden="true" />
+    <span ref="probeReadonly" class="table-cell-value readonly table-theme-probe" aria-hidden="true" />
+    <span ref="probeIndex" class="table-index table-theme-probe" aria-hidden="true" />
+    <span ref="probeTokens" class="table-probe-tokens table-theme-probe" aria-hidden="true" />
     <div class="table-head-frame" :style="{ width: contentWidth }">
       <div class="table-grid table-head" :style="{ gridTemplateColumns: gridColumns }">
         <span class="table-index">#</span>
@@ -905,86 +1143,78 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div ref="frame" class="table-frame" :style="{ width: contentWidth }">
-      <div ref="body" class="table-body" :style="{ height: `${total * RowHeight}px` }">
+      <div
+        ref="body"
+        class="table-body"
+        :style="{ height: `${total * RowHeight}px` }"
+        @pointermove="onBodyPointerMove"
+        @pointerleave="onBodyPointerLeave"
+        @click="onBodyClick"
+      >
+        <div ref="canvasWrapEl" class="table-canvas-wrap">
+          <canvas ref="canvasEl" class="table-canvas" />
+        </div>
+        <button
+          v-for="row in visibleOverriddenRows"
+          :key="`rev-${row}`"
+          type="button"
+          class="revert table-revert wgui-ghost-btn"
+          data-focus-slot="revert"
+          :title="revertTitle(row)"
+          :aria-label="revertTitle(row)"
+          :style="{ top: `${row * RowHeight + RowHeight / 2}px` }"
+          @pointerenter="previewRow = row"
+          @pointerleave="previewRow = previewRow === row ? null : previewRow"
+          @focus="previewRow = row"
+          @blur="previewRow = previewRow === row ? null : previewRow"
+          @click="revert(row)"
+        >
+          ↺
+        </button>
         <div
-          v-for="(row, slotIndex) in slotRows"
-          :key="slotIndex"
-          :ref="(el) => setSlotRef(slotIndex, el)"
-          v-show="row >= 0 && row < total"
-          class="table-grid table-row wgui-row"
-          :data-table-row="row >= 0 ? row : undefined"
-          :tabindex="row >= 0 && tabStop === row ? 0 : -1"
+          v-if="anchorRow !== null"
+          class="table-grid table-row table-row-anchor wgui-row"
+          :data-table-row="anchorRow"
+          :tabindex="tabStop === anchorRow ? 0 : -1"
           :style="{
             gridTemplateColumns: gridColumns,
-            transform: `translate3d(0, ${Math.max(0, row) * RowHeight}px, 0)`,
+            transform: `translateY(${anchorRow * RowHeight}px)`,
             height: `${RowHeight}px`,
           }"
+          @focusin="onAnchorFocusIn"
+          @focusout="onAnchorFocusOut"
         >
-          <button
-            v-if="overrides.available && rowOverrides(row)"
-            type="button"
-            class="revert table-revert wgui-ghost-btn"
-            data-focus-slot="revert"
-            :title="revertTitle(row)"
-            :aria-label="revertTitle(row)"
-            @pointerenter="previewRow = row"
-            @pointerleave="previewRow = previewRow === row ? null : previewRow"
-            @focus="previewRow = row"
-            @blur="previewRow = previewRow === row ? null : previewRow"
-            @click="revert(row)"
-          >
-            ↺
-          </button>
-          <span class="table-index">{{ row >= 0 ? row : "" }}</span>
+          <span class="table-index" />
           <div
             v-for="(column, c) in columns"
             :key="column.name"
             class="table-cell"
             :data-table-col="c"
-            :class="{ invalid: error?.row === row && error?.column === c, 'revert-preview': isPreview(row, c) }"
-            @pointerenter="onCellEnter(row, c)"
-            @pointerleave="onCellLeave(row, c)"
-            @pointerdown.capture="onCellPointerDown(row, c)"
-            @focusin="onCellFocusIn($event, row, c)"
-            @focusout="onCellFocusOut($event, row, c)"
-            @keydown.capture="onCellEditorKeydown($event, row, c)"
           >
-            <span v-if="!column.readable" class="readonly" :title="t('table.no_value', { type: column.type })">—</span>
-            <span v-else-if="!hasData" class="readonly" />
+            <span v-if="!column.readable || !hasData" class="readonly" />
             <input
               v-else-if="cellEditable(column) && types[c] === 'bool'"
               type="checkbox"
+              :checked="Boolean(cellValue(anchorRow, c))"
               :data-focus-slot="`col:${c}`"
               :title="column.type"
-              @change="commit(row, c, $event.target.checked)"
+              @change="commit(anchorRow, c, $event.target.checked)"
             />
-            <ParamEditor
-              v-else-if="cellEditable(column) && types[c] && isEditorActive(row, c)"
-              :type="types[c]"
-              :rules="EmptyRules"
-              :value="cellValue(row, c)"
-              commit-on-release
-              :link-title="column.type"
-              @commit="commit(row, c, $event)"
-              @invalid="error = { row, column: c, message: $event.message }"
-              @gesture-start="startGesture(row, c)"
-              @gesture-end="endGesture(row, c)"
-            />
-            <div v-else-if="cellEditable(column) && isColorColumn(c, row)" class="color" :title="column.type">
+            <div v-else-if="cellEditable(column) && isColorColumn(c, anchorRow)" class="color" :title="column.type">
               <button
                 type="button"
                 class="swatch table-color-trigger"
                 :data-focus-slot="`col:${c}:swatch`"
                 aria-haspopup="dialog"
-                @keydown="onCellButtonKeydown($event, row, c)"
-                @click="activateCell(row, c, $event.currentTarget)"
+                @keydown="onCellButtonKeydown($event, anchorRow, c)"
+                @click="activateCell(anchorRow, c, $event.currentTarget)"
               />
               <button
                 type="button"
                 class="table-cell-value"
                 :data-focus-slot="`col:${c}`"
-                @keydown="onCellButtonKeydown($event, row, c)"
-                @click="activateCell(row, c, $event.currentTarget)"
+                @keydown="onCellButtonKeydown($event, anchorRow, c)"
+                @click="activateCell(anchorRow, c, $event.currentTarget)"
               />
             </div>
             <button
@@ -994,8 +1224,8 @@ onBeforeUnmount(() => {
               :class="{ numeric: types[c] === 'float' || types[c] === 'int' }"
               :data-focus-slot="`col:${c}`"
               :title="column.type"
-              @keydown="onCellButtonKeydown($event, row, c)"
-              @click="activateCell(row, c, $event.currentTarget)"
+              @keydown="onCellButtonKeydown($event, anchorRow, c)"
+              @click="activateCell(anchorRow, c, $event.currentTarget)"
             />
             <button
               v-else
@@ -1003,6 +1233,43 @@ onBeforeUnmount(() => {
               class="table-cell-value readonly"
               :data-focus-slot="`col:${c}`"
               :title="column.type"
+            />
+          </div>
+        </div>
+        <div
+          v-if="activeOverlay"
+          class="table-active-row"
+          :data-table-row="activeOverlay.row"
+          :style="{ transform: `translateY(${activeOverlay.row * RowHeight}px)`, height: `${RowHeight}px` }"
+        >
+          <div
+            class="table-cell table-active-cell"
+            :data-table-col="activeOverlay.col"
+            :class="{
+              invalid: error?.row === activeOverlay.row && error?.column === activeOverlay.col,
+              'revert-preview': isPreview(activeOverlay.row, activeOverlay.col),
+            }"
+            :style="{
+              transform: `translateX(${activeOverlay.left}px)`,
+              width: `${activeOverlay.width}px`,
+              height: `${RowHeight}px`,
+            }"
+            @pointerdown.capture="onCellPointerDown(activeOverlay.row, activeOverlay.col)"
+            @focusin="onCellFocusIn($event, activeOverlay.row, activeOverlay.col)"
+            @focusout="onCellFocusOut($event, activeOverlay.row, activeOverlay.col)"
+            @keydown.capture="onCellEditorKeydown($event, activeOverlay.row, activeOverlay.col)"
+            @keydown.esc="onCellEditorEscape($event, activeOverlay.row, activeOverlay.col)"
+          >
+            <ParamEditor
+              :type="activeOverlay.type"
+              :rules="EmptyRules"
+              :value="cellValue(activeOverlay.row, activeOverlay.col)"
+              commit-on-release
+              :link-title="activeOverlay.column.type"
+              @commit="commit(activeOverlay.row, activeOverlay.col, $event)"
+              @invalid="error = { row: activeOverlay.row, column: activeOverlay.col, message: $event.message }"
+              @gesture-start="startGesture(activeOverlay.row, activeOverlay.col)"
+              @gesture-end="endGesture(activeOverlay.row, activeOverlay.col)"
             />
           </div>
         </div>
