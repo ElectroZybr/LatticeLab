@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 4174 --strictPort",
     "build": "vite build",
-    "panels": "vite build --config panels.vite.js",
+    "panels": "node scripts/check-panels.mjs --env && vite build --config panels.vite.js",
+    "check:panels": "node scripts/check-panels.mjs",
     "test": "node --test tests/ packages/*/tests/",
     "preview": "vite preview --host 127.0.0.1 --port 4174 --strictPort"
   },

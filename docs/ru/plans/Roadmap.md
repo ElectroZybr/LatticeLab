@@ -59,6 +59,13 @@
 
 ## Готово
 
-- [x] [Проверка параметров](Infrastructure.md#проверка-параметров) — правила и свои сеттеры в ядре, отказ с подробностями в CLI и Serializer
-- [x] [Тесты](Infrastructure.md#тесты) — один фреймворк lattice-test для ядра, библиотек и LatticeLab
+- [x] Проверка параметров — правила и свои сеттеры в ядре, отказ с подробностями в CLI и Serializer
+- [x] Тесты — один фреймворк lattice-test для ядра, библиотек и LatticeLab
 - [x] Документация — правила, архитектура, антипаттерны, сборка; тонкий `AGENTS.md`
+
+## Модульные TODO
+
+Локальные задачи модулей вынесены из общих планов рядом с кодом:
+
+- `libs/`: [transfer](../../../libs/transfer/TODO.md), [data](../../../libs/data/TODO.md), [wgpu](../../../libs/wgpu/TODO.md), [parallel](../../../libs/parallel/TODO.md), [control](../../../libs/control/TODO.md), [fabric](../../../libs/fabric/TODO.md), [geometry](../../../libs/geometry/TODO.md), [boundaries](../../../libs/boundaries/TODO.md), [forcefields](../../../libs/forcefields/TODO.md)
+- `packages/`: [wgui](../../../packages/wgui/TODO.md), [graphics](../../../packages/graphics/TODO.md), [cli](../../../packages/cli/TODO.md), [nodes](../../../packages/nodes/TODO.md), [nodes-wgui](../../../packages/nodes-wgui/TODO.md), [classicmd](../../../packages/classicmd/TODO.md), [serialization](../../../packages/serialization/TODO.md), [telemetry](../../../packages/telemetry/TODO.md)
