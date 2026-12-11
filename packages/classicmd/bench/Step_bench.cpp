@@ -1,8 +1,8 @@
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
 #include <Lattice/kernel/PipelineAPI.hpp>
-#include <boundaries/Shape.hpp>
 #include <boundariescpu/Stages.hpp>
+#include <geometry/Shape.hpp>
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
 #include <integrators/Stages.hpp>
@@ -36,7 +36,7 @@ struct Region {
     Inline executor;
     Transfer::Cpu::Domain memory{{1}, executor};
     ClassicMD::Atoms atoms;
-    Boundaries::Cpu::Domain domain{Boundaries::Shape::sphere(1.5f)};
+    Boundaries::Cpu::Domain domain{Geometry::Shape::sphere(1.5f)};
 };
 
 /// The step by the program: the stages over the fields of `Parts` parts.

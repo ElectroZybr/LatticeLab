@@ -1,7 +1,5 @@
 #pragma once
 
-#include <boundaries/Program.hpp>
-#include <boundaries/Space.hpp>
 #include <geometry/ShapeSource.hpp>
 
 namespace Boundaries {

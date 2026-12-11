@@ -1,22 +1,17 @@
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <cstdint>
-#include <ctime>
 #include <filesystem>
 #include <format>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <Lattice/Composition.hpp>
-#include <Lattice/kernel/PipelineAPI.hpp>
-#include <Lattice/kernel/ServiceAPI.hpp>
 #include <capture/ImageWriter.hpp>
 #include <capture/VideoRecorder.hpp>
 #include <graphics/FrameCapture.hpp>
@@ -31,6 +26,18 @@ constexpr int64_t DefaultWidth = 1920;
 constexpr int64_t DefaultHeight = 1080;
 constexpr int64_t MaxDimension = 16384;
 
+struct CameraEntry {
+    std::string name;
+    Camera* camera = nullptr;
+};
+
+struct ViewportEntry {
+    std::string path;
+    std::string name;
+    std::string parentName;
+    Viewport* viewport = nullptr;
+};
+
 std::string joinNames(const std::vector<std::string>& names) {
     std::string out;
     for (size_t i = 0; i < names.size(); ++i) {
@@ -40,18 +47,17 @@ std::string joinNames(const std::vector<std::string>& names) {
     return out;
 }
 
+std::string parentSegment(std::string_view path) {
+    const auto last = path.rfind('/');
+    if (last == std::string_view::npos || last == 0) return {};
+    const auto prefix = path.substr(0, last);
+    const auto prev = prefix.rfind('/');
+    return std::string(prev == std::string_view::npos ? prefix : prefix.substr(prev + 1));
+}
+
 std::string timestampSuffix() {
-    const auto now = std::chrono::system_clock::now();
-    const std::time_t raw = std::chrono::system_clock::to_time_t(now);
-    std::tm tm{};
-#if defined(_WIN32)
-    localtime_s(&tm, &raw);
-#else
-    localtime_r(&raw, &tm);
-#endif
-    char buf[32];
-    if (std::strftime(buf, sizeof(buf), "%Y%m%d_%H%M%S", &tm) == 0) return "capture";
-    return buf;
+    const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+    return std::format("{:%Y%m%d_%H%M%S}", std::chrono::current_zone()->to_local(now));
 }
 
 std::filesystem::path resolveCapturePath(const std::optional<std::string>& requestedPath, std::string_view dir,
@@ -66,82 +72,52 @@ std::filesystem::path resolveCapturePath(const std::optional<std::string>& reque
     return out;
 }
 
-Scene* resolveActiveScene(Lattice::NodeSystem& runtime, Lattice::NodeId sceneNode) {
-    const auto* node = runtime.registry.get(sceneNode);
-    if (!node || node->state != Lattice::NodeState::Active) return nullptr;
-    return static_cast<Scene*>(runtime.factory.resolve(sceneNode, runtime.blueprints.id<Scene>()));
-}
-
-Camera& resolveSceneCamera(Lattice::NodeSystem& runtime, Lattice::NodeId sceneNode, const std::string& requestedName) {
-    const auto cameraType = runtime.blueprints.id<Camera>();
-    std::vector<std::pair<std::string, Camera*>> cameras;
-    std::vector<std::string> names;
-    for (const auto childId : runtime.registry.children(sceneNode)) {
-        const auto& child = runtime.registry.require(childId);
-        if (child.state != Lattice::NodeState::Active || child.type() != cameraType) continue;
-        auto* camera = static_cast<Camera*>(runtime.factory.resolve(childId, cameraType));
-        if (!camera) continue;
-        cameras.emplace_back(child.name, camera);
-        names.push_back(child.name);
-    }
-
+Camera& resolveCamera(const std::vector<CameraEntry>& cameras, const std::vector<ViewportEntry>& viewports,
+                      std::string_view requestedName) {
     if (cameras.empty()) throw std::runtime_error("Scene has no cameras");
 
+    std::vector<std::string> names;
+    names.reserve(cameras.size());
+    for (const auto& entry : cameras) names.push_back(entry.name);
+
     if (!requestedName.empty()) {
-        for (const auto& [name, camera] : cameras)
-            if (name == requestedName) return *camera;
+        for (const auto& entry : cameras)
+            if (entry.name == requestedName) return *entry.camera;
         throw std::invalid_argument(std::format("Unknown camera '{}'; available: {}", requestedName, joinNames(names)));
     }
 
-    if (cameras.size() == 1) return *cameras.front().second;
+    if (cameras.size() == 1) return *cameras.front().camera;
 
-    Scene* scene = resolveActiveScene(runtime, sceneNode);
-    const auto viewportType = runtime.blueprints.id<Viewport>();
     std::vector<Camera*> viewportCameras;
-    for (const auto vpId : runtime.query.collect(runtime.ops.root(sceneNode), viewportType)) {
-        const auto& vpNode = runtime.registry.require(vpId);
-        if (vpNode.state != Lattice::NodeState::Active) continue;
-        auto* viewport = static_cast<Viewport*>(runtime.factory.resolve(vpId, viewportType));
-        if (!viewport || (scene && &viewport->scene() != scene)) continue;
-        if (viewport->camera() && std::ranges::find(viewportCameras, viewport->camera()) == viewportCameras.end())
-            viewportCameras.push_back(viewport->camera());
+    for (const auto& entry : viewports) {
+        Camera* cam = entry.viewport ? entry.viewport->camera() : nullptr;
+        if (cam && std::ranges::find(viewportCameras, cam) == viewportCameras.end()) viewportCameras.push_back(cam);
     }
     if (viewportCameras.size() == 1) return *viewportCameras.front();
 
     throw std::invalid_argument(std::format("Multiple cameras in scene ({}); specify camera name", joinNames(names)));
 }
 
-Lattice::NodeId resolveSceneViewportNode(Lattice::NodeSystem& runtime, Lattice::NodeId sceneNode,
-                                         const std::string& requestedName) {
-    Scene* scene = resolveActiveScene(runtime, sceneNode);
-    if (!scene) throw std::runtime_error("Scene is unavailable");
-    const auto viewportType = runtime.blueprints.id<Viewport>();
-    std::vector<std::pair<std::string, Lattice::NodeId>> viewports;
-    std::vector<std::string> names;
-    for (const auto vpId : runtime.query.collect(runtime.ops.root(sceneNode), viewportType)) {
-        const auto& vpNode = runtime.registry.require(vpId);
-        if (vpNode.state != Lattice::NodeState::Active) continue;
-        auto* viewport = static_cast<Viewport*>(runtime.factory.resolve(vpId, viewportType));
-        if (!viewport || &viewport->scene() != scene) continue;
-        std::string label = runtime.ops.stringPath(vpId);
-        viewports.emplace_back(label, vpId);
-        names.push_back(std::move(label));
-    }
-
+Viewport* resolveViewport(const std::vector<ViewportEntry>& viewports, std::string_view requestedName) {
     if (viewports.empty()) throw std::runtime_error("No active Viewport in scene to synchronize with");
 
+    std::vector<std::string> names;
+    names.reserve(viewports.size());
+    for (const auto& entry : viewports) names.push_back(entry.path);
+
     if (!requestedName.empty()) {
-        std::vector<std::pair<std::string, Lattice::NodeId>> shortMatches;
-        for (const auto& [name, id] : viewports) {
-            if (name == requestedName) return id;
-            const auto& node = runtime.registry.require(id);
-            const auto& parent = runtime.registry.require(node.parent);
-            if (node.name == requestedName || parent.name == requestedName) shortMatches.emplace_back(name, id);
-        }
-        if (shortMatches.size() == 1) return shortMatches.front().second;
+        for (const auto& entry : viewports)
+            if (entry.path == requestedName) return entry.viewport;
+
+        std::vector<const ViewportEntry*> shortMatches;
+        for (const auto& entry : viewports)
+            if (entry.name == requestedName || entry.parentName == requestedName) shortMatches.push_back(&entry);
+
+        if (shortMatches.size() == 1) return shortMatches.front()->viewport;
         if (shortMatches.size() > 1) {
             std::vector<std::string> ambiguous;
-            for (const auto& [name, _] : shortMatches) ambiguous.push_back(name);
+            ambiguous.reserve(shortMatches.size());
+            for (const auto* entry : shortMatches) ambiguous.push_back(entry->path);
             throw std::invalid_argument(
                 std::format("Ambiguous viewport '{}': {}", requestedName, joinNames(ambiguous)));
         }
@@ -149,7 +125,7 @@ Lattice::NodeId resolveSceneViewportNode(Lattice::NodeSystem& runtime, Lattice::
             std::format("Unknown viewport '{}'; available: {}", requestedName, joinNames(names)));
     }
 
-    if (viewports.size() == 1) return viewports.front().second;
+    if (viewports.size() == 1) return viewports.front().viewport;
 
     throw std::invalid_argument(
         std::format("Multiple viewports in scene ({}); specify viewport name", joinNames(names)));
@@ -161,7 +137,13 @@ namespace Capture {
 
 class Image final {
 public:
-    Image(Lattice::NodeSystem& runtime, Lattice::NodeId sceneNode) : runtime_(runtime), sceneNode_(sceneNode) {}
+    explicit Image(Scene& scene) : scene_(scene) {}
+
+    Scene& scene() noexcept { return scene_; }
+    void setTargets(std::vector<CameraEntry> cameras, std::vector<ViewportEntry> viewports) {
+        cameras_ = std::move(cameras);
+        viewports_ = std::move(viewports);
+    }
 
     int64_t width = DefaultWidth;
     int64_t height = DefaultHeight;
@@ -186,13 +168,10 @@ public:
                 std::format("Capture dimensions must be within 1..{} (got {}x{})", MaxDimension, w, h));
         }
 
-        Scene* scene = resolveActiveScene(runtime_, sceneNode_);
-        if (!scene) throw std::runtime_error("Target scene node is not active");
-
         const std::string effectiveCamera = (cameraOpt && !cameraOpt->empty()) ? *cameraOpt : camera;
-        Camera& cam = resolveSceneCamera(runtime_, sceneNode_, effectiveCamera);
+        Camera& cam = resolveCamera(cameras_, viewports_, effectiveCamera);
 
-        const CapturedFrame frame = captureFrame(*scene, cam, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
+        const CapturedFrame frame = captureFrame(scene_, cam, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
         Capture::writeImage(outputPath, frame.width, frame.height, frame.rgba, static_cast<int>(quality));
 
         const auto abs = std::filesystem::absolute(outputPath).lexically_normal().u8string();
@@ -200,62 +179,33 @@ public:
     }
 
 private:
-    Lattice::NodeSystem& runtime_;
-    Lattice::NodeId sceneNode_;
-};
-
-struct StrictGate {
-    std::atomic<bool> active{false};
-    std::atomic<double> nextThreshold{0.0};
-    std::mutex mutex;
-    std::condition_variable cv;
-    bool pendingCapture = false;
-    double capturedClock = 0.0;
-
-    Lattice::ResolvedExport sourceExport;
-    int8_t sourceComponent = -1;
-    const ServiceAPI* service = nullptr;
-
-    std::optional<double> readSource() const {
-        if (!sourceExport.get) return std::nullopt;
-        const Lattice::Value raw = sourceExport.get(sourceExport.object);
-        const auto coerced = Lattice::Exports::coerceLinkValue(raw, sourceComponent, Lattice::Value{0.0});
-        if (!coerced) return std::nullopt;
-        const double value = coerced->get<double>();
-        return std::isfinite(value) ? std::optional<double>(value) : std::nullopt;
-    }
-
-    void onStep() {
-        if (!active.load(std::memory_order_acquire)) return;
-        const auto cur = readSource();
-        if (!cur) return;
-        if (*cur + 1e-12 < nextThreshold.load(std::memory_order_acquire)) return;
-
-        std::unique_lock lock(mutex);
-        if (!active.load(std::memory_order_acquire)) return;
-        pendingCapture = true;
-        capturedClock = *cur;
-        while (pendingCapture && active.load(std::memory_order_acquire) && !(service && service->retiring()))
-            cv.wait_for(lock, std::chrono::milliseconds(10));
-    }
-
-    void release() {
-        {
-            std::lock_guard lock(mutex);
-            active.store(false, std::memory_order_release);
-            pendingCapture = false;
-        }
-        cv.notify_all();
-    }
+    Scene& scene_;
+    std::vector<CameraEntry> cameras_;
+    std::vector<ViewportEntry> viewports_;
 };
 
 class Video final {
 public:
     using Clock = std::chrono::steady_clock;
 
-    Video(Lattice::NodeSystem& runtime, Lattice::NodeId sceneNode) : runtime_(runtime), sceneNode_(sceneNode) {}
+    Video(Scene& scene, ExportsView exports) : scene_(scene), exports_(exports) {}
 
     ~Video() { retire(); }
+
+    Scene& scene() noexcept { return scene_; }
+
+    void setTargets(std::vector<CameraEntry> cameras, std::vector<ViewportEntry> viewports) {
+        cameras_ = std::move(cameras);
+        viewports_ = std::move(viewports);
+        if (recording && sessionSync_ == "viewport" && activeViewport_) {
+            const bool alive = std::ranges::any_of(
+                viewports_, [&](const ViewportEntry& entry) { return entry.viewport == activeViewport_; });
+            if (!alive) {
+                (void)finalize(false);
+                Lattice::Message::warning("Capture", "Video recording stopped because synced viewport was removed");
+            }
+        }
+    }
 
     int64_t width = DefaultWidth;
     int64_t height = DefaultHeight;
@@ -287,7 +237,7 @@ public:
     Lattice::ParamResult setClock(const double& value) {
         if (!std::isfinite(value)) return Lattice::reject(Lattice::ParamError::Invalid, "clock must be finite");
         clock = value;
-        if (recording && sessionMode_ == "realtime" && clockLinked_ && !gate_ && !capturingHostStep_) {
+        if (recording && sessionMode_ == "realtime" && clockLinked_ && !capturingHostStep_) {
             if (value + 1e-12 >= nextClock_) {
                 if (sessionSync_ == "viewport") {
                     viewportCaptureDue_ = true;
@@ -327,12 +277,12 @@ public:
                 "sync = viewport is only used with mode = realtime; manual mode renders on demand");
         }
 
-        Scene* scene = resolveActiveScene(runtime_, sceneNode_);
-        if (!scene) throw std::runtime_error("Target scene node is not active");
+        const Lattice::ExportLink* clockLink = clockId_ != Lattice::InvalidExportId ? exports_.link(clockId_) : nullptr;
+        if (clockLink && clockLink->target == Lattice::InvalidExportId) {
+            throw std::runtime_error(std::format("Clock link '{}' is broken", clockLink->name));
+        }
 
-        const ClockSourceInfo clockInfo = resolveClockSource();
-
-        auto capturer = std::make_unique<FrameCapturer>(*scene);
+        auto capturer = std::make_unique<FrameCapturer>(scene_);
         Capture::VideoConfig cfg{
             .path = outputPath,
             .width = static_cast<uint32_t>(w),
@@ -352,23 +302,16 @@ public:
         sessionMode_ = mode;
         sessionSync_ = sync;
         sessionCamera_ = camera;
-        clockLinked_ = (sessionMode_ == "realtime" && clockInfo.linked);
+        clockLinked_ = (sessionMode_ == "realtime" && clockLink != nullptr);
         nextFrameTime_ = Clock::now();
         syncDropped_ = 0;
         copiedThisFrame_ = false;
         viewportCaptureDue_ = false;
         pendingViewportClock_ = 0.0;
-        viewportGatePending_ = false;
-        viewportNode_ = Lattice::InvalidNodeId;
-        viewportGeneration_ = 0;
+        activeViewport_ = nullptr;
 
         if (sessionSync_ == "viewport") {
-            const Lattice::NodeId vpNode = resolveSceneViewportNode(runtime_, sceneNode_, viewport);
-            auto* vp = static_cast<Viewport*>(runtime_.factory.resolve(vpNode, runtime_.blueprints.id<Viewport>()));
-            if (!vp) throw std::runtime_error("Target viewport object is unavailable");
-            viewportNode_ = vpNode;
-            viewportGeneration_ = runtime_.registry.generation(vpNode);
-
+            Viewport* vp = resolveViewport(viewports_, viewport);
             auto tap = std::make_shared<ViewportCapture>();
             tap->size = glm::uvec2{sessionWidth_, sessionHeight_};
             tap->onFrame = [this](Wgpu::CommandList& commands, Wgpu::Texture& texture) {
@@ -376,6 +319,7 @@ public:
             };
             tap->onSubmitted = [this] { onViewportSubmitted(); };
             vp->setCapture(tap);
+            activeViewport_ = vp;
             tap_ = std::move(tap);
         }
 
@@ -387,44 +331,20 @@ public:
         elapsed_s = 0.0;
 
         if (clockLinked_) {
-            std::shared_ptr<StrictGate> gate;
-            if (clockInfo.pipeline) {
-                gate = std::make_shared<StrictGate>();
-                gate->sourceExport = clockInfo.resolved;
-                gate->sourceComponent = clockInfo.component;
-                gate->service = clockInfo.service;
-                pipelineNode_ = clockInfo.pipelineNode;
-                pipelineGeneration_ = clockInfo.pipelineGeneration;
-                gateToken_ = clockInfo.pipeline->addAfterRun([gate] { gate->onStep(); });
-                gate_ = gate;
-                observedClockExports_ = clockInfo.chainExports;
-                paramObserver_ =
-                    runtime_.exports.observeParameters([this](Lattice::ExportId id, Lattice::ParamChange ch) {
-                        if (ch != Lattice::ParamChange::Remove || !gate_) return;
-                        if (std::ranges::find(observedClockExports_, id) != observedClockExports_.end())
-                            gate_->release();
-                    });
-            }
-
-            const double startClock = gate_ ? gate_->readSource().value_or(clock) : clock;
-            nextClock_ = startClock;
+            nextClock_ = clock;
             if (sessionSync_ == "off") {
                 try {
-                    Camera& cam = resolveSceneCamera(runtime_, sceneNode_, sessionCamera_);
-                    captureStrictFrame(*scene, cam);
-                    advanceClockThreshold(startClock);
+                    Camera& cam = resolveCamera(cameras_, viewports_, sessionCamera_);
+                    captureStrictFrame(cam);
+                    advanceClockThreshold(clock);
                 } catch (...) {
                     (void)finalize(false);
                     throw;
                 }
             } else {
                 viewportCaptureDue_ = true;
-                pendingViewportClock_ = startClock;
-                advanceClockThreshold(startClock);
-            }
-            if (gate_) {
-                gate_->nextThreshold.store(nextClock_, std::memory_order_release);
-                gate_->active.store(true, std::memory_order_release);
+                pendingViewportClock_ = clock;
+                advanceClockThreshold(clock);
             }
         }
 
@@ -433,17 +353,14 @@ public:
         const auto abs = std::filesystem::absolute(outputPath).lexically_normal().u8string();
         return std::format("Recording {}x{} @ {:.3g} fps to {} (mode={}, sync={}{})", sessionWidth_, sessionHeight_,
                            rate, std::string(abs.begin(), abs.end()), sessionMode_, sessionSync_,
-                           clockLinked_ ? (gate_ ? ", clock=strict" : ", clock=host") : "");
+                           clockLinked_ ? ", clock=linked" : "");
     }
 
     std::string captureSingleFrame() {
         if (!recording || !capturer_ || !recorder_) throw std::runtime_error("Video recording is not active");
 
-        Scene* scene = resolveActiveScene(runtime_, sceneNode_);
-        if (!scene) throw std::runtime_error("Target scene node is not active");
-        Camera& cam = resolveSceneCamera(runtime_, sceneNode_, sessionCamera_);
-
-        captureStrictFrame(*scene, cam);
+        Camera& cam = resolveCamera(cameras_, viewports_, sessionCamera_);
+        captureStrictFrame(cam);
         for (auto& frame : capturer_->drain()) enqueueFrame(std::move(frame), true);
         updateCounters();
         return std::format("Captured frame {}", frames);
@@ -469,75 +386,14 @@ public:
             return;
         }
 
-        if (gate_) {
-            const auto* pipeNode = runtime_.registry.get(pipelineNode_);
-            if (!pipeNode || pipeNode->state != Lattice::NodeState::Active ||
-                runtime_.registry.generation(pipelineNode_) != pipelineGeneration_) {
-                (void)finalize(false);
-                Lattice::Message::warning("Capture", "Video recording stopped because clock pipeline was removed");
-                return;
-            }
-        }
-
-        if (sessionSync_ == "viewport") {
-            const auto* vpNode = runtime_.registry.get(viewportNode_);
-            if (!vpNode || vpNode->state != Lattice::NodeState::Active ||
-                runtime_.registry.generation(viewportNode_) != viewportGeneration_) {
-                (void)finalize(false);
-                Lattice::Message::warning("Capture", "Video recording stopped because synced viewport was removed");
-            }
-            return;
-        }
-
-        if (sessionMode_ != "realtime") return;
-
-        if (gate_) {
-            bool hasPending = false;
-            double capturedClock = 0.0;
-            {
-                std::lock_guard lock(gate_->mutex);
-                if (gate_->pendingCapture) {
-                    hasPending = true;
-                    capturedClock = gate_->capturedClock;
-                }
-            }
-            if (!hasPending) return;
-
-            Scene* scene = resolveActiveScene(runtime_, sceneNode_);
-            if (!scene) {
-                (void)finalize(false);
-                return;
-            }
-            try {
-                Camera& cam = resolveSceneCamera(runtime_, sceneNode_, sessionCamera_);
-                captureStrictFrame(*scene, cam);
-                advanceClockThreshold(capturedClock);
-                {
-                    std::lock_guard lock(gate_->mutex);
-                    gate_->pendingCapture = false;
-                }
-                gate_->cv.notify_all();
-                updateCounters();
-            } catch (const std::exception& error) {
-                (void)finalize(false);
-                Lattice::Message::warning("Capture", "Video recording stopped: {}", error.what());
-            }
-            return;
-        }
-
-        if (clockLinked_) return;
+        if (sessionSync_ == "viewport" || sessionMode_ != "realtime" || clockLinked_) return;
 
         const auto now = Clock::now();
         if (now + std::chrono::microseconds(500) < nextFrameTime_) return;
 
-        Scene* scene = resolveActiveScene(runtime_, sceneNode_);
-        if (!scene) {
-            (void)finalize(false);
-            return;
-        }
         try {
-            Camera& cam = resolveSceneCamera(runtime_, sceneNode_, sessionCamera_);
-            if (capturer_->submit(*scene, cam, sessionWidth_, sessionHeight_)) {
+            Camera& cam = resolveCamera(cameras_, viewports_, sessionCamera_);
+            if (capturer_->submit(scene_, cam, sessionWidth_, sessionHeight_)) {
                 advanceSchedule(now);
             } else {
                 ++syncDropped_;
@@ -558,68 +414,6 @@ public:
     }
 
 private:
-    struct ClockSourceInfo {
-        bool linked = false;
-        Lattice::ExportId sourceId = Lattice::InvalidExportId;
-        Lattice::NodeId sourceOwner = Lattice::InvalidNodeId;
-        int8_t component = -1;
-        Lattice::ResolvedExport resolved;
-        std::vector<Lattice::ExportId> chainExports;
-        Lattice::NodeId pipelineNode = Lattice::InvalidNodeId;
-        uint64_t pipelineGeneration = 0;
-        Lattice::Pipeline* pipeline = nullptr;
-        const ServiceAPI* service = nullptr;
-    };
-
-    ClockSourceInfo resolveClockSource() const {
-        ClockSourceInfo info;
-        if (clockId_ == Lattice::InvalidExportId) return info;
-
-        Lattice::ExportId cur = clockId_;
-        while (const auto* lnk = runtime_.exports.link(cur)) {
-            info.linked = true;
-            if (lnk->target == Lattice::InvalidExportId) {
-                throw std::runtime_error(std::format("Clock link '{}' is broken", lnk->name));
-            }
-            const auto* targetEntry = runtime_.exports.get(lnk->target);
-            const auto* targetNode = targetEntry ? runtime_.registry.get(targetEntry->owner) : nullptr;
-            if (!targetNode || targetNode->state != Lattice::NodeState::Active) {
-                throw std::runtime_error(std::format("Clock target '{}' is not active", lnk->name));
-            }
-            if (lnk->component >= 0) info.component = lnk->component;
-            info.chainExports.push_back(lnk->target);
-            info.sourceId = lnk->target;
-            info.sourceOwner = targetEntry->owner;
-            cur = lnk->target;
-        }
-        if (!info.linked) return info;
-
-        info.resolved = runtime_.exports.resolve(info.sourceId);
-        info.service = runtime_.ops.service(info.sourceOwner);
-
-        const auto pipelineType = runtime_.blueprints.id<Lattice::Pipeline>();
-        if (auto* direct = static_cast<Lattice::Pipeline*>(runtime_.factory.resolve(info.sourceOwner, pipelineType))) {
-            info.pipeline = direct;
-            info.pipelineNode = info.sourceOwner;
-            info.pipelineGeneration = runtime_.registry.generation(info.sourceOwner);
-            return info;
-        }
-
-        for (const Lattice::NodeId childId : runtime_.registry.children(info.sourceOwner)) {
-            const auto* child = runtime_.registry.get(childId);
-            if (!child || child->state != Lattice::NodeState::Active || child->type() != pipelineType) continue;
-            auto* candidate = static_cast<Lattice::Pipeline*>(runtime_.factory.resolve(childId, pipelineType));
-            if (!candidate) continue;
-            if (!info.pipeline || child->name == "step") {
-                info.pipeline = candidate;
-                info.pipelineNode = childId;
-                info.pipelineGeneration = runtime_.registry.generation(childId);
-                if (child->name == "step") break;
-            }
-        }
-        return info;
-    }
-
     double effectiveInterval() const noexcept {
         if (interval > 0.0 && std::isfinite(interval)) return std::max(interval, 1e-9);
         return clockLinked_ ? 1.0 : (1.0 / sessionFps_);
@@ -629,30 +423,27 @@ private:
         const double step = effectiveInterval();
         nextClock_ += step;
         if (nextClock_ <= captured + 1e-12) nextClock_ = captured + step;
-        if (gate_) gate_->nextThreshold.store(nextClock_, std::memory_order_release);
     }
 
-    void captureStrictFrame(Scene& scene, Camera& cam) {
+    void captureStrictFrame(Camera& cam) {
         flushReadyFrames(true);
-        if (!capturer_->submit(scene, cam, sessionWidth_, sessionHeight_)) {
+        if (!capturer_->submit(scene_, cam, sessionWidth_, sessionHeight_)) {
             for (auto& frame : capturer_->drain()) enqueueFrame(std::move(frame), true);
-            if (!capturer_->submit(scene, cam, sessionWidth_, sessionHeight_)) {
+            if (!capturer_->submit(scene_, cam, sessionWidth_, sessionHeight_)) {
                 throw std::runtime_error("GPU capturer staging buffers remained busy");
             }
         }
     }
 
     void captureHostClockStep(double value) {
-        Scene* scene = resolveActiveScene(runtime_, sceneNode_);
-        if (!scene) return;
         capturingHostStep_ = true;
         struct Reset {
             bool& flag;
             ~Reset() { flag = false; }
         } reset{capturingHostStep_};
         try {
-            Camera& cam = resolveSceneCamera(runtime_, sceneNode_, sessionCamera_);
-            captureStrictFrame(*scene, cam);
+            Camera& cam = resolveCamera(cameras_, viewports_, sessionCamera_);
+            captureStrictFrame(cam);
             advanceClockThreshold(value);
             updateCounters();
         } catch (const std::exception& error) {
@@ -663,23 +454,11 @@ private:
 
     void onViewportFrame(Wgpu::CommandList& commands, Wgpu::Texture& texture) {
         copiedThisFrame_ = false;
-        viewportGatePending_ = false;
         if (!recording || !capturer_ || !recorder_) return;
         if (texture.width() != sessionWidth_ || texture.height() != sessionHeight_) return;
 
         if (clockLinked_) {
-            bool captureGate = false;
-            double capturedClock = 0.0;
-            if (gate_) {
-                std::lock_guard lock(gate_->mutex);
-                if (gate_->pendingCapture) {
-                    captureGate = true;
-                    capturedClock = gate_->capturedClock;
-                }
-            }
-            if (!captureGate && !viewportCaptureDue_) return;
-            if (!captureGate) capturedClock = pendingViewportClock_;
-
+            if (!viewportCaptureDue_) return;
             if (!capturer_->copyFrom(commands, texture)) {
                 flushReadyFrames(true);
                 for (auto& remaining : capturer_->drain()) enqueueFrame(std::move(remaining), true);
@@ -692,10 +471,9 @@ private:
                 copiedThisFrame_ = true;
             }
             if (copiedThisFrame_) {
-                if (captureGate) advanceClockThreshold(capturedClock);
+                advanceClockThreshold(pendingViewportClock_);
                 viewportCaptureDue_ = false;
             }
-            viewportGatePending_ = captureGate;
             return;
         }
 
@@ -709,14 +487,6 @@ private:
     void onViewportSubmitted() {
         if (copiedThisFrame_ && capturer_) capturer_->beginReadback();
         copiedThisFrame_ = false;
-        if (viewportGatePending_ && gate_) {
-            {
-                std::lock_guard lock(gate_->mutex);
-                gate_->pendingCapture = false;
-            }
-            gate_->cv.notify_all();
-            viewportGatePending_ = false;
-        }
     }
 
     void advanceSchedule(Clock::time_point now) {
@@ -759,32 +529,10 @@ private:
     }
 
     Capture::VideoSummary finalize(bool throwOnError) {
-        if (paramObserver_ != 0) {
-            runtime_.exports.unobserveParameters(paramObserver_);
-            paramObserver_ = 0;
-        }
-        observedClockExports_.clear();
-        if (gate_) {
-            gate_->release();
-            if (gateToken_ != 0) {
-                const auto* pipeNode = runtime_.registry.get(pipelineNode_);
-                if (pipeNode && pipeNode->state == Lattice::NodeState::Active &&
-                    runtime_.registry.generation(pipelineNode_) == pipelineGeneration_) {
-                    if (auto* pipe = static_cast<Lattice::Pipeline*>(
-                            runtime_.factory.resolve(pipelineNode_, runtime_.blueprints.id<Lattice::Pipeline>()))) {
-                        pipe->removeAfterRun(gateToken_);
-                    }
-                }
-                gateToken_ = 0;
-            }
-            gate_.reset();
-        }
-        pipelineNode_ = Lattice::InvalidNodeId;
-        pipelineGeneration_ = 0;
+        activeViewport_ = nullptr;
         tap_.reset();
         copiedThisFrame_ = false;
         viewportCaptureDue_ = false;
-        viewportGatePending_ = false;
         clockLinked_ = false;
 
         if (capturer_ && recorder_) {
@@ -818,18 +566,15 @@ private:
         return summary;
     }
 
-    Lattice::NodeSystem& runtime_;
-    Lattice::NodeId sceneNode_;
+    Scene& scene_;
+    ExportsView exports_;
+    std::vector<CameraEntry> cameras_;
+    std::vector<ViewportEntry> viewports_;
 
     std::unique_ptr<FrameCapturer> capturer_;
     std::unique_ptr<Capture::VideoRecorder> recorder_;
     std::shared_ptr<ViewportCapture> tap_;
-    std::shared_ptr<StrictGate> gate_;
-    uint64_t gateToken_ = 0;
-    uint64_t paramObserver_ = 0;
-    std::vector<Lattice::ExportId> observedClockExports_;
-    Lattice::NodeId pipelineNode_ = Lattice::InvalidNodeId;
-    uint64_t pipelineGeneration_ = 0;
+    Viewport* activeViewport_ = nullptr;
 
     Lattice::ExportId clockId_ = Lattice::InvalidExportId;
 
@@ -845,11 +590,8 @@ private:
     bool clockLinked_ = false;
     bool capturingHostStep_ = false;
     bool viewportCaptureDue_ = false;
-    bool viewportGatePending_ = false;
     double pendingViewportClock_ = 0.0;
     double nextClock_ = 0.0;
-    Lattice::NodeId viewportNode_ = Lattice::InvalidNodeId;
-    uint64_t viewportGeneration_ = 0;
 };
 
 } // namespace Capture
@@ -867,10 +609,9 @@ extern "C" constinit const Lattice::Package lattice_package{
 
 extern "C" void compose(NodeBuild root) {
     auto scene = root.mount<Scene>();
-    auto* runtime = scene.runtime();
-    const Lattice::NodeId sceneNode = scene.id();
+    root.candidatesFrom<Camera>(scene);
 
-    auto image = root.emplace<Capture::Image>("", *runtime, sceneNode);
+    auto image = root.emplace<Capture::Image>("", scene);
     image.param("width", &Capture::Image::width).range(int64_t{1}, MaxDimension).unit("px");
     image.param("height", &Capture::Image::height).range(int64_t{1}, MaxDimension).unit("px");
     image.param("format", &Capture::Image::format).choices({"png", "jpg", "bmp", "tga"});
@@ -886,7 +627,7 @@ extern "C" void compose(NodeBuild root) {
             },
             {"path", "width", "height", "camera"});
 
-    auto video = root.emplace<Capture::Video>("", *runtime, sceneNode);
+    auto video = root.emplace<Capture::Video>("", scene, root.exports());
     video.param("width", &Capture::Video::width).range(int64_t{2}, MaxDimension).unit("px");
     video.param("height", &Capture::Video::height).range(int64_t{2}, MaxDimension).unit("px");
     video.param("fps", &Capture::Video::fps).range(1.0, 240.0).unit("fps");
@@ -921,4 +662,31 @@ extern "C" void compose(NodeBuild root) {
     });
     video.onMaintain(&Capture::Video::maintain);
     video.onRetire(&Capture::Video::retire);
+}
+
+extern "C" void configure(NodeConfigure root) {
+    auto images = root.children<Capture::Image>();
+    auto videos = root.children<Capture::Video>();
+    const Scene* targetScene = !videos.empty()   ? &videos.front()->scene()
+                               : !images.empty() ? &images.front()->scene()
+                                                 : nullptr;
+    if (!targetScene) return;
+
+    std::vector<CameraEntry> cameras;
+    for (const auto& entry : root.candidateNodes<Camera>()) {
+        cameras.push_back({.name = std::string(entry.node.name()), .camera = entry.object});
+    }
+
+    std::vector<ViewportEntry> viewports;
+    for (const auto& entry : root.candidateNodes<Viewport>()) {
+        if (&entry.object->scene() != targetScene) continue;
+        std::string path = entry.node.path();
+        viewports.push_back({.path = path,
+                             .name = std::string(entry.node.name()),
+                             .parentName = parentSegment(path),
+                             .viewport = entry.object});
+    }
+
+    for (auto* image : images) image->setTargets(cameras, viewports);
+    for (auto* video : videos) video->setTargets(cameras, viewports);
 }

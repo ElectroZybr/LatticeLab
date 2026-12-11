@@ -1,5 +1,6 @@
 #include <Lattice/Composition.hpp>
-#include <Lattice/kernel/NodeViews.hpp>
+#include <Lattice/kernel/ExportsView.hpp>
+#include <Lattice/kernel/MetaAccess.hpp>
 #include <Lattice/kernel/TreeView.hpp>
 #include <array>
 #include <terminal-wgui/PtySession.hpp>
@@ -125,7 +126,7 @@ auto composeTerminal(NodeBuild& node) {
     view.param("web", &PanelView::web);
     view.param("kind", &PanelView::kind);
 
-    auto& runtime = *view.runtime();
+    auto& runtime = Lattice::Meta::system(node);
     const auto selfId = node.id();
     node.action<std::string, Lattice::Value, std::string, std::string, std::string, std::string>(
         "open",

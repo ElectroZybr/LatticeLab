@@ -2,15 +2,15 @@
 #include "LayeredFiles.hpp"
 #include "platform/Platform.hpp"
 
-#include <Lattice/kernel/NodeViews.hpp>
+#include <Lattice/kernel/ExportsView.hpp>
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <format>
+#include <json/ValueJson.hpp>
 #include <lattice-messages/Messages.hpp>
+#include <lattice-tools/Document.hpp>
 #include <memory>
-#include <stdio/IOSubsystem.hpp>
-#include <stdio/Json.hpp>
 #include <tuple>
 #include <unordered_set>
 
@@ -256,7 +256,7 @@ json projectChoice(const std::string& itemId, const std::string& key, const json
     }
     if (options.empty()) {
         const auto rules = exports.rules(paramId);
-        if (!rules.choices.empty()) options = StdIo::toJson(Lattice::Value{rules.choices});
+        if (!rules.choices.empty()) options = Json::toJson(Lattice::Value{rules.choices});
     }
     if (options.empty()) return nullptr;
     auto label = textField(fields, "label", key);
@@ -397,7 +397,7 @@ std::vector<RankedItem> projectEntryItems(std::string_view scope, std::string_vi
 
 }
 
-BarCatalog::BarCatalog(IOSubsystem& io, std::vector<std::filesystem::path> roots)
+BarCatalog::BarCatalog(Lattice::DocumentIO& io, std::vector<std::filesystem::path> roots)
     : io_(io), appRoot_(Platform::applicationDirectory()) {
     for (auto& folder : roots) explicitRoots_.push_back({std::move(folder)});
     reload();
@@ -425,7 +425,7 @@ void BarCatalog::loadFiles(const std::vector<FileEntry>& entries) {
     for (const auto& entry : entries) {
         try {
             const auto document = io_.read(entry.file);
-            const auto jsonDoc = StdIo::toJson(Lattice::Value(document.root()));
+            const auto jsonDoc = Json::toJson(Lattice::Value(document.root()));
             if (!jsonDoc.is_object()) continue;
             for (const auto scopeName : {"window", "panel", "group", "context"}) {
                 const auto scopeIt = jsonDoc.find(scopeName);

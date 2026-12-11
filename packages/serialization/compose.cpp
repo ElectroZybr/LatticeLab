@@ -2,9 +2,10 @@
 #include <string>
 
 #include <Lattice/Composition.hpp>
+#include <Lattice/kernel/MetaAccess.hpp>
+#include <lattice-tools/Document.hpp>
 #include <serialization/Autosave.hpp>
 #include <serialization/Serializer.hpp>
-#include <stdio/IOSubsystem.hpp>
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "Serialization",
@@ -19,15 +20,15 @@ extern "C" constinit const Lattice::Package lattice_package{
 };
 
 extern "C" void compose(NodeBuild root) {
-    Lattice::Ref<IOSubsystem> io;
+    Lattice::Ref<Lattice::DocumentIO> io;
     try {
-        io = root.mount<IOSubsystem>();
+        io = root.mount<Lattice::DocumentIO>();
     } catch (const Lattice::ChoiceRequired&) { throw; } catch (const Lattice::ExceptionBase&) {
         root.compose("StdIo", "io");
-        io = root.mount<IOSubsystem>();
+        io = root.mount<Lattice::DocumentIO>();
     }
 
-    auto& nodes = *io.runtime();
+    auto& nodes = Lattice::Meta::system(root);
     auto serializer = root.emplace<Serialization::Serializer>("config", nodes, nodes.ops.root(root.id()), io);
 
     auto autosave = root.emplace<Serialization::Autosave>("autosave", serializer);

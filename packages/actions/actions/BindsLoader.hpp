@@ -7,21 +7,19 @@
 #include <utility>
 #include <vector>
 
+#include <lattice-tools/Document.hpp>
 #include <lattice-tools/Exception.hpp>
 #include <lattice-tools/Value.hpp>
-#include <stdio/Document.hpp>
-#include <stdio/IOSubsystem.hpp>
-#include <stdio/LoaderAPI.hpp>
 
 #include "ActionRouter.hpp"
 
 // Binds of any trigger (keys, mouse, other devices) to exports, from the [binds] section of a document.
-class BindsLoader final : public LoaderAPI {
+class BindsLoader final {
     ActionRouter& actionMap_;
-    IOSubsystem& io_;
+    Lattice::DocumentIO& io_;
 
 public:
-    BindsLoader(ActionRouter& actionMap, IOSubsystem& io) : actionMap_(actionMap), io_(io) {}
+    BindsLoader(ActionRouter& actionMap, Lattice::DocumentIO& io) : actionMap_(actionMap), io_(io) {}
 
     void loadFile(std::string path) {
         auto document = io_.read(path);
@@ -47,18 +45,18 @@ public:
         }
     }
 
-    Document capture() const {
+    Lattice::Document capture() const {
         Lattice::Object binds;
         for (const auto& entry : actionMap_.bindings()) {
             if (entry.verb.empty()) continue;
             binds.insert_or_assign(entry.verb, encodeEntry(entry));
         }
-        return Document{Lattice::Object{{"binds", Lattice::Value{std::move(binds)}}}};
+        return Lattice::Document{Lattice::Object{{"binds", Lattice::Value{std::move(binds)}}}};
     }
 
-    std::string_view section() const override { return "binds"; }
+    std::string_view section() const noexcept { return "binds"; }
 
-    void load(const Lattice::Value& section) override {
+    void load(const Lattice::Value& section) {
         if (!section.is<Lattice::Object>()) return;
         std::vector<ParsedBind> parsed;
         parseObject(section.require<Lattice::Object>(), "", parsed);

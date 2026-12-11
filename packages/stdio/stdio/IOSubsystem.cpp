@@ -17,12 +17,12 @@ void IOSubsystem::setParsers(std::vector<ParserAPI*> parsers) {
     parsers_ = std::move(parsers);
 }
 
-Document IOSubsystem::read(const std::filesystem::path& path) const {
+Lattice::Document IOSubsystem::read(const std::filesystem::path& path) const {
     std::shared_lock lock(mutex_);
     return requireParser(path).parseFile(path);
 }
 
-void IOSubsystem::write(const std::filesystem::path& path, const Document& document) const {
+void IOSubsystem::write(const std::filesystem::path& path, const Lattice::Document& document) const {
     std::shared_lock lock(mutex_);
     requireParser(path).writeFile(path, document);
 }

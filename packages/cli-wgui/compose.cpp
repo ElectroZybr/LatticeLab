@@ -1,5 +1,5 @@
 #include <Lattice/Composition.hpp>
-#include <Lattice/kernel/NodeViews.hpp>
+#include <Lattice/kernel/ExportsView.hpp>
 #include <Lattice/kernel/TreeView.hpp>
 
 #include <array>

@@ -37,7 +37,7 @@ extern "C" constinit const Lattice::Package lattice_package{
 };
 
 extern "C" void compose(NodeBuild root) {
-    auto policySlot = root.addSlot<Scheduler::PolicyAPI>("policy");
+    root.addSlot<Scheduler::PolicyAPI>("policy");
 
     auto programsTable = root.emplace<Scheduler::ProgramsTable, Lattice::Table>("programs");
     Lattice::exportTable(programsTable);
@@ -46,10 +46,7 @@ extern "C" void compose(NodeBuild root) {
     Lattice::exportTable(modelTable);
 
     auto manager = root.construct<Scheduler::Manager>(programsTable, modelTable);
-    manager.onMaintain([policySlot](Scheduler::Manager& self) {
-        self.setPolicy(policySlot.get());
-        self.maintain();
-    });
+    manager.onMaintain(&Scheduler::Manager::maintain);
     manager.onRetire(&Scheduler::Manager::close);
 
     manager

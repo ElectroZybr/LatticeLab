@@ -9,8 +9,8 @@
 #include <cli/CLI.hpp>
 #include <cli/LocalTerminal.hpp>
 #include <lattice-tools/TextTheme.hpp>
-#include <stdio/FileVariants.hpp>
-#include <stdio/IOSubsystem.hpp>
+#include <lattice-tools/Document.hpp>
+#include <lattice-tools/FileVariants.hpp>
 
 namespace {
 
@@ -75,12 +75,10 @@ auto composeAttached(NodeBuild& node) {
     auto attach = node.require<AttachHost>("attach");
     auto terminal = node.construct<Console::StreamTerminal, Console::Terminal>(keys, attach->takePending());
     exportStyle(terminal);
-    terminal.param(
-        "logs", [](const Console::StreamTerminal& self) { return self.receiveLogs(); },
-        [](Console::StreamTerminal& self, const bool& value) {
-            self.setReceiveLogs(value);
-            return Lattice::ParamResult{};
-        });
+    terminal.param("logs", &Console::StreamTerminal::receiveLogs, [](Console::StreamTerminal& self, const bool& value) {
+        self.setReceiveLogs(value);
+        return Lattice::ParamResult{};
+    });
     return terminal;
 }
 
@@ -98,22 +96,21 @@ extern "C" constinit const Lattice::Package lattice_package{
     .license = "MIT",
     .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
-    .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}},
     .implementations = implementations,
 };
 
 extern "C" void compose(NodeBuild root) {
-    auto io = root.mount<IOSubsystem>();
+    auto io = root.mount<Lattice::DocumentIO>();
     auto keys = root.emplace<Console::KeyBindings, Lattice::Table>("keys");
     Lattice::exportTable(keys);
     keys.action("edit", &Console::KeyBindings::edit, {"verb", "triggers"});
-    root.emplace<FileVariants>(
+    root.emplace<Lattice::FileVariants>(
         "bindsVariants", "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
         [target = keys.get(), files = io.get()](const std::filesystem::path& file) {
             return target->loadPreset(*files, file);
         },
-        FileVariants::Editing{[target = keys.get()] { return target->capture(); },
-                              [target = keys.get()] { return target->changes(); }});
+        Lattice::FileVariants::Editing{[target = keys.get()] { return target->capture(); },
+                                       [target = keys.get()] { return target->changes(); }});
 
     auto local = root.emplace<Console::LocalTerminal, Console::Terminal>("local", keys);
     exportStyle(local);

@@ -105,7 +105,7 @@ std::optional<KnownNodes::Node> KnownNodes::self(std::vector<std::string>& failu
 
 void KnownNodes::write(std::string_view name, Lattice::Object values) const {
     std::filesystem::create_directories(directory);
-    io_.write(std::filesystem::path{directory} / std::format("{}.toml", name), Document{std::move(values)});
+    io_.write(std::filesystem::path{directory} / std::format("{}.toml", name), Lattice::Document{std::move(values)});
 }
 
 bool KnownNodes::relocate(const std::string& key, const std::string& address,

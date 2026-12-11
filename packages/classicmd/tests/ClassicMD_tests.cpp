@@ -4,10 +4,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <boundaries/Shape.hpp>
 #include <boundariescpu/BoundaryPublisher.hpp>
 #include <boundariescpu/Stages.hpp>
 #include <boundarieswgpu/Stages.hpp>
+#include <geometry/Shape.hpp>
 #include <classicmd/AtomData.hpp>
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
@@ -84,7 +84,7 @@ struct World {
     Inline executor;
     Transfer::Cpu::Domain memory{{1}, executor};
     ClassicMD::Atoms atoms;
-    Boundaries::Cpu::Domain domain{Boundaries::Shape::sphere(1.5f)};
+    Boundaries::Cpu::Domain domain{Geometry::Shape::sphere(1.5f)};
     Boundaries::Cpu::WallLaws laws{domain};
     Tasks::Pool pool{4};
     Tasks::Team team{pool, 0, 64};
@@ -152,7 +152,7 @@ TEST(ClassicMD_wallsFollowTheDomainAndTheirLaws, Lattice::Fixture) {
     world.fill(300, 0.05f, 2.0f);
     world.dt = 0.005f;
     const auto version = world.boundaries.boundaries().latest()->stamp().version;
-    world.domain.setShape(Boundaries::Shape::sphere(1.0f));
+    world.domain.setShape(Geometry::Shape::sphere(1.0f));
     world.step.run();
     REQUIRE((world.boundaries.boundaries().latest()->stamp().version > version),
             "a new shape is a new version for readers");
@@ -273,7 +273,7 @@ TEST(ClassicMD_hybridAndGpuStepMatchCpu, Lattice::Fixture) {
             Transfer::Cpu::Domain host{{1}, executor};
             Transfer::Wgpu::Domain gpu{{2}, *device, executor};
             ClassicMD::Atoms atoms({.parts = 4, .capacity = 64});
-            Boundaries::Cpu::Domain domain{Boundaries::Shape::sphere(1.5f)};
+            Boundaries::Cpu::Domain domain{Geometry::Shape::sphere(1.5f)};
             Boundaries::Cpu::WallLaws laws{domain};
             Tasks::Pool pool{4};
             Tasks::Team team{pool, 0, 64};

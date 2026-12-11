@@ -9,8 +9,8 @@
 #include <unordered_map>
 #include <vector>
 #include <Lattice/kernel/Consts.hpp>
+#include <lattice-tools/Document.hpp>
 #include <lattice-tools/Value.hpp>
-#include <stdio/IOSubsystem.hpp>
 
 namespace Serialization {
 
@@ -53,8 +53,9 @@ public:
     };
 
     /// Reads which file defines which sections. `branch` tells whether a top key names a branch of the runtime.
-    void index(const std::vector<Root>& roots, IOSubsystem& io, const std::function<bool(std::string_view)>& branch,
-               const FileSections& files, std::vector<std::string>& warnings);
+    void index(const std::vector<Root>& roots, Lattice::DocumentIO& io,
+               const std::function<bool(std::string_view)>& branch, const FileSections& files,
+               std::vector<std::string>& warnings);
 
     Section* find(const std::string& path);
     const Section* find(const std::string& path) const;
@@ -64,11 +65,11 @@ public:
     static std::string folder(std::string path);
 
     /// The project layer: the chosen source of every section, an inner section over an outer one.
-    void compose(IOSubsystem& io, Lattice::Object& tree, std::unordered_map<std::string, std::string>& origins,
+    void compose(Lattice::DocumentIO& io, Lattice::Object& tree, std::unordered_map<std::string, std::string>& origins,
                  std::vector<std::string>& warnings) const;
     /// What applying `next` instead of `previous` writes: the package's default under the next variant; a key of the
     /// previous one that neither has goes to `kept`.
-    std::optional<Lattice::Object> change(IOSubsystem& io, const Section& section, const Source& previous,
+    std::optional<Lattice::Object> change(Lattice::DocumentIO& io, const Section& section, const Source& previous,
                                           const Source& next, std::vector<std::string>& kept) const;
 
 private:

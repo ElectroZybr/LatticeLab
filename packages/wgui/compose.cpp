@@ -1,4 +1,5 @@
 #include <Lattice/Composition.hpp>
+#include <Lattice/kernel/MetaAccess.hpp>
 #include <Lattice/kernel/TreeView.hpp>
 #include <actions/BindsLoader.hpp>
 #include <actions/InputTargetAPI.hpp>
@@ -7,10 +8,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <format>
+#include <lattice-tools/Document.hpp>
+#include <lattice-tools/FileVariants.hpp>
 #include <optional>
 #include <stdexcept>
-#include <stdio/FileVariants.hpp>
-#include <stdio/IOSubsystem.hpp>
 #include <unordered_set>
 #include <wgui/Bridge.hpp>
 #include <wgui/PageInput.hpp>
@@ -45,7 +46,7 @@ Wgui::Bridge::ScreenshotRect parseScreenshotRect(std::string_view text) {
 auto composePanel(NodeBuild& node) {
     auto panel = node.construct<Panel>();
     panel.param("kind", &Panel::kind);
-    auto& runtime = *panel.runtime();
+    auto& runtime = Lattice::Meta::system(node);
     const auto id = node.id();
     node.param(
         "group",
@@ -123,12 +124,11 @@ extern "C" constinit const Lattice::Package lattice_package{
     .license = "MIT",
     .homepage = "https://latticelab.dev",
     .version = {0, 1, 0},
-    .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}},
     .implementations = implementations,
 };
 
 extern "C" void compose(NodeBuild root) {
-    auto io = root.mount<IOSubsystem>();
+    auto io = root.mount<Lattice::DocumentIO>();
 
     // The page's keys and mouse drive the exports through the binds, as in the window of Shell.
     auto router = root.emplace<ActionRouter, Lattice::Table>("router", root.exports(), root.id());
@@ -138,15 +138,15 @@ extern "C" void compose(NodeBuild root) {
     router.action("remove", &ActionRouter::remove, {"verb"});
 
     auto input = root.emplace<Wgui::PageInput, InputAPI>("input");
-    auto binds = root.emplace<BindsLoader, LoaderAPI>("bindsLoader", router, io);
+    auto binds = root.emplace<BindsLoader>("bindsLoader", router, io);
     binds.action("load", &BindsLoader::loadFile, {"path"});
-    root.emplace<FileVariants>(
+    root.emplace<Lattice::FileVariants>(
         "bindsVariants", "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
         [loader = binds.get()](const std::filesystem::path& file) { return loader->loadPreset(file); },
-        FileVariants::Editing{[loader = binds.get()] { return loader->capture(); },
-                              [target = router.get()] { return target->changes(); }});
+        Lattice::FileVariants::Editing{[loader = binds.get()] { return loader->capture(); },
+                                       [target = router.get()] { return target->changes(); }});
 
-    auto bridge = root.emplace<Wgui::Bridge>("bridge", *io.runtime(), root.id(), router, input);
+    auto bridge = root.emplace<Wgui::Bridge>("bridge", Lattice::Meta::system(root), root.id(), router, input);
     bridge->useLocales(*io.get());
     bridge->useBars(*io.get());
     bridge->useIcons();
@@ -154,13 +154,13 @@ extern "C" void compose(NodeBuild root) {
     bridge.param("peak_ms", bridge->peakMs).unit("ms").locked();
     bridge.onMaintain(&Wgui::Bridge::tick);
 
-    root.emplace<FileVariants>(
+    root.emplace<Lattice::FileVariants>(
         "layoutVariants", "layout", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
         [target = bridge.get(), files = io.get()](const std::filesystem::path& file) {
             return target->loadLayout(*files, file);
         },
-        FileVariants::Editing{[target = bridge.get()] { return target->captureLayout(); },
-                              [target = bridge.get()] { return target->layoutChanges(); }});
+        Lattice::FileVariants::Editing{[target = bridge.get()] { return target->captureLayout(); },
+                                       [target = bridge.get()] { return target->layoutChanges(); }});
     root.emplace<PanelCatalog>("catalog");
 
     auto workspace = root.construct<Wgui::Workspace>(bridge);

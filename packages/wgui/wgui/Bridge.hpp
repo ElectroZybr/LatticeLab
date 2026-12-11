@@ -15,8 +15,11 @@
 #include <wgui/platform/Placement.hpp>
 
 class ActionRouter;
+
+namespace Lattice {
 class Document;
-class IOSubsystem;
+class DocumentIO;
+}
 
 namespace Wgui {
 
@@ -38,19 +41,19 @@ public:
     const std::string& handles() const noexcept;
 
     // The geometry of the selected layout; host thread.
-    Lattice::ParamResult loadLayout(IOSubsystem& io, const std::filesystem::path& file);
-    Document captureLayout() const;
+    Lattice::ParamResult loadLayout(Lattice::DocumentIO& io, const std::filesystem::path& file);
+    Lattice::Document captureLayout() const;
     int64_t layoutChanges() const noexcept;
 
     // View localization catalogs across package, project, and user config layers; host thread.
-    void useLocales(IOSubsystem& io, std::string fallback = "en");
+    void useLocales(Lattice::DocumentIO& io, std::string fallback = "en");
     std::string locale() const;
     Lattice::ParamResult setLocale(std::string_view code);
     std::vector<std::string> localeChoices() const;
     void reloadLocales();
 
     // Layered title/panel/group bar configs across package, project, and user layers; host thread.
-    void useBars(IOSubsystem& io, std::vector<std::filesystem::path> roots = {});
+    void useBars(Lattice::DocumentIO& io, std::vector<std::filesystem::path> roots = {});
     void reloadBars();
 
     // Layered icon image assets across package, project, and user layers; host thread.

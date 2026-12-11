@@ -1,8 +1,5 @@
 #include <lattice-test/Tests.hpp>
 // Router over runtime exports; inputs are plain test objects.
-#include <chrono>
-#include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -12,7 +9,6 @@
 #include <Lattice/kernel/Context.hpp>
 #include <actions/ActionRouter.hpp>
 #include <actions/BindsLoader.hpp>
-#include <stdio/TomlParser.hpp>
 
 using namespace Lattice;
 
@@ -254,46 +250,43 @@ TEST(Actions_tableContractAndExports, Lattice::Fixture) {
 }
 
 TEST(Actions_presetRoundTripAndChanges, Lattice::Fixture) {
-    const auto temp = std::filesystem::temp_directory_path() /
-                      ("actions-preset-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::filesystem::create_directories(temp);
-    const auto standard = temp / "standard.toml";
-    const auto saved = temp / "saved.toml";
-    const auto broken = temp / "broken.toml";
+    struct MemoryIO final : DocumentIO {
+        mutable std::unordered_map<std::string, Document> files;
+        Document read(const std::filesystem::path& p) const override { return files.at(p.string()); }
+        void write(const std::filesystem::path& p, const Document& d) const override { files[p.string()] = d; }
+        bool supports(const std::filesystem::path&) const override { return true; }
+    } io;
 
-    std::ofstream(standard) << R"toml(
-[binds]
-copy = ""
-quit = ["Mod+KeyQ", "release"]
-flag = ["KeyT", "toggle"]
-boost.add = ["KeyB", 0.5, "hold"]
-slow.sub = ["KeyN", 0.25]
-look = ["MouseDelta+MouseLeft", "axis2"]
-zoom = ["MouseWheel", "axis"]
-)toml";
-    std::ofstream(broken) << "[binds]\nquit = \"Mod+\"\n";
+    io.files["standard.toml"] = Document{Object{{"binds", Object{
+                                                              {"copy", ""},
+                                                              {"quit", Array{"Mod+KeyQ", "release"}},
+                                                              {"flag", Array{"KeyT", "toggle"}},
+                                                              {"boost", Object{{"add", Array{"KeyB", 0.5, "hold"}}}},
+                                                              {"slow", Object{{"sub", Array{"KeyN", 0.25}}}},
+                                                              {"look", Array{"MouseDelta+MouseLeft", "axis2"}},
+                                                              {"zoom", Array{"MouseWheel", "axis"}},
+                                                          }}}};
+    io.files["broken.toml"] = Document{Object{{"binds", Object{{"quit", "Mod+"}}}}};
 
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
     {
         ::NodeBuild root{rootId, runtime.nodes};
-        TomlParser toml;
-        IOSubsystem io{{&toml}};
         ActionRouter router{root.exports(), rootId};
         BindsLoader binds{router, io};
 
-        REQUIRE((binds.loadPreset(standard)), "valid preset loads");
+        REQUIRE((binds.loadPreset("standard.toml")), "valid preset loads");
         REQUIRE((router.changes() == 0), "preset load resets change counter");
-        REQUIRE((!binds.loadPreset(broken)), "invalid preset fails cleanly");
+        REQUIRE((!binds.loadPreset("broken.toml")), "invalid preset fails cleanly");
         REQUIRE((router.findBind("quit") && router.findBind("quit")->triggers == "Mod+KeyQ"),
                 "failed preset preserves existing binds");
 
         REQUIRE((router.setTriggers("copy", "Mod+KeyC") && router.changes() == 1), "editing increments changes");
-        io.write(saved, binds.capture());
+        io.write("saved.toml", binds.capture());
 
         ActionRouter reloaded{root.exports(), rootId};
         BindsLoader reloadedLoader{reloaded, io};
-        REQUIRE((reloadedLoader.loadPreset(saved)), "captured document reloads cleanly");
+        REQUIRE((reloadedLoader.loadPreset("saved.toml")), "captured document reloads cleanly");
         REQUIRE((reloaded.findBind("copy") && reloaded.findBind("copy")->triggers == "Mod+KeyC"),
                 "edited trigger round-trips");
         REQUIRE((reloaded.findBind("quit") && reloaded.findBind("quit")->mode == ActionMode::OnRelease),
@@ -311,5 +304,4 @@ zoom = ["MouseWheel", "axis"]
                 "axis targets round-trip");
     }
     runtime.nodes.ops.destroyBranch(rootId);
-    std::filesystem::remove_all(temp);
 }

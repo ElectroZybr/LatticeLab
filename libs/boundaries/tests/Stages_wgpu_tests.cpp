@@ -1,7 +1,7 @@
 #include <lattice-test/Tests.hpp>
-#include <boundaries/Shape.hpp>
 #include <boundariescpu/Domain.hpp>
 #include <boundarieswgpu/Stages.hpp>
+#include <geometry/Shape.hpp>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -152,7 +152,7 @@ TEST(Boundaries_stages_on_the_gpu_match_the_cpu, Lattice::Fixture) {
     auto& host = *bench.host;
     auto& gpu = *bench.gpu;
     // Repeating along x with period 4: the box is [-2, 2) along it.
-    Boundaries::Cpu::Domain domain{Boundaries::Shape::sphere(1.5f).periodic({4.0f, 0.0f, 0.0f})};
+    Boundaries::Cpu::Domain domain{Geometry::Shape::sphere(1.5f).periodic({4.0f, 0.0f, 0.0f})};
     Boundaries::Cpu::WallLaws laws{domain};
     Boundaries::Wrap wrap{domain.space()};
     compare<Boundaries::Wrap, Boundaries::Cpu::Wrap, Boundaries::Wgpu::Wrap, Pos>(

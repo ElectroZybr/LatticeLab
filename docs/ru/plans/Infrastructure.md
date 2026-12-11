@@ -90,7 +90,7 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
   - [x] `StdIo` — парсеры и `IOSubsystem`, без `Serialization.core`
   - [x] Конфигурация загружается и сохраняется как раньше; запуск через `Serialization` (`main.cpp`, `config/wgui/bars/main.toml`)
   - [x] Ребро `StdIo → Serialization` убрано из [графа](../Dependencies.md), `Serialization.tests` не зависит от пакета `StdIo`
-- [ ] **Пакеты без прямой зависимости от StdIo** — потребители работают с абстрактным контрактом документов из Context, а не с конкретным `IOSubsystem` и парсерами диска; `StdIo` остаётся сменным пакетом-провайдером форматов и диска, а `toml++`/`yaml-cpp`/`nlohmann_json` не утекают в `add_deps` других пакетов.
+- [x] **Пакеты без прямой зависимости от StdIo** — потребители работают с абстрактным контрактом `Lattice::DocumentIO` из `Context`, а не с конкретным `IOSubsystem` и парсерами диска; `StdIo` остаётся сменным пакетом-провайдером форматов и диска, а `toml++`/`yaml-cpp`/`nlohmann_json` не утекают в `add_deps` других пакетов.
   ```cpp
   // ориентировочно
   struct DocumentIO {
@@ -102,11 +102,11 @@ packages    classicmd (атомы, симуляция), graphics (рендер, 
   // в compose.cpp потребителя:
   auto io = root.mount<DocumentIO>();
   ```
-  - [ ] Согласовать место header-only контракта `Document` + `DocumentIO` (`../Lattice/libs/lattice-tools/` рядом с `Table` или `libs/` LatticeLab) и адресацию (`std::string_view` URI/путь против `std::filesystem::path`)
-  - [ ] `StdIo::IOSubsystem` реализует `DocumentIO` и публикуется через `emplaceShared<IOSubsystem, DocumentIO>("io", ...)`; зависимости `toml++`/`yaml-cpp`/`nlohmann_json` у `StdIo.core` перестают быть публичными для потребителей
-  - [ ] Отцепить лишнее из `StdIo`: перенести `FileVariants` в `Serialization` (заголовочная граница) и вынести `stdio/Json.hpp` (`Value ↔ nlohmann::json`) из `StdIo.core`, чтобы `Theme`, `Shell` и `Wgui` не тянули пакет диска ради них
-  - [ ] Сквозной перевод первого потребителя (`Actions` или `Nodes`) на `DocumentIO&` без `add_deps("StdIo.core")` и с in-memory заглушкой в тестах; живая загрузка конфигов работает через `Context`
-  - [ ] Перевести оставшихся потребителей (`CLI`, `Wgui`, `Serialization`) на `DocumentIO&`; убрать прямые рёбра на `StdIo` из [графа](../Dependencies.md) и `lattice_package.dependencies`
+  - [x] Согласовать место header-only контракта `Document` + `DocumentIO` (`../Lattice/libs/lattice-tools/` рядом с `Table` или `libs/` LatticeLab) и адресацию (`std::string_view` URI/путь против `std::filesystem::path`) — выбран вариант Б: `Lattice::Document`, `Lattice::DocumentIO`, `Lattice::FileVariants` в `../Lattice/libs/lattice-tools/` с `const std::filesystem::path&`
+  - [x] `StdIo::IOSubsystem` реализует `Lattice::DocumentIO` и публикуется через `constructShared<IOSubsystem, Lattice::DocumentIO>("io", ...)`; зависимости `toml++`/`yaml-cpp`/`Json` у `StdIo.core` приватны для потребителей
+  - [x] Отцепить лишнее из `StdIo`: удалён мёртвый `LoaderAPI`, `FileVariants` перенесён в `../Lattice/libs/lattice-tools/`, `Json::toJson`/`valueFromJson` вынесены в header-only `libs/json/` (`Json`), убран таргет `StdIo.api`
+  - [x] Сквозной перевод первого потребителя (`Actions`) на `Lattice::DocumentIO&` без `add_deps("StdIo.core")` и с in-memory заглушкой в тестах; живая загрузка конфигов работает через `Context`
+  - [x] Перевести оставшихся потребителей (`Theme`, `Shell`, `CLI`, `Nodes`, `Serialization`, `Wgui`) на `Lattice::DocumentIO`/`FileVariants`/`Json`; убрать прямые рёбра на `StdIo` из [графа](../Dependencies.md) и `lattice_package.dependencies` (у `Serialization` оставлена пакетная зависимость для `main` и договорённость)
 - [x] **Graphics без библиотек симуляции** — рендер рисует общие представления (колонки таблиц, меши, SDF-геометрию), без `Boundaries` и `ParticleDynamics` ([граф](../Dependencies.md)) (2026-12-10).
   - [x] Выделен общий движок CSG/SDF (`Program`, `Space`, `Shape`, `ShapeText`, `ShapeSourceAPI`, CPU `Field`, `Geometry.wgpu` + `Geometry.wgsl`) в `libs/geometry` (без `Boundaries`), и общий контракт `Data::PublishedSource` в `libs/data` (`ParticleSourceAPI` наследует его); `BoundarySourceAPI` и заголовки `boundaries/` реэкспортируют типы `Geometry`
   - [x] `BoundaryMesher`, `Brep*`, `Implicit*`, `Spheres` и `Walls` работают с общими контрактами `Data::PublishedSource` и `Geometry::ShapeSourceAPI` + `Geometry.wgpu`

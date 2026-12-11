@@ -9,7 +9,9 @@
 #include <string_view>
 #include <vector>
 
-class IOSubsystem;
+namespace Lattice {
+class DocumentIO;
+}
 
 namespace Wgui {
 
@@ -21,7 +23,7 @@ public:
         std::string package; ///< Lowercase package name for package-local locales, empty for project/user layers.
     };
 
-    explicit LocaleCatalog(IOSubsystem& io, std::string fallback = "en", std::vector<Root> roots = {});
+    explicit LocaleCatalog(Lattice::DocumentIO& io, std::string fallback = "en", std::vector<Root> roots = {});
 
     const std::string& current() const noexcept { return current_; }
     uint64_t revision() const noexcept { return revision_; }
@@ -58,7 +60,7 @@ private:
     void ensureLoaded() const;
     void loadEntries(const std::vector<Entry>& entries) const;
 
-    IOSubsystem& io_;
+    Lattice::DocumentIO& io_;
     std::string fallback_;
     std::vector<Root> explicitRoots_;
     std::filesystem::path appRoot_;

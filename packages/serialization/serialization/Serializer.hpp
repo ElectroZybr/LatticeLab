@@ -11,11 +11,13 @@
 #include <vector>
 #include <Lattice/kernel/Mutations.hpp>
 #include <Lattice/kernel/NodeSystem.hpp>
+#include <lattice-tools/Document.hpp>
 #include <lattice-tools/TableAPI.hpp>
-#include <stdio/IOSubsystem.hpp>
 #include "Variants.hpp"
 
+namespace Lattice {
 class FileVariants;
+}
 
 namespace Serialization {
 
@@ -37,7 +39,7 @@ namespace Serialization {
  */
 class Serializer {
 public:
-    Serializer(Lattice::NodeSystem& nodes, Lattice::NodeId root, IOSubsystem& io,
+    Serializer(Lattice::NodeSystem& nodes, Lattice::NodeId root, Lattice::DocumentIO& io,
                std::filesystem::path project = "config");
     ~Serializer();
     Serializer(const Serializer&) = delete;
@@ -94,7 +96,7 @@ private:
     Lattice::NodeSystem& nodes_;
     Lattice::NodeId root_;
     uint64_t generation_;
-    IOSubsystem& io_;
+    Lattice::DocumentIO& io_;
     std::filesystem::path projectDirectory_;
     std::filesystem::path packagesDirectory_ = "packages"; // each package's `config/` holds its defaults
     std::filesystem::path userConfigDirectory_ = "user/config";
@@ -110,7 +112,7 @@ private:
     };
     std::unordered_map<Lattice::ExportId, Choice> choices_;
     std::filesystem::path path_;
-    std::optional<Document> document_;
+    std::optional<Lattice::Document> document_;
 
     Layer project_, user_;
     struct StartupBranch {
@@ -214,7 +216,7 @@ private:
     /// requested).
     Lattice::Object snapshot(Lattice::NodeId owner, bool includeResourceChoices = false) const;
     std::vector<std::string> nodeKeys(Lattice::NodeId target) const;
-    Document captureResource(const std::string& path, bool requireToml) const;
+    Lattice::Document captureResource(const std::string& path, bool requireToml) const;
     void reindexVariants();
     void applySavedVariant(const std::string& path, const std::string& name, bool resource,
                            const std::vector<Lattice::ExportId>& mine);
@@ -224,7 +226,7 @@ private:
     void choice(Lattice::NodeId owner, const std::string& path, Lattice::NodeId receiver = Lattice::InvalidNodeId);
     Lattice::ParamResult choose(const std::string& path, const std::string& name);
     Lattice::ParamResult chooseFile(const Choice& choice, const std::string& name, bool reload = false);
-    FileVariants* fileReceiver(const Choice& choice) const;
+    Lattice::FileVariants* fileReceiver(const Choice& choice) const;
     void applyInitialFiles();
     void bindNewFileVariants(Since since);
     void applyVariant(const Lattice::Object& tree, const std::unordered_set<std::string>& projectTables,

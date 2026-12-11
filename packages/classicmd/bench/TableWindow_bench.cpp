@@ -1,7 +1,7 @@
 #include <lbm-runner/Benchmarks.hpp>
 #include <Lattice/kernel/PipelineAPI.hpp>
-#include <boundaries/Shape.hpp>
 #include <boundariescpu/Stages.hpp>
+#include <geometry/Shape.hpp>
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
 #include <data/TableAdapter.hpp>
@@ -109,7 +109,7 @@ struct LiveWorld : Lattice::Fixture {
     Inline executor;
     Transfer::Cpu::Domain memory{{1}, executor};
     ClassicMD::Atoms atoms;
-    Boundaries::Cpu::Domain domain{Boundaries::Shape::sphere(1.5f)};
+    Boundaries::Cpu::Domain domain{Geometry::Shape::sphere(1.5f)};
     Boundaries::Cpu::WallLaws laws{domain};
     Tasks::Team team;
     float dt = ForceFields::Pairs::StableStep;

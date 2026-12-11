@@ -56,7 +56,7 @@ Machine::GpuDevice* tryMountGpu(NodeBuild& node) {
 Lattice::ParamResult refusal(const std::string& message) {
     return Lattice::reject(Lattice::ParamError::Invalid, message);
 }
-Lattice::ParamResult refusal(Boundaries::ShapeError& error) {
+Lattice::ParamResult refusal(Geometry::ShapeError& error) {
     return Lattice::reject(Lattice::ParamError::Invalid, error.message, error.begin, error.end,
                            std::move(error.expected));
 }
@@ -807,8 +807,8 @@ void composeLoop(NodeBuild& root, const ObjectBuild<Parallel::Hybrid::Program>& 
                          },
                          {"steps"});
     sim.service(&Simulation::run, &Simulation::requestStop);
-    sim.param("steps", [](const Simulation& self) { return self.steps(); }).unit("count").watch(sim->revision);
-    sim.param("sim_time", [](const Simulation& self) { return self.simTime(); }).watch(sim->revision);
+    sim.param("steps", &Simulation::steps).unit("count").watch(sim->revision);
+    sim.param("sim_time", &Simulation::simTime).watch(sim->revision);
 }
 } // namespace
 

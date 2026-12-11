@@ -338,13 +338,13 @@ private:
 };
 }
 
-Document YamlParser::parseFile(const std::filesystem::path& path) const {
+Lattice::Document YamlParser::parseFile(const std::filesystem::path& path) const {
     try {
-        return Document{parsed(mapping(YAML::LoadAllFromFile(path.string()))).get<Lattice::Object>()};
+        return Lattice::Document{parsed(mapping(YAML::LoadAllFromFile(path.string()))).get<Lattice::Object>()};
     } catch (const std::exception& error) { throw Error("Failed to read YAML '{}': {}", path.string(), error.what()); }
 }
 
-void YamlParser::writeFile(const std::filesystem::path& path, const Document& document) const {
+void YamlParser::writeFile(const std::filesystem::path& path, const Lattice::Document& document) const {
     auto output = rendered(Value{document.root()});
     if (std::filesystem::exists(path)) {
         std::ifstream file(path, std::ios::binary);

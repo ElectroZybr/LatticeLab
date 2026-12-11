@@ -1,12 +1,11 @@
 #include <lattice-test/Tests.hpp>
 // No NodeSystem, builders, package loader or runtime registration in this executable.
+#include <json/ValueJson.hpp>
 #include <stdio/IOSubsystem.hpp>
-#include <stdio/Json.hpp>
 #include <stdio/JsonParser.hpp>
-#include <stdio/LoaderAPI.hpp>
-#include <stdio/YamlParser.hpp>
 #include <stdio/TomlParser.hpp>
 #include <stdio/TsvParser.hpp>
+#include <stdio/YamlParser.hpp>
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -22,11 +21,6 @@ void rejects(F&& fn) {
     } catch (const Lattice::ExceptionBase&) { failed = true; }
     REQUIRE((failed), "Expected an ordinary IO error");
 }
-struct Loader final : LoaderAPI {
-    int count = 0;
-    std::string_view section() const override { return "Example"; }
-    void load(const Lattice::Value& data) override { count = data.require<Lattice::Object>().at("count").get<int>(); }
-};
 }
 
 TEST(StdIo_contracts, Lattice::Fixture) {
@@ -45,15 +39,15 @@ TEST(StdIo_contracts, Lattice::Fixture) {
         YamlParser yaml;
         TomlParser toml;
         TsvParser tsv;
-        IOSubsystem io{{&yaml, &toml, &tsv}};
-        Document input{Lattice::Object{{"Example", Lattice::Object{{"count", int64_t(7)}, {"text", "true"}}}}};
+        IOSubsystem service{{&yaml, &toml, &tsv}};
+        Lattice::DocumentIO& io = service;
+        Lattice::Document input{Lattice::Object{{"Example", Lattice::Object{{"count", int64_t(7)}, {"text", "true"}}}}};
         for (const auto* name : {"sample.yaml", "sample.yml", "sample.toml"}) {
             const auto path = directory / name;
             io.write(path, input);
             auto document = io.read(path);
-            Loader loader;
-            loader.load(*document.section(loader.section()));
-            REQUIRE((loader.count == 7), "Standalone parser/loader round-trip failed");
+            REQUIRE((document.section("Example")->require<Lattice::Object>().at("count").get<int>() == 7),
+                    "Standalone DocumentIO round-trip failed");
             REQUIRE((document.section("Example")->require<Lattice::Object>().at("text").is<std::string>()),
                     "String type changed");
         }
@@ -73,7 +67,7 @@ TEST(StdIo_contracts, Lattice::Fixture) {
         // A polymorphic parser can be owned by ordinary application code.
         std::unique_ptr<ParserAPI> owned = std::make_unique<YamlParser>();
         REQUIRE((owned->supportsExtension(".yml")), "Standalone parser interface failed");
-        std::cout << "StdIo: standalone parsers, explicit loaders and ambiguity checks passed\n";
+        std::cout << "StdIo: standalone parsers and DocumentIO checks passed\n";
     }
 }
 
@@ -93,8 +87,8 @@ TEST(StdIo_jsonRoundTripAndRefusals, Lattice::Fixture) {
 
     Lattice::Object nested{{"count", int64_t{3}}, {"on", true}};
     Lattice::Object root{{"name", std::string("сцена")}, {"nested", nested}, {"list", Lattice::Array{1.5, int64_t{2}}}};
-    parser.writeFile(directory / "a.json", Document(root));
-    const Document loaded = parser.parseFile(directory / "a.json");
+    parser.writeFile(directory / "a.json", Lattice::Document(root));
+    const Lattice::Document loaded = parser.parseFile(directory / "a.json");
     REQUIRE(loaded.get("name")->get<std::string>() == "сцена");
     CHECK(loaded.get("nested")->get<Lattice::Object>().at("count").get<int64_t>() == 3);
     CHECK(loaded.get("list")->get<Lattice::Array>().at(0).get<double>() == 1.5);

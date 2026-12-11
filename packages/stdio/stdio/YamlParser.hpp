@@ -1,5 +1,4 @@
 #pragma once
-#include "Document.hpp"
 #include "ParserAPI.hpp"
 
 /// YAML mapping/sequence/scalar <-> Document. Quoted scalars stay strings.
@@ -12,6 +11,6 @@ public:
         return extension == ".yaml" || extension == ".yml";
     }
 
-    Document parseFile(const std::filesystem::path& path) const override;
-    void writeFile(const std::filesystem::path& path, const Document& document) const override;
+    Lattice::Document parseFile(const std::filesystem::path& path) const override;
+    void writeFile(const std::filesystem::path& path, const Lattice::Document& document) const override;
 };

@@ -2,10 +2,9 @@
 
 #include <cmath>
 
-#include <boundaries/Space.hpp>
+#include <geometry/Field.hpp>
+#include <geometry/Space.hpp>
 #include <lattice-tools/Exception.hpp>
-
-#include "Geometry.hpp"
 
 namespace Boundaries::Cpu {
 
@@ -14,7 +13,7 @@ struct PeriodicSeam;
 /// Along a periodic axis the geometry must match itself across the seam: distances on
 /// the two opposite faces of the box are compared on a grid of `samples` × `samples`
 /// points. A mismatch is a configuration error (the region would tear at the seam).
-inline void checkPeriodicSeams(const Space& space, const Geometry& geometry, int samples = 16,
+inline void checkPeriodicSeams(const Geometry::Space& space, const Geometry::Field& geometry, int samples = 16,
                                float tolerance = 1e-3f) {
     using Error = Lattice::Exception<PeriodicSeam>;
     const glm::vec3 origin = space.origin(), size = space.size();

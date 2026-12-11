@@ -9,7 +9,7 @@
 #include <vector>
 
 #include <Lattice/Composition.hpp>
-#include <Lattice/Lattice.hpp>
+#include <Lattice/kernel/MetaAccess.hpp>
 #include <cli/CLI.hpp>
 #include <cli/Command.hpp>
 #include <lattice-logger/Logger.hpp>
@@ -248,7 +248,7 @@ extern "C" void compose(NodeBuild root) {
     const auto top = tree.root(root.id());
     auto cli = root.focus<Console::CLI>();
     auto bridge = root.construct<Bridge>(root.exports(), tree, top, cli);
-    bridge->setRuntime(bridge.ref().runtime());
+    bridge->setRuntime(&Lattice::Meta::system(root));
     bridge.onMaintain([](Bridge& self) { self.serve(); });
     bridge.onRetire([](Bridge& self) { self.retire(); });
     bridge.action<std::string>("session",

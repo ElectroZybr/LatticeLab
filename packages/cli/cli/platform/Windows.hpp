@@ -12,6 +12,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <deque>
 #include <format>
@@ -19,6 +20,8 @@
 #include <thread>
 
 namespace Console::Platform {
+
+inline void installResizeHandler(std::atomic<bool>&) {}
 
 class RawTerminal {
 public:

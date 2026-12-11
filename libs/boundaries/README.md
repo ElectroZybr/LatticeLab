@@ -10,7 +10,7 @@
 - **Зависит от:** Transfer (`Published` как данные для читателей); `.cpu` — Data,
   ParticleDynamics и Parallel (стадии над полями частиц), Tasks; `.wgpu` — Wgpu.
 - **Подключение:** `add_deps("Boundaries")` / `"Boundaries.cpu"` / `"Boundaries.wgpu"`,
-  `#include <boundaries/Shape.hpp>`, `<boundariescpu/Walls.hpp>`, `<boundarieswgpu/Stages.hpp>`.
+  `#include <boundaries/Laws.hpp>`, `<boundariescpu/Walls.hpp>`, `<boundarieswgpu/Stages.hpp>` (плюс `<geometry/...>` из `Geometry`).
 - **Не делает:** не знает атомов и MD. `Walls` и `wrapPositions` работают над колонками строк,
   откуда бы они ни пришли; от частиц зависят только стадии (`Wrap`, `WallConstraint`,
   `WallForce`). Ничего не рисует.

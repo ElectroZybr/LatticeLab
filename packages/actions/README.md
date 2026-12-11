@@ -3,8 +3,8 @@
 Модуль без своей ветки (`Actions.core`, без `compose.cpp`). `ActionRouter` связывает
 триггеры устройств ввода с runtime-экспортами (действия и параметры) и реализует
 `Lattice::Table` (строки `verb`, `triggers`, `mode`, `op`, `delta`), `BindsLoader` читает
-и снимает раздел `[binds]` документов через `IOSubsystem`. Зависит от StdIo (`LoaderAPI`,
-`IOSubsystem`, `Document`) и Lattice. Роутер имеет смысл только в контексте окна, поэтому его
+и снимает раздел `[binds]` документов через заголовочный контракт `Lattice::DocumentIO`
+из `lattice-tools`. Зависит только от Lattice. Роутер имеет смысл только в контексте окна, поэтому его
 создаёт пакет окна в своей ветке — Shell или Wgui:
 
 ```text

@@ -1,7 +1,7 @@
 #include "Json.hpp"
 
 #include <glm/glm.hpp>
-#include <stdio/Json.hpp>
+#include <json/ValueJson.hpp>
 #include <type_traits>
 #include <variant>
 
@@ -28,7 +28,7 @@ std::optional<Value> fromJson(const json& input, const Value& shape) {
             using T = std::decay_t<decltype(item)>;
             if constexpr (std::is_same_v<T, Lattice::StringPtr>) {
                 // An empty string pointer takes any value: an action argument of type Value, a cell without a form.
-                if (!item) return StdIo::valueFromJson(input);
+                if (!item) return Json::valueFromJson(input);
                 return input.is_string() ? std::optional<Value>(input.get<std::string>()) : std::nullopt;
             } else if constexpr (std::is_same_v<T, int64_t>)
                 return input.is_number_integer() ? std::optional<Value>(input.get<int64_t>()) : std::nullopt;
@@ -43,9 +43,9 @@ std::optional<Value> fromJson(const json& input, const Value& shape) {
             else if constexpr (std::is_same_v<T, glm::vec4>)
                 return vectorFromJson<4>(input);
             else if constexpr (std::is_same_v<T, Lattice::ArrayPtr>)
-                return input.is_array() ? StdIo::valueFromJson(input) : std::nullopt;
+                return input.is_array() ? Json::valueFromJson(input) : std::nullopt;
             else
-                return input.is_object() ? StdIo::valueFromJson(input) : std::nullopt;
+                return input.is_object() ? Json::valueFromJson(input) : std::nullopt;
         },
         static_cast<const Value::variant&>(shape));
 }

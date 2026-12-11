@@ -5,10 +5,10 @@
 #include <algorithm>
 #include <cctype>
 #include <format>
+#include <json/ValueJson.hpp>
 #include <lattice-messages/Messages.hpp>
+#include <lattice-tools/Document.hpp>
 #include <set>
-#include <stdio/IOSubsystem.hpp>
-#include <stdio/Json.hpp>
 #include <unordered_set>
 #include <utility>
 
@@ -66,7 +66,7 @@ std::vector<std::string> pathParts(const std::filesystem::path& relative) {
 
 }
 
-LocaleCatalog::LocaleCatalog(IOSubsystem& io, std::string fallback, std::vector<Root> roots)
+LocaleCatalog::LocaleCatalog(Lattice::DocumentIO& io, std::string fallback, std::vector<Root> roots)
     : io_(io), fallback_(std::move(fallback)), explicitRoots_(std::move(roots)),
       appRoot_(Platform::applicationDirectory()), current_(fallback_) {
     const auto entries = scan();
@@ -162,7 +162,7 @@ void LocaleCatalog::loadEntries(const std::vector<Entry>& entries) const {
     for (const auto& entry : entries) {
         try {
             const auto document = io_.read(entry.file);
-            const auto jsonDoc = StdIo::toJson(Lattice::Value(document.root()));
+            const auto jsonDoc = Json::toJson(Lattice::Value(document.root()));
             if (!jsonDoc.is_object()) continue;
             auto& bundle = next[entry.locale];
             if (const auto meta = jsonDoc.find("meta"); meta != jsonDoc.end() && meta->is_object()) {

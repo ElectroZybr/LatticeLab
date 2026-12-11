@@ -30,7 +30,7 @@ target("Wgui.core")
         add_files("wgui/platform/KWin.cpp")
         add_packages("dbus-1", {public = true})
     end
-    add_deps("Lattice", "StdIo.core", "Actions.core", "Wgui.api", {public = true})
+    add_deps("Lattice", "Actions.core", "Wgui.api", "Json", {public = true})
 
 -- The page, then the modules of every package with the rule wgui.panels, into the application root: one after
 -- another, as they share node_modules.
@@ -96,4 +96,4 @@ target("Wgui.tests")
     add_files("tests/*.cpp|HandleChannel_tests.cpp")
     if is_plat("linux") then add_files("tests/HandleChannel_tests.cpp") end
     add_packages("ixwebsocket")
-    add_deps("Wgui.core")
+    add_deps("Wgui.core", "StdIo.core")

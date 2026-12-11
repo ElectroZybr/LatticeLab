@@ -2,7 +2,9 @@
 #include <filesystem>
 #include <shared_mutex>
 #include <vector>
-#include "Document.hpp"
+
+#include <lattice-tools/Document.hpp>
+
 #include "ParserAPI.hpp"
 
 /**
@@ -13,12 +15,12 @@
  * Reads and writes may run on other threads: setParsers waits until running
  * operations finish, so a parser removed from the set is no longer in use.
  */
-class IOSubsystem final {
+class IOSubsystem final : public Lattice::DocumentIO {
 public:
     explicit IOSubsystem(std::vector<ParserAPI*> parsers = {});
-    Document read(const std::filesystem::path& path) const;
-    void write(const std::filesystem::path& path, const Document& document) const;
-    bool supports(const std::filesystem::path& path) const;
+    Lattice::Document read(const std::filesystem::path& path) const override;
+    void write(const std::filesystem::path& path, const Lattice::Document& document) const override;
+    bool supports(const std::filesystem::path& path) const override;
 
     void setParsers(std::vector<ParserAPI*> parsers);
 

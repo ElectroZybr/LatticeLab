@@ -1,7 +1,7 @@
 #include "Inspector.hpp"
 #include "Json.hpp"
 
-#include <stdio/Json.hpp>
+#include <json/ValueJson.hpp>
 
 #include <algorithm>
 #include <array>
@@ -26,7 +26,7 @@ json rulesToJson(const Lattice::ParamRules& rules) {
     if (rules.locked) result["locked"] = true;
     if (!rules.choices.empty()) {
         result["choices"] = json::array();
-        for (const auto& choice : rules.choices) result["choices"].push_back(StdIo::toJson(choice));
+        for (const auto& choice : rules.choices) result["choices"].push_back(Json::toJson(choice));
     }
     return result;
 }
@@ -99,7 +99,7 @@ json Inspector::describe(Lattice::ExportId id) const {
     if (exports_.kind(id) == Lattice::ExportKind::Param) {
         result["kind"] = "param";
         const auto current = exports_.value(id);
-        result["value"] = current ? StdIo::toJson(*current) : json();
+        result["value"] = current ? Json::toJson(*current) : json();
         result["type"] = current ? json(typeName(*current)) : json();
         result["rules"] = rulesToJson(exports_.rules(id));
         if (const auto u = describeUnit(exports_.unit(id)); !u.is_null()) result["unit"] = u;
@@ -162,7 +162,7 @@ json Inspector::describeUnit(uint16_t id) const {
     if (unitsNode != Lattice::InvalidNodeId) {
         if (const auto action = ownedAction(unitsNode, "describe"); action != Lattice::InvalidExportId) {
             try {
-                if (auto u = StdIo::toJson(call(action, {Lattice::Value{static_cast<int64_t>(id)}})); !u.is_null())
+                if (auto u = Json::toJson(call(action, {Lattice::Value{static_cast<int64_t>(id)}})); !u.is_null())
                     return u;
             } catch (const std::exception&) {}
         }
@@ -189,7 +189,7 @@ json Inspector::table(Lattice::NodeId id) const {
     for (const auto action : {set, ownedAction(id, "view")})
         if (action != Lattice::InvalidExportId) actions.push_back(action);
     try {
-        auto described = StdIo::toJson(call(columns, {}));
+        auto described = Json::toJson(call(columns, {}));
         if (set == Lattice::InvalidExportId)
             for (auto& column : described) column["editable"] = false;
         const bool anyEditable =
@@ -214,7 +214,7 @@ json Inspector::rows(Lattice::NodeId id, int64_t first, int64_t count) const {
     const auto action = ownedAction(id, "rows");
     if (action == Lattice::InvalidExportId) throw failure("Type", "Not a table");
     const auto window = call(action, {Lattice::Value{first}, Lattice::Value{count}});
-    auto result = StdIo::toJson(window);
+    auto result = Json::toJson(window);
     // The type of each column as a param's (`float`, `vec3`, …) from the first row: JSON alone loses int/float.
     json types = json::array();
     if (const auto& rows = window.require<Lattice::Object>().at("rows").require<Lattice::Array>(); !rows.empty())
@@ -257,7 +257,7 @@ json Inspector::link(Lattice::ExportId id) const {
 
 json Inspector::value(Lattice::ExportId id) const {
     const auto current = exports_.value(id);
-    return current ? StdIo::toJson(*current) : json();
+    return current ? Json::toJson(*current) : json();
 }
 
 Lattice::ResolvedExport Inspector::resolve(Lattice::ExportId id) const {
@@ -310,7 +310,7 @@ json Inspector::invoke(Lattice::ExportId id, const json& arguments) const {
     json output = json::array();
     for (const auto& item : context.output()) {
         if (const auto* value = std::get_if<Lattice::Value>(&item))
-            output.push_back(StdIo::toJson(*value));
+            output.push_back(Json::toJson(*value));
         else
             output.push_back(json{{"view", std::get<Lattice::ActionView>(item).type()}});
     }

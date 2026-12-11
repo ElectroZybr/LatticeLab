@@ -9,8 +9,7 @@
 #include <vector>
 
 #include <Lattice/kernel/Consts.hpp>
-#include <Lattice/kernel/Exports.hpp>
-#include <Lattice/kernel/NodeViews.hpp>
+#include <Lattice/kernel/ExportsView.hpp>
 #include <lattice-tools/TableAPI.hpp>
 
 #include "InputAPI.hpp"

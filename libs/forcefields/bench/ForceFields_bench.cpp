@@ -39,7 +39,7 @@ struct BruteForce : Lattice::Fixture {
     }
     ForceFields::LennardJones potential{.sigma = 0.2f, .cutoff = 0.5f};
     std::vector<float> x, y, z, fx, fy, fz;
-    Boundaries::Space space;
+    Geometry::Space space;
     Tasks::Team team;
 };
 }

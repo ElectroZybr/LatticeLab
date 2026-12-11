@@ -1,15 +1,12 @@
 #include <lattice-test/Tests.hpp>
 // Keys, their bindings and the input line, without a terminal.
-#include <chrono>
 #include <deque>
-#include <filesystem>
-#include <fstream>
 #include <string>
+#include <unordered_map>
 
 #include <cli/KeyBindings.hpp>
 #include <cli/Keys.hpp>
 #include <cli/LineEditor.hpp>
-#include <stdio/TomlParser.hpp>
 
 using namespace Console;
 
@@ -88,41 +85,38 @@ TEST(Keys_bindIntentsAndTable, Lattice::Fixture) {
 }
 
 TEST(Keys_presetRoundTrip, Lattice::Fixture) {
-    const auto temp = std::filesystem::temp_directory_path() /
-                      ("cli-binds-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::filesystem::create_directories(temp);
-    const auto preset = temp / "custom.toml";
-    const auto saved = temp / "saved.toml";
-    const auto broken = temp / "broken.toml";
+    struct MemoryIO final : Lattice::DocumentIO {
+        mutable std::unordered_map<std::string, Lattice::Document> files;
+        Lattice::Document read(const std::filesystem::path& p) const override { return files.at(p.string()); }
+        void write(const std::filesystem::path& p, const Lattice::Document& d) const override { files[p.string()] = d; }
+        bool supports(const std::filesystem::path&) const override { return true; }
+    } io;
 
-    std::ofstream(preset) << "[binds]\ncopy = \"Alt+C\"\npaste = [\"Ctrl+P\"]\nclear = \"\"\n";
-    std::ofstream(broken) << "[binds]\nunknown_intent = \"Ctrl+K\"\n";
-
-    TomlParser toml;
-    IOSubsystem io{{&toml}};
+    io.files["custom.toml"] = Lattice::Document{Lattice::Object{
+        {"binds", Lattice::Object{{"copy", "Alt+C"}, {"paste", Lattice::Array{"Ctrl+P"}}, {"clear", ""}}}}};
+    io.files["broken.toml"] =
+        Lattice::Document{Lattice::Object{{"binds", Lattice::Object{{"unknown_intent", "Ctrl+K"}}}}};
     KeyBindings keys;
 
-    REQUIRE((keys.loadPreset(io, preset)), "preset with partial binds loads cleanly");
+    REQUIRE((keys.loadPreset(io, "custom.toml")), "preset with partial binds loads cleanly");
     REQUIRE((keys.changes() == 0), "loadPreset resets change counter");
     REQUIRE((keys.intents("Alt+C") == std::vector{Intent::Copy} &&
              keys.intents("Ctrl+P") == std::vector{Intent::Paste} && keys.intents("Ctrl+U").empty() &&
              keys.intents("Enter") == std::vector{Intent::Submit}),
             "preset overrides listed intents and keeps unlisted defaults");
 
-    REQUIRE((!keys.loadPreset(io, broken)), "preset with unknown intent fails");
+    REQUIRE((!keys.loadPreset(io, "broken.toml")), "preset with unknown intent fails");
     REQUIRE((keys.intents("Alt+C") == std::vector{Intent::Copy}), "failed preset keeps existing bindings");
 
     keys.edit("cut", "Alt+X");
     REQUIRE((keys.changes() == 1), "editing after loadPreset increments changes");
-    io.write(saved, keys.capture());
+    io.write("saved.toml", keys.capture());
 
     KeyBindings reloaded;
-    REQUIRE((reloaded.loadPreset(io, saved)), "captured CLI preset reloads");
+    REQUIRE((reloaded.loadPreset(io, "saved.toml")), "captured CLI preset reloads");
     REQUIRE((reloaded.intents("Alt+C") == std::vector{Intent::Copy} &&
              reloaded.intents("Alt+X") == std::vector{Intent::Cut} && reloaded.intents("Ctrl+U").empty()),
             "captured edits round-trip");
-
-    std::filesystem::remove_all(temp);
 }
 
 TEST(Keys_editLikeATextField, Lattice::Fixture) {

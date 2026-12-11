@@ -2,11 +2,30 @@
 
 // Linux and macOS: termios raw mode, poll() on stdin.
 
+#include <atomic>
+#include <csignal>
 #include <poll.h>
 #include <termios.h>
 #include <unistd.h>
 
 namespace Console::Platform {
+
+namespace detail {
+inline std::atomic<std::atomic<bool>*> gResizeFlag{nullptr};
+
+inline void handleWinch(int) {
+    if (auto* flag = gResizeFlag.load(std::memory_order_relaxed)) flag->store(true, std::memory_order_relaxed);
+}
+} // namespace detail
+
+inline void installResizeHandler(std::atomic<bool>& resized) {
+    detail::gResizeFlag.store(&resized, std::memory_order_relaxed);
+    std::signal(SIGPIPE, SIG_IGN);
+    struct sigaction sa{};
+    sa.sa_handler = detail::handleWinch;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGWINCH, &sa, nullptr);
+}
 
 class RawTerminal {
 public:

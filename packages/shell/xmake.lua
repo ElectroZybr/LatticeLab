@@ -16,7 +16,7 @@ target("Shell.core")
     end
     add_packages("stb", "glfw", {public = true})
     add_includedirs(".", {public = true})
-    add_deps("StdIo.core", "Actions.core", {public = true})
+    add_deps("Actions.core", {public = true})
 
 target("Shell")
     set_kind("shared")

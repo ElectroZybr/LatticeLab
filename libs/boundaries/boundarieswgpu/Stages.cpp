@@ -87,7 +87,7 @@ void Surfaces::refresh() {
         if (geometry_)
             geometry_->upload(program);
         else
-            geometry_ = std::make_unique<GpuGeometry>(device_, program);
+            geometry_ = std::make_unique<Geometry::Wgpu::GpuGeometry>(device_, program);
         version_ = domain.version();
     }
     forceRange_ = checkMaterials(program, std::span(&material, 1));

@@ -4,7 +4,6 @@
 #include <array>
 #include <chrono>
 #include <cstring>
-#include <ctime>
 #include <filesystem>
 #include <format>
 #include <utility>
@@ -103,14 +102,8 @@ void appendUtf8Column(std::vector<std::byte>& out, const Manager& manager, size_
 }
 
 std::string formatLocalTime(std::chrono::system_clock::time_point tp) {
-    const std::time_t raw = std::chrono::system_clock::to_time_t(tp);
-    std::tm localTime{};
-#if defined(_WIN32)
-    localtime_s(&localTime, &raw);
-#else
-    localtime_r(&raw, &localTime);
-#endif
-    return std::format("{:02}:{:02}:{:02}", localTime.tm_hour, localTime.tm_min, localTime.tm_sec);
+    return std::format("{:%H:%M:%S}",
+                       std::chrono::current_zone()->to_local(std::chrono::floor<std::chrono::seconds>(tp)));
 }
 
 std::string formatLocation(const Lattice::Message& msg) {

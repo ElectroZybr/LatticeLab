@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Lattice/kernel/NodeViews.hpp>
+#include <Lattice/kernel/ExportsView.hpp>
 #include <Lattice/kernel/TreeView.hpp>
 #include <filesystem>
 #include <functional>
@@ -10,7 +10,9 @@
 #include <string_view>
 #include <vector>
 
-class IOSubsystem;
+namespace Lattice {
+class DocumentIO;
+}
 
 namespace Wgui {
 
@@ -21,7 +23,7 @@ public:
 
     struct Root { std::filesystem::path folder; };
 
-    explicit BarCatalog(IOSubsystem& io, std::vector<std::filesystem::path> roots = {});
+    explicit BarCatalog(Lattice::DocumentIO& io, std::vector<std::filesystem::path> roots = {});
 
     bool poll();
     void reload();
@@ -62,7 +64,7 @@ private:
     std::vector<FileEntry> scan() const;
     void loadFiles(const std::vector<FileEntry>& entries);
 
-    IOSubsystem& io_;
+    Lattice::DocumentIO& io_;
     std::vector<Root> explicitRoots_;
     std::filesystem::path appRoot_;
     bool loaded_ = false;

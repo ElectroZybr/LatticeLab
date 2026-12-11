@@ -20,7 +20,7 @@
 
 ```cpp
 BoundaryMesher(Transfer::Input*, GpuMesh&, uint32_t resolution = 128); // вход в host-памяти, меш и GPU живут дольше
-void BoundaryMesher::set(const Boundaries::Space&, Boundaries::Program); // следующая программа, перестройка в update
+void BoundaryMesher::set(const Geometry::Space&, Geometry::Program); // следующая программа, перестройка в update
 bool BoundaryMesher::update(); // host: новая версия/точность → build; false, если изменений нет
 void BoundaryMesher::build(); // явная перестройка; ошибка геометрии бросает Exception, версии отмечаются после успеха
 // MeshData::edges: optional<vector<MeshEdge>>; заданный пустой список означает отсутствие кромок (сфера).

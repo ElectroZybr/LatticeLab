@@ -3,7 +3,8 @@
 #include <Lattice/Composition.hpp>
 #include <actions/BindsLoader.hpp>
 #include <actions/InputTargetAPI.hpp>
-#include <stdio/FileVariants.hpp>
+#include <lattice-tools/Document.hpp>
+#include <lattice-tools/FileVariants.hpp>
 #include <shell/FrameAPI.hpp>
 #include <shell/GlfwKeyboard.hpp>
 #include <shell/GlfwMouse.hpp>
@@ -36,25 +37,24 @@ extern "C" constinit const Lattice::Package lattice_package{
     .license = "MIT",
     .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
-    .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}},
     .implementations = implementations,
 };
 
 extern "C" void compose(NodeBuild root) {
-    auto io = root.mount<IOSubsystem>();
+    auto io = root.mount<Lattice::DocumentIO>();
     auto router = root.emplace<ActionRouter, Lattice::Table>("router", root.exports(), root.id());
     Lattice::exportTable(router);
     router.action("add", &ActionRouter::add, {"verb", "triggers", "mode", "op", "delta"});
     router.action("edit", &ActionRouter::edit, {"verb", "triggers", "mode", "op", "delta"});
     router.action("remove", &ActionRouter::remove, {"verb"});
 
-    auto binds = root.emplace<BindsLoader, LoaderAPI>("bindsLoader", router, io);
+    auto binds = root.emplace<BindsLoader>("bindsLoader", router, io);
     binds.action("load", &BindsLoader::loadFile, {"path"});
-    root.emplace<FileVariants>(
+    root.emplace<Lattice::FileVariants>(
         "bindsVariants", "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
         [loader = binds.get()](const std::filesystem::path& file) { return loader->loadPreset(file); },
-        FileVariants::Editing{[loader = binds.get()] { return loader->capture(); },
-                              [target = router.get()] { return target->changes(); }});
+        Lattice::FileVariants::Editing{[loader = binds.get()] { return loader->capture(); },
+                                       [target = router.get()] { return target->changes(); }});
 
     root.addSlot<WindowAPI>("window"); // filled from the implementations of WindowAPI
     root.addSlot<FrameAPI>("render");  // filled by a graphics package providing FrameAPI

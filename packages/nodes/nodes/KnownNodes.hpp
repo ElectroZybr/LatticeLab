@@ -7,8 +7,7 @@
 #include <vector>
 
 #include <control/Endpoint.hpp>
-#include <stdio/Document.hpp>
-#include <stdio/IOSubsystem.hpp>
+#include <lattice-tools/Document.hpp>
 
 namespace Nodes {
 
@@ -22,7 +21,7 @@ namespace Nodes {
  applied like any configuration; `name` is read before the node is built.
 */
 class KnownNodes {
-    IOSubsystem& io_;
+    Lattice::DocumentIO& io_;
 
 public:
     /// `user/nodes` for the node of the machine, `user/nodes/<instance>` for another instance.
@@ -35,7 +34,7 @@ public:
 
     static constexpr std::string_view MachineListen = "tcp://*:7401";
 
-    explicit KnownNodes(IOSubsystem& io, std::string directory = "user/nodes",
+    explicit KnownNodes(Lattice::DocumentIO& io, std::string directory = "user/nodes",
                         std::string defaultListen = std::string{MachineListen}, std::string defaultName = {})
         : io_(io), directory(std::move(directory)), defaultListen(std::move(defaultListen)),
           defaultName(std::move(defaultName)) {}
@@ -54,7 +53,7 @@ public:
     struct Node {
         std::string name;
         std::filesystem::path file;
-        Document document;
+        Lattice::Document document;
     };
     /// `self.toml`, when there is one; a file that cannot be read goes to `failures`.
     std::optional<Node> self(std::vector<std::string>& failures) const;

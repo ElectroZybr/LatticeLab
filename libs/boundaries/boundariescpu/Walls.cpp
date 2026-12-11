@@ -15,7 +15,7 @@ constexpr size_t Chunk = 256;
 // Calls apply(index, contact, material) for every particle closer than `within` to a
 // surface (or inside a wall), with the contact's distance and normal filled in.
 template<class Apply>
-void forNear(const Geometry& geometry_, const std::vector<Material>& materials_, std::span<const float> px,
+void forNear(const Geometry::Field& geometry_, const std::vector<Material>& materials_, std::span<const float> px,
              std::span<const float> py, std::span<const float> pz, float within, Apply&& apply) {
     struct { std::span<const float> x, y, z; } p{px, py, pz};
     std::array<float, Chunk> distance;
@@ -55,7 +55,7 @@ void forNear(const Geometry& geometry_, const std::vector<Material>& materials_,
 
 }
 
-Walls::Walls(const Geometry& geometry, std::vector<Material> materials)
+Walls::Walls(const Geometry::Field& geometry, std::vector<Material> materials)
     : geometry_(geometry), materials_(std::move(materials)),
       forceRange_(checkMaterials(geometry_.program(), materials_)) {}
 

@@ -3,10 +3,9 @@
 #include <memory>
 
 #include <boundariescpu/Stages.hpp>
+#include <geometrywgpu/GpuGeometry.hpp>
 #include <parallelwgpu/Kernel.hpp>
 #include <wgpu/Kernel.hpp>
-
-#include "GpuGeometry.hpp"
 
 namespace Boundaries::Wgpu {
 
@@ -28,14 +27,14 @@ class Surfaces {
 public:
     Surfaces(const Cpu::WallLaws& laws, ::Wgpu::Device& device);
     void refresh();
-    const GpuGeometry& geometry() const noexcept { return *geometry_; }
+    const Geometry::Wgpu::GpuGeometry& geometry() const noexcept { return *geometry_; }
     const ::Wgpu::Buffer& materials() const noexcept { return materials_; }
     float forceRange() const noexcept { return forceRange_; }
 
 private:
     const Cpu::WallLaws& laws_;
     ::Wgpu::Device& device_;
-    std::unique_ptr<GpuGeometry> geometry_;
+    std::unique_ptr<Geometry::Wgpu::GpuGeometry> geometry_;
     ::Wgpu::Buffer materials_;
     uint64_t version_ = 0;
     Material material_{};

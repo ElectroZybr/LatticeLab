@@ -221,7 +221,7 @@ auto composeViewport(NodeBuild& node) {
     auto scene = node.mount<Scene>();
     node.candidatesFrom<Camera>(scene);
     node.focus<Camera>();
-    return node.construct<Viewport>(scene);
+    return node.constructShared<Viewport>(scene);
 }
 
 void configureViewport(NodeConfigure node) {

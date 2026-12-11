@@ -5,8 +5,7 @@
 #include <vector>
 
 #include <boundaries/Laws.hpp>
-
-#include "Geometry.hpp"
+#include <geometry/Field.hpp>
 
 namespace Boundaries::Cpu {
 
@@ -21,7 +20,7 @@ namespace Boundaries::Cpu {
 class Walls final {
 public:
     /// Material 0 is the default; every material index of the program must exist.
-    explicit Walls(const Geometry& geometry, std::vector<Material> materials = {Laws::Hard::make()});
+    explicit Walls(const Geometry::Field& geometry, std::vector<Material> materials = {Laws::Hard::make()});
 
     /// Force stage: add wall forces (Soft) to the force columns of the rows. A call touches only
     /// its rows and reads the geometry, so pieces of rows run in parallel.
@@ -33,10 +32,10 @@ public:
     void constrain(const Columns& rows) const;
 
     const std::vector<Material>& materials() const noexcept { return materials_; }
-    const Geometry& geometry() const noexcept { return geometry_; }
+    const Geometry::Field& geometry() const noexcept { return geometry_; }
 
 private:
-    const Geometry& geometry_;
+    const Geometry::Field& geometry_;
     std::vector<Material> materials_;
     float forceRange_ = 0.0f; // widest Soft layer: farther particles feel no force
 };

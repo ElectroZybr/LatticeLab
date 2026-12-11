@@ -92,7 +92,7 @@ bool readable(const std::filesystem::path& file) {
     return extension == ".toml" || extension == ".yaml" || extension == ".yml" || extension == ".json";
 }
 
-std::optional<Object> read(IOSubsystem& io, const Variants::Section& section, const Variants::Source& source) {
+std::optional<Object> read(DocumentIO& io, const Variants::Section& section, const Variants::Source& source) {
     try {
         const auto document = io.read(source.file);
         if (const auto* table = at(document.root(), section.keys)) return *table;
@@ -108,7 +108,7 @@ std::string Variants::folder(std::string path) {
     return path;
 }
 
-void Variants::index(const std::vector<Root>& roots, IOSubsystem& io,
+void Variants::index(const std::vector<Root>& roots, DocumentIO& io,
                      const std::function<bool(std::string_view)>& branch, const FileSections& fileSections,
                      std::vector<std::string>& warnings) {
     sections_.clear();
@@ -198,7 +198,7 @@ std::vector<std::string> Variants::options(const std::string& path) const {
     return result;
 }
 
-void Variants::compose(IOSubsystem& io, Object& tree, std::unordered_map<std::string, std::string>& origins,
+void Variants::compose(DocumentIO& io, Object& tree, std::unordered_map<std::string, std::string>& origins,
                        std::vector<std::string>& warnings) const {
     tree.clear();
     origins.clear();
@@ -238,7 +238,7 @@ void Variants::compose(IOSubsystem& io, Object& tree, std::unordered_map<std::st
     }
 }
 
-std::optional<Object> Variants::change(IOSubsystem& io, const Section& section, const Source& previous,
+std::optional<Object> Variants::change(DocumentIO& io, const Section& section, const Source& previous,
                                        const Source& next, std::vector<std::string>& kept) const {
     const auto selected = read(io, section, next);
     if (!selected) return std::nullopt;

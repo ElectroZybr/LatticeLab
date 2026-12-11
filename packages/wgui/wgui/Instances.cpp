@@ -4,7 +4,7 @@
 
 #include <algorithm>
 #include <format>
-#include <stdio/Json.hpp>
+#include <json/ValueJson.hpp>
 
 namespace Wgui {
 namespace {
@@ -32,7 +32,7 @@ json Instances::list(std::string_view type) const {
         json entry{{"name", info.name}};
         for (const auto exportId : exports_.owned(id))
             if (const auto value = exports_.value(exportId))
-                entry[std::string(exports_.name(exportId))] = StdIo::toJson(*value);
+                entry[std::string(exports_.name(exportId))] = Json::toJson(*value);
         result.push_back(std::move(entry));
     }
     return result;

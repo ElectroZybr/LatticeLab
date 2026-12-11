@@ -1,5 +1,3 @@
-includes("../stdio")
-
 -- The look of the application: the palette shared by the console and graphical interfaces, and the stylesheets of
 -- Wgui — the theme's and the user's snippets — as params. Their defaults are files of config/: Serialization applies
 -- them, variants in the project's config/ are chosen on the nodes.
@@ -12,7 +10,7 @@ target("Theme")
         add_frameworks("CoreText", "CoreFoundation")
     end
     add_includedirs(".")
-    add_deps("Lattice", "StdIo.api")
+    add_deps("Lattice")
     set_values("lab.files", "config")
 
 target("Theme.tests")

@@ -8,17 +8,17 @@
 #include <vector>
 
 #include <glm/gtc/quaternion.hpp>
-#include <boundaries/Space.hpp>
 #include <boundariescpu/Checks.hpp>
-#include <boundariescpu/Geometry.hpp>
 #include <boundariescpu/Walls.hpp>
-#include <tasks/Pool.hpp>
 #include <boundariescpu/Wrap.hpp>
+#include <geometry/Field.hpp>
+#include <geometry/Space.hpp>
+#include <tasks/Pool.hpp>
 #include <lattice-tools/Exception.hpp>
 
 using namespace Boundaries;
 using namespace Boundaries::Cpu;
-using Field = Boundaries::Cpu::Geometry;
+using namespace Geometry;
 
 namespace {
 

@@ -13,10 +13,10 @@
 #include <vector>
 
 #include <glm/gtc/quaternion.hpp>
-#include <boundariescpu/Geometry.hpp>
-#include <boundarieswgpu/Codegen.hpp>
 #include <boundarieswgpu/GeometrySource.hpp>
-#include <boundarieswgpu/GpuGeometry.hpp>
+#include <geometry/Field.hpp>
+#include <geometrywgpu/Codegen.hpp>
+#include <geometrywgpu/GpuGeometry.hpp>
 #include <lattice-tools/Exception.hpp>
 #include <wgpu/CommandList.hpp>
 #include <wgpu/ComputePass.hpp>
@@ -24,8 +24,8 @@
 #include <wgpu/Kernel.hpp>
 #include <wgpu/ShaderFile.hpp>
 
-using namespace Boundaries;
-namespace Gpu = Boundaries::Wgpu;
+using namespace Geometry;
+namespace Gpu = Geometry::Wgpu;
 
 namespace {
 
@@ -48,7 +48,7 @@ struct Points {
         device.writeBuffer(field, capacity * sizeof(float), std::as_bytes(std::span(y)));
         device.writeBuffer(field, 2 * capacity * sizeof(float), std::as_bytes(std::span(z)));
     }
-    std::vector<float> distances(const Cpu::Geometry& geometry) const {
+    std::vector<float> distances(const Geometry::Field& geometry) const {
         std::vector<float> result(rows);
         geometry.evaluate(std::span(x).first(rows), std::span(y).first(rows), std::span(z).first(rows), result);
         return result;
@@ -136,7 +136,7 @@ void distancesMatchTheCpu(::Wgpu::Device& device) {
     for (auto [source, how] :
          {std::pair{&Gpu::interpretedDistance, "interpreted"}, std::pair{&Gpu::generateDistance, "generated"}})
         for (auto& [name, shape] : shapes()) {
-            const Cpu::Geometry cpu{shape};
+            const Geometry::Field cpu{shape};
             const Gpu::GpuGeometry geometry{device, shape.compile()};
             const auto got = gpuDistances(geometry, source, field, points.capacity, points.rows);
             const float worst = maxDifference(got, points.distances(cpu));
@@ -155,7 +155,7 @@ void manyRowsAreCovered(::Wgpu::Device& device) {
     const Shape shape = Shape::sphere(1.2f);
     const Gpu::GpuGeometry geometry{device, shape.compile()};
     const auto got = gpuDistances(geometry, Gpu::interpretedDistance, field, n, n);
-    const float worst = maxDifference(got, points.distances(Cpu::Geometry{shape}));
+    const float worst = maxDifference(got, points.distances(Geometry::Field{shape}));
     REQUIRE((worst < 1e-5f), "5M distances: max difference " + std::to_string(worst));
     REQUIRE((::Wgpu::workgroupGrid(n, 64).y == 2), "5M rows fold into two rows of workgroups");
 }

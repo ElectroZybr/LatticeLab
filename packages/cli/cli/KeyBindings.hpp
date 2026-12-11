@@ -10,11 +10,10 @@
 #include <string_view>
 #include <vector>
 
+#include <lattice-tools/Document.hpp>
 #include <lattice-tools/Param.hpp>
 #include <lattice-tools/TableAPI.hpp>
 #include <lattice-tools/Value.hpp>
-#include <stdio/Document.hpp>
-#include <stdio/IOSubsystem.hpp>
 
 namespace Console {
 
@@ -116,8 +115,8 @@ public:
     int64_t changes() const noexcept { return changes_; }
     void markClean() noexcept { changes_ = 0; }
 
-    Lattice::ParamResult loadPreset(IOSubsystem& io, const std::filesystem::path& file);
-    Document capture() const;
+    Lattice::ParamResult loadPreset(Lattice::DocumentIO& io, const std::filesystem::path& file);
+    Lattice::Document capture() const;
 
     // Lattice::Table contract
     using Lattice::Table::column;

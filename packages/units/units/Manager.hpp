@@ -9,7 +9,7 @@
 #include <vector>
 
 #include <Lattice/kernel/Consts.hpp>
-#include <Lattice/kernel/NodeViews.hpp>
+#include <Lattice/kernel/ExportsView.hpp>
 #include <Lattice/kernel/Revision.hpp>
 #include <Lattice/kernel/Status.hpp>
 #include <Lattice/kernel/TreeView.hpp>

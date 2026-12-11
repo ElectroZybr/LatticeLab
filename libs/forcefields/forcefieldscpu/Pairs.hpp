@@ -3,8 +3,8 @@
 #include <cstddef>
 #include <span>
 
-#include <boundaries/Space.hpp>
 #include <forcefields/LennardJones.hpp>
+#include <geometry/Space.hpp>
 
 namespace ForceFields::Cpu {
 
@@ -19,12 +19,12 @@ struct Forces { std::span<float> x, y, z; };
  sharing a write. Returns half the energy of the pairs of these rows: a pair is counted by
  both of its rows.
 */
-double addPairForces(const LennardJones& potential, const Boundaries::Space& space, Positions positions, Forces forces,
+double addPairForces(const LennardJones& potential, const Geometry::Space& space, Positions positions, Forces forces,
                      size_t begin, size_t end);
 
 /// The same when rows are split into parts: rows [begin, end) of part `own` feel every row of
 /// every part, summed in part order — the same sum as over one table of the parts in a row.
-double addPairForces(const LennardJones& potential, const Boundaries::Space& space, std::span<const Positions> parts,
+double addPairForces(const LennardJones& potential, const Geometry::Space& space, std::span<const Positions> parts,
                      size_t own, Forces forces, size_t begin, size_t end);
 
 }

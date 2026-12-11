@@ -4,7 +4,7 @@
 #include <Lattice/kernel/Requirements.hpp>
 #include <lattice-messages/Messages.hpp>
 #include <data/Color.hpp>
-#include <stdio/FileVariants.hpp>
+#include <lattice-tools/FileVariants.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -365,7 +365,7 @@ void fillViaActions(NodeSystem& nodes, NodeId node, ExportId rowsAction, ExportI
 
 }
 
-Serializer::Serializer(NodeSystem& nodes, NodeId root, IOSubsystem& io, std::filesystem::path project)
+Serializer::Serializer(NodeSystem& nodes, NodeId root, DocumentIO& io, std::filesystem::path project)
     : nodes_(nodes), root_(root), generation_(nodes.registry.generation(root)), io_(io),
       projectDirectory_(std::move(project)),
       observer_(nodes.exports.observeParameters([this](ExportId id, ParamChange change) { changed(id, change); })),

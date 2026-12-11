@@ -6,13 +6,14 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <lattice-tools/Document.hpp>
 #include <lattice-tools/Exception.hpp>
 
-#include "Document.hpp"
 #include "ParserAPI.hpp"
 
 namespace {
 using Error = Lattice::Exception<TsvParser>;
+using Lattice::Document;
 
 bool isSection(std::string_view line) noexcept { return line.size() >= 3 && line.front() == '[' && line.back() == ']'; }
 
@@ -107,7 +108,7 @@ Lattice::Value parseValue(std::string_view value, size_t lineNumber) {
 }
 }
 
-Document TsvParser::parseFile(const std::filesystem::path& path) const {
+Lattice::Document TsvParser::parseFile(const std::filesystem::path& path) const {
     std::ifstream file(path);
     if (!file.is_open()) throw Error("Failed to open '{}'", path.string());
 

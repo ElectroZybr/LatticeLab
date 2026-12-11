@@ -1,6 +1,5 @@
 -- Runtime shell infrastructure: works with exports and the tree through views
 -- passed by composition.
-includes("../stdio")
 
 target("CLI.core")
     set_kind("static")
@@ -8,7 +7,7 @@ target("CLI.core")
     add_includedirs(".", {public = true})
     add_packages("indicators")
     add_packages("lattice-sysinfo", {public = true})
-    add_deps("Lattice", "Async", "StdIo.core", {public = true})
+    add_deps("Lattice", "Async", {public = true})
 
 target("lcli")
     set_kind("binary")

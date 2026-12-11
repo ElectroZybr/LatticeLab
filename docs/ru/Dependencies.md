@@ -14,7 +14,7 @@
 | Симуляция | оранжевый | ClassicMD |
 | Инфраструктурные пакеты | фиолетовый | Graphics, Capture, Nodes, Nodes-cli, Nodes-wgui, Scheduler, Shell, Serialization, StdIo, Actions, CLI, Checks, History, Journal, Telemetry, Theme, ParamSettings, Units, Wgui, Lattice-wgui, Graphics-wgui, Journal-wgui, Terminal-wgui, CLI-wgui, Telemetry-wgui |
 | Библиотеки симуляции | зелёный | Integrators, ForceFields, ParticleDynamics, Boundaries |
-| Инфраструктура | голубой | Algorithms, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async |
+| Инфраструктура | голубой | Algorithms, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async, Json |
 | Ядро Lattice | серый пунктир | Lattice — внешний, runtime |
 
 ## Граф
@@ -49,16 +49,18 @@ flowchart TD
 
     Graphics --> Shell & Machine & Geometry
     Capture --> Graphics
-    Nodes --> Machine & Transfer & Control & Fabric & Topology & StdIo
+    Nodes --> Machine & Transfer & Control & Fabric & Topology & Lattice
     Nodes-cli --> Nodes & CLI
     Scheduler --> Parallel & Topology & Lattice
-    Serialization --> StdIo & Data
-    Shell --> Actions
-    Actions --> StdIo
-    StdIo & Checks & ParamSettings & History & Journal & Units & Telemetry --> Lattice
+    Serialization --> Data & Lattice
+    Serialization -. договорённость .-> StdIo
+    Shell --> Actions & Lattice
+    Actions --> Lattice
+    StdIo --> Json & Lattice
+    Checks & ParamSettings & History & Journal & Units & Telemetry --> Lattice
     Telemetry -. договорённость .-> Units
-    Theme --> StdIo
-    Wgui --> Actions
+    Theme --> Lattice
+    Wgui --> Actions & Json & Lattice
     Wgui -. договорённость .-> Theme
     Wgui -. договорённость .-> Units
     Lattice-wgui --> Wgui
@@ -70,7 +72,7 @@ flowchart TD
     Nodes-wgui --> Wgui & Nodes
     Terminal-wgui --> Wgui
     CLI-wgui --> CLI & Wgui & Terminal-wgui
-    CLI --> Async & StdIo
+    CLI --> Async
 
     %% симуляция над пакетами, инфраструктурные пакеты над библиотеками
     ClassicMD ~~~ Graphics & Nodes
@@ -93,15 +95,15 @@ flowchart TD
     Tasks --> Async
 
     %% ядро внизу, рядом с Async
-    Tasks ~~~ Lattice
+    Tasks & Json ~~~ Lattice
 
     class ClassicMD simulation
     class Graphics,Capture,Nodes,Nodes-cli,Nodes-wgui,Scheduler,Shell,Serialization,StdIo,Actions,CLI,Checks,History,Journal,Telemetry,Theme,ParamSettings,Units,Wgui,Lattice-wgui,Graphics-wgui,Journal-wgui,Terminal-wgui,CLI-wgui,Telemetry-wgui infrapackage
     class Integrators,ForceFields,ParticleDynamics,Boundaries simlib
-    class Algorithms,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async infra
+    class Algorithms,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async,Json infra
     class Lattice core
 ```
 
 ## Нарушения
 
-Активных нарушений графа зависимостей нет (ранее зафиксированные рёбра `Graphics → Boundaries`, `Graphics → ParticleDynamics`, `Nodes → CLI` и цикл `StdIo ⇄ Serialization` разведены; см. [план инфраструктуры](plans/Infrastructure.md#границы-модулей)).
+Активных нарушений графа зависимостей нет (ранее зафиксированные рёбра `Graphics → Boundaries`, `Graphics → ParticleDynamics`, `Nodes → CLI`, цикл `StdIo ⇄ Serialization` и прямые зависимости пакетов от `StdIo` разведены через `Lattice::DocumentIO` / `Lattice::FileVariants` и `Json`; см. [план инфраструктуры](plans/Infrastructure.md#границы-модулей)).

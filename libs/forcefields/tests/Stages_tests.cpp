@@ -101,7 +101,7 @@ void seed(Table& table) {
 }
 
 /// The reference: the pair forces of the mobile rows 0–6 of the table against all its rows.
-void addPairForces(const ForceFields::LennardJones& potential, const Boundaries::Space& space, Table& table) {
+void addPairForces(const ForceFields::LennardJones& potential, const Geometry::Space& space, Table& table) {
     std::vector<float> x, y, z, fx, fy, fz;
     for (size_t i = 0; i < table.pos.size(); ++i) {
         x.push_back(table.pos[i].x), y.push_back(table.pos[i].y), z.push_back(table.pos[i].z);
@@ -116,7 +116,7 @@ void addPairForces(const ForceFields::LennardJones& potential, const Boundaries:
 // Pairs over fields of two parts — every row against all rows of both parts — give the forces
 // of the same rows in one table, bit for bit.
 TEST(ForceFields_pairs_over_parts_match_the_soa_stage, Lattice::Fixture) {
-    const Boundaries::Space space{glm::vec3(-1.0f), glm::vec3(2.0f), glm::bvec3(true, false, false)};
+    const Geometry::Space space{glm::vec3(-1.0f), glm::vec3(2.0f), glm::bvec3(true, false, false)};
     Twins twins{seed};
     ForceFields::Pairs model{space};
     ForceFields::Cpu::Pairs kernel{model, twins.particles};

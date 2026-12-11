@@ -10,9 +10,7 @@
 #include <Lattice/Composition.hpp>
 #include <Lattice/kernel/Context.hpp>
 #include <Lattice/kernel/DLLoader.hpp>
-#include <Lattice/kernel/PipelineAPI.hpp>
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -20,7 +18,6 @@
 #include <ranges>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace {
@@ -265,9 +262,7 @@ TEST(Capture_sceneFrameAndVideoEndToEndWriteValidFiles, Lattice::Fixture) {
     CHECK(readU32BE(png, 20) == 24);
 }
 
-TEST(Capture_strictScaleRecordingWithWorkerPipeline, Lattice::Fixture) {
-    if (!Capture::findFfmpegExecutable()) SKIP("ffmpeg not found in PATH");
-
+TEST(Capture_composeImageAndClockLinkedVideo, Lattice::Fixture) {
     Wgpu::Instance instance;
     std::unique_ptr<Wgpu::Device> native;
     try {
@@ -292,16 +287,19 @@ TEST(Capture_strictScaleRecordingWithWorkerPipeline, Lattice::Fixture) {
     auto* lib = libraries.loadLibrary(captureLibPath);
     REQUIRE(lib != nullptr, "Capture shared library loaded");
     auto composeFn = lib->symbol<void (*)(NodeBuild)>("compose");
+    auto configureFn = lib->symbol<void (*)(NodeConfigure)>("configure");
     REQUIRE(composeFn != nullptr, "Capture exports compose");
+    REQUIRE(configureFn != nullptr, "Capture exports configure");
 
     Lattice::Context runtime;
-    const auto captureBp = runtime.blueprints.addComposition("Capture", composeFn);
+    const auto captureBp = runtime.blueprints.addComposition("Capture", composeFn, configureFn);
 
     auto& nodes = runtime.nodes;
     const auto root = nodes.factory.folder(Lattice::InvalidNodeId, "root");
     auto sceneNode = NodeBuild{root, nodes}.emplaceShared<Scene>("main", *native);
     auto camNode = NodeBuild{sceneNode.id(), nodes}.emplace<Camera>("front");
     camNode->setPosition({0.0f, 0.0f, 4.0f});
+    NodeBuild{sceneNode.id(), nodes}.candidates<Camera>();
     const auto captureNode = nodes.builder.add(root, captureBp, "Capture");
     struct Cleanup {
         Lattice::NodeOps& ops;
@@ -310,32 +308,43 @@ TEST(Capture_strictScaleRecordingWithWorkerPipeline, Lattice::Fixture) {
             if (ops.collectTree(root).size() >= 0) ops.destroyBranch(root);
         }
     } cleanup{nodes.ops, root};
+    Lattice::NodeId imageNode = Lattice::InvalidNodeId;
     Lattice::NodeId videoNode = Lattice::InvalidNodeId;
     for (const auto childId : nodes.registry.children(captureNode)) {
         const auto& child = nodes.registry.require(childId);
-        if (child.type() != Lattice::InvalidBlueprintId &&
-            runtime.blueprints.require(child.type()).shortName() == "Video") {
-            videoNode = childId;
-            break;
-        }
+        if (child.type() == Lattice::InvalidBlueprintId) continue;
+        const auto& name = runtime.blueprints.require(child.type()).shortName();
+        if (name == "Image") imageNode = childId;
+        if (name == "Video") videoNode = childId;
     }
+    REQUIRE(imageNode != Lattice::InvalidNodeId, "Capture/Image node created");
     REQUIRE(videoNode != Lattice::InvalidNodeId, "Capture/Video node created");
 
-    struct SimSource { std::atomic<int64_t> steps{0}; };
+    struct SimSource {
+        int64_t steps = 0;
+        Lattice::Revision revision;
+    };
     auto simBranch = NodeBuild{root, nodes}.branch("sim");
     auto simObj = simBranch.emplace<SimSource>("src");
-    auto stepPipe = simBranch.emplace<Lattice::Pipeline>("step");
-    struct TickStage final : Lattice::PipelineAPI {
-        SimSource& src;
-        explicit TickStage(SimSource& s) : src(s) {}
-        void run() override { src.steps.fetch_add(1, std::memory_order_release); }
-    } tickStage{*simObj};
-    stepPipe->setStages({&tickStage});
-
-    const Lattice::ExportId simStepsId = nodes.exports.accessor<int64_t>(
-        simBranch.id(), "steps", [s = simObj.operator->()] { return s->steps.load(std::memory_order_acquire); },
-        [](const int64_t&) -> Lattice::ParamResult { return {}; });
+    const Lattice::ExportId simStepsId =
+        simBranch.param("steps", [s = simObj.operator->()] { return s->steps; }).watch(simObj->revision);
     nodes.ops.maintain();
+
+    TempDir dir("compose");
+    const auto outPng = dir.root / "shot.png";
+    REQUIRE(nodes.exports.set(nodes.exports.find(imageNode, "width"), Lattice::Value{int64_t{32}}));
+    REQUIRE(nodes.exports.set(nodes.exports.find(imageNode, "height"), Lattice::Value{int64_t{24}}));
+    {
+        Lattice::ActionContext ctx{imageNode};
+        const Lattice::Value pathArg{outPng.string()};
+        nodes.exports.invoke(nodes.exports.find(imageNode, "save"), ctx, std::span{&pathArg, 1});
+    }
+    const auto png = readBytes(outPng);
+    REQUIRE(png.size() > 24 && png[0] == 0x89 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G');
+    CHECK(readU32BE(png, 16) == 32);
+    CHECK(readU32BE(png, 20) == 24);
+
+    if (!Capture::findFfmpegExecutable()) SKIP("ffmpeg not found in PATH");
 
     const Lattice::ExportId widthId = nodes.exports.find(videoNode, "width");
     const Lattice::ExportId heightId = nodes.exports.find(videoNode, "height");
@@ -353,45 +362,28 @@ TEST(Capture_strictScaleRecordingWithWorkerPipeline, Lattice::Fixture) {
     REQUIRE(nodes.exports.set(intervalId, Lattice::Value{5.0}));
     REQUIRE(nodes.exports.link(clockId, simStepsId, "/sim/steps"));
 
-    TempDir dir("strict");
-    const auto outMp4 = dir.root / "strict_steps.mp4";
+    const auto outMp4 = dir.root / "linked_steps.mp4";
     {
         Lattice::ActionContext ctx{videoNode};
         const Lattice::Value pathArg{outMp4.string()};
         nodes.exports.invoke(nodes.exports.find(videoNode, "start"), ctx, std::span{&pathArg, 1});
     }
 
-    // Phase 1: run 15 steps on a worker thread with interval = 5 -> captures steps 0, 5, 10, 15 (4 frames).
-    // Step 15 advances nextClock_ to 20 while blocking until maintain() captures step 15.
-    std::atomic<bool> phase1Done{false};
-    std::thread worker1([&] {
-        for (int i = 0; i < 15; ++i) stepPipe->run();
-        phase1Done.store(true, std::memory_order_release);
-    });
-    const auto deadline1 = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!phase1Done.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline1) {
+    // Phase 1: advance 15 steps with interval = 5 -> captures steps 0, 5, 10, 15 (4 frames), advancing nextClock_
+    // to 20.
+    for (int i = 0; i < 15; ++i) {
+        ++simObj->steps;
+        simObj->revision.bump();
         nodes.ops.maintain();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    worker1.join();
-    REQUIRE(phase1Done.load(), "phase 1 (15 steps) completed without deadlock");
 
-    // Dynamically change interval from 5 to 10 before step 20 runs:
-    // step 20 hits existing nextClock_=20 and advances threshold to 30, 40, 50 -> total 8 frames.
+    // Dynamically change interval from 5 to 10 before step 20: captures 20, 30, 40, 50 -> 8 frames total.
     REQUIRE(nodes.exports.set(intervalId, Lattice::Value{10.0}));
-
-    std::atomic<bool> phase2Done{false};
-    std::thread worker2([&] {
-        for (int i = 0; i < 35; ++i) stepPipe->run();
-        phase2Done.store(true, std::memory_order_release);
-    });
-    const auto deadline2 = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-    while (!phase2Done.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline2) {
+    for (int i = 0; i < 35; ++i) {
+        ++simObj->steps;
+        simObj->revision.bump();
         nodes.ops.maintain();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    worker2.join();
-    REQUIRE(phase2Done.load(), "phase 2 (35 steps) completed without deadlock");
 
     for (int i = 0; i < 5; ++i) nodes.ops.maintain();
 

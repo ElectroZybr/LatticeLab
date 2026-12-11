@@ -1,15 +1,12 @@
 #include <lattice-test/Tests.hpp>
 // Binds loaded through IO into the router; no window or GPU required.
-#include <chrono>
-#include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <Lattice/Composition.hpp>
 #include <Lattice/kernel/Context.hpp>
-#include <stdio/TomlParser.hpp>
 
 #include <actions/BindsLoader.hpp>
 #include <shell/GlfwKeyboard.hpp>
@@ -39,11 +36,6 @@ private:
 }
 
 TEST(Shell_contracts, Lattice::Fixture) {
-    const auto file =
-        std::filesystem::temp_directory_path() /
-        ("shell-binds-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".toml");
-    std::ofstream(file) << "[binds]\nfire = \"A\"\nspeed.add = [\"B\", 0.5, \"hold\"]\n";
-
     int fired = 0;
     double speed = 1.0;
     Context runtime;
@@ -54,11 +46,15 @@ TEST(Shell_contracts, Lattice::Fixture) {
         root.globalParam("speed", speed);
 
         TestInput input;
-        TomlParser toml;
-        IOSubsystem io{{&toml}};
+        struct MemoryIO final : DocumentIO {
+            Document doc{Object{{"binds", Object{{"fire", "A"}, {"speed", Object{{"add", Array{"B", 0.5, "hold"}}}}}}}};
+            Document read(const std::filesystem::path&) const override { return doc; }
+            void write(const std::filesystem::path&, const Document&) const override {}
+            bool supports(const std::filesystem::path&) const override { return true; }
+        } io;
         ActionRouter router{root.exports(), rootId, {&input}};
         BindsLoader binds{router, io};
-        binds.loadFile(file.string());
+        binds.loadFile("shell-binds.toml");
 
         input.held = {"A", "B"};
         router.tick();
@@ -105,6 +101,5 @@ TEST(Shell_contracts, Lattice::Fixture) {
         router.unregisterInput(keyboard);
     }
     runtime.nodes.ops.destroyBranch(rootId);
-    std::filesystem::remove(file);
     std::cout << "Shell: binds load through IO and drive the router\n";
 }

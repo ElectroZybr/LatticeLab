@@ -80,7 +80,7 @@ void KeyBindings::edit(std::string verb, std::string triggers) {
     ++changes_;
 }
 
-Lattice::ParamResult KeyBindings::loadPreset(IOSubsystem& io, const std::filesystem::path& file) {
+Lattice::ParamResult KeyBindings::loadPreset(Lattice::DocumentIO& io, const std::filesystem::path& file) {
     try {
         const auto document = io.read(file);
         const auto* section = document.section("binds");
@@ -103,11 +103,11 @@ Lattice::ParamResult KeyBindings::loadPreset(IOSubsystem& io, const std::filesys
     }
 }
 
-Document KeyBindings::capture() const {
+Lattice::Document KeyBindings::capture() const {
     Lattice::Object binds;
     for (size_t i = 0; i < IntentNames.size(); ++i)
         binds.emplace(std::string(IntentNames[i]), Lattice::Value{colTriggers_[i]});
-    return Document{Lattice::Object{{"binds", Lattice::Value{std::move(binds)}}}};
+    return Lattice::Document{Lattice::Object{{"binds", Lattice::Value{std::move(binds)}}}};
 }
 
 Lattice::ColumnView KeyBindings::column(size_t index) const {

@@ -2,12 +2,12 @@
 
 namespace ForceFields::Cpu {
 
-double addPairForces(const LennardJones& potential, const Boundaries::Space& space, Positions positions, Forces forces,
+double addPairForces(const LennardJones& potential, const Geometry::Space& space, Positions positions, Forces forces,
                      size_t begin, size_t end) {
     return addPairForces(potential, space, std::span(&positions, 1), 0, forces, begin, end);
 }
 
-double addPairForces(const LennardJones& potential, const Boundaries::Space& space, std::span<const Positions> parts,
+double addPairForces(const LennardJones& potential, const Geometry::Space& space, std::span<const Positions> parts,
                      size_t own, Forces forces, size_t begin, size_t end) {
     const Positions& mine = parts[own];
     // The minimum image inline: zero period along an axis that does not repeat.

@@ -1,5 +1,4 @@
 #include <atomic>
-#include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -16,10 +15,6 @@ namespace {
 
 std::atomic<bool> gResized{false};
 std::atomic<bool> gInterrupted{false};
-
-#ifndef _WIN32
-void onWinch(int) { gResized.store(true); }
-#endif
 
 void printUsage(const char* argv0) {
     std::cout << "Usage: " << (argv0 && *argv0 ? argv0 : "lcli") << " [options] [path]\n"
@@ -132,13 +127,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-#ifndef _WIN32
-    std::signal(SIGPIPE, SIG_IGN);
-    struct sigaction sa{};
-    sa.sa_handler = onWinch;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGWINCH, &sa, nullptr);
-#endif
+    Console::Platform::installResizeHandler(gResized);
 
     RawGuard guard;
     const auto [cols, rows] = Console::Platform::terminalSize();

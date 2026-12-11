@@ -1,7 +1,7 @@
 #include <lattice-test/Tests.hpp>
-#include <boundaries/Shape.hpp>
 #include <boundariescpu/Domain.hpp>
 #include <boundariescpu/Stages.hpp>
+#include <geometry/Shape.hpp>
 #include <array>
 #include <cstring>
 #include <deque>
@@ -116,7 +116,7 @@ void seed(Table& table) {
 
 struct World {
     // Repeating along x with period 4: the box is [-2, 2) along it.
-    Boundaries::Cpu::Domain domain{Boundaries::Shape::sphere(1.5f).periodic({4.0f, 0.0f, 0.0f})};
+    Boundaries::Cpu::Domain domain{Geometry::Shape::sphere(1.5f).periodic({4.0f, 0.0f, 0.0f})};
     Boundaries::Cpu::WallLaws laws{domain};
 };
 

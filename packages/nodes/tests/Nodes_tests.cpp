@@ -38,7 +38,7 @@ struct Workdir : Lattice::Fixture {
     }
 
     const Lattice::Value* self(std::string_view key) const {
-        static Document document;
+        static Lattice::Document document;
         document = io.read(fs::path{known.directory} / "self.toml");
         return document.get(key);
     }
@@ -77,8 +77,8 @@ TEST(Nodes_prepareWritesDefaults, Workdir) {
 TEST(Nodes_prepareKeepsUserValues, Workdir) {
     fs::create_directories(fixture.known.directory);
     fixture.io.write(fs::path{fixture.known.directory} / "self.toml",
-                     Document{Lattice::Object{{"listen", Lattice::Value{std::string{"tcp://127.0.0.1:9000"}}},
-                                              {"encrypt", Lattice::Value{false}}}});
+                     Lattice::Document{Lattice::Object{{"listen", Lattice::Value{std::string{"tcp://127.0.0.1:9000"}}},
+                                                       {"encrypt", Lattice::Value{false}}}});
     std::vector<std::string> failures;
     fixture.known.prepare(failures);
     REQUIRE(failures.empty());

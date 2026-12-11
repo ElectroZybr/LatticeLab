@@ -1,4 +1,5 @@
 #include <Lattice/Composition.hpp>
+#include <Lattice/kernel/MetaAccess.hpp>
 
 #include <format>
 #include <optional>
@@ -35,7 +36,7 @@ void emitHistory(ActionContext& context, const History::Manager& manager, std::s
 
 auto composeStack(NodeBuild& node) {
     auto stack = node.construct<History::Stack>();
-    stack->attach(*stack.runtime(), node.tree().root(node.id()), std::string(node.name()));
+    stack->attach(Lattice::Meta::system(node), node.tree().root(node.id()), std::string(node.name()));
 
     stack.param("limit", &History::Stack::limit, &History::Stack::setLimit).unit("count");
     stack.param("cursor", [](const History::Stack& self) { return static_cast<int64_t>(self.cursor()); }).unit("count");
@@ -77,12 +78,12 @@ extern "C" constinit const Lattice::Package lattice_package{
 
 extern "C" void compose(NodeBuild root) {
     auto manager = root.construct<History::Manager>();
-    manager->attach(*manager.runtime(), root.tree().root(root.id()), root.id());
+    manager->attach(Lattice::Meta::system(root), root.tree().root(root.id()), root.id());
     manager.onMaintain(&History::Manager::maintain);
     root.compose("History::UndoStack", "default");
 
     manager.param("limit", &History::Manager::limit, &History::Manager::setLimit).unit("count");
-    manager.param("active", [](const History::Manager& self) { return self.activeStack(); });
+    manager.param("active", &History::Manager::activeStack);
     manager.param("undoCount", [](const History::Manager& self) { return static_cast<int64_t>(self.undoCount()); })
         .unit("count");
     manager.param("redoCount", [](const History::Manager& self) { return static_cast<int64_t>(self.redoCount()); })

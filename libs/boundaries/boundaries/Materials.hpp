@@ -3,10 +3,10 @@
 #include <algorithm>
 #include <span>
 
+#include <geometry/Program.hpp>
 #include <lattice-tools/Exception.hpp>
 
 #include "Laws.hpp"
-#include "Program.hpp"
 
 namespace Boundaries {
 
@@ -16,11 +16,11 @@ struct MaterialTable;
 /// at least the default material, every material index of the program exists, the
 /// parameters of each law are valid. Returns the widest Soft layer — particles farther
 /// from every surface feel no wall force.
-inline float checkMaterials(const Program& program, std::span<const Material> materials) {
+inline float checkMaterials(const Geometry::Program& program, std::span<const Material> materials) {
     using Error = Lattice::Exception<MaterialTable>;
     if (materials.empty()) throw Error("walls need at least the default material");
     for (const auto& instruction : program.code)
-        if (isPrimitive(instruction.op) && instruction.material >= materials.size())
+        if (Geometry::isPrimitive(instruction.op) && instruction.material >= materials.size())
             throw Error("geometry uses material {}, only {} defined", instruction.material, materials.size());
     float forceRange = 0.0f;
     for (size_t i = 0; i < materials.size(); ++i) {

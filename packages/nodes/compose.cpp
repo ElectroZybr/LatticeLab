@@ -10,9 +10,10 @@
 #include <memory>
 
 #include <Lattice/Composition.hpp>
-#include <Lattice/Lattice.hpp>
+#include <Lattice/kernel/MetaAccess.hpp>
 #include <bench/EdgeBench.hpp>
 #include <lattice-logger/Logger.hpp>
+#include <lattice-tools/Document.hpp>
 #include <lattice-tools/TableFormatter.hpp>
 #include <lattice-tools/TreeFormatter.hpp>
 #include <machine/CpuDevice.hpp>
@@ -461,7 +462,6 @@ extern "C" constinit const Lattice::Package lattice_package{
     .license = "MIT",
     .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
-    .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}},
     .implementations = implementations,
 };
 
@@ -506,11 +506,11 @@ extern "C" void compose(NodeBuild root) {
     // The node of the machine: `user/nodes`, its name from there or the machine's. Another instance
     // of the branch (`Nodes.second = "on"`) is another node: its own directory, name and any free port.
     const auto instance = branchInstance(root);
-    auto io = root.mount<IOSubsystem>();
+    auto io = root.mount<Lattice::DocumentIO>();
     auto known = instance.empty() ? root.emplace<Nodes::KnownNodes>("known", *io)
                                   : root.emplace<Nodes::KnownNodes>(
                                         "known", *io, std::format("user/nodes/{}", instance), "tcp://*:*", instance);
-    auto* runtime = known.ref().runtime();
+    auto* runtime = &Lattice::Meta::system(root);
     std::vector<std::string> failures;
     known->prepare(failures);
     const auto name = known->name(failures);
@@ -1047,7 +1047,7 @@ extern "C" void compose(NodeBuild root) {
         },
         {"name"});
     network.action<std::string>("forget",
-                                [known = known.ref(), runtime = network.ref().runtime(), branch = root.id()](
+                                [known = known.ref(), runtime, branch = root.id()](
                                     Nodes::Network&, Lattice::ActionContext& context, std::string name) {
                                     const auto node =
                                         runtime->registry.find(name, branch, runtime->blueprints.id<Nodes::Node>());

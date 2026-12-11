@@ -54,9 +54,7 @@ extern "C" void compose(NodeBuild root) {
             });
     }
 
-    manager.param("revision", [](const Units::Manager& self) { return self.revision(); })
-        .unit("count")
-        .watch(manager->revisionMark);
+    manager.param("revision", &Units::Manager::revision).unit("count").watch(manager->revisionMark);
 
     root.action<int64_t>("describe",
                          [self = manager.get()](ActionContext& ctx, int64_t id) {

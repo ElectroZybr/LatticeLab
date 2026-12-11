@@ -34,7 +34,7 @@ TEST(ForceFields_lennardJonesForceIsMinusTheSlope, Lattice::Fixture) {
 
 TEST(ForceFields_pairsPushEqualAndOpposite, Lattice::Fixture) {
     const LennardJones lj{.sigma = 0.2f, .cutoff = 0.6f};
-    const Boundaries::Space space{glm::vec3(0.0f), glm::vec3(2.0f)};
+    const Geometry::Space space{glm::vec3(0.0f), glm::vec3(2.0f)};
     Set set(300);
     std::mt19937 random(3);
     std::uniform_real_distribution<float> unit(0.0f, 2.0f);

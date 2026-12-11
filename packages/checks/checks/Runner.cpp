@@ -4,6 +4,10 @@
 #include <format>
 #include <utility>
 
+#include <lattice-tools/Exception.hpp>
+#include <lattice-tools/TableFormatter.hpp>
+#include <lattice-tools/TextFormatter.hpp>
+#include <lattice-tools/TreeFormatter.hpp>
 #include <lbm-runner/Output.hpp>
 
 namespace {

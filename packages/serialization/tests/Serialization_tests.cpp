@@ -9,12 +9,11 @@
 #include <Lattice/kernel/BasicTable.hpp>
 #include <Lattice/kernel/Context.hpp>
 #include <Lattice/kernel/PackageManager.hpp>
+#include <lattice-tools/FileVariants.hpp>
 #include <serialization/Autosave.hpp>
 #include <serialization/Serializer.hpp>
-#include <stdio/FileVariants.hpp>
 #include <stdio/IOSubsystem.hpp>
 #include <stdio/YamlParser.hpp>
-#include <stdio/LoaderAPI.hpp>
 #include <data/Color.hpp>
 #include <data/Rows.hpp>
 #include <transfercpu/Domain.hpp>
@@ -109,7 +108,7 @@ struct SerializerFixture {
     NodeId serializer = InvalidNodeId;
     NodeId ioBranch = InvalidNodeId;
     NodeId serBranch = InvalidNodeId;
-    IOSubsystem* io = nullptr;
+    DocumentIO* io = nullptr;
     std::filesystem::path directory;
     explicit SerializerFixture(const std::filesystem::path& project) {
         packages.scanDirectory(project / "packages/stdio");
@@ -119,7 +118,7 @@ struct SerializerFixture {
         runtime.blueprints.addComposition("TestRun", composeRun);
         root = runtime.nodes.factory.folder(InvalidNodeId, "root");
         ioBranch = runtime.nodes.builder.add(root, runtime.blueprints.resolve("StdIo"), "io-package");
-        io = NodeBuild{root, runtime.nodes}.focus<IOSubsystem>().get();
+        io = NodeBuild{root, runtime.nodes}.focus<DocumentIO>().get();
         REQUIRE((io != nullptr), "StdIo did not publish its service");
         serBranch = runtime.nodes.builder.add(root, runtime.blueprints.resolve("Serialization"), "serialization");
         serializer = findSerializer(serBranch);
@@ -600,7 +599,7 @@ TEST(Serialization_compositionLifetime, Lattice::Fixture) {
     SerializerFixture f(project);
     f.load(configuration(Object{{"dt", .125}}));
     auto& nodes = f.runtime.nodes;
-    const auto service = NodeBuild{f.root, nodes}.focus<IOSubsystem>().ref();
+    const auto service = NodeBuild{f.root, nodes}.focus<DocumentIO>().ref();
     const auto yaml = nodes.registry.find("yaml", f.ioBranch, f.runtime.blueprints.id<YamlParser>());
     // Parsers are configured values of IO, not dependencies: removing one only shrinks the set.
     REQUIRE((!nodes.dependencies.retained(service.id(), yaml)), "IO retained a configured parser");
@@ -618,7 +617,7 @@ TEST(Serialization_compositionLifetime, Lattice::Fixture) {
     REQUIRE((!nodes.registry.get(f.serializer)), "Serializer was not retired");
     REQUIRE((f.settings()->dt == .125), "Unrelated simulation branch was removed");
     f.ioBranch = nodes.builder.add(f.root, f.runtime.blueprints.resolve("StdIo"), "io-package");
-    f.io = NodeBuild{f.root, nodes}.focus<IOSubsystem>().get();
+    f.io = NodeBuild{f.root, nodes}.focus<DocumentIO>().get();
     f.serBranch = nodes.builder.add(f.root, f.runtime.blueprints.resolve("Serialization"), "serialization");
     f.serializer = f.findSerializer(f.serBranch);
     f.load(configuration(Object{{"dt", .75}}));
@@ -629,11 +628,11 @@ TEST(Serialization_separateIOBranches, Lattice::Fixture) {
     const std::filesystem::path project = LAB_ROOT; // the application root with the built packages
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
-    const auto first = detail::reference<IOSubsystem>(nodes, f.ioBranch);
+    const auto first = detail::reference<DocumentIO>(nodes, f.ioBranch);
     const auto otherIo = nodes.builder.add(f.root, f.runtime.blueprints.resolve("StdIo"), "other-io");
-    const auto second = detail::reference<IOSubsystem>(nodes, otherIo);
+    const auto second = detail::reference<DocumentIO>(nodes, otherIo);
     const auto secondHolder = nodes.factory.folder(f.root, "second-holder");
-    NodeBuild{secondHolder, nodes}.focus<IOSubsystem>(second);
+    NodeBuild{secondHolder, nodes}.focus<DocumentIO>(second);
     const auto otherSer = nodes.builder.add(secondHolder, f.runtime.blueprints.resolve("Serialization"), "other-ser");
     REQUIRE((nodes.dependencies.retained(f.findSerializer(otherSer), second.id())),
             "Serializer did not use its branch IO");

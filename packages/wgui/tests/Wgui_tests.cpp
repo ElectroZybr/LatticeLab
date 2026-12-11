@@ -16,8 +16,8 @@
 #include <actions/ActionRouter.hpp>
 #include <nlohmann/json.hpp>
 #include <fstream>
+#include <json/ValueJson.hpp>
 #include <stdio/IOSubsystem.hpp>
-#include <stdio/Json.hpp>
 #include <Lattice/kernel/BasicTable.hpp>
 #include <stdio/JsonParser.hpp>
 #include <stdio/TomlParser.hpp>
@@ -157,7 +157,7 @@ auto composeTestStream(NodeBuild& node) { return node.construct<MockTerminalStre
 
 TEST(Wgui_ValueRoundTrip, Lattice::Fixture) {
     const Lattice::Value vector{glm::vec3(1.f, 2.f, 3.f)};
-    const auto restored = Wgui::fromJson(StdIo::toJson(vector), vector);
+    const auto restored = Wgui::fromJson(Json::toJson(vector), vector);
     REQUIRE(restored.has_value());
     CHECK(restored->get<glm::vec3>() == glm::vec3(1.f, 2.f, 3.f));
 }

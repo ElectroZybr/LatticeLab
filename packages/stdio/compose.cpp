@@ -23,7 +23,7 @@ extern "C" void compose(NodeBuild root) {
     root.emplace<TsvParser, ParserAPI>("tsv");
     root.emplace<JsonParser, ParserAPI>("json");
     // Parsers are assigned by configure: they follow the children of the branch.
-    root.constructShared<IOSubsystem>();
+    root.constructShared<IOSubsystem, Lattice::DocumentIO>();
 }
 
 // The IO reads with the parsers currently below the branch.

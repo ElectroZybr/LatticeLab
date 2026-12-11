@@ -9,13 +9,13 @@
 
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
-#include <boundaries/Space.hpp>
-#include <boundariescpu/Geometry.hpp>
+#include <boundariescpu/Domain.hpp>
 #include <boundariescpu/Walls.hpp>
 #include <boundariescpu/Wrap.hpp>
-#include <boundariescpu/Domain.hpp>
-#include <boundarieswgpu/GpuGeometry.hpp>
 #include <boundarieswgpu/Stages.hpp>
+#include <geometry/Field.hpp>
+#include <geometry/Space.hpp>
+#include <geometrywgpu/GpuGeometry.hpp>
 #include <transfercpu/Domain.hpp>
 #include <transferwgpu/Domain.hpp>
 #include <wgpu/CommandList.hpp>
@@ -26,7 +26,7 @@
 
 using namespace Boundaries;
 using namespace Boundaries::Cpu;
-using Field = Boundaries::Cpu::Geometry;
+using namespace Geometry;
 using Lattice::Benchmarks::Phase;
 using Lattice::Benchmarks::Run;
 using Lattice::Benchmarks::Trace;

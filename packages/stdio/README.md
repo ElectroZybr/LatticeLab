@@ -21,7 +21,7 @@ extern "C" void compose(NodeBuild root) {
     root.emplace<TomlParser, ParserAPI>("toml");
     root.emplace<TsvParser, ParserAPI>("tsv");
     root.emplace<JsonParser, ParserAPI>("json");
-    root.emplaceShared<IOSubsystem>("io", root.children<ParserAPI>());
+    root.constructShared<IOSubsystem, Lattice::DocumentIO>("io", root.children<ParserAPI>());
 }
 ```
 
@@ -51,8 +51,8 @@ builders, NodeId или runtime handles. `ParserAPI` — обычный поли
 
 ## Граница с предметными загрузчиками
 
-IO читает и записывает Document. Он не сканирует registry в поиске `LoaderAPI` и
-не создаёт чужие загрузчики. `LoaderAPI` тоже обычный C++ интерфейс. Предметная
+IO читает и записывает `Lattice::Document` и реализует заголовочный контракт `Lattice::DocumentIO`
+из `lattice-tools`. Он не сканирует registry и не создаёт чужие загрузчики. Предметная
 ветка создаёт свой loader, передаёт зависимости и решает, какой раздел документа
 ему загрузить.
 
@@ -66,7 +66,7 @@ IO читает и записывает Document. Он не сканирует r
 | Назначение | Файл / target |
 |---|---|
 | Объекты, предоставляемые API, общий IO | `compose.cpp` / `StdIo` |
-| Публичные обычные контракты | `stdio/ParserAPI.hpp`, `stdio/LoaderAPI.hpp`, `stdio/IOSubsystem.hpp`, `stdio/FileVariants.hpp` |
+| Публичный контракт парсеров и реализация IO | `stdio/ParserAPI.hpp`, `stdio/IOSubsystem.hpp` |
 | Реализации парсеров и сервиса | `stdio/*.cpp` / `StdIo.core` |
 | Использование без NodeSystem и загрузки плагинов | `tests/StdIo_tests.cpp` / `StdIo.tests` |
 
@@ -82,4 +82,7 @@ YAML (`.yaml`, `.yml`) — стандартный формат Serialization; TO
 записывает документы. TSV — только чтение. Формат данных и правила сохранения —
 в [документации Serialization](../serialization/README.md).
 
-`stdio/Json.hpp` — преобразование `Lattice::Value` в JSON и обратно: `toJson`, `valueFromJson`; им пользуются `JsonParser` и другие модули, которые работают с JSON в памяти. В `Value` нет `null`: ключ объекта с `null` отбрасывается, `null` внутри массива — отказ.
+Преобразование `Lattice::Value` в JSON и обратно (`Json::toJson`, `Json::valueFromJson`)
+вынесено в заголовочную библиотеку `libs/json/` (`Json`), чтобы потребители вроде `Wgui`
+работали с JSON в памяти без зависимости от пакета `StdIo`. В `Value` нет `null`: ключ
+объекта с `null` отбрасывается, `null` внутри массива — отказ.

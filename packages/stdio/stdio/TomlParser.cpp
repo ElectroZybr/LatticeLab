@@ -6,14 +6,15 @@
 #include <format>
 #include <string>
 
-#include <toml++/toml.hpp>
+#include <lattice-tools/Document.hpp>
 #include <lattice-tools/Exception.hpp>
+#include <toml++/toml.hpp>
 
-#include "Document.hpp"
 #include "ParserAPI.hpp"
 
 namespace {
 using Error = Lattice::Exception<TomlParser>;
+using Lattice::Document;
 
 toml::array writeArray(const Lattice::Array& values);
 Lattice::Value parseValue(const toml::node& node);
@@ -115,7 +116,7 @@ Lattice::Value parseValue(const toml::node& node) {
 }
 }
 
-Document TomlParser::parseFile(const std::filesystem::path& path) const {
+Lattice::Document TomlParser::parseFile(const std::filesystem::path& path) const {
     Document document;
 
     try {
@@ -128,7 +129,7 @@ Document TomlParser::parseFile(const std::filesystem::path& path) const {
 }
 
 /// Build the complete TOML tree before opening the output; replace only after a successful write.
-void TomlParser::writeFile(const std::filesystem::path& path, const Document& document) const {
+void TomlParser::writeFile(const std::filesystem::path& path, const Lattice::Document& document) const {
     const auto table = writeObject(document.root());
     auto temporary = path;
     temporary += "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";

@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-#include <Lattice/kernel/Node.hpp>
+#include <Lattice/kernel/Consts.hpp>
 #include <cli/Remote.hpp>
 #include <cli/Terminal.hpp>
 #include <control/Wire.hpp>

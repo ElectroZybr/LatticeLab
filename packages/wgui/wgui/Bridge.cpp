@@ -19,11 +19,11 @@
 #include "Transport.hpp"
 
 #include <actions/ActionRouter.hpp>
+#include <json/ValueJson.hpp>
 #include <lattice-messages/Messages.hpp>
+#include <lattice-tools/Document.hpp>
+#include <lattice-tools/FileVariants.hpp>
 #include <lattice-tools/TableAPI.hpp>
-#include <stdio/FileVariants.hpp>
-#include <stdio/IOSubsystem.hpp>
-#include <stdio/Json.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -306,7 +306,7 @@ struct Bridge::State {
         auto& request = geometryRequests[entry->owner];
         if (request.generation != generation) request = GeometryRequest{generation};
         request.revision = ++geometryRevision;
-        request.values[entry->name] = StdIo::toJson(nodes.exports.value(id));
+        request.values[entry->name] = Json::toJson(nodes.exports.value(id));
         nextStructure = {};
     }
 
@@ -335,7 +335,7 @@ struct Bridge::State {
             if (parameter == Lattice::InvalidExportId || nodes.exports.link(parameter)) continue;
             const auto current = nodes.exports.value(parameter);
             const auto next = fromJson(*entry, current);
-            if (next && (StdIo::toJson(current) != StdIo::toJson(*next) || (entry.key() == "position" && !wasPlaced)))
+            if (next && (Json::toJson(current) != Json::toJson(*next) || (entry.key() == "position" && !wasPlaced)))
                 geometry[entry.key()] = *entry;
         }
         instances.set("Window", name, geometry);
@@ -614,7 +614,7 @@ struct Bridge::State {
                 return {Lattice::InvalidExportId, LinkState::Incompatible, link->name};
             Lattice::Value target = nodes.exports.value(link->target);
             const auto expected = Lattice::Exports::coerceLinkValue(target, link->component, value);
-            stale |= !expected || StdIo::toJson(*expected) != StdIo::toJson(value);
+            stale |= !expected || Json::toJson(*expected) != Json::toJson(value);
             value = std::move(target);
             id = link->target;
         }
@@ -626,7 +626,7 @@ struct Bridge::State {
         const auto constrain = [&](Lattice::ExportId parameter) {
             auto declared = nodes.exports.rules(parameter).choices;
             if (declared.empty()) return;
-            const auto options = StdIo::toJson(Lattice::Value{std::move(declared)});
+            const auto options = Json::toJson(Lattice::Value{std::move(declared)});
             if (!choices) {
                 choices = options;
                 return;
@@ -1302,7 +1302,7 @@ struct Bridge::State {
                 if (!params.contains(side)) continue;
                 const auto id = nodes.exports.find(group, side);
                 if (links.contains(side) ||
-                    (!nodes.exports.link(id) && StdIo::toJson(nodes.exports.value(id)) == params.at(side)))
+                    (!nodes.exports.link(id) && Json::toJson(nodes.exports.value(id)) == params.at(side)))
                     params.erase(std::string(side));
             }
             window.set("Group", target.name, params);
@@ -2137,12 +2137,12 @@ struct Bridge::State {
     }
 
     json styleFile(const json& tree) {
-        const auto type = nodes.blueprints.find<FileVariants>();
+        const auto type = nodes.blueprints.find<Lattice::FileVariants>();
         if (type == Lattice::InvalidBlueprintId) return nullptr;
         for (const auto& node : tree) {
             if (node.at("type") != "Theme") continue;
             for (const auto child : nodes.registry.children(node.at("id").get<Lattice::NodeId>())) {
-                const auto* variants = static_cast<const FileVariants*>(nodes.query.resolve(child, type));
+                const auto* variants = static_cast<const Lattice::FileVariants*>(nodes.query.resolve(child, type));
                 if (variants && variants->name == "style" && !variants->selected().empty()) {
                     const auto path = variants->selected().generic_u8string();
                     return std::string(path.begin(), path.end());
@@ -2249,10 +2249,10 @@ const std::string& Bridge::token() const noexcept { return state_->token; }
 
 const std::string& Bridge::handles() const noexcept { return state_->handles.address(); }
 
-Lattice::ParamResult Bridge::loadLayout(IOSubsystem& io, const std::filesystem::path& file) {
+Lattice::ParamResult Bridge::loadLayout(Lattice::DocumentIO& io, const std::filesystem::path& file) {
     try {
         const auto document = io.read(file);
-        auto layout = parseLayout(StdIo::toJson(Lattice::Value(document.root())));
+        auto layout = parseLayout(Json::toJson(Lattice::Value(document.root())));
         layout["source"] = file.stem().string();
         layout["revision"] = ++state_->layoutRevision;
         state_->layout = std::move(layout);
@@ -2265,7 +2265,7 @@ Lattice::ParamResult Bridge::loadLayout(IOSubsystem& io, const std::filesystem::
     }
 }
 
-Document Bridge::captureLayout() const {
+Lattice::Document Bridge::captureLayout() const {
     auto groups = json::array();
     const auto panels = state_->panelTree(groups);
     for (auto& group : groups) {
@@ -2285,12 +2285,12 @@ Document Bridge::captureLayout() const {
     }
     const auto tree = Wgui::captureLayout(state_->layout, state_->instances.list("Window"), groups);
     (void)parseLayout(tree);
-    return Document{StdIo::valueFromJson(tree)->get<Lattice::Object>()};
+    return Lattice::Document{Json::valueFromJson(tree)->get<Lattice::Object>()};
 }
 
 int64_t Bridge::layoutChanges() const noexcept { return state_->layoutChanges; }
 
-void Bridge::useLocales(IOSubsystem& io, std::string fallback) {
+void Bridge::useLocales(Lattice::DocumentIO& io, std::string fallback) {
     state_->locales = std::make_unique<LocaleCatalog>(io, std::move(fallback));
     state_->nextLocalePoll = {};
     state_->nextStructure = {};
@@ -2316,7 +2316,7 @@ void Bridge::reloadLocales() {
     state_->nextStructure = {};
 }
 
-void Bridge::useBars(IOSubsystem& io, std::vector<std::filesystem::path> roots) {
+void Bridge::useBars(Lattice::DocumentIO& io, std::vector<std::filesystem::path> roots) {
     state_->bars = std::make_unique<BarCatalog>(io, std::move(roots));
     state_->nextLocalePoll = {};
     state_->nextStructure = {};

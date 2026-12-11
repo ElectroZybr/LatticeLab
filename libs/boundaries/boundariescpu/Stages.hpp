@@ -14,11 +14,11 @@ namespace Boundaries {
 
 /// Заворот позиций подвижных частиц в коробку по её периодическим осям.
 struct Wrap final : Parallel::StageModelAPI {
-    explicit Wrap(const Space& space) : space(space) {}
+    explicit Wrap(const Geometry::Space& space) : space(space) {}
     Parallel::StageAccess access() const override {
         return {.reads = Parallel::fields<Pos>(), .writes = Parallel::fields<Pos>()};
     }
-    const Space& space;
+    const Geometry::Space& space;
 };
 
 /// Жёсткие стенки: частица в стенке — на поверхность, нормальная скорость отражается.

@@ -70,7 +70,7 @@ TEST(ForceFields_pairs_on_the_gpu_match_the_cpu, Lattice::Fixture) {
             pos[part] = particles.parts().field<Pos>(part).publish(std::move(*write));
             force[part] = particles.parts().field<Force>(part).publish(std::move(*forceWrite));
         }
-        const Boundaries::Space space{glm::vec3(0.0f), glm::vec3(1.25f), glm::bvec3(true, false, false)};
+        const Geometry::Space space{glm::vec3(0.0f), glm::vec3(1.25f), glm::bvec3(true, false, false)};
         ForceFields::Pairs model{space};
         ForceFields::Cpu::Pairs onCpu{model, particles};
         ForceFields::Wgpu::Pairs onGpu{model, particles, *device};

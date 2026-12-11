@@ -1,7 +1,7 @@
 #include <Lattice/Composition.hpp>
 #include <lattice-messages/Messages.hpp>
+#include <lattice-tools/FileVariants.hpp>
 #include <lattice-tools/TextTheme.hpp>
-#include <stdio/FileVariants.hpp>
 #include <theme/Palette.hpp>
 #include <theme/Stylesheets.hpp>
 
@@ -13,7 +13,6 @@ extern "C" constinit const Lattice::Package lattice_package{
     .license = "MIT",
     .homepage = "https://latticelab.dev",
     .version = {1, 0, 0},
-    .dependencies = {{.id = "StdIo", .min = {1, 0, 0}}},
 };
 
 extern "C" void compose(NodeBuild root) {
@@ -31,13 +30,14 @@ extern "C" void compose(NodeBuild root) {
         if (base.find(entry.name) != Lattice::TextTheme::InvalidTextStyleId) palette.param(entry.name, entry.style);
 
     // Serialization discovers the style variants. Wgui consumes the file accepted by this binding.
-    root.emplace<FileVariants>("styleVariants", "style", std::vector<std::string>{".css"},
-                               [](const std::filesystem::path& file) -> Lattice::ParamResult {
-                                   std::error_code error;
-                                   if (!std::filesystem::is_regular_file(file, error))
-                                       return Lattice::reject(Lattice::ParamError::Invalid, "Stylesheet is missing");
-                                   return {};
-                               });
+    root.emplace<Lattice::FileVariants>("styleVariants", "style", std::vector<std::string>{".css"},
+                                        [](const std::filesystem::path& file) -> Lattice::ParamResult {
+                                            std::error_code error;
+                                            if (!std::filesystem::is_regular_file(file, error))
+                                                return Lattice::reject(Lattice::ParamError::Invalid,
+                                                                       "Stylesheet is missing");
+                                            return {};
+                                        });
     look.param("font", look->fonts().ui).choices(look->fonts().uiChoices());
     look.param("font_mono", look->fonts().mono).choices(look->fonts().monoChoices());
     look.param("font_size", look->fonts().size).range(int64_t{8}, int64_t{36}).unit("px");
