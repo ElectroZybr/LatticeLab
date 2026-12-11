@@ -1,0 +1,26 @@
+/* Glass: translucent frosted panels and overlays blurring the live 3D scene behind them. */
+:root {
+  --glass-blur: 2px;
+  --border: color-mix(in srgb, var(--text) 13%, transparent);
+  --bg-hover: color-mix(in srgb, var(--text) 9%, transparent);
+  --terminal-bg: transparent;
+  --wgui-group-bg: color-mix(in srgb, var(--bg) 90%, transparent);
+  --wgui-tabs-bg: color-mix(in srgb, var(--bg-secondary) 40%, transparent);
+  --wgui-tab-active-bg: color-mix(in srgb, var(--bg) 34%, transparent);
+  --surface-stage: transparent;
+  --surface-titlebar: var(--wgui-tabs-bg);
+  --surface-control: color-mix(in srgb, var(--bg-secondary) 36%, transparent);
+  --surface-control-hover: color-mix(in srgb, var(--bg-secondary) 52%, transparent);
+  --surface-switch-hover: var(--surface-control-hover);
+  --surface-button: var(--surface-control);
+  --surface-popup: color-mix(in srgb, var(--bg-secondary) 64%, transparent);
+  --surface-overlay: var(--surface-popup);
+  --surface-backdrop: blur(var(--glass-blur)) saturate(125%);
+  --surface-popup-backdrop: blur(var(--glass-blur)) saturate(130%);
+  --surface-highlight: color-mix(in srgb, var(--text) 14%, transparent);
+  --panel-shadow: inset 0 1px 0 var(--surface-highlight);
+  --surface-popup-shadow: inset 0 1px 0 var(--surface-highlight), 0 10px 28px rgb(0 0 0 / 0.38);
+  --surface-overlay-shadow: inset 0 0 0 1px var(--border), var(--surface-popup-shadow);
+  --surface-sticky: transparent;
+  --surface-sticky-stuck: var(--wgui-tabs-bg);
+}

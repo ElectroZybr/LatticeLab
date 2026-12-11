@@ -50,11 +50,12 @@ extern "C" void compose(NodeBuild root) {
 
     auto binds = root.emplace<BindsLoader>("bindsLoader", router, io);
     binds.action("load", &BindsLoader::loadFile, {"path"});
-    root.emplace<Lattice::FileVariants>(
-        "bindsVariants", "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
+    auto bindsVariants = root.emplace<Lattice::FileVariants>(
+        "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
         [loader = binds.get()](const std::filesystem::path& file) { return loader->loadPreset(file); },
         Lattice::FileVariants::Editing{[loader = binds.get()] { return loader->capture(); },
                                        [target = router.get()] { return target->changes(); }});
+    Lattice::exportFileVariants(bindsVariants);
 
     root.addSlot<WindowAPI>("window"); // filled from the implementations of WindowAPI
     root.addSlot<FrameAPI>("render");  // filled by a graphics package providing FrameAPI

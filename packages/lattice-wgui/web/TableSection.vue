@@ -448,7 +448,6 @@ const gridColumns = computed(() =>
 const tableTheme = computed(() => {
   // Re-read theme tokens whenever stylesheet or palette changes.
   void themeVersion.value;
-  void client.state.styleFile;
   if (cachedTableTheme) return cachedTableTheme;
   if (!probeField.value || !probeReadonly.value || !probeIndex.value || !probeTokens.value) return null;
   cachedTableTheme = readTableTheme(
@@ -963,7 +962,7 @@ async function commit(row, column, value) {
 
 watch(total, (rows) => emit("rows", rows), { immediate: true });
 watch([widths, columns, types, hasData, previewRow, activeOverlay, error], () => scheduleDraw(), { flush: "post" });
-watch([() => themeVersion.value, () => client.state.styleFile], () => {
+watch(() => themeVersion.value, () => {
   cachedFonts = null;
   cachedTableTheme = null;
   bodyOffsetTop = -1;

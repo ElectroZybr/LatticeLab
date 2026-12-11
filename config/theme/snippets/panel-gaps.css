@@ -1,0 +1,10 @@
+/* Panel gaps: tiling-WM style floating cards with rounded borders and gaps between panel groups. */
+:root {
+  --panel-gap: 4px;
+  --panel-radius: var(--radius);
+  --panel-clip: inset(var(--panel-gap) round var(--panel-radius));
+  --panel-frame: "";
+  --panel-border: var(--border);
+  --panel-active-border: color-mix(in srgb, var(--accent) 45%, var(--border));
+  --panel-divider: transparent;
+}

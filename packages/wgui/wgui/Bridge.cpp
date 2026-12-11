@@ -17,7 +17,6 @@
 #include <Lattice/kernel/TreeView.hpp>
 #include <actions/ActionRouter.hpp>
 #include <lattice-tools/Document.hpp>
-#include <lattice-tools/FileVariants.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -476,7 +475,6 @@ struct Bridge::State {
                  : json(nullptr);
         next["selectedPath"] = selectedPath();
         next["windows"] = std::move(windows);
-        next["styleFile"] = styleFile(next.at("nodes"));
         next["locale"] = locales ? locales->current() : std::string("en");
         next["localeRevision"] = locales ? locales->revision() : uint64_t{0};
         next["iconsRevision"] = icons ? icons->revision() : uint64_t{0};
@@ -487,22 +485,6 @@ struct Bridge::State {
         next["groups"] = std::move(groups);
         next["layoutEdits"] = layout.layoutEdits();
         next["layoutStructureEdit"] = layout.layoutStructureEdit();
-    }
-
-    json styleFile(const json& tree) const {
-        const auto type = nodes.blueprints.find<Lattice::FileVariants>();
-        if (type == Lattice::InvalidBlueprintId) return nullptr;
-        for (const auto& node : tree) {
-            if (node.at("type") != "Theme") continue;
-            for (const auto child : nodes.registry.children(node.at("id").get<Lattice::NodeId>())) {
-                const auto* variants = static_cast<const Lattice::FileVariants*>(nodes.query.resolve(child, type));
-                if (variants && variants->name == "style" && !variants->selected().empty()) {
-                    const auto path = variants->selected().generic_u8string();
-                    return std::string(path.begin(), path.end());
-                }
-            }
-        }
-        return nullptr;
     }
 
     // Null until every package panel view, header widget, and floating view has its child: the interface waits.

@@ -246,17 +246,17 @@ ipcMain.handle("wgui-panels", (event, roots) => {
 
 // Wgui and panel styles, the selected theme override and snippets.
 const root = path.resolve(process.env.WGUI_ROOT ?? ".");
-const SnippetFolders = ["user/config/themes/snippets", "config/themes/snippets"];
 const styleFolders = new Set();
 const panelStyles = new Map();
 let styleWatchers = [];
 
-function selectedStyle(file) {
+function allowedCss(file, kind) {
   if (typeof file !== "string" || !path.isAbsolute(file) || path.extname(file) !== ".css") return null;
   const directory = path.relative(root, path.dirname(file)).split(path.sep).join("/");
-  return /^(?:(?:user\/)?config|packages\/[^/]+\/config)\/theme\/style$/.test(directory)
-    ? path.normalize(file)
-    : null;
+  const pattern = kind === "snippet"
+    ? /^(?:(?:user\/)?config|packages\/[^/]+\/config)\/theme\/snippets$/
+    : /^(?:(?:user\/)?config|packages\/[^/]+\/config)\/theme\/style$/;
+  return pattern.test(directory) ? path.normalize(file) : null;
 }
 
 function stylesheets({ file, snippets = [] }) {
@@ -270,16 +270,13 @@ function stylesheets({ file, snippets = [] }) {
     panelStyles.set(file, name);
   }
   const candidates = [...defaults];
-  const style = selectedStyle(file);
+  const style = allowedCss(file, "style");
   if (style && !candidates.includes(style)) candidates.push(style);
-  const found = (folders, name) => {
-    if (!/^[\w.-]+$/.test(name ?? "")) return;
-    const choices = folders.map((folder) => path.join(root, folder, name + ".css"));
-    candidates.push(...choices);
-    return choices.find((file) => fs.existsSync(file));
-  };
-  const files = [...candidates.filter((file) => fs.existsSync(file)),
-    ...snippets.map((name) => found(SnippetFolders, name))].filter(Boolean);
+  for (const item of Array.isArray(snippets) ? snippets : []) {
+    const snippet = allowedCss(item, "snippet");
+    if (snippet && !candidates.includes(snippet)) candidates.push(snippet);
+  }
+  const files = candidates.filter((file) => fs.existsSync(file));
   return { files, candidates };
 }
 

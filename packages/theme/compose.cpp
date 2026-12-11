@@ -1,5 +1,5 @@
 #include <Lattice/Composition.hpp>
-#include <lattice-messages/Messages.hpp>
+#include <lattice-tools/FileSet.hpp>
 #include <lattice-tools/FileVariants.hpp>
 #include <lattice-tools/TextTheme.hpp>
 #include <theme/Palette.hpp>
@@ -15,9 +15,19 @@ extern "C" constinit const Lattice::Package lattice_package{
     .version = {1, 0, 0},
 };
 
+namespace {
+
+Lattice::ParamResult requireCssFile(const std::filesystem::path& file) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(file, error))
+        return Lattice::reject(Lattice::ParamError::Invalid, "Stylesheet is missing");
+    return {};
+}
+
+}
+
 extern "C" void compose(NodeBuild root) {
-    auto look = root.construct<Theme::Stylesheets>(
-        std::vector<std::filesystem::path>{"config/themes/snippets", "user/config/themes/snippets"});
+    auto look = root.construct<Theme::Stylesheets>();
 
     // The palette of the process (`TextTheme::system()`) on its own node, a param per base color — those of
     // `TextTheme::defaults()`: the console and Logger color with it, pages of Wgui read the params. Colors of modules
@@ -29,23 +39,20 @@ extern "C" void compose(NodeBuild root) {
     for (auto& entry : system.entries())
         if (base.find(entry.name) != Lattice::TextTheme::InvalidTextStyleId) palette.param(entry.name, entry.style);
 
-    // Serialization discovers the style variants. Wgui consumes the file accepted by this binding.
-    root.emplace<Lattice::FileVariants>("styleVariants", "style", std::vector<std::string>{".css"},
-                                        [](const std::filesystem::path& file) -> Lattice::ParamResult {
-                                            std::error_code error;
-                                            if (!std::filesystem::is_regular_file(file, error))
-                                                return Lattice::reject(Lattice::ParamError::Invalid,
-                                                                       "Stylesheet is missing");
-                                            return {};
-                                        });
+    // Serialization indexes `theme/style` and `theme/snippets` across package, project, and user layers.
+    auto style =
+        root.emplace<Lattice::FileVariants>("style", std::vector<std::string>{".css"},
+                                            [](const std::filesystem::path& file) { return requireCssFile(file); });
+    Lattice::exportFileVariants(style);
+
+    auto snippets = root.emplace<Lattice::FileSet>("snippets", std::vector<std::string>{".css"},
+                                                   [](const std::filesystem::path& file, bool enabled) {
+                                                       return enabled ? requireCssFile(file) : Lattice::ParamResult{};
+                                                   });
+    Lattice::exportFileSet(snippets);
+
     look.param("font", look->fonts().ui).choices(look->fonts().uiChoices());
     look.param("font_mono", look->fonts().mono).choices(look->fonts().monoChoices());
     look.param("font_size", look->fonts().size).range(int64_t{8}, int64_t{36}).unit("px");
     look.param("scale", look->scale()).range(int64_t{50}, int64_t{250}).unit("%");
-    for (auto& snippet : look->snippets())
-        if (snippet.name != "style" && snippet.name != "palette" && snippet.name != "font" &&
-            snippet.name != "font_mono" && snippet.name != "font_size" && snippet.name != "scale")
-            look.param(snippet.name, snippet.enabled);
-        else
-            Lattice::Message::warning("Theme", "snippet '{}' has the name of another param: skipped", snippet.name);
 }

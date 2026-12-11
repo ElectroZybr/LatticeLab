@@ -1,0 +1,9 @@
+/* Show tab close buttons only while hovering or focusing a tab. */
+
+.area-tab .panel-tab-close {
+  visibility: hidden;
+}
+
+.area-tab:is(:hover, :focus-within) .panel-tab-close {
+  visibility: visible;
+}

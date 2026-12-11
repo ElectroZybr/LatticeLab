@@ -16,6 +16,7 @@
 #include "Variants.hpp"
 
 namespace Lattice {
+class FileSet;
 class FileVariants;
 }
 
@@ -125,8 +126,7 @@ private:
     bool loaded_ = false;
     uint64_t revision_ = 0;
     bool applyingProject_ = false;
-    bool applying_ = false;   // builds made while applying are visited by that application
-    bool deferFiles_ = false; // the user layer can choose the initial file before a loader receives it
+    bool applying_ = false; // builds made while applying are visited by that application
     Since seen_;
 
     uint64_t observer_;
@@ -223,10 +223,10 @@ private:
     void apply(const Layer& layer, Since since, bool deferFiles = false);
     /// The choice of a section with variants, named after the section's last key: on the node it addresses, or on its
     /// parent when that node is a child of a branch (as a slot's choice).
-    void choice(Lattice::NodeId owner, const std::string& path, Lattice::NodeId receiver = Lattice::InvalidNodeId);
+    void choice(Lattice::NodeId owner, const std::string& path);
     Lattice::ParamResult choose(const std::string& path, const std::string& name);
-    Lattice::ParamResult chooseFile(const Choice& choice, const std::string& name, bool reload = false);
     Lattice::FileVariants* fileReceiver(const Choice& choice) const;
+    void bindFileReceivers(const Variants::FileSections& files);
     void applyInitialFiles();
     void bindNewFileVariants(Since since);
     void applyVariant(const Lattice::Object& tree, const std::unordered_set<std::string>& projectTables,

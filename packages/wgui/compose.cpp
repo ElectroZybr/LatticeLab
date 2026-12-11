@@ -139,11 +139,12 @@ extern "C" void compose(NodeBuild root) {
     auto input = root.emplace<Wgui::PageInput, InputAPI>("input");
     auto binds = root.emplace<BindsLoader>("bindsLoader", router, io);
     binds.action("load", &BindsLoader::loadFile, {"path"});
-    root.emplace<Lattice::FileVariants>(
-        "bindsVariants", "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
+    auto bindsVariants = root.emplace<Lattice::FileVariants>(
+        "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
         [loader = binds.get()](const std::filesystem::path& file) { return loader->loadPreset(file); },
         Lattice::FileVariants::Editing{[loader = binds.get()] { return loader->capture(); },
                                        [target = router.get()] { return target->changes(); }});
+    Lattice::exportFileVariants(bindsVariants);
 
     auto bridge = root.emplace<Wgui::Bridge>("bridge", Lattice::Meta::system(root), root.id(), router, input);
     bridge->useLocales(*io.get());
@@ -153,13 +154,14 @@ extern "C" void compose(NodeBuild root) {
     bridge.param("peak_ms", bridge->peakMs).unit("ms").locked();
     bridge.onMaintain(&Wgui::Bridge::tick);
 
-    root.emplace<Lattice::FileVariants>(
-        "layoutVariants", "layout", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
+    auto layoutVariants = root.emplace<Lattice::FileVariants>(
+        "layout", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
         [target = bridge.get(), files = io.get()](const std::filesystem::path& file) {
             return target->loadLayout(*files, file);
         },
         Lattice::FileVariants::Editing{[target = bridge.get()] { return target->captureLayout(); },
                                        [target = bridge.get()] { return target->layoutChanges(); }});
+    Lattice::exportFileVariants(layoutVariants);
     root.emplace<PanelCatalog>("catalog");
 
     auto workspace = root.construct<Wgui::Workspace>(bridge);

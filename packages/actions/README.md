@@ -11,7 +11,7 @@
 Shell / Wgui
 ├── ActionRouter:router       Lattice::Table, view/addRow, add/edit/remove
 ├── BindsLoader:bindsLoader   → router, io; action load
-└── FileVariants:bindsVariants  варианты binds (standard и пользовательские) через Serialization
+└── FileVariants:binds        варианты binds (`selected`, `path`) через Serialization
 ```
 
 Сам `Actions` ничего не знает о конкретных устройствах, ОС и клавиатурных модификаторах:

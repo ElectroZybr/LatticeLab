@@ -4,6 +4,7 @@
 #include <Lattice/kernel/Requirements.hpp>
 #include <lattice-messages/Messages.hpp>
 #include <data/Color.hpp>
+#include <lattice-tools/FileSet.hpp>
 #include <lattice-tools/FileVariants.hpp>
 #include <algorithm>
 #include <cctype>
@@ -410,6 +411,11 @@ void Serializer::changed(ExportId id, ParamChange change) {
         overrides_.insert_or_assign(id, std::move(value));
     }
     if (!applying_) ++revision_;
+    if (!applying_ && change == ParamChange::Set) {
+        if (const auto found = choices_.find(id); found != choices_.end() && found->second.receiver != InvalidNodeId) {
+            if (clearTableOverridesUnder(found->second.node)) ++baselines_;
+        }
+    }
     if (!applying_ && change == ParamChange::Set && !declaredStartupBranches_.empty() && entry->name == "enabled") {
         const auto& ownerNode = nodes_.registry.require(entry->owner);
         const auto* pkgBp = ownerNode.type() != InvalidBlueprintId ? nodes_.blueprints.get(ownerNode.type()) : nullptr;
@@ -661,7 +667,20 @@ void Serializer::apply(const Layer& layer, Since since, bool deferFiles) {
     if (layer.tree.empty()) return;
     ScopedFlag guardProject{applyingProject_, layer.project};
     ScopedFlag guardApplying{applying_, true};
-    ScopedFlag guardDefer{deferFiles_, deferFiles};
+    struct DeferFilesScope {
+        const Serializer& self;
+        bool active;
+        DeferFilesScope(const Serializer& s, bool on) : self(s), active(on) {
+            if (!active) return;
+            for (const auto& [_, ch] : self.choices_)
+                if (auto* fv = self.fileReceiver(ch)) fv->setDeferred(true);
+        }
+        ~DeferFilesScope() {
+            if (!active) return;
+            for (const auto& [_, ch] : self.choices_)
+                if (auto* fv = self.fileReceiver(ch)) fv->setDeferred(false);
+        }
+    } deferScope{*this, deferFiles};
     std::unordered_map<ExportId, Waiting> links;
     visit(root_, layer.tree, {}, {layer, since, links});
     for (const auto& [id, pending] : links) retry(pending);
@@ -705,54 +724,88 @@ void Serializer::indexVariants(std::vector<std::string>& warnings) {
     };
     const auto files = fileSections();
     variants_.index(roots(), io_, branch, files, warnings);
-    for (const auto& [folder, file] : files) {
-        if (file.extensions.empty()) continue;
-        std::string address;
-        for (const auto& key : file.keys) address = join(address, key);
-        if (auto* section = variants_.find(address); section && section->resource)
-            choice(nodes_.registry.require(file.receiver).parent, address, file.receiver);
-    }
+    bindFileReceivers(files);
 }
 
 Variants::FileSections Serializer::fileSections() {
     Variants::FileSections sections;
-    const auto type = nodes_.blueprints.find<FileVariants>();
-    if (type == InvalidBlueprintId) return sections;
-    for (const auto id : nodes_.query.collect(root_, type)) {
-        const auto* receiver = static_cast<const FileVariants*>(nodes_.query.resolve(id, type));
-        const auto owner = nodes_.registry.require(id).parent;
-        if (!receiver || owner == InvalidNodeId || receiver->name.empty() || receiver->extensions.empty()) continue;
-        std::vector<std::string> keys{receiver->name};
-        for (auto node = owner; node != root_; node = nodes_.registry.require(node).parent) {
-            auto [type, name] = key(node);
-            if (!name.empty()) keys.push_back(std::move(name));
-            if (!type.empty()) keys.push_back(std::move(type));
+    const auto collectType = [&](BlueprintId type, bool multi) {
+        if (type == InvalidBlueprintId) return;
+        for (const auto id : nodes_.query.collect(root_, type)) {
+            const auto& node = nodes_.registry.require(id);
+            if (node.state != NodeState::Active || node.name.empty()) continue;
+            std::vector<std::string> extensions;
+            if (multi) {
+                const auto* fs = static_cast<const FileSet*>(nodes_.query.resolve(id, type));
+                if (!fs || fs->extensions.empty()) continue;
+                extensions = fs->extensions;
+            } else {
+                const auto* fv = static_cast<const FileVariants*>(nodes_.query.resolve(id, type));
+                if (!fv || fv->extensions.empty()) continue;
+                extensions = fv->extensions;
+            }
+            if (node.parent == InvalidNodeId) continue;
+            auto keys = nodeKeys(node.parent);
+            keys.push_back(node.name);
+            std::string address;
+            for (const auto& k : keys) address = join(address, k);
+            const auto folder = Variants::folder(address);
+            const auto [section, added] =
+                sections.try_emplace(folder, Variants::FileSection{std::move(keys), std::move(extensions), id, multi});
+            if (!added) {
+                warn(std::format("file variants of '{}': more than one receiver for '{}'", address, folder));
+                section->second.extensions.clear();
+            }
         }
-        std::ranges::reverse(keys);
-        std::string address;
-        for (const auto& key : keys) address = join(address, key);
-        const auto folder = Variants::folder(address);
-        const auto [section, added] =
-            sections.try_emplace(folder, Variants::FileSection{std::move(keys), receiver->extensions, id});
-        if (!added) {
-            warn(std::format("file variants of '{}': more than one receiver for '{}'", address, folder));
-            section->second.extensions.clear();
-        }
-    }
+    };
+    collectType(nodes_.blueprints.find<FileVariants>(), false);
+    collectType(nodes_.blueprints.find<FileSet>(), true);
     return sections;
 }
 
-void Serializer::choice(NodeId owner, const std::string& path, NodeId receiver) {
+void Serializer::bindFileReceivers(const Variants::FileSections& files) {
+    for (const auto& [folder, file] : files) {
+        if (file.extensions.empty() || !nodes_.registry.get(file.receiver)) continue;
+        std::string address;
+        for (const auto& k : file.keys) address = join(address, k);
+        std::map<std::string, std::filesystem::path> sources;
+        const auto* res = variants_.findResource(address);
+        if (res) {
+            for (const auto& src : res->sources) sources.emplace(src.name, src.file);
+        }
+        if (file.multi) {
+            if (auto* fs =
+                    static_cast<FileSet*>(nodes_.query.resolve(file.receiver, nodes_.blueprints.find<FileSet>())))
+                fs->setSources(std::move(sources));
+            continue;
+        }
+        auto* fv =
+            static_cast<FileVariants*>(nodes_.query.resolve(file.receiver, nodes_.blueprints.find<FileVariants>()));
+        if (!fv) continue;
+        fv->setSources(std::move(sources));
+        if (fv->chosen().empty() && res && !res->sources.empty())
+            fv->setDefault(!res->packageDefault.empty() ? res->packageDefault : res->sources.front().name);
+        const auto exportId = nodes_.exports.find(file.receiver, "selected");
+        if (exportId != InvalidExportId) {
+            const auto parent = nodes_.registry.require(file.receiver).parent;
+            choices_.insert_or_assign(exportId, Choice{address, parent,
+                                                       parent == InvalidNodeId ? 0 : nodes_.registry.generation(parent),
+                                                       file.receiver, nodes_.registry.generation(file.receiver)});
+        }
+    }
+}
+
+void Serializer::choice(NodeId owner, const std::string& path) {
     // Named after the section: `[Theme]` — `theme`, `[ClassicMD]` — `classicmd`, `[Theme.palette]` — `palette`.
-    const auto& keys = variants_.find(path)->keys;
+    const auto* section = variants_.find(path);
+    if (!section) return;
+    const auto& keys = section->keys;
     std::string name = keys.back();
-    if (receiver == InvalidNodeId)
-        std::ranges::transform(name, name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::ranges::transform(name, name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
     // A child's section is chosen on its parent, next to the other choices there, as a slot is.
     const auto parent = nodes_.registry.require(owner).parent;
-    const auto holder = receiver == InvalidNodeId && keys.size() > 1 && parent != InvalidNodeId ? parent : owner;
-    const Choice binding{path, owner, nodes_.registry.generation(owner), receiver,
-                         receiver == InvalidNodeId ? 0 : nodes_.registry.generation(receiver)};
+    const auto holder = keys.size() > 1 && parent != InvalidNodeId ? parent : owner;
+    const Choice binding{path, owner, nodes_.registry.generation(owner), InvalidNodeId, 0};
     if (const auto existing = nodes_.exports.find(holder, name); existing != InvalidExportId) {
         const auto registered = choices_.find(existing);
         if (registered != choices_.end() && registered->second.path == path)
@@ -764,22 +817,17 @@ void Serializer::choice(NodeId owner, const std::string& path, NodeId receiver) 
     const auto id = nodes_.exports.accessor<std::string>(
         holder, name,
         [this, path] {
-            const auto* section = variants_.find(path);
-            return section ? section->chosen : std::string{};
+            const auto* current = variants_.find(path);
+            return current ? current->chosen : std::string{};
         },
-        [this, holder, name, path](const std::string& value) {
-            const auto registered = choices_.find(nodes_.exports.find(holder, name));
-            if (registered != choices_.end() && registered->second.receiver != InvalidNodeId)
-                return chooseFile(registered->second, value);
-            return choose(path, value);
-        },
+        [this, path](const std::string& value) { return choose(path, value); },
         [this, path] { return variants_.options(path); });
     choices_.emplace(id, binding);
 }
 
 ParamResult Serializer::choose(const std::string& path, const std::string& name) {
     auto* section = variants_.find(path);
-    if (!section || section->resource) return reject(ParamError::Invalid, "the section is gone");
+    if (!section) return reject(ParamError::Invalid, "the section is gone");
     const auto next = std::ranges::find(section->sources, name, &Variants::Source::name);
     if (next == section->sources.end())
         return reject(ParamError::Choice, std::format("no variant '{}'", name), 0, 0, variants_.options(path));
@@ -865,35 +913,15 @@ FileVariants* Serializer::fileReceiver(const Choice& choice) const {
     return static_cast<FileVariants*>(nodes_.query.resolve(choice.receiver, nodes_.blueprints.find<FileVariants>()));
 }
 
-ParamResult Serializer::chooseFile(const Choice& choice, const std::string& name, bool reload) {
-    auto* section = variants_.find(choice.path);
-    auto* receiver = fileReceiver(choice);
-    if (!section || !section->resource || !receiver)
-        return reject(ParamError::Invalid, "file variant receiver has expired");
-    const auto source = std::ranges::find(section->sources, name, &Variants::Source::name);
-    if (source == section->sources.end())
-        return reject(ParamError::Choice, std::format("no variant '{}'", name), 0, 0, variants_.options(choice.path));
-    if (!deferFiles_ && (reload || receiver->selected() != source->file)) {
-        std::optional<Lattice::Mutations::SuppressScope> suppress;
-        if (!reload) suppress.emplace(nodes_.mutations.suppress());
-        if (auto result = receiver->select(source->file); !result) return result;
-        if (!applying_ && clearTableOverridesUnder(choice.node)) {
-            ++revision_;
-            ++baselines_;
-        }
-    }
-    section->chosen = source->name;
-    return {};
-}
-
 void Serializer::applyInitialFiles() {
     for (const auto& [id, choice] : choices_) {
         if (choice.receiver == InvalidNodeId) continue;
-        const auto* receiver = fileReceiver(choice);
-        const auto* section = variants_.find(choice.path);
-        if (!receiver || !section || !receiver->selected().empty()) continue;
-        if (auto result = chooseFile(choice, section->chosen); !result)
-            warn(std::format("'{}' variant '{}' not applied: {}", choice.path, section->chosen,
+        auto* receiver = fileReceiver(choice);
+        if (!receiver || !receiver->selected().empty() || receiver->chosen().empty()) continue;
+        ScopedFlag guardProject{applyingProject_, true};
+        auto suppress = nodes_.mutations.suppress();
+        if (auto result = receiver->choose(receiver->chosen(), true); !result)
+            warn(std::format("'{}' variant '{}' not applied: {}", choice.path, receiver->chosen(),
                              result.rejection().message));
         else
             applyDeferredTablePatches(choice.node);
@@ -904,13 +932,14 @@ void Serializer::applyInitialFiles() {
 void Serializer::bindNewFileVariants(Since since) {
     const auto files = fileSections();
     bool needsReindex = false;
+    Variants::FileSections ready;
     for (const auto& [folder, file] : files) {
         if (file.extensions.empty()) continue;
         if (nodes_.registry.generation(file.receiver) <= since.generation) continue;
         std::string address;
-        for (const auto& key : file.keys) address = join(address, key);
-        if (auto* section = variants_.find(address); section && section->resource)
-            choice(nodes_.registry.require(file.receiver).parent, address, file.receiver);
+        for (const auto& k : file.keys) address = join(address, k);
+        if (variants_.findResource(address))
+            ready.emplace(folder, file);
         else
             needsReindex = true;
     }
@@ -918,6 +947,8 @@ void Serializer::bindNewFileVariants(Since since) {
         std::vector<std::string> warnings;
         indexVariants(warnings);
         for (auto& warning : warnings) warn(std::move(warning));
+    } else if (!ready.empty()) {
+        bindFileReceivers(ready);
     }
 }
 
@@ -1162,14 +1193,15 @@ Object Serializer::overrides() const {
     for (const auto& [choice, section] : choices_) {
         if (section.receiver != InvalidNodeId) {
             const auto* receiver = fileReceiver(section);
-            const auto* selected = variants_.find(section.path);
-            if (!receiver || !receiver->editable() || !selected) continue;
+            if (!receiver || !receiver->editable()) continue;
             const auto id = std::to_string(choice);
             params.erase(id);
             const auto count = receiver->changes();
             if (count > 0) {
-                params.emplace(id, selected->chosen);
+                params.emplace(id, receiver->chosen());
                 sections.emplace(std::to_string(section.node), Object{{"path", section.path}, {"count", count}});
+                sections.emplace(std::to_string(section.receiver), Object{{"path", section.path}, {"count", count}});
+                counts[section.receiver] += count;
                 const auto extra = std::max<int64_t>(0, count - tableRowCounts[section.node]);
                 if (extra > 0) addAncestors(section.node, extra);
             }
@@ -1180,12 +1212,12 @@ Object Serializer::overrides() const {
             const auto defaultPath =
                 (std::filesystem::path("user/config") / Variants::folder(section.path) / ("custom" + ext))
                     .generic_string();
-            nodeTargets[section.node].push_back(Object{{"section", section.path},
-                                                       {"name", receiver->name},
-                                                       {"resource", true},
-                                                       {"count", count},
-                                                       {"defaultPath", defaultPath},
-                                                       {"extensions", std::move(exts)}});
+            const auto name = nodes_.registry.require(section.receiver).name;
+            auto targetObj = Object{{"section", section.path},    {"name", name},
+                                    {"resource", true},           {"count", count},
+                                    {"defaultPath", defaultPath}, {"extensions", std::move(exts)}};
+            nodeTargets[section.node].push_back(cloneObject(targetObj));
+            nodeTargets[section.receiver].push_back(std::move(targetObj));
             continue;
         }
         const auto* entry = nodes_.exports.get(choice);
@@ -1239,13 +1271,13 @@ void Serializer::revert(int64_t id) {
     checkRoot();
     auto group = nodes_.mutations.group("revert", "param");
     const auto param = ExportId(id);
-    if (const auto found = choices_.find(param); found != choices_.end()) {
-        const auto* receiver = fileReceiver(found->second);
-        if (receiver && receiver->editable()) {
-            const auto* section = variants_.find(found->second.path);
-            if (!section) throw Error("'{}' has no selected file", found->second.path);
-            if (const auto result = chooseFile(found->second, section->chosen, true); !result)
+    if (const auto found = choices_.find(param); found != choices_.end() && found->second.receiver != InvalidNodeId) {
+        if (auto* receiver = fileReceiver(found->second); receiver && receiver->editable()) {
+            if (receiver->chosen().empty()) throw Error("'{}' has no selected file", found->second.path);
+            auto suppress = nodes_.mutations.suppress();
+            if (const auto result = receiver->choose(receiver->chosen(), true); !result)
                 throw Error("'{}' could not be reloaded: {}", found->second.path, result.rejection().message);
+            if (clearTableOverridesUnder(found->second.node)) ++revision_;
             ++baselines_;
             return;
         }
@@ -1355,11 +1387,13 @@ Document Serializer::captureResource(const std::string& path, bool requireToml) 
 void Serializer::reindexVariants() {
     std::map<std::string, std::string> kept;
     for (const auto& [where, known] : variants_.sections()) kept.emplace(where, known.chosen);
+    const auto previousExports = nodes_.exports.size();
     std::vector<std::string> warnings;
     indexVariants(warnings);
     for (const auto& [where, choice] : kept)
         if (auto* known = variants_.find(where); known && std::ranges::contains(variants_.options(where), choice))
             known->chosen = choice;
+    if (nodes_.exports.size() > previousExports) remember(previousExports);
     for (auto& warning : warnings) warn(std::move(warning));
 }
 
@@ -1368,11 +1402,24 @@ void Serializer::applySavedVariant(const std::string& path, const std::string& n
     // Choose it as the user would: the choice is the user's, the values are the variant's now.
     for (const auto& [choice, chosenPath] : choices_)
         if (chosenPath.path == path) {
-            const auto* section = variants_.find(path);
-            const auto alreadyChosen = section && section->chosen == name;
-            if (alreadyChosen && !resource) break;
-            const auto result = alreadyChosen ? chooseFile(chosenPath, name, true) : write(choice, Value{name});
-            if (!result) throw Error("'{}' not chosen: {}", name, result.rejection().message);
+            if (resource) {
+                auto* fv = fileReceiver(chosenPath);
+                if (!fv) break;
+                if (fv->chosen() == name) {
+                    auto suppress = nodes_.mutations.suppress();
+                    const auto result = fv->choose(name, true);
+                    if (!result) throw Error("'{}' not chosen: {}", name, result.rejection().message);
+                    clearTableOverridesUnder(chosenPath.node);
+                } else {
+                    const auto result = write(choice, Value{name});
+                    if (!result) throw Error("'{}' not chosen: {}", name, result.rejection().message);
+                }
+            } else {
+                const auto* section = variants_.find(path);
+                if (section && section->chosen == name) break;
+                const auto result = write(choice, Value{name});
+                if (!result) throw Error("'{}' not chosen: {}", name, result.rejection().message);
+            }
             break;
         }
     for (const auto id : mine) {
@@ -1385,20 +1432,22 @@ void Serializer::applySavedVariant(const std::string& path, const std::string& n
 void Serializer::saveVariant(std::string path, std::string name) {
     checkRoot();
     auto* section = variants_.find(path);
-    if (!section) throw Error("'{}' is no section with variants", path);
+    auto* resourceSection = variants_.findResource(path);
+    if (!section && (!resourceSection || resourceSection->multi)) throw Error("'{}' is no section with variants", path);
     if (name.empty() ||
         !std::ranges::all_of(name, [](unsigned char c) { return std::isalnum(c) || c == '-' || c == '_'; }))
         throw Error("'{}' is no name for a variant: letters, digits, '-' and '_'", name);
     const auto file = userConfigDirectory_ / Variants::folder(path) / (name + ".toml");
-    if (const auto same = std::ranges::find(section->sources, name, &Variants::Source::name);
-        same != section->sources.end() && same->file != file)
+    const auto& sources = resourceSection ? resourceSection->sources : section->sources;
+    if (const auto same = std::ranges::find(sources, name, &Variants::Source::name);
+        same != sources.end() && same->file != file)
         throw Error("'{}' is a variant of {} already", name, same->shown);
 
     // Self-contained: every value of the section as it is now, the user's ones included — the file needs no default
     // under it and can be given to someone else.
     std::vector<ExportId> mine;
     Document document;
-    const auto resource = section->resource;
+    const auto resource = resourceSection != nullptr;
     if (resource) {
         document = captureResource(path, true);
     } else {
@@ -1450,12 +1499,14 @@ void Serializer::saveConfig(int64_t nodeId, std::string path, std::optional<std:
     };
 
     const auto* known = section ? variants_.find(*section) : nullptr;
-    if (section && !known) throw Error("'{}' is no section with variants", *section);
-    if (known && known->resource) {
+    const auto* knownResource = section ? variants_.findResource(*section) : nullptr;
+    if (section && !known && (!knownResource || knownResource->multi))
+        throw Error("'{}' is no section with variants", *section);
+    if (knownResource) {
         writeOutput(captureResource(*section, false));
         if (!isWithin(output, userRoot)) return;
         reindexVariants();
-        if (const auto* updated = variants_.find(*section)) {
+        if (const auto* updated = variants_.findResource(*section)) {
             const auto found = std::ranges::find_if(
                 updated->sources, [&](const Variants::Source& src) { return src.file.lexically_normal() == output; });
             if (found != updated->sources.end()) applySavedVariant(*section, found->name, true, {});
@@ -1521,11 +1572,9 @@ Object Serializer::snapshot(NodeId owner, bool includeResourceChoices) const {
             result.insert_or_assign(entry->name, captureBaseline(id).setting);
         } catch (const std::exception&) {} // unreadable: not saved
     }
-    const auto fvType = nodes_.blueprints.find<FileVariants>();
     for (const auto child : nodes_.registry.children(owner)) {
         const auto& node = nodes_.registry.require(child);
         if (node.state != NodeState::Active) continue;
-        if (fvType != InvalidBlueprintId && isType(child, fvType)) continue;
         auto inner = snapshot(child, includeResourceChoices);
         auto tablePatch = tableLayer(child);
         const auto written = tables_.find(child);
@@ -2135,8 +2184,7 @@ std::string Serializer::where(const Scope& scope, const std::string& keys) const
 // Application
 
 void Serializer::visit(NodeId owner, const Object& config, const std::string& keys, const Scope& scope) {
-    if (const auto* section = keys.empty() ? nullptr : variants_.find(keys);
-        section && !section->resource && section->sources.size() > 1)
+    if (const auto* section = keys.empty() ? nullptr : variants_.find(keys); section && section->sources.size() > 1)
         choice(owner, keys);
     std::vector<std::string> others;
     std::vector<std::string> late;

@@ -15,7 +15,7 @@ target("Theme")
 
 target("Theme.tests")
     add_rules("lab.test")
-    add_files("tests/*.cpp", "theme/Fonts.cpp", "theme/Stylesheets.cpp")
+    add_files("tests/*.cpp", "theme/Fonts.cpp")
     if is_plat("windows", "mingw") then
         add_syslinks("gdi32")
     elseif is_plat("macosx") then

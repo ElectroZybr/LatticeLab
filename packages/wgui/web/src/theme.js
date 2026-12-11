@@ -106,20 +106,19 @@ async function replaceStyles(view) {
   old.forEach((element) => element.remove());
 }
 
-// The selected file comes from Serialization; snippets are independent flags on Theme.
-const chosen = { file: null, snippets: new Map() };
+// The selected style file comes from `Theme/style/path`; snippets come from `Theme/snippets/paths`.
+const chosen = { file: null, snippets: [] };
 export async function loadStyles() {
   if (!window.wguiStyles) return;
   const current = ++request;
-  const snippets = [...chosen.snippets].filter(([, enabled]) => enabled).map(([name]) => name);
-  const files = await window.wguiStyles.use({ file: chosen.file, snippets }).catch(() => null);
+  const files = await window.wguiStyles.use({ file: chosen.file, snippets: chosen.snippets }).catch(() => null);
   if (current !== request || !files) return;
   sheets = files;
   ++version;
   await Promise.all([...windows].map(link));
   ++themeVersion.value;
 }
-window.wguiStyles?.onChange(loadStyles);
+window.wguiStyles?.onChange(() => loadStyles());
 
 export async function loadConfigFonts() {
   if (!window.wguiFonts) return;
@@ -183,9 +182,9 @@ function receive(variable, value) {
   ++themeVersion.value;
 }
 
-async function watchExports(id, take) {
+async function watchExports(id, key, take) {
   const node = await client.request("node", { id }).catch(() => null);
-  if (!node || followed === null) return;
+  if (!node || followed !== key) return;
   for (const entry of node.exports)
     if (entry.kind === "param") {
       const callback = take(entry);
@@ -193,22 +192,26 @@ async function watchExports(id, take) {
     }
 }
 
-// Snippet flags and typography live on Theme. The colors are parameters of its child `palette`.
-async function follow(theme, palette, key) {
+// Typography lives on Theme, CSS paths on its `style` and `snippets` children, colors on `palette`.
+async function follow(theme, palette, styleNode, snippetsNode, key) {
   for (const stop of unwatch) stop();
   unwatch = [];
   followed = key;
-  chosen.snippets.clear();
   scaleExportId = null;
   typography.fontUi = "";
   typography.fontMono = "";
   typography.fontSize = null;
   updateTypography();
   if (!theme) {
+    chosen.file = null;
+    chosen.snippets = [];
     if (scalePercent !== DefaultZoomPercent) applyZoom(DefaultZoomPercent);
     return loadStyles();
   }
-  await watchExports(theme.id, (entry) => {
+  if (!styleNode) chosen.file = null;
+  if (!snippetsNode) chosen.snippets = [];
+  if (!styleNode || !snippetsNode) void loadStyles();
+  await watchExports(theme.id, key, (entry) => {
     if (entry.name === "font" && typeof entry.value === "string")
       return (value) => {
         const next = formatFontFamily(value, "system-ui, sans-serif");
@@ -237,16 +240,35 @@ async function follow(theme, palette, key) {
         if (next !== scalePercent) applyZoom(next);
       };
     }
-    if (typeof entry.value === "boolean")
-      return (value) => {
-        chosen.snippets.set(entry.name, value === true);
-        loadStyles();
-      };
     return null;
   });
+  if (styleNode) {
+    await watchExports(styleNode.id, key, (entry) => {
+      if (entry.name === "path" && typeof entry.value === "string")
+        return (value) => {
+          const next = typeof value === "string" && value ? value : null;
+          if (next === chosen.file) return;
+          chosen.file = next;
+          void loadStyles();
+        };
+      return null;
+    });
+  }
+  if (snippetsNode) {
+    await watchExports(snippetsNode.id, key, (entry) => {
+      if (entry.name === "paths" && Array.isArray(entry.value))
+        return (value) => {
+          const next = Array.isArray(value) ? value.filter((item) => typeof item === "string" && item) : [];
+          if (next.length === chosen.snippets.length && next.every((item, i) => item === chosen.snippets[i])) return;
+          chosen.snippets = next;
+          void loadStyles();
+        };
+      return null;
+    });
+  }
   if (!palette) return;
   // Colors: a value that is no color is skipped.
-  await watchExports(palette.id, (entry) =>
+  await watchExports(palette.id, key, (entry) =>
     typeof entry.value !== "string"
       ? null
       : (value) => {
@@ -258,14 +280,11 @@ async function follow(theme, palette, key) {
 
 // The node is found anew when the tree changes: the package may come later or go.
 client.subscribe(() => {
-  const { nodes, connected, styleFile } = client.getState();
-  const file = connected ? styleFile : null;
-  if (file !== chosen.file) {
-    chosen.file = file;
-    loadStyles();
-  }
+  const { nodes, connected } = client.getState();
   const theme = connected ? nodes.find((node) => node.type === "Theme") : null;
   const palette = theme ? nodes.find((node) => node.parent === theme.id && node.name === "palette") : null;
-  const key = theme ? `${theme.id}/${palette?.id ?? ""}` : null;
-  if (key !== followed) follow(theme, palette, key);
+  const styleNode = theme ? nodes.find((node) => node.parent === theme.id && node.name === "style") : null;
+  const snippetsNode = theme ? nodes.find((node) => node.parent === theme.id && node.name === "snippets") : null;
+  const key = theme ? `${theme.id}/${palette?.id ?? ""}/${styleNode?.id ?? ""}/${snippetsNode?.id ?? ""}` : null;
+  if (key !== followed) void follow(theme, palette, styleNode, snippetsNode, key);
 });

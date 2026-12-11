@@ -104,13 +104,14 @@ extern "C" void compose(NodeBuild root) {
     auto keys = root.emplace<Console::KeyBindings, Lattice::Table>("keys");
     Lattice::exportTable(keys);
     keys.action("edit", &Console::KeyBindings::edit, {"verb", "triggers"});
-    root.emplace<Lattice::FileVariants>(
-        "bindsVariants", "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
+    auto bindsVariants = root.emplace<Lattice::FileVariants>(
+        "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
         [target = keys.get(), files = io.get()](const std::filesystem::path& file) {
             return target->loadPreset(*files, file);
         },
         Lattice::FileVariants::Editing{[target = keys.get()] { return target->capture(); },
                                        [target = keys.get()] { return target->changes(); }});
+    Lattice::exportFileVariants(bindsVariants);
 
     auto local = root.emplace<Console::LocalTerminal, Console::Terminal>("local", keys);
     exportStyle(local);

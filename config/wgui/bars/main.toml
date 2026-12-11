@@ -42,6 +42,11 @@ menu = "view"
 order = 1
 panels = "workspace"
 
+[window.main.appearance]
+kind = "menu"
+menu = "view"
+order = 2
+
 [window.main.palette]
 menu = "view/appearance"
 order = 1
@@ -52,7 +57,7 @@ locale = "wgui.shell"
 [window.main.style]
 menu = "view/appearance"
 order = 2
-choice = "/Theme/style"
+choice = "/Theme/style/selected"
 label = "menu.style"
 locale = "wgui.shell"
 
@@ -70,6 +75,17 @@ choice = "/Theme/font_mono"
 label = "menu.font-mono"
 locale = "wgui.shell"
 
+[window.main.snippets]
+kind = "menu"
+menu = "view/appearance"
+order = 5
+
+[window.main.theme-snippets]
+menu = "view/appearance/snippets"
+order = 1
+toggles = "/Theme/snippets"
+locale = "titlebar"
+
 [window.main.workspace]
 kind = "menu"
 zone = "left"
@@ -82,16 +98,10 @@ choice = "/Wgui/locale"
 label = "menu.language"
 locale = "wgui.shell"
 
-[window.main.theme-snippets]
-menu = "workspace/appearance/snippets"
-order = 1
-toggles = "/Theme"
-locale = "titlebar"
-
 [window.main.layout]
 menu = "workspace/layout"
 order = 1
-choice = "/Wgui/layout"
+choice = "/Wgui/layout/selected"
 label = "menu.layout-preset"
 locale = "wgui.shell"
 

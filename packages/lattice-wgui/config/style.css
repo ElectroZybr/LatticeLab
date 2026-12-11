@@ -19,7 +19,9 @@
 .runtime-search-popup {
   position: absolute; z-index: 3; inset-block-start: 100%; inset-inline: 0; box-sizing: border-box;
   max-height: 45vh; overflow-y: auto; overflow-x: hidden; scrollbar-width: none;
-  background: var(--bg-secondary); box-shadow: 0 6px 18px #0005;
+  background: var(--surface-popup, var(--bg-secondary));
+  backdrop-filter: var(--surface-popup-backdrop, none);
+  box-shadow: var(--surface-overlay-shadow, 0 6px 18px #0005);
 }
 .runtime-search-popup::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .runtime-search-message { padding: 6px 8px; color: var(--text-secondary); }
@@ -41,7 +43,8 @@
 .tree-search {
   box-sizing: border-box; display: flex; flex: none; align-items: center; gap: 7px;
   min-height: var(--field-height); margin: calc(var(--panel-section-gap) / 2); padding: 0 7px 0 9px;
-  color: var(--text-secondary); background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  color: var(--text-secondary); background: var(--surface-control, var(--bg-secondary));
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
 }
 .tree-search:focus-within { border-color: var(--accent); }
 .tree-search > svg { flex: none; }
@@ -395,7 +398,15 @@
 .inspector-table .table-head-frame {
   min-width: calc(100% + 2 * var(--panel-padding-inline));
   margin-inline: calc(-1 * var(--panel-padding-inline));
-  position: sticky; top: calc(-1 * var(--panel-padding-block)); z-index: 2; background: var(--bg);
+  position: sticky; top: calc(-1 * var(--panel-padding-block)); z-index: 2;
+  background: var(--surface-sticky, var(--bg));
+  container: table-head / scroll-state;
+}
+@container table-head scroll-state(stuck: top) {
+  .inspector-table .table-head-frame > .table-head {
+    background: var(--surface-sticky-stuck, var(--bg));
+    backdrop-filter: var(--surface-backdrop, none);
+  }
 }
 .inspector-table .table-frame {
   margin-inline: calc(-1 * var(--panel-padding-inline));

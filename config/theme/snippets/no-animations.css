@@ -1,0 +1,10 @@
+/* Disable UI transitions, animations, and smooth scrolling for instant response. */
+
+*,
+*::before,
+*::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}

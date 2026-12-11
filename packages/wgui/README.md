@@ -7,7 +7,7 @@
 
 Слой — инфраструктурные пакеты. Зависит от **Actions** (роутер ввода и бинды), **StdIo** (формат JSON, чтение выбранной раскладки) и Lattice; Shell, Graphics и
 симуляцию не знает. Необязательно, по договорённости без `add_deps`, читает пакет [Theme](../theme/README.md): узел типа
-`Theme` — выбранный файл `style` через `FileVariants`, флажки сниппетов и цвета его дочернего `palette`.
+`Theme` — выбранный файл в дочернем узле `style` (`FileVariants`), флажки и пути сниппетов в дочернем узле `snippets` (`FileSet`) и цвета дочернего `palette`.
 Базовые стили находятся в `config/style.css`, штатное оформление — в `config/theme/style/standard.css`
 внутри пакета Wgui. Прикладные панели предоставляют пакеты `Lattice-wgui`,
 `Graphics-wgui` и другие адаптеры. Композиция — в `compose.cpp`, реализация — обычный C++. Сторонние библиотеки: IXWebSocket,
@@ -43,9 +43,9 @@ Wgui [service]        Workspace: процесс Electron
 ├── ActionRouter:router  бинды страницы к экспортам (`Lattice::Table`, действия `add`/`edit`/`remove`, модуль Actions)
 ├── PageInput:input   клавиши и мышь страницы по протоколу (InputAPI)
 ├── BindsLoader:bindsLoader → router, io; action load (и load ветки)
-├── FileVariants:bindsVariants  загружает выбранный файл `Wgui/binds` (`packages/wgui/config/wgui/binds/standard.toml`) и сохраняет пользовательские варианты
-├── Bridge:bridge     запросы и подписки на host-потоке; params tick_ms, peak_ms
-├── FileVariants:layoutVariants  загружает выбранный файл Wgui/layout
+├── FileVariants:binds    выбор `Wgui/binds/selected` (`packages/wgui/config/wgui/binds/standard.toml`) и `path`, сохранение вариантов
+├── Bridge:bridge         запросы и подписки на host-потоке; params tick_ms, peak_ms
+├── FileVariants:layout   выбор `Wgui/layout/selected` и `path`
 ├── PanelCatalog:catalog
 │   ├── PanelView:<пакет::панель>  путь к веб-модулю пакета и kind панели
 │   ├── TitleBarWidget:<пакет::виджет>  веб-виджет шапки и его веб-модуль
@@ -153,7 +153,7 @@ Window:
 
 ### Варианты раскладки
 
-На узле `Wgui` общий выбор `layout` переключает файлы из `config/wgui/layout/` и `user/config/wgui/layout/`.
+На узле `Wgui/layout` выбор `selected` переключает файлы из `config/wgui/layout/` и `user/config/wgui/layout/`.
 Serialization индексирует имена файлов, Wgui читает и проверяет выбранный конфиг `[Wgui.layout]`. Пакетный
 [`standard`](config/wgui/layout/standard.toml) ставит навигацию и инспектор друг под другом слева.
 Правые стороны навигации и инспектора образуют общий разделитель. Сцена занимает оставшуюся часть окна,
@@ -172,7 +172,7 @@ Serialization индексирует имена файлов, Wgui читает 
 Пустая группа присутствует в дереве и занимает место с первой вкладки. Дополнительное окно Electron открывается
 с первой занятой группы. Панели в группах без места в новом варианте переезжают вместе с группами в главное окно.
 
-«Сохранить как вариант» на узле `Wgui` пишет текущую раскладку в `user/config/wgui/layout/`
+«Сохранить как вариант» на узле `Wgui` или `Wgui/layout` пишет текущую раскладку в `user/config/wgui/layout/`
 и выбирает новый файл. В `LayoutWindow.<имя>.rects` ключи — группы окна, у каждой прямоугольник с полями
 `left`, `top`, `right`, `bottom`. Сторона содержит число или ссылку `"&группа.сторона"` в пределах этого окна.
 Пустая группа без связей записывается с нулевым прямоугольником.
@@ -396,9 +396,8 @@ Wgui оборачивает панель в `.wgui-panel` с `data-wgui-panel` �
 базовый CSS Wgui со штатным оформлением, базовый CSS панелей, выбранная тема и включённые сниппеты.
 `standard` включает штатное оформление без дополнительной темы. Пользовательский `standard.css` применяется
 поверх него, когда выбрана тема `standard`. Цвета палитры выставляются на корне окна поверх тем и сниппетов.
-Serialization выбирает файл в `Theme/style`, мост передаёт его путь в `snapshot.styleFile`. Страница пересылает
-путь и имена включённых сниппетов в `wguiStyles.use`. Electron отдаёт выбранный CSS, сниппеты из
-`config/themes/snippets/` и `user/config/themes/snippets/` и их соседние ресурсы по `wgui://app/styles/<путь>`.
+Serialization индексирует файлы для `Theme/style` и `Theme/snippets`; `theme.js` следит за параметрами `Theme/style/path` и `Theme/snippets/paths` и пересылает
+пути в `wguiStyles.use`. Electron проверяет принадлежность к слоям `theme/style/` и `theme/snippets/` и отдаёт выбранные CSS и их соседние ресурсы по `wgui://app/styles/<путь>`.
 При изменении CSS Electron уведомляет страницу, и она обновляет стили во всех окнах. Пакетные стили обновляются
 тем же способом. Сеть из CSS закрыта политикой страницы
 (`default-src 'self'`). В браузере сборка использует базовый CSS Wgui и `standard.css`.
@@ -422,7 +421,7 @@ Serialization выбирает файл в `Theme/style`, мост переда�
 
 Бинды `ActionRouter` (`Wgui/router`) представлены таблицей `Lattice::Table` (`view`, `addRow`, столбцы
 `verb`, `triggers`, `mode`, `op`, `delta`) и действиями `add` / `edit` / `remove`. Набор биндов
-управляется через `FileVariants` (`Wgui.binds` — `packages/wgui/config/wgui/binds/standard.toml`,
+управляется через `FileVariants` (`Wgui/binds/selected` — `packages/wgui/config/wgui/binds/standard.toml`,
 `config/wgui/binds/*.toml`, `user/config/wgui/binds/*.toml`, с откатом и сохранением варианта).
 Стандартные веб-бинды редактирования (`cut`, `copy`, `paste`, `select_all`), навигации фокуса (`focus_left`, `focus_right`,
 `focus_up`, `focus_down`, `focus_next_panel`, `focus_prev_panel`, `next_tab`, `prev_tab`, `focus_search`) и масштабирования интерфейса (`ui_zoom_in`, `ui_zoom_out`, `ui_zoom_reset`, `ui_zoom`) объявлены в

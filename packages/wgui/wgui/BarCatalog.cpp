@@ -481,11 +481,24 @@ Lattice::NodeId BarCatalog::resolveNodePath(const Lattice::TreeView& tree, Latti
         const auto separator = path.find('/');
         const auto segment = path.substr(0, separator);
         const auto children = tree.children(node);
-        const auto found = std::ranges::find_if(children, [&](auto child) {
-            return tree.label(child) == segment && tree.info(child).state == NodeState::Active;
-        });
-        if (found == children.end()) return Lattice::InvalidNodeId;
-        node = *found;
+        Lattice::NodeId next = Lattice::InvalidNodeId;
+        for (const auto child : children) {
+            if (tree.info(child).state == NodeState::Active && tree.label(child) == segment) {
+                next = child;
+                break;
+            }
+        }
+        if (next == Lattice::InvalidNodeId) {
+            size_t matches = 0;
+            for (const auto child : children) {
+                if (tree.info(child).state == NodeState::Active && tree.name(child) == segment) {
+                    next = child;
+                    ++matches;
+                }
+            }
+            if (matches != 1) return Lattice::InvalidNodeId;
+        }
+        node = next;
         if (separator == std::string_view::npos) return node;
         path.remove_prefix(separator);
     }

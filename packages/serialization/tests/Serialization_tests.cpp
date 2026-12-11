@@ -9,6 +9,7 @@
 #include <Lattice/kernel/BasicTable.hpp>
 #include <Lattice/kernel/Context.hpp>
 #include <Lattice/kernel/PackageManager.hpp>
+#include <lattice-tools/FileSet.hpp>
 #include <lattice-tools/FileVariants.hpp>
 #include <serialization/Autosave.hpp>
 #include <serialization/Serializer.hpp>
@@ -986,8 +987,8 @@ TEST(Serialization_fileVariants, Lattice::Fixture) {
     const auto declare = [](SerializerFixture& f) {
         auto& nodes = f.runtime.nodes;
         auto workspace = NodeBuild{f.root, nodes}.emplace<Receiver>("Workspace");
-        NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
-            "styleVariants", "style", std::vector<std::string>{".css", ".json"},
+        auto styleNode = NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
+            "style", std::vector<std::string>{".css", ".json"},
             [receiver = workspace.get()](const std::filesystem::path& file) -> ParamResult {
                 if (file.filename() == "broken.css")
                     return reject(ParamError::Invalid, "The loader rejected this file");
@@ -995,13 +996,14 @@ TEST(Serialization_fileVariants, Lattice::Fixture) {
                 receiver->file = file.string();
                 return {};
             });
-        return std::pair{workspace.id(), workspace.ref()};
+        Lattice::exportFileVariants(styleNode);
+        return std::tuple{workspace.id(), styleNode.id(), workspace.ref()};
     };
 
     const std::filesystem::path project = LAB_ROOT;
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
-    const auto [workspace, style] = declare(f);
+    const auto [workspace, styleNode, style] = declare(f);
     const auto standard = f.directory / "config/workspace/style/standard.css";
     const auto compact = f.directory / "user/config/workspace/style/compact.css";
     const auto data = f.directory / "config/workspace/style/data.json";
@@ -1013,17 +1015,20 @@ TEST(Serialization_fileVariants, Lattice::Fixture) {
     writeFile(f.directory / "config/workspace/style/broken.css", "/* refused by the receiver */");
     writeFile(f.directory / "config/workspace/style/parts/controls.css", "/* referenced by a style */");
     writeFile(f.directory / "config/workspace/style/notes.txt", "Not a style");
-    writeFile(f.directory / "config/workspace.toml", "[Workspace]\nstyle = \"standard\"\n");
+    writeFile(f.directory / "config/workspace.toml", "[Workspace.style]\nselected = \"standard\"\n");
     loadProject(f, project);
-    const auto choice = nodes.exports.find(workspace, "style");
+    const auto choice = nodes.exports.find(styleNode, "selected");
+    const auto pathExport = nodes.exports.find(styleNode, "path");
     REQUIRE(choice != InvalidExportId);
+    REQUIRE(pathExport != InvalidExportId);
     auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
     const auto overridesDoc = serializer.overrides();
     const auto& choiceIds = overridesDoc.at("choices").require<Array>();
     REQUIRE(
         std::ranges::any_of(choiceIds, [choice](const Value& item) { return item.get<int64_t>() == int64_t(choice); }));
-    CHECK(nodes.exports.find(workspace, "file") == InvalidExportId);
+    CHECK(nodes.exports.find(workspace, "style") == InvalidExportId);
     CHECK(nodes.exports.value(choice).get<std::string>() == "standard");
+    CHECK(nodes.exports.value(pathExport).get<std::string>() == standard.generic_string());
     CHECK(style->received == std::vector<std::string>{standard.string()});
     std::vector<std::string> names;
     for (const auto& option : nodes.exports.rules(choice).choices) names.push_back(option.get<std::string>());
@@ -1033,6 +1038,7 @@ TEST(Serialization_fileVariants, Lattice::Fixture) {
     REQUIRE(nodes.exports.set(choice, Value{"compact"}));
     CHECK(style->received.size() == 2);
     CHECK(style->file == compact.string());
+    CHECK(nodes.exports.value(pathExport).get<std::string>() == compact.generic_string());
     const auto rejected = nodes.exports.set(choice, Value{"broken"});
     REQUIRE(!rejected);
     CHECK(rejected.rejection().message == "The loader rejected this file");
@@ -1048,14 +1054,14 @@ TEST(Serialization_fileVariants, Lattice::Fixture) {
     const auto saved = f.io->read(profile);
     const auto& settings = saved.get("Lattice")->require<Object>().at("Workspace").require<Object>();
     CHECK(settings.size() == 1);
-    CHECK(settings.at("style").get<std::string>() == "data");
+    CHECK(settings.at("style").require<Object>().at("selected").get<std::string>() == "data");
 
     SerializerFixture restored(project);
-    const auto [restoredWorkspace, restoredStyle] = declare(restored);
+    const auto [restoredWorkspace, restoredStyleNode, restoredStyle] = declare(restored);
     std::filesystem::copy(f.directory, restored.directory, std::filesystem::copy_options::recursive);
     loadProject(restored, project);
     auto& exports = restored.runtime.nodes.exports;
-    const auto restoredChoice = exports.find(restoredWorkspace, "style");
+    const auto restoredChoice = exports.find(restoredStyleNode, "selected");
     REQUIRE(restoredChoice != InvalidExportId);
     CHECK(exports.value(restoredChoice).get<std::string>() == "data");
     CHECK(restoredStyle->file == (restored.directory / "config/workspace/style/data.json").string());
@@ -1068,8 +1074,8 @@ TEST(Serialization_editableFileVariants, Lattice::Fixture) {
     auto& nodes = f.runtime.nodes;
     auto workspace = NodeBuild{f.root, nodes}.emplace<Settings>("Workspace");
     const auto* io = f.io;
-    NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
-        "layoutVariants", "layout", std::vector<std::string>{".toml"},
+    auto layoutNode = NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
+        "layout", std::vector<std::string>{".toml"},
         [io, settings = workspace.get()](const std::filesystem::path& file) -> ParamResult {
             settings->dt = io->read(file).root().at("dt").get<double>();
             settings->iterations = 0;
@@ -1077,10 +1083,11 @@ TEST(Serialization_editableFileVariants, Lattice::Fixture) {
         },
         FileVariants::Editing{[settings = workspace.get()] { return Document{Object{{"dt", settings->dt}}}; },
                               [settings = workspace.get()] { return int64_t(settings->iterations); }});
+    Lattice::exportFileVariants(layoutNode);
     writeFile(f.directory / "packages/workspace/config/workspace/layout/standard.toml", "dt = 1.0\n");
     loadProject(f, project);
     auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
-    const auto choice = nodes.exports.find(workspace.id(), "layout");
+    const auto choice = nodes.exports.find(layoutNode.id(), "selected");
     REQUIRE(choice != InvalidExportId);
     REQUIRE(workspace->dt == 1.0);
     workspace->dt = 3.0;
@@ -1088,6 +1095,7 @@ TEST(Serialization_editableFileVariants, Lattice::Fixture) {
     const auto overrides = serializer.overrides();
     CHECK(overrides.at("params").require<Object>().at(std::to_string(choice)).get<std::string>() == "standard");
     CHECK(overrides.at("sections").require<Object>().contains(std::to_string(workspace.id())));
+    CHECK(overrides.at("sections").require<Object>().contains(std::to_string(layoutNode.id())));
     serializer.revert(choice);
     CHECK(workspace->dt == 1.0);
     CHECK(nodes.exports.value(choice).get<std::string>() == "standard");
@@ -1624,8 +1632,8 @@ TEST(Serialization_saveConfigMultipleFileVariantsAndAggregatedModified, Lattice:
     auto& nodes = f.runtime.nodes;
     auto workspace = NodeBuild{f.root, nodes}.emplace<Settings>("Workspace");
     const auto* io = f.io;
-    NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
-        "layoutVariants", "layout", std::vector<std::string>{".toml"},
+    auto layoutNode = NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
+        "layout", std::vector<std::string>{".toml"},
         [io, settings = workspace.get()](const std::filesystem::path& file) -> ParamResult {
             settings->dt = io->read(file).root().at("dt").get<double>();
             settings->iterations = 0;
@@ -1633,8 +1641,9 @@ TEST(Serialization_saveConfigMultipleFileVariantsAndAggregatedModified, Lattice:
         },
         FileVariants::Editing{[settings = workspace.get()] { return Document{Object{{"dt", settings->dt}}}; },
                               [settings = workspace.get()] { return int64_t(settings->iterations); }});
-    NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
-        "bindsVariants", "binds", std::vector<std::string>{".toml"},
+    Lattice::exportFileVariants(layoutNode);
+    auto bindsNode = NodeBuild{workspace.id(), nodes}.emplace<FileVariants>(
+        "binds", std::vector<std::string>{".toml"},
         [io, settings = workspace.get()](const std::filesystem::path& file) -> ParamResult {
             settings->untouched = int(io->read(file).root().at("binds").get<int64_t>());
             return {};
@@ -1642,6 +1651,7 @@ TEST(Serialization_saveConfigMultipleFileVariantsAndAggregatedModified, Lattice:
         FileVariants::Editing{
             [settings = workspace.get()] { return Document{Object{{"binds", int64_t(settings->untouched)}}}; },
             [settings = workspace.get()] { return settings->enabled ? int64_t(1) : int64_t(0); }});
+    Lattice::exportFileVariants(bindsNode);
     workspace->enabled = false;
 
     writeFile(f.directory / "packages/workspace/config/workspace/layout/standard.toml", "dt = 1.0\n");
@@ -1667,11 +1677,11 @@ TEST(Serialization_saveConfigMultipleFileVariantsAndAggregatedModified, Lattice:
     const auto externalLayout = f.directory / "exports/my-layout.toml";
     serializer.saveConfig(static_cast<int64_t>(workspace.id()), externalLayout.string(), "Workspace.layout");
     CHECK(f.io->read(externalLayout).root().at("dt").get<double>() == 3.5);
-    CHECK(nodes.exports.value(nodes.exports.find(workspace.id(), "layout")).get<std::string>() == "standard");
+    CHECK(nodes.exports.value(nodes.exports.find(layoutNode.id(), "selected")).get<std::string>() == "standard");
 
     const auto userLayout = f.directory / "user/config/workspace/layout/mine.toml";
     serializer.saveConfig(static_cast<int64_t>(workspace.id()), userLayout.string(), "Workspace.layout");
-    CHECK(nodes.exports.value(nodes.exports.find(workspace.id(), "layout")).get<std::string>() == "mine");
+    CHECK(nodes.exports.value(nodes.exports.find(layoutNode.id(), "selected")).get<std::string>() == "mine");
     CHECK(workspace->iterations == 0);
     CHECK(workspace->dt == 3.5);
     CHECK(serializer.overrides().at("modified").require<Object>().at(std::to_string(workspace.id())).get<int64_t>() ==
@@ -1855,8 +1865,8 @@ TEST(Serialization_tableWithFileVariantsDefersAndClearsOnSwitch, Lattice::Fixtur
     panel->addColumn<std::string>("triggers");
     Lattice::exportTable(panel);
     const auto* io = f.io;
-    NodeBuild{f.root, nodes}.emplace<FileVariants>(
-        "bindsVariants", "binds", std::vector<std::string>{".toml"},
+    auto bindsNode = NodeBuild{f.root, nodes}.emplace<FileVariants>(
+        "binds", std::vector<std::string>{".toml"},
         [io, table = panel.get()](const std::filesystem::path& file) -> ParamResult {
             const auto doc = io->read(file);
             table->resize(0);
@@ -1876,6 +1886,7 @@ TEST(Serialization_tableWithFileVariantsDefersAndClearsOnSwitch, Lattice::Fixtur
                                   return Document{Object{{"rows", std::move(rows)}}};
                               },
                               [table = panel.get()] { return int64_t(0); }});
+    Lattice::exportFileVariants(bindsNode);
 
     writeFile(f.directory / "packages/panel/config/binds/default.toml", "rows = [[\"save\", \"Ctrl+S\"]]\n");
     writeFile(f.directory / "packages/panel/config/binds/vim.toml", "rows = [[\"save\", \"F2\"]]\n");
@@ -1892,11 +1903,109 @@ TEST(Serialization_tableWithFileVariantsDefersAndClearsOnSwitch, Lattice::Fixtur
     CHECK(serializer.overrides().at("tables").require<Object>().contains(std::to_string(panel.id())));
     CHECK(serializer.overrides().at("modified").require<Object>().at(std::to_string(f.root)).get<int64_t>() == 1);
 
-    const auto bindsExport = nodes.exports.find(f.root, "binds");
+    const auto bindsExport = nodes.exports.find(bindsNode.id(), "selected");
     REQUIRE(bindsExport != InvalidExportId);
     REQUIRE(nodes.exports.set(bindsExport, Value{"vim"}).ok());
     CHECK(panel->cell(1, 0).get<std::string>() == "F2");
     CHECK(serializer.overrides().at("tables").require<Object>().empty());
+}
+
+TEST(Serialization_fileSet, Lattice::Fixture) {
+    struct Receiver { std::vector<std::pair<std::string, bool>> events; };
+    const auto declare = [](SerializerFixture& f) {
+        auto& nodes = f.runtime.nodes;
+        auto theme = NodeBuild{f.root, nodes}.emplace<Receiver>("Theme");
+        auto snippets = NodeBuild{theme.id(), nodes}.emplace<FileSet>(
+            "snippets", std::vector<std::string>{".css"},
+            [receiver = theme.get()](const std::filesystem::path& file, bool enabled) -> ParamResult {
+                if (file.filename() == "broken.css")
+                    return reject(ParamError::Invalid, "The loader rejected this snippet");
+                receiver->events.emplace_back(file.generic_string(), enabled);
+                return {};
+            });
+        Lattice::exportFileSet(snippets);
+        return std::tuple{theme.id(), snippets.id(), theme.ref()};
+    };
+
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const auto [themeId, snippetsId, receiver] = declare(f);
+    const auto pkgAlpha = f.directory / "packages/theme/config/theme/snippets/alpha.css";
+    const auto projBeta = f.directory / "config/theme/snippets/beta.css";
+    const auto userAlpha = f.directory / "user/config/theme/snippets/alpha.css";
+    const auto broken = f.directory / "config/theme/snippets/broken.css";
+    writeFile(pkgAlpha, "/* pkg alpha */");
+    writeFile(f.directory / "config/theme/snippets/alpha.css", "/* proj alpha */");
+    writeFile(userAlpha, "/* user alpha */");
+    writeFile(projBeta, "/* proj beta */");
+    writeFile(broken, "/* broken */");
+    writeFile(f.directory / "config/theme.toml", "[Theme.snippets]\nbeta = true\n");
+    loadProject(f, project);
+
+    const auto alphaId = nodes.exports.find(snippetsId, "alpha");
+    const auto betaId = nodes.exports.find(snippetsId, "beta");
+    const auto brokenId = nodes.exports.find(snippetsId, "broken");
+    const auto pathsId = nodes.exports.find(snippetsId, "paths");
+    REQUIRE(alphaId != InvalidExportId);
+    REQUIRE(betaId != InvalidExportId);
+    REQUIRE(brokenId != InvalidExportId);
+    REQUIRE(pathsId != InvalidExportId);
+    CHECK(nodes.exports.value(alphaId).get<bool>() == false);
+    CHECK(nodes.exports.value(betaId).get<bool>() == true);
+    CHECK(nodes.exports.value(brokenId).get<bool>() == false);
+    const auto initialPaths = nodes.exports.value(pathsId).require<Array>();
+    REQUIRE(initialPaths.size() == 1);
+    CHECK(initialPaths[0].get<std::string>() == projBeta.generic_string());
+
+    REQUIRE(!nodes.exports.set(brokenId, Value{true}));
+    CHECK(nodes.exports.value(brokenId).get<bool>() == false);
+
+    REQUIRE(nodes.exports.set(alphaId, Value{true}));
+    REQUIRE(nodes.exports.set(betaId, Value{false}));
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    const auto ov = serializer.overrides().at("params").require<Object>();
+    CHECK(ov.at(std::to_string(alphaId)).get<bool>() == false);
+    CHECK(ov.at(std::to_string(betaId)).get<bool>() == true);
+
+    serializer.revert(betaId);
+    CHECK(nodes.exports.value(betaId).get<bool>() == true);
+
+    const auto profile = f.directory / "user/runtime.yaml";
+    f.action("save", profile.string());
+    const auto saved = f.io->read(profile);
+    const auto& themeCfg = saved.get("Lattice")->require<Object>().at("Theme").require<Object>();
+    const auto& snippetsCfg = themeCfg.at("snippets").require<Object>();
+    CHECK(snippetsCfg.at("alpha").get<bool>() == true);
+    CHECK(!snippetsCfg.contains("beta"));
+
+    // Restore into a fresh fixture and check both layers + user runtime.yaml.
+    SerializerFixture restored(project);
+    const auto [restoredTheme, restoredSnippets, restoredReceiver] = declare(restored);
+    std::filesystem::copy(f.directory, restored.directory, std::filesystem::copy_options::recursive);
+    loadProject(restored, project);
+    auto& rExports = restored.runtime.nodes.exports;
+    CHECK(rExports.value(rExports.find(restoredSnippets, "alpha")).get<bool>() == true);
+    CHECK(rExports.value(rExports.find(restoredSnippets, "beta")).get<bool>() == true);
+    const auto restoredPaths = rExports.value(rExports.find(restoredSnippets, "paths")).require<Array>();
+    REQUIRE(restoredPaths.size() == 2);
+    CHECK(restoredPaths[0].get<std::string>() ==
+          (restored.directory / "user/config/theme/snippets/alpha.css").generic_string());
+    CHECK(restoredPaths[1].get<std::string>() ==
+          (restored.directory / "config/theme/snippets/beta.css").generic_string());
+
+    // Reindex: remove beta.css, add gamma.css, keep alpha enabled.
+    std::filesystem::remove(restored.directory / "config/theme/snippets/beta.css");
+    writeFile(restored.directory / "user/config/theme/snippets/gamma.css", "/* user gamma */");
+    auto& rSerializer = *static_cast<Serialization::Serializer*>(
+        restored.runtime.nodes.registry.require(restored.serializer).object.ptr);
+    rSerializer.saveConfig(static_cast<int64_t>(restoredTheme), (restored.directory / "exports/theme.toml").string());
+    // Trigger reindex via saveConfig inside user/config.
+    rSerializer.saveConfig(static_cast<int64_t>(restoredTheme),
+                           (restored.directory / "user/config/theme-copy.toml").string());
+    CHECK(rExports.find(restoredSnippets, "beta") == InvalidExportId);
+    CHECK(rExports.find(restoredSnippets, "gamma") != InvalidExportId);
+    CHECK(rExports.value(rExports.find(restoredSnippets, "alpha")).get<bool>() == true);
 }
 
 TEST(Serialization_ignoresAdapterTableWithoutBlueprint, Lattice::Fixture) {

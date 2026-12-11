@@ -6,11 +6,12 @@
 окнах Wgui: страница следит за этими параметрами и выставляет из них CSS-переменные.
 
 ```text
-Theme ── Stylesheets       style ∈ {standard, compact, …}; font, font_mono (системные + config/theme/fonts/);
-│                          font_size ∈ [8..36]; scale ∈ [50..250] % (масштаб интерфейса);
-│                          флажок на сниппет (no-tab-close, …);
+Theme ── Stylesheets       font, font_mono (системные + config/theme/fonts/); font_size ∈ [8..36];
+│                          scale ∈ [50..250] % (масштаб интерфейса);
 │                          palette ∈ {dark-modern, палитры} — выбор варианта от Serialization
-└── Palette:palette        params bg, light, acc, h, h2, a, a2, ok, wrn, mut, mut2, err — только базовые цвета
+├── Palette:palette        params bg, light, acc, h, h2, a, a2, ok, wrn, mut, mut2, err — только базовые цвета
+├── FileVariants:style     selected ∈ {standard, compact, …} (выбор стиля), path (путь файла, read-only)
+└── FileSet:snippets       флажок на каждый сниппет (no-tab-close, …) и paths (активные пути, read-only)
 ```
 
 Значение — стиль текста строкой: цвет `#rrggbb` и флаги `bold`, `dim` (`"#7aa2f7 bold"`).
@@ -55,25 +56,24 @@ acc = "#88c0d0"
 h   = "#81a1c1 bold"
 ```
 
-`Theme/style` — файловый выбор Serialization. По умолчанию он выбирает `standard`, который поставляет Wgui.
-Дополнительные стили лежат в `config/theme/style/` (`compact`, `contrast`, `glass`, `sharp`, `soft`, `terminal`).
+`Theme/style/selected` — файловый выбор Serialization (`Lattice::exportFileVariants` на узле `FileVariants:style`). По умолчанию он выбирает `standard`, который поставляет Wgui.
+Дополнительные стили лежат в `config/theme/style/` (`compact`, `contrast`, `sharp`, `soft`, `terminal`).
 Одноимённый CSS в `user/config/theme/style/` имеет приоритет. Новые варианты находятся при индексации
 конфигурации на запуске.
 
-**Сниппет** — файл `<имя>.css` в `config/themes/snippets/` или `user/config/themes/snippets/` (`no-tab-close`). Флажок `Theme/<имя>` включает сниппет поверх выбранного стиля. Имена `style`, `palette`, `font`, `font_mono`, `font_size` и `scale`
-зарезервированы под параметры узла, при совпадении выдаётся предупреждение.
+**Сниппет** — файл `<имя>.css` в `packages/*/config/theme/snippets/`, `config/theme/snippets/` или `user/config/theme/snippets/` (`glass`, `hover-tab-close`, `no-animations`, `no-tab-close`, `panel-gaps`). Узел `FileSet:snippets` (`Lattice::exportFileSet`) публикует флажок `Theme/snippets/<имя>` на каждый найденный файл и read-only массив путей `Theme/snippets/paths`.
 
 **Шрифты, размер текста и масштаб** — `Theme/font` (интерфейс), `Theme/font_mono` (моноширинный текст), `Theme/font_size` (целое `[8..36]`, по умолчанию `13`) и `Theme/scale` (целое `[50..250]`, единица `%`, по умолчанию `100` — общий масштаб окон Wgui, независимо от `font_size`).
 По умолчанию `font` и `font_mono` подставляют реальные системные шрифты ОС (через заголовок выбора `theme/platform/Platform.hpp` + `Linux.hpp` / `Windows.hpp` / `Apple.hpp`).
 Списки вариантов `font` и `font_mono` формируются на старте из файлов `.ttf`/`.otf`/`.woff2`/`.woff` в слоях `packages/*/config/theme/fonts/` → `config/theme/fonts/` → `user/config/theme/fonts/` и установленных системных шрифтов. Имя семейства файла берётся по имени файла без расширения.
 
-Wgui читает путь выбранного CSS из `FileVariants`, подключает его поверх штатного оформления и следит за
-изменениями файла. Палитра, шрифты из конфигов (`@font-face`) и `font`/`font_mono`/`font_size` применяются поверх CSS. Свойства темы описаны в [README Wgui](../wgui/README.md#тема).
+Wgui читает пути выбранных CSS через параметры `Theme/style/path` и `Theme/snippets/paths`, подключает их поверх штатного оформления и следит за
+изменениями файлов. Палитра, шрифты из конфигов (`@font-face`) и `font`/`font_mono`/`font_size` применяются поверх CSS. Свойства темы описаны в [README Wgui](../wgui/README.md#тема).
 
 ## Граница
 
 - **Слой:** инфраструктурные пакеты.
-- **Зависит от** `Lattice` и `Lattice::FileVariants` из `lattice-tools`.
+- **Зависит от** `Lattice`, `Lattice::FileVariants` и `Lattice::FileSet` из `lattice-tools`.
 - **Не делает:** не применяет стили и не знает разметки GUI; не читает конфигурацию сам — её применяет Serialization; не знает, кто читает палитру: CLI берёт её из `TextTheme::system()`, Wgui — параметрами
   узла `Theme`; без пакета действуют значения по умолчанию, но править их нечем.
 

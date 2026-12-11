@@ -100,6 +100,21 @@ std::optional<Object> read(DocumentIO& io, const Variants::Section& section, con
     return std::nullopt;
 }
 
+void mergeSource(std::vector<Variants::Source>& sources, std::string& packageDefault, std::string_view path,
+                 const Variants::Source& source, std::vector<std::string>& warnings) {
+    if (source.package && (packageDefault.empty() || source.name < packageDefault)) packageDefault = source.name;
+    const auto same = std::ranges::find(sources, source.name, &Variants::Source::name);
+    if (same == sources.end()) {
+        sources.push_back(source);
+    } else if (same->root == source.root || (same->package && source.package)) {
+        // A later root replaces a variant of that name; one root, or two packages, may not define it twice.
+        warnings.push_back(std::format("'{}' as '{}' is defined by {} and {}: the first is kept", path, source.name,
+                                       same->shown, source.shown));
+    } else {
+        *same = source;
+    }
+}
+
 }
 
 std::string Variants::folder(std::string path) {
@@ -112,27 +127,19 @@ void Variants::index(const std::vector<Root>& roots, DocumentIO& io,
                      const std::function<bool(std::string_view)>& branch, const FileSections& fileSections,
                      std::vector<std::string>& warnings) {
     sections_.clear();
-    const auto add = [&](const std::vector<std::string>& keys, const Source& source, bool resource) {
+    resources_.clear();
+    const auto addSection = [&](const std::vector<std::string>& keys, const Source& source) {
         const auto path = dotted(keys);
-        if (!resource && std::ranges::any_of(fileSections, [&](const auto& entry) {
-                return !entry.second.extensions.empty() && entry.second.keys == keys;
-            })) {
-            warnings.push_back(std::format("'{}' in {} is reserved for a file choice", path, source.shown));
-            return;
-        }
         auto& section = sections_[path];
         section.keys = keys;
-        section.resource = resource;
-        if (source.package && (section.packageDefault.empty() || source.name < section.packageDefault))
-            section.packageDefault = source.name;
-        const auto same = std::ranges::find(section.sources, source.name, &Source::name);
-        if (same == section.sources.end()) section.sources.push_back(source);
-        // A later root replaces a variant of that name; one root, or two packages, may not define it twice.
-        else if (same->root == source.root || (same->package && source.package))
-            warnings.push_back(std::format("'{}' as '{}' is defined by {} and {}: the first is kept", path, source.name,
-                                           same->shown, source.shown));
-        else
-            *same = source;
+        mergeSource(section.sources, section.packageDefault, path, source, warnings);
+    };
+    const auto addResource = [&](const std::vector<std::string>& keys, const Source& source, bool multi) {
+        const auto path = dotted(keys);
+        auto& resource = resources_[path];
+        resource.keys = keys;
+        resource.multi = multi;
+        mergeSource(resource.sources, resource.packageDefault, path, source, warnings);
     };
     for (size_t rootIndex = 0; rootIndex < roots.size(); ++rootIndex) {
         const auto& root = roots[rootIndex];
@@ -156,7 +163,7 @@ void Variants::index(const std::vector<Root>& roots, DocumentIO& io,
                                 file.lexically_proximate(std::filesystem::current_path()).generic_string(),
                                 root.package, rootIndex};
             if (resource) {
-                add(resource->keys, source, true);
+                addResource(resource->keys, source, resource->multi);
                 continue;
             }
             Document document;
@@ -172,13 +179,14 @@ void Variants::index(const std::vector<Root>& roots, DocumentIO& io,
             std::vector<std::string> keys;
             std::vector<std::vector<std::string>> found;
             collect(top, file.lexically_relative(root.folder).parent_path(), keys, found);
-            for (const auto& keys : found) add(keys, source, false);
+            for (const auto& keys : found) addSection(keys, source);
         }
     }
     for (auto& [path, section] : sections_) {
         std::ranges::sort(section.sources, {}, &Source::name);
         section.chosen = section.packageDefault.empty() ? section.sources.front().name : section.packageDefault;
     }
+    for (auto& [path, resource] : resources_) std::ranges::sort(resource.sources, {}, &Source::name);
 }
 
 Variants::Section* Variants::find(const std::string& path) {
@@ -191,10 +199,22 @@ const Variants::Section* Variants::find(const std::string& path) const {
     return found == sections_.end() ? nullptr : &found->second;
 }
 
+Variants::Resource* Variants::findResource(const std::string& path) {
+    const auto found = resources_.find(path);
+    return found == resources_.end() ? nullptr : &found->second;
+}
+
+const Variants::Resource* Variants::findResource(const std::string& path) const {
+    const auto found = resources_.find(path);
+    return found == resources_.end() ? nullptr : &found->second;
+}
+
 std::vector<std::string> Variants::options(const std::string& path) const {
     std::vector<std::string> result;
     if (const auto* section = find(path))
         for (const auto& source : section->sources) result.push_back(source.name);
+    else if (const auto* resource = findResource(path))
+        for (const auto& source : resource->sources) result.push_back(source.name);
     return result;
 }
 
@@ -203,8 +223,8 @@ void Variants::compose(DocumentIO& io, Object& tree, std::unordered_map<std::str
     tree.clear();
     origins.clear();
     std::vector<const Section*> order;
-    for (const auto& [path, section] : sections_)
-        if (!section.resource) order.push_back(&section);
+    order.reserve(sections_.size());
+    for (const auto& [path, section] : sections_) order.push_back(&section);
     std::ranges::stable_sort(order, {}, [](const Section* section) { return section->keys.size(); });
     std::unordered_map<std::string, Document> documents;
     for (const auto* section : order) {

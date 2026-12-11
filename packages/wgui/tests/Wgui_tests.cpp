@@ -900,6 +900,19 @@ enabled = true
     REQUIRE(termRight.size() == 3);
     CHECK(termRight[2].at("fallback") == "restart");
 
+    // Typed named children resolve by short name when unique and reject ambiguity.
+    struct NamedChildA { int a = 1; };
+    struct NamedChildB { int b = 2; };
+    const auto styleId = NodeBuild{targetId, runtime.nodes}.emplace<NamedChildA>("style").id();
+    const auto dup1 = NodeBuild{targetId, runtime.nodes}.emplace<NamedChildA>("shared").id();
+    const auto dup2 = NodeBuild{targetId, runtime.nodes}.emplace<NamedChildB>("shared").id();
+    (void)dup1;
+    (void)dup2;
+    const Lattice::TreeView treeView{runtime.nodes};
+    CHECK(Wgui::BarCatalog::resolveNodePath(treeView, wguiId, "/Target/style") == styleId);
+    CHECK(Wgui::BarCatalog::resolveNodePath(treeView, wguiId, "/Target/NamedChildA:shared") == dup1);
+    CHECK(Wgui::BarCatalog::resolveNodePath(treeView, wguiId, "/Target/shared") == Lattice::InvalidNodeId);
+
     runtime.nodes.ops.destroyBranch(rootId);
 }
 

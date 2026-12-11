@@ -22,7 +22,15 @@
   @property --scroll-thumb { syntax: "<color>"; inherits: true; initial-value: transparent; }
 
   .workspace { position: relative; display: flex; flex-direction: column; height: 100%; }
-  :root { --scrollbar-size: 8px; }
+  :root {
+    --scrollbar-size: 8px;
+    --panel-tab-inset: min(var(--panel-gap), 3px);
+    --panel-tab-gap: min(var(--panel-gap), 2px);
+    --panel-tab-radius: max(0px, calc(var(--panel-radius) - var(--panel-tab-inset)));
+    --panel-icon-inset: min(var(--panel-gap), 4px);
+    --panel-icon-radius: max(0px, calc(var(--panel-radius) - var(--panel-icon-inset)));
+    --sash-inset: min(calc(var(--panel-gap) + var(--panel-radius)), 25%);
+  }
 
   :is(.workspace, .area-popout) {
     --window-header-height: var(--titlebar-height);
@@ -92,7 +100,16 @@
   .layered:not(.dragging) .stage { pointer-events: none; }
   .layered:not(.dragging) .stage :is(.area-group, .area-group *, .area-sash, .area-corner, .empty-window-open-panel) { pointer-events: auto; }
 
-  .area-group { position: absolute; display: flex; box-sizing: border-box; overflow: hidden; }
+  .area-group {
+    position: absolute; display: flex; box-sizing: border-box; overflow: hidden;
+    padding: var(--panel-gap); clip-path: var(--panel-clip);
+  }
+  .area-group::after {
+    content: var(--panel-frame); position: absolute; inset: var(--panel-gap);
+    border: 1px solid var(--panel-border); border-radius: var(--panel-radius);
+    box-shadow: var(--panel-shadow); pointer-events: none; z-index: 20;
+  }
+  .area-group.active-group::after { border-color: var(--panel-active-border); }
   .area-group.tabs-edge-top { flex-direction: column; }
   .area-group.tabs-edge-bottom { flex-direction: column-reverse; }
   .area-group.tabs-edge-left { flex-direction: row; }
@@ -141,7 +158,8 @@
   .panel-header-bar { display: flex; align-items: stretch; height: 100%; -webkit-app-region: no-drag; }
   .panel-header-bar .panel-header-menu { position: relative; display: flex; align-items: stretch; height: 100%; }
   .panel-header-bar .panel-header-action {
-    block-size: 100%; min-inline-size: var(--wgui-tabs-height, 30px); padding-inline: 6px;
+    block-size: 100%; min-inline-size: calc(var(--wgui-tabs-height, 30px) - var(--panel-tab-inset) * 2);
+    padding-inline: 6px; border-radius: var(--panel-tab-radius);
   }
   .tab-window-controls { display: flex; flex: none; }
   .tab-window-controls > .titlebar-action { padding-inline: 0; }
@@ -155,6 +173,9 @@
   .area-tab:hover .panel-tab-close, .active-tab .panel-tab-close { visibility: visible; }
   .tabs-title .panel-tab-close, .tabs-icons .panel-tab-close { display: none; }
   .collapsed:not(.sliding) > .area-group-content { display: none; }
+  .area-group.collapsed:not(.sliding):is(.tabs-edge-left, .tabs-edge-right) > .area-group-header { width: 100%; }
+  .area-group.collapsed:not(.sliding):is(.tabs-edge-top, .tabs-edge-bottom) > .area-group-header { height: 100%; }
+  .area-group.collapsed:not(.sliding).tabs-icons .panel-tab { width: 100%; height: auto; aspect-ratio: 1; }
 
   .area-layer { position: absolute; inset: 0; z-index: 5000; pointer-events: none; }
   .area-empty { position: absolute; }
@@ -167,15 +188,43 @@
   .area-sash { position: absolute; pointer-events: auto; }
   .area-sash.x { width: 4px; cursor: ew-resize; }
   .area-sash.y { height: 4px; cursor: ns-resize; }
-  .area-sash::after { content: ""; position: absolute; }
-  .area-sash.x::after { top: 0; bottom: 0; left: 1px; width: 2px; }
-  .area-sash.y::after { left: 0; right: 0; top: 1px; height: 2px; }
+  .area-sash::after { content: ""; position: absolute; border-radius: var(--panel-radius); }
+  .area-sash.x::after { top: var(--sash-inset); bottom: var(--sash-inset); left: 1px; width: 2px; }
+  .area-sash.y::after { left: var(--sash-inset); right: var(--sash-inset); top: 1px; height: 2px; }
+
+  .tabs-standard > .area-group-header { box-sizing: border-box; padding: var(--panel-tab-inset); gap: var(--panel-tab-gap); }
+  .tabs-standard .area-tabs { gap: var(--panel-tab-gap); }
+  .tabs-standard .area-tab { border-radius: var(--panel-tab-radius); overflow: hidden; }
+  .tabs-standard .panel-tab { border-radius: var(--panel-tab-radius); }
+  .tabs-standard:is(.tabs-edge-top, .tabs-edge-bottom) .panel-tab::before {
+    left: min(var(--panel-radius), max(6px, var(--panel-tab-radius)));
+    right: min(var(--panel-radius), max(6px, var(--panel-tab-radius)));
+    border-radius: var(--panel-radius);
+  }
+  .tabs-standard:is(.tabs-edge-left, .tabs-edge-right) .panel-tab::before {
+    top: min(var(--panel-radius), max(6px, var(--panel-tab-radius)));
+    bottom: min(var(--panel-radius), max(6px, var(--panel-tab-radius)));
+    border-radius: var(--panel-radius);
+  }
 
   .tabs-segments .area-group-header { box-sizing: border-box; }
   .tabs-segments .area-tab { margin-right: 2px; }
+  .tabs-title > .area-group-header { box-sizing: border-box; padding-inline: max(0px, calc(var(--panel-radius) - 6px)); }
   .tabs-segments .panel-tab::before,
   .tabs-title .panel-tab::before { display: none; }
-  .tabs-icons .panel-tab { writing-mode: horizontal-tb; justify-content: center; padding: 0; }
+  .tabs-icons > .area-group-header { box-sizing: border-box; padding: var(--panel-icon-inset); }
+  .tabs-icons .area-tabs { gap: min(var(--panel-gap), 3px); }
+  .tabs-icons .area-tab,
+  .tabs-icons .panel-tab { border-radius: var(--panel-icon-radius); overflow: hidden; }
+  .tabs-icons .panel-tab {
+    writing-mode: horizontal-tb; justify-content: center; padding: 0; max-width: 100%; max-height: 100%;
+  }
+  .tabs-icons:is(.tabs-edge-left, .tabs-edge-right) .panel-tab::before {
+    top: min(var(--panel-radius), 7px); bottom: min(var(--panel-radius), 7px); border-radius: var(--panel-radius);
+  }
+  .tabs-icons:is(.tabs-edge-top, .tabs-edge-bottom) .panel-tab::before {
+    left: min(var(--panel-radius), 7px); right: min(var(--panel-radius), 7px); border-radius: var(--panel-radius);
+  }
   .tabs-icons .panel-tab-title { display: none; }
   :is(.tabs-edge-left, .tabs-edge-right):not(.tabs-icons) .panel-tab {
     writing-mode: vertical-rl; width: 100%; height: auto; padding-block: 10px; padding-inline: 0;
