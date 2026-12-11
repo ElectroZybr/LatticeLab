@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { areaSides, inferAreaLinks, sideOf, sideSource, updateAreaLinks } from "../src/areaLinks.js";
-import { drag, edgeGrab, linesOf, snap } from "../src/areas.js";
+import { areaSides, inferAreaLinks, sideOf, sideSource, updateAreaLinks } from "../packages/panes/src/index.ts";
+import { drag, edgeGrab, linesOf, snap } from "../packages/panes/src/index.ts";
 
 const area = (name, x, y, w, h, links = {}) => ({ id: name, name, group: name, x, y, w, h, links });
 const size = { width: 800, height: 600 };

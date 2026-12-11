@@ -94,7 +94,6 @@ function link(view) {
 async function replaceStyles(view) {
   if (view.closed) return;
   const head = view.document.head;
-  // Dockview copies links into a detached window without their custom attributes.
   const old = [...head.querySelectorAll("link[rel=stylesheet]")].filter((element) => element.href.startsWith(stylePrefix));
   const next = sheets.map((file) => new Promise((loaded) => {
     const element = view.document.createElement("link");

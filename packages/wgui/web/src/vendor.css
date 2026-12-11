@@ -1,2 +1,0 @@
-@layer wgui-vendor, wgui-base, wgui-panels;
-@import "dockview-vue/dist/styles/dockview.css" layer(wgui-vendor);

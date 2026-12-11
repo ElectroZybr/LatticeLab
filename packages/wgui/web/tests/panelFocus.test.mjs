@@ -262,7 +262,7 @@ test("resolveHistoryStack maps focused areas to default, scene, layout, and pres
 
   assert.equal(resolveHistoryStack(makeNode([".area-sash"]), registeredPanels), "layout");
   assert.equal(resolveHistoryStack(makeNode([".area-corner"]), registeredPanels), "layout");
-  assert.equal(resolveHistoryStack(makeNode([".dv-tabs-and-actions-container"]), registeredPanels), "layout");
+  assert.equal(resolveHistoryStack(makeNode([".area-group-header"]), registeredPanels), "layout");
   assert.equal(resolveHistoryStack(makeNode([".stage"]), registeredPanels), "layout");
 
   const titlebar = makeNode([".titlebar"]);

@@ -53,7 +53,7 @@ test("cssLength resolves pixel literals directly, evaluates CSS math expressions
   let appended = 0;
   let removed = 0;
   const props = new Map([
-    ["--dv-tabs-and-actions-container-height", "max(30px, calc(1rem + 17px))"],
+    ["--wgui-tabs-height", "max(30px, calc(1rem + 17px))"],
     ["--titlebar-height", "28px"],
     ["--window-header-height", ""],
   ]);
@@ -67,7 +67,7 @@ test("cssLength resolves pixel literals directly, evaluates CSS math expressions
   const view = {
     getComputedStyle: (target) => {
       if (target === element) return { getPropertyValue: (name) => props.get(name) ?? "" };
-      return { height: target.style.height === "var(--dv-tabs-and-actions-container-height)" ? "30px" : "0px" };
+      return { height: target.style.height === "var(--wgui-tabs-height)" ? "30px" : "0px" };
     },
   };
   doc.defaultView = view;
@@ -79,7 +79,7 @@ test("cssLength resolves pixel literals directly, evaluates CSS math expressions
   assert.equal(cssLength(element, "--window-header-height", "--titlebar-height"), 28);
   assert.equal(appended, 0);
 
-  assert.equal(cssLength(element, "--dv-tabs-and-actions-container-height"), 30);
+  assert.equal(cssLength(element, "--wgui-tabs-height"), 30);
   assert.equal(appended, 1);
   assert.equal(removed, 1);
 

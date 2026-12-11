@@ -1,4 +1,5 @@
 // What panels of other packages use from the workspace: `import { client, useClient } from "wgui"`.
+export { LatticeClient } from "../../packages/lattice-sdk/src/index.ts";
 export { client } from "../client.js";
 export { useClient } from "../useClient.js";
 export { revealPanel, setPanelStatus, setPanelTitle } from "../registry.js";

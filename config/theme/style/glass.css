@@ -14,22 +14,14 @@
   --bg-hover: var(--glass-hover);
 }
 
-.dockview-theme-abyss {
-  --dv-group-view-background-color: var(--glass-bg);
-  --dv-tabs-and-actions-container-background-color: var(--glass-header);
-  --dv-activegroup-visiblepanel-tab-background-color: color-mix(in srgb, var(--bg) 34%, transparent);
-  --dv-inactivegroup-visiblepanel-tab-background-color: color-mix(in srgb, var(--bg) 20%, transparent);
+:root {
+  --wgui-group-bg: var(--glass-bg);
+  --wgui-tabs-bg: var(--glass-header);
+  --wgui-tab-active-bg: color-mix(in srgb, var(--bg) 34%, transparent);
 }
 
-.workspace:not(.layered) .dock {
+.workspace:not(.layered) .stage {
   background: transparent;
-}
-
-.dv-resize-container:not(.dv-resize-container-dragging) {
-  background-color: transparent;
-  will-change: auto;
-  transform: none;
-  backface-visibility: visible;
 }
 
 .titlebar {
@@ -37,20 +29,14 @@
   border-bottom-color: var(--glass-border);
 }
 
-.dv-groupview:not(.background-hole) {
+.area-group {
   background: var(--glass-bg);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(125%);
   backdrop-filter: blur(var(--glass-blur)) saturate(125%);
   box-shadow: inset 0 1px 0 var(--glass-highlight);
 }
 
-.dv-groupview.background-hole {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  box-shadow: none;
-}
-
-.sliding .dv-tabs-and-actions-container {
+.sliding > .area-group-header {
   background: var(--glass-header);
 }
 
@@ -127,7 +113,7 @@
   }
 }
 
-.tabs-segments .dv-tab.dv-active-tab {
+.tabs-segments .area-tab.active-tab {
   background: var(--glass-control);
 }
 

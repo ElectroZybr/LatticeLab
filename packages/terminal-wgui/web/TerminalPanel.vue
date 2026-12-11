@@ -7,6 +7,33 @@ export const panel = {
   title: "Terminal",
   icon: TerminalIcon,
 };
+
+const selectionColorCache = new Map();
+let selectionProbeCtx = null;
+
+function normalizeSelectionBg(doc, raw) {
+  const value = (raw || "").trim();
+  if (!value) return "rgba(0, 0, 0, 0)";
+  if (/^rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+(?:\s*,\s*[\d.]+\s*)?\)$|^#[0-9a-f]{3,8}$/i.test(value)) return value;
+  const cached = selectionColorCache.get(value);
+  if (cached) return cached;
+  if (!selectionProbeCtx && doc) {
+    const canvas = doc.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    selectionProbeCtx = canvas.getContext("2d", { willReadFrequently: true });
+  }
+  let normalized = value;
+  if (selectionProbeCtx) {
+    selectionProbeCtx.clearRect(0, 0, 1, 1);
+    selectionProbeCtx.fillStyle = value;
+    selectionProbeCtx.fillRect(0, 0, 1, 1);
+    const [red, green, blue, alpha] = selectionProbeCtx.getImageData(0, 0, 1, 1).data;
+    normalized = `rgba(${red}, ${green}, ${blue}, ${alpha / 255})`;
+  }
+  if (selectionColorCache.size >= 256) selectionColorCache.clear();
+  selectionColorCache.set(value, normalized);
+  return normalized;
+}
 </script>
 
 <script setup>
@@ -19,7 +46,6 @@ import {
   isMac,
   matchesExpression,
   openContextMenu,
-  paletteColors,
   setPanelStatus,
   setPanelTitle,
   themeVersion,
@@ -43,43 +69,94 @@ const streamNode = computed(() =>
   state.value.nodes.find((node) => node.name === `terminal-${props.panel}` && node.type === "TerminalStreamAPI")?.id,
 );
 
+const ThemeThrottleMs = 100;
+
 let term = null;
 let fitAddon = null;
 let stream = null;
 let resizeObserver = null;
 let customTitle = false;
+let appliedThemeKey = "";
+let appliedFontFamily = "";
+let appliedFontSize = 0;
+let visible = false;
+let themeDirty = false;
+let themeFrame = 0;
+let themeTimer = 0;
+let lastThemeApply = -ThemeThrottleMs;
+
+function isVisible() {
+  return visible;
+}
 
 function readTerminalTheme() {
   const doc = rootRef.value.ownerDocument;
   const { documentElement, defaultView } = doc;
   const styles = defaultView.getComputedStyle(documentElement);
   const selection = defaultView.getComputedStyle(documentElement, "::selection");
-  let { backgroundColor } = selection;
   // xterm accepts alpha in rgba(), while Chromium serializes color-mix() as color(srgb ...).
-  const canvas = doc.createElement("canvas");
-  canvas.width = canvas.height = 1;
-  const context = canvas.getContext("2d");
-  if (context) {
-    context.fillStyle = backgroundColor;
-    context.fillRect(0, 0, 1, 1);
-    const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
-    backgroundColor = `rgba(${red}, ${green}, ${blue}, ${alpha / 255})`;
-  }
+  const backgroundColor = normalizeSelectionBg(doc, selection.backgroundColor);
   return buildTerminalTheme((name) => styles.getPropertyValue(name), { backgroundColor, color: selection.color });
 }
 
-function applyTheme() {
+function applyTheme(fitOnFontChange = true) {
+  themeFrame = 0;
+  if (themeTimer) {
+    const view = rootRef.value?.ownerDocument?.defaultView ?? window;
+    (view.clearTimeout ?? clearTimeout)(themeTimer);
+    themeTimer = 0;
+  }
   if (!term || !rootRef.value) return;
+  if (!visible) {
+    themeDirty = true;
+    return;
+  }
+  themeDirty = false;
+  lastThemeApply = performance.now();
   const next = readTerminalTheme();
-  term.options.theme = next.theme;
-  term.options.fontFamily = next.fontFamily;
-  term.options.fontSize = next.fontSize;
-  fitToHost();
+  const themeKey = JSON.stringify(next.theme);
+  if (themeKey !== appliedThemeKey) {
+    appliedThemeKey = themeKey;
+    term.options.theme = next.theme;
+  }
+  let fontChanged = false;
+  if (next.fontFamily !== appliedFontFamily) {
+    appliedFontFamily = next.fontFamily;
+    term.options.fontFamily = next.fontFamily;
+    fontChanged = true;
+  }
+  if (next.fontSize !== appliedFontSize) {
+    appliedFontSize = next.fontSize;
+    term.options.fontSize = next.fontSize;
+    fontChanged = true;
+  }
+  if (fontChanged && fitOnFontChange) fitToHost();
+}
+
+function scheduleTheme() {
+  if (!visible) {
+    themeDirty = true;
+    return;
+  }
+  if (themeFrame || themeTimer) return;
+  const view = rootRef.value?.ownerDocument?.defaultView ?? window;
+  const elapsed = performance.now() - lastThemeApply;
+  const queueFrame = () => {
+    if (!themeFrame) themeFrame = (view.requestAnimationFrame ?? requestAnimationFrame)(() => applyTheme(true));
+  };
+  if (elapsed >= ThemeThrottleMs) {
+    queueFrame();
+  } else {
+    themeTimer = (view.setTimeout ?? setTimeout)(() => {
+      themeTimer = 0;
+      queueFrame();
+    }, ThemeThrottleMs - elapsed);
+  }
 }
 
 function fitToHost() {
-  const host = hostRef.value;
-  if (!host || host.clientWidth < 16 || host.clientHeight < 16) return;
+  if (!isVisible()) return;
+  if (themeDirty) applyTheme(false);
   fitAddon?.fit();
 }
 
@@ -169,9 +246,7 @@ usePanelFocus(rootRef, {
   },
 });
 
-watch([themeVersion, () => paletteColors()], () => {
-  applyTheme();
-});
+watch(themeVersion, scheduleTheme);
 
 watch(streamNode, async (id) => {
   if (id === undefined) return;
@@ -184,7 +259,11 @@ watch(streamNode, async (id) => {
 }, { immediate: true });
 
 onMounted(() => {
+  visible = Boolean(hostRef.value && hostRef.value.clientWidth >= 16 && hostRef.value.clientHeight >= 16);
   const initialTheme = readTerminalTheme();
+  appliedThemeKey = JSON.stringify(initialTheme.theme);
+  appliedFontFamily = initialTheme.fontFamily;
+  appliedFontSize = initialTheme.fontSize;
   term = new Terminal({
     cursorBlink: true,
     allowProposedApi: false,
@@ -278,11 +357,24 @@ onMounted(() => {
   });
 
   // ResizeObserver runs before paint, so fit the grid in the same frame as the panel.
-  resizeObserver = new ResizeObserver(fitToHost);
+  resizeObserver = new ResizeObserver((entries) => {
+    const rect = entries.at(-1)?.contentRect;
+    if (rect) visible = rect.width >= 16 && rect.height >= 16;
+    fitToHost();
+  });
   resizeObserver.observe(hostRef.value);
 });
 
 onBeforeUnmount(() => {
+  const view = rootRef.value?.ownerDocument?.defaultView ?? window;
+  if (themeFrame) {
+    (view.cancelAnimationFrame ?? cancelAnimationFrame)(themeFrame);
+    themeFrame = 0;
+  }
+  if (themeTimer) {
+    (view.clearTimeout ?? clearTimeout)(themeTimer);
+    themeTimer = 0;
+  }
   setPanelTitle(props.panel, null);
   setPanelStatus(props.panel, null);
   resizeObserver?.disconnect();

@@ -178,8 +178,8 @@ export function triggerPanelSearch(panelEl) {
   return true;
 }
 
-export function findActivePanelElement(doc, activeGroup) {
-  return doc?.activeElement?.closest?.(".wgui-panel") ?? activeGroup?.element?.querySelector?.(".wgui-panel") ?? null;
+export function findActivePanelElement(doc, activeGroupEl) {
+  return doc?.activeElement?.closest?.(".wgui-panel") ?? activeGroupEl?.querySelector?.('.wgui-panel[data-active="true"], .wgui-panel') ?? null;
 }
 
 function controlTargets(container, selector) {
@@ -269,17 +269,14 @@ export function headerNavigationAction(edge, key) {
 
 export function headerItemsOf(groupEl) {
   if (!groupEl) return [];
-  return [...groupEl.querySelectorAll(".dv-tabs-and-actions-container .panel-tab, .dv-tabs-and-actions-container .header-action")]
+  return [...groupEl.querySelectorAll(".area-group-header .panel-tab, .area-group-header .header-action")]
     .filter((el) => el.isConnected && el.offsetParent !== null && !el.disabled);
 }
 
-export function focusGroupHeader(group) {
-  if (!group?.element) return false;
-  const activeId = group.activePanel?.id;
-  const items = headerItemsOf(group.element);
-  const preferred = activeId
-    ? items.find((el) => el.dataset?.panelId === activeId)
-    : null;
+export function focusGroupHeader(groupEl, activePanelId = null) {
+  if (!groupEl) return false;
+  const items = headerItemsOf(groupEl);
+  const preferred = activePanelId ? items.find((el) => el.dataset?.panelId === activePanelId) : null;
   const target = preferred ?? items[0];
   if (!target) return false;
   target.focus({ preventScroll: true });
@@ -289,14 +286,13 @@ export function focusGroupHeader(group) {
 export function resolveHistoryStack(target, registeredPanels = {}) {
   if (!target?.closest) return null;
   if (target.closest(".titlebar, [data-wgui-titlebar-item], .titlebar-menu-list, .wgui-context-menu")) return null;
-  if (target.closest(".area-sash, .area-corner, .area-divider, .dv-sash, .dv-tabs-and-actions-container"))
-    return "layout";
+  if (target.closest(".area-sash, .area-corner, .area-divider, .area-group-header")) return "layout";
   const panel = target.closest(".wgui-panel, .floating-panel");
   if (panel) {
     const kind = panel.dataset?.wguiPanel ?? "";
     return registeredPanels[kind]?.historyStack || "default";
   }
   if (target.closest(".background-layer .scene")) return "scene";
-  if (target.closest(".stage, .popout-area-stage")) return "layout";
+  if (target.closest(".stage")) return "layout";
   return null;
 }

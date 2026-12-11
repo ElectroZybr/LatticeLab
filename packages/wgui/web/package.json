@@ -7,7 +7,7 @@
     "dev": "vite --host 127.0.0.1 --port 4174 --strictPort",
     "build": "vite build",
     "panels": "vite build --config panels.vite.js",
-    "test": "node --test tests/",
+    "test": "node --test tests/ packages/*/tests/",
     "preview": "vite preview --host 127.0.0.1 --port 4174 --strictPort"
   },
   "devDependencies": {
@@ -19,7 +19,6 @@
     "@xterm/xterm": "6.0.0",
     "cytoscape": "^3.35.0",
     "cytoscape-fcose": "^2.2.0",
-    "dockview-vue": "8.9.0",
     "lucide-vue-next": "1.0.0",
     "vue": "3.5.45"
   }

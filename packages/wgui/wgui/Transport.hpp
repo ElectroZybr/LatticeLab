@@ -11,7 +11,7 @@ namespace Wgui {
 class Transport final {
 public:
     struct Event {
-        enum class Kind { Connected, Text, Closed };
+        enum class Kind { Connected, Text, Binary, Closed };
         Kind kind = Kind::Text;
         uint64_t client = 0;
         std::string text;

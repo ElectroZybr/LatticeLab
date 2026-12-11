@@ -80,7 +80,7 @@ struct Transport::State {
             clients[client] = socket;
             incoming.push_back({Event::Kind::Connected, client, {}});
         } else if (client && message->type == ix::WebSocketMessageType::Message) {
-            push(Event::Kind::Text, client, message->str);
+            push(message->binary ? Event::Kind::Binary : Event::Kind::Text, client, message->str);
         } else if (client && message->type == ix::WebSocketMessageType::Close) {
             {
                 std::lock_guard lock(mutex);

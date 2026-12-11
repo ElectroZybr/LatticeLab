@@ -52,7 +52,7 @@ target("Wgui.web")
         local page = path.join(layout.root(), "packages", "wgui", "web")
         depend.on_changed(function () npm({"ci"}) end, {dependfile = target:dependfile("modules"),
             files = {path.join(web, "package-lock.json")}, changed = not os.isdir(path.join(web, "node_modules"))})
-        local files = table.join(os.files(path.join(web, "src/**")), {
+        local files = table.join(os.files(path.join(web, "src/**")), os.files(path.join(web, "packages/**")), {
             path.join(web, "package.json"), path.join(web, "index.html"), path.join(web, "popout.html"),
             path.join(web, "vite.config.js"), path.join(target:scriptdir(), "config", "style.css"),
             path.join(target:scriptdir(), "config", "theme", "style", "standard.css")

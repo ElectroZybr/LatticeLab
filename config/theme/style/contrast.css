@@ -5,11 +5,11 @@
   --text-muted: color-mix(in srgb, var(--text) 66%, transparent);
   --border: color-mix(in oklab, var(--bg), var(--text) 26%);
   --bg-secondary: oklch(from var(--bg) calc(l - 0.08) c h);
+  --wgui-tabs-font-size: 13px;
 }
-.dockview-theme-abyss { --dv-tabs-and-actions-container-font-size: 13px; }
 :focus-visible:where(:not(.tree-row, input, select, textarea)) { outline: 2px solid var(--accent); outline-offset: 1px; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-.dv-tab.dv-active-tab::before { height: 3px; }
+.area-tab.active-tab .panel-tab::before { height: 3px; }
 .tree-row .name { font-weight: 600; }
 .tree-row:focus-visible > .tree-content::before { outline-width: 2px; outline-offset: -2px; }
 .inspector h4 { font-size: 12px; }

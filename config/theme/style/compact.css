@@ -14,11 +14,11 @@
   --list-row-height: 21px;
   --list-row-font-size: calc(1rem - 1px);
 }
-.dockview-theme-abyss {
-  --dv-tabs-and-actions-container-height: 24px;
-  --dv-tabs-and-actions-container-font-size: 11px;
+:root {
+  --wgui-tabs-height: 24px;
+  --wgui-tabs-font-size: 11px;
 }
-.tabs-icons { --dv-tabs-and-actions-container-height: 30px; }
+.tabs-icons { --wgui-tabs-height: 30px; }
 .tabs-icons .panel-tab { width: 30px; height: 30px; }
 .tabs-icons .panel-tab-icon { width: 15px; height: 15px; }
 .panel-tab { padding-inline: 8px; gap: 4px; }

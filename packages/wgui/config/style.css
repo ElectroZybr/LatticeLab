@@ -1,4 +1,4 @@
-@layer wgui-vendor, wgui-base, wgui-panels;
+@layer wgui-base, wgui-panels;
 
 @layer wgui-base {
   html, body, #root { height: 100%; margin: 0; }
@@ -80,42 +80,51 @@
   .titlebar > .window-controls { grid-column: 3; justify-self: end; }
   .window-controls { display: flex; flex: none; height: 100%; -webkit-app-region: no-drag; }
   .window-controls button { all: unset; display: grid; place-items: center; width: 40px; cursor: pointer; }
-  .dv-tabs-and-actions-container:has(.tab-window-controls) > .dv-void-container { min-width: 16px; }
-  .window-without-header:not(.dragging) .dv-tabs-and-actions-container:has(.tab-window-controls) > .dv-void-container { -webkit-app-region: drag; }
+  .area-group-header:has(.tab-window-controls) > .area-tabs-void { min-width: 16px; }
+  .window-without-header:not(.dragging) .area-group-header:has(.tab-window-controls) > .area-tabs-void { -webkit-app-region: drag; }
 
-  .stage { position: relative; z-index: 1; flex: 1; min-height: 0; }
+  .stage { position: relative; z-index: 1; flex: 1; min-height: 0; overflow: hidden; }
   .background-layer { position: absolute; inset: var(--window-header-height) 0 0 0; }
-  .dv-popout-window { z-index: 1; top: var(--window-header-height, var(--titlebar-height)) !important; height: calc(100% - var(--window-header-height, var(--titlebar-height))) !important; }
-  .popout-area-stage { position: absolute; inset: var(--window-header-height) 0 0; z-index: 2; pointer-events: none; }
-  .empty-window-open-panel { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); pointer-events: auto; }
+  .empty-window-open-panel { position: absolute; z-index: 5001; inset: 50% auto auto 50%; transform: translate(-50%, -50%); pointer-events: auto; }
   .dragging .empty-window-open-panel { pointer-events: none; }
-  .area-popout .dv-popout-window > .dv-grid-view { position: absolute; inset: 0; }
-  .area-popout .dv-popout-window > .dv-grid-view :is(.dv-branch-node, .dv-split-view-container, .dv-view-container, .dv-view) { display: contents; }
-  .area-popout .dv-popout-window > .dv-grid-view .dv-sash-container { display: none; }
-  .area-popout .dv-popout-window .wgui-area-group {
-    position: absolute; left: var(--area-x); top: var(--area-y);
-    width: var(--area-w) !important; height: var(--area-h) !important;
+
+  /* The scene under the grid gets the pointer through the empty places: only groups, sashes, corners, and menus take it. */
+  .layered:not(.dragging) .stage { pointer-events: none; }
+  .layered:not(.dragging) .stage :is(.area-group, .area-group *, .area-sash, .area-corner, .empty-window-open-panel) { pointer-events: auto; }
+
+  .area-group { position: absolute; display: flex; box-sizing: border-box; overflow: hidden; }
+  .area-group.tabs-edge-top { flex-direction: column; }
+  .area-group.tabs-edge-bottom { flex-direction: column-reverse; }
+  .area-group.tabs-edge-left { flex-direction: row; }
+  .area-group.tabs-edge-right { flex-direction: row-reverse; }
+
+  .area-group-header {
+    display: flex; align-items: stretch; flex: none; min-width: 0; min-height: 0;
+    height: var(--wgui-tabs-height, 30px); font-size: var(--wgui-tabs-font-size, calc(1rem - 1px));
+    user-select: none;
   }
-  .dock { position: absolute; inset: 0; }
+  :is(.tabs-edge-left, .tabs-edge-right) > .area-group-header {
+    flex-direction: column; width: var(--wgui-tabs-height, 30px); height: auto;
+  }
+  .area-tabs {
+    display: flex; align-items: stretch; flex: 0 1 auto; min-width: 0; min-height: 0;
+    overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  }
+  .area-tabs::-webkit-scrollbar { display: none; }
+  :is(.tabs-edge-left, .tabs-edge-right) .area-tabs {
+    flex-direction: column; overflow-x: hidden; overflow-y: auto;
+  }
+  .area-tabs-void { flex: 1 1 0; min-width: 0; min-height: 0; position: relative; }
+  .area-group-content { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; }
+  .area-drop-overlay { position: absolute; z-index: 10; pointer-events: none; box-sizing: border-box; }
+  .area-drop-overlay.zone-center { inset: 0; }
+  .area-drop-overlay.zone-left { inset: 0 50% 0 0; }
+  .area-drop-overlay.zone-right { inset: 0 0 0 50%; }
+  .area-drop-overlay.zone-top { inset: 0 0 50% 0; }
+  .area-drop-overlay.zone-bottom { inset: 50% 0 0 0; }
 
-  .layered :is(.dock, .dv-popout-window), .layered :is(.dock, .dv-popout-window) :is(.dv-dockview, .dv-split-view-container, .dv-view, .dv-grid-view) { background: transparent; }
-  /* The scene under the grid gets the pointer through the empty places: only panels, sashes and menus take it. */
-  .layered:not(.dragging) .stage,
-  .layered:not(.dragging) :is(.dock, .dv-popout-window), .layered:not(.dragging) :is(.dock, .dv-popout-window) * { pointer-events: none; }
-  .layered:not(.dragging) :is(.dock, .dv-popout-window) :is(.dv-groupview, .dv-groupview *, .dv-sash, .dv-resize-container, .dv-resize-container *) { pointer-events: auto; }
-
-  /* The sash stays easy to grab; only a thin line in its middle lights up. */
-  .dv-sash:not(.dv-disabled)::after { content: ""; position: absolute; }
-  .dv-horizontal > .dv-sash-container > .dv-sash:not(.dv-disabled)::after { top: 0; bottom: 0; left: 1px; width: 2px; }
-  .dv-vertical > .dv-sash-container > .dv-sash:not(.dv-disabled)::after { left: 0; right: 0; top: 1px; height: 2px; }
-  .dv-groupview.background-hole { box-shadow: none; --dv-group-view-background-color: transparent; background: transparent; }
-  .dv-groupview.background-hole .dv-content-container, .dv-groupview.background-hole .dv-vue-part { background: transparent; }
-  .layered:not(.dragging) :is(.dock, .dv-popout-window) :is(.background-hole, .background-hole *) { pointer-events: none; }
-  .dv-groupview { position: relative; }
   .wgui-panel:focus, .scene:focus { outline: none; }
-  .dv-tab { position: relative; padding: 0; }
-  /* Dockview pads a tab by its header position; the padding belongs to .panel-tab. */
-  .dv-groupview .dv-tabs-container .dv-tab { padding: 0; }
+  .area-tab { position: relative; display: flex; align-items: stretch; flex: none; padding: 0; }
   .panel-tab { position: relative; display: flex; align-items: center; height: 100%; box-sizing: border-box; white-space: nowrap; }
   .panel-tab:focus { outline: none; }
   .panel-tab[data-wgui-panel="terminal"] .panel-tab-title {
@@ -132,7 +141,7 @@
   .panel-header-bar { display: flex; align-items: stretch; height: 100%; -webkit-app-region: no-drag; }
   .panel-header-bar .panel-header-menu { position: relative; display: flex; align-items: stretch; height: 100%; }
   .panel-header-bar .panel-header-action {
-    block-size: 100%; min-inline-size: var(--dv-tabs-and-actions-container-height, 30px); padding-inline: 6px;
+    block-size: 100%; min-inline-size: var(--wgui-tabs-height, 30px); padding-inline: 6px;
   }
   .tab-window-controls { display: flex; flex: none; }
   .tab-window-controls > .titlebar-action { padding-inline: 0; }
@@ -141,24 +150,17 @@
   }
   :is(.tabs-edge-left, .tabs-edge-right) .panel-header-bar { flex-direction: column; height: auto; width: 100%; }
   :is(.tabs-edge-left, .tabs-edge-right) .panel-header-bar .panel-header-action {
-    inline-size: 100%; min-inline-size: 0; min-block-size: var(--dv-tabs-and-actions-container-height, 30px); padding: 0;
+    inline-size: 100%; min-inline-size: 0; min-block-size: var(--wgui-tabs-height, 30px); padding: 0;
   }
-  .dv-tab:hover .panel-tab-close, .dv-active-tab .panel-tab-close { visibility: visible; }
+  .area-tab:hover .panel-tab-close, .active-tab .panel-tab-close { visibility: visible; }
   .tabs-title .panel-tab-close, .tabs-icons .panel-tab-close { display: none; }
-  .collapsed:not(.sliding) .dv-content-container { display: none; }
-  /* Dockview lays a group out no narrower than its panels' minimum: a folded strip on the right would push its tabs out. */
-  .dv-view:has(> .dv-groupview:is(.collapsed, .sliding)) { width: 100% !important; height: 100% !important; }
-  .dv-groupview.sliding { overflow: clip; }
+  .collapsed:not(.sliding) > .area-group-content { display: none; }
 
-  .areas-mode .dv-resize-container { border: none; border-radius: 0; box-shadow: none; }
-  .areas-mode [class^="dv-resize-handle-"], .areas-mode .dv-floating-titlebar { display: none; }
   .area-layer { position: absolute; inset: 0; z-index: 5000; pointer-events: none; }
   .area-empty { position: absolute; }
   .dragging .area-empty { pointer-events: auto; }
   .dragging .area-sash, .dragging .area-corner { pointer-events: none; }
   .area-corner { position: absolute; width: 10px; height: 10px; pointer-events: auto; cursor: move; }
-  .strip-end-across .dv-drop-target-anchor { height: 2px !important; }
-  .strip-end-along .dv-drop-target-anchor { width: 2px !important; }
   .area-divider { position: absolute; }
   .area-divider.x { width: 1px; }
   .area-divider.y { height: 1px; }
@@ -169,16 +171,18 @@
   .area-sash.x::after { top: 0; bottom: 0; left: 1px; width: 2px; }
   .area-sash.y::after { left: 0; right: 0; top: 1px; height: 2px; }
 
-  .tabs-segments .dv-tabs-and-actions-container { box-sizing: border-box; }
-  .tabs-segments .dv-tab { margin-right: 2px; }
+  .tabs-segments .area-group-header { box-sizing: border-box; }
+  .tabs-segments .area-tab { margin-right: 2px; }
   .tabs-segments .panel-tab::before,
   .tabs-title .panel-tab::before { display: none; }
   .tabs-icons .panel-tab { writing-mode: horizontal-tb; justify-content: center; padding: 0; }
   .tabs-icons .panel-tab-title { display: none; }
+  :is(.tabs-edge-left, .tabs-edge-right):not(.tabs-icons) .panel-tab {
+    writing-mode: vertical-rl; width: 100%; height: auto; padding-block: 10px; padding-inline: 0;
+  }
   .tabs-edge-left .panel-tab::before { left: 0; top: 0; bottom: 0; right: auto; width: 2px; height: auto; }
   .tabs-edge-right .panel-tab::before { right: 0; top: 0; bottom: 0; left: auto; width: 2px; height: auto; }
   .tabs-edge-bottom .panel-tab::before { bottom: 0; top: auto; }
-  :is(.tabs-edge-left, .tabs-edge-right) .dv-content-container { flex: 1; width: auto !important; min-width: 0; }
 
   .wgui-panel { width: 100%; height: 100%; min-width: 0; min-height: 0; }
   .wgui-panel-content { box-sizing: border-box; height: 100%; overflow: auto; }

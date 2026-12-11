@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fillGroupBoxes, layoutGrid, layoutRects, layoutWindows, presetBoxes, sideBox } from "../src/layout.js";
+import { fillGroupBoxes, layoutRects, layoutWindows, presetBoxes, sideBox } from "../packages/panes/src/index.ts";
 
 const panel = (name, group) => ({ name, group });
 const group = (group, weight = 1, tabs) => ({ group, weight, tabs });
@@ -34,11 +34,6 @@ test("unused areas release their share and nested parallel splits keep exact pix
   const [{ root }] = layoutWindows({ windows }, [panel("a", "top"), panel("b", "middle"), panel("c", "bottom")]);
   const rectangles = layoutRects(root, 701, 403);
   assert.deepEqual(rectangles.map(({ y, h }) => [y, h]), [[0, 101], [101, 201], [302, 101]]);
-  const grid = layoutGrid(root, 701, 403, ({ views }) => views);
-  assert.equal(grid.orientation, "VERTICAL");
-  assert.deepEqual(grid.root.data.map(({ type, size, data }) => [type, size, ...data]), [
-    ["leaf", 101, "a"], ["leaf", 201, "b"], ["leaf", 101, "c"],
-  ]);
 });
 
 test("groups outside the preset remain accessible in the main window", () => {

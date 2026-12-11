@@ -38,6 +38,7 @@ const state = useClient();
 const { t } = useLocale("nodes-wgui", "nodes-topology");
 
 const rootEl = ref(null);
+const themeProbeEl = ref(null);
 const stageEl = ref(null);
 const cyEl = ref(null);
 const groupMode = ref("machines");
@@ -50,11 +51,19 @@ const hasLoaded = ref(false);
 const hoverTip = ref(null);
 const selectedDetail = ref(null);
 
+const ThemeThrottleMs = 100;
+
 let cy = null;
 let resizeObserver = null;
 let lastStructureKey = "";
 let pendingFit = false;
 let alive = true;
+let appliedThemeKey = "";
+let visible = false;
+let themeDirty = false;
+let themeFrame = 0;
+let themeTimer = 0;
+let lastThemeApply = -ThemeThrottleMs;
 
 const nodesBranch = computed(() => state.value.nodes.find((n) => n.type === "Nodes" && !n.retiring) ?? null);
 const topologyNode = computed(() => {
@@ -80,27 +89,38 @@ const emptyText = computed(() => {
 });
 
 function hasViewportSize() {
-  const el = cyEl.value;
-  return Boolean(el && el.clientWidth > 8 && el.clientHeight > 8);
+  return visible;
 }
 
 let colorProbeCtx = null;
-function resolveCssRgba(doc, el, cssExpr, fallbackHex) {
-  const view = doc?.defaultView;
-  let value = (cssExpr || "").trim();
-  if (el && view && value) {
-    const prev = el.style.color;
-    el.style.color = value;
-    const computed = view.getComputedStyle(el).color;
-    el.style.color = prev;
-    if (computed) value = computed;
+const parsedColorCache = new Map();
+
+function parseCssRgba(doc, raw, fallbackHex) {
+  const value = (raw || "").trim();
+  const cacheKey = `${value}\0${fallbackHex}`;
+  const cached = parsedColorCache.get(cacheKey);
+  if (cached) return cached;
+
+  const rgbMatch = value.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+)\s*)?\)$/);
+  if (rgbMatch) {
+    const parsed = {
+      r: Number(rgbMatch[1]),
+      g: Number(rgbMatch[2]),
+      b: Number(rgbMatch[3]),
+      a: rgbMatch[4] === undefined ? 1 : Number(rgbMatch[4]),
+    };
+    if (parsedColorCache.size >= 256) parsedColorCache.clear();
+    parsedColorCache.set(cacheKey, parsed);
+    return parsed;
   }
+
   if (!colorProbeCtx && doc) {
     const canvas = doc.createElement("canvas");
     canvas.width = 1;
     canvas.height = 1;
     colorProbeCtx = canvas.getContext("2d", { willReadFrequently: true });
   }
+  let parsed = { r: 128, g: 128, b: 128, a: 1 };
   if (colorProbeCtx) {
     for (const candidate of [value, fallbackHex]) {
       if (!candidate) continue;
@@ -109,10 +129,15 @@ function resolveCssRgba(doc, el, cssExpr, fallbackHex) {
       colorProbeCtx.fillStyle = candidate;
       colorProbeCtx.fillRect(0, 0, 1, 1);
       const [r, g, b, a] = colorProbeCtx.getImageData(0, 0, 1, 1).data;
-      if (a > 0 || candidate === fallbackHex) return { r, g, b, a: a / 255 };
+      if (a > 0 || candidate === fallbackHex) {
+        parsed = { r, g, b, a: a / 255 };
+        break;
+      }
     }
   }
-  return { r: 128, g: 128, b: 128, a: 1 };
+  if (parsedColorCache.size >= 256) parsedColorCache.clear();
+  parsedColorCache.set(cacheKey, parsed);
+  return parsed;
 }
 
 function rgbaCss(c, alphaOverride = null) {
@@ -121,23 +146,23 @@ function rgbaCss(c, alphaOverride = null) {
 }
 
 function readTheme() {
-  const el = rootEl.value;
+  const el = themeProbeEl.value ?? rootEl.value;
   const doc = el?.ownerDocument;
-  const pick = (name, fallback) => {
-    const c = resolveCssRgba(doc, el, `var(${name})`, fallback);
-    return { ...c, css: rgbaCss(c) };
-  };
   const view = doc?.defaultView;
   const style = el && view ? view.getComputedStyle(el) : null;
-  const bg = pick("--bg", "#1b1b1f");
-  const bgSecondary = pick("--bg-secondary", "#141418");
-  const text = pick("--text", "#e6edf3");
-  const textMuted = pick("--text-muted", "#8b949e");
-  const border = pick("--border", "#30363d");
-  const accent = pick("--accent", "#42b883");
-  const ok = pick("--ok", "#28d08a");
-  const warning = pick("--warning", "#ffff55");
-  const danger = pick("--danger", "#e35d5d");
+  const pick = (prop, fallback) => {
+    const c = parseCssRgba(doc, style?.[prop] ?? "", fallback);
+    return { ...c, css: rgbaCss(c) };
+  };
+  const bg = pick("backgroundColor", "#1b1b1f");
+  const bgSecondary = pick("borderTopColor", "#141418");
+  const text = pick("color", "#e6edf3");
+  const textMuted = pick("borderRightColor", "#8b949e");
+  const border = pick("borderBottomColor", "#30363d");
+  const accent = pick("borderLeftColor", "#42b883");
+  const ok = pick("outlineColor", "#28d08a");
+  const warning = pick("textDecorationColor", "#ffff55");
+  const danger = pick("caretColor", "#e35d5d");
   const mono = style?.getPropertyValue("--font-mono")?.trim() || "monospace";
   const sans = style?.getPropertyValue("--font-sans")?.trim() || "sans-serif";
   return { bg, bgSecondary, text, textMuted, border, accent, ok, warning, danger, mono, sans };
@@ -381,8 +406,46 @@ function buildStylesheet(theme) {
 }
 
 function applyThemeStyle() {
+  themeFrame = 0;
+  if (themeTimer) {
+    const view = rootEl.value?.ownerDocument?.defaultView ?? window;
+    (view.clearTimeout ?? clearTimeout)(themeTimer);
+    themeTimer = 0;
+  }
   if (!cy) return;
-  cy.style(buildStylesheet(readTheme()));
+  if (!visible) {
+    themeDirty = true;
+    return;
+  }
+  themeDirty = false;
+  lastThemeApply = performance.now();
+  const theme = readTheme();
+  const key = JSON.stringify(theme);
+  if (key === appliedThemeKey) return;
+  appliedThemeKey = key;
+  cy.style(buildStylesheet(theme));
+}
+
+function scheduleThemeStyle() {
+  if (!cy) return;
+  if (!visible) {
+    themeDirty = true;
+    return;
+  }
+  if (themeFrame || themeTimer) return;
+  const view = rootEl.value?.ownerDocument?.defaultView ?? window;
+  const elapsed = performance.now() - lastThemeApply;
+  const queueFrame = () => {
+    if (!themeFrame) themeFrame = (view.requestAnimationFrame ?? requestAnimationFrame)(applyThemeStyle);
+  };
+  if (elapsed >= ThemeThrottleMs) {
+    queueFrame();
+  } else {
+    themeTimer = (view.setTimeout ?? setTimeout)(() => {
+      themeTimer = 0;
+      queueFrame();
+    }, ThemeThrottleMs - elapsed);
+  }
 }
 
 function updateGridStyle() {
@@ -558,10 +621,12 @@ function positionTooltip(renderedPosition) {
 
 function ensureCytoscape() {
   if (cy || !cyEl.value) return;
+  const initialTheme = readTheme();
+  appliedThemeKey = JSON.stringify(initialTheme);
   cy = cytoscape({
     container: cyEl.value,
     elements: [],
-    style: buildStylesheet(readTheme()),
+    style: buildStylesheet(initialTheme),
     minZoom: 0.2,
     maxZoom: 3.5,
     wheelSensitivity: 0.25,
@@ -786,17 +851,19 @@ function subscribeTableStream(nodeRef, targetRef, trackLoaded) {
 const stopDomainsStream = subscribeTableStream(domainsNode, domains, true);
 const stopLinksStream = subscribeTableStream(linksNode, links, false);
 
-watch(themeVersion, () => {
-  applyThemeStyle();
-});
+watch(themeVersion, scheduleThemeStyle);
 
 onMounted(() => {
+  visible = Boolean(cyEl.value && cyEl.value.clientWidth > 8 && cyEl.value.clientHeight > 8);
   ensureCytoscape();
   if (cyEl.value && typeof ResizeObserver !== "undefined") {
-    resizeObserver = new ResizeObserver(() => {
+    resizeObserver = new ResizeObserver((entries) => {
+      const rect = entries.at(-1)?.contentRect;
+      if (rect) visible = rect.width > 8 && rect.height > 8;
       if (!cy) return;
       cy.resize();
-      if (pendingFit && hasViewportSize()) {
+      if (themeDirty && visible) applyThemeStyle();
+      if (pendingFit && visible) {
         pendingFit = false;
         fitGraph();
       } else {
@@ -811,6 +878,15 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   alive = false;
+  const view = rootEl.value?.ownerDocument?.defaultView ?? window;
+  if (themeFrame) {
+    (view.cancelAnimationFrame ?? cancelAnimationFrame)(themeFrame);
+    themeFrame = 0;
+  }
+  if (themeTimer) {
+    (view.clearTimeout ?? clearTimeout)(themeTimer);
+    themeTimer = 0;
+  }
   stopDomainsStream();
   stopLinksStream();
   if (resizeObserver) {
@@ -826,6 +902,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="rootEl" class="nodes-topology">
+    <span
+      ref="themeProbeEl"
+      aria-hidden="true"
+      style="display:none;background-color:var(--bg);border-top-color:var(--bg-secondary);color:var(--text);border-right-color:var(--text-muted);border-bottom-color:var(--border);border-left-color:var(--accent);outline-color:var(--ok);text-decoration-color:var(--warning);caret-color:var(--danger)"
+    />
     <div class="nodes-topology-bar">
       <div class="nodes-topology-bar-group" role="group" :aria-label="t('group.aria')">
         <div class="wgui-segments">

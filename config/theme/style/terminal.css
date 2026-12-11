@@ -7,12 +7,12 @@
   --bg-tertiary: color-mix(in oklab, var(--bg), var(--text) 6%);
   --border: color-mix(in srgb, var(--text) 18%, transparent);
 }
-.dv-groupview { box-shadow: none; outline: 1px dashed var(--border); outline-offset: -1px; }
+.area-group { box-shadow: none; outline: 1px dashed var(--border); outline-offset: -1px; }
 .titlebar { border-bottom-style: dashed; }
 .brand::before { content: "> "; color: var(--text-muted); }
-.dv-tab.dv-active-tab::before { display: none; }
-.dv-active-group .dv-tab.dv-active-tab .panel-tab-title::before { content: "["; color: var(--accent); }
-.dv-active-group .dv-tab.dv-active-tab .panel-tab-title::after { content: "]"; color: var(--accent); }
+.area-tab.active-tab .panel-tab::before { display: none; }
+.active-group .area-tab.active-tab .panel-tab-title::before { content: "["; color: var(--accent); }
+.active-group .area-tab.active-tab .panel-tab-title::after { content: "]"; color: var(--accent); }
 @layer wgui-base {
   button { background: none; border-style: dashed; }
   input[type="text"], input:not([type]) { background: none; border-style: dashed; }

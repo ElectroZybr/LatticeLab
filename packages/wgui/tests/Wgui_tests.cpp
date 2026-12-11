@@ -148,7 +148,6 @@ auto composeTestWindow(NodeBuild& node) {
     win.param("position", &Window::position);
     win.param("size", &Window::size);
     win.param("state", &Window::state);
-    win.param("reference", &Window::reference);
     return win;
 }
 auto composeTestStream(NodeBuild& node) { return node.construct<MockTerminalStream, TerminalStreamAPI>(); }
@@ -189,23 +188,23 @@ TEST(Wgui_InspectorReadsAndWritesTableCells, Lattice::Fixture) {
     Wgui::Inspector inspector(ExportsView(runtime.nodes), Lattice::TreeView(runtime.nodes),
                               Lattice::StatusView(runtime.nodes), rootId);
 
-    const auto node = inspector.node(tableId);
+    const auto node = Json::toJson(inspector.node(tableId));
     REQUIRE(node.contains("table"));
     CHECK(node.at("table").at("columns").size() == 3);
     CHECK(node.at("table").at("actions").size() == 4);
     CHECK(node.at("table").contains("setExport"));
     CHECK(node.at("table").contains("locked"));
 
-    inspector.setCell(tableId, 1, "radius", 2);
-    inspector.setCell(tableId, 1, "offset", nlohmann::json::array({1, 2, 3}));
-    inspector.setCell(tableId, 0, "name", "C");
+    inspector.setCell(tableId, 1, "radius", Lattice::Value{int64_t{2}});
+    inspector.setCell(tableId, 1, "offset", Lattice::Value{Lattice::Array{int64_t{1}, int64_t{2}, int64_t{3}}});
+    inspector.setCell(tableId, 0, "name", Lattice::Value{std::string{"C"}});
     bool refused = false;
     try {
-        inspector.setCell(tableId, 1, "radius", "wide");
+        inspector.setCell(tableId, 1, "radius", Lattice::Value{std::string{"wide"}});
     } catch (const Wgui::Failure&) { refused = true; }
     CHECK(refused);
 
-    const auto window = inspector.rows(tableId, 0, 10);
+    const auto window = Json::toJson(inspector.rows(tableId, 0, 10));
     CHECK(window.at("total") == 2);
     CHECK(window.at("types") == nlohmann::json::array({"string", "float", "vec3"}));
     CHECK(window.at("rows")[0][0] == "C");
@@ -243,7 +242,7 @@ TEST(Wgui_InspectorHidesAddRowAndLockForReadOnlyTable, Lattice::Fixture) {
     Wgui::Inspector inspector(ExportsView(runtime.nodes), Lattice::TreeView(runtime.nodes),
                               Lattice::StatusView(runtime.nodes), rootId);
 
-    const auto node = inspector.node(tableId);
+    const auto node = Json::toJson(inspector.node(tableId));
     REQUIRE(node.contains("table"));
     CHECK(node.at("table").at("columns").size() == 1);
     CHECK(!node.at("table").at("columns")[0].at("editable").get<bool>());
@@ -353,12 +352,30 @@ TEST(Wgui_BridgeStreamsTerminalBytesAndKeepsNodeUntilPanelRemoved, Lattice::Fixt
              {"window", "main"}});
     REQUIRE(waitReply(2).at("ok") == true);
 
-    sendReq(
-        {{"req", 3}, {"op", "streamOpen"}, {"panel", "term-1"}, {"source", "Test::Mock"}, {"cols", 90}, {"rows", 28}});
+    sendReq({{"req", 3},
+             {"op", "channelOpen"},
+             {"kind", "terminal"},
+             {"panel", "term-1"},
+             {"source", "Test::Mock"},
+             {"cols", 90},
+             {"rows", 28}});
     const auto openReply = waitReply(3);
     REQUIRE(openReply.at("ok") == true);
-    const uint32_t streamId = openReply.at("result").at("stream");
-    CHECK(openReply.at("result").at("snapshot") == "aW5pdDo="); // base64("init:")
+    const uint32_t streamId = openReply.at("result").at("channel");
+
+    // Snapshot ("init:") arrives on the same or next tick as binary packet kind = 2, b = 1.
+    std::string initBytes;
+    REQUIRE(eventually([&] {
+        bridge.tick();
+        for (const auto& pkt : peer.takeBinary()) {
+            if (pkt.size() < 24) continue;
+            uint32_t hdr[4]{};
+            std::memcpy(hdr, pkt.data(), sizeof(hdr));
+            if (hdr[0] == streamId && hdr[3] == 2u) initBytes.append(pkt.data() + 24, pkt.size() - 24);
+        }
+        return !initBytes.empty();
+    }));
+    CHECK(initBytes == "init:");
 
     const auto panelId = runtime.nodes.registry.find(
         "term-1",
@@ -378,20 +395,25 @@ TEST(Wgui_BridgeStreamsTerminalBytesAndKeepsNodeUntilPanelRemoved, Lattice::Fixt
     CHECK(mock->lastCols == 90);
     CHECK(mock->lastRows == 28);
 
-    sendReq({{"req", 4}, {"op", "streamWrite"}, {"panel", "term-1"}, {"data", "aGVsbG8K"}}); // base64("hello\n")
-    REQUIRE(waitReply(4).at("ok") == true);
-    CHECK(mock->written == "hello\n");
+    std::string inputFrame(4 + 6, '\0');
+    std::memcpy(inputFrame.data(), &streamId, sizeof(streamId));
+    std::memcpy(inputFrame.data() + 4, "hello\n", 6);
+    peer.socket.sendBinary(inputFrame);
+    REQUIRE(eventually([&] {
+        bridge.tick();
+        return mock->written == "hello\n";
+    }));
 
-    sendReq({{"req", 5}, {"op", "streamResize"}, {"panel", "term-1"}, {"cols", 120}, {"rows", 40}});
+    sendReq({{"req", 5}, {"op", "channelSend"}, {"channel", streamId}, {"cols", 120}, {"rows", 40}});
     REQUIRE(waitReply(5).at("ok") == true);
     CHECK(mock->lastCols == 120);
     CHECK(mock->lastRows == 40);
 
-    // Split a 3-byte UTF-8 sequence ("❯" = E2 9D AF) across two reads to verify binary-safe base64 framing.
+    // Split a 3-byte UTF-8 sequence ("❯" = E2 9D AF) across two reads to verify raw binary framing.
     mock->chunks.push_back(std::string("\xE2\x9D", 2));
     mock->chunks.push_back(std::string("\xAF!", 2));
 
-    std::string receivedBase64;
+    std::string receivedBytes;
     bool gotClosed = false;
     int closedCode = -1;
     mock->isClosed = true;
@@ -400,28 +422,24 @@ TEST(Wgui_BridgeStreamsTerminalBytesAndKeepsNodeUntilPanelRemoved, Lattice::Fixt
     REQUIRE(eventually([&] {
         bridge.tick();
         for (const auto& msg : peer.takeJson()) {
-            if (msg.value("event", "") == "streamData" && msg.value("stream", 0u) == streamId)
-                receivedBase64 += msg.at("data").get<std::string>();
-            if (msg.value("event", "") == "streamClosed" && msg.value("stream", 0u) == streamId) {
+            if (msg.value("event", "") == "channelMeta" && msg.value("channel", 0u) == streamId &&
+                msg.value("closed", false)) {
                 gotClosed = true;
                 closedCode = msg.at("exitCode").get<int>();
             }
         }
-        return !receivedBase64.empty() && gotClosed;
-    }));
-    // First tick reads first chunk ("\xE2\x9D" -> "4p0="), second tick reads second chunk ("\xAF!" -> "ryE=").
-    REQUIRE(eventually([&] {
-        bridge.tick();
-        for (const auto& msg : peer.takeJson()) {
-            if (msg.value("event", "") == "streamData" && msg.value("stream", 0u) == streamId)
-                receivedBase64 += msg.at("data").get<std::string>();
+        for (const auto& pkt : peer.takeBinary()) {
+            if (pkt.size() < 24) continue;
+            uint32_t hdr[4]{};
+            std::memcpy(hdr, pkt.data(), sizeof(hdr));
+            if (hdr[0] == streamId && hdr[3] == 2u) receivedBytes.append(pkt.data() + 24, pkt.size() - 24);
         }
-        return receivedBase64 == "4p0=ryE=";
+        return receivedBytes == "\xE2\x9D\xAF!" && gotClosed;
     }));
     CHECK(closedCode == 42);
 
-    // streamClose keeps the child node alive (so popout move preserves PTY); removePanel destroys it.
-    sendReq({{"req", 6}, {"op", "streamClose"}, {"panel", "term-1"}});
+    // channelClose keeps the child node alive (so popout move preserves PTY); removePanel destroys it.
+    sendReq({{"req", 6}, {"op", "channelClose"}, {"channel", streamId}});
     REQUIRE(waitReply(6).at("ok") == true);
     runtime.nodes.ops.maintain();
     CHECK(destroyed == 0);
@@ -522,12 +540,16 @@ TEST(Wgui_data_stream_binary_table, Lattice::Fixture) {
     sendReq({{"req", 1}, {"op", "hello"}, {"protocol", 2}});
     REQUIRE(waitReply(1).at("ok") == true);
 
-    sendReq(
-        {{"req", 2}, {"op", "dataOpen"}, {"node", tableNode}, {"params", {{"first", 1}, {"count", 2}}}, {"hz", 60}});
+    sendReq({{"req", 2},
+             {"op", "channelOpen"},
+             {"kind", "data"},
+             {"node", tableNode},
+             {"params", {{"first", 1}, {"count", 2}}},
+             {"hz", 60}});
     const auto openReply = waitReply(2);
     REQUIRE(openReply.at("ok") == true);
     REQUIRE(openReply.at("result").at("supported") == true);
-    const uint32_t streamId = openReply.at("result").at("stream");
+    const uint32_t streamId = openReply.at("result").at("channel");
     REQUIRE(streamId > 0);
     CHECK(bridge.period() <= std::chrono::milliseconds(17));
 
@@ -563,7 +585,7 @@ TEST(Wgui_data_stream_binary_table, Lattice::Fixture) {
     CHECK(peer.takeBinary().empty());
 
     // Ack + mutate sends updated payload.
-    sendReq({{"req", 3}, {"op", "dataAck"}, {"stream", streamId}});
+    sendReq({{"req", 3}, {"op", "channelAck"}, {"channel", streamId}});
     REQUIRE(waitReply(3).at("ok") == true);
     liveTable->values[2] = 99.5f;
     ++liveTable->version;
@@ -580,9 +602,9 @@ TEST(Wgui_data_stream_binary_table, Lattice::Fixture) {
     CHECK(updated == 99.5f);
 
     // Reconfigure window forces fresh frame for the new window.
-    sendReq({{"req", 4}, {"op", "dataAck"}, {"stream", streamId}});
+    sendReq({{"req", 4}, {"op", "channelAck"}, {"channel", streamId}});
     REQUIRE(waitReply(4).at("ok") == true);
-    sendReq({{"req", 5}, {"op", "dataConfigure"}, {"stream", streamId}, {"params", {{"first", 3}, {"count", 1}}}});
+    sendReq({{"req", 5}, {"op", "channelSend"}, {"channel", streamId}, {"params", {{"first", 3}, {"count", 1}}}});
     REQUIRE(waitReply(5).at("ok") == true);
     packets.clear();
     REQUIRE(eventually([&] {
@@ -596,7 +618,7 @@ TEST(Wgui_data_stream_binary_table, Lattice::Fixture) {
     std::memcpy(&row3, packets[0].data() + 48, 4);
     CHECK(row3 == 4.0f);
 
-    sendReq({{"req", 6}, {"op", "dataClose"}, {"stream", streamId}});
+    sendReq({{"req", 6}, {"op", "channelClose"}, {"channel", streamId}});
     REQUIRE(waitReply(6).at("ok") == true);
 
     peer.socket.stop();
@@ -1420,66 +1442,5 @@ label = "Run"
     CHECK(deep.at("items")[0].at("bind") == "run_tool");
     CHECK(deep.at("items")[0].at("args") == nlohmann::json::array({"$exportPath"}));
 
-    runtime.nodes.ops.destroyBranch(rootId);
-}
-
-TEST(Wgui_BridgeHistoryStackSelectsActiveHistory, Lattice::Fixture) {
-    Lattice::Context runtime;
-    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Panel, composeTestPanel>("Panel"), "Wgui");
-    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Group, composeTestGroup>("Group"), "Wgui");
-    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Window, composeTestWindow>("Window"), "Wgui");
-
-    const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
-    const auto wguiId = runtime.nodes.factory.folder(rootId, "Wgui");
-    ActionRouter router(ExportsView(runtime.nodes), wguiId);
-    Wgui::PageInput input;
-    Wgui::Bridge bridge(runtime.nodes, wguiId, router, input);
-
-    const std::string url = bridge.url();
-    const uint16_t port = static_cast<uint16_t>(std::stoul(url.substr(url.rfind(':') + 1)));
-    Peer peer(port, bridge.token());
-    REQUIRE(eventually([&] {
-        bridge.tick();
-        return peer.open.load();
-    }));
-
-    const auto sendReq = [&](nlohmann::json msg) { peer.socket.sendText(msg.dump()); };
-    const auto waitReply = [&](int reqId) {
-        nlohmann::json found;
-        REQUIRE(eventually([&] {
-            bridge.tick();
-            for (const auto& msg : peer.takeJson()) {
-                if (msg.contains("req") && msg["req"] == reqId) {
-                    found = msg;
-                    return true;
-                }
-            }
-            return false;
-        }));
-        return found;
-    };
-
-    // Without /History node, historyStack is a safe no-op
-    sendReq({{"req", 1}, {"op", "historyStack"}, {"stack", "layout"}});
-    CHECK(waitReply(1).at("ok") == true);
-
-    // With /History node exposing select(stack), historyStack forwards the active stack
-    std::string selected;
-    {
-        ::NodeBuild root{rootId, runtime.nodes};
-        auto history = root.branch("History");
-        history.action<std::string>(
-            "select", [&](Lattice::ActionContext&, const std::string& stack) { selected = stack; }, {"stack"});
-    }
-
-    sendReq({{"req", 2}, {"op", "historyStack"}, {"stack", "scene"}});
-    CHECK(waitReply(2).at("ok") == true);
-    CHECK(selected == "scene");
-
-    sendReq({{"req", 3}, {"op", "historyStack"}, {"stack", "layout"}});
-    CHECK(waitReply(3).at("ok") == true);
-    CHECK(selected == "layout");
-
-    peer.socket.stop();
     runtime.nodes.ops.destroyBranch(rootId);
 }

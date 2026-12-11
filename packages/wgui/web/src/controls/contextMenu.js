@@ -503,7 +503,7 @@ export function isContextMenuOpen(view) {
 export function watchContextMenu(target, t, getOptions = null) {
   const onContextMenu = (event) => {
     if (event.defaultPrevented) return;
-    if (event.target?.closest?.(".wgui-context-menu, .titlebar-menu-list, .dv-context-menu")) {
+    if (event.target?.closest?.(".wgui-context-menu, .titlebar-menu-list")) {
       event.preventDefault();
       return;
     }

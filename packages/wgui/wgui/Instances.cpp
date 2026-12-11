@@ -42,7 +42,7 @@ json Instances::list(std::string_view type) const {
 void Instances::add(std::string_view type, const std::string& name) const {
     const auto implementation = nodes_.blueprints.find(std::format("Wgui::{}", type));
     if (implementation == Lattice::InvalidBlueprintId)
-        throw Failure(json{{"code", "Invalid"}, {"message", std::format("No implementation of {}", type)}});
+        throw Failure("Invalid", std::format("No implementation of {}", type));
     nodes_.builder.add(owner_, implementation, name);
 }
 
@@ -81,17 +81,15 @@ void Instances::remove(std::string_view type, const std::string& name) const {
 
 void Instances::set(std::string_view type, const std::string& name, const json& params) const {
     const auto node = child(type, name);
-    if (!node) throw Failure(json{{"code", "NotFound"}, {"message", std::format("No {} '{}'", type, name)}});
+    if (!node) throw Failure("NotFound", std::format("No {} '{}'", type, name));
     for (const auto exportId : exports_.owned(*node)) {
         const auto found = params.find(exports_.name(exportId));
         if (found == params.end()) continue;
         const auto shape = exports_.value(exportId);
         const auto converted = shape ? fromJson(*found, *shape) : std::nullopt;
-        if (!converted)
-            throw Failure(
-                json{{"code", "Type"}, {"message", std::format("Bad value of '{}'", exports_.name(exportId))}});
+        if (!converted) throw Failure("Type", std::format("Bad value of '{}'", exports_.name(exportId)));
         if (const auto result = exports_.set(exports_.resolveExport(exportId), *converted); !result)
-            throw Failure(json{{"code", "Invalid"}, {"message", result.rejection().message}});
+            throw Failure("Invalid", result.rejection().message);
     }
 }
 

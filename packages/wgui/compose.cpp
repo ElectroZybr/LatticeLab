@@ -105,7 +105,6 @@ auto composeWindow(NodeBuild& node) {
     });
     window.param("size", &Window::size).unit("px");
     window.param("state", &Window::state).choices({"normal", "maximized", "fullscreen"});
-    window.param("reference", &Window::reference);
     return window;
 }
 

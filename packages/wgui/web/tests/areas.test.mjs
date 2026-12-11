@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { test } from "node:test";
-import { drag, edgeGrab, fitAreas, grabAt, linesOf, removeArea, scaleAreas, snap, splitArea, tearsOf, withEmpties } from "../src/areas.js";
-import { sideSource, updateAreaLinks } from "../src/areaLinks.js";
+import { drag, edgeGrab, fitAreas, grabAt, linesOf, removeArea, scaleAreas, snap, splitArea, tearsOf, withEmpties } from "../packages/panes/src/index.ts";
+import { sideSource, updateAreaLinks } from "../packages/panes/src/index.ts";
 
 const minimum = (area) => (area.group === null ? 0 : 100);
 const size = { width: 1000, height: 800 };
