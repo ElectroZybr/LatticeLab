@@ -31,3 +31,9 @@ xmake run Rgui.tests && xmake run Rgui-dock.tests
 cd build/release/linux/LatticeLab
 ./LatticeLab --user rgui
 ```
+
+## Документация для разработки
+
+- [DESIGN.md](DESIGN.md) — целевое дерево, граф зависимостей, `Exports::alias` и ориентировочные контракты API
+- [RULES.md](RULES.md) — жёсткие лимиты строк по подсистемам, прямые запреты и правила работы 3 агентов
+- [TODO.md](TODO.md) — волновой план реализации (Волны 0–4, треки A / B / C, ворота синхронизации)
