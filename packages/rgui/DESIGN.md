@@ -12,13 +12,13 @@ libs/ (без runtime):
   Wgpu, Machine, Data, Transfer, Geometry, Tasks, Async, Json, Pty (вынос PtySession из Terminal-wgui)
 
 packages/ (инфраструктурные пакеты):
-  Actions         --> Lattice                       единый EventInput + ActionRouter (TSV-таблица)
-  WindowManager   --> Actions, Lattice              единый нативный хост окон (бывший Shell: WindowSystem + Glfw)
-  Wgui            --> Actions, Json, Lattice        альтернативный Electron-хост (монтирует тот же /Actions)
+  Actions         --> Lattice                       абстрактный ActionRouter (TSV-таблица) и InputAPI
+  WindowManager   --> Actions, Lattice              единый нативный хост окон (бывший Shell: WindowSystem + Glfw + один WindowInput)
+  Wgui            --> Actions, Json, Lattice        альтернативный Electron-хост (монтирует тот же /Actions, один PageInput)
   Theme, Units, ParamSettings, History, Serialization, Journal, Telemetry, Nodes, CLI, Graphics
 
-  Rgui            --> Actions, WindowManager.api, Machine.wgpu, Wgpu, Lattice
-                      цели: Rgui.api (header-only), Rgui.gpu (header-only), Rgui.ui, Rgui.core, Rgui
+  Rgui            --> WindowManager.api, Machine.wgpu, Wgpu, Lattice
+                      цели: Rgui.api (header-only), Rgui.gpu (header-only), Rgui.core, Rgui
   Rgui-dock       --> Rgui.api, Lattice             композитор с вертушками и &-ссылками (без Wgpu/WindowManager)
   Graphics-rgui   --> Rgui.api, Rgui.gpu, Graphics.core, Wgpu, Lattice
   Lattice-rgui    --> Rgui.api, Rgui.ui, Lattice    (Theme/Units/ParamSettings/Serialization/History — по договорённости)
@@ -59,7 +59,7 @@ Root
 │   ├── IconCatalog:icons                   action reload
 │   └── actions/params                      selected, selected_path, show_panel, open_panel, close_panel, screenshot
 │
-└── WindowManager [Host service]            единый нативный хост окон (WindowSystem + один общий EventInput)
+└── WindowManager [Host service]            единый нативный хост окон (WindowSystem + один общий WindowInput)
     ├── Window:main                         position, size, state, decorated=false; minimize, maximized, close
     │   ├── Slot<WindowAPI>:native          WindowManager::Glfw (только окно + takeEvents, без Keyboard/Mouse)
     │   └── Slot<FrameAPI>:frame            Rgui::Stage (или Graphics::WindowFrame без GUI)
@@ -85,7 +85,7 @@ Root
                     └── Panel:plot-1        view = Telemetry-rgui::Plot (перенесена без пересоздания узла)
 ```
 
-Если в `Startup.toml` вместо `WindowManager + Rgui` включён `Wgui`, он выступает единственным `ServiceLaunch::Host` и точно так же регистрирует свой один `EventInput` в `/Actions/binds`.
+Если в `Startup.toml` вместо `WindowManager + Rgui` включён `Wgui`, он выступает единственным `ServiceLaunch::Host` и точно так же регистрирует свой один `PageInput` в `/Actions/binds`.
 
 ## 3. Конфигурация (только штатная `Serialization` + TSV)
 
@@ -212,11 +212,11 @@ close = "&/Rgui/close_panel"
 
 ## 5. Ориентировочные C++ API-контракты
 
-### A. `Actions` — единый `EventInput` (`packages/actions/actions/EventInput.hpp`)
+### A. `WindowManager` — единый `WindowInput` (`packages/window-manager/window-manager/WindowInput.hpp`)
 
 ```cpp
 // ориентировочно
-class EventInput final : public InputAPI {
+class WindowInput final : public InputAPI {
 public:
     void beginFrame();                  // сбросить MouseDelta, MouseWheel, pressed/released
     void push(const WindowEvent& ev);   // W3C code → TriggerState; Focus(false) → releaseAll()
@@ -224,7 +224,7 @@ public:
 };
 ```
 
-Каждый хост (`WindowManager` или `Wgui`) держит **один** `EventInput` на все свои окна (устраняет дубли `GlfwKeyboard`/`GlfwMouse`/`PageInput` и баг суммирования `MousePos` двух окон). Внешние устройства (геймпад, SpaceMouse) подключаются отдельными пакетами `InputAPI`.
+`Actions` остаётся полностью абстрактным (`InputAPI`/`ActionRouter`, без понятий окон, мыши и клавиш). Каждый хост держит **один** адаптер на все свои окна (`WindowInput` в `WindowManager`, `PageInput` в `Wgui`), что устраняет per-window `GlfwKeyboard`/`GlfwMouse` и баг суммирования `MousePos` двух окон. Внешние устройства (геймпад, SpaceMouse) подключаются отдельными пакетами `InputAPI`.
 
 ### B. `WindowManager.api` (`WindowAPI.hpp`, `FrameAPI.hpp`)
 
@@ -381,5 +381,5 @@ public:
 
 - **Никаких зеркал дерева:** контролы (`ParamField`, `TableView`, `VirtualTree`) читают и пишут напрямую через `TreeView`, `ExportsView` и `Lattice::Table`; подписка хранит только dirty-флаг.
 - **Таблицы:** виртуализированный пул обычных RmlUi-строк поверх `Lattice::Table`, со штатными RCSS-стилями и теми же редакторами ячеек, что и для обычных экспортов.
-- **Темы (`ThemeSync`):** производные цвета `ThemeTokens` считаются один раз в C++ из `TextTheme`, исходники `.rcss` кэшируются в памяти (без парсинга `color-mix()` и перечитывания диска), скомпилированный `StyleSheetContainer` разделяется между всеми `Stage`.
+- **Темы (`ThemeSync`):** производные цвета `ThemeTokens` считаются один раз в C++ из `TextTheme`, исходники `.css` кэшируются в памяти (без парсинга `color-mix()` и перечитывания диска), скомпилированный `StyleSheetContainer` разделяется между всеми `Stage`.
 - **Каталоги (`LocaleCatalog`, `IconCatalog`):** загрузка на старте + явные действия `reload_*`, никакого `poll()` файловой системы в цикле кадров.

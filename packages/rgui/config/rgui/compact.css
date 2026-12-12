@@ -1,0 +1,13 @@
+.rgui-header { height: 24dp; padding: 0 6dp; }
+.rgui-bar-zone { gap: 4dp; }
+.rgui-panel { background-color: var(--bg); color: var(--text); padding: 6dp 8dp; }
+.rgui-section-title { color: var(--heading); font-weight: bold; font-size: 10dp; margin: 6dp 0 3dp 0; }
+.rgui-btn {
+    background-color: var(--bg-tertiary); border: 1dp var(--border); border-radius: var(--radius);
+    color: var(--text); padding: 2dp 6dp; cursor: pointer;
+}
+.rgui-btn:hover { border-color: var(--accent); background-color: var(--accent-dim); color: var(--accent-hover); }
+.rgui-input {
+    background-color: var(--bg-secondary); border: 1dp var(--border); border-radius: var(--radius);
+    color: var(--text); padding: 2dp 6dp;
+}

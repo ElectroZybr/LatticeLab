@@ -2,7 +2,7 @@
 
 #include <memory>
 
-#include "ViewAPI.hpp"
+#include <rgui/ViewAPI.hpp>
 
 namespace Rml {
 class EventListener;
@@ -10,7 +10,7 @@ class EventListener;
 
 namespace Rgui {
 
-/// Minimal standalone ViewAPI implementation (usable directly in Rgui/Window/content or in a dock tab).
+/// Minimal standalone ViewAPI implementation (usable directly in Rgui::Stage/content or in a dock tab).
 class WelcomeView final : public ViewAPI {
 public:
     WelcomeView();
@@ -18,7 +18,7 @@ public:
 
     std::string_view title() const override { return "Welcome"; }
     std::filesystem::path stylesheet() const override;
-    void mount(Rml::Element& container) override;
+    void mount(Rml::Element& container, PanelHost& host) override;
     void unmount() override;
 
 private:

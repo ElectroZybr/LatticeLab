@@ -5,7 +5,7 @@
 
 #include <glm/vec2.hpp>
 #include <webgpu/webgpu.h>
-#include <shell/WindowAPI.hpp>
+#include <window-manager/WindowAPI.hpp>
 #include <wgpu/Device.hpp>
 #include <wgpu/Resources.hpp>
 #include <wgpu/Surface.hpp>

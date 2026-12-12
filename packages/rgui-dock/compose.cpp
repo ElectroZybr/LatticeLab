@@ -1,15 +1,20 @@
 #include <string>
 
 #include <Lattice/Composition.hpp>
-#include <Lattice/kernel/MetaAccess.hpp>
-#include <Lattice/kernel/NodeSystem.hpp>
 #include <rgui/ViewAPI.hpp>
-#include <rguidock/Dock.hpp>
-#include <rguidock/Group.hpp>
-#include <rguidock/GroupBounds.hpp>
-#include <rguidock/Panel.hpp>
+#include <rgui-dock/Dock.hpp>
+#include <rgui-dock/Group.hpp>
+#include <rgui-dock/GroupBounds.hpp>
+#include <rgui-dock/Panel.hpp>
 
 namespace {
+
+std::string stripRootPrefix(std::string path) {
+    if (path == "Root") return "/";
+    if (path.starts_with("Root/")) return path.substr(4);
+    if (!path.empty() && path.front() != '/') path.insert(path.begin(), '/');
+    return path;
+}
 
 auto composePlaceholder(NodeBuild& node) {
     return node.construct<RguiDock::PlaceholderView, Rgui::ViewAPI>(std::string(node.name()));
@@ -44,83 +49,23 @@ auto composeGroup(NodeBuild& node) {
 
     auto exports = node.exports();
     group->activeExport = exports.find(node.id(), "active");
+    group->collapsedExport = exports.find(node.id(), "collapsed");
     for (int side = 0; side < 4; ++side) group->sideExports[side] = exports.find(node.id(), RguiDock::GroupSides[side]);
     return group;
 }
 
 void configureGroup(NodeConfigure node) {
     if (auto* group = node.self<RguiDock::Group>()) {
+        group->nodePath = stripRootPrefix(node.path());
         group->panels = node.children<RguiDock::Panel>();
         ++group->version;
     }
 }
 
 auto composeDock(NodeBuild& node) {
-    auto exports = node.exports();
-    auto& system = Lattice::Meta::system(node);
-    auto dock = node.construct<RguiDock::Dock, Rgui::ViewAPI>(exports);
-
-    auto setParam = [&](Lattice::NodeId owner, std::string_view name, Lattice::Value value) {
-        if (const auto id = exports.find(owner, name); id != Lattice::InvalidExportId)
-            (void)exports.set(exports.resolveExport(id), value);
-    };
-
-    // Default 3-group IDE layout wired with Lattice &-links:
-    // navigation (left) | workspace (top-right) / activity (bottom-right)
-    const auto navId = node.compose("Rgui-dock::Group", "navigation");
-    setParam(navId, "left", Lattice::Value{0.0});
-    setParam(navId, "top", Lattice::Value{0.0});
-    setParam(navId, "right", Lattice::Value{0.22});
-    setParam(navId, "bottom", Lattice::Value{1.0});
-    setParam(navId, "tabs", Lattice::Value{std::string("title")});
-    setParam(navId, "active", Lattice::Value{std::string("explorer")});
-    {
-        NodeBuild navNode{navId, system};
-        const auto p = navNode.compose("Rgui-dock::Panel", "explorer");
-        setParam(p, "title", Lattice::Value{std::string("Explorer")});
-        setParam(p, "view", Lattice::Value{std::string("Rgui-dock::Placeholder")});
-    }
-
-    const auto wsId = node.compose("Rgui-dock::Group", "workspace");
-    setParam(wsId, "top", Lattice::Value{0.0});
-    setParam(wsId, "right", Lattice::Value{1.0});
-    setParam(wsId, "bottom", Lattice::Value{0.72});
-    setParam(wsId, "tabs", Lattice::Value{std::string("standard")});
-    setParam(wsId, "active", Lattice::Value{std::string("welcome")});
-    {
-        NodeBuild wsNode{wsId, system};
-        const auto p1 = wsNode.compose("Rgui-dock::Panel", "welcome");
-        setParam(p1, "title", Lattice::Value{std::string("Welcome")});
-        setParam(p1, "view", Lattice::Value{std::string("Rgui::Welcome")});
-        const auto p2 = wsNode.compose("Rgui-dock::Panel", "scene");
-        setParam(p2, "title", Lattice::Value{std::string("Scene")});
-        setParam(p2, "view", Lattice::Value{std::string("Rgui-dock::Placeholder")});
-    }
-
-    const auto actId = node.compose("Rgui-dock::Group", "activity");
-    setParam(actId, "right", Lattice::Value{1.0});
-    setParam(actId, "bottom", Lattice::Value{1.0});
-    setParam(actId, "tabs", Lattice::Value{std::string("standard")});
-    setParam(actId, "active", Lattice::Value{std::string("output")});
-    {
-        NodeBuild actNode{actId, system};
-        const auto p = actNode.compose("Rgui-dock::Panel", "output");
-        setParam(p, "title", Lattice::Value{std::string("Output")});
-        setParam(p, "view", Lattice::Value{std::string("Rgui-dock::Placeholder")});
-    }
-
-    const auto navRight = exports.find(navId, "right");
-    const auto wsLeft = exports.find(wsId, "left");
-    const auto wsBottom = exports.find(wsId, "bottom");
-    const auto actLeft = exports.find(actId, "left");
-    const auto actTop = exports.find(actId, "top");
-    if (wsLeft != Lattice::InvalidExportId && navRight != Lattice::InvalidExportId)
-        (void)system.exports.follow(wsLeft, navRight, "&../Group:navigation/right");
-    if (actLeft != Lattice::InvalidExportId && navRight != Lattice::InvalidExportId)
-        (void)system.exports.follow(actLeft, navRight, "&../Group:navigation/right");
-    if (actTop != Lattice::InvalidExportId && wsBottom != Lattice::InvalidExportId)
-        (void)system.exports.follow(actTop, wsBottom, "&../Group:workspace/bottom");
-
+    auto dock = node.construct<RguiDock::Dock, Rgui::ViewAPI>(node.exports());
+    dock.param("snap_px", &RguiDock::Dock::snapPx).range(0.0, 64.0).unit("px");
+    dock.param("opaque_panels", &RguiDock::Dock::opaquePanels);
     return dock;
 }
 

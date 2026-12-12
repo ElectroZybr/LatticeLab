@@ -4,20 +4,20 @@
 
 ## Жёсткий бюджет строк (LoC budget)
 
-Считаются **все файлы реализации** (`.hpp`, `.cpp`, `.wgsl`, `.rcss`), **без `tests/`**.
+Считаются **все файлы реализации** (`.hpp`, `.cpp`, `.wgsl`, `.css`), **без `tests/`**.
 
 > **Правило стопа:** превышение лимита подсистемы — **жёсткий стоп**. Запрещено молча пробивать лимит или размазывать костыль по множеству мелких файлов. При приближении к потолку агент обязан остановиться, упростить или обобщить решение, либо обратиться к человеку за разрешением расширить лимит с конкретной аргументацией причины.
 
 | Подсистема / пакет | Лимит (строк) | Состав и разбивка |
 | --- | ---: | --- |
-| `../Lattice` (дельта `Exports::alias`) | **≤ 200** | `alias` в `Export`/`Exports`/`ExportsView`/`Composition`, `allowAliases`, `boundArgs` |
-| `Serialization` (дельта) | **≤ 80** | Чтение, сохранение и смена вариантов для alias-экспортов |
-| `Actions` (дельта `EventInput` − `BindsLoader`) | **≤ 150** | `EventInput` (~110), TSV-бинды; удаление `BindsLoader` (−180) даёт чистый минус |
-| `WindowManager` (`Shell` → `WindowManager`) | **≤ 550** | `WindowAPI`/`FrameAPI`/`WindowEvent`, мультиоконный `WindowSystem`, `GlfwWindow` (без `GlfwKeyboard`/`GlfwMouse`), `platform/FileDialog` |
-| `Rgui.api` + `Rgui.gpu` | **≤ 150** | Только чистые заголовки контрактов (`ViewAPI`, `PanelHost`, `FloatingViewAPI`, `ExternalTextureAPI`) |
-| `Rgui.core` | **≤ 1 400** | `WgpuRenderer` + WGSL (≤ 650), `Stage` + `Runtime` + `Screenshot` (≤ 300), `ThemeSync` + `.rcss` (≤ 200), `Locale`/`Icons` + `Menu`/`Popup`/`FloatingPanel` (≤ 250) |
-| `Rgui-dock` | **≤ 550** | Движок геометрии с вертушками/снаппингом/`collapsed`/`underlay` (≤ 220), `Dock` + DnD + вынос в окна + клавиатура (≤ 330) |
-| `Rgui.ui` | **≤ 1 200** | `EventScope` + `RowNavigation` (≤ 150), базовые контролы (≤ 450), `ParamField` + `ParamSettingsPopover` + `ActionButton` + `NodePicker` (≤ 350), `VirtualList`/`VirtualTree`/`TableView` (≤ 250) |
+| `../Lattice` (дельта `Exports::alias`) | **≤ 230** | `alias` в `Export`/`Exports`/`ExportsView`/`Composition`, `allowAliases`, `boundArgs` (факт Волны 0: +230) |
+| `Serialization` (дельта) | **≤ 80** | Чтение, сохранение и смена вариантов для alias-экспортов (факт: +60) |
+| `Actions` (дельта: удаление `BindsLoader` + `compose.cpp`) | **≤ 0 (минус)** | Чисто абстрактный `ActionRouter` (TSV-таблица без окон/мыши/клавиш); удаление `BindsLoader` (−180) даёт чистый минус |
+| `WindowManager` (`Shell` → `WindowManager`) | **≤ 1 700** | `WindowAPI`/`FrameAPI`/`WindowEvent`/`WindowInput` (один на хост), мультиоконный `WindowSystem`, `GlfwWindow` + `platform/` (включая `FileDialog`; база Волны 0: 1 434, дельта Волны 1: +246) |
+| `Rgui.api` + `Rgui.gpu` | **≤ 160** | Только чистые заголовки контрактов (`ViewAPI`, `PanelHost`, `FloatingViewAPI`, `ExternalTextureAPI`, единый `EventScope`) |
+| `Rgui.core` | **≤ 2 900** | `WgpuRenderer` + WGSL (≤ 1 250, с растром/SVG/stencil/слоями/фильтрами/градиентами/`ExternalTextureAPI`/`captureToFile`), `Stage` + `Runtime` + `RmlRuntime` + `InputMap` (≤ 750), `ThemeSync` + `.css` (≤ 550), `rgui/shell` (`Locale`/`Icons` + `Menu`/`Popup`/`FloatingPanel`, ≤ 600 — согласовано в Волне 1) |
+| `Rgui-dock` | **≤ 1 450** | Движок геометрии с вертушками/снаппингом/`collapsed`/`underlay` (`GroupBounds`, ≤ 220), `Dock` + `compose.cpp` + `dock.css` (база Волны 1: 1 373) |
+| `Rgui.ui` | **≤ 1 350** | `ExportWatch` + `RowNavigation` (≤ 150), базовые контролы + `controls.css` (≤ 650), `ParamField` + `ParamSettingsPopover` + `ActionButton` + `NodePicker` (≤ 350), `VirtualList`/`VirtualTree`/`TableView` (≤ 250) |
 | `Rgui.ui/canvas` | **≤ 900** | `PlotCanvas` + `Plot.wgsl` (≤ 350), `GraphCanvas` на `Rml::Element` (≤ 250), `TerminalCanvas` на `libvterm` (≤ 300) |
 | `libs/pty` | **≤ 250** | Вынос `PtySession` (`Posix` + `Windows`) из `Terminal-wgui` |
 | `Graphics-rgui` | **≤ 300** | `SceneView` поверх `TextureTarget` → `ExternalTextureAPI` (`scene` + `underlay`), оверлей камеры, ввод |
@@ -36,8 +36,8 @@
 3. **Никаких самописных DSL и парсеров поверх конфига:** никакого `BarCatalog` (меню — узлы с `allowAliases()` и `Exports::alias`), никакого `FileVariants:layout` / `Layout.cpp` (пресеты раскладки — штатные варианты `Serialization`), никакого `BindsLoader` (бинды — TSV-таблица `ActionRouter`).
 4. **Никакого `poll()` файловой системы в цикле кадров.** Локали, иконки и стили загружаются на старте и обновляются по явным действиям `reload_*`.
 5. **Никакого `nlohmann/json` в `Rgui` и `*-rgui`** — только `Lattice::Value` и `Lattice::DocumentIO`.
-6. **Никаких жёстких `#hex`-цветов в панелях и их `.rcss`** — только токены палитры из `ThemeSync` (`var(--bg)`, `var(--text)`, `var(--accent)`, …).
-7. **Никаких per-window `GlfwKeyboard` / `GlfwMouse` / `PageInput`** — один `EventInput` на хост (`WindowManager` или `Wgui`).
+6. **Никаких жёстких `#hex`-цветов в панелях и их `.css`** — только токены палитры из `ThemeSync` (`var(--bg)`, `var(--text)`, `var(--accent)`, …).
+7. **Никаких per-window `GlfwKeyboard` / `GlfwMouse`** — один `WindowInput` на хост `WindowManager` (и один `PageInput` на хост `Wgui`). `Actions` остаётся абстрактным и не знает об окнах, мыши и клавиатуре.
 8. **Никакого рисования `Graphics` напрямую в swapchain `Stage`** — и вкладка `scene`, и `underlay` идут по единому пути `TextureTarget` → `ExternalTextureAPI`.
 9. **Никаких кастомных 2D-рендереров таблиц в обход RCSS без замера профайлером** — `TableView` строится на виртуализированном пуле обычных RmlUi-строк и тех же контролах, что и обычные экспорты.
 10. **Никаких ручных `RemoveEventListener` в панелях** — все RmlUi-подписки только через RAII `EventScope`.

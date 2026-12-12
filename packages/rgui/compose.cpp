@@ -1,62 +1,72 @@
-#include <filesystem>
+#include <optional>
 #include <string>
-#include <vector>
 
 #include <Lattice/Composition.hpp>
-#include <actions/ActionRouter.hpp>
-#include <actions/BindsLoader.hpp>
-#include <actions/InputTargetAPI.hpp>
 #include <lattice-tools/Document.hpp>
-#include <lattice-tools/FileVariants.hpp>
+#include <lattice-tools/Exception.hpp>
 #include <machinewgpu/GpuDevice.hpp>
-#include <rgui/Host.hpp>
+#include <rgui/ExternalTextureAPI.hpp>
+#include <rgui/Runtime.hpp>
 #include <rgui/Stage.hpp>
 #include <rgui/ViewAPI.hpp>
 #include <rgui/WelcomeView.hpp>
-#include <shell/WindowAPI.hpp>
+#include <rgui/shell/Shell.hpp>
+#include <window-manager/FrameAPI.hpp>
+#include <window-manager/WindowAPI.hpp>
 
 namespace {
 
-auto composeWindow(NodeBuild& node) {
+auto composeStage(NodeBuild& node) {
     auto gpu = node.mount<Machine::GpuDevice>();
-    auto host = node.owner<Rgui::Host>();
-    node.addSlot<WindowAPI>("native");
-    node.addSlot<Rgui::ViewAPI>("content");
+    auto runtime = node.mount<Rgui::Runtime>();
     auto native = node.require<WindowAPI>("native");
-    auto stage = node.construct<Rgui::Stage>(gpu->device(), *native.get(), host->renderer(), host->session(),
-                                             std::string(node.name()));
+    node.addSlot<Rgui::ViewAPI>("content");
+    auto stage = node.construct<Rgui::Stage, FrameAPI>(gpu->device(), native, runtime->renderer(), runtime->session(),
+                                                       std::string(node.name()), &runtime->theme(),
+                                                       &runtime->textureRevision(), runtime.get());
+    stage->setShellServices(Rgui::ShellServices{
+        .exports = node.exports(),
+        .tree = node.tree(),
+        .locales = &runtime->locales(),
+        .icons = &runtime->icons(),
+    });
     stage.param(
         "header", [](const Rgui::Stage& self) { return self.header(); },
         [](Rgui::Stage& self, const bool& enabled) {
             self.setHeader(enabled);
             return Lattice::ParamResult{};
         });
-    stage.param(
-        "fullscreen", [](const Rgui::Stage& self) { return self.native().fullscreen(); },
-        [](Rgui::Stage& self, const bool& enabled) {
-            self.native().setFullscreen(enabled);
-            return Lattice::ParamResult{};
-        });
-    stage.param(
-        "maximized", [](const Rgui::Stage& self) { return self.native().maximized(); },
-        [](Rgui::Stage& self, const bool& enabled) {
-            self.native().setMaximized(enabled);
-            return Lattice::ParamResult{};
-        });
+    stage.param("tick_ms", [](const Rgui::Stage& self) { return self.metrics().tickMs; });
+    stage.param("frame_ms", [](const Rgui::Stage& self) { return self.metrics().frameMs; });
+    stage.param("peak_ms", [](const Rgui::Stage& self) { return self.metrics().peakMs; });
     return stage;
 }
 
-void configureWindow(NodeConfigure node) {
+void configureStage(NodeConfigure node) {
     if (auto* stage = node.self<Rgui::Stage>()) stage->setContent(node.find<Rgui::ViewAPI>("content"));
 }
 
 auto composeWelcome(NodeBuild& node) { return node.construct<Rgui::WelcomeView, Rgui::ViewAPI>(); }
 
+auto composeExportGroup(NodeBuild& node) {
+    node.allowAliases();
+    return node.construct<Rgui::ExportGroup>();
+}
+
+void takeScreenshot(Rgui::Runtime& rt, const std::string& path, std::optional<std::string> target,
+                    std::optional<std::string> rect) {
+    auto* stage = rt.primaryStage();
+    if (!stage) throw Lattice::Exception<Rgui::Runtime>("no active Rgui stage for screenshot");
+    stage->screenshot(path, target ? std::optional<std::string_view>(*target) : std::nullopt,
+                      rect ? std::optional<std::string_view>(*rect) : std::nullopt);
+}
+
 } // namespace
 
 constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<Rgui::Stage, composeWindow>("Window", configureWindow),
+    Lattice::implementation<FrameAPI, composeStage>("Frame", configureStage),
     Lattice::implementation<Rgui::ViewAPI, composeWelcome>("Welcome"),
+    Lattice::implementation<Rgui::ExportGroup, composeExportGroup>("Group"),
 };
 
 extern "C" constinit const Lattice::Package lattice_package{
@@ -72,33 +82,32 @@ extern "C" constinit const Lattice::Package lattice_package{
 };
 
 extern "C" void compose(NodeBuild root) {
-    auto io = root.mount<Lattice::DocumentIO>();
     auto gpu = root.mount<Machine::GpuDevice>();
+    Lattice::DocumentIO* io = nullptr;
+    try {
+        io = root.focus<Lattice::DocumentIO>().get();
+    } catch (const std::exception&) {}
+    auto runtime = root.constructShared<Rgui::Runtime, Rgui::ExternalTextureAPI>(gpu->device(), io);
+    runtime->theme().bind(root.tree(), root.exports(), root.tree().root(root.id()));
 
-    auto router = root.emplace<ActionRouter, Lattice::Table>("router", root.exports(), root.id());
-    Lattice::exportTable(router);
-    router.action("add", &ActionRouter::add, {"verb", "triggers", "mode", "op", "delta"});
-    router.action("edit", &ActionRouter::edit, {"verb", "triggers", "mode", "op", "delta"});
-    router.action("remove", &ActionRouter::remove, {"verb"});
-
-    auto binds = root.emplace<BindsLoader>("bindsLoader", router, io);
-    binds.action("load", &BindsLoader::loadFile, {"path"});
-    auto bindsVariants = root.emplace<Lattice::FileVariants>(
-        "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
-        [loader = binds.get()](const std::filesystem::path& file) { return loader->loadPreset(file); },
-        Lattice::FileVariants::Editing{[loader = binds.get()] { return loader->capture(); },
-                                       [target = router.get()] { return target->changes(); }});
-    Lattice::exportFileVariants(bindsVariants);
-
-    auto host = root.construct<Rgui::Host>(gpu->device(), router);
-    host.service(&Rgui::Host::run, &Rgui::Host::requestStop, ServiceLaunch::Host);
-
-    root.compose("Rgui::Window", "main");
-}
-
-extern "C" void configure(NodeConfigure root) {
-    root.require<ActionRouter>("router").setTarget(root.focusId<InputTargetAPI>());
-    auto* host = root.self<Rgui::Host>();
-    host->setStages(root.collect<Rgui::Stage>());
-    host->setInputs(root.collect<InputAPI>());
+    runtime.param("selected", &Rgui::Runtime::selected);
+    runtime.param(
+        "locale", [](const Rgui::Runtime& self) { return self.locales().current(); },
+        [](Rgui::Runtime& self, const std::string& code) { return self.locales().select(code); });
+    runtime.action("reload_icons", [](Rgui::Runtime& self) { self.icons().reload(); });
+    runtime.action("reload_locales", [](Rgui::Runtime& self) { self.locales().reload(); });
+    runtime.action<std::string, std::optional<std::string>, std::optional<std::string>>(
+        "screenshot",
+        [](Rgui::Runtime& self, const std::string& path, std::optional<std::string> target,
+           std::optional<std::string> rect) { takeScreenshot(self, path, std::move(target), std::move(rect)); },
+        {"path", "target", "rect"});
+    runtime.action<std::string>("show_panel",
+                                [](Rgui::Runtime& self, const std::string& name) { self.selected = name; }, {"panel"});
+    runtime.action<std::string>("open_panel",
+                                [](Rgui::Runtime& self, const std::string& name) { self.selected = name; }, {"panel"});
+    runtime.action<std::string>("close_panel",
+                                [](Rgui::Runtime& self, const std::string& name) {
+                                    if (self.selected == name) self.selected.clear();
+                                },
+                                {"panel"});
 }

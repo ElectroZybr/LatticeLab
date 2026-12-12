@@ -1,5 +1,5 @@
 [Packages.Package]
-Shell = { enabled = false }
+WindowManager = { enabled = false }
 
 [Startup]
 branches = [
@@ -14,9 +14,10 @@ branches = [
     "ClassicMD.Universe1",
     "Graphics.main",
     "Capture",
+    "Actions",
     "Wgui",
     "Journal-wgui",
-    "Shell",
+    "WindowManager",
     "CLI",
     "Nodes-cli",
     "CLI-wgui",

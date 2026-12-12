@@ -1,0 +1,33 @@
+verb	triggers	mode	op	delta
+cut	Mod+KeyX	press	action	0
+copy	Mod+KeyC	press	action	0
+paste	Mod+KeyV	press	action	0
+select_all	Mod+KeyA	press	action	0
+copy_path	Mod+Shift+KeyC	press	action	0
+paste_link	Mod+Shift+KeyV	press	action	0
+focus_left	Alt+ArrowLeft	press	action	0
+focus_right	Alt+ArrowRight	press	action	0
+focus_up	Alt+ArrowUp	press	action	0
+focus_down	Alt+ArrowDown	press	action	0
+focus_next_panel	F6	press	action	0
+focus_prev_panel	Shift+F6	press	action	0
+next_tab	Mod+PageDown	press	action	0
+prev_tab	Mod+PageUp	press	action	0
+focus_search	Mod+KeyF	press	action	0
+ui_zoom_in	Mod+Equal, Mod+NumpadAdd	press	action	0
+ui_zoom_out	Mod+Minus, Mod+NumpadSubtract	press	action	0
+ui_zoom_reset	Mod+Digit0, Mod+Numpad0	press	action	0
+ui_zoom	Mod+MouseWheel	press	axis	0
+undo	Mod+KeyZ	press	action	0
+redo	Mod+Shift+KeyZ	press	action	0
+quit	Mod+KeyQ	press	action	0
+forward	KeyW	hold	action	0
+backward	KeyS	hold	action	0
+left	KeyA	hold	action	0
+right	KeyD	hold	action	0
+up	KeyE	hold	action	0
+down	KeyQ	hold	action	0
+look	MouseDelta+MouseLeft	press	axis2	0
+pan	MouseDelta+MouseMiddle	press	axis2	0
+zoom	MouseWheel	press	axis	0
+cursor	MousePos	press	axis2	0

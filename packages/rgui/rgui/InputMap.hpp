@@ -4,7 +4,7 @@
 #include <string_view>
 
 #include <RmlUi/Core/Input.h>
-#include <shell/WindowEvent.hpp>
+#include <window-manager/WindowEvent.hpp>
 
 namespace Rgui {
 

@@ -1,0 +1,12 @@
+[meta]
+name = "Русский"
+fallback = "en"
+
+[messages]
+"menu.file" = "Файл"
+"menu.view" = "Вид"
+"menu.tools" = "Инструменты"
+"window.minimize" = "Свернуть"
+"window.maximize" = "Развернуть"
+"window.close" = "Закрыть"
+"floating.reset" = "Вернуть к якорю"

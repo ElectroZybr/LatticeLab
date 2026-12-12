@@ -1,8 +1,9 @@
 #include <Lattice/Composition.hpp>
 #include <Lattice/kernel/MetaAccess.hpp>
 #include <Lattice/kernel/TreeView.hpp>
-#include <actions/BindsLoader.hpp>
+#include <actions/ActionRouter.hpp>
 #include <actions/InputTargetAPI.hpp>
+#include <wgui/PageInput.hpp>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -14,7 +15,6 @@
 #include <stdexcept>
 #include <unordered_set>
 #include <wgui/Bridge.hpp>
-#include <wgui/PageInput.hpp>
 #include <wgui/Panel.hpp>
 #include <wgui/Workspace.hpp>
 
@@ -123,28 +123,14 @@ extern "C" constinit const Lattice::Package lattice_package{
     .license = "MIT",
     .homepage = "https://latticelab.dev",
     .version = {0, 1, 0},
+    .dependencies = {{.id = "Actions", .min = {1, 0, 0}}},
     .implementations = implementations,
 };
 
 extern "C" void compose(NodeBuild root) {
     auto io = root.mount<Lattice::DocumentIO>();
-
-    // The page's keys and mouse drive the exports through the binds, as in the window of Shell.
-    auto router = root.emplace<ActionRouter, Lattice::Table>("router", root.exports(), root.id());
-    Lattice::exportTable(router);
-    router.action("add", &ActionRouter::add, {"verb", "triggers", "mode", "op", "delta"});
-    router.action("edit", &ActionRouter::edit, {"verb", "triggers", "mode", "op", "delta"});
-    router.action("remove", &ActionRouter::remove, {"verb"});
-
+    auto router = root.mount<ActionRouter>();
     auto input = root.emplace<Wgui::PageInput, InputAPI>("input");
-    auto binds = root.emplace<BindsLoader>("bindsLoader", router, io);
-    binds.action("load", &BindsLoader::loadFile, {"path"});
-    auto bindsVariants = root.emplace<Lattice::FileVariants>(
-        "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
-        [loader = binds.get()](const std::filesystem::path& file) { return loader->loadPreset(file); },
-        Lattice::FileVariants::Editing{[loader = binds.get()] { return loader->capture(); },
-                                       [target = router.get()] { return target->changes(); }});
-    Lattice::exportFileVariants(bindsVariants);
 
     auto bridge = root.emplace<Wgui::Bridge>("bridge", Lattice::Meta::system(root), root.id(), router, input);
     bridge->useLocales(*io.get());
@@ -275,5 +261,8 @@ extern "C" void configure(NodeConfigure root) {
     try {
         target = root.focusId<InputTargetAPI>();
     } catch (const std::exception&) {}
-    root.require<ActionRouter>("router").setTarget(target == Lattice::InvalidNodeId ? root.id() : target);
+    try {
+        if (auto* router = root.focus<ActionRouter>())
+            router->setTarget(target == Lattice::InvalidNodeId ? root.id() : target);
+    } catch (const std::exception&) {}
 }

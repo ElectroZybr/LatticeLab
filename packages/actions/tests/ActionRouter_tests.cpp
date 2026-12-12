@@ -8,7 +8,6 @@
 #include <Lattice/Composition.hpp>
 #include <Lattice/kernel/Context.hpp>
 #include <actions/ActionRouter.hpp>
-#include <actions/BindsLoader.hpp>
 
 using namespace Lattice;
 
@@ -249,59 +248,65 @@ TEST(Actions_tableContractAndExports, Lattice::Fixture) {
     runtime.nodes.ops.destroyBranch(rootId);
 }
 
-TEST(Actions_presetRoundTripAndChanges, Lattice::Fixture) {
-    struct MemoryIO final : DocumentIO {
-        mutable std::unordered_map<std::string, Document> files;
-        Document read(const std::filesystem::path& p) const override { return files.at(p.string()); }
-        void write(const std::filesystem::path& p, const Document& d) const override { files[p.string()] = d; }
-        bool supports(const std::filesystem::path&) const override { return true; }
-    } io;
-
-    io.files["standard.toml"] = Document{Object{{"binds", Object{
-                                                              {"copy", ""},
-                                                              {"quit", Array{"Mod+KeyQ", "release"}},
-                                                              {"flag", Array{"KeyT", "toggle"}},
-                                                              {"boost", Object{{"add", Array{"KeyB", 0.5, "hold"}}}},
-                                                              {"slow", Object{{"sub", Array{"KeyN", 0.25}}}},
-                                                              {"look", Array{"MouseDelta+MouseLeft", "axis2"}},
-                                                              {"zoom", Array{"MouseWheel", "axis"}},
-                                                          }}}};
-    io.files["broken.toml"] = Document{Object{{"binds", Object{{"quit", "Mod+"}}}}};
-
+TEST(Actions_tableTsvRowOrder, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
     {
         ::NodeBuild root{rootId, runtime.nodes};
-        ActionRouter router{root.exports(), rootId};
-        BindsLoader binds{router, io};
+        int quitFired = 0;
+        int forwardCount = 0;
+        glm::vec2 look{};
+        double zoom = 0.0;
+        root.globalAction("quit", [&] { ++quitFired; });
+        root.globalAction("forward", [&] { ++forwardCount; });
+        root.globalParam("look", look);
+        root.globalParam("zoom", zoom);
 
-        REQUIRE((binds.loadPreset("standard.toml")), "valid preset loads");
-        REQUIRE((router.changes() == 0), "preset load resets change counter");
-        REQUIRE((!binds.loadPreset("broken.toml")), "invalid preset fails cleanly");
-        REQUIRE((router.findBind("quit") && router.findBind("quit")->triggers == "Mod+KeyQ"),
-                "failed preset preserves existing binds");
+        struct AxisInput final : InputAPI {
+            TriggerRegistry* triggers = nullptr;
+            std::set<std::string> held;
+            double wheelVal = 0.0;
+            glm::vec2 deltaVal{};
+            void registerTriggers(TriggerRegistry& t) override {
+                triggers = &t;
+                t.create({.name = "Axis1", .kind = InputKind::Axis}, "Axis1");
+                t.create({.name = "Axis2", .kind = InputKind::Axis2}, "Axis2");
+            }
+            bool down(TriggerId id) const override {
+                for (const auto& n : held)
+                    if (triggers->find(n) == id) return true;
+                return false;
+            }
+            bool pressed(TriggerId) const override { return false; }
+            bool released(TriggerId) const override { return false; }
+            double axis(TriggerId id) const override { return triggers->find("Axis1") == id ? wheelVal : 0.0; }
+            glm::vec2 axis2(TriggerId id) const override {
+                return triggers->find("Axis2") == id ? deltaVal : glm::vec2{};
+            }
+        } input;
 
-        REQUIRE((router.setTriggers("copy", "Mod+KeyC") && router.changes() == 1), "editing increments changes");
-        io.write("saved.toml", binds.capture());
+        ActionRouter router{root.exports(), rootId, {&input}};
 
-        ActionRouter reloaded{root.exports(), rootId};
-        BindsLoader reloadedLoader{reloaded, io};
-        REQUIRE((reloadedLoader.loadPreset("saved.toml")), "captured document reloads cleanly");
-        REQUIRE((reloaded.findBind("copy") && reloaded.findBind("copy")->triggers == "Mod+KeyC"),
-                "edited trigger round-trips");
-        REQUIRE((reloaded.findBind("quit") && reloaded.findBind("quit")->mode == ActionMode::OnRelease),
-                "mode round-trips");
-        REQUIRE((reloaded.findBind("flag") && reloaded.findBind("flag")->target == Target::Toggle),
-                "toggle target round-trips");
-        REQUIRE((reloaded.findBind("boost") && reloaded.findBind("boost")->target == Target::Add &&
-                 reloaded.findBind("boost")->delta == 0.5 && reloaded.findBind("boost")->mode == ActionMode::OnHold),
-                "add delta and hold mode round-trip");
-        REQUIRE((reloaded.findBind("slow") && reloaded.findBind("slow")->target == Target::Add &&
-                 reloaded.findBind("slow")->delta == -0.25),
-                "sub delta round-trips");
-        REQUIRE((reloaded.findBind("look") && reloaded.findBind("look")->target == Target::Axis2 &&
-                 reloaded.findBind("zoom") && reloaded.findBind("zoom")->target == Target::Axis),
-                "axis targets round-trip");
+        // Simulate TSV table row writes left-to-right (verb -> triggers -> mode -> op -> delta).
+        router.resize(4);
+        auto writeRow = [&](size_t r, std::string verb, std::string trig, std::string mode, std::string op, double d) {
+            router.set(0, r, Value{std::move(verb)});
+            router.set(1, r, Value{std::move(trig)});
+            router.set(2, r, Value{std::move(mode)});
+            router.set(3, r, Value{std::move(op)});
+            router.set(4, r, Value{d});
+        };
+        writeRow(0, "quit", "Mod+BtnQ", "press", "action", 0.0);
+        writeRow(1, "forward", "BtnW", "hold", "action", 0.0);
+        writeRow(2, "look", "Axis2+BtnL", "press", "axis2", 0.0);
+        writeRow(3, "zoom", "Axis1", "press", "axis", 0.0);
+
+        input.held = {"BtnW", "Mod", "BtnQ", "BtnL"};
+        input.deltaVal = {4.f, 6.f};
+        input.wheelVal = 2.0;
+        router.tick();
+        REQUIRE((quitFired == 1 && forwardCount == 1 && look == glm::vec2(4, 6) && zoom == 2.0),
+                "TSV row order drives action, hold, axis2 and axis bindings");
     }
     runtime.nodes.ops.destroyBranch(rootId);
 }

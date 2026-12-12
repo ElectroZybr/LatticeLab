@@ -603,8 +603,34 @@ void Serializer::onMutation(const MutationEvent& event) {
     if (!applying_) ++revision_;
 }
 
+/// `&name` or `["&name", arg1, ...]`: an alias spec to another export.
+bool parseAliasSpec(const Value& value, std::string& target, std::vector<Value>& boundArgs) {
+    boundArgs.clear();
+    if (isLink(value)) {
+        target = value.require<std::string>().substr(1);
+        return true;
+    }
+    if (value.is<Array>()) {
+        const auto& arr = value.require<Array>();
+        if (!arr.empty() && isLink(arr[0])) {
+            target = arr[0].require<std::string>().substr(1);
+            for (size_t i = 1; i < arr.size(); ++i) boundArgs.push_back(copy(arr[i]));
+            return true;
+        }
+    }
+    return false;
+}
+
 Value Serializer::saved(ExportId id) const {
-    if (const auto* link = ExportsView{nodes_}.link(id)) return Value{"&" + link->name};
+    if (const auto* link = ExportsView{nodes_}.link(id)) {
+        if (!link->boundArgs.empty()) {
+            Array arr;
+            arr.emplace_back("&" + link->name);
+            for (const auto& arg : link->boundArgs) arr.push_back(copy(arg));
+            return Value{std::move(arr)};
+        }
+        return Value{"&" + link->name};
+    }
     Value value = copy(nodes_.exports.value(id));
     if (isLink(value)) return Value{"\\" + value.get<std::string>()}; // a literal `&`, not a link
     return value;
@@ -612,6 +638,14 @@ Value Serializer::saved(ExportId id) const {
 
 ParamResult Serializer::write(ExportId id, const Value& value) {
     const ExportsView exports{nodes_};
+    if (exports.isAlias(id)) {
+        std::string target;
+        std::vector<Value> boundArgs;
+        if (parseAliasSpec(value, target, boundArgs)) {
+            const auto* entry = nodes_.exports.get(id);
+            return exports.addAlias(entry->owner, entry->name, target, boundArgs);
+        }
+    }
     const auto* settings = recordedRange(value);
     if (!settings) return exports.set(nodes_.exports.resolve(id), value);
     const auto current = nodes_.exports.value(id);
@@ -2291,18 +2325,44 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
         instances(owner, childType, name, *branch, path, scope);
     }
     // A choice among children (cameras of a scene) appears with its second candidate, built just above.
-    for (const auto& name : late)
-        if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId)
+    for (const auto& name : late) {
+        if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId) {
             choices.emplace_back(name, id);
-        else
-            warn(std::format("'{}' names no parameter, branch or type{}: skipped", join(keys, name),
-                             where(scope, join(keys, name))));
+            continue;
+        }
+        const auto path = join(keys, name);
+        if (nodes_.exports.allowsAliases(owner)) {
+            std::string target;
+            std::vector<Value> boundArgs;
+            if (parseAliasSpec(config.at(name), target, boundArgs)) {
+                const auto result = ExportsView{nodes_}.addAlias(owner, name, target, boundArgs);
+                if (!result && result.rejection().code == ParamError::Link) {
+                    if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId)
+                        scope.links.insert_or_assign(id, Waiting{id, copy(config.at(name)), path, where(scope, path)});
+                } else if (!result) {
+                    warn(std::format("'{}' not applied{}: {}", path, where(scope, path), result.rejection().message));
+                }
+                continue;
+            }
+        }
+        warn(std::format("'{}' names no parameter, branch or type{}: skipped", path, where(scope, path)));
+    }
     for (const auto& [name, id] : choices) param(owner, id, name, config.at(name), keys, scope);
 }
 
 void Serializer::param(NodeId owner, ExportId id, const std::string& name, const Value& supplied,
                        const std::string& keys, const Scope& scope) {
     const auto path = join(keys, name);
+    if (nodes_.exports.isAlias(id)) {
+        if (id >= scope.since.exports) {
+            const auto result = write(id, supplied);
+            if (!result && result.rejection().code == ParamError::Link)
+                scope.links.insert_or_assign(id, Waiting{id, copy(supplied), path, where(scope, path)});
+            else if (!result)
+                warn(std::format("'{}' not applied{}: {}", path, where(scope, path), result.rejection().message));
+        }
+        return;
+    }
     if (nodes_.exports.get(id)->kind != ExportKind::Param) {
         warn(std::format("'{}' is an action, not a parameter{}: skipped", path, where(scope, path)));
         return;

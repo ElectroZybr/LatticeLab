@@ -22,7 +22,7 @@
 #include <graphics/Viewport.hpp>
 #include <machine/CpuDevice.hpp>
 #include <machinewgpu/GpuDevice.hpp>
-#include <shell/WindowAPI.hpp>
+#include <window-manager/WindowAPI.hpp>
 #include <data/FieldInput.hpp>
 #include <format>
 #include <transfer/Input.hpp>
@@ -232,7 +232,7 @@ void configureViewport(NodeConfigure node) {
 // The frame of a window (the shell's `window`): owns a viewport over the mounted scene.
 auto composeWindow(NodeBuild& node) {
     auto gpu = node.mount<Machine::GpuDevice>();
-    auto window = node.require<WindowAPI>("window");
+    auto window = node.require<WindowAPI>("native");
     node.compose("Graphics::Viewport", "viewport");
 
     auto render =

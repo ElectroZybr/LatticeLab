@@ -2,12 +2,18 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <Lattice/Composition.hpp>
+#include <Lattice/kernel/Context.hpp>
+#include <array>
 #include <lattice-test/Tests.hpp>
+#include <rgui/ViewAPI.hpp>
 #include <rgui/InputMap.hpp>
 #include <rgui/RmlRuntime.hpp>
-#include <rgui/ViewAPI.hpp>
+#include <rgui/ThemeStyle.hpp>
 #include <rgui/WelcomeView.hpp>
 #include <rgui/WgpuRenderer.hpp>
+#include <rgui/shell/Shell.hpp>
+#include <rgui/ui/controls/Controls.hpp>
 #include <unordered_set>
 #include <vector>
 #include <wgpu/CommandList.hpp>
@@ -68,16 +74,17 @@ TEST(Rgui_RendersDocumentToOffscreenTextureCleanly, Lattice::Fixture) {
 
         Rml::Context* ctx = Rml::CreateContext("test", Rml::Vector2i(width, height));
         REQUIRE(ctx != nullptr);
-        const auto docPath = Rgui::RmlSession::resolveAsset("window.rml");
+        const auto docPath = Rgui::RmlSession::resolveConfig("window.html");
         Rml::ElementDocument* doc = ctx->LoadDocument(docPath.string());
         REQUIRE(doc != nullptr);
-        Rgui::attachStylesheet(*doc, Rgui::RmlSession::resolveAsset("base.rcss"));
+        Rgui::attachStylesheet(*doc, Rgui::RmlSession::resolveConfig("base.css"));
         Rml::Element* content = doc->GetElementById("rgui-content");
         REQUIRE(content != nullptr);
 
+        Rgui::PanelHost host;
         Rgui::WelcomeView welcome;
         Rgui::attachStylesheet(*content, welcome.stylesheet());
-        welcome.mount(*content);
+        welcome.mount(*content, host);
         doc->Show();
         ctx->Update();
         renderer.renderFrame(target.view(), Wgpu::TextureFormat::RGBA8Unorm, width, height, *ctx);
@@ -142,4 +149,130 @@ TEST(Rgui_InputMapCoversKeysModsAndCursors, Lattice::Fixture) {
     CHECK(Rgui::toWindowCursor("ew-resize") == WindowCursor::ResizeEW);
     CHECK(Rgui::toWindowCursor("ns-resize") == WindowCursor::ResizeNS);
     CHECK(Rgui::toWindowCursor("default") == WindowCursor::Arrow);
+}
+
+TEST(Rgui_Gate1RepresentativeFrameScreenshot, Lattice::Fixture) {
+    Wgpu::Instance instance;
+    Wgpu::Device device(instance);
+    const uint64_t initialErrors = Wgpu::errorCount();
+    const size_t initialResources = device.resources().size();
+
+    constexpr int width = 960;
+    constexpr int height = 540;
+    const char* envOut = std::getenv("RGUI_GATE1_SHOT");
+    const std::filesystem::path outPath =
+        (envOut && *envOut) ? std::filesystem::path(envOut)
+                            : (std::filesystem::current_path() / "build" / "test_tmp" / "gate1_shot.png");
+
+    {
+        Rgui::WgpuRenderer renderer(device);
+        Rgui::RmlSession session(&renderer);
+        Rgui::IconCatalog icons;
+        renderer.setIconResolver([&](std::string_view name) -> std::optional<std::string> {
+            auto src = icons.sourceFor(name);
+            return src.empty() ? std::nullopt : std::optional{std::move(src)};
+        });
+
+        Lattice::Context lctx;
+        const auto rootId = lctx.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
+        ::NodeBuild root{rootId, lctx.nodes};
+        bool enabled = true;
+        std::string mode = "Standard";
+        double value = 42.0;
+        std::string color = "#42b883 bold";
+        root.param("enabled", enabled);
+        root.param("mode", mode).choices({"Standard", "Compact", "Custom"});
+        root.param("value", value).range(0.0, 100.0);
+        root.param("color", color);
+        root.action("save", [] {});
+        root.action("settings", [] {});
+
+        auto bar = root.branch("bar");
+        auto leftZone = bar.branch("left");
+        leftZone.allowAliases();
+        auto fileMenu = leftZone.branch("File");
+        fileMenu.allowAliases();
+        (void)root.exports().addAlias(fileMenu.id(), "save", "/save");
+        (void)root.exports().addAlias(fileMenu.id(), "settings", "/settings");
+
+        Rml::Context* ctx = Rml::CreateContext("gate1-shot", Rml::Vector2i(width, height));
+        REQUIRE(ctx != nullptr);
+        Rml::ElementDocument* doc = ctx->LoadDocument(Rgui::RmlSession::resolveConfig("window.html").string());
+        REQUIRE(doc != nullptr);
+
+        Rgui::ThemeSync theme;
+        const auto sheets = theme.buildSheetList(std::array<std::filesystem::path, 2>{
+            Rgui::RmlSession::resolveConfig("shell.css"), Rgui::Ui::controlsStylesheet()});
+        if (auto sheet = theme.sharedStylesheet(sheets)) doc->SetStyleSheetContainer(std::move(sheet));
+
+        if (auto* hdr = doc->GetElementById("rgui-header")) hdr->SetClass("hidden", false);
+        Rgui::PanelHost host;
+        Rgui::MenuRenderer menu({.exports = root.exports(), .tree = root.tree(), .icons = &icons}, host);
+        if (auto* hdrLeft = doc->GetElementById("rgui-header-left")) menu.mountBar(*hdrLeft, bar.id());
+
+        Rgui::Ui::EventScope scope;
+        if (auto* content = doc->GetElementById("rgui-content")) {
+            content->SetInnerRML(
+                "<div style='display:flex;flex-direction:row;gap:12dp;padding:12dp;width:100%;height:100%;'>"
+                "<div id='nav' style='width:220dp;background-color:#1b1b1f;border:1dp #2f333a;border-radius:5dp;"
+                "padding:10dp;display:flex;flex-direction:column;gap:8dp;'>"
+                "<div style='font-size:15dp;'>Навигация</div>"
+                "<div id='nav-icons' style='display:flex;flex-direction:row;gap:8dp;align-items:center;'></div>"
+                "</div>"
+                "<div id='panel' style='flex:1;background-color:#1b1b1f;border:1dp #2f333a;border-radius:5dp;"
+                "padding:12dp;display:flex;flex-direction:column;gap:10dp;'>"
+                "<div style='font-size:16dp;'>Контролы Rgui.ui — Привет, LatticeLab!</div>"
+                "<div id='ctrl-box' style='display:flex;flex-direction:column;gap:8dp;'></div>"
+                "</div></div>");
+            if (auto* navIcons = doc->GetElementById("nav-icons")) {
+                Rgui::Ui::Icon(*navIcons, "icon://save");
+                Rgui::Ui::Icon(*navIcons, "icon://settings");
+                Rgui::Ui::Icon(*navIcons, "icon://folder");
+            }
+            if (auto* box = doc->GetElementById("ctrl-box")) {
+                Rgui::Ui::Button(*box, scope, "Сохранить", [] {}, Rgui::Ui::ButtonStyle{}, "icon://save");
+                auto sw = Rgui::Ui::Switch(*box, scope, {}, root.exports(), root.exports().find(rootId, "enabled"));
+                auto cb = Rgui::Ui::Checkbox(*box, scope, "Активный режим", {}, root.exports(),
+                                             root.exports().find(rootId, "enabled"));
+                auto seg = Rgui::Ui::SegmentedControl(*box, scope, {}, {}, root.exports(),
+                                                      root.exports().find(rootId, "mode"));
+                auto sl = Rgui::Ui::NumberSlider(*box, scope, {.min = 0.0, .max = 100.0, .step = 1.0}, {},
+                                                 root.exports(), root.exports().find(rootId, "value"));
+                if (sl.element()) sl.element()->SetProperty("width", "260dp");
+                auto cp = Rgui::Ui::ColorPicker(*box, scope, {}, root.exports(), root.exports().find(rootId, "color"));
+                (void)sw;
+                (void)cb;
+                (void)seg;
+                (void)cp;
+            }
+        }
+
+        Rgui::FloatingPanel floating;
+        floating.open(*doc, "gate1", "Уведомления", "bottom-right");
+        if (auto* fl = floating.element()) {
+            Rml::ElementList bodies;
+            fl->GetElementsByClassName(bodies, "rgui-floating-body");
+            if (!bodies.empty()) bodies[0]->SetInnerRML("<div>Волна 1: RmlUi + WebGPU готов!</div>");
+        }
+
+        doc->Show();
+        ctx->Update();
+        renderer.captureToFile(*ctx, outPath, {}, theme.tokens().clearColor);
+        CHECK(std::filesystem::exists(outPath));
+        CHECK(std::filesystem::file_size(outPath) > 512);
+
+        floating.close();
+        menu.unmount();
+        scope.clear();
+        doc->Close();
+        Rml::RemoveContext("gate1-shot");
+        lctx.nodes.ops.destroyBranch(rootId);
+    }
+
+    CHECK(Wgpu::errorCount() == initialErrors);
+    CHECK(device.resources().size() == initialResources);
+    if (!envOut || !*envOut) {
+        std::error_code ec;
+        std::filesystem::remove(outPath, ec);
+    }
 }

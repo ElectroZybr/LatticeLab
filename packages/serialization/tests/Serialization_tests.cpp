@@ -2185,3 +2185,44 @@ Lattice:
     CHECK(savedText.find("TestRun:") != std::string::npos);
     CHECK(savedText.find("enabled: true") != std::string::npos);
 }
+
+TEST(Serialization_dynamicAliases, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const NodeId run = nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "run");
+    auto menu = NodeBuild{run, nodes}.branch("menu");
+    menu.allowAliases();
+    auto strict = NodeBuild{run, nodes}.branch("strict");
+
+    int invoked = 0;
+    NodeBuild{run, nodes}.action<int64_t>("bump", [&](ActionContext&, int64_t n) { invoked += int(n); }, {"n"});
+
+    f.load(tree(Object{
+        {"TestRun",
+         Object{
+             {"run",
+              Object{
+                  {"menu",
+                   Object{
+                       {"dt_alias", std::string("&/run/settings/dt")},
+                       {"bump5", Array{std::string("&/run/bump"), int64_t(5)}},
+                   }},
+                  {"strict", Object{{"bad_alias", std::string("&/run/settings/dt")}}},
+              }},
+         }},
+    }));
+    // `strict` has no allowAliases() -> 1 warning, no alias created; `menu` -> 2 aliases created.
+    CHECK(f.warnings().size() == 1);
+    ExportsView exports{nodes};
+    CHECK(exports.find(strict.id(), "bad_alias") == InvalidExportId);
+    const ExportId dtAlias = exports.find(menu.id(), "dt_alias");
+    const ExportId bumpAlias = exports.find(menu.id(), "bump5");
+    REQUIRE(dtAlias != InvalidExportId);
+    REQUIRE(bumpAlias != InvalidExportId);
+    CHECK(exports.isAlias(dtAlias));
+    CHECK(exports.value(dtAlias) == Value{f.settings()->dt});
+    ActionContext ctx{menu.id()};
+    exports.invoke(bumpAlias, ctx);
+    CHECK(invoked == 5);
+}

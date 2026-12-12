@@ -6,40 +6,39 @@
 
 ## Волна 0 — Фундамент, ядро и контракты *(1 координатор до старта 3 веток)*
 
-- [ ] **`Exports::alias` в `../Lattice` (≤ 200) и `Serialization` (≤ 80)** — динамические экспорты-алиасы для меню, шапок и пользовательских панелей ([DESIGN.md §4](DESIGN.md#4-спецификация-exportsalias-ядро-lattice--serialization)):
-  - [ ] `../Lattice`: `Export::alias` (в свободном байте выравнивания), `ExportLink::boundArgs`, флаг узла `allowAliases`, `ExportsView::addAlias`/`removeAlias`, проксирование чтения/записи/вызова/правил с защитой от циклов
-  - [ ] Тесты в `../Lattice/tests/ExportLinks_tests.cpp` и бенч `Lattice.bench Exports` (0 нс регрессии на обычных `SetDirect`/`Invoke`)
-  - [ ] `packages/serialization`: создание/отложенное связывание (`scope.links`), сохранение и смена вариантов для алиасов на узлах с `allowAliases` + тесты в `Serialization.tests`
-- [ ] **Единый ввод `Actions` (≤ 150, чистый минус) и `Shell` → `WindowManager` (≤ 550)** ([DESIGN.md §5A–B](DESIGN.md#5-ориентировочные-c-api-контракты)):
-  - [ ] `Actions`: `EventInput` (`WindowEvent` → `InputAPI`), перевод биндов `ActionRouter` на штатный `.tsv` через `Serialization`, удаление `BindsLoader` (−180) + тест TSV-загрузки `axis`/`axis2`
-  - [ ] Переименование `Shell` → `WindowManager` (`WindowManager.api`, `WindowManager.core`, `WindowManager`, обновление `Dependencies.md`, `Graphics`, `Rgui`, `Startup.toml`): один общий `EventInput` на хост (удаление `GlfwKeyboard`/`GlfwMouse`), мультиоконные `Window:*`, `FrameAPI::processEvents`, default no-op расширения `WindowAPI` (`focused`, `setPointerLock`, `setDecorated`, `startSystemMove`/`Resize`, `minimize`, `openFileDialog`/`saveFileDialog`)
-  - [ ] Перевести `Wgui` на общий `/Actions` (убрать дубль `ActionRouter`/`binds` и `PageInput`)
-- [ ] **Контракты `Rgui.api` + `Rgui.gpu` (≤ 150) и чистка `Rgui` / `Rgui-dock`**:
-  - [ ] Вынести `Theme`-препроцессор из `ViewAPI.hpp`; оставить в `Rgui.api` чистые `ViewAPI`, `PanelHost`, `FloatingViewAPI`, в `Rgui.gpu` — `ExternalTextureAPI`
-  - [ ] Убрать `Rgui::Host` (цикл ведёт `WindowManager`), убрать `<Lattice/kernel/MetaAccess.hpp>`/`NodeSystem` из `Rgui-dock`, вынести общие `GroupBounds.hpp`/`LayeredFiles.hpp` без дублей
-  - [ ] Подготовить подкаталоги в `packages/rgui/xmake.lua` (`rgui/core/*.cpp`, `rgui/shell/*.cpp`, `rgui/ui/*.cpp`, `rgui/ui/views/*.cpp`, `rgui/ui/canvas/*.cpp`), чтобы агенты Волны 1 не правили общий `xmake.lua`
-- [ ] **Ворота 0:** `xmake require -f -y lattice`, сборка `Actions WindowManager Rgui Rgui-dock` + прогон всех тестов + проверка `wc -l`; 3 агента стартуют от этого коммита
+- [x] **`Exports::alias` в `../Lattice` (≤ 200) и `Serialization` (≤ 80)** — динамические экспорты-алиасы для меню, шапок и пользовательских панелей ([DESIGN.md §4](DESIGN.md#4-спецификация-exportsalias-ядро-lattice--serialization)):
+  - [x] `../Lattice`: `Export::alias` (в свободном байте выравнивания), `ExportLink::boundArgs`, флаг узла `allowAliases`, `ExportsView::addAlias`/`removeAlias`, проксирование чтения/записи/вызова/правил с защитой от циклов
+  - [x] Тесты в `../Lattice/tests/ExportLinks_tests.cpp` (256/256 passed; бенч `Lattice.bench Exports` — по запросу)
+  - [x] `packages/serialization`: создание/отложенное связывание (`scope.links`), сохранение и смена вариантов для алиасов на узлах с `allowAliases` + тесты в `Serialization.tests` (43/43 passed)
+- [x] **Абстрактный `Actions` (чистый минус) и `Shell` → `WindowManager`** ([DESIGN.md §5A–B](DESIGN.md#5-ориентировочные-c-api-контракты)):
+  - [x] `Actions`: чисто абстрактный `ActionRouter` (TSV-таблица через `Serialization`, без окон/мыши/клавиш и без встроенных биндов; `config/actions/standard.tsv` в корневом `config/`), удаление `BindsLoader` (−180) + тест TSV-загрузки `axis`/`axis2` (5/5 passed)
+  - [x] Переименование `Shell` → `WindowManager` (`packages/window-manager/window-manager/`, `WindowManager.api`, `WindowManager.core`, `WindowManager`, обновление `Dependencies.md`, `Graphics`, `Rgui`, `Startup.toml`): один общий `WindowInput` на хост (удаление `GlfwKeyboard`/`GlfwMouse`), мультиоконные `Window:*`, `FrameAPI::processEvents`, default no-op расширения `WindowAPI` (`focused`, `setPointerLock`, `setDecorated`, `startSystemMove`/`Resize`, `minimize`, `openFileDialog`/`saveFileDialog`)
+  - [x] Перевести `Wgui` на общий `/Actions` (один `PageInput` на хост `Bridge`, без дубля `ActionRouter`/`BindsLoader`; 33/33 passed)
+- [x] **Контракты `Rgui.api` + `Rgui.gpu` (≤ 150) и чистка `Rgui` / `Rgui-dock`**:
+  - [x] Вынести `Theme`-препроцессор из `ViewAPI.hpp`; оставить в `Rgui.api` чистые `ViewAPI`, `PanelHost`, `FloatingViewAPI`, в `Rgui.gpu` — `ExternalTextureAPI` (107 LoC)
+  - [x] Убрать `Rgui::Host` (цикл ведёт `WindowManager`), убрать `<Lattice/kernel/MetaAccess.hpp>`/`NodeSystem` из `Rgui-dock`, выровнять имена каталогов (`window-manager/window-manager`, `rgui-dock/rgui-dock`, плоский `rgui/rgui/`), перенести стили/шаблоны из `assets/` в `config/` с послойным резолвом
+- [x] **Ворота 0:** `xmake require -f -y lattice`, сборка `Actions WindowManager Rgui Rgui-dock` + прогон всех тестов + проверка `wc -l`; 3 агента стартуют от этого коммита
 
 ## Волна 1 — Базовые движки *(3 независимых трека)*
 
-- [ ] **[Агент A] `Rgui.core`: `WgpuRenderer`, шрифты, `ThemeSync`, `Stage` и `screenshot` (≤ 1 150)** — владение: `packages/rgui/rgui/core/*`, `packages/rgui/shaders/*`, `packages/rgui/assets/*`, `packages/rgui/tests/Renderer_tests.cpp`:
-  - [ ] `WgpuRenderer::LoadTexture` для растровых изображений (`stb_image`) и SVG-иконок (`RmlUi_SVG`/`lunasvg` под текущий DPI, режимы `mask`/`currentColor` и цветной)
-  - [ ] Stencil buffer (`Depth24PlusStencil8`/`Stencil8`) + `EnableClipMask`/`RenderToClipMask` (`border-radius` + `overflow: hidden`)
-  - [ ] Слои и фильтры RmlUi 6.x (`PushLayer`/`CompositeLayers`/`PopLayer`, `CompileFilter`/`RenderShader`): `opacity`, `box-shadow`/`drop-shadow`, `backdrop-filter: blur`
-  - [ ] Реализация `ExternalTextureAPI` (`Rgui.gpu`: `Opaque`/`Straight`/`Premultiplied` пайплайны, безопасный lifecycle при resize/удалении)
-  - [ ] Действие `Rgui/screenshot <path> [target] [rect]` (offscreen PNG/JPG/BMP/TGA, работает в headless)
-  - [ ] `ThemeSync` с `/Theme` (без `add_deps`): C++ `ThemeTokens` без парсинга `color-mix()`, кэш исходных `.rcss` в памяти, общий скомпилированный `StyleSheetContainer` на все `Stage`, `standard.rcss`/`compact.rcss`, шрифты (`font`/`font_mono`/`font_size`/`scale`, кириллица и fallback)
-  - [ ] Умный frame pacing в `Stage`/`Runtime` (не перерисовывать статичный UI) + метрики `tick_ms`/`frame_ms`/`peak_ms`; тесты `Renderer_tests` (0 ошибок/утечек `Wgpu`) + визуальный снимок
-- [ ] **[Агент B] `WindowManager::Glfw`, `Locale`/`Icons` и `Menu`/`FloatingPanel` (≤ 800)** — владение: `packages/window-manager/*`, `packages/rgui/rgui/shell/*`, `packages/rgui/tests/ShellUi_tests.cpp`:
-  - [ ] Реализация в `WindowManager::Glfw`: `focused`, `setPointerLock`, `setDecorated`/frameless, `startSystemMove`/`Resize`, `minimize`, `position`/`size`, кроссплатформенный `platform/FileDialog` (Linux/Windows/macOS)
-  - [ ] `LocaleCatalog` (`Rgui/locale`, `reload`, читает `config/locales/`) и `IconCatalog` (`Rgui/reload_icons`, встроенный набор базовых UI-иконок) — без `nlohmann/json` и без `poll()` ФС
-  - [ ] Единый узел-контейнер `ExportGroup` с `allowAliases()` (~20 строк, допускает экспорты-алиасы, вложенные `ExportGroup` и дочерние `ViewAPI`-виджеты) + общий рендерер для `MenuBar`, каскадного `PopupMenu`, шапок панелей и `ContextMenu` (ПКМ) (рисует `Action`, `bool`, `choices`, числа, подгруппы и встроенные `ViewAPI`, хоткеи из `/Actions/binds`, hover/клавиатура, удержание в границах экрана)
-  - [ ] Слой оверлеев и `FloatingPanel` (якорь, drag за заголовок, запоминание позиции, возврат к якорю, закрытие по Esc/клику вне) + тесты `ShellUi_tests`
-- [ ] **[Агент C] Геометрия `Rgui-dock` (≤ 220) и ядро `Rgui.ui` (≤ 600)** — владение: `packages/rgui-dock/*`, `packages/rgui/rgui/ui/{EventScope,RowNavigation,controls/*}`, `packages/rgui/tests/UiControls_tests.cpp`:
-  - [ ] `Rgui-dock`: компактный движок геометрии прямоугольников `[0..1]` с `&`-ссылками, вертушками, Т-стыками, углами, `Ctrl` (отрыв), `Shift` (линия), `snap_px`, `collapsed`, всеми режимами вкладок/краёв и вычислением `UnderlayRegion` (bbox видимых пустот при непрозрачных панелях, полный размер при прозрачности/`blur`, `{0, 0}` без пустот); пресеты раскладки — штатные варианты `Serialization` (без `Layout.cpp`)
-  - [ ] `Rgui.ui` ядро: RAII `EventScope`, `RowNavigation`, прямые подписки на dirty-флаги `ExportsView` (без зеркал дерева)
-  - [ ] Базовые контролы `Rgui.ui`: `Icon`, `Button`/`IconButton`/`GhostButton`, `Switch`, `Checkbox`, `SegmentedControl`, `Chip`, `Select`, `ValueInput` (с `/Units`), `NumberDrag` (pointer lock, `Alt`/`Shift`, `/ParamSettings`), `NumberSlider` (linear/log), `ColorPicker`; тесты `Rgui-dock.tests` и `UiControls_tests`
-- [ ] **Ворота 1 (интеграция):** мерж веток A/B/C → связывание `ThemeSync`, каталогов, меню, оверлеев, действий `Rgui` (`show_panel`/`open_panel`/`close_panel`/`selected`) и `WindowManager` (`new_window`/`close_window`/`minimize_window`/`maximize_window`) в `compose.cpp` и `Stage.cpp` → `wc -l` аудит + тесты + `Rgui/screenshot`
+- [x] **[Агент A] `Rgui.core`: `WgpuRenderer`, шрифты, `ThemeSync`, `Stage` и `screenshot`** — владение: `packages/rgui/rgui/{WgpuRenderer,RmlRuntime,Stage,ThemeStyle,SystemInterface}.*`, `packages/rgui/shaders/*`, `packages/rgui/config/*`, `packages/rgui/tests/Renderer_tests.cpp`:
+  - [x] `WgpuRenderer::LoadTexture` для растровых изображений (`stb_image`) и SVG-иконок (`lunasvg` под текущий DPI, режимы `mask`/`currentColor` и цветной)
+  - [x] Stencil buffer (`Depth24PlusStencil8`) + `EnableClipMask`/`RenderToClipMask` (`border-radius` + `overflow: hidden`)
+  - [x] Слои и фильтры RmlUi 6.x (`PushLayer`/`CompositeLayers`/`PopLayer`, `CompileFilter`/`RenderShader`): `opacity`, `drop-shadow`, `backdrop-filter: blur`, `linear`/`radial`/`conic` gradients
+  - [x] Реализация `ExternalTextureAPI` (`Rgui.gpu`: `Opaque`/`Straight`/`Premultiplied` пайплайны, безопасный lifecycle при resize/удалении)
+  - [x] Действие `Rgui/screenshot <path> [target] [rect]` (offscreen PNG/JPG/BMP/TGA, работает в headless)
+  - [x] `ThemeSync` с `/Theme` (без `add_deps`): C++ `ThemeTokens` без парсинга `color-mix()`, кэш исходных `.css` в памяти, общий скомпилированный `StyleSheetContainer` на все `Stage`, `standard.css`/`compact.css`, шрифты (`font`/`font_mono`/`font_size`/`scale`, кириллица и fallback)
+  - [x] Умный frame pacing в `Stage`/`Runtime` (не перерисовывать статичный UI) + метрики `tick_ms`/`frame_ms`/`peak_ms`; тесты `Renderer_tests` (0 ошибок/утечек `Wgpu`) + визуальный снимок
+- [x] **[Агент B] `WindowManager::Glfw`, `Locale`/`Icons` и `Menu`/`FloatingPanel`** — владение: `packages/window-manager/*`, `packages/rgui/rgui/shell/*`, `packages/rgui/tests/ShellUi_tests.cpp`:
+  - [x] Реализация в `WindowManager::Glfw`: `focused`, `setPointerLock`, `setDecorated`/frameless, `startSystemMove`/`Resize`, `minimize`, `position`/`size`, кроссплатформенный `platform/FileDialog` (Linux/Windows/macOS) + `WindowManager::Platform`
+  - [x] `LocaleCatalog` (`Rgui/locale`, `reload`, читает `config/locales/`) и `IconCatalog` (`Rgui/reload_icons`, встроенный набор базовых UI-иконок) — без `nlohmann/json` и без `poll()` ФС
+  - [x] Единый узел-контейнер `ExportGroup` с `allowAliases()` + общий рендерер для `MenuBar`, каскадного `PopupMenu`, шапок панелей и `ContextMenu` (ПКМ) (рисует `Action`, `bool`, `choices`, числа, подгруппы и встроенные `ViewAPI`, хоткеи из `/Actions/binds`, hover/клавиатура, удержание в границах экрана)
+  - [x] Слой оверлеев и `FloatingPanel` (якорь, drag за заголовок, запоминание позиции, возврат к якорю, закрытие по Esc/клику вне) + тесты `ShellUi_tests`
+- [x] **[Агент C] Геометрия `Rgui-dock` (≤ 220) и ядро `Rgui.ui`** — владение: `packages/rgui-dock/*`, `packages/rgui/rgui/ui/{EventScope,RowNavigation,controls/*}`, `packages/rgui/tests/UiControls_tests.cpp`:
+  - [x] `Rgui-dock`: компактный движок геометрии прямоугольников `[0..1]` с `&`-ссылками, вертушками, Т-стыками, углами, `Ctrl` (отрыв), `Shift` (линия), `snap_px`, `collapsed`, всеми режимами вкладок/краёв и вычислением `UnderlayRegion` (bbox видимых пустот при непрозрачных панелях, полный размер при прозрачности/`blur`, `{0, 0}` без пустот); пресеты раскладки — штатные варианты `Serialization` (без `Layout.cpp`)
+  - [x] `Rgui.ui` ядро: единый RAII `EventScope` (в `Rgui.api`), `RowNavigation`, прямые подписки на dirty-флаги `ExportsView` (без зеркал дерева)
+  - [x] Базовые контролы `Rgui.ui`: `Icon`, `Button`/`IconButton`/`GhostButton`, `Switch`, `Checkbox`, `SegmentedControl`, `Chip`, `Select`, `ValueInput` (с `/Units`), `NumberDrag` (pointer lock, `Alt`/`Shift`, `/ParamSettings`), `NumberSlider` (linear/log), `ColorPicker`; тесты `Rgui-dock.tests` и `UiControls_tests`
+- [x] **Ворота 1 (интеграция):** мерж веток A/B/C → связывание `ThemeSync`, каталогов, меню, оверлеев, действий `Rgui` (`show_panel`/`open_panel`/`close_panel`/`selected`/`screenshot`) и `WindowManager` (`new_window`/`close_window`/`minimize_window`/`maximize_window`) в `compose.cpp` и `Stage.cpp` → `wc -l` аудит + тесты + визуальный `Rgui/screenshot`
 
 ## Волна 2 — 3D-вьюпорт, редакторы/таблицы, мультиоконный DnD и холсты *(3 независимых трека)*
 

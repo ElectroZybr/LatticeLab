@@ -1,0 +1,11 @@
+[meta]
+name = "English"
+
+[messages]
+"menu.file" = "File"
+"menu.view" = "View"
+"menu.tools" = "Tools"
+"window.minimize" = "Minimize"
+"window.maximize" = "Maximize"
+"window.close" = "Close"
+"floating.reset" = "Return to anchor"

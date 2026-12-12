@@ -30,9 +30,9 @@ WelcomeView::WelcomeView() = default;
 
 WelcomeView::~WelcomeView() { unmount(); }
 
-std::filesystem::path WelcomeView::stylesheet() const { return RmlSession::resolveAsset("welcome.rcss"); }
+std::filesystem::path WelcomeView::stylesheet() const { return RmlSession::resolveConfig("welcome.css"); }
 
-void WelcomeView::mount(Rml::Element& container) {
+void WelcomeView::mount(Rml::Element& container, PanelHost&) {
     unmount();
     container_ = &container;
     container_->SetInnerRML(R"rml(

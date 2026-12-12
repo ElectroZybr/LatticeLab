@@ -1,6 +1,10 @@
 #pragma once
 
 #include <filesystem>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 
 class WindowAPI;
 
@@ -10,7 +14,7 @@ class RenderInterface;
 
 namespace Rgui {
 
-/// Reference-counted lifecycle of Rml::Initialise / Rml::Shutdown and default system font registration.
+/// Reference-counted lifecycle of Rml::Initialise / Rml::Shutdown, font loading, and Cyrillic fallback registration.
 class RmlSession final {
 public:
     explicit RmlSession(Rml::RenderInterface* renderer = nullptr);
@@ -22,10 +26,12 @@ public:
     void setActiveWindow(WindowAPI* window) noexcept;
     void clearActiveWindow(WindowAPI* window) noexcept;
 
-    static std::filesystem::path resolveAsset(const std::filesystem::path& relative);
+    bool ensureFontLoaded(std::string_view family);
+    static std::filesystem::path resolveConfig(const std::filesystem::path& relative);
 
 private:
-    static bool loadDefaultFont();
+    static bool loadDefaultFonts();
+    static void scanConfigFonts();
 };
 
 } // namespace Rgui

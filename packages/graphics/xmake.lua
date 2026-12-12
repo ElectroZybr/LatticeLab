@@ -10,7 +10,7 @@ target("Graphics.core")
     add_packages("glm", {public = true})
     add_packages("opencascade")
     -- Geometry.wgpu: the geometry machine, for the surface of published CSG/SDF shapes.
-    add_deps("Wgpu", "Shell.core", "Geometry.wgpu", {public = true})
+    add_deps("Wgpu", "WindowManager.api", "Actions.core", "Geometry.wgpu", {public = true})
     add_deps("Transfer.wgpu", {public = true})
 
 -- Composition: the scene (a branch from [Startup]) and the frame of a window (Shell nests it).

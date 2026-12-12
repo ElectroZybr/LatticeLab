@@ -1,0 +1,20 @@
+div { display: block; }
+body {
+    font-family: var(--font-ui); font-size: var(--font-size);
+    color: var(--text); background-color: var(--bg-secondary);
+    width: 100%; height: 100%; margin: 0; padding: 0;
+    display: flex; flex-direction: column;
+}
+code, pre, .mono { font-family: var(--font-mono); }
+.rgui-header {
+    height: 30dp; background-color: var(--bg-secondary); border-bottom: 1dp var(--border);
+    padding: 0 10dp; display: flex; flex-direction: row; align-items: center; justify-content: space-between;
+}
+.rgui-header.hidden, .hidden { display: none; }
+.rgui-bar-zone { display: flex; flex-direction: row; align-items: center; gap: 8dp; }
+.rgui-content { flex: 1; position: relative; width: 100%; height: 100%; overflow: hidden; }
+scrollbarvertical { width: 8dp; background-color: transparent; }
+scrollbarvertical sliderbar { background-color: var(--border); border-radius: 4dp; }
+scrollbarvertical sliderbar:hover { background-color: var(--text-muted); }
+scrollbarhorizontal { height: 8dp; background-color: transparent; }
+scrollbarhorizontal sliderbar { background-color: var(--border); border-radius: 4dp; }

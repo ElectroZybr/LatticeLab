@@ -1,0 +1,44 @@
+[dock.navigation]
+kind = "Rgui-dock:Group"
+active = "explorer"
+left = 0.0
+top = 0.0
+right = 0.22
+bottom = 1.0
+tabs = "title"
+edge = "top"
+
+[dock.navigation.explorer]
+kind = "Rgui-dock:Panel"
+title = "Explorer"
+view = "Welcome"
+
+[dock.workspace]
+kind = "Rgui-dock:Group"
+active = "welcome"
+left = "&../navigation/right"
+top = 0.0
+right = 1.0
+bottom = 0.72
+tabs = "standard"
+edge = "top"
+
+[dock.workspace.welcome]
+kind = "Rgui-dock:Panel"
+title = "Welcome"
+view = "Welcome"
+
+[dock.activity]
+kind = "Rgui-dock:Group"
+active = "output"
+left = "&../navigation/right"
+top = "&../workspace/bottom"
+right = 1.0
+bottom = 1.0
+tabs = "standard"
+edge = "top"
+
+[dock.activity.output]
+kind = "Rgui-dock:Panel"
+title = "Output"
+view = "Welcome"

@@ -12,7 +12,7 @@
 | Слой | Цвет | Модули |
 | --- | --- | --- |
 | Симуляция | оранжевый | ClassicMD |
-| Инфраструктурные пакеты | фиолетовый | Graphics, Capture, Nodes, Nodes-cli, Nodes-wgui, Scheduler, Shell, Serialization, StdIo, Actions, CLI, Checks, History, Journal, Telemetry, Theme, ParamSettings, Units, Wgui, Rgui, Rgui-dock, Lattice-wgui, Graphics-wgui, Journal-wgui, Terminal-wgui, CLI-wgui, Telemetry-wgui |
+| Инфраструктурные пакеты | фиолетовый | Graphics, Capture, Nodes, Nodes-cli, Nodes-wgui, Scheduler, WindowManager, Serialization, StdIo, Actions, CLI, Checks, History, Journal, Telemetry, Theme, ParamSettings, Units, Wgui, Rgui, Rgui-dock, Lattice-wgui, Graphics-wgui, Journal-wgui, Terminal-wgui, CLI-wgui, Telemetry-wgui |
 | Библиотеки симуляции | зелёный | Integrators, ForceFields, ParticleDynamics, Boundaries |
 | Инфраструктура | голубой | Algorithms, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async, Json |
 | Ядро Lattice | серый пунктир | Lattice — внешний, runtime |
@@ -47,14 +47,14 @@ flowchart TD
 
     ClassicMD --> Integrators & ForceFields & Machine & Lattice
 
-    Graphics --> Shell & Machine & Geometry
+    Graphics --> WindowManager & Machine & Geometry
     Capture --> Graphics
     Nodes --> Machine & Transfer & Control & Fabric & Topology & Lattice
     Nodes-cli --> Nodes & CLI
     Scheduler --> Parallel & Topology & Lattice
     Serialization --> Data & Lattice
     Serialization -. договорённость .-> StdIo
-    Shell --> Actions & Lattice
+    WindowManager --> Actions & Lattice
     Actions --> Lattice
     StdIo --> Json & Lattice
     Checks & ParamSettings & History & Journal & Units & Telemetry --> Lattice
@@ -63,7 +63,7 @@ flowchart TD
     Wgui --> Actions & Json & Lattice
     Wgui -. договорённость .-> Theme
     Wgui -. договорённость .-> Units
-    Rgui --> Actions & Shell & Machine & Lattice
+    Rgui --> WindowManager & Machine & Lattice
     Rgui-dock --> Rgui & Lattice
     Lattice-wgui --> Wgui
     Lattice-wgui -. договорённость .-> ParamSettings
@@ -100,7 +100,7 @@ flowchart TD
     Tasks & Json ~~~ Lattice
 
     class ClassicMD simulation
-    class Graphics,Capture,Nodes,Nodes-cli,Nodes-wgui,Scheduler,Shell,Serialization,StdIo,Actions,CLI,Checks,History,Journal,Telemetry,Theme,ParamSettings,Units,Wgui,Rgui,Rgui-dock,Lattice-wgui,Graphics-wgui,Journal-wgui,Terminal-wgui,CLI-wgui,Telemetry-wgui infrapackage
+    class Graphics,Capture,Nodes,Nodes-cli,Nodes-wgui,Scheduler,WindowManager,Serialization,StdIo,Actions,CLI,Checks,History,Journal,Telemetry,Theme,ParamSettings,Units,Wgui,Rgui,Rgui-dock,Lattice-wgui,Graphics-wgui,Journal-wgui,Terminal-wgui,CLI-wgui,Telemetry-wgui infrapackage
     class Integrators,ForceFields,ParticleDynamics,Boundaries simlib
     class Algorithms,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async,Json infra
     class Lattice core

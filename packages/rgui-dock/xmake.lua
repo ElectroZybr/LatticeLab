@@ -1,14 +1,14 @@
 target("Rgui-dock.core")
     set_kind("static")
-    add_files("rguidock/*.cpp")
-    add_defines('RGUI_DOCK_ASSETS="' .. path.join(os.scriptdir(), "assets"):gsub("\\", "/") .. '"')
+    add_files("rgui-dock/*.cpp")
+    add_defines('RGUI_DOCK_CONFIG="' .. path.join(os.scriptdir(), "config", "rgui-dock"):gsub("\\", "/") .. '"')
     add_includedirs(".", {public = true})
     add_deps("Rgui.api", "Lattice", {public = true})
 
 target("Rgui-dock")
     set_kind("shared")
     add_files("compose.cpp")
-    set_values("lab.files", "assets")
+    set_values("lab.files", "config")
     add_deps("Lattice", "Rgui-dock.core")
 
 target("Rgui-dock.tests")

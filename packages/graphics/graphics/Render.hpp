@@ -6,7 +6,7 @@
 
 #include <wgpu/Device.hpp>
 #include <wgpu/Resources.hpp>
-#include <shell/FrameAPI.hpp>
+#include <window-manager/FrameAPI.hpp>
 
 #include "FrameTarget.hpp"
 #include "TransformController.hpp"

@@ -3,16 +3,16 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
-#include <unordered_map>
-#include <utility>
-#include <vector>
+#include <optional>
+#include <string>
+#include <string_view>
 
 #include <RmlUi/Core/RenderInterface.h>
-#include <glm/mat4x4.hpp>
+#include <rgui/ExternalTextureAPI.hpp>
 #include <webgpu/webgpu.h>
 #include <wgpu/Device.hpp>
-#include <wgpu/Resources.hpp>
 #include <wgpu/Types.hpp>
 
 namespace Rml {
@@ -21,86 +21,59 @@ class Context;
 
 namespace Rgui {
 
-/// WebGPU implementation of Rml::RenderInterface using premultiplied alpha and a deferred per-frame draw list.
+struct CaptureRect { int x = 0, y = 0, width = 0, height = 0; };
+
+/// WebGPU Rml::RenderInterface: SVG/raster LoadTexture, stencil clip mask, layers/filters/gradients,
+/// ExternalTextureAPI, and headless offscreen screenshot capture.
 class WgpuRenderer final : public Rml::RenderInterface {
 public:
+    using IconResolver = std::function<std::optional<std::string>(std::string_view)>;
+
     explicit WgpuRenderer(Wgpu::Device& device, std::filesystem::path shaderPath = {});
     ~WgpuRenderer() override;
-
     WgpuRenderer(const WgpuRenderer&) = delete;
     WgpuRenderer& operator=(const WgpuRenderer&) = delete;
 
+    void setDpiScale(float scale) noexcept;
+    void setIconResolver(IconResolver resolver);
+
+    Rml::TextureHandle registerExternalTexture(WGPUTextureView view, uint32_t width, uint32_t height,
+                                               AlphaMode alpha = AlphaMode::Opaque);
+    void updateExternalTexture(Rml::TextureHandle handle, WGPUTextureView view, uint32_t width, uint32_t height);
+    void unregisterExternalTexture(Rml::TextureHandle handle);
+
     void renderFrame(WGPUTextureView target, Wgpu::TextureFormat colorFormat, uint32_t width, uint32_t height,
                      Rml::Context& context, std::array<float, 4> clearColor = {0.102f, 0.106f, 0.118f, 1.0f});
+    void captureToFile(Rml::Context& context, const std::filesystem::path& path, CaptureRect rect = {},
+                       std::array<float, 4> clearColor = {0.102f, 0.106f, 0.118f, 1.0f});
 
-    Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex> vertices,
-                                                Rml::Span<const int> indices) override;
-    void RenderGeometry(Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation,
-                        Rml::TextureHandle texture) override;
-    void ReleaseGeometry(Rml::CompiledGeometryHandle geometry) override;
-
-    Rml::TextureHandle LoadTexture(Rml::Vector2i& textureDimensions, const Rml::String& source) override;
-    Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i sourceDimensions) override;
+    Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex> v, Rml::Span<const int> i) override;
+    void RenderGeometry(Rml::CompiledGeometryHandle g, Rml::Vector2f tr, Rml::TextureHandle tex) override;
+    void ReleaseGeometry(Rml::CompiledGeometryHandle g) override;
+    Rml::TextureHandle LoadTexture(Rml::Vector2i& dims, const Rml::String& source) override;
+    Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> src, Rml::Vector2i dims) override;
     void ReleaseTexture(Rml::TextureHandle texture) override;
-
     void EnableScissorRegion(bool enable) override;
     void SetScissorRegion(Rml::Rectanglei region) override;
+    void EnableClipMask(bool enable) override;
+    void RenderToClipMask(Rml::ClipMaskOperation op, Rml::CompiledGeometryHandle g, Rml::Vector2f tr) override;
     void SetTransform(const Rml::Matrix4f* transform) override;
+    Rml::LayerHandle PushLayer() override;
+    void CompositeLayers(Rml::LayerHandle src, Rml::LayerHandle dst, Rml::BlendMode blend,
+                         Rml::Span<const Rml::CompiledFilterHandle> filters) override;
+    void PopLayer() override;
+    Rml::TextureHandle SaveLayerAsTexture() override;
+    Rml::CompiledFilterHandle SaveLayerAsMaskImage() override;
+    Rml::CompiledFilterHandle CompileFilter(const Rml::String& name, const Rml::Dictionary& params) override;
+    void ReleaseFilter(Rml::CompiledFilterHandle filter) override;
+    Rml::CompiledShaderHandle CompileShader(const Rml::String& name, const Rml::Dictionary& params) override;
+    void RenderShader(Rml::CompiledShaderHandle sh, Rml::CompiledGeometryHandle g, Rml::Vector2f tr,
+                      Rml::TextureHandle tex) override;
+    void ReleaseShader(Rml::CompiledShaderHandle shader) override;
 
 private:
-    struct Geometry {
-        std::unique_ptr<Wgpu::Buffer> vertices;
-        std::unique_ptr<Wgpu::Buffer> indices;
-        uint32_t indexCount = 0;
-    };
-
-    struct TextureEntry {
-        std::unique_ptr<Wgpu::Texture> texture;
-        WGPUBindGroup bindGroup = nullptr;
-        ~TextureEntry() {
-            if (bindGroup) wgpuBindGroupRelease(bindGroup);
-        }
-    };
-
-    struct DrawCommand {
-        Rml::CompiledGeometryHandle geometry = 0;
-        Rml::TextureHandle texture = 0;
-        Rml::Vector2f translation{0.0f, 0.0f};
-        glm::mat4 transform{1.0f};
-        bool scissor = false;
-        Rml::Rectanglei scissorRect{};
-    };
-
-    void ensureUniformCapacity(size_t drawCount);
-    void flushRetired();
-    WGPUBindGroup createTextureBindGroup(WGPUTextureView view);
-    WGPURenderPipeline pipelineFor(Wgpu::TextureFormat colorFormat);
-
-    Wgpu::Device& device_;
-    std::unique_ptr<Wgpu::Shader> shader_;
-    WGPUBindGroupLayout uniformLayout_ = nullptr;
-    WGPUBindGroupLayout textureLayout_ = nullptr;
-    WGPUPipelineLayout pipelineLayout_ = nullptr;
-    std::vector<std::pair<Wgpu::TextureFormat, WGPURenderPipeline>> pipelines_;
-    WGPUSampler sampler_ = nullptr;
-
-    std::unique_ptr<Wgpu::Buffer> uniformBuffer_;
-    WGPUBindGroup uniformBindGroup_ = nullptr;
-    size_t uniformCapacity_ = 0;
-
-    std::unique_ptr<TextureEntry> whiteTexture_;
-    uintptr_t nextGeometry_ = 1;
-    uintptr_t nextTexture_ = 1;
-    std::unordered_map<Rml::CompiledGeometryHandle, std::unique_ptr<Geometry>> geometries_;
-    std::unordered_map<Rml::TextureHandle, std::unique_ptr<TextureEntry>> textures_;
-    std::vector<std::unique_ptr<Geometry>> retiredGeometries_;
-    std::vector<std::unique_ptr<TextureEntry>> retiredTextures_;
-
-    bool scissorEnabled_ = false;
-    Rml::Rectanglei scissorRect_{};
-    bool hasTransform_ = false;
-    glm::mat4 currentTransform_{1.0f};
-    std::vector<DrawCommand> frameDraws_;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
 
 } // namespace Rgui
