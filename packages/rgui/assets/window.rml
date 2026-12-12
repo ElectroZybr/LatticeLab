@@ -1,0 +1,13 @@
+<rml>
+<head>
+    <title>LatticeLab</title>
+</head>
+<body>
+    <div id="rgui-header" class="rgui-header hidden">
+        <div id="rgui-header-left" class="rgui-bar-zone"></div>
+        <div id="rgui-header-center" class="rgui-bar-zone"></div>
+        <div id="rgui-header-right" class="rgui-bar-zone"></div>
+    </div>
+    <div id="rgui-content" class="rgui-content"></div>
+</body>
+</rml>

@@ -62,36 +62,43 @@ std::filesystem::path RmlSession::resolveAsset(const std::filesystem::path& rela
 }
 
 bool RmlSession::loadDefaultFont() {
-    struct FontPair {
+    struct FontSet {
         const char* regular;
+        const char* medium;
         const char* bold;
     };
     static constexpr std::array candidates{
 #if defined(_WIN32)
-        FontPair{"C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/segoeuib.ttf"},
-        FontPair{"C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/arialbd.ttf"},
+        FontSet{"C:/Windows/Fonts/segoeui.ttf", nullptr, "C:/Windows/Fonts/segoeuib.ttf"},
+        FontSet{"C:/Windows/Fonts/arial.ttf", nullptr, "C:/Windows/Fonts/arialbd.ttf"},
 #elif defined(__APPLE__)
-        FontPair{"/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"},
-        FontPair{"/System/Library/Fonts/Helvetica.ttc", nullptr},
+        FontSet{"/System/Library/Fonts/Supplemental/Arial.ttf", nullptr,
+                "/System/Library/Fonts/Supplemental/Arial Bold.ttf"},
+        FontSet{"/System/Library/Fonts/Helvetica.ttc", nullptr, nullptr},
 #else
-        FontPair{"/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"},
-        FontPair{"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-                 "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"},
-        FontPair{"/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Bold.ttf"},
-        FontPair{"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-                 "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"},
-        FontPair{"/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
-                 "/usr/share/fonts/liberation/LiberationSans-Bold.ttf"},
-        FontPair{"/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-                 "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"},
-        FontPair{"/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf", nullptr},
+        FontSet{"/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Medium.ttf",
+                "/usr/share/fonts/noto/NotoSans-Bold.ttf"},
+        FontSet{"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSans-Medium.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"},
+        FontSet{"/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf", nullptr, nullptr},
+        FontSet{"/usr/share/fonts/liberation/LiberationSans-Regular.ttf", nullptr,
+                "/usr/share/fonts/liberation/LiberationSans-Bold.ttf"},
+        FontSet{"/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", nullptr,
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"},
+        FontSet{"/usr/share/fonts/TTF/DejaVuSans.ttf", nullptr, "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"},
+        FontSet{"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", nullptr,
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"},
 #endif
     };
-    for (const auto& [regular, bold] : candidates) {
+    for (const auto& [regular, medium, bold] : candidates) {
         if (!std::filesystem::exists(regular)) continue;
         if (!Rml::LoadFontFace(regular, "sans-serif", Rml::Style::FontStyle::Normal, Rml::Style::FontWeight::Normal,
                                true))
             continue;
+        if (medium && std::filesystem::exists(medium))
+            Rml::LoadFontFace(medium, "sans-serif", Rml::Style::FontStyle::Normal,
+                              static_cast<Rml::Style::FontWeight>(500), false);
         if (bold && std::filesystem::exists(bold))
             Rml::LoadFontFace(bold, "sans-serif", Rml::Style::FontStyle::Normal, Rml::Style::FontWeight::Bold, false);
         return true;

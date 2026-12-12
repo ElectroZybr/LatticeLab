@@ -54,7 +54,8 @@
 
 Целевые сценарии — [проект GUI](../articles/GUI.md). Локальные задачи веб-оболочки и панельного SDK —
 в [packages/wgui/TODO.md](../../../packages/wgui/TODO.md) (правила —
-[packages/wgui/RULES.md](../../../packages/wgui/RULES.md)), панели диагностики кластера — в
+[packages/wgui/RULES.md](../../../packages/wgui/RULES.md)), нативной оболочки RmlUi/WebGPU —
+в [packages/rgui/TODO.md](../../../packages/rgui/TODO.md), панели диагностики кластера — в
 [packages/nodes-wgui/TODO.md](../../../packages/nodes-wgui/TODO.md). Здесь остаются сквозные
 расширения интерфейса:
 

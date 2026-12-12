@@ -1,4 +1,4 @@
-#include "GuiWindow.hpp"
+#include "Stage.hpp"
 
 #include <cmath>
 #include <format>
@@ -28,23 +28,9 @@ Wgpu::SurfaceHandle toSurfaceHandle(const NativeWindow& native) {
         .kind = kind, .display = native.display, .window = native.window, .extra = native.extra, .owner = native.owner};
 }
 
-class DemoClickListener final : public Rml::EventListener {
-public:
-    explicit DemoClickListener(Rml::ElementDocument& doc) : doc_(doc) {}
-    void ProcessEvent(Rml::Event&) override {
-        ++clicks_;
-        if (auto* status = doc_.GetElementById("demo-status")) status->SetInnerRML(std::format("Clicks: {}", clicks_));
-    }
-
-private:
-    Rml::ElementDocument& doc_;
-    int clicks_ = 0;
-};
-
 } // namespace
 
-GuiWindow::GuiWindow(Wgpu::Device& device, WindowAPI& window, WgpuRenderer& renderer, RmlSession& session,
-                     std::string name, std::filesystem::path documentPath)
+Stage::Stage(Wgpu::Device& device, WindowAPI& window, WgpuRenderer& renderer, RmlSession& session, std::string name)
     : contextName_("rgui:" + (name.empty() ? std::string("main") : std::move(name))), window_(window),
       surface_(device, toSurfaceHandle(window.native())), renderer_(renderer), session_(session) {
     const auto fb = window_.framebufferSize();
@@ -53,31 +39,32 @@ GuiWindow::GuiWindow(Wgpu::Device& device, WindowAPI& window, WgpuRenderer& rend
     scale_ = window_.contentScale() > 0.0f ? window_.contentScale() : 1.0f;
 
     context_ = Rml::CreateContext(contextName_, Rml::Vector2i(static_cast<int>(width_), static_cast<int>(height_)));
-    if (!context_) throw Lattice::Exception<GuiWindow>("failed to create RmlUi context '{}'", contextName_);
+    if (!context_) throw Lattice::Exception<Stage>("failed to create RmlUi context '{}'", contextName_);
     context_->SetDensityIndependentPixelRatio(scale_);
 
-    const auto docFile = RmlSession::resolveAsset(documentPath.empty() ? "index.rml" : documentPath);
+    const auto docFile = RmlSession::resolveAsset("window.rml");
     document_ = context_->LoadDocument(docFile.string());
     if (!document_) {
         Rml::RemoveContext(contextName_);
         context_ = nullptr;
-        throw Lattice::Exception<GuiWindow>("failed to load RML document '{}'", docFile.string());
+        throw Lattice::Exception<Stage>("failed to load RML document '{}'", docFile.string());
     }
-    if (auto* button = document_->GetElementById("demo-btn")) {
-        demoListener_ = std::make_unique<DemoClickListener>(*document_);
-        button->AddEventListener(Rml::EventId::Click, demoListener_.get());
-    }
+    headerEl_ = document_->GetElementById("rgui-header");
+    contentEl_ = document_->GetElementById("rgui-content");
+    paletteHash_ = paletteHash();
+    attachStylesheet(*document_, RmlSession::resolveAsset("base.rcss"));
     document_->Show();
-    window_.setTitle("LatticeLab — Rgui");
-    Lattice::Message::info("Rgui", "window '{}' ready ({}x{}, scale {:.2f})", contextName_, width_, height_, scale_);
+    window_.setTitle("LatticeLab");
+    Lattice::Message::info("Rgui", "stage '{}' ready ({}x{}, scale {:.2f})", contextName_, width_, height_, scale_);
 }
 
-GuiWindow::~GuiWindow() {
-    if (document_ && demoListener_) {
-        if (auto* button = document_->GetElementById("demo-btn"))
-            button->RemoveEventListener(Rml::EventId::Click, demoListener_.get());
+Stage::~Stage() {
+    if (content_) {
+        content_->unmount();
+        content_ = nullptr;
     }
-    demoListener_.reset();
+    headerEl_ = nullptr;
+    contentEl_ = nullptr;
     if (document_) {
         document_->Close();
         document_ = nullptr;
@@ -89,7 +76,24 @@ GuiWindow::~GuiWindow() {
     session_.clearActiveWindow(&window_);
 }
 
-bool GuiWindow::wantsKeyboard() const {
+void Stage::setHeader(bool enabled) {
+    header_ = enabled;
+    if (headerEl_) headerEl_->SetClass("hidden", !header_);
+}
+
+void Stage::setContent(ViewAPI* view) {
+    if (view == content_) return;
+    if (content_) content_->unmount();
+    content_ = view;
+    if (!contentEl_) return;
+    contentEl_->SetInnerRML("");
+    if (!content_) return;
+    attachStylesheet(*contentEl_, content_->stylesheet());
+    content_->mount(*contentEl_);
+    if (const auto t = content_->title(); !t.empty()) window_.setTitle(t);
+}
+
+bool Stage::wantsKeyboard() const {
     if (!context_) return false;
     const auto* focused = context_->GetFocusElement();
     if (!focused) return false;
@@ -97,7 +101,7 @@ bool GuiWindow::wantsKeyboard() const {
     return tag == "input" || tag == "textarea";
 }
 
-void GuiWindow::processEvents() {
+void Stage::processEvents() {
     if (!context_) return;
     session_.setActiveWindow(&window_);
 
@@ -137,7 +141,7 @@ void GuiWindow::processEvents() {
     }
 }
 
-void GuiWindow::render() {
+void Stage::render(float dt) {
     if (window_.shouldClose() || !context_) return;
     const auto fb = window_.framebufferSize();
     const uint32_t w = fb.x > 0 ? static_cast<uint32_t>(fb.x) : 0u;
@@ -145,6 +149,11 @@ void GuiWindow::render() {
     if (!w || !h) return;
 
     session_.setActiveWindow(&window_);
+    if (const uint64_t nextHash = paletteHash(); nextHash != paletteHash_) {
+        paletteHash_ = nextHash;
+        if (document_) rebuildDocumentStyles(*document_);
+    }
+    if (content_) content_->update(dt);
     surface_.resize(w, h);
     if (w != width_ || h != height_) {
         width_ = w;
@@ -159,7 +168,8 @@ void GuiWindow::render() {
     context_->Update();
     if (!surface_.acquire()) return;
     try {
-        renderer_.renderFrame(surface_.view(), surface_.format(), width_, height_, *context_);
+        renderer_.renderFrame(surface_.view(), surface_.format(), width_, height_, *context_,
+                              currentThemeTokens().clearColor);
         surface_.present();
     } catch (...) {
         surface_.releaseFrame();

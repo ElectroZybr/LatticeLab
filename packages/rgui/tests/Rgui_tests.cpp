@@ -5,6 +5,8 @@
 #include <lattice-test/Tests.hpp>
 #include <rgui/InputMap.hpp>
 #include <rgui/RmlRuntime.hpp>
+#include <rgui/ViewAPI.hpp>
+#include <rgui/WelcomeView.hpp>
 #include <rgui/WgpuRenderer.hpp>
 #include <unordered_set>
 #include <vector>
@@ -66,9 +68,16 @@ TEST(Rgui_RendersDocumentToOffscreenTextureCleanly, Lattice::Fixture) {
 
         Rml::Context* ctx = Rml::CreateContext("test", Rml::Vector2i(width, height));
         REQUIRE(ctx != nullptr);
-        const auto docPath = Rgui::RmlSession::resolveAsset("index.rml");
+        const auto docPath = Rgui::RmlSession::resolveAsset("window.rml");
         Rml::ElementDocument* doc = ctx->LoadDocument(docPath.string());
         REQUIRE(doc != nullptr);
+        Rgui::attachStylesheet(*doc, Rgui::RmlSession::resolveAsset("base.rcss"));
+        Rml::Element* content = doc->GetElementById("rgui-content");
+        REQUIRE(content != nullptr);
+
+        Rgui::WelcomeView welcome;
+        Rgui::attachStylesheet(*content, welcome.stylesheet());
+        welcome.mount(*content);
         doc->Show();
         ctx->Update();
         renderer.renderFrame(target.view(), Wgpu::TextureFormat::RGBA8Unorm, width, height, *ctx);
@@ -87,6 +96,7 @@ TEST(Rgui_RendersDocumentToOffscreenTextureCleanly, Lattice::Fixture) {
         copy.submit();
         device.readBuffer(readback, 0, pixels);
 
+        welcome.unmount();
         doc->Close();
         Rml::RemoveContext("test");
     }

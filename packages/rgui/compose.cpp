@@ -9,8 +9,10 @@
 #include <lattice-tools/Document.hpp>
 #include <lattice-tools/FileVariants.hpp>
 #include <machinewgpu/GpuDevice.hpp>
-#include <rgui/GuiWindow.hpp>
 #include <rgui/Host.hpp>
+#include <rgui/Stage.hpp>
+#include <rgui/ViewAPI.hpp>
+#include <rgui/WelcomeView.hpp>
 #include <shell/WindowAPI.hpp>
 
 namespace {
@@ -19,28 +21,42 @@ auto composeWindow(NodeBuild& node) {
     auto gpu = node.mount<Machine::GpuDevice>();
     auto host = node.owner<Rgui::Host>();
     node.addSlot<WindowAPI>("native");
+    node.addSlot<Rgui::ViewAPI>("content");
     auto native = node.require<WindowAPI>("native");
-    auto win = node.construct<Rgui::GuiWindow>(gpu->device(), *native.get(), host->renderer(), host->session(),
-                                               std::string(node.name()));
-    win.param(
-        "fullscreen", [](const Rgui::GuiWindow& self) { return self.native().fullscreen(); },
-        [](Rgui::GuiWindow& self, const bool& enabled) {
+    auto stage = node.construct<Rgui::Stage>(gpu->device(), *native.get(), host->renderer(), host->session(),
+                                             std::string(node.name()));
+    stage.param(
+        "header", [](const Rgui::Stage& self) { return self.header(); },
+        [](Rgui::Stage& self, const bool& enabled) {
+            self.setHeader(enabled);
+            return Lattice::ParamResult{};
+        });
+    stage.param(
+        "fullscreen", [](const Rgui::Stage& self) { return self.native().fullscreen(); },
+        [](Rgui::Stage& self, const bool& enabled) {
             self.native().setFullscreen(enabled);
             return Lattice::ParamResult{};
         });
-    win.param(
-        "maximized", [](const Rgui::GuiWindow& self) { return self.native().maximized(); },
-        [](Rgui::GuiWindow& self, const bool& enabled) {
+    stage.param(
+        "maximized", [](const Rgui::Stage& self) { return self.native().maximized(); },
+        [](Rgui::Stage& self, const bool& enabled) {
             self.native().setMaximized(enabled);
             return Lattice::ParamResult{};
         });
-    return win;
+    return stage;
 }
+
+void configureWindow(NodeConfigure node) {
+    if (auto* stage = node.self<Rgui::Stage>()) stage->setContent(node.find<Rgui::ViewAPI>("content"));
+}
+
+auto composeWelcome(NodeBuild& node) { return node.construct<Rgui::WelcomeView, Rgui::ViewAPI>(); }
 
 } // namespace
 
 constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<Rgui::GuiWindow, composeWindow>("Window"),
+    Lattice::implementation<Rgui::Stage, composeWindow>("Window", configureWindow),
+    Lattice::implementation<Rgui::ViewAPI, composeWelcome>("Welcome"),
 };
 
 extern "C" constinit const Lattice::Package lattice_package{
@@ -83,6 +99,6 @@ extern "C" void compose(NodeBuild root) {
 extern "C" void configure(NodeConfigure root) {
     root.require<ActionRouter>("router").setTarget(root.focusId<InputTargetAPI>());
     auto* host = root.self<Rgui::Host>();
-    host->setWindows(root.collect<Rgui::GuiWindow>());
+    host->setStages(root.collect<Rgui::Stage>());
     host->setInputs(root.collect<InputAPI>());
 }

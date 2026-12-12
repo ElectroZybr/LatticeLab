@@ -2,7 +2,6 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <memory>
 #include <string>
 
 #include <shell/WindowAPI.hpp>
@@ -10,34 +9,39 @@
 #include <wgpu/Surface.hpp>
 
 #include "RmlRuntime.hpp"
+#include "ViewAPI.hpp"
 #include "WgpuRenderer.hpp"
 
 namespace Rml {
 class Context;
+class Element;
 class ElementDocument;
-class EventListener;
 } // namespace Rml
 
 namespace Rgui {
 
-/// One native window of the Rgui workspace: owns its Wgpu::Surface and Rml::Context,
-/// sharing WgpuRenderer and RmlSession with Rgui::Host.
-class GuiWindow final {
+/// Top-level native window stage: owns Wgpu::Surface and Rml::Context, hosts an optional
+/// window header bar and mounts a ViewAPI into its content area.
+class Stage final {
 public:
-    GuiWindow(Wgpu::Device& device, WindowAPI& window, WgpuRenderer& renderer, RmlSession& session, std::string name,
-              std::filesystem::path documentPath = {});
-    ~GuiWindow();
+    Stage(Wgpu::Device& device, WindowAPI& window, WgpuRenderer& renderer, RmlSession& session, std::string name);
+    ~Stage();
 
-    GuiWindow(const GuiWindow&) = delete;
-    GuiWindow& operator=(const GuiWindow&) = delete;
+    Stage(const Stage&) = delete;
+    Stage& operator=(const Stage&) = delete;
 
     WindowAPI& native() noexcept { return window_; }
     const WindowAPI& native() const noexcept { return window_; }
     bool shouldClose() const { return window_.shouldClose(); }
     bool wantsKeyboard() const;
 
+    bool header() const noexcept { return header_; }
+    void setHeader(bool enabled);
+
+    void setContent(ViewAPI* view);
+
     void processEvents();
-    void render();
+    void render(float dt);
 
 private:
     std::string contextName_;
@@ -47,7 +51,11 @@ private:
     RmlSession& session_;
     Rml::Context* context_ = nullptr;
     Rml::ElementDocument* document_ = nullptr;
-    std::unique_ptr<Rml::EventListener> demoListener_;
+    Rml::Element* headerEl_ = nullptr;
+    Rml::Element* contentEl_ = nullptr;
+    ViewAPI* content_ = nullptr;
+    bool header_ = false;
+    uint64_t paletteHash_ = 0;
     uint32_t width_ = 0;
     uint32_t height_ = 0;
     float scale_ = 1.0f;

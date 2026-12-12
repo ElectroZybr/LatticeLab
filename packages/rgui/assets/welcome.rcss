@@ -1,0 +1,87 @@
+.welcome-root {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: var(--bg);
+}
+
+.welcome-card {
+    background-color: var(--bg-secondary);
+    border: 1dp var(--border);
+    border-radius: 5dp;
+    padding: 20dp 24dp;
+    width: 340dp;
+    display: flex;
+    flex-direction: column;
+    gap: 10dp;
+}
+
+.welcome-accent {
+    width: 28dp;
+    height: 2dp;
+    background-color: var(--accent);
+    border-radius: 1dp;
+}
+
+.welcome-title {
+    font-size: 16dp;
+    font-weight: bold;
+    color: var(--text);
+}
+
+.welcome-subtitle {
+    font-size: 12dp;
+    color: var(--text-muted);
+}
+
+.welcome-input {
+    height: 26dp;
+    background-color: var(--bg);
+    border: 1dp var(--border);
+    border-radius: 5dp;
+    padding: 4dp 8dp;
+    color: var(--text);
+    font-size: 13dp;
+    cursor: text;
+    box-sizing: border-box;
+}
+
+.welcome-input:focus {
+    border-color: var(--accent);
+}
+
+.welcome-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 10dp;
+}
+
+.welcome-btn {
+    background-color: var(--bg-tertiary);
+    border: 1dp var(--border);
+    color: var(--text);
+    font-size: 13dp;
+    border-radius: 5dp;
+    padding: 4dp 12dp;
+    cursor: pointer;
+}
+
+.welcome-btn:hover {
+    border-color: var(--accent);
+    background-color: var(--accent-dim);
+    color: var(--accent-hover);
+}
+
+.welcome-btn:active {
+    border-color: var(--accent);
+    background-color: var(--accent-drop);
+    color: var(--text);
+}
+
+.welcome-status {
+    font-size: 12dp;
+    color: var(--text-secondary);
+}

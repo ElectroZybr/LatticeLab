@@ -7,14 +7,14 @@
 #include <actions/ActionRouter.hpp>
 #include <wgpu/Device.hpp>
 
-#include "GuiWindow.hpp"
 #include "RmlRuntime.hpp"
+#include "Stage.hpp"
 #include "WgpuRenderer.hpp"
 
 namespace Rgui {
 
 /// Host service of the Rgui root branch: owns the shared WebGPU UI renderer and RmlUi session,
-/// pumps events across all GuiWindow children, and drives the shared ActionRouter.
+/// pumps events across all Stage children, and drives the shared ActionRouter.
 class Host final {
 public:
     Host(Wgpu::Device& device, ActionRouter& router);
@@ -26,7 +26,7 @@ public:
     WgpuRenderer& renderer() noexcept { return renderer_; }
     RmlSession& session() noexcept { return session_; }
 
-    void setWindows(std::vector<GuiWindow*> windows) { windows_ = std::move(windows); }
+    void setStages(std::vector<Stage*> stages) { stages_ = std::move(stages); }
     void setInputs(std::vector<InputAPI*> inputs);
 
     void run(const std::function<void()>& idle);
@@ -36,7 +36,7 @@ private:
     ActionRouter& router_;
     WgpuRenderer renderer_;
     RmlSession session_;
-    std::vector<GuiWindow*> windows_;
+    std::vector<Stage*> stages_;
     std::vector<InputAPI*> inputs_;
     std::atomic<bool> stop_{false};
 };

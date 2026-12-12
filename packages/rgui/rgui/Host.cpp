@@ -1,6 +1,7 @@
 #include "Host.hpp"
 
 #include <algorithm>
+#include <chrono>
 
 namespace Rgui {
 
@@ -16,25 +17,30 @@ void Host::setInputs(std::vector<InputAPI*> inputs) {
 }
 
 void Host::run(const std::function<void()>& idle) {
+    auto previous = std::chrono::steady_clock::now();
     while (!stop_) {
         idle();
-        std::vector<GuiWindow*> open;
-        open.reserve(windows_.size());
-        for (GuiWindow* window : windows_) {
-            if (!window || window->shouldClose()) continue;
-            window->native().pollEvents();
-            open.push_back(window);
+        std::vector<Stage*> open;
+        open.reserve(stages_.size());
+        for (Stage* stage : stages_) {
+            if (!stage || stage->shouldClose()) continue;
+            stage->native().pollEvents();
+            open.push_back(stage);
         }
         if (open.empty()) break;
 
         bool uiTyping = false;
-        for (GuiWindow* window : open) {
-            window->processEvents();
-            uiTyping = uiTyping || window->wantsKeyboard();
+        for (Stage* stage : open) {
+            stage->processEvents();
+            uiTyping = uiTyping || stage->wantsKeyboard();
         }
         if (!uiTyping) router_.tick();
 
-        for (GuiWindow* window : open) window->render();
+        const auto now = std::chrono::steady_clock::now();
+        const float dt = std::min(std::chrono::duration<float>(now - previous).count(), 0.1f);
+        previous = now;
+
+        for (Stage* stage : open) stage->render(dt);
     }
 }
 
