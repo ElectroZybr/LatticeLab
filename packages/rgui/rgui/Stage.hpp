@@ -9,6 +9,8 @@
 #include <string_view>
 #include <vector>
 
+#include <Lattice/kernel/TreeView.hpp>
+#include <rgui/EventScope.hpp>
 #include <rgui/ViewAPI.hpp>
 #include <wgpu/Device.hpp>
 #include <wgpu/Surface.hpp>
@@ -70,9 +72,11 @@ public:
     const WindowAPI& native() const noexcept { return window_; }
     bool wantsKeyboard() const;
     bool header() const noexcept { return header_; }
+    bool& headerRef() noexcept { return header_; }
     void setHeader(bool enabled);
+    void setBar(Lattice::NodeId barGroup);
+    void syncBar(Lattice::NodeId ownerId);
     void setContent(ViewAPI* view);
-    void setThemeSync(ThemeSync* theme, const uint64_t* textureRevision = nullptr);
     void setShellServices(ShellServices services);
     const FrameMetrics& metrics() const noexcept { return pacer_.metrics(); }
     void resetPeakMetrics() noexcept { pacer_.resetPeak(); }
@@ -94,6 +98,7 @@ public:
 
 private:
     ThemeSync& activeTheme() noexcept { return theme_ ? *theme_ : fallbackTheme_; }
+    WindowHit hitTest(glm::vec2 pt) const;
 
     std::string contextName_;
     WindowAPI& window_;
@@ -108,10 +113,15 @@ private:
     Rml::ElementDocument* document_ = nullptr;
     Rml::Element *headerEl_ = nullptr, *contentEl_ = nullptr;
     ViewAPI* content_ = nullptr;
+    Lattice::TreeView tree_;
+    Lattice::NodeId barGroup_ = Lattice::InvalidNodeId;
+    EventScope headerEvents_;
     std::unique_ptr<MenuRenderer> menu_;
     std::vector<std::filesystem::path> extraSheets_;
     uint64_t appliedThemeRev_ = 0;
     bool header_ = false;
+    glm::vec2 lastCursor_{};
+    bool resizeCursorActive_ = false;
     uint32_t width_ = 0, height_ = 0;
     float scale_ = 1.0f;
     FramePacer pacer_;

@@ -1,15 +1,80 @@
-.rgui-overlay{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:100;}
-.rgui-popup,.rgui-floating{pointer-events:auto;position:absolute;width:240dp;min-width:160dp;background-color:var(--bg-secondary);border:1dp var(--border);border-radius:5dp;padding:4dp;color:var(--text);}
-.rgui-bar-item{display:inline-flex;align-items:center;gap:4dp;padding:3dp 8dp;border-radius:4dp;cursor:pointer;}
-.rgui-bar-item:hover{background-color:var(--bg-hover);}
-.rgui-menu-row{display:flex;flex-direction:row;align-items:center;gap:6dp;padding:4dp 8dp;border-radius:3dp;cursor:pointer;}
-.rgui-menu-row:hover,.rgui-menu-row.active{background-color:var(--bg-hover);}
-.rgui-menu-row.disabled{color:var(--text-muted);cursor:default;}
-.rgui-menu-row[data-name="close"]:hover,.rgui-menu-row.danger:hover{background-color:var(--danger);color:var(--text);}
-.rgui-menu-label{flex:1;}
-.rgui-menu-shortcut{color:var(--text-secondary);font-size:11dp;margin-left:10dp;}
-.rgui-menu-sep{height:1dp;background-color:var(--border);margin:3dp 4dp;}
-.rgui-menu-view{padding:2dp 4dp;}
-.rgui-icon-mask,.rgui-icon-color{width:14dp;height:14dp;}.rgui-icon-mask{image-color:var(--text);}
-.rgui-floating-header{display:flex;flex-direction:row;align-items:center;justify-content:space-between;padding:4dp 6dp;background-color:var(--bg-tertiary);border-bottom:1dp var(--border);cursor:move;}
-.rgui-floating-body{padding:6dp;}
+.rgui-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 100; }
+.rgui-popup, .rgui-floating {
+    pointer-events: auto; position: absolute;
+    background-color: var(--surface-popup); border: 1dp var(--border);
+    border-radius: var(--radius-sm); color: var(--text); box-sizing: border-box;
+    filter: drop-shadow(var(--shadow-color) 0dp 6dp 8dp);
+}
+.rgui-popup { width: auto; min-width: 172dp; max-width: 300dp; padding: 4dp 0; }
+.rgui-floating { width: 260dp; padding: 0; overflow: hidden; }
+.rgui-bar-item {
+    display: flex; flex-direction: row; align-items: center; gap: 5dp;
+    height: 100%; padding: 0 12dp; border-radius: 0dp; cursor: pointer;
+    font-size: var(--font-size-sm); color: var(--text-secondary); flex: 0 0 auto;
+}
+.rgui-bar-item:hover { background-color: var(--bg-tertiary); color: var(--text); }
+.rgui-bar-item.open { background-color: var(--accent-drop); color: var(--text); }
+.rgui-bar-label { display: inline-block; pointer-events: none; white-space: nowrap; }
+.rgui-menu-row {
+    display: flex; flex-direction: row; align-items: center; gap: 6dp;
+    min-height: var(--list-row-height); padding: 0 10dp; cursor: pointer;
+    font-size: var(--font-size); color: var(--text); box-sizing: border-box;
+}
+.rgui-menu-row:hover, .rgui-menu-row.active { background-color: var(--bg-hover); }
+.rgui-menu-row.checked { background-color: var(--accent-drop); color: var(--text); }
+.rgui-menu-row.disabled { color: var(--text-muted); cursor: default; }
+.rgui-menu-row[data-name="close"]:hover, .rgui-menu-row.danger:hover { background-color: var(--danger); color: var(--danger-text); }
+.rgui-menu-row[data-name="close"]:hover .rgui-icon-mask { image-color: var(--danger-text); }
+.rgui-bar-zone .rgui-menu-row {
+    display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 4dp;
+    height: 100%; min-height: 0dp; padding: 0 8dp; border-radius: 0dp; color: var(--text-secondary); flex: 0 0 auto;
+}
+.rgui-bar-zone .rgui-menu-row:hover { background-color: var(--bg-tertiary); color: var(--text); }
+.rgui-bar-zone .rgui-menu-row.disabled { opacity: 0.45; cursor: default; }
+.rgui-bar-zone .rgui-menu-row.disabled:hover { background-color: transparent; color: var(--text-secondary); }
+.rgui-bar-zone .rgui-menu-row[data-name="close"]:hover { background-color: var(--danger); color: var(--danger-text); }
+.rgui-bar-zone .rgui-menu-label { flex: 0 0 auto; white-space: nowrap; }
+.rgui-bar-zone .rgui-bar-icon-only { width: var(--titlebar-height); padding: 0; }
+#rgui-header-right .rgui-bar-icon-only { width: 40dp; padding: 0; }
+.rgui-bar-zone .rgui-bar-icon-only .rgui-menu-label { display: none; }
+.rgui-menu-label { flex: 1; display: inline-block; pointer-events: none; white-space: nowrap; }
+.rgui-menu-shortcut { color: var(--text-muted); font-size: var(--font-size-xs); margin-left: 14dp; display: inline-block; white-space: nowrap; }
+.rgui-menu-chev, .rgui-menu-check { width: 12dp; height: 12dp; margin-left: 8dp; flex-shrink: 0; pointer-events: none; }
+.rgui-menu-switch {
+    display: inline-flex; flex-direction: row; align-items: center; flex-shrink: 0; margin-left: 10dp;
+    width: 26dp; height: 14dp; border-radius: 7dp; padding: 2dp; box-sizing: border-box;
+    background-color: var(--surface-control); border: 1dp var(--border); pointer-events: none;
+}
+.rgui-menu-switch.checked { background-color: var(--accent); border-color: var(--accent); }
+.rgui-menu-switch-thumb { display: block; width: 8dp; height: 8dp; border-radius: 4dp; background-color: var(--text-secondary); }
+.rgui-menu-switch.checked .rgui-menu-switch-thumb { margin-left: 12dp; background-color: var(--bg); }
+.rgui-menu-step {
+    display: inline-block; text-align: center; line-height: 18dp;
+    width: 20dp; height: 20dp; margin-left: 3dp; border-radius: 3dp;
+    background-color: var(--surface-button); border: 1dp var(--border);
+    color: var(--text); font-size: var(--font-size-xs); cursor: pointer; box-sizing: border-box;
+}
+.rgui-menu-step:hover { border-color: var(--accent); background-color: var(--accent-dim); color: var(--accent-hover); }
+.rgui-menu-sep { height: 1dp; background-color: var(--border); margin: 4dp 0; }
+.rgui-menu-view { padding: 0; height: 100%; display: flex; align-items: center; }
+.rgui-icon-mask, .rgui-icon-color { width: 14dp; height: 14dp; flex-shrink: 0; pointer-events: none; }
+.rgui-icon-mask { image-color: var(--text-secondary); }
+.rgui-bar-item:hover .rgui-icon-mask, .rgui-menu-row:hover .rgui-icon-mask,
+.rgui-floating-btn:hover .rgui-icon-mask { image-color: var(--text); }
+.rgui-menu-row.disabled:hover .rgui-icon-mask { image-color: var(--text-secondary); }
+.rgui-floating-header {
+    display: flex; flex-direction: row; align-items: center; justify-content: space-between;
+    height: 26dp; padding: 0 4dp 0 10dp; background-color: var(--surface-tabs);
+    border-bottom: 1dp var(--border); font-size: var(--font-size-sm); color: var(--text-secondary); cursor: move;
+}
+.rgui-floating-title { flex: 1; display: inline-block; overflow: hidden; white-space: nowrap; pointer-events: none; }
+.rgui-floating-acts { display: flex; flex-direction: row; align-items: center; gap: 2dp; flex-shrink: 0; }
+.rgui-floating-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22dp; height: 22dp; padding: 0; border: 0dp transparent; border-radius: 3dp;
+    background-color: transparent; cursor: pointer;
+}
+.rgui-floating-btn:hover { background-color: var(--bg-hover); }
+.rgui-floating-close:hover { background-color: var(--danger); }
+.rgui-floating-close:hover .rgui-icon-mask { image-color: var(--danger-text); }
+.rgui-floating-body { padding: 8dp 10dp; }

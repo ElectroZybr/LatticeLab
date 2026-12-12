@@ -7,6 +7,7 @@
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Input.h>
+#include <rgui/Dom.hpp>
 
 namespace Rgui::Ui {
 namespace {
@@ -70,14 +71,6 @@ void rgbHsv(uint32_t rgb, float& h, float& s, float& v) {
                       : mx == g ? (b - r) / d + 2
                                 : (r - g) / d + 4) /
                          6.f;
-}
-El* mk(El& p, const char* tag, const char* cls = "", std::string_view rml = {}) {
-    auto* d = p.GetOwnerDocument();
-    if (!d) return nullptr;
-    auto e = d->CreateElement(tag);
-    if (cls && *cls) e->SetAttribute("class", cls);
-    if (!rml.empty()) e->SetInnerRML(std::string(rml));
-    return p.AppendChild(std::move(e));
 }
 void attachDrag(El& el, EventScope& s, EventScope& ds, std::function<void(Rml::Event&, bool)> mv,
                 std::function<void()> end = {}) {
@@ -159,17 +152,17 @@ ParamSettingsInfo resolveParamSettings(Ex ex, ExId id, bool create) {
 }
 
 El* Icon(El& p, std::string_view src, bool color) {
-    auto* e = mk(p, "img", color ? "rgui-icon rgui-color" : "rgui-icon rgui-tinted");
+    auto* e = Rgui::mk(p, "img", color ? "rgui-icon rgui-color" : "rgui-icon rgui-tinted");
     if (e) e->SetAttribute("src", std::string(src));
     return e;
 }
 El* Button(El& p, EventScope& s, std::string_view lb, std::function<void()> fn, ButtonStyle st, std::string_view ic) {
     static constexpr const char* cls[] = {"rgui-btn", "rgui-btn rgui-btn-icon", "rgui-btn rgui-btn-ghost",
                                           "rgui-btn rgui-chip"};
-    El* el = mk(p, "button", cls[size_t(st)]);
+    El* el = Rgui::mk(p, "button", cls[size_t(st)]);
     if (!el) return nullptr;
     if (!ic.empty()) Icon(*el, ic);
-    if (!lb.empty()) mk(*el, "span", "rgui-btn-label", lb);
+    if (!lb.empty()) Rgui::mk(*el, "span", "rgui-btn-label", lb);
     s.on(*el, Rml::EventId::Click, [o = el->GetObserverPtr(), fn = std::move(fn)](Rml::Event&) {
         if (o && !o->HasAttribute("disabled") && fn) fn();
     });
@@ -181,7 +174,7 @@ El* Chip(El& p, EventScope& s, std::string_view lb, bool act, std::function<void
     return b;
 }
 Control Switch(El& p, EventScope& s, BoolCb fn, Ex ex, ExId id) {
-    El* el = mk(p, "button", "rgui-switch", "<span class='rgui-switch-thumb'></span>");
+    El* el = Rgui::mkRml(p, "button", "rgui-switch", "<span class='rgui-switch-thumb'></span>");
     if (!el) return {};
     auto o = el->GetObserverPtr();
     auto tog = [o, ex, id, fn = std::move(fn)](Rml::Event& ev) {
@@ -198,7 +191,7 @@ Control Switch(El& p, EventScope& s, BoolCb fn, Ex ex, ExId id) {
     });
 }
 Control Checkbox(El& p, EventScope& s, std::string_view lb, BoolCb fn, Ex ex, ExId id) {
-    El* w = mk(p, "label", "rgui-checkbox", "<input type='checkbox'/><span></span>");
+    El* w = Rgui::mkRml(p, "label", "rgui-checkbox", "<input type='checkbox'/><span></span>");
     if (!w) return {};
     if (!lb.empty() && w->GetChild(1)) w->GetChild(1)->SetInnerRML(std::string(lb));
     auto io = w->GetChild(0) ? w->GetChild(0)->GetObserverPtr() : Rml::ObserverPtr<El>{};
@@ -213,13 +206,13 @@ Control Checkbox(El& p, EventScope& s, std::string_view lb, BoolCb fn, Ex ex, Ex
     });
 }
 Control SegmentedControl(El& p, EventScope& s, std::vector<std::string> opts, StrCb fn, Ex ex, ExId id) {
-    El* el = mk(p, "div", "rgui-segmented");
+    El* el = Rgui::mk(p, "div", "rgui-segmented");
     if (!el) return {};
     auto o = el->GetObserverPtr();
     if (opts.empty() && ex.exists() && id != NoExport)
         for (auto& ch : ex.rules(id).choices) opts.push_back(ch.toString());
     for (int i = 0; i < int(opts.size()); ++i)
-        if (El* b = mk(*el, "button", "rgui-seg-item", opts[i]))
+        if (El* b = Rgui::mk(*el, "button", "rgui-seg-item", opts[i]))
             s.on(*b, Rml::EventId::Click, [o, ex, id, fn, i](Rml::Event&) {
                 if (!o || i >= o->GetNumChildren()) return;
                 for (int k = 0; k < o->GetNumChildren(); ++k) o->GetChild(k)->SetClass("active", k == i);
@@ -233,7 +226,7 @@ Control SegmentedControl(El& p, EventScope& s, std::vector<std::string> opts, St
     });
 }
 Control Select(El& p, EventScope& s, std::vector<std::string> opts, StrCb fn, Ex ex, ExId id) {
-    El* el = mk(p, "select", "rgui-select");
+    El* el = Rgui::mk(p, "select", "rgui-select");
     if (!el) return {};
     auto o = el->GetObserverPtr();
     if (opts.empty() && ex.exists() && id != NoExport)
@@ -311,10 +304,12 @@ struct NumState {
     void onIn(Rml::Event& ev) {
         if (ev.GetId() == Rml::EventId::Focus) {
             edit = true;
+            if (el) el->SetClass("focused", true);
             if (auto* i = asIn(el->GetChild(0))) i->Select();
             return;
         }
         if (ev.GetId() == Rml::EventId::Blur) {
+            if (el) el->SetClass("focused", false);
             if (edit) {
                 edit = false;
                 commit();
@@ -370,8 +365,8 @@ static Control makeNumCtrl(El& p, EventScope& s, Rgui::PanelHost* host, bool dra
     st->id = id;
     st->fn = std::move(fn);
     st->host = host;
-    El* r = mk(p, "div", drag ? "rgui-value-input rgui-number-drag" : "rgui-value-input",
-               "<input type='text' class='rgui-input'/><span class='rgui-unit'></span>");
+    El* r = Rgui::mkRml(p, "div", drag ? "rgui-value-input rgui-number-drag" : "rgui-value-input",
+                        "<input type='text' class='rgui-input'/><span class='rgui-unit'></span>");
     if (!r || !r->GetChild(0)) return {};
     st->el = r->GetObserverPtr();
     for (auto eid : {Rml::EventId::Focus, Rml::EventId::Blur, Rml::EventId::Keydown})
@@ -436,9 +431,9 @@ Control NumberSlider(El& p, EventScope& s, SliderOpts opts, NumCb fn, Ex ex, ExI
     st->fn = std::move(fn);
     st->o = opts;
     st->val = opts.min;
-    El* r = mk(p, "div", "rgui-slider",
-               "<div class='rgui-slider-track'><div class='rgui-slider-fill'></div><div "
-               "class='rgui-slider-thumb'></div></div>");
+    El* r = Rgui::mkRml(p, "div", "rgui-slider",
+                        "<div class='rgui-slider-track'><div class='rgui-slider-fill'></div><div "
+                        "class='rgui-slider-thumb'></div></div>");
     if (!r) return {};
     st->el = r->GetObserverPtr();
     attachDrag(*r, s, st->ds, [st](Rml::Event& ev, bool) {
@@ -518,19 +513,20 @@ Control ColorPicker(El& p, EventScope& s, std::function<void(Lattice::TextStyle)
     st->ex = ex;
     st->id = id;
     st->fn = std::move(fn);
-    El* r = mk(p, "div", "rgui-color-picker",
-               "<button class='rgui-color-swatch'></button><input type='text' class='rgui-input rgui-color-text'/><div "
-               "class='rgui-color-popover hidden'><div class='rgui-color-sv'><div class='rgui-color-sv-v'></div><div "
-               "class='rgui-color-sv-knob'></div></div><div class='rgui-color-hue'><div "
-               "class='rgui-color-hue-knob'></div></div></div>");
+    El* r = Rgui::mkRml(
+        p, "div", "rgui-color-picker",
+        "<button class='rgui-color-swatch'></button><input type='text' class='rgui-input rgui-color-text'/><div "
+        "class='rgui-color-popover hidden'><div class='rgui-color-sv'><div class='rgui-color-sv-v'></div><div "
+        "class='rgui-color-sv-knob'></div></div><div class='rgui-color-hue'><div "
+        "class='rgui-color-hue-knob'></div></div></div>");
     if (!r) return {};
     st->el = r->GetObserverPtr();
     El *sw = r->GetChild(0), *tx = r->GetChild(1), *pop = r->GetChild(2), *sv = pop ? pop->GetChild(0) : nullptr,
        *hu = pop ? pop->GetChild(1) : nullptr;
     if (sv && sv->GetChild(0)) sv->GetChild(0)->SetProperty("decorator", "vertical-gradient(rgba(0,0,0,0) rgb(0,0,0))");
     if (hu)
-        hu->SetProperty("decorator", "horizontal-gradient(rgb(255,0,0) rgb(255,255,0) rgb(0,255,0) rgb(0,255,255) "
-                                     "rgb(0,0,255) rgb(255,0,255) rgb(255,0,0))");
+        hu->SetProperty("decorator", "linear-gradient(90deg, rgb(255,0,0), rgb(255,255,0), rgb(0,255,0), "
+                                     "rgb(0,255,255), rgb(0,0,255), rgb(255,0,255), rgb(255,0,0))");
     if (sw)
         s.on(*sw, Rml::EventId::Click, [pop](Rml::Event&) {
             if (pop) pop->SetClass("hidden", !pop->IsClassSet("hidden"));

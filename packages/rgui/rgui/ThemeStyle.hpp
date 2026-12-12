@@ -63,7 +63,7 @@ private:
     std::unordered_set<Lattice::ExportId> watchedExports_;
     bool treeDirty_ = false, paramsDirty_ = false;
     uint64_t revision_ = 1, lastSystemHash_ = 0;
-    std::string font_, fontMono_, radius_ = "5dp";
+    std::string font_, fontMono_;
     int fontSize_ = 13, scale_ = 100;
     std::filesystem::path stylePath_;
     std::vector<std::filesystem::path> snippetPaths_;

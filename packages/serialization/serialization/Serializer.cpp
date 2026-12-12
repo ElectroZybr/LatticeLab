@@ -643,7 +643,12 @@ ParamResult Serializer::write(ExportId id, const Value& value) {
         std::vector<Value> boundArgs;
         if (parseAliasSpec(value, target, boundArgs)) {
             const auto* entry = nodes_.exports.get(id);
-            return exports.addAlias(entry->owner, entry->name, target, boundArgs);
+            auto result = exports.addAlias(entry->owner, entry->name, target, boundArgs);
+            if (result && !applyingProject_) {
+                overrides_.insert_or_assign(id, saved(id));
+                if (!applying_) ++revision_;
+            }
+            return result;
         }
     }
     const auto* settings = recordedRange(value);
@@ -1017,7 +1022,10 @@ bool Serializer::declared(NodeId owner) const {
 std::string Serializer::typeName(BlueprintId type) const {
     const auto& blueprint = nodes_.blueprints.require(type);
     const auto shortName = blueprint.shortName();
-    return this->type(shortName) == type ? shortName : blueprint.name;
+    try {
+        if (this->type(shortName) == type) return shortName;
+    } catch (const Exception<Blueprints>&) {} // An ambiguous short name needs its namespace in the saved document.
+    return blueprint.name;
 }
 
 std::pair<std::string, std::string> Serializer::key(NodeId owner) const {
@@ -2336,10 +2344,14 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
             std::vector<Value> boundArgs;
             if (parseAliasSpec(config.at(name), target, boundArgs)) {
                 const auto result = ExportsView{nodes_}.addAlias(owner, name, target, boundArgs);
-                if (!result && result.rejection().code == ParamError::Link) {
+                if (result) {
+                    if (!scope.layer.project)
+                        if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId)
+                            overrides_.insert_or_assign(id, saved(id));
+                } else if (result.rejection().code == ParamError::Link) {
                     if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId)
                         scope.links.insert_or_assign(id, Waiting{id, copy(config.at(name)), path, where(scope, path)});
-                } else if (!result) {
+                } else {
                     warn(std::format("'{}' not applied{}: {}", path, where(scope, path), result.rejection().message));
                 }
                 continue;

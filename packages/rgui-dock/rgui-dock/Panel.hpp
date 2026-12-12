@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <rgui/ViewAPI.hpp>
 
@@ -13,7 +14,8 @@ struct Panel {
     std::string name;
     std::string title;
     Rgui::ViewAPI* view = nullptr;
-    uint64_t version = 0;
+    Lattice::NodeId id = Lattice::InvalidNodeId, home = Lattice::InvalidNodeId;
+    uint64_t generation = 0, homeGeneration = 0;
 
     std::string_view label() const noexcept {
         if (!title.empty()) return title;
@@ -38,10 +40,7 @@ public:
     }
 
     void unmount() override {
-        if (container_) {
-            container_->SetInnerRML("");
-            container_ = nullptr;
-        }
+        if (auto* container = std::exchange(container_, nullptr)) container->SetInnerRML("");
     }
 
 private:

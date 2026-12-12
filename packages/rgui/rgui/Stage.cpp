@@ -51,6 +51,56 @@ Rml::Element* resolveTarget(Rml::ElementDocument& doc, std::string_view target) 
     return nullptr;
 }
 
+std::optional<WindowEdge> hitTestResizeEdge(float x, float y, float w, float h) noexcept {
+    constexpr float kEdge = 6.0f, kCorner = 12.0f;
+    if (w <= kCorner * 2.0f || h <= kCorner * 2.0f) return std::nullopt;
+    const bool l = x >= 0.0f && x<kEdge, r = x> w - kEdge && x <= w;
+    const bool t = y >= 0.0f && y<kEdge, b = y> h - kEdge && y <= h;
+    if (!l && !r && !t && !b) return std::nullopt;
+    const bool lc = x<kCorner, rc = x> w - kCorner, tc = y<kCorner, bc = y> h - kCorner;
+    if ((l && tc) || (t && lc)) return WindowEdge::TopLeft;
+    if ((r && tc) || (t && rc)) return WindowEdge::TopRight;
+    if ((l && bc) || (b && lc)) return WindowEdge::BottomLeft;
+    if ((r && bc) || (b && rc)) return WindowEdge::BottomRight;
+    if (l) return WindowEdge::Left;
+    if (r) return WindowEdge::Right;
+    if (t) return WindowEdge::Top;
+    return WindowEdge::Bottom;
+}
+
+WindowCursor edgeCursor(WindowEdge edge) noexcept {
+    switch (edge) {
+    case WindowEdge::Left:
+    case WindowEdge::Right: return WindowCursor::ResizeEW;
+    case WindowEdge::Top:
+    case WindowEdge::Bottom: return WindowCursor::ResizeNS;
+    case WindowEdge::TopLeft:
+    case WindowEdge::BottomRight: return WindowCursor::ResizeNWSE;
+    case WindowEdge::TopRight:
+    case WindowEdge::BottomLeft: return WindowCursor::ResizeNESW;
+    }
+    return WindowCursor::Arrow;
+}
+
+WindowHit edgeToHit(WindowEdge edge) noexcept {
+    switch (edge) {
+    case WindowEdge::Left: return WindowHit::ResizeLeft;
+    case WindowEdge::Right: return WindowHit::ResizeRight;
+    case WindowEdge::Top: return WindowHit::ResizeTop;
+    case WindowEdge::Bottom: return WindowHit::ResizeBottom;
+    case WindowEdge::TopLeft: return WindowHit::ResizeTopLeft;
+    case WindowEdge::TopRight: return WindowHit::ResizeTopRight;
+    case WindowEdge::BottomLeft: return WindowHit::ResizeBottomLeft;
+    case WindowEdge::BottomRight: return WindowHit::ResizeBottomRight;
+    }
+    return WindowHit::Normal;
+}
+
+bool rectContains(Rml::Element& el, float x, float y) noexcept {
+    const float l = el.GetAbsoluteLeft(), t = el.GetAbsoluteTop();
+    return x >= l && x < l + el.GetOffsetWidth() && y >= t && y < t + el.GetOffsetHeight();
+}
+
 } // namespace
 
 bool FramePacer::shouldRender(bool contentNeedsRedraw, uint64_t themeRev, uint64_t texRev, double rmlNextDelaySec,
@@ -84,10 +134,12 @@ Stage::Stage(Wgpu::Device& device, WindowAPI& window, WgpuRenderer& renderer, Rm
     const auto fb = window_.framebufferSize();
     width_ = fb.x > 0 ? uint32_t(fb.x) : 1280u;
     height_ = fb.y > 0 ? uint32_t(fb.y) : 720u;
-    scale_ = window_.contentScale() > 0.0f ? window_.contentScale() : 1.0f;
+    const auto windowScale = window_.contentScale();
+    scale_ = (windowScale > 0.0f ? windowScale : 1.0f) * activeTheme().scaleFactor();
+    renderer_.setDpiScale(scale_);
     if (!(context_ = Rml::CreateContext(contextName_, Rml::Vector2i(int(width_), int(height_)))))
         throw Lattice::Exception<Stage>("failed to create RmlUi context '{}'", contextName_);
-    context_->SetDensityIndependentPixelRatio(scale_ * activeTheme().scaleFactor());
+    context_->SetDensityIndependentPixelRatio(scale_);
     const auto docFile = RmlSession::resolveConfig("window.html");
     if (!(document_ = context_->LoadDocument(docFile.string()))) {
         Rml::RemoveContext(contextName_);
@@ -96,17 +148,21 @@ Stage::Stage(Wgpu::Device& device, WindowAPI& window, WgpuRenderer& renderer, Rm
     }
     headerEl_ = document_->GetElementById("rgui-header");
     contentEl_ = document_->GetElementById("rgui-content");
+    extraSheets_.push_back(RmlSession::resolveConfig("shell.css"));
     if (auto sheet = activeTheme().sharedStylesheet(activeTheme().buildSheetList(extraSheets_)))
         document_->SetStyleSheetContainer(std::move(sheet));
     appliedThemeRev_ = activeTheme().revision();
     document_->Show();
     window_.setTitle("LatticeLab");
+    window_.setHitTest([this](glm::vec2 pt) { return hitTest(pt); });
     if (runtime_) runtime_->registerStage(this);
     Lattice::Message::info("Rgui", "stage '{}' ready ({}x{}, scale {:.2f})", contextName_, width_, height_, scale_);
 }
 
 Stage::~Stage() {
+    window_.setHitTest({});
     if (runtime_) runtime_->unregisterStage(this);
+    headerEvents_.clear();
     menu_.reset();
     if (content_) content_->unmount();
     content_ = nullptr;
@@ -125,24 +181,48 @@ void Stage::setHeader(bool enabled) {
     if (headerEl_) headerEl_->SetClass("hidden", !header_);
     pacer_.markDirty();
 }
-void Stage::setThemeSync(ThemeSync* theme, const uint64_t* textureRevision) {
-    theme_ = theme;
-    textureRevision_ = textureRevision;
-    appliedThemeRev_ = 0;
+void Stage::setBar(Lattice::NodeId barGroup) {
+    barGroup_ = barGroup;
+    headerEvents_.clear();
+    if (!headerEl_ || !menu_) return;
+    if (barGroup_ == Lattice::InvalidNodeId) {
+        menu_->unmount();
+        return;
+    }
+    menu_->mountBar(*headerEl_, barGroup_);
+    headerEvents_.on(headerEl_, Rml::EventId::Mousedown, [this](Rml::Event& ev) {
+        if (window_.decorated() || window_.supportsHitTest() || ev.GetParameter<int>("button", 0) != 0) return;
+        auto* tgt = ev.GetTargetElement();
+        if (tgt && (tgt == headerEl_ || tgt->IsClassSet("rgui-bar-zone"))) window_.startSystemMove();
+    });
+    headerEvents_.on(headerEl_, Rml::EventId::Dblclick, [this](Rml::Event& ev) {
+        if (window_.decorated()) return;
+        auto* tgt = ev.GetTargetElement();
+        if (tgt && (tgt == headerEl_ || tgt->IsClassSet("rgui-bar-zone"))) window_.setMaximized(!window_.maximized());
+    });
     pacer_.markDirty();
 }
 void Stage::setShellServices(ShellServices services) {
+    tree_ = services.tree;
     menu_ = std::make_unique<MenuRenderer>(std::move(services), *this);
+}
+void Stage::syncBar(Lattice::NodeId ownerId) {
+    Lattice::NodeId barId = Lattice::InvalidNodeId;
+    if (tree_)
+        for (auto ch : tree_.children(ownerId))
+            if (tree_.info(ch).name == "bar") {
+                barId = ch;
+                break;
+            }
+    setBar(barId);
 }
 void Stage::openContextMenu(glm::vec2 pos, Lattice::NodeId exportGroup) {
     if (!menu_ || !document_) return;
-    attachStylesheet(RmlSession::resolveConfig("shell.css"));
     menu_->openContextMenu(*document_, pos, exportGroup);
     pacer_.markDirty();
 }
 void Stage::openContextMenu(glm::vec2 pos, std::span<const ContextMenuItem> items) {
     if (!menu_ || !document_) return;
-    attachStylesheet(RmlSession::resolveConfig("shell.css"));
     menu_->openContextMenu(*document_, pos, items);
     pacer_.markDirty();
 }
@@ -154,6 +234,7 @@ void Stage::attachStylesheet(const std::filesystem::path& file) {
 }
 void Stage::setContent(ViewAPI* view) {
     if (view == content_) return;
+    if (menu_) menu_->closePopups();
     if (content_) content_->unmount();
     content_ = view;
     if (!contentEl_) return;
@@ -169,6 +250,25 @@ bool Stage::wantsKeyboard() const {
     return f && (f->GetTagName() == "input" || f->GetTagName() == "textarea");
 }
 
+WindowHit Stage::hitTest(glm::vec2 pt) const {
+    if (window_.decorated()) return WindowHit::Normal;
+    const auto win = window_.windowSize(), fb = window_.framebufferSize();
+    if (win.x <= 0.0f || win.y <= 0.0f) return WindowHit::Normal;
+    if (!window_.maximized() && !window_.fullscreen())
+        if (auto edge = hitTestResizeEdge(pt.x, pt.y, win.x, win.y)) return edgeToHit(*edge);
+    if (!header_ || !headerEl_ || (menu_ && menu_->isOpen())) return WindowHit::Normal;
+    const float rx = pt.x * (fb.x > 0.0f ? fb.x / win.x : 1.0f);
+    const float ry = pt.y * (fb.y > 0.0f ? fb.y / win.y : 1.0f);
+    if (!rectContains(*headerEl_, rx, ry)) return WindowHit::Normal;
+    for (int i = 0; i < headerEl_->GetNumChildren(); ++i) {
+        auto* zone = headerEl_->GetChild(i);
+        if (!zone) continue;
+        for (int j = 0; j < zone->GetNumChildren(); ++j)
+            if (auto* item = zone->GetChild(j); item && rectContains(*item, rx, ry)) return WindowHit::Normal;
+    }
+    return WindowHit::Draggable;
+}
+
 InputCapture Stage::processEvents(std::span<const WindowEvent> events) {
     if (!context_) return {};
     session_.setActiveWindow(&window_);
@@ -176,17 +276,41 @@ InputCapture Stage::processEvents(std::span<const WindowEvent> events) {
     const auto win = window_.windowSize(), fb = window_.framebufferSize();
     const float sx = win.x > 0.0f && fb.x > 0.0f ? fb.x / win.x : 1.0f;
     const float sy = win.y > 0.0f && fb.y > 0.0f ? fb.y / win.y : 1.0f;
+    const bool framelessResize = !window_.decorated() && !window_.supportsHitTest() && header_ &&
+                                 !window_.maximized() && !window_.fullscreen() && win.x > 0.0f && win.y > 0.0f;
+    bool pointerCaptured = false;
     for (const auto& ev : events) {
         const int mods = toRmlMods(ev.mods);
         using K = WindowEvent::Kind;
-        if (ev.kind == K::MouseMove)
+        if (ev.kind == K::MouseMove) {
+            lastCursor_ = {ev.x, ev.y};
+            if (framelessResize) {
+                if (auto edge = hitTestResizeEdge(ev.x, ev.y, win.x, win.y)) {
+                    window_.setCursor(edgeCursor(*edge));
+                    resizeCursorActive_ = true;
+                } else if (resizeCursorActive_) {
+                    window_.setCursor(WindowCursor::Arrow);
+                    resizeCursorActive_ = false;
+                }
+            }
             context_->ProcessMouseMove(int(std::lround(ev.x * sx)), int(std::lround(ev.y * sy)), mods);
-        else if (ev.kind == K::MouseLeave)
+        } else if (ev.kind == K::MouseLeave) {
+            if (resizeCursorActive_) {
+                window_.setCursor(WindowCursor::Arrow);
+                resizeCursorActive_ = false;
+            }
             context_->ProcessMouseLeave();
-        else if (ev.kind == K::MouseButton)
+        } else if (ev.kind == K::MouseButton) {
+            if (framelessResize && ev.button == 0 && ev.pressed) {
+                if (auto edge = hitTestResizeEdge(lastCursor_.x, lastCursor_.y, win.x, win.y)) {
+                    window_.startSystemResize(*edge);
+                    pointerCaptured = true;
+                    continue;
+                }
+            }
             ev.pressed ? context_->ProcessMouseButtonDown(ev.button, mods)
                        : context_->ProcessMouseButtonUp(ev.button, mods);
-        else if (ev.kind == K::MouseWheel)
+        } else if (ev.kind == K::MouseWheel)
             context_->ProcessMouseWheel(Rml::Vector2f(-ev.x, -ev.y), mods);
         else if (ev.kind == K::Key) {
             if (const auto key = toRmlKey(ev.keyCode); key != Rml::Input::KI_UNKNOWN)
@@ -194,7 +318,7 @@ InputCapture Stage::processEvents(std::span<const WindowEvent> events) {
         } else if (ev.kind == K::Char && ev.codepoint >= 32)
             context_->ProcessTextInput(static_cast<Rml::Character>(ev.codepoint));
     }
-    return InputCapture{.keyboard = wantsKeyboard(), .pointer = false};
+    return InputCapture{.keyboard = wantsKeyboard(), .pointer = pointerCaptured};
 }
 
 void Stage::frame(float dt) {
@@ -216,7 +340,6 @@ void Stage::frame(float dt) {
     if (effScale != scale_) {
         scale_ = effScale;
         context_->SetDensityIndependentPixelRatio(scale_);
-        renderer_.setDpiScale(scale_);
         pacer_.markDirty();
     }
     if (appliedThemeRev_ != theme.revision() && document_) {
@@ -226,12 +349,14 @@ void Stage::frame(float dt) {
         pacer_.markDirty();
     }
     if (content_) content_->update(dt);
+    if (menu_ && menu_->sync(window_.maximized())) pacer_.markDirty();
     const uint64_t texRev = textureRevision_ ? *textureRevision_ : 0u;
     if (!pacer_.shouldRender(content_ && content_->needsRedraw(), theme.revision(), texRev,
                              context_->GetNextUpdateDelay(), FramePacer::Clock::now())) {
         pacer_.recordSkipped(msSince(t0));
         return;
     }
+    renderer_.setDpiScale(scale_);
     context_->Update();
     const double tickMs = msSince(t0);
     surface_.resize(w, h);
@@ -254,6 +379,8 @@ void Stage::frame(float dt) {
 void Stage::screenshot(const std::filesystem::path& path, std::optional<std::string_view> target,
                        std::optional<std::string_view> rect) {
     if (!context_ || !document_) throw Lattice::Exception<Stage>("stage document is not ready");
+    if (content_) content_->update(0.0f);
+    renderer_.setDpiScale(scale_);
     context_->Update();
     CaptureRect crop{0, 0, int(width_), int(height_)};
     if (target && !target->empty()) {

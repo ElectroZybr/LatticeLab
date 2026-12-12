@@ -3,18 +3,27 @@ body {
     font-family: var(--font-ui); font-size: var(--font-size);
     color: var(--text); background-color: var(--bg-secondary);
     width: 100%; height: 100%; margin: 0; padding: 0;
-    display: flex; flex-direction: column;
+    display: flex; flex-direction: column; overflow: hidden;
 }
 code, pre, .mono { font-family: var(--font-mono); }
 .rgui-header {
-    height: 30dp; background-color: var(--bg-secondary); border-bottom: 1dp var(--border);
-    padding: 0 10dp; display: flex; flex-direction: row; align-items: center; justify-content: space-between;
+    height: var(--titlebar-height); background-color: var(--surface-titlebar);
+    border-bottom: 1dp var(--border); font-size: var(--font-size-sm);
+    padding: 0; display: flex; flex-direction: row; align-items: center;
+    flex-shrink: 0; box-sizing: border-box;
 }
 .rgui-header.hidden, .hidden { display: none; }
-.rgui-bar-zone { display: flex; flex-direction: row; align-items: center; gap: 8dp; }
-.rgui-content { flex: 1; position: relative; width: 100%; height: 100%; overflow: hidden; }
+.rgui-bar-zone { display: flex; flex-direction: row; align-items: center; height: 100%; gap: 0dp; min-width: 0; }
+#rgui-header-left { flex: 1; justify-content: flex-start; }
+#rgui-header-center { flex: 0 0 auto; justify-content: center; }
+#rgui-header-right { flex: 1; justify-content: flex-end; }
+.rgui-content { flex: 1; min-height: 0; position: relative; width: 100%; overflow: hidden; }
 scrollbarvertical { width: 8dp; background-color: transparent; }
-scrollbarvertical sliderbar { background-color: var(--border); border-radius: 4dp; }
-scrollbarvertical sliderbar:hover { background-color: var(--text-muted); }
+scrollbarvertical slidertrack, scrollbarhorizontal slidertrack, scrollbarcorner { background-color: transparent; }
+scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc,
+scrollbarhorizontal sliderarrowdec, scrollbarhorizontal sliderarrowinc { display: none; width: 0dp; height: 0dp; }
+scrollbarvertical sliderbar { background-color: var(--scroll-thumb); border-radius: 4dp; }
+scrollbarvertical sliderbar:hover { background-color: var(--scroll-thumb-hover); }
 scrollbarhorizontal { height: 8dp; background-color: transparent; }
-scrollbarhorizontal sliderbar { background-color: var(--border); border-radius: 4dp; }
+scrollbarhorizontal sliderbar { background-color: var(--scroll-thumb); border-radius: 4dp; }
+scrollbarhorizontal sliderbar:hover { background-color: var(--scroll-thumb-hover); }

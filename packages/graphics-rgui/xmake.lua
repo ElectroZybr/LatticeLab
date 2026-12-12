@@ -1,0 +1,17 @@
+target("Graphics-rgui.core")
+    set_kind("static")
+    add_files("graphics-rgui/*.cpp")
+    add_defines('GRAPHICS_RGUI_CONFIG="' .. path.join(os.scriptdir(), "config", "graphics-rgui"):gsub("\\", "/") .. '"')
+    add_includedirs(".", {public = true})
+    add_deps("Rgui.api", "Rgui.gpu", "Graphics.core", "Wgpu", "WindowManager.api", "Actions.core", "Lattice", {public = true})
+
+target("Graphics-rgui")
+    set_kind("shared")
+    add_files("compose.cpp")
+    set_values("lab.files", "config")
+    add_deps("Graphics-rgui.core", "Lattice")
+
+target("Graphics-rgui.tests")
+    add_rules("lab.test")
+    add_files("tests/*.cpp")
+    add_deps("Graphics-rgui.core", "Rgui.core", "Lattice")

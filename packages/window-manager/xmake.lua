@@ -2,6 +2,11 @@ includes("../actions")
 
 add_requires("stb")
 add_requires("glfw >=3.4", {configs = {wayland = is_plat("linux")}})
+if is_plat("linux") then
+    add_requires("pkgconfig::sdl3", {alias = "sdl3"})
+else
+    add_requires("libsdl3", {alias = "sdl3"})
+end
 
 -- Header-only window & frame contracts: renderers and GUI depend on this without linking GLFW or WindowManager.core.
 target("WindowManager.api")
@@ -9,7 +14,7 @@ target("WindowManager.api")
     add_includedirs(".", {public = true})
     add_packages("glm", {public = true})
 
--- Native window backend (GLFW) and multi-window host loop.
+-- Native window backends (SDL3/GLFW) and multi-window host loop.
 target("WindowManager.core")
     set_kind("static")
     add_files("window-manager/*.cpp")
@@ -22,7 +27,7 @@ target("WindowManager.core")
     elseif is_plat("windows") then
         add_syslinks("comdlg32")
     end
-    add_packages("stb", "glfw", {public = true})
+    add_packages("stb", "glfw", "sdl3", {public = true})
     add_deps("WindowManager.api", "Actions.core", {public = true})
 
 target("WindowManager")

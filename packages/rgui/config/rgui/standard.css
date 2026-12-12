@@ -1,13 +1,6 @@
-.rgui-panel { background-color: var(--bg); color: var(--text); padding: 12dp 14dp; }
-.rgui-section-title { color: var(--heading); font-weight: bold; font-size: 11dp; margin: 10dp 0 6dp 0; }
-.rgui-btn {
-    background-color: var(--bg-tertiary); border: 1dp var(--border); border-radius: var(--radius);
-    color: var(--text); padding: 4dp 10dp; cursor: pointer;
+.rgui-panel { background-color: var(--bg); color: var(--text); padding: var(--panel-pad-y) var(--panel-pad-x); }
+.rgui-section-title {
+    color: var(--heading); font-weight: bold; font-size: var(--font-size-xs);
+    text-transform: uppercase; letter-spacing: 0.07em;
+    margin: var(--panel-section-gap) 0 var(--panel-control-gap) 0;
 }
-.rgui-btn:hover { border-color: var(--accent); background-color: var(--accent-dim); color: var(--accent-hover); }
-.rgui-btn:active { background-color: var(--accent-drop); }
-.rgui-input {
-    background-color: var(--bg-secondary); border: 1dp var(--border); border-radius: var(--radius);
-    color: var(--text); padding: 4dp 8dp;
-}
-.rgui-input:focus { border-color: var(--accent); }

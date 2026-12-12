@@ -29,6 +29,20 @@ enum class WindowEdge : uint8_t {
     BottomRight,
 };
 
+/// Window hit-test region classification for native frameless move/resize.
+enum class WindowHit : uint8_t {
+    Normal = 0,
+    Draggable,
+    ResizeTopLeft,
+    ResizeTop,
+    ResizeTopRight,
+    ResizeRight,
+    ResizeBottomRight,
+    ResizeBottom,
+    ResizeBottomLeft,
+    ResizeLeft,
+};
+
 namespace WindowMod {
 inline constexpr uint8_t Shift = 1u << 0;
 inline constexpr uint8_t Ctrl = 1u << 1;

@@ -1,0 +1,17 @@
+target("Lattice-rgui.core")
+    set_kind("static")
+    add_files("lattice-rgui/*.cpp")
+    add_defines('LATTICE_RGUI_CONFIG="' .. path.join(os.scriptdir(), "config", "lattice-rgui"):gsub("\\", "/") .. '"')
+    add_includedirs(".", {public = true})
+    add_deps("Rgui.api", "Rgui.ui", "Lattice", {public = true})
+
+target("Lattice-rgui")
+    set_kind("shared")
+    add_files("compose.cpp")
+    set_values("lab.files", "config")
+    add_deps("Lattice-rgui.core", "Lattice")
+
+target("Lattice-rgui.tests")
+    add_rules("lab.test")
+    add_files("tests/*.cpp")
+    add_deps("Lattice-rgui.core", "Rgui.core", "Lattice")

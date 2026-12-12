@@ -37,6 +37,7 @@ public:
     bool maximized() const override;
     void setMaximized(bool enabled) override;
     void minimize() override;
+    bool decorated() const override { return state_.decorated; }
     void setDecorated(bool enabled) override;
     void startSystemMove() override;
     void startSystemResize(WindowEdge edge) override;

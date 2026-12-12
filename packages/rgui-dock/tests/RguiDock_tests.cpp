@@ -26,9 +26,13 @@ namespace {
 
 struct TestHost final : Rgui::PanelHost {
     Rml::ElementDocument* doc = nullptr;
+    std::function<void()> menuAction;
     explicit TestHost(Rml::ElementDocument* d) : doc(d) {}
     void attachStylesheet(const std::filesystem::path& file) override {
         if (doc) Rgui::attachStylesheet(*doc, file);
+    }
+    void openContextMenu(glm::vec2, std::span<const Rgui::ContextMenuItem> items) override {
+        menuAction = items.front().onSelect;
     }
 };
 
@@ -615,6 +619,21 @@ TEST(RguiDock_TabModesEdgeModesAndEventScopeCleanup, Lattice::Fixture) {
         CHECK(doc->QuerySelector(".dock-tabs-none.dock-edge-right") != nullptr);
         CHECK(doc->QuerySelector(".dock-corner") != nullptr);
 
+        p1.id = 1;
+        RguiDock::Panel* transferred = nullptr;
+        dock.transfer = [&](RguiDock::Panel& panel) { transferred = &panel; };
+        g1.tabs = "title";
+        dock.update(0.016f);
+        auto* tab = doc->QuerySelector(".dock-edge-top .dock-title");
+        REQUIRE(tab != nullptr);
+        tab->DispatchEvent(Rml::EventId::Mouseup, {{"button", Rml::Variant(1)}});
+        REQUIRE(bool(host.menuAction));
+        host.menuAction();
+        CHECK(transferred == nullptr);
+        dock.update(0.016f);
+        CHECK(transferred == &p1);
+        CHECK(doc->QuerySelector(".dock-edge-top .dock-placeholder") == nullptr);
+
         // Switch a group to "title" mode and verify rebuild + RAII EventScope survive SetInnerRML("").
         g4.tabs = "title";
         dock.update(0.016f);
@@ -637,4 +656,85 @@ TEST(RguiDock_TabModesEdgeModesAndEventScopeCleanup, Lattice::Fixture) {
     }
     CHECK(Wgpu::errorCount() == initialErrors);
     CHECK(device.resources().size() == initialResources);
+}
+
+TEST(RguiDock_UnlinkedTouchingGroupsShareOneSplitterAndDragTogether, Lattice::Fixture) {
+    Wgpu::Instance instance;
+    Wgpu::Device device(instance);
+    Rgui::WgpuRenderer renderer(device);
+    Rgui::RmlSession session(&renderer);
+    constexpr int W = 1000, H = 500;
+    Rml::Context* ctx = Rml::CreateContext("dock-unlinked-shared-test", Rml::Vector2i(W, H));
+    REQUIRE(ctx != nullptr);
+    Rml::ElementDocument* doc = ctx->LoadDocument(Rgui::RmlSession::resolveConfig("window.html").string());
+    REQUIRE(doc != nullptr);
+    Rgui::attachStylesheet(*doc, Rgui::RmlSession::resolveConfig("base.css"));
+    Rml::Element* content = doc->GetElementById("rgui-content");
+    REQUIRE(content != nullptr);
+
+    Lattice::Context lctx;
+    const Lattice::NodeId rootId = lctx.nodes.factory.folder(Lattice::InvalidNodeId, "root");
+    RguiDock::Group *nav = nullptr, *work = nullptr, *act = nullptr;
+    RguiDock::Dock* dockPtr = nullptr;
+
+    {
+        ::NodeBuild root{rootId, lctx.nodes};
+        auto mkGrp = [&](std::string_view name, double l, double t, double r, double b) {
+            auto g = root.emplace<RguiDock::Group>(name);
+            g->name = std::string(name);
+            g->left = l;
+            g->top = t;
+            g->right = r;
+            g->bottom = b;
+            g->nodePath = "/" + std::string(name);
+            g.param("left", &RguiDock::Group::left).range(0.0, 1.0);
+            g.param("top", &RguiDock::Group::top).range(0.0, 1.0);
+            g.param("right", &RguiDock::Group::right).range(0.0, 1.0);
+            g.param("bottom", &RguiDock::Group::bottom).range(0.0, 1.0);
+            auto ex = root.exports();
+            for (int s = 0; s < 4; ++s) g->sideExports[s] = ex.find(g.id(), RguiDock::GroupSides[s]);
+            return g;
+        };
+        // Three touching groups with NO explicit &-links (same layout as user/rgui.yaml).
+        nav = mkGrp("nav", 0.0, 0.0, 0.22, 1.0).get();
+        work = mkGrp("work", 0.22, 0.0, 1.0, 0.72).get();
+        act = mkGrp("act", 0.22, 0.72, 1.0, 1.0).get();
+        dockPtr = root.construct<RguiDock::Dock, Rgui::ViewAPI>(root.exports()).get();
+    }
+    RguiDock::PlaceholderView v1("Nav"), v2("Work"), v3("Act");
+    RguiDock::Panel p1{.name = "a", .title = "Nav", .view = &v1};
+    RguiDock::Panel p2{.name = "b", .title = "Work", .view = &v2};
+    RguiDock::Panel p3{.name = "c", .title = "Act", .view = &v3};
+    nav->panels = {&p1};
+    work->panels = {&p2};
+    act->panels = {&p3};
+
+    dockPtr->setGroups({nav, work, act});
+    TestHost host{doc};
+    host.attachStylesheet(dockPtr->stylesheet());
+    dockPtr->mount(*content, host);
+    doc->Show();
+    dockPtr->update(0.016f);
+    ctx->Update();
+
+    // Must produce exactly 1 vertical splitter at x=0.22 (and 1 horizontal at y=0.72), NOT duplicate overlapping ones.
+    Rml::ElementList vSplitters;
+    doc->GetElementsByClassName(vSplitters, "dock-splitter-v");
+    CHECK(vSplitters.size() == 1);
+
+    // Drag the shared vertical seam from x=220 (0.22) right to x=360 (0.36): all 3 touching sides must move together!
+    ctx->ProcessMouseMove(220, H / 2, 0);
+    ctx->ProcessMouseButtonDown(0, 0);
+    ctx->ProcessMouseMove(360, H / 2, 0);
+    ctx->ProcessMouseButtonUp(0, 0);
+    ctx->Update();
+
+    CHECK(std::abs(nav->right - 0.36) < 0.005);
+    CHECK(std::abs(work->left - 0.36) < 0.005);
+    CHECK(std::abs(act->left - 0.36) < 0.005);
+
+    dockPtr->unmount();
+    doc->Close();
+    Rml::RemoveContext("dock-unlinked-shared-test");
+    lctx.nodes.ops.destroyBranch(rootId);
 }

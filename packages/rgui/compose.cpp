@@ -22,7 +22,7 @@ auto composeStage(NodeBuild& node) {
     auto native = node.require<WindowAPI>("native");
     node.addSlot<Rgui::ViewAPI>("content");
     auto stage = node.construct<Rgui::Stage, FrameAPI>(gpu->device(), native, runtime->renderer(), runtime->session(),
-                                                       std::string(node.name()), &runtime->theme(),
+                                                       node.tree().path(node.id()), &runtime->theme(),
                                                        &runtime->textureRevision(), runtime.get());
     stage->setShellServices(Rgui::ShellServices{
         .exports = node.exports(),
@@ -30,12 +30,10 @@ auto composeStage(NodeBuild& node) {
         .locales = &runtime->locales(),
         .icons = &runtime->icons(),
     });
-    stage.param(
-        "header", [](const Rgui::Stage& self) { return self.header(); },
-        [](Rgui::Stage& self, const bool& enabled) {
-            self.setHeader(enabled);
-            return Lattice::ParamResult{};
-        });
+    stage.param("header", stage->headerRef()).setter([s = stage.get()](const bool& enabled) {
+        s->setHeader(enabled);
+        return Lattice::ParamResult{};
+    });
     stage.param("tick_ms", [](const Rgui::Stage& self) { return self.metrics().tickMs; });
     stage.param("frame_ms", [](const Rgui::Stage& self) { return self.metrics().frameMs; });
     stage.param("peak_ms", [](const Rgui::Stage& self) { return self.metrics().peakMs; });
@@ -43,7 +41,10 @@ auto composeStage(NodeBuild& node) {
 }
 
 void configureStage(NodeConfigure node) {
-    if (auto* stage = node.self<Rgui::Stage>()) stage->setContent(node.find<Rgui::ViewAPI>("content"));
+    auto* stage = node.self<Rgui::Stage>();
+    if (!stage) return;
+    stage->setContent(node.find<Rgui::ViewAPI>("content"));
+    stage->syncBar(node.id());
 }
 
 auto composeWelcome(NodeBuild& node) { return node.construct<Rgui::WelcomeView, Rgui::ViewAPI>(); }

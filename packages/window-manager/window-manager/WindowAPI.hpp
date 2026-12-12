@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -55,7 +56,11 @@ public:
     virtual bool maximized() const { return false; }
     virtual void setMaximized(bool) {}
     virtual void minimize() {}
+    virtual bool decorated() const { return false; }
     virtual void setDecorated(bool) {}
+    virtual bool supportsHitTest() const { return false; }
+    using HitTestCallback = std::function<WindowHit(glm::vec2)>;
+    virtual void setHitTest(HitTestCallback) {}
     virtual void startSystemMove() {}
     virtual void startSystemResize(WindowEdge) {}
 

@@ -1,36 +1,34 @@
 # Rgui — нативный GUI поверх RmlUi и WebGPU
 
-Экспериментальный нативный GUI-пакет в одном C++-процессе с Lattice и общим `Wgpu::Device`: самостоятельная корневая ветка с host-сервисом (`Rgui::Host`), общим `ActionRouter`, мультиоконными узлами `Rgui::Window` (`Rgui::Stage` с опциональной шапкой `header` и слотом `content` под `Rgui::ViewAPI`), слотом окна `WindowAPI` (`Shell::Glfw` или любой другой бэкенд) и общим `Wgpu::Surface` из `libs/wgpu`.
+Нативный GUI работает в одном C++-процессе с Lattice и использует общий `Wgpu::Device`. `WindowManager` ведёт цикл окон, а корень `Rgui` владеет общими ресурсами интерфейса. Каждый `Rgui::Frame` рисует свой контекст RmlUi и монтирует выбранный `ViewAPI`.
 
 ```text
-Rgui [Host service]
-├── ActionRouter:router               общий роутер биндов
-├── BindsLoader + FileVariants:binds  бинды из config/
-└── Window:main                       Rgui::Stage (header: false по умолчанию)
-    ├── Slot<WindowAPI>:native        Shell::Glfw (сменный бэкенд окна)
-    │   ├── GlfwKeyboard:keyboard     InputAPI → в общий router
-    │   └── GlfwMouse:mouse           InputAPI → в общий router
-    └── Slot<ViewAPI>:content         Rgui::Welcome (без композитора) или Rgui-dock::Dock
+Rgui                                  общие ресурсы RmlUi и WebGPU
+WindowManager [Host service]
+└── ManagedWindow:main
+    ├── Slot<WindowAPI>:native         WindowManager::Glfw
+    └── Slot<FrameAPI>:frame           Rgui::Frame
+        └── Slot<ViewAPI>:content     Rgui-dock::Dock или любой ViewAPI
 ```
 
 ## Граница
 
 - `Rgui.api` (header-only): `ViewAPI.hpp` + shared `rmlui 6.3` — единственный контракт для панелей и композитора `Rgui-dock`.
-- Зависимости `Rgui`: `Actions.core`, `Shell.api` (без линковки GLFW), `Wgpu` (`Device`, `Surface`), `Machine.wgpu`, `Lattice`, `rmlui 6.3` (shared).
-- Реализации: `Rgui::Window` (`Rgui::Stage`), `Rgui::Welcome` (`Rgui::ViewAPI`).
+- Зависимости `Rgui`: `WindowManager.api`, `Wgpu`, `Machine.wgpu`, `Lattice`, `rmlui 6.3` (shared).
+- Реализации: `Rgui::Frame` (`FrameAPI`), `Rgui::Welcome` (`ViewAPI`), `Rgui::Group` (группа экспортов).
 - Базовые пакеты симуляции, данных и `Graphics` о `Rgui` не знают.
 
 ## Сборка и запуск
 
 ```sh
-xmake build -y Rgui Rgui.tests Rgui-dock Rgui-dock.tests
-xmake run Rgui.tests && xmake run Rgui-dock.tests
+xmake build -y
+cd build/release/linux/LatticeLab
+mkdir -p user
+cp -n packages/rgui/native.yaml user/rgui-native.yaml
+./LatticeLab --user rgui-native
 ```
 
-```sh
-cd build/release/linux/LatticeLab
-./LatticeLab --user rgui
-```
+Профиль `rgui-native` открывает дерево, сцену, инспектор и журнал. Правый клик по вкладке открывает команду **Move to new window**. В той же сессии **Return to workspace** возвращает вкладку и закрывает отдельное окно. `Serialization/save` сохраняет открытые окна вместе с раскладкой. `Rgui/screenshot <путь> [панель] [область]` снимает кадр из CLI.
 
 ## Документация для разработки
 

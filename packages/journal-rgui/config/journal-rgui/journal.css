@@ -1,0 +1,17 @@
+.jrn-panel { width: 100%; height: 100%; display: flex; flex-direction: column; background-color: var(--surface-group); color: var(--text); }
+.jrn-toolbar { display: flex; flex-direction: row; align-items: center; justify-content: space-between; height: var(--field-height); padding: 0 10dp; border-bottom: 1dp var(--border); flex-shrink: 0; box-sizing: border-box; }
+.jrn-chips, .jrn-acts { display: flex; flex-direction: row; align-items: center; gap: 4dp; }
+.jrn-filter, .jrn-ghost-btn { display: inline-flex; align-items: center; height: 20dp; padding: 0 7dp; border-radius: var(--radius-sm); font-size: var(--font-size-xs); color: var(--text-muted); cursor: pointer; border: 1dp transparent; }
+.jrn-filter:hover, .jrn-ghost-btn:hover { background-color: var(--bg-hover); color: var(--text); }
+.jrn-filter.active { color: var(--accent); background-color: var(--accent-dim); border-color: var(--accent-border); }
+.jrn-list { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 4dp 0 8dp 0; }
+.jrn-row { display: flex; flex-direction: row; align-items: baseline; gap: 8dp; min-height: var(--list-row-height); padding: 4dp 12dp; font-size: var(--font-size); box-sizing: border-box; }
+.jrn-row:hover { background-color: var(--bg-hover); }
+.jrn-time { display: inline-block; font-family: var(--font-mono); font-size: var(--font-size-xs); color: var(--text-muted); flex-shrink: 0; }
+.jrn-level { display: inline-block; min-width: 58dp; font-family: var(--font-mono); font-size: var(--font-size-xs); font-weight: bold; color: var(--text-muted); flex-shrink: 0; }
+.jrn-lvl-warning .jrn-level { color: var(--warning); }
+.jrn-lvl-error .jrn-level, .jrn-lvl-exception .jrn-level { color: var(--danger); }
+.jrn-lvl-ok .jrn-level { color: var(--ok); }
+.jrn-src { display: inline-block; max-width: 150dp; overflow: hidden; white-space: nowrap; font-weight: bold; color: var(--text-secondary); flex-shrink: 0; }
+.jrn-msg { display: inline-block; color: var(--text); flex: 1; }
+.jrn-empty { display: block; padding: 16dp; font-size: var(--font-size-sm); color: var(--text-muted); }

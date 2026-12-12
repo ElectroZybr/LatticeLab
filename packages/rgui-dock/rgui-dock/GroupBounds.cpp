@@ -56,28 +56,71 @@ std::array<double, 2> groupSideRange(std::span<const GroupBounds> groups, int ax
 }
 
 std::vector<Splitter> collectSplitters(std::span<const GroupBounds> gs, DragMode mode, int axisFilter) {
-    using Item = std::tuple<double, double, double, int, size_t, int>;
+    struct Edge {
+        double pos, s, e;
+        int ln;
+        size_t g;
+        int sd;
+    };
+    auto shares = [](const Edge& a, const Edge& b) {
+        const double lo = std::max(a.s, b.s), hi = std::min(a.e, b.e);
+        return std::abs(lo - hi) <= Eps || (hi > lo + Eps && (a.sd >= 2) != (b.sd >= 2));
+    };
     std::vector<Splitter> out;
     for (int ax : {0, 1}) {
         if (axisFilter >= 0 && ax != axisFilter) continue;
-        std::vector<Item> it;
+        std::vector<Edge> it;
         for (size_t g = 0; g < gs.size(); ++g)
             for (int s : {ax, ax + 2})
                 if (gs[g].sides[s] > Eps && gs[g].sides[s] < 1.0 - Eps)
-                    it.emplace_back(gs[g].sides[s], gs[g].sides[1 - ax], gs[g].sides[3 - ax], gs[g].linkGroup[s], g, s);
-        std::ranges::sort(it, {}, [](const Item& a) { return std::pair{std::get<0>(a), std::get<1>(a)}; });
-        double cur = -1.0;
-        size_t base = out.size();
-        for (const auto& [pos, s, e, rawLn, g, sd] : it) {
-            if (std::abs(pos - cur) > Eps) base = (cur = pos, out.size());
-            const int ln = mode == DragMode::Line ? rawLn : -1;
-            auto c = std::find_if(out.begin() + base, out.end(), [&](const Splitter& x) {
-                return (ln >= 0 || x.link >= 0) ? (ln >= 0 && ln == x.link) : (s <= x.end + Eps);
-            });
-            if (c == out.end())
-                out.push_back({ax, ln, cur, s, e, false, {{g, sd}}, {0, 1}});
-            else
-                c->edges.emplace_back(g, sd), c->end = std::max(c->end, e);
+                    it.push_back({gs[g].sides[s], gs[g].sides[1 - ax], gs[g].sides[3 - ax], gs[g].linkGroup[s], g, s});
+        std::ranges::sort(it, {}, [](const Edge& a) { return std::pair{a.pos, a.s}; });
+        for (size_t b = 0; b < it.size();) {
+            size_t e = b + 1;
+            while (e < it.size() && std::abs(it[e].pos - it[b].pos) <= Eps) ++e;
+            const size_t n = e - b;
+            std::vector<size_t> par(n);
+            for (size_t i = 0; i < n; ++i) par[i] = i;
+            auto find = [&](auto&& self, size_t x) -> size_t {
+                return par[x] == x ? x : (par[x] = self(self, par[x]));
+            };
+            for (size_t i = 0; i < n; ++i)
+                for (size_t j = i + 1; j < n; ++j) {
+                    const auto &a = it[b + i], &c = it[b + j];
+                    bool conn = false;
+                    if (mode == DragMode::Through)
+                        conn = shares(a, c);
+                    else if (a.ln >= 0 && c.ln >= 0)
+                        conn = (a.ln == c.ln);
+                    else if (a.ln < 0 && c.ln < 0)
+                        conn = shares(a, c);
+                    else
+                        conn = (a.sd >= 2) != (c.sd >= 2) && std::min(a.e, c.e) > std::max(a.s, c.s) + Eps;
+                    if (conn) par[find(find, i)] = find(find, j);
+                }
+            std::vector<size_t> groupIdx(n, size_t(-1));
+            for (size_t i = 0; i < n; ++i) {
+                const size_t r = find(find, i);
+                const auto& ed = it[b + i];
+                if (groupIdx[r] == size_t(-1)) {
+                    groupIdx[r] = out.size();
+                    out.push_back({ax,
+                                   mode == DragMode::Line ? ed.ln : -1,
+                                   it[b].pos,
+                                   ed.s,
+                                   ed.e,
+                                   false,
+                                   {{ed.g, ed.sd}},
+                                   {0, 1}});
+                } else {
+                    auto& sp = out[groupIdx[r]];
+                    sp.edges.emplace_back(ed.g, ed.sd);
+                    sp.start = std::min(sp.start, ed.s);
+                    sp.end = std::max(sp.end, ed.e);
+                    if (mode == DragMode::Line && sp.link < 0 && ed.ln >= 0) sp.link = ed.ln;
+                }
+            }
+            b = e;
         }
     }
     return out;

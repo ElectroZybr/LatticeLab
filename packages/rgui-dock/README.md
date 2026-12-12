@@ -17,6 +17,7 @@ Rgui/Window:main/content              Rgui-dock::Dock (ViewAPI)
 
 - Зависимости: `Rgui.api` (только заголовок `ViewAPI.hpp` + shared `rmlui 6.3`), `Lattice`.
 - Реализации: `Rgui-dock::Dock` (`ViewAPI`), `Rgui-dock::Placeholder` (`ViewAPI`), `Rgui-dock::Group`, `Rgui-dock::Panel`.
+- Контекстное меню вкладки использует действия `WindowManager` для открытия и закрытия отдельного окна. При выносе и возврате Lattice перемещает тот же узел `Panel` вместе с его `ViewAPI`.
 - Не зависит от `Wgpu`, `Shell`, `Graphics` и `Wgui`.
 
 ## Сборка и тесты

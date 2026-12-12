@@ -400,6 +400,7 @@ TEST(ThemeSync_TokensCacheSharedSheetsAndCyrillicFonts, Lattice::Fixture) {
     {
         Rgui::WgpuRenderer renderer(*dev);
         Rgui::RmlSession session(&renderer);
+        Lattice::Context lctx;
         Rgui::ThemeSync sync;
 
         // Verify unbound tokens + light vs dark shift
@@ -414,7 +415,6 @@ TEST(ThemeSync_TokensCacheSharedSheetsAndCyrillicFonts, Lattice::Fixture) {
         sync.sync(session);
 
         // Verify bound /Theme tree (no add_deps("Theme"))
-        Lattice::Context lctx;
         const auto rootId = lctx.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
         const auto themeId = lctx.nodes.factory.folder(rootId, "Theme");
         const auto palId = lctx.nodes.factory.folder(themeId, "palette");

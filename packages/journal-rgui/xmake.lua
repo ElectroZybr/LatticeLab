@@ -1,0 +1,17 @@
+target("Journal-rgui.core")
+    set_kind("static")
+    add_files("journal-rgui/*.cpp")
+    add_defines('JOURNAL_RGUI_CONFIG="' .. path.join(os.scriptdir(), "config", "journal-rgui"):gsub("\\", "/") .. '"')
+    add_includedirs(".", {public = true})
+    add_deps("Rgui.api", "Rgui.ui", "Lattice", {public = true})
+
+target("Journal-rgui")
+    set_kind("shared")
+    add_files("compose.cpp")
+    set_values("lab.files", "config")
+    add_deps("Journal-rgui.core", "Lattice")
+
+target("Journal-rgui.tests")
+    add_rules("lab.test")
+    add_files("tests/*.cpp")
+    add_deps("Journal-rgui.core", "Rgui.core", "Lattice")

@@ -260,6 +260,11 @@ TEST(ShellUi_ExportGroupMenuRendererAndBrokenAliases, Lattice::Fixture) {
         header->SetClass("hidden", false);
         menu.mountBar(*header, barId);
         CHECK(widgetView.mounted);
+        menu.mountBar(*header, barId);
+        CHECK(doc->GetElementById("rgui-header-left") != nullptr);
+        CHECK(doc->GetElementById("rgui-header-center") != nullptr);
+        CHECK(doc->GetElementById("rgui-header-right") != nullptr);
+        CHECK(widgetView.mounted);
 
         Rml::ElementList triggers;
         doc->GetElementsByClassName(triggers, "rgui-bar-item");
@@ -513,18 +518,128 @@ TEST(ShellUi_ColorIconPopBarChoicesAndObserverSafety, Lattice::Fixture) {
     CHECK(barMode == "beta");
     CHECK(!menu.isOpen());
 
-    // Re-open bar choices to verify live '*' indicator and keep open for ObserverPtr close test
+    // Re-open bar choices to verify live check icon indicator and keep open for ObserverPtr close test
     clickEl(barRows[0]);
     CHECK(menu.isOpen());
     popups.clear();
     doc->GetElementsByClassName(popups, "rgui-popup");
     REQUIRE(popups.size() == 1);
-    CHECK(popups[0]->GetInnerRML().find("*") != std::string::npos);
+    choiceRows.clear();
+    popups[0]->GetElementsByClassName(choiceRows, "rgui-menu-row");
+    REQUIRE(choiceRows.size() == 2);
+    CHECK(choiceRows[1]->IsClassSet("checked"));
+    imgs.clear();
+    choiceRows[1]->GetElementsByTagName(imgs, "img");
+    REQUIRE(imgs.size() == 1);
+    CHECK(imgs[0]->GetAttribute<Rml::String>("src", "") == icons.sourceFor("check"));
 
     // 3. Close document BEFORE destroying MenuRenderer & FloatingPanel (ObserverPtr safety)
     panel.open(*doc, "obs_test", "ObsTest");
     REQUIRE(panel.isOpen());
     doc->Close();
     Rml::RemoveContext("shell_remediation_test");
+    runtime.nodes.ops.destroyBranch(rootId);
+}
+
+TEST(ShellUi_HeaderToggleKeyboardAndStateSync, Lattice::Fixture) {
+    NullRender render;
+    Rgui::RmlSession session(&render);
+    Rml::Context* ctx = Rml::CreateContext("shell_header_sync_test", Rml::Vector2i(800, 600));
+    REQUIRE(ctx != nullptr);
+    auto* doc = ctx->LoadDocument(Rgui::RmlSession::resolveConfig("window.html").string());
+    REQUIRE(doc != nullptr);
+    Rgui::attachStylesheet(*doc, Rgui::RmlSession::resolveConfig("base.css"));
+    Rgui::attachStylesheet(*doc, Rgui::RmlSession::resolveConfig("shell.css"));
+    doc->Show();
+
+    Lattice::Context runtime;
+    const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
+    const auto histId = runtime.nodes.factory.folder(rootId, "History");
+    const auto barId = runtime.nodes.factory.folder(rootId, "bar");
+    const auto leftId = runtime.nodes.factory.folder(barId, "left");
+    const auto fileId = runtime.nodes.factory.folder(leftId, "file");
+    const auto viewId = runtime.nodes.factory.folder(leftId, "view");
+    const auto centerId = runtime.nodes.factory.folder(barId, "center");
+    const auto rightId = runtime.nodes.factory.folder(barId, "right");
+
+    int64_t undoCount = 0;
+    int undoCalls = 0;
+    ::NodeBuild histBuild{histId, runtime.nodes};
+    histBuild.param("undoCount", undoCount);
+    histBuild.action("undo", [&] { ++undoCalls; });
+
+    ::NodeBuild fileBuild{fileId, runtime.nodes};
+    fileBuild.action("save", [] {});
+    ::NodeBuild viewBuild{viewId, runtime.nodes};
+    viewBuild.action("reset", [] {});
+
+    ::NodeBuild centerBuild{centerId, runtime.nodes};
+    centerBuild.allowAliases();
+    REQUIRE(centerBuild.exports().addAlias(centerId, "undo", "/History/undo").ok());
+
+    ::NodeBuild rightBuild{rightId, runtime.nodes};
+    rightBuild.action("maximize", [] {});
+
+    Rgui::IconCatalog icons;
+    Rgui::PanelHost host;
+    Rgui::ShellServices sv{
+        .exports = histBuild.exports(),
+        .tree = histBuild.tree(),
+        .icons = &icons,
+    };
+    Rgui::MenuRenderer menu(sv, host);
+    auto* header = doc->GetElementById("rgui-header");
+    REQUIRE(header != nullptr);
+    header->SetClass("hidden", false);
+    menu.mountBar(*header, barId);
+
+    // 1. Toggle-click on active bar item closes popup instead of reopening
+    Rml::ElementList triggers;
+    header->GetElementsByClassName(triggers, "rgui-bar-item");
+    REQUIRE(triggers.size() == 2);
+    clickEl(triggers[0]);
+    CHECK(menu.isOpen());
+    CHECK(triggers[0]->IsClassSet("open"));
+    clickEl(triggers[0]);
+    CHECK(!menu.isOpen());
+    CHECK(!triggers[0]->IsClassSet("open"));
+
+    // 2. ArrowRight / ArrowLeft cycle between top-level header categories
+    clickEl(triggers[0]);
+    CHECK(triggers[0]->IsClassSet("open"));
+    Rml::Dictionary kd;
+    kd["key_identifier"] = Rml::Input::KI_RIGHT;
+    doc->DispatchEvent(Rml::EventId::Keydown, kd);
+    CHECK(menu.isOpen());
+    CHECK(triggers[1]->IsClassSet("open"));
+    kd["key_identifier"] = Rml::Input::KI_LEFT;
+    doc->DispatchEvent(Rml::EventId::Keydown, kd);
+    CHECK(triggers[0]->IsClassSet("open"));
+    menu.closePopups(0);
+
+    // 3. Live bar state sync: undoCount == 0 disables undo, maximize swaps to restore
+    Rml::ElementList barRows;
+    header->GetElementsByClassName(barRows, "rgui-menu-row");
+    REQUIRE(barRows.size() == 2);
+    CHECK(barRows[0]->IsClassSet("disabled"));
+    clickEl(barRows[0]);
+    CHECK(undoCalls == 0);
+
+    undoCount = 2;
+    CHECK(menu.sync(true));
+    CHECK(!barRows[0]->IsClassSet("disabled"));
+    clickEl(barRows[0]);
+    CHECK(undoCalls == 1);
+
+    Rml::ElementList maxImgs;
+    barRows[1]->GetElementsByTagName(maxImgs, "img");
+    REQUIRE(maxImgs.size() == 1);
+    CHECK(maxImgs[0]->GetAttribute<Rml::String>("src", "") == icons.sourceFor("restore"));
+    CHECK(menu.sync(false));
+    CHECK(maxImgs[0]->GetAttribute<Rml::String>("src", "") == icons.sourceFor("maximize"));
+    CHECK(!menu.sync(false));
+
+    doc->Close();
+    Rml::RemoveContext("shell_header_sync_test");
     runtime.nodes.ops.destroyBranch(rootId);
 }

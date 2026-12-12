@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,7 +32,6 @@ struct Group {
     double expandedSpan = 0.0;
     int collapsedSide = -1;
     std::vector<Panel*> panels;
-    uint64_t version = 0;
 
     std::array<double, 4> sides() const noexcept { return {left, top, right, bottom}; }
     int edgeAxis() const noexcept { return (edge == "left" || edge == "right") ? 0 : 1; }

@@ -1448,6 +1448,15 @@ speed = 9
              nodes.exports.find(scene, "backend") == InvalidExportId),
             "Parts of a scene are not a choice");
     REQUIRE((warned(f, "Scene.scene.Slow")), "A type with no implementation of that name is reported");
+
+    nodes.blueprints.add("Other::Fast");
+    const auto near = nodes.registry.find("near", scene, nodes.blueprints.id<Backend>());
+    REQUIRE(nodes.exports.set(nodes.exports.find(near, "speed"), Value{int64_t{7}}).ok());
+    const auto file = f.directory / "qualified.yaml";
+    f.action("save", file.string());
+    const auto saved = f.io->read(file);
+    const auto& sceneConfig = saved.get("Lattice")->require<Object>().at("Scene").require<Object>();
+    CHECK(sceneConfig.at("scene").require<Object>().contains("Test::Fast"));
 }
 
 TEST(Serialization_autosavesChildOrder, Lattice::Fixture) {
@@ -2225,4 +2234,29 @@ TEST(Serialization_dynamicAliases, Lattice::Fixture) {
     ActionContext ctx{menu.id()};
     exports.invoke(bumpAlias, ctx);
     CHECK(invoked == 5);
+
+    const auto savedPath = f.directory / "user/aliases.yaml";
+    f.action("save", savedPath.string());
+    std::ifstream savedStream(savedPath);
+    const std::string savedText{std::istreambuf_iterator<char>{savedStream}, {}};
+    CHECK(savedText.find("dt_alias: \"&/run/settings/dt\"") != std::string::npos);
+    CHECK(savedText.find("\"&/run/bump\"") != std::string::npos);
+
+    SerializerFixture reloaded(project);
+    auto& reloadedNodes = reloaded.runtime.nodes;
+    const NodeId reloadedRun =
+        reloadedNodes.builder.add(reloaded.root, reloadedNodes.blueprints.resolve("TestRun"), "run");
+    auto reloadedMenu = NodeBuild{reloadedRun, reloadedNodes}.branch("menu");
+    reloadedMenu.allowAliases();
+    int reloadedInvoked = 0;
+    NodeBuild{reloadedRun, reloadedNodes}.action<int64_t>(
+        "bump", [&](ActionContext&, int64_t n) { reloadedInvoked += int(n); }, {"n"});
+
+    reloaded.action("load", savedPath.string());
+    REQUIRE(reloaded.warnings().empty());
+    const ExportId reloadedBump = reloadedNodes.exports.find(reloadedMenu.id(), "bump5");
+    REQUIRE(reloadedBump != InvalidExportId);
+    ActionContext reloadedCtx{reloadedMenu.id()};
+    ExportsView{reloadedNodes}.invoke(reloadedBump, reloadedCtx);
+    CHECK(reloadedInvoked == 5);
 }

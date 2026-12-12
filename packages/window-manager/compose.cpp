@@ -9,39 +9,44 @@
 #include <lattice-tools/Exception.hpp>
 #include <window-manager/FrameAPI.hpp>
 #include <window-manager/GlfwWindow.hpp>
+#include <window-manager/Sdl3Window.hpp>
 #include <window-manager/Window.hpp>
 #include <window-manager/WindowAPI.hpp>
 
 namespace {
 
 auto composeGlfwWindow(NodeBuild& slot) { return slot.construct<GlfwWindow, WindowAPI>(); }
+auto composeSdl3Window(NodeBuild& slot) { return slot.construct<Sdl3Window, WindowAPI>(); }
 
 template<class T, class S>
 void natParam(Lattice::ObjectBuild<ManagedWindow>& w, std::string_view n, T (WindowAPI::*g)() const,
-              void (WindowAPI::*s)(S)) {
+              void (WindowAPI::*s)(S), std::optional<T> ManagedWindow::* pending) {
     w.param(
-        n, [g](const ManagedWindow& m) { return m.native ? (m.native->*g)() : T{}; },
-        [s](ManagedWindow& m, const T& v) {
-            if (m.native) (m.native->*s)(v);
+        n, [g, pending](const ManagedWindow& m) { return m.native ? (m.native->*g)() : (m.*pending).value_or(T{}); },
+        [s, pending](ManagedWindow& m, const T& v) {
+            if (m.native)
+                (m.native->*s)(v);
+            else
+                m.*pending = v;
             return Lattice::ParamResult{};
         });
 }
 
 auto composeManagedWindow(NodeBuild& node) {
-    node.addSlot<WindowAPI>("native");
+    auto native = node.addSlot<WindowAPI>("native");
+    native.select("WindowManager::Sdl3");
     node.addSlot<FrameAPI>("frame");
     auto win = node.construct<ManagedWindow>();
-    natParam(win, "position", &WindowAPI::windowPosition, &WindowAPI::setWindowPosition);
-    natParam(win, "size", &WindowAPI::windowSize, &WindowAPI::setWindowSize);
-    natParam(win, "maximized", &WindowAPI::maximized, &WindowAPI::setMaximized);
-    natParam(win, "fullscreen", &WindowAPI::fullscreen, &WindowAPI::setFullscreen);
-    win.param(
-        "decorated", [](const ManagedWindow& self) { return self.decorated; },
-        [](ManagedWindow& self, const bool& v) {
-            self.decorated = v;
-            if (self.native) self.native->setDecorated(v);
-            return Lattice::ParamResult{};
-        });
+    natParam(win, "position", &WindowAPI::windowPosition, &WindowAPI::setWindowPosition,
+             &ManagedWindow::pendingPosition);
+    natParam(win, "size", &WindowAPI::windowSize, &WindowAPI::setWindowSize, &ManagedWindow::pendingSize);
+    natParam(win, "maximized", &WindowAPI::maximized, &WindowAPI::setMaximized, &ManagedWindow::pendingMaximized);
+    natParam(win, "fullscreen", &WindowAPI::fullscreen, &WindowAPI::setFullscreen, &ManagedWindow::pendingFullscreen);
+    win.param("decorated", &ManagedWindow::decorated, [](ManagedWindow& self, const bool& v) {
+        self.decorated = v;
+        if (self.native) self.native->setDecorated(v);
+        return Lattice::ParamResult{};
+    });
     win.action("minimize", &ManagedWindow::minimize);
     win.action("maximize", &ManagedWindow::maximize);
     win.action("close", &ManagedWindow::close);
@@ -58,6 +63,10 @@ void configureManagedWindow(NodeConfigure node) {
     win->native->setDecorated(win->decorated);
     if (win->native != win->shownNative) {
         win->shownNative = win->native;
+        win->apply(win->pendingPosition, &WindowAPI::setWindowPosition);
+        win->apply(win->pendingSize, &WindowAPI::setWindowSize);
+        win->apply(win->pendingMaximized, &WindowAPI::setMaximized);
+        win->apply(win->pendingFullscreen, &WindowAPI::setFullscreen);
         win->native->show();
     }
 }
@@ -68,16 +77,23 @@ std::string createManagedWindow(const Lattice::Collection<ManagedWindow>& window
     if (!winName.empty() && windows.contains(winName))
         throw Lattice::Exception<WindowSystem>("Window '{}' already exists", winName);
     for (int i = 1; winName.empty() || windows.contains(winName); ++i) winName = std::format("popout-{}", i);
-    const Lattice::NodeId winId = windows.add(winName, "WindowManager::Window");
     std::string frameName = frame.value_or(std::string{});
     if (frameName.empty())
         if (auto mainWin = windows.find("main"))
             if (auto v = exports.value(exports.find(mainWin.id(), "frame")); v && v->is<std::string>())
                 frameName = v->get<std::string>();
-    if (!frameName.empty())
-        if (const auto fId = exports.find(winId, "frame"); fId != Lattice::InvalidExportId)
-            if (const auto res = exports.set(exports.resolveExport(fId), Lattice::Value{frameName}); !res.ok())
-                throw Lattice::Exception<WindowSystem>("{}", res.rejection().message);
+    const Lattice::NodeId winId = windows.add(winName, "WindowManager::Window");
+    if (frameName.empty()) return winName;
+    try {
+        const auto frameId = exports.find(winId, "frame");
+        if (frameId == Lattice::InvalidExportId)
+            throw Lattice::Exception<WindowSystem>("Window '{}' has no frame choice", winName);
+        const auto result = exports.set(exports.resolveExport(frameId), Lattice::Value{frameName});
+        if (!result) throw Lattice::Exception<WindowSystem>("{}", result.rejection().message);
+    } catch (...) {
+        windows.remove(winId);
+        throw;
+    }
     return winName;
 }
 
@@ -94,13 +110,14 @@ void pruneClosedWindows(const Lattice::Collection<ManagedWindow>& windows, const
 
 constinit const Lattice::Implementation implementations[] = {
     Lattice::implementation<WindowAPI, composeGlfwWindow>("Glfw"),
+    Lattice::implementation<WindowAPI, composeSdl3Window>("Sdl3"),
     Lattice::implementation<ManagedWindow, composeManagedWindow>("Window", configureManagedWindow),
 };
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "WindowManager",
     .name = "WindowManager",
-    .description = "Unified native window host (GLFW backend, multi-window loop, shared WindowInput)",
+    .description = "Unified native window host (SDL3/GLFW backends, multi-window loop, shared WindowInput)",
     .author = "ElectroZybr",
     .license = "MIT",
     .homepage = "https://latticelab.dev",

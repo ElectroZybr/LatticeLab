@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -21,8 +22,9 @@ class Dock final : public Rgui::ViewAPI {
 public:
     double snapPx = 8.0;
     bool opaquePanels = true;
+    std::function<void(Panel&)> transfer;
 
-    explicit Dock(ExportsView exports = {});
+    explicit Dock(ExportsView exports = {}) : exports_(exports) {}
     ~Dock() override;
 
     Dock(const Dock&) = delete;
@@ -38,22 +40,26 @@ public:
     void mount(Rml::Element& container, Rgui::PanelHost& host) override;
     void unmount() override;
     void update(float dt) override;
+    bool needsRedraw() const override;
 
 private:
     struct Handle {
-        int axis = 0;
-        double position = 0.0, start = 0.0, end = 1.0;
         Rml::Element* dividerEl = nullptr;
         Rml::Element* element = nullptr;
+        int axis = 0;
+        double pos = 0.0, start = 0.0, end = 1.0;
+    };
+    struct CornerHandle {
+        Rml::Element* element = nullptr;
+        double x = 0.0, y = 0.0;
     };
     struct MountedGroup {
         Group* group = nullptr;
         Rml::Element* rootEl = nullptr;
-        Rml::Element* bodyEl = nullptr;
         Panel* mountedPanel = nullptr;
         Rgui::ViewAPI* mountedView = nullptr;
         std::array<double, 4> sides{};
-        std::string active, tabs, edge;
+        std::string tabs, edge;
         bool collapsed = false;
         std::vector<std::pair<Panel*, std::string>> panelLabels;
     };
@@ -68,10 +74,12 @@ private:
 
     bool structureChanged() const;
     bool geometryChanged() const;
+    void clearLayout();
     void rebuild();
     void mountGroup(Group* group);
     void buildHeader(Group* group, Rml::Element* groupEl, Panel* active);
     void addTab(Group* group, Rml::Element* headerEl, Panel* panel, bool isActive);
+    void panelMenu(Rml::Element* tab, Panel& panel);
     void rebuildHandles();
     void addSplitterHandle(size_t idx, const Splitter& sp);
     void addCornerHandle(const Corner& c);
@@ -95,12 +103,12 @@ private:
     Rml::ElementDocument* doc_ = nullptr;
     std::vector<MountedGroup> mounted_;
     std::vector<Handle> handles_;
-    std::vector<Rml::Element*> corners_;
+    std::vector<CornerHandle> corners_;
     Rgui::EventScope docEvents_;
     Rgui::EventScope domEvents_;
     Rgui::EventScope handleEvents_;
     DragState drag_;
-    bool forceRebuild_ = true;
+    std::pair<Lattice::NodeId, uint64_t> pendingTransfer_{Lattice::InvalidNodeId, 0};
 };
 
 } // namespace RguiDock

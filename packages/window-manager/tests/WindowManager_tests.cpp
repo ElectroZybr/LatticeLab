@@ -5,6 +5,7 @@
 #include <Lattice/kernel/Context.hpp>
 #include <actions/ActionRouter.hpp>
 #include <window-manager/GlfwWindow.hpp>
+#include <window-manager/Sdl3Window.hpp>
 #include <window-manager/Window.hpp>
 #include <window-manager/platform/ModKey.hpp>
 
@@ -202,6 +203,28 @@ TEST(WindowManager_platformModKeyAndOptionalLiveGlfw, Lattice::Fixture) {
     win.startSystemMove();
     win.startSystemResize(WindowEdge::BottomRight);
     win.minimize();
+    win.requestClose();
+    CHECK(win.shouldClose());
+}
+
+TEST(WindowManager_sdl3BackendAndHitTest, Lattice::Fixture) {
+    CHECK(Sdl3Window::keyName(SDL_SCANCODE_A) == "KeyA");
+    CHECK(Sdl3Window::keyName(SDL_SCANCODE_RETURN) == "Enter");
+    CHECK(Sdl3Window::keyName(SDL_SCANCODE_LGUI) == "MetaLeft");
+
+    const char* wayland = std::getenv("WAYLAND_DISPLAY");
+    const char* x11 = std::getenv("DISPLAY");
+    if ((!wayland || !*wayland) && (!x11 || !*x11)) return;
+
+    Sdl3Window win;
+    CHECK(win.supportsHitTest());
+    CHECK(!win.decorated());
+    CHECK(win.native().kind != NativeWindow::Kind::None);
+    win.setHitTest([](glm::vec2 p) { return p.y < 30.f ? WindowHit::Draggable : WindowHit::Normal; });
+    win.setWindowSize({640.f, 480.f});
+    win.setPointerLock(true);
+    win.setPointerLock(false);
+    win.setHitTest({});
     win.requestClose();
     CHECK(win.shouldClose());
 }

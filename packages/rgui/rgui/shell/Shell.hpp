@@ -100,6 +100,7 @@ public:
     void openContextMenu(Rml::ElementDocument& doc, glm::vec2 pos, Lattice::NodeId group);
     void openContextMenu(Rml::ElementDocument& doc, glm::vec2 pos, std::span<const ContextMenuItem> items);
     void closePopups(int fromDepth = 0);
+    bool sync(bool windowMaximized = false);
     bool isOpen() const noexcept { return !popups_.empty(); }
     void unmount();
 
@@ -110,6 +111,11 @@ private:
         std::vector<Rml::Element*> rows;
         std::vector<std::function<void()>> onAct, onSub;
         ListenerBag ls;
+    };
+    struct BarItem {
+        Rml::ObserverPtr<Rml::Element> row, icon;
+        Lattice::ExportId countId = Lattice::InvalidExportId;
+        bool isMaximize = false;
     };
     Rml::Element* addItem(Popup& p, Rml::ElementDocument& d, std::string_view l, std::string_view ic,
                           std::string_view r, std::function<void()> a, std::function<void()> sb = {}, bool dis = false);
@@ -122,7 +128,10 @@ private:
     std::string shortcut(Lattice::NodeId sc, Lattice::ExportId id) const;
     ShellServices sv_;
     PanelHost& host_;
-    Rml::ObserverPtr<Rml::Element> bar_;
+    Rml::ObserverPtr<Rml::Element> bar_, openTrig_;
+    std::vector<std::pair<Rml::ObserverPtr<Rml::Element>, Lattice::NodeId>> barTriggers_;
+    std::vector<BarItem> barItems_;
+    std::optional<bool> lastMaximized_;
     std::vector<Popup> popups_;
     std::vector<ViewAPI*> barV_;
     std::vector<std::pair<int, ViewAPI*>> popV_;

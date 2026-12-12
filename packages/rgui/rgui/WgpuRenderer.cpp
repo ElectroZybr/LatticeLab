@@ -563,8 +563,11 @@ void execMeshCmd(RendererData& s, FrameState& fs, const RenderCmd& cmd) {
     const auto gIt = s.geometries.find(cmd.handle);
     const bool stDraw = cmd.kind == CmdKind::StencilDraw;
     if (gIt == s.geometries.end() ||
-        !applyScissor(fs.pass, !stDraw && cmd.scissor, cmd.scissorRect, fs.width, fs.height))
+        !applyScissor(fs.pass, !stDraw && cmd.scissor, cmd.scissorRect, fs.width, fs.height)) {
+        fs.drawIdx += cmd.kind != CmdKind::DrawShader;
+        fs.gradIdx += cmd.kind == CmdKind::DrawShader && s.shaders.contains(cmd.texture);
         return;
+    }
     const WGPUDepthStencilState ds = makeDepthStencil(uint8_t(cmd.stencil));
     if (cmd.kind == CmdKind::DrawShader) {
         const auto sIt = s.shaders.find(cmd.texture);

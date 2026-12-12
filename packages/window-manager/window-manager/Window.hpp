@@ -4,8 +4,10 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <actions/ActionRouter.hpp>
@@ -21,6 +23,13 @@ struct ManagedWindow {
     WindowAPI* shownNative = nullptr;
     FrameAPI* frame = nullptr;
     bool decorated = false;
+    std::optional<glm::vec2> pendingPosition, pendingSize;
+    std::optional<bool> pendingMaximized, pendingFullscreen;
+
+    template<class T, class S>
+    void apply(std::optional<T>& pending, void (WindowAPI::*setter)(S)) {
+        if (auto value = std::exchange(pending, std::nullopt)) (native->*setter)(*value);
+    }
 
     void minimize() {
         if (native) native->minimize();
