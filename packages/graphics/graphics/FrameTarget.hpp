@@ -8,8 +8,7 @@
 #include <shell/WindowAPI.hpp>
 #include <wgpu/Device.hpp>
 #include <wgpu/Resources.hpp>
-
-#include "Surface.hpp"
+#include <wgpu/Surface.hpp>
 
 /// Where Render draws a frame: the surface of a window or a texture of its own.
 class FrameTarget {
@@ -39,7 +38,7 @@ public:
 
 private:
     WindowAPI& window_;
-    Surface surface_;
+    Wgpu::Surface surface_;
 };
 
 /// A texture of the size it is given: what a frame consumer reads (CopySource, TextureBinding).

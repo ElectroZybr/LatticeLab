@@ -3,6 +3,7 @@
 #include <lattice-messages/Messages.hpp>
 
 #include <format>
+#include <mutex>
 #include <string>
 #include <utility>
 
@@ -13,6 +14,59 @@
 #include "platform/Platform.hpp"
 
 namespace {
+
+std::mutex glfwMutex;
+int glfwRefs = 0;
+
+bool acquireGlfw() {
+    std::scoped_lock lock(glfwMutex);
+    if (glfwRefs == 0 && !glfwInit()) return false;
+    ++glfwRefs;
+    return true;
+}
+
+void releaseGlfw() {
+    std::scoped_lock lock(glfwMutex);
+    if (glfwRefs > 0 && --glfwRefs == 0) glfwTerminate();
+}
+
+uint8_t toWindowMods(int glfwMods) noexcept {
+    uint8_t out = 0;
+    if (glfwMods & GLFW_MOD_SHIFT) out |= WindowMod::Shift;
+    if (glfwMods & GLFW_MOD_CONTROL) out |= WindowMod::Ctrl;
+    if (glfwMods & GLFW_MOD_ALT) out |= WindowMod::Alt;
+    if (glfwMods & GLFW_MOD_SUPER) out |= WindowMod::Super;
+    if (glfwMods & GLFW_MOD_CAPS_LOCK) out |= WindowMod::CapsLock;
+    if (glfwMods & GLFW_MOD_NUM_LOCK) out |= WindowMod::NumLock;
+    return out;
+}
+
+int toMouseButton(int glfwButton) noexcept {
+    switch (glfwButton) {
+    case GLFW_MOUSE_BUTTON_LEFT: return 0;
+    case GLFW_MOUSE_BUTTON_RIGHT: return 1;
+    case GLFW_MOUSE_BUTTON_MIDDLE: return 2;
+    case GLFW_MOUSE_BUTTON_4: return 3;
+    case GLFW_MOUSE_BUTTON_5: return 4;
+    default: return -1;
+    }
+}
+
+int toGlfwCursor(WindowCursor shape) noexcept {
+    switch (shape) {
+    case WindowCursor::IBeam: return GLFW_IBEAM_CURSOR;
+    case WindowCursor::Crosshair: return GLFW_CROSSHAIR_CURSOR;
+    case WindowCursor::Pointer: return GLFW_POINTING_HAND_CURSOR;
+    case WindowCursor::ResizeEW: return GLFW_RESIZE_EW_CURSOR;
+    case WindowCursor::ResizeNS: return GLFW_RESIZE_NS_CURSOR;
+    case WindowCursor::ResizeNWSE: return GLFW_RESIZE_NWSE_CURSOR;
+    case WindowCursor::ResizeNESW: return GLFW_RESIZE_NESW_CURSOR;
+    case WindowCursor::Move: return GLFW_RESIZE_ALL_CURSOR;
+    case WindowCursor::NotAllowed: return GLFW_NOT_ALLOWED_CURSOR;
+    case WindowCursor::Arrow:
+    default: return GLFW_ARROW_CURSOR;
+    }
+}
 
 bool monitorWorkArea(GLFWmonitor* monitor, int& x, int& y, int& w, int& h) {
     if (!monitor) return false;
@@ -33,7 +87,7 @@ GlfwWindow::GlfwWindow(GlfwKeyboard& keyboard, GlfwMouse& mouse) : keyboard_(&ke
 void GlfwWindow::createWindow() {
     if (window_) return;
 
-    if (!glfwInit()) { throw Lattice::Exception<GlfwWindow>("Failed to initialize GLFW"); }
+    if (!acquireGlfw()) { throw Lattice::Exception<GlfwWindow>("Failed to initialize GLFW"); }
 
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     glfwWindowHint(GLFW_DECORATED, GLFW_TRUE);
@@ -58,7 +112,7 @@ void GlfwWindow::createWindow() {
     }
     // No display (ssh, a server): an error to report, not a null monitor to crash on.
     if (!monitor) {
-        glfwTerminate();
+        releaseGlfw();
         throw Lattice::Exception<GlfwWindow>("No display: a window needs a monitor");
     }
 
@@ -71,11 +125,14 @@ void GlfwWindow::createWindow() {
     window_ = glfwCreateWindow(w, h, title.c_str(), state_.fullscreen ? monitor : nullptr, nullptr);
 
     if (!window_) {
-        glfwTerminate();
+        releaseGlfw();
         throw Lattice::Exception<GlfwWindow>("Failed to create GLFW window");
     }
 
-    windowOwner_ = std::shared_ptr<GLFWwindow>(window_, glfwDestroyWindow);
+    windowOwner_ = std::shared_ptr<GLFWwindow>(window_, [](GLFWwindow* w) {
+        glfwDestroyWindow(w);
+        releaseGlfw();
+    });
 
     if (!state_.fullscreen) {
         glfwSetWindowPos(window_, state_.x, state_.y);
@@ -139,27 +196,98 @@ void GlfwWindow::setupCallbacks() {
         }
     });
 
-    glfwSetKeyCallback(window_, [](GLFWwindow* w, int key, int, int action, int) {
-        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w))) self->keyboard_->onKey(key, action);
+    glfwSetKeyCallback(window_, [](GLFWwindow* w, int key, int, int action, int mods) {
+        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w))) {
+            self->keyboard_->onKey(key, action);
+            self->lastMods_ = toWindowMods(mods);
+            if (const auto code = GlfwKeyboard::keyName(key); !code.empty()) {
+                self->events_.push_back(WindowEvent{
+                    .kind = WindowEvent::Kind::Key,
+                    .pressed = action != GLFW_RELEASE,
+                    .repeat = action == GLFW_REPEAT,
+                    .keyCode = code,
+                    .mods = self->lastMods_,
+                });
+            }
+        }
     });
 
-    glfwSetMouseButtonCallback(window_, [](GLFWwindow* w, int button, int action, int) {
-        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w))) self->mouse_->onButton(button, action);
+    glfwSetCharCallback(window_, [](GLFWwindow* w, unsigned int codepoint) {
+        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w))) {
+            self->events_.push_back(WindowEvent{
+                .kind = WindowEvent::Kind::Char,
+                .codepoint = codepoint,
+                .mods = self->lastMods_,
+            });
+        }
+    });
+
+    glfwSetMouseButtonCallback(window_, [](GLFWwindow* w, int button, int action, int mods) {
+        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w))) {
+            self->mouse_->onButton(button, action);
+            self->lastMods_ = toWindowMods(mods);
+            if (const int mapped = toMouseButton(button); mapped >= 0) {
+                self->events_.push_back(WindowEvent{
+                    .kind = WindowEvent::Kind::MouseButton,
+                    .button = mapped,
+                    .pressed = action != GLFW_RELEASE,
+                    .mods = self->lastMods_,
+                });
+            }
+        }
     });
 
     glfwSetCursorPosCallback(window_, [](GLFWwindow* w, double x, double y) {
-        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w))) self->mouse_->onMove(x, y);
+        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w))) {
+            self->mouse_->onMove(x, y);
+            self->events_.push_back(WindowEvent{
+                .kind = WindowEvent::Kind::MouseMove,
+                .x = static_cast<float>(x),
+                .y = static_cast<float>(y),
+                .mods = self->lastMods_,
+            });
+        }
+    });
+
+    glfwSetCursorEnterCallback(window_, [](GLFWwindow* w, int entered) {
+        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w))) {
+            if (!entered) self->events_.push_back(WindowEvent{.kind = WindowEvent::Kind::MouseLeave});
+        }
     });
 
     glfwSetScrollCallback(window_, [](GLFWwindow* w, double x, double y) {
-        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w))) self->mouse_->onScroll(x, y);
+        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w))) {
+            self->mouse_->onScroll(x, y);
+            self->events_.push_back(WindowEvent{
+                .kind = WindowEvent::Kind::MouseWheel,
+                .x = static_cast<float>(x),
+                .y = static_cast<float>(y),
+                .mods = self->lastMods_,
+            });
+        }
+    });
+
+    glfwSetWindowFocusCallback(window_, [](GLFWwindow* w, int focused) {
+        if (auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(w))) {
+            self->events_.push_back(WindowEvent{
+                .kind = WindowEvent::Kind::Focus,
+                .pressed = focused == GLFW_TRUE,
+            });
+        }
     });
 }
 
 GlfwWindow::~GlfwWindow() {
     if (window_) {
         glfwSetWindowUserPointer(window_, nullptr);
+        glfwSetCursor(window_, nullptr);
         window_ = nullptr;
+    }
+    for (auto*& cursor : cursors_) {
+        if (cursor) {
+            glfwDestroyCursor(cursor);
+            cursor = nullptr;
+        }
     }
 }
 
@@ -230,6 +358,57 @@ void GlfwWindow::show() {
 
 void GlfwWindow::setTitle(std::string_view title) {
     if (window_) { glfwSetWindowTitle(window_, std::string(title).c_str()); }
+}
+
+std::vector<WindowEvent> GlfwWindow::takeEvents() { return std::exchange(events_, {}); }
+
+void GlfwWindow::setCursor(WindowCursor shape) {
+    if (!window_ || shape == activeCursor_) return;
+    activeCursor_ = shape;
+    if (shape == WindowCursor::Arrow) {
+        glfwSetCursor(window_, nullptr);
+        return;
+    }
+    const auto index = static_cast<size_t>(shape);
+    if (index >= cursors_.size()) return;
+    if (!cursors_[index]) cursors_[index] = glfwCreateStandardCursor(toGlfwCursor(shape));
+    glfwSetCursor(window_, cursors_[index]);
+}
+
+std::string GlfwWindow::clipboardText() const {
+    if (!window_) return {};
+    const char* text = glfwGetClipboardString(window_);
+    return text ? std::string(text) : std::string{};
+}
+
+void GlfwWindow::setClipboardText(std::string_view text) {
+    if (window_) glfwSetClipboardString(window_, std::string(text).c_str());
+}
+
+glm::vec2 GlfwWindow::windowPosition() const {
+    if (!window_) return {0.f, 0.f};
+    int x = 0, y = 0;
+    glfwGetWindowPos(window_, &x, &y);
+    return {static_cast<float>(x), static_cast<float>(y)};
+}
+
+void GlfwWindow::setWindowPosition(glm::vec2 pos) {
+    if (window_ && !state_.fullscreen) glfwSetWindowPos(window_, static_cast<int>(pos.x), static_cast<int>(pos.y));
+}
+
+void GlfwWindow::setWindowSize(glm::vec2 size) {
+    if (window_ && !state_.fullscreen && size.x > 0.f && size.y > 0.f)
+        glfwSetWindowSize(window_, static_cast<int>(size.x), static_cast<int>(size.y));
+}
+
+bool GlfwWindow::maximized() const { return window_ && glfwGetWindowAttrib(window_, GLFW_MAXIMIZED) == GLFW_TRUE; }
+
+void GlfwWindow::setMaximized(bool enabled) {
+    if (!window_ || state_.fullscreen) return;
+    if (enabled)
+        glfwMaximizeWindow(window_);
+    else
+        glfwRestoreWindow(window_);
 }
 
 NativeWindow GlfwWindow::native() const {

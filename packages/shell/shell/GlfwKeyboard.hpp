@@ -44,6 +44,12 @@ public:
 
     void beginFrame() { state_.beginFrame(); }
 
+    static std::string_view keyName(int glfwKey) noexcept {
+        for (const auto& desc : kGlfwKeys)
+            if (desc.glfw == glfwKey) return desc.name;
+        return {};
+    }
+
     void onKey(int key, int action) {
         if (key < 0 || key >= int(keys_.size())) return;
 

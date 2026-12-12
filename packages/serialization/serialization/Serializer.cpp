@@ -1775,6 +1775,7 @@ void Serializer::boot(std::optional<std::string> profile) {
         const auto doc = io_.read(startupFile);
         readStartupOverrides(doc.root(), startupFile.string());
     }
+    const auto projectPackageOverrides = packageOverrides;
     if (std::filesystem::is_regular_file(profilePath)) {
         const auto doc = io_.read(profilePath);
         if (const auto* section = doc.get("Lattice")) {
@@ -1806,9 +1807,32 @@ void Serializer::boot(std::optional<std::string> profile) {
     }
 
     loadProject();
+    // Package enablement from Startup.toml + profile was already applied before building startup
+    // branches; re-applying project's Packages section here would unload profile-enabled packages
+    // and destroy their startup branches.
+    project_.tree.erase("Packages");
     loaded_ = true;
     apply(project_, {}, true);
     remember(0);
+    if (!packageOverrides.empty()) {
+        const BlueprintId packagesBp = nodes_.blueprints.find("Packages");
+        NodeId packagesNode =
+            packagesBp != InvalidBlueprintId ? nodes_.registry.find("", root_, packagesBp) : InvalidNodeId;
+        if (packagesNode == InvalidNodeId) packagesNode = named(root_, "Packages");
+        const BlueprintId pkgBp = nodes_.blueprints.find("Package");
+        if (packagesNode != InvalidNodeId && pkgBp != InvalidBlueprintId) {
+            for (const auto& [pkgId, _] : packageOverrides) {
+                const NodeId entryNode = nodes_.registry.find(pkgId, packagesNode, pkgBp);
+                if (entryNode == InvalidNodeId) continue;
+                if (const ExportId enabledId = nodes_.exports.find(entryNode, "enabled");
+                    enabledId != InvalidExportId) {
+                    const auto projIt = projectPackageOverrides.find(pkgId);
+                    const bool projectDefault = projIt != projectPackageOverrides.end() ? projIt->second : true;
+                    baseline_.insert_or_assign(enabledId, Baseline{Value{projectDefault}, {}});
+                }
+            }
+        }
+    }
     applyUserLayer(profilePath, true);
 }
 

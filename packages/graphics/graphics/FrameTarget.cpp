@@ -1,7 +1,27 @@
 #include "FrameTarget.hpp"
 
+namespace {
+
+Wgpu::SurfaceHandle toSurfaceHandle(const NativeWindow& native) {
+    using Src = NativeWindow::Kind;
+    using Dst = Wgpu::SurfaceHandle::Kind;
+    Dst kind = Dst::None;
+    switch (native.kind) {
+    case Src::Win32: kind = Dst::Win32; break;
+    case Src::X11: kind = Dst::X11; break;
+    case Src::Wayland: kind = Dst::Wayland; break;
+    case Src::Cocoa: kind = Dst::Cocoa; break;
+    case Src::Metal: kind = Dst::Metal; break;
+    default: break;
+    }
+    return {
+        .kind = kind, .display = native.display, .window = native.window, .extra = native.extra, .owner = native.owner};
+}
+
+} // namespace
+
 SurfaceTarget::SurfaceTarget(Wgpu::Device& device, WindowAPI& window)
-    : window_(window), surface_(device, window.native()) {}
+    : window_(window), surface_(device, toSurfaceHandle(window.native())) {}
 
 glm::uvec2 SurfaceTarget::size() {
     if (window_.shouldClose()) return {};

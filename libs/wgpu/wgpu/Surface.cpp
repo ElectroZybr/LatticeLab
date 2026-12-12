@@ -1,13 +1,11 @@
-#include <cstdint>
-#include <string_view>
-
 #include "Surface.hpp"
+
+#include <cstdint>
 
 #include <lattice-tools/Exception.hpp>
 #include <wgpu/Native.hpp>
 
-using namespace Wgpu;
-
+namespace Wgpu {
 namespace {
 
 WGPUTextureFormat presentationFormat(TextureFormat format) {
@@ -16,39 +14,38 @@ WGPUTextureFormat presentationFormat(TextureFormat format) {
     return nativeFormat(format);
 }
 
-// Every source is described on every OS; the window layer gives only those of its own.
-WGPUSurface createNativeSurface(WGPUInstance instance, const NativeWindow& window) {
+WGPUSurface createNativeSurface(WGPUInstance instance, const SurfaceHandle& handle) {
     WGPUSurfaceDescriptor desc{};
-    using Kind = NativeWindow::Kind;
-    switch (window.kind) {
+    using Kind = SurfaceHandle::Kind;
+    switch (handle.kind) {
     case Kind::X11: {
         WGPUSurfaceSourceXlibWindow source{};
         source.chain.sType = WGPUSType_SurfaceSourceXlibWindow;
-        source.display = window.display;
-        source.window = reinterpret_cast<uintptr_t>(window.window);
+        source.display = handle.display;
+        source.window = reinterpret_cast<uintptr_t>(handle.window);
         desc.nextInChain = &source.chain;
         return wgpuInstanceCreateSurface(instance, &desc);
     }
     case Kind::Wayland: {
         WGPUSurfaceSourceWaylandSurface source{};
         source.chain.sType = WGPUSType_SurfaceSourceWaylandSurface;
-        source.display = window.display;
-        source.surface = window.window;
+        source.display = handle.display;
+        source.surface = handle.window;
         desc.nextInChain = &source.chain;
         return wgpuInstanceCreateSurface(instance, &desc);
     }
     case Kind::Win32: {
         WGPUSurfaceSourceWindowsHWND source{};
         source.chain.sType = WGPUSType_SurfaceSourceWindowsHWND;
-        source.hinstance = window.extra; // the window's module: the window layer knows it
-        source.hwnd = window.window;
+        source.hinstance = handle.extra;
+        source.hwnd = handle.window;
         desc.nextInChain = &source.chain;
         return wgpuInstanceCreateSurface(instance, &desc);
     }
     case Kind::Metal: {
         WGPUSurfaceSourceMetalLayer source{};
         source.chain.sType = WGPUSType_SurfaceSourceMetalLayer;
-        source.layer = window.extra;
+        source.layer = handle.extra;
         desc.nextInChain = &source.chain;
         return wgpuInstanceCreateSurface(instance, &desc);
     }
@@ -56,7 +53,7 @@ WGPUSurface createNativeSurface(WGPUInstance instance, const NativeWindow& windo
     }
 }
 
-}
+} // namespace
 
 struct Surface::State {
     std::shared_ptr<void> windowOwner;
@@ -68,7 +65,8 @@ struct Surface::State {
     WGPUTextureView view = nullptr;
     TextureFormat format = TextureFormat::Undefined;
     WGPUCompositeAlphaMode alpha = WGPUCompositeAlphaMode_Auto;
-    uint32_t width = 0, height = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
     bool configured = false;
 
     ~State() {
@@ -82,37 +80,41 @@ struct Surface::State {
     }
 };
 
-void Surface::attach(const NativeWindow& window) {
-    if (window.kind == NativeWindow::Kind::None) throw Lattice::Exception<Surface>("native window is required");
+Surface::Surface(Device& device, const SurfaceHandle& handle)
+    : Tracked(device, "Surface", "window", 0), state_(std::make_unique<State>()) {
+    state_->device = device.native();
+    state_->instance = device.instance();
+    state_->adapter = device.adapter();
+    wgpuDeviceAddRef(state_->device);
+    attach(handle);
+}
+
+Surface::~Surface() = default;
+
+void Surface::attach(const SurfaceHandle& handle) {
+    if (handle.kind == SurfaceHandle::Kind::None) throw Lattice::Exception<Surface>("native window is required");
 
     releaseFrame();
     releaseSurface();
 
-    state_->windowOwner = window.owner;
+    state_->windowOwner = handle.owner;
     state_->format = TextureFormat::Undefined;
-
-    state_->surface = createNativeSurface(state_->instance, window);
-
+    state_->surface = createNativeSurface(state_->instance, handle);
     if (!state_->surface) throw Lattice::Exception<Surface>("failed to create surface");
 
     WGPUSurfaceCapabilities caps{};
-
     if (wgpuSurfaceGetCapabilities(state_->surface, state_->adapter, &caps) != WGPUStatus_Success) {
         releaseSurface();
         throw Lattice::Exception<Surface>("device cannot present to this window");
     }
-
     for (size_t i = 0; i < caps.formatCount; ++i) {
         if (caps.formats[i] == WGPUTextureFormat_BGRA8Unorm) {
             state_->format = TextureFormat::BGRA8Unorm;
             break;
         }
-
         if (caps.formats[i] == WGPUTextureFormat_RGBA8Unorm) state_->format = TextureFormat::RGBA8Unorm;
     }
-
     if (caps.alphaModeCount) state_->alpha = caps.alphaModes[0];
-
     wgpuSurfaceCapabilitiesFreeMembers(caps);
 
     if (state_->format == TextureFormat::Undefined) {
@@ -121,25 +123,15 @@ void Surface::attach(const NativeWindow& window) {
     }
 }
 
-Surface::Surface(Device& device, const NativeWindow& window)
-    : Tracked(device, "Surface", "window", 0), state_(std::make_unique<State>()) {
-    state_->device = device.native();
-    state_->instance = device.instance();
-    state_->adapter = device.adapter();
-    wgpuDeviceAddRef(state_->device);
-    attach(window);
-}
-
 void Surface::releaseSurface() {
     if (!state_->surface) return;
-
+    if (state_->configured) wgpuSurfaceUnconfigure(state_->surface);
     wgpuSurfaceRelease(state_->surface);
     state_->surface = nullptr;
+    state_->configured = false;
     state_->windowOwner.reset();
     state_->format = TextureFormat::Undefined;
 }
-
-Surface::~Surface() = default;
 
 TextureFormat Surface::format() const { return state_->format; }
 
@@ -158,18 +150,14 @@ void Surface::releaseFrame() {
 
 void Surface::resize(uint32_t width, uint32_t height) {
     if (state_->configured && width == state_->width && height == state_->height) return;
-
     releaseFrame();
     state_->width = width;
     state_->height = height;
-
     if (!width || !height) {
         if (state_->configured) wgpuSurfaceUnconfigure(state_->surface);
-
         state_->configured = false;
         return;
     }
-
     WGPUSurfaceConfiguration config{};
     config.device = state_->device;
     config.format = presentationFormat(state_->format);
@@ -178,7 +166,6 @@ void Surface::resize(uint32_t width, uint32_t height) {
     config.height = height;
     config.presentMode = WGPUPresentMode_Fifo;
     config.alphaMode = state_->alpha;
-
     wgpuSurfaceConfigure(state_->surface, &config);
     state_->configured = true;
 }
@@ -186,7 +173,6 @@ void Surface::resize(uint32_t width, uint32_t height) {
 bool Surface::acquire() {
     releaseFrame();
     if (!state_->configured) return false;
-
     WGPUSurfaceTexture current{};
     wgpuSurfaceGetCurrentTexture(state_->surface, &current);
     state_->texture = current.texture;
@@ -194,13 +180,11 @@ bool Surface::acquire() {
     case WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal:
     case WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal:
         if (!current.texture) throw Lattice::Exception<Surface>("empty frame texture");
-
         state_->view = wgpuTextureCreateView(current.texture, nullptr);
         if (!state_->view) {
             releaseFrame();
             throw Lattice::Exception<Surface>("failed to create frame view");
         }
-
         return true;
     case WGPUSurfaceGetCurrentTextureStatus_Outdated:
     case WGPUSurfaceGetCurrentTextureStatus_Lost:
@@ -215,8 +199,9 @@ bool Surface::acquire() {
 
 void Surface::present() {
     if (!state_->view) throw Lattice::Exception<Surface>("no acquired frame");
-
     const auto status = wgpuSurfacePresent(state_->surface);
     releaseFrame();
     if (status != WGPUStatus_Success) throw Lattice::Exception<Surface>("present failed");
 }
+
+} // namespace Wgpu

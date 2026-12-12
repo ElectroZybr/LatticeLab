@@ -1,9 +1,12 @@
 #pragma once
 
+#include <string>
 #include <string_view>
+#include <vector>
 #include <glm/vec2.hpp>
 
 #include "NativeWindow.hpp"
+#include "WindowEvent.hpp"
 
 namespace Input {
 struct Keyboard;
@@ -46,4 +49,15 @@ public:
     // optional
     virtual void show() = 0;
     virtual void setTitle(std::string_view title) = 0;
+
+    // UI events, cursor, clipboard and window geometry (default no-ops for minimal/headless windows)
+    virtual std::vector<WindowEvent> takeEvents() { return {}; }
+    virtual void setCursor(WindowCursor) {}
+    virtual std::string clipboardText() const { return {}; }
+    virtual void setClipboardText(std::string_view) {}
+    virtual glm::vec2 windowPosition() const { return {0.f, 0.f}; }
+    virtual void setWindowPosition(glm::vec2) {}
+    virtual void setWindowSize(glm::vec2) {}
+    virtual bool maximized() const { return false; }
+    virtual void setMaximized(bool) {}
 };

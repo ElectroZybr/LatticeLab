@@ -8,6 +8,7 @@
 #include <Lattice/Composition.hpp>
 #include <Lattice/kernel/BasicTable.hpp>
 #include <Lattice/kernel/Context.hpp>
+#include <Lattice/kernel/ObjectBlueprint.hpp>
 #include <Lattice/kernel/PackageManager.hpp>
 #include <lattice-tools/FileSet.hpp>
 #include <lattice-tools/FileVariants.hpp>
@@ -2115,4 +2116,72 @@ Lattice:
     const std::string resavedText{std::istreambuf_iterator<char>{resavedStream}, {}};
     CHECK(resavedText.find("TestRun.beta") != std::string::npos);
     CHECK(resavedText.find("dt: 1.25") != std::string::npos);
+}
+
+TEST(Serialization_bootDoesNotUnloadProfileEnabledPackage, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const auto previousCwd = std::filesystem::current_path();
+    struct RestoreCwd {
+        std::filesystem::path path;
+        ~RestoreCwd() { std::filesystem::current_path(path); }
+    } restoreCwd{previousCwd};
+    std::filesystem::current_path(f.directory);
+
+    struct TestPackagesRoot {};
+    struct TestPackageEntry { bool enabled = true; };
+    const BlueprintId packagesBp = detail::ensureObject<TestPackagesRoot>(nodes.blueprints, "Packages");
+    const BlueprintId pkgBp = detail::ensureObject<TestPackageEntry>(nodes.blueprints, "Package");
+    const NodeId packagesNode = nodes.factory.emplace(
+        f.root, packagesBp, "",
+        [](void* storage, NodeId, void*) { std::construct_at(static_cast<TestPackagesRoot*>(storage)); }, nullptr,
+        detail::objectOps<TestPackagesRoot>(), false);
+    const NodeId entryNode = nodes.factory.emplace(
+        packagesNode, pkgBp, "TestRun",
+        [](void* storage, NodeId, void*) { std::construct_at(static_cast<TestPackageEntry*>(storage)); }, nullptr,
+        detail::objectOps<TestPackageEntry>(), false);
+    auto* entry = static_cast<TestPackageEntry*>(nodes.factory.resolve(entryNode, pkgBp));
+    REQUIRE(entry != nullptr);
+
+    bool disabledDuringBoot = false;
+    NodeBuild{entryNode, nodes}.param("enabled", entry->enabled).setter([&](const bool& value) -> ParamResult {
+        if (!value) disabledDuringBoot = true;
+        entry->enabled = value;
+        return {};
+    });
+
+    writeFile(f.directory / "config/Startup.toml", R"toml(
+[Packages.Package]
+TestRun = { enabled = false }
+
+[Startup]
+branches = ["TestRun.alpha"]
+)toml");
+    writeFile(f.directory / "user/override.yaml", R"yaml(
+Lattice:
+  Packages:
+    Package:
+      TestRun:
+        enabled: true
+)yaml");
+
+    f.action("boot", std::string("override"));
+    REQUIRE(f.warnings().empty());
+    CHECK(!disabledDuringBoot);
+    CHECK(entry->enabled);
+
+    const NodeId alpha = nodes.registry.find("alpha", f.root, nodes.blueprints.resolve("TestRun"));
+    CHECK(alpha != InvalidNodeId);
+
+    const ExportId enabledId = nodes.exports.find(entryNode, "enabled");
+    REQUIRE(enabledId != InvalidExportId);
+    auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
+    CHECK(serializer.overrides().at("params").require<Object>().contains(std::to_string(enabledId)));
+
+    f.action("save");
+    std::ifstream savedStream(f.directory / "user/override.yaml");
+    const std::string savedText{std::istreambuf_iterator<char>{savedStream}, {}};
+    CHECK(savedText.find("TestRun:") != std::string::npos);
+    CHECK(savedText.find("enabled: true") != std::string::npos);
 }

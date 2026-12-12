@@ -1,0 +1,21 @@
+add_requires("rmlui 6.3")
+
+target("Rgui.core")
+    set_kind("static")
+    add_files("rgui/*.cpp")
+    add_defines('RGUI_SHADERS="' .. path.join(os.scriptdir(), "shaders"):gsub("\\", "/") .. '"')
+    add_defines('RGUI_ASSETS="' .. path.join(os.scriptdir(), "assets"):gsub("\\", "/") .. '"')
+    add_includedirs(".", {public = true})
+    add_packages("rmlui", "glm", {public = true})
+    add_deps("Wgpu", "Shell.api", "Actions.core", {public = true})
+
+target("Rgui")
+    set_kind("shared")
+    add_files("compose.cpp")
+    set_values("lab.files", "assets")
+    add_deps("Lattice", "Rgui.core", "Machine.wgpu")
+
+target("Rgui.tests")
+    add_rules("lab.test")
+    add_files("tests/*.cpp")
+    add_deps("Rgui.core")

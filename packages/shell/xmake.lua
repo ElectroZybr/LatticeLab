@@ -4,6 +4,12 @@ includes("../actions")
 add_requires("stb")
 add_requires("glfw >=3.4", {configs = {wayland = is_plat("linux")}})
 
+-- Header-only window & frame contracts: renderers depend on this without linking GLFW or Shell.core.
+target("Shell.api")
+    set_kind("headeronly")
+    add_includedirs(".", {public = true})
+    add_packages("glm", {public = true})
+
 -- Window, input devices, keybinds and the window loop: ordinary classes.
 target("Shell.core")
     set_kind("static")
@@ -15,8 +21,7 @@ target("Shell.core")
         add_syslinks("dl")
     end
     add_packages("stb", "glfw", {public = true})
-    add_includedirs(".", {public = true})
-    add_deps("Actions.core", {public = true})
+    add_deps("Shell.api", "Actions.core", {public = true})
 
 target("Shell")
     set_kind("shared")

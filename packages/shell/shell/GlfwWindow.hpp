@@ -1,7 +1,11 @@
 #pragma once
 
 #include <GLFW/glfw3.h>
+#include <array>
+#include <cstdint>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "WindowAPI.hpp"
 
@@ -35,6 +39,16 @@ public:
     void show() override;
     void setTitle(std::string_view title) override;
 
+    std::vector<WindowEvent> takeEvents() override;
+    void setCursor(WindowCursor shape) override;
+    std::string clipboardText() const override;
+    void setClipboardText(std::string_view text) override;
+    glm::vec2 windowPosition() const override;
+    void setWindowPosition(glm::vec2 pos) override;
+    void setWindowSize(glm::vec2 size) override;
+    bool maximized() const override;
+    void setMaximized(bool enabled) override;
+
 private:
     void createWindow();
     void setupCallbacks();
@@ -50,4 +64,8 @@ private:
     std::shared_ptr<GLFWwindow> windowOwner_;
     GLFWwindow* window_ = nullptr;
     State state_{};
+    std::vector<WindowEvent> events_;
+    uint8_t lastMods_ = 0;
+    std::array<GLFWcursor*, 10> cursors_{};
+    WindowCursor activeCursor_ = WindowCursor::Arrow;
 };

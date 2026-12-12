@@ -97,6 +97,8 @@ TEST(Shell_contracts, Lattice::Fixture) {
         router.tick();
         REQUIRE((forward == 2 && look == glm::vec2{} && zoom == 0), "hold repeats while mouse deltas clear");
         REQUIRE((cursor == glm::vec2(104, 106)), "absolute cursor survives an idle frame");
+        CHECK(GlfwKeyboard::keyName(GLFW_KEY_A) == "KeyA");
+        CHECK(GlfwKeyboard::keyName(GLFW_KEY_ENTER) == "Enter");
         router.unregisterInput(mouse);
         router.unregisterInput(keyboard);
     }
