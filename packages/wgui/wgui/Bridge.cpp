@@ -16,6 +16,7 @@
 
 #include <Lattice/kernel/TreeView.hpp>
 #include <actions/ActionRouter.hpp>
+#include <json/ValueJson.hpp>
 #include <lattice-tools/Document.hpp>
 
 #include <algorithm>
@@ -366,6 +367,27 @@ struct Bridge::State {
                nodes.registry.generation(*selectedNode) == selectedGeneration;
     }
 
+    int64_t selectedNodeId() const { return hasSelected() ? static_cast<int64_t>(*selectedNode) : -1; }
+
+    Lattice::ParamResult setSelected(int64_t id) {
+        if (id < 0) {
+            selectedNode.reset();
+            selectedGeneration = 0;
+        } else {
+            const auto nodeId = static_cast<NodeId>(id);
+            const auto* node = nodes.registry.get(nodeId);
+            if (!node || node->state != NodeState::Active)
+                return Lattice::reject(Lattice::ParamError::Invalid, "Unknown node");
+            selectedNode = nodeId;
+            selectedGeneration = nodes.registry.generation(nodeId);
+        }
+        for (const auto name : {"selected", "selected_path"})
+            if (const auto exportId = nodes.exports.find(instances.id(), name); exportId != Lattice::InvalidExportId)
+                protocol.notifyParamChanged(exportId);
+        protocol.invalidateStructure();
+        return {};
+    }
+
     std::string selectedPath() const {
         if (!hasSelected()) return {};
         const Lattice::TreeView tree{nodes};
@@ -377,32 +399,8 @@ struct Bridge::State {
     }
 
     std::optional<json> dispatchWgui(std::string_view op, const json& request) {
-        if (auto handled = layout.dispatchOp(op, request)) return handled;
         if (op == "screenshotResult") return json(nullptr);
         if (op == "input") return applyInput(request);
-        if (op == "select") {
-            const auto target = request.value("id", json(nullptr));
-            if (target.is_null()) {
-                selectedNode.reset();
-                selectedGeneration = 0;
-            } else {
-                const auto nodeId = target.get<NodeId>();
-                const auto* node = nodes.registry.get(nodeId);
-                if (node && node->state == NodeState::Active) {
-                    selectedNode = nodeId;
-                    selectedGeneration = nodes.registry.generation(nodeId);
-                } else {
-                    selectedNode.reset();
-                    selectedGeneration = 0;
-                }
-            }
-            for (const auto name : {"selected", "selected_path"})
-                if (const auto exportId = nodes.exports.find(instances.id(), name);
-                    exportId != Lattice::InvalidExportId)
-                    protocol.notifyParamChanged(exportId);
-            protocol.invalidateStructure();
-            return json(nullptr);
-        }
         if (op == "locale") {
             if (locales) return locales->payload();
             return json{{"locale", "en"},
@@ -473,6 +471,7 @@ struct Bridge::State {
         next["windowBar"] =
             bars ? bars->project(treeView, exportsView, instances.id(), "window", "default", cachedPanelViews, linkDesc)
                  : json(nullptr);
+        next["selected"] = hasSelected() ? json(*selectedNode) : json(nullptr);
         next["selectedPath"] = selectedPath();
         next["windows"] = std::move(windows);
         next["locale"] = locales ? locales->current() : std::string("en");
@@ -599,12 +598,55 @@ void Bridge::moveWindow(const std::string& name, double x, double y) {
     state_->layout.recordWindow(name, json{{"position", {x, y}}});
 }
 
+void Bridge::reportWindowState(const std::string& name, const Lattice::Value& state, std::optional<int64_t> revision,
+                               const std::optional<Lattice::Value>& groupMinimum) {
+    std::optional<uint64_t> rev;
+    if (revision && *revision >= 0) rev = static_cast<uint64_t>(*revision);
+    std::optional<std::array<double, 2>> minimum;
+    if (groupMinimum) {
+        const auto parsed = Json::toJson(*groupMinimum);
+        if (parsed.is_array() && parsed.size() == 2 && parsed[0].is_number() && parsed[1].is_number())
+            minimum = std::array<double, 2>{parsed[0].get<double>(), parsed[1].get<double>()};
+    }
+    state_->layout.reportWindowState(name, Json::toJson(state), rev, minimum);
+}
+
+void Bridge::addPanel(const std::string& name, const std::string& kind, const std::string& group,
+                      const std::string& window) {
+    state_->layout.addPanel(name, kind, group, window);
+}
+
+void Bridge::removePanel(const std::string& name) { state_->layout.removePanel(name); }
+
+void Bridge::arrange(const Lattice::Value& spec) { state_->layout.arrange(Json::toJson(spec)); }
+
+Lattice::Value Bridge::foldBoundary(const Lattice::Value& spec) {
+    return Json::valueFromJson(state_->layout.foldGesture(Json::toJson(spec))).value_or(Lattice::Value{});
+}
+
+bool Bridge::toggleFold(const std::string& group, const std::string& side, int64_t layoutEdits,
+                        int64_t layoutRevision) {
+    return state_->layout.toggleFold(group, side, static_cast<uint64_t>(std::max<int64_t>(0, layoutEdits)),
+                                     static_cast<uint64_t>(std::max<int64_t>(0, layoutRevision)));
+}
+
+bool Bridge::snapBoundary(int64_t id, int64_t source, double value, const std::string& gesture) {
+    return state_->layout.snapBoundary(static_cast<Lattice::ExportId>(id), static_cast<Lattice::ExportId>(source),
+                                       value, gesture);
+}
+
+void Bridge::removeWindow(const std::string& name) { state_->layout.removeWindow(name); }
+
 std::string Bridge::activatePanel(const std::string& kind, const std::string& group, const std::string& window,
                                   bool newInstance) {
     return state_->layout.activatePanel(kind, group, window, newInstance);
 }
 
 void Bridge::closePanel(const std::string& name, int64_t generation) { state_->layout.closePanel(name, generation); }
+
+int64_t Bridge::selectedNode() const { return state_->selectedNodeId(); }
+
+Lattice::ParamResult Bridge::setSelected(int64_t id) { return state_->setSelected(id); }
 
 bool Bridge::hasSelected() const { return state_->hasSelected(); }
 

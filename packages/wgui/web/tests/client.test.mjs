@@ -77,16 +77,19 @@ test("the client batches watches and delivers each value with its link and refer
   ]);
 });
 
-test("client.stream sends raw binary I/O, decodes kind=2 snapshots/chunks, and re-opens on reconnect", async () => {
+test("client.sdk.channel('terminal') sends raw binary I/O, decodes kind=2 snapshots/chunks, and re-opens on reconnect", async () => {
   const { client } = await import("../src/client.js");
   const events = [];
-  const handle = client.stream("term-1", {
-    source: "Terminal-wgui::Pty",
-    cols: 100,
-    rows: 30,
-    onSnapshot: (bytes) => events.push(["snap", textDecoder.decode(bytes)]),
-    onData: (bytes) => events.push(["data", textDecoder.decode(bytes)]),
-    onClosed: (code) => events.push(["closed", code]),
+  const size = { cols: 100, rows: 30 };
+  const handle = client.sdk.channel("terminal", {
+    openParams: () => ({ panel: "term-1", source: "Terminal-wgui::Pty", ...size }),
+    onBinary: ({ b, bytes }) => {
+      if (b === 1) events.push(["snap", textDecoder.decode(bytes)]);
+      else events.push(["data", textDecoder.decode(bytes)]);
+    },
+    onMeta: (message) => {
+      if (message.closed) events.push(["closed", message.exitCode]);
+    },
   });
   await Promise.resolve();
   await Promise.resolve();
@@ -94,7 +97,8 @@ test("client.stream sends raw binary I/O, decodes kind=2 snapshots/chunks, and r
   assert.equal(openReq.panel, "term-1");
 
   handle.write("pwd\n");
-  handle.resize(120, 40);
+  Object.assign(size, { cols: 120, rows: 40 });
+  handle.send(size);
   await Promise.resolve();
   assert.equal(activePeer.sentBinary.length, 1);
   const binHdr = new DataView(activePeer.sentBinary[0]);

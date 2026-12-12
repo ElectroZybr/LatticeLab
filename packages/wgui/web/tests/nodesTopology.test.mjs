@@ -2,26 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildGraphElements,
-  computeGridLayout,
-  decodeBinaryTableRows,
   findTreeNodeId,
   formatBandwidth,
   formatLatency,
+} from "../../../nodes-wgui/web/graphModel.ts";
+import {
+  computeTieredGridLayout,
   GRID_STEP,
-  parseTableRows,
   snapPositionsToGrid,
-} from "../../../nodes-wgui/web/graphModel.js";
-
-test("parseTableRows maps table columns and cells cleanly", () => {
-  const rows = parseTableRows(
-    [{ name: "id" }, { name: "kind" }, { name: "virtual" }],
-    [["desk.cpu0", "cpu", false], ["sim.acc0", "gpu", true]],
-  );
-  assert.deepEqual(rows, [
-    { id: "desk.cpu0", kind: "cpu", virtual: false },
-    { id: "sim.acc0", kind: "gpu", virtual: true },
-  ]);
-});
+} from "../src/panel/graph/layout.ts";
 
 test("formatBandwidth and formatLatency scale units cleanly", () => {
   assert.equal(formatBandwidth(0), "—");
@@ -243,72 +232,6 @@ test("findTreeNodeId resolves exact paths and fallback hierarchy", () => {
   assert.equal(findTreeNodeId(treeNodes, "", "missing", "cpu0"), null);
 });
 
-function encodeBinaryTable(colTypes, columnsData, rowCount) {
-  const colCount = colTypes.length;
-  const headerLen = (16 + colCount + 7) & ~7;
-  const sections = [];
-  const encoder = new TextEncoder();
-
-  for (let c = 0; c < colCount; ++c) {
-    const kind = colTypes[c];
-    if (kind === 2) {
-      const buf = new ArrayBuffer(rowCount * 8);
-      const dv = new DataView(buf);
-      for (let r = 0; r < rowCount; ++r) dv.setFloat64(r * 8, columnsData[c][r], true);
-      sections.push(new Uint8Array(buf));
-    } else if (kind === 6) {
-      const len = (rowCount + 7) & ~7;
-      const bytes = new Uint8Array(len);
-      for (let r = 0; r < rowCount; ++r) bytes[r] = columnsData[c][r] ? 1 : 0;
-      sections.push(bytes);
-    } else if (kind === 8) {
-      const encoded = columnsData[c].map((s) => encoder.encode(s));
-      const offsetsBytes = (rowCount + 1) * 4;
-      const totalBytes = encoded.reduce((sum, b) => sum + b.length, 0);
-      const len = (offsetsBytes + totalBytes + 7) & ~7;
-      const bytes = new Uint8Array(len);
-      const dv = new DataView(bytes.buffer);
-      let cursor = 0;
-      dv.setUint32(0, 0, true);
-      for (let r = 0; r < rowCount; ++r) {
-        bytes.set(encoded[r], offsetsBytes + cursor);
-        cursor += encoded[r].length;
-        dv.setUint32((r + 1) * 4, cursor, true);
-      }
-      sections.push(bytes);
-    }
-  }
-
-  const totalLen = headerLen + sections.reduce((sum, s) => sum + s.length, 0);
-  const out = new Uint8Array(totalLen);
-  const dv = new DataView(out.buffer);
-  dv.setUint32(0, rowCount, true);
-  dv.setUint32(4, 0, true);
-  dv.setUint32(8, rowCount, true);
-  dv.setUint32(12, colCount, true);
-  for (let c = 0; c < colCount; ++c) out[16 + c] = colTypes[c];
-
-  let offset = headerLen;
-  for (const s of sections) {
-    out.set(s, offset);
-    offset += s.length;
-  }
-  return new DataView(out.buffer);
-}
-
-test("decodeBinaryTableRows decodes F64, Bool, Utf8 payloads including 0-row windows", () => {
-  const columns = [{ name: "from" }, { name: "spec_gbps" }, { name: "usable" }];
-  const view = encodeBinaryTable([8, 2, 6], [["desk.cpu0", "desk.gpu0"], [12.5, 9.25], [true, false]], 2);
-  assert.deepEqual(decodeBinaryTableRows(view, columns), [
-    { from: "desk.cpu0", spec_gbps: 12.5, usable: true },
-    { from: "desk.gpu0", spec_gbps: 9.25, usable: false },
-  ]);
-
-  const emptyView = encodeBinaryTable([8, 2, 6], [[], [], []], 0);
-  assert.deepEqual(decodeBinaryTableRows(emptyView, columns), []);
-  assert.equal(decodeBinaryTableRows(view, [{ name: "from" }]), null);
-});
-
 test("buildGraphElements drops links whose endpoints are absent from domains", () => {
   assert.deepEqual(
     buildGraphElements({ domains: [], links: sampleLinks, groupMode: "machines", collapsedNodes: [] }),
@@ -368,7 +291,15 @@ test("computeGridLayout aligns 2-CPU + 4-GPU machine cleanly on grid without ove
     groupMode: "machines",
     collapsedNodes: [],
   });
-  const layout = computeGridLayout(nodes, edges, { groupMode: "machines", step: GRID_STEP });
+  const layout = computeTieredGridLayout(nodes, edges, {
+    groupBy: (d) => String(d.node ?? d.id),
+    clusterBy: (d) => String(d.cluster ?? ""),
+    isHub: (d) => d.kind === "cpu",
+    isVirtual: (d) => Boolean(d.isVirtual),
+    sortKey: (d) => String(d.device ?? d.id),
+    groupByCluster: false,
+    step: GRID_STEP,
+  });
   assert.equal(layout.size, 6);
 
   const seenCoords = new Set();

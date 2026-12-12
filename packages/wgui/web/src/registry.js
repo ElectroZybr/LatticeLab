@@ -2,43 +2,27 @@
 // built web module (`panels.js`) so shared state survives across panels. Wgui has no panels of its own.
 import { computed, h, markRaw, reactive, ref } from "vue";
 import FrameView from "./FrameView.vue";
+import { usePanel } from "./panel/panel.ts";
 import { loadStyles } from "./theme.js";
 
 export const panels = reactive({});
 export const titleBarWidgets = reactive({});
 export const floatingViews = reactive({});
 export const panelsLoaded = ref(false);
-export const panelTitles = reactive({});
-export const panelStatuses = reactive({});
-
-export function setPanelTitle(panelId, title) {
-  if (!panelId) return;
-  if (title) panelTitles[panelId] = title;
-  else delete panelTitles[panelId];
-}
-
-export function setPanelStatus(panelId, status) {
-  if (!panelId) return;
-  if (status) panelStatuses[panelId] = status;
-  else delete panelStatuses[panelId];
-}
 
 // The panel that shows through the empty places of a window.
 export const underlay = computed(() => Object.values(panels).find((panel) => panel.underlay));
 
 export const PanelMinimum = { width: 160, height: 100 };
 
-let panelRevealer = null;
-export function setPanelRevealer(handler) {
-  panelRevealer = handler;
-}
-export function revealPanel(kind, options) {
-  panelRevealer?.(kind, options);
-}
-
 // A panel of a package may be only `frames`: the implementation of FrameSourceAPI whose frames it shows.
 function framesView(source) {
-  return markRaw({ props: { panel: String }, setup: (props) => () => h(FrameView, { area: props.panel, panel: true, source }) });
+  return markRaw({
+    setup: () => {
+      const view = usePanel();
+      return () => h(FrameView, { area: view.id, panel: true, source });
+    },
+  });
 }
 
 const loadedModules = new Map();

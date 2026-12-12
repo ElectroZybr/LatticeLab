@@ -3,18 +3,29 @@
 Правила веб-слоя — [RULES.md](RULES.md). Задача снимается и удаляется целиком только после подтверждения
 выполнения, с записью ровно одной итоговой строки в `CHANGELOG.md`.
 
-- [ ] **Панельный SDK Wgui и строгие границы `*-wgui`** — закрытый набор composables и базовых представлений (`@lattice/sdk` + `wgui`), сводящий панели пакетов к декларативной разметке `≤ 200` строк:
+- [ ] **Строгий Panel SDK и чистая оболочка** — у каждого состояния один владелец, у каждого действия один путь; принципы и целевой API — [проект GUI](../../docs/ru/articles/GUI.md#панельный-sdk). Перенос по шагам, старый путь удаляется в том же шаге; новый код — только строгий TS:
   - [x] Правила [RULES.md](RULES.md), автоматический гейт `check-panels.mjs` (сборка `panels` + `npm run check:panels`), ratchet-потолки и модульные тесты гейта (2026-12-11)
-  - [ ] Реактивный слой SDK (`useTree`, `useNode`, `useParam`, `useAction`, `useTable`, `useTheme`, `decodeTableWindow`, `units`) и миграция эталонных `ScenePanel.vue` и `JournalPanel.vue` (удаление `journalStore.js`)
-  - [ ] Общие UI-примитивы SDK (`<TableView>`, `<ParamField>`, `<ActionButton>`, `<NodePicker>`) — перенос из `Lattice-wgui` в `Wgui` без новых рёбер графа, дедупликация `Inspector` и `Journal`
-  - [ ] Единый `<ChartView>` на `uPlot` и тонкий `Telemetry-wgui` (`PlotPanel.vue ≤ 200` строк: мультисерии, выбор/создание каналов через `<NodePicker>`)
-  - [ ] Новые типы визуализации телеметрии (`StackedPlot`, `Heatmap`, `Interval`) отдельными шагами строго поверх SDK в пределе `≤ 200` строк на панель
+  - [x] Зеркало и composables: `useNode`/`useChild`/`useNodes` (неоднозначность — ошибка), `useParam`, `useAction`, `useTable` (декодер `Lattice::Table` в `@lattice/sdk`), `usePanel` (заголовок и статус вкладки), `useSelection`, `useCssTheme`, `useTerminalStream`; перенесены `ScenePanel` и `Journal-wgui`, удалены `journalStore.js`, `setPanelTitle`/`setPanelStatus`; гейт считает импорт `client`/`useClient` и JS-файлы, добавлены тесты `panelSdk.test.ts` (2026-12-12)
+  - [x] Проверка типов: `typescript` и `vue-tsc` в `devDependencies`, `npm run typecheck` по SDK и панелям (2026-12-12)
+  - [x] Общие представления (`<ParamField>`, `<ActionButton>`, `<TableView>`, `<NodePicker>`) — перенос из `Lattice-wgui` в SDK без новых рёбер графа; весь `Lattice-wgui` (`InspectorPanel`, `TreePanel`, `PackagesPanel`, `PackagePanel`, `TreeSearch`, `config.ts`, `packages.ts`, `inspect.ts`, `treeModel.ts`) перенесён на строгий TS и SDK (`≤ 200` строк, без `client`/`useClient`, 2026-12-12)
+  - [x] Почистить долги Panel SDK и `Lattice-wgui` до `<ChartView>` (2026-12-12):
+    - [x] Один zero-copy декодер `Table::readBinaryWindow` в `@lattice/sdk/src/table.ts` (убрать дубль `tableView/binary.ts`, единая обработка `Rgba8`, проверка границ буфера и перехват ошибок в `useTable`)
+    - [x] `useTable`: перенастраивать открытый поток через `stream.configure(...)` при смене `first`/`count`/`hz` без закрытия канала и мигания `rows = []`
+    - [x] Убрать top-level composables и глобальные `reactive` в `Lattice-wgui` (`config.ts`, `packages.ts` — ref-counted scope/composable, поиск `Serializer` через `useNode`, убрать лишний 8-строчный `controls/units.ts`)
+    - [x] Свести подписки на экспорты к одному кэшу `useDescription` (`useNodeExports` и `useParamEntry` без дублирующих `node()`/`watch`)
+    - [x] `useCssTheme`: `probe`-канвас по документу (`WeakMap<Document, ...>`), чтобы не удерживать закрытое вынесенное окно
+    - [x] Гейт `check-panels.mjs`: контролировать предел `≤ 250` строк для `packages/wgui/web/src/panel/`; перевести захардкоженные `Lock/Unlock` в `TableView.vue` и `ParamField.vue` на локали `t(...)`
+  - [x] `<ChartView>` на `uPlot`, перенос `Telemetry-wgui`; `<GraphView>` на `cytoscape`, перенос `Nodes-wgui`; `Terminal-wgui` на `useTerminalStream`/`useCssTheme`; `client` и `useClient` удалены из модуля `wgui` (2026-12-12)
+  - [ ] Раскладка: все 11 layout `customOp` (`addPanel`, `removePanel`, `arrangeTree`, `foldBoundary`, `toggleFold`, `snapBoundary`, `setWindow`, `windowState`, `removeWindow`, `setLinked`, `rebindSide`) заменены на действия `Wgui` и `set` (`2026-12-12`), `App.vue` разобран на модули `≤ 250` строк (`2026-12-12`); осталось убрать клиентский staging-кэш `groups`/`openPanels` в `shell/workspaceStore.ts` в пользу прямой проекции зеркала дерева
+  - [x] Выбор узла — параметр `Wgui/selected` вместо операции `select`; показ панели — действие `Wgui/show_panel` вместо `revealPanel` (2026-12-12)
+  - [ ] Область видимости панели: зависимости в `panels.ts`, SDK отказывает в чужих узлах; метка панели в протоколе и отказ в `Bridge`
+  - [ ] Новые типы визуализации телеметрии (`StackedPlot`, `Heatmap`, `Interval`) строго поверх SDK
 - [ ] **Чистый протокол примитивов и JS/TS SDK (`@lattice/sdk`)** — отделение транспорта примитивов Lattice от домена `Wgui` и перевод клиентского API на строгий TypeScript:
   - [x] Выделение `Wgui::Protocol` (примитивы `hello`/`tree`/`node`/`references`/`watch`/`unwatch`/`set`/`reset`/`setLock`/`link`/`unlink`/`rows`/`setCell`/`invoke`/`batch`, типизированный `Failure` без JSON, без зависимостей от GUI; 2026-12-11)
   - [ ] Вынос `Workspace`/`Window`/`Group`/`Panel` и UI-каталогов из `Bridge` на обычные экспорты и изоляция `nlohmann::json` в одном кодеке на границе `Transport`:
     - [x] `Wgui::Inspector` переведён на `Lattice::Value` + `coerceValue` без зависимостей от `nlohmann::json`; домен раскладки вынесен из `Bridge` в `Wgui::WorkspaceLayout`; удалён избыточный `customOp` `historyStack` в пользу прямого `invoke(/History/select)` (2026-12-11)
     - [x] Все каналы потоков (`frame` / `data` / `terminal`) унифицированы поверх единого примитива `Channel` в `Protocol` и `LatticeClient`, убрано кодирование base64 для терминала (2026-12-11)
-    - [ ] Вынос оставшихся операций раскладки/окон/каталогов из `customOp` на обычные экспорты узлов
+    - [ ] Вынос оставшихся UI-каталогов (`panelBars`, `contextMenus`, `binds`, локали, иконки) из снимка `tree` на обычные экспорты; раскладка — в задаче Panel SDK
   - [x] Платформенный TypeScript SDK (`@lattice/sdk`, `strict: true`) поверх протокола примитивов (без привязки к `LatticeLab` и Vue), `Client` Wgui переведён на `LatticeClient` (2026-12-11)
 - [ ] **Панели-адаптеры** — панели только в пакетах: каталог реализаций `PanelSet`, меню панелей, открытие и закрытие узлом; описание панели в адаптере; пакеты `graphics-wgui`, `cli-wgui`, `nodes-wgui`:
   - [x] У Wgui нет своих панелей: реализации `PanelSet` в каталогах пакетов, в пакете только `web/*.vue` и `panels.js`, модули собирает `Wgui.web`, общие `vue` и `wgui` через import map; дерево и инспектор — `Lattice-wgui`, сцена — `Graphics-wgui` (2026-11-10)
@@ -48,7 +59,6 @@
   - [ ] Панель другой сцены: источник берёт сцену фокусом `Scene` своего узла, сейчас `mount<Scene>` — единственная сцена
   - [x] Скрытая область (вкладка на заднем плане, свёрнутая группа) закрывает поток кадров и уводит курсор, источник панели остаётся (2026-11-11)
   - [x] `FrameView` — общий канвас кадров любого источника со слотом для элементов управления панели; панель кадров — строка `frames` в `panels.js`, источник — `source` в `frames`; при изменении размера прежний кадр остаётся пиксель в пиксель по центру, задвигаясь за края (2026-11-10)
-  - [ ] Область видимости панелей: `useClient` пакета видит только узлы пакетов из его зависимостей, Bridge отказывает в остальных; сейчас правило — договорённость ([Rules](../../docs/ru/Rules.md#модуль))
   - [x] Передача кадра с копированием, замер: 74 кадра в секунду на экране 75 Гц, 99% промежутков показа 13,5–14,8 мс, тик моста 0,04 мс; от рисования до байт — один такт (13 мс). Раз в ~10 с Chromium сам замирает на 50–100 мс, и с отключённой загрузкой текстуры тоже (2026-11-10)
   - [x] Доставка кадра — сменный бэкенд: копирование (браузер, Windows, macOS) и dmabuf/`sharedTexture` на Linux той же `FrameSourceAPI`; путь выбирается на поток (2026-11-11)
   - [x] Проба Dawn вместо патча wgpu-native: GBM-буфер → `SharedTextureMemoryDmaBuf` → sync fd → `sharedTexture`, копии нет, 62 кадра в секунду; шейдеры проходят Tint, переезд — около 15 мест в `libs/wgpu` ([результаты](../../docs/ru/articles/GUIAlternatives.md#хост-и-путь-кадра), 2026-11-11)

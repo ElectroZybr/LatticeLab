@@ -119,7 +119,7 @@ export function applyIconsPayload(payload) {
   iconsLoaded.value = true;
 }
 
-export function ensureLucideAll() {
+function ensureLucideAll() {
   if (lucideAll.value) return Promise.resolve(lucideAll.value);
   if (!lucidePromise) {
     lucidePromise = import("lucide-vue-next")

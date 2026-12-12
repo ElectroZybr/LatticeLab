@@ -4,7 +4,7 @@ import { X } from "lucide-vue-next";
 import { useContextTarget } from "./controls/contextMenu.js";
 import { hasIcon } from "./icons.js";
 import Icon from "./Icon.vue";
-import { panels, panelStatuses, panelTitles } from "./registry.js";
+import { panels } from "./registry.js";
 import { panelTitle, useLocale } from "./locale.js";
 
 const props = defineProps({
@@ -13,14 +13,15 @@ const props = defineProps({
   groupId: { type: String, required: true },
   active: Boolean,
   icon: { type: [String, Object, Function], default: null },
+  title: { type: String, default: null },
+  status: { type: String, default: null },
 });
 const emit = defineEmits(["select", "toggle", "close"]);
 const { t } = useLocale("wgui", "shell");
 const tabEl = ref(null);
 const resolveTabContext = inject("resolveTabContext", null);
 useContextTarget(tabEl, "tab", () => resolveTabContext?.(props.panelId, props.groupId) ?? null);
-const title = computed(() => panelTitles[props.panelId] || panelTitle(panels[props.kind]) || props.kind);
-const status = computed(() => panelStatuses[props.panelId] || null);
+const title = computed(() => props.title || panelTitle(panels[props.kind]) || props.kind);
 const tabIcon = computed(() => {
   const key = `panel/${props.kind}`;
   return hasIcon(key) ? key : props.icon;

@@ -273,6 +273,10 @@ export function headerItemsOf(groupEl) {
     .filter((el) => el.isConnected && el.offsetParent !== null && !el.disabled);
 }
 
+/**
+ * @param {Element | null | undefined} groupEl
+ * @param {string | null} [activePanelId]
+ */
 export function focusGroupHeader(groupEl, activePanelId = null) {
   if (!groupEl) return false;
   const items = headerItemsOf(groupEl);

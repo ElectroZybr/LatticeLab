@@ -1,184 +1,45 @@
 :scope .nodes-topology {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-  user-select: none;
+  position: relative; display: flex; flex-direction: column;
+  width: 100%; height: 100%; min-height: 0; overflow: hidden; user-select: none;
 }
-
 :scope .nodes-topology-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-secondary);
-  flex-shrink: 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 8px; border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary); flex-shrink: 0;
 }
-
-:scope .nodes-topology-bar-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-:scope .nodes-topology-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-:scope .nodes-topology-hint {
-  font-size: 11px;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
+:scope .nodes-topology-bar-group { display: flex; align-items: center; gap: 6px; }
 :scope .nodes-topology-bar .wgui-icon-btn.active {
-  border-color: var(--accent);
-  background: var(--accent-dim);
-  color: var(--text);
+  border-color: var(--accent); background: var(--accent-dim); color: var(--text);
 }
-
-:scope .nodes-topology-stage {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
-  width: 100%;
-  overflow: hidden;
-}
-
-:scope .nodes-topology-grid {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background-image: radial-gradient(circle, color-mix(in srgb, var(--text-muted) 26%, transparent) 1px, transparent 1px);
-}
-
-:scope .nodes-topology-cy {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  height: 100%;
-}
-
-:scope .nodes-topology-empty {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  pointer-events: none;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-:scope .nodes-topology-tooltip {
-  position: absolute;
-  top: 0;
-  left: 0;
-  pointer-events: none;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-width: 280px;
-  padding: 5px 8px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--bg-secondary) 94%, transparent);
-  border: 1px solid var(--border);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
-  font-size: 11px;
-  line-height: 1.35;
-  z-index: 4;
-}
-
-:scope .nodes-topology-tooltip-title {
-  color: var(--text);
-  font-weight: 600;
-  font-family: var(--font-mono);
-}
-
-:scope .nodes-topology-tooltip-sub {
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
 :scope .nodes-topology-details {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border-top: 1px solid var(--border);
-  background: var(--bg-secondary);
-  font-size: 12px;
-  flex-shrink: 0;
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;
+  border-top: 1px solid var(--border); background: var(--bg-secondary);
+  font-size: 12px; flex-shrink: 0;
 }
-
 :scope .nodes-topology-details-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
-
 :scope .nodes-topology-details-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-family: var(--font-mono);
-  font-weight: 600;
-  color: var(--text);
+  display: flex; align-items: center; gap: 8px;
+  font-family: var(--font-mono); font-weight: 600; color: var(--text);
 }
-
 :scope .nodes-topology-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  font-size: 11px;
-  font-family: var(--font-mono);
-  color: var(--text-muted);
+  display: inline-flex; align-items: center; padding: 1px 6px;
+  border-radius: var(--radius-sm); border: 1px solid var(--border);
+  font-size: 11px; font-family: var(--font-mono); color: var(--text-muted);
 }
-
 :scope .nodes-topology-badge.danger {
-  color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+  color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
 }
-
 :scope .nodes-topology-badge.ok {
-  color: var(--ok);
-  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+  color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
 }
-
 :scope .nodes-topology-details-grid {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
-  gap: 4px 12px;
-  align-items: baseline;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 11px;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px 12px; align-items: baseline; font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums; font-size: 11px;
 }
-
-:scope .nodes-topology-details-grid .muted {
-  color: var(--text-muted);
-}
-
+:scope .nodes-topology-details-grid .muted { color: var(--text-muted); }
 :scope .nodes-topology-resources {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px;
 }

@@ -74,3 +74,42 @@ export function resolveCaptureRect(baseRect, cropRect, viewport) {
 
   return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
 }
+
+export async function captureScreenshotRequest(message, ctx) {
+  try {
+    const windows = [{ name: ctx.mainWindow, width: window.innerWidth, height: window.innerHeight }];
+    for (const [name, entry] of ctx.secondaryWindows) {
+      if (!entry.view.closed) windows.push({ name, width: entry.view.innerWidth, height: entry.view.innerHeight });
+    }
+    const open = [];
+    for (const panel of ctx.openPanels.values()) {
+      const group = ctx.groups.get(panel.group);
+      if (!group) continue;
+      const active = group.activePanel === panel.id;
+      const collapsed = ctx.isGroupCollapsed(group.id);
+      let rect = null;
+      if (active && !collapsed) {
+        const groupEl = ctx.groupEls.get(group.id);
+        const panelEl = groupEl?.querySelector?.(`.wgui-panel[data-wgui-panel-id="${CSS.escape(panel.id)}"]`);
+        const contentRect = panelEl?.getBoundingClientRect?.();
+        const groupRect = groupEl?.getBoundingClientRect?.();
+        if (contentRect && contentRect.width > 0 && contentRect.height > 0 && groupRect && groupRect.width > 0 && groupRect.height > 0) {
+          rect = { x: groupRect.left, y: groupRect.top, width: groupRect.width, height: groupRect.height };
+        }
+      }
+      open.push({ id: panel.id, kind: panel.kind, window: group.window, active, collapsed, rect });
+    }
+    const resolved = resolveScreenshotTarget({ target: message.target ?? "", windows, panels: open, mainWindow: ctx.mainWindow });
+    const winMeta = windows.find((entry) => entry.name === resolved.window);
+    const captureRect = resolveCaptureRect(resolved.rect, message.rect ?? null, winMeta);
+    const targetWindow = ctx.trackedWindows.get(resolved.window) ?? (resolved.window === ctx.mainWindow ? window : ctx.secondaryWindows.get(resolved.window)?.view);
+    if (!targetWindow?.wguiCapture?.save) {
+      throw new Error(`Window '${resolved.window}' does not support Electron screenshot capture`);
+    }
+    await new Promise((resolve) => (targetWindow.requestAnimationFrame ?? window.requestAnimationFrame)(resolve));
+    const saved = await targetWindow.wguiCapture.save({ path: message.path, rect: captureRect });
+    ctx.sendResult({ id: message.id, ok: true, path: saved.path, width: saved.width, height: saved.height });
+  } catch (error) {
+    ctx.sendResult({ id: message.id, ok: false, error: error?.message ?? String(error) });
+  }
+}

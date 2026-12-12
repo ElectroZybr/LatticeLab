@@ -89,12 +89,6 @@ class Client {
 
   getState = () => this.state;
 
-  select(id) {
-    this.#wgui = { ...this.#wgui, selected: id, selectedPath: this.sdk.pathOf(id) };
-    this.#emit();
-    if (this.state.connected) this.request("select", { id }).catch(() => {});
-  }
-
   request(op, fields = {}) { return this.sdk.request(op, fields); }
   watch(id, callback) { return this.sdk.watch(id, callback); }
   dataStream(options = {}) { return this.sdk.dataStream(options); }
@@ -143,31 +137,7 @@ class Client {
     };
   }
 
-  stream(panel, { source, cols = 80, rows = 24, onSnapshot, onData, onClosed } = {}) {
-    const state = { cols, rows };
-    const channel = this.sdk.channel("terminal", {
-      openParams: () => ({ panel, source, ...state }),
-      onBinary: ({ b, bytes }) => {
-        if (b === 1) onSnapshot?.(bytes);
-        else onData?.(bytes);
-      },
-      onMeta: (message) => {
-        if (message.closed) onClosed?.(message.exitCode ?? 0);
-      },
-    });
-    return {
-      write: (data) => channel.write(data),
-      resize: (nextCols, nextRows) => {
-        state.cols = nextCols;
-        state.rows = nextRows;
-        channel.send({ cols: nextCols, rows: nextRows });
-      },
-      close: () => channel.close(),
-    };
-  }
-
   async #onOpen() {
-    if (this.state.selected !== null) this.request("select", { id: this.state.selected }).catch(() => {});
     this.#frameHandlers.clear();
     this.#sharedFrames = Boolean(await globalThis.window?.wguiFrames?.available?.().catch(() => false));
   }
@@ -187,6 +157,7 @@ class Client {
       panelBars: snapshot.panelBars ?? {},
       contextMenus: snapshot.contextMenus ?? {},
       windowBar: snapshot.windowBar ?? null,
+      selected: snapshot.selected ?? null,
       selectedPath: snapshot.selectedPath ?? "",
       windows: snapshot.windows,
       groups: snapshot.groups ?? [],

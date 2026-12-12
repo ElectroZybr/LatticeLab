@@ -63,8 +63,19 @@ public:
     // Positions the windows cannot report themselves; host thread.
     std::optional<Platform::WindowBox> windowBox(const std::string& name) const;
     void moveWindow(const std::string& name, double x, double y);
+    void reportWindowState(const std::string& name, const Lattice::Value& state,
+                           std::optional<int64_t> revision = std::nullopt,
+                           const std::optional<Lattice::Value>& groupMinimum = std::nullopt);
     void newWindow();
+    void removeWindow(const std::string& name);
     void windowCommand(const std::string& name, std::string_view command);
+    void addPanel(const std::string& name, const std::string& kind, const std::string& group,
+                  const std::string& window);
+    void removePanel(const std::string& name);
+    void arrange(const Lattice::Value& spec);
+    Lattice::Value foldBoundary(const Lattice::Value& spec);
+    bool toggleFold(const std::string& group, const std::string& side, int64_t layoutEdits, int64_t layoutRevision);
+    bool snapBoundary(int64_t id, int64_t source, double value, const std::string& gesture = {});
 
     struct ScreenshotRect {
         double x = 0;
@@ -84,6 +95,8 @@ public:
     std::string activatePanel(const std::string& kind, const std::string& group, const std::string& window,
                               bool newInstance);
     void closePanel(const std::string& name, int64_t generation);
+    int64_t selectedNode() const;
+    Lattice::ParamResult setSelected(int64_t id);
     bool hasSelected() const;
     std::string selectedPath() const;
 

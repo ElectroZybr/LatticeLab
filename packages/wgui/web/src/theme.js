@@ -120,7 +120,7 @@ export async function loadStyles() {
 }
 window.wguiStyles?.onChange(() => loadStyles());
 
-export async function loadConfigFonts() {
+async function loadConfigFonts() {
   if (!window.wguiFonts) return;
   const current = ++fontRequest;
   const fonts = await window.wguiFonts.list().catch(() => null);

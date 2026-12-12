@@ -1,7 +1,7 @@
 export const DefaultZoomPercent = 100;
-export const MinZoomPercent = 50;
-export const MaxZoomPercent = 250;
-export const ZoomStepPercent = 10;
+const MinZoomPercent = 50;
+const MaxZoomPercent = 250;
+const ZoomStepPercent = 10;
 
 export function clampZoomPercent(value) {
   if (typeof value !== "number" || !Number.isFinite(value)) return DefaultZoomPercent;

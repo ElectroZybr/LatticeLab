@@ -172,7 +172,9 @@ extern "C" void compose(NodeBuild root) {
         "locale", [view = bridge.get()] { return view->locale(); },
         [view = bridge.get()](const std::string& code) { return view->setLocale(code); },
         [view = bridge.get()] { return view->localeChoices(); });
-    root.param("selected", [view = bridge.get()] { return view->hasSelected(); });
+    root.param(
+        "selected", [view = bridge.get()] { return view->selectedNode(); },
+        [view = bridge.get()](int64_t id) { return view->setSelected(id); });
     root.param("selected_path", [view = bridge.get()] { return view->selectedPath(); });
     workspace.action("reload_locales", [view = bridge.get()](Wgui::Workspace&) { view->reloadLocales(); });
     workspace.action("reload_bars", [view = bridge.get()](Wgui::Workspace&) { view->reloadBars(); });
@@ -195,8 +197,10 @@ extern "C" void compose(NodeBuild root) {
                              {"window"});
     root.action<std::string, std::string, std::string>(
         "show_panel",
-        [view = bridge.get()](Lattice::ActionContext&, const std::string& kind, const std::string& group,
-                              const std::string& window) { (void)view->activatePanel(kind, group, window, false); },
+        [view = bridge.get()](Lattice::ActionContext& context, const std::string& kind, const std::string& group,
+                              const std::string& window) {
+            context.emit(Lattice::Value{view->activatePanel(kind, group, window, false)});
+        },
         {"kind", "group", "window"});
     root.action<std::string, std::string, std::string>(
         "open_panel",
@@ -209,6 +213,48 @@ extern "C" void compose(NodeBuild root) {
                                       [view = bridge.get()](Lattice::ActionContext&, const std::string& name,
                                                             int64_t generation) { view->closePanel(name, generation); },
                                       {"panel", "generation"});
+    root.action<std::string, std::string, std::string, std::string>(
+        "add_panel",
+        [view = bridge.get()](Lattice::ActionContext&, const std::string& name, const std::string& kind,
+                              const std::string& group,
+                              const std::string& window) { view->addPanel(name, kind, group, window); },
+        {"name", "kind", "group", "window"});
+    root.action<std::string>(
+        "remove_panel",
+        [view = bridge.get()](Lattice::ActionContext&, const std::string& name) { view->removePanel(name); }, {"name"});
+    root.action<Lattice::Value>(
+        "arrange", [view = bridge.get()](Lattice::ActionContext&, const Lattice::Value& spec) { view->arrange(spec); },
+        {"spec"});
+    root.action<Lattice::Value>("fold_boundary",
+                                [view = bridge.get()](Lattice::ActionContext& context, const Lattice::Value& spec) {
+                                    context.emit(view->foldBoundary(spec));
+                                },
+                                {"spec"});
+    root.action<std::string, std::string, int64_t, int64_t>(
+        "toggle_fold",
+        [view = bridge.get()](Lattice::ActionContext& context, const std::string& group, const std::string& side,
+                              int64_t layoutEdits, int64_t layoutRevision) {
+            context.emit(Lattice::Value{view->toggleFold(group, side, layoutEdits, layoutRevision)});
+        },
+        {"group", "side", "layout_edits", "layout_revision"});
+    root.action<int64_t, int64_t, double, std::optional<std::string>>(
+        "snap_boundary",
+        [view = bridge.get()](Lattice::ActionContext& context, int64_t id, int64_t source, double value,
+                              std::optional<std::string> gesture) {
+            context.emit(Lattice::Value{view->snapBoundary(id, source, value, gesture.value_or(std::string{}))});
+        },
+        {"id", "source", "value", "gesture"});
+    root.action<std::string, Lattice::Value, std::optional<int64_t>, std::optional<Lattice::Value>>(
+        "window_state",
+        [view = bridge.get()](Lattice::ActionContext&, const std::string& name, const Lattice::Value& state,
+                              std::optional<int64_t> revision, std::optional<Lattice::Value> groupMinimum) {
+            view->reportWindowState(name, state, revision, groupMinimum);
+        },
+        {"name", "state", "revision", "group_minimum"});
+    root.action<std::string>(
+        "remove_window",
+        [view = bridge.get()](Lattice::ActionContext&, const std::string& name) { view->removeWindow(name); },
+        {"name"});
     root.action<std::string, std::optional<std::string>, std::optional<std::string>>(
         "screenshot",
         [view = bridge.get()](Lattice::ActionContext& context, const std::string& path,

@@ -1,397 +1,163 @@
-<script>
+<script lang="ts">
 import { Terminal as TerminalIcon } from "lucide-vue-next";
 
-export const panel = {
-  kind: "terminal",
-  group: "activity",
-  title: "Terminal",
-  icon: TerminalIcon,
-};
-
-const selectionColorCache = new Map();
-let selectionProbeCtx = null;
-
-function normalizeSelectionBg(doc, raw) {
-  const value = (raw || "").trim();
-  if (!value) return "rgba(0, 0, 0, 0)";
-  if (/^rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+(?:\s*,\s*[\d.]+\s*)?\)$|^#[0-9a-f]{3,8}$/i.test(value)) return value;
-  const cached = selectionColorCache.get(value);
-  if (cached) return cached;
-  if (!selectionProbeCtx && doc) {
-    const canvas = doc.createElement("canvas");
-    canvas.width = canvas.height = 1;
-    selectionProbeCtx = canvas.getContext("2d", { willReadFrequently: true });
-  }
-  let normalized = value;
-  if (selectionProbeCtx) {
-    selectionProbeCtx.clearRect(0, 0, 1, 1);
-    selectionProbeCtx.fillStyle = value;
-    selectionProbeCtx.fillRect(0, 0, 1, 1);
-    const [red, green, blue, alpha] = selectionProbeCtx.getImageData(0, 0, 1, 1).data;
-    normalized = `rgba(${red}, ${green}, ${blue}, ${alpha / 255})`;
-  }
-  if (selectionColorCache.size >= 256) selectionColorCache.clear();
-  selectionColorCache.set(value, normalized);
-  return normalized;
-}
+export const panel = { kind: "terminal", group: "activity", title: "Terminal", icon: TerminalIcon };
 </script>
 
-<script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Terminal } from "@xterm/xterm";
+<script setup lang="ts">
 import { FitAddon } from "@xterm/addon-fit";
+import { Terminal } from "@xterm/xterm";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
-  client,
   effectiveBind,
   isMac,
   matchesExpression,
   openContextMenu,
-  setPanelStatus,
-  setPanelTitle,
-  themeVersion,
-  useClient,
+  readClipboardText,
+  useAction,
+  useChild,
+  useCssTheme,
   useLocale,
+  usePanel,
   usePanelFocus,
+  useParam,
+  useTerminalStream,
   WebNavVerbs,
+  writeClipboardText,
 } from "wgui";
-import { buildTerminalTheme } from "./terminalTheme.js";
+import { alignContent, attachWorkspace, copySelection, lookChanges, paste, terminalLook, type Clipboard } from "./terminal.ts";
 
-const props = defineProps({ panel: { type: String, required: true } });
-
-const state = useClient();
+// A PTY session under the panel node: it outlives the view, so moving the panel or reconnecting keeps the shell.
+const Source = "Terminal-wgui::Pty";
+const MinVisiblePx = 16;
+const view = usePanel();
 const { t } = useLocale("terminal-wgui", "terminal");
+const rootRef = ref<HTMLElement | null>(null);
+const hostRef = ref<HTMLElement | null>(null);
+const exitCode = ref<number | null>(null);
+const session = useChild(view.node, () => ({ name: `terminal-${view.id}`, type: "TerminalStreamAPI" }));
+const configuredTitle = useParam<string>(session, "title");
+const command = useParam<string>(session, "command");
+const restart = useAction(session, "restart");
+const look = useCssTheme(rootRef, terminalLook);
+let term: Terminal | null = null;
+let fit: FitAddon | null = null;
+let observer: ResizeObserver | null = null;
+let ownTitle = false; // the program set its title (OSC 0/2): the configured one no longer applies
 
-const rootRef = ref(null);
-const hostRef = ref(null);
-const closedInfo = ref(null);
+const page = (): Window => rootRef.value?.ownerDocument.defaultView ?? window;
+const clipboard: Clipboard = {
+  read: () => readClipboardText(page()),
+  write: (text) => writeClipboardText(text, page()),
+};
+const workspaceKey = (event: KeyboardEvent): boolean => WebNavVerbs.some((verb: string) =>
+  verb !== "focus_search" && matchesExpression(event, effectiveBind(verb), { mac: isMac(page()) }));
 
-const streamNode = computed(() =>
-  state.value.nodes.find((node) => node.name === `terminal-${props.panel}` && node.type === "TerminalStreamAPI")?.id,
-);
-
-const ThemeThrottleMs = 100;
-
-let term = null;
-let fitAddon = null;
-let stream = null;
-let resizeObserver = null;
-let customTitle = false;
-let appliedThemeKey = "";
-let appliedFontFamily = "";
-let appliedFontSize = 0;
-let visible = false;
-let themeDirty = false;
-let themeFrame = 0;
-let themeTimer = 0;
-let lastThemeApply = -ThemeThrottleMs;
-
-function isVisible() {
-  return visible;
+function running(): void {
+  exitCode.value = null;
+  view.status = "running";
 }
 
-function readTerminalTheme() {
-  const doc = rootRef.value.ownerDocument;
-  const { documentElement, defaultView } = doc;
-  const styles = defaultView.getComputedStyle(documentElement);
-  const selection = defaultView.getComputedStyle(documentElement, "::selection");
-  // xterm accepts alpha in rgba(), while Chromium serializes color-mix() as color(srgb ...).
-  const backgroundColor = normalizeSelectionBg(doc, selection.backgroundColor);
-  return buildTerminalTheme((name) => styles.getPropertyValue(name), { backgroundColor, color: selection.color });
-}
-
-function applyTheme(fitOnFontChange = true) {
-  themeFrame = 0;
-  if (themeTimer) {
-    const view = rootRef.value?.ownerDocument?.defaultView ?? window;
-    (view.clearTimeout ?? clearTimeout)(themeTimer);
-    themeTimer = 0;
-  }
-  if (!term || !rootRef.value) return;
-  if (!visible) {
-    themeDirty = true;
-    return;
-  }
-  themeDirty = false;
-  lastThemeApply = performance.now();
-  const next = readTerminalTheme();
-  const themeKey = JSON.stringify(next.theme);
-  if (themeKey !== appliedThemeKey) {
-    appliedThemeKey = themeKey;
-    term.options.theme = next.theme;
-  }
-  let fontChanged = false;
-  if (next.fontFamily !== appliedFontFamily) {
-    appliedFontFamily = next.fontFamily;
-    term.options.fontFamily = next.fontFamily;
-    fontChanged = true;
-  }
-  if (next.fontSize !== appliedFontSize) {
-    appliedFontSize = next.fontSize;
-    term.options.fontSize = next.fontSize;
-    fontChanged = true;
-  }
-  if (fontChanged && fitOnFontChange) fitToHost();
-}
-
-function scheduleTheme() {
-  if (!visible) {
-    themeDirty = true;
-    return;
-  }
-  if (themeFrame || themeTimer) return;
-  const view = rootRef.value?.ownerDocument?.defaultView ?? window;
-  const elapsed = performance.now() - lastThemeApply;
-  const queueFrame = () => {
-    if (!themeFrame) themeFrame = (view.requestAnimationFrame ?? requestAnimationFrame)(() => applyTheme(true));
-  };
-  if (elapsed >= ThemeThrottleMs) {
-    queueFrame();
-  } else {
-    themeTimer = (view.setTimeout ?? setTimeout)(() => {
-      themeTimer = 0;
-      queueFrame();
-    }, ThemeThrottleMs - elapsed);
-  }
-}
-
-function fitToHost() {
-  if (!isVisible()) return;
-  if (themeDirty) applyTheme(false);
-  fitAddon?.fit();
-}
-
-function hasContent(line, cell) {
-  const columns = Math.min(term.cols, line?.length ?? 0);
-  for (let column = 0; column < columns; ++column) {
-    line.getCell(column, cell);
-    if (cell.getCode() || !cell.isAttributeDefault()) return true;
-  }
-  return false;
-}
-
-function alignContent() {
-  const buffer = term.buffer.active;
-  let last = term.rows - 1;
-  if (buffer.type === "normal" && buffer.viewportY === buffer.baseY) {
-    const cell = buffer.getNullCell();
-    while (last > buffer.cursorY && !hasContent(buffer.getLine(buffer.baseY + last), cell)) --last;
-  }
-  // Only move the rendered screen. The buffer and PTY retain all their rows.
-  const offset = `${100 * (term.rows - 1 - last) / term.rows}%`;
-  const { style } = term.element;
-  if (style.getPropertyValue("--terminal-content-offset") !== offset)
-    style.setProperty("--terminal-content-offset", offset);
-}
-
-function decodeBase64Bytes(text) {
-  const binary = atob(text);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; ++i) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-function copySelection() {
-  if (!term?.hasSelection()) return false;
-  const text = term.getSelection();
-  const view = rootRef.value?.ownerDocument?.defaultView ?? window;
-  void view.navigator?.clipboard?.writeText?.(text).catch(() => {});
-  return true;
-}
-
-async function pasteClipboard() {
-  if (!term) return;
-  const view = rootRef.value?.ownerDocument?.defaultView ?? window;
-  try {
-    const text = await view.navigator?.clipboard?.readText?.();
-    if (text) term.paste(text);
-  } catch {}
-}
-
-async function restartSession() {
-  const id = streamNode.value;
-  if (id === undefined) return;
-  try {
-    const description = await client.request("node", { id });
-    const action = description?.exports?.find((entry) => entry.kind === "action" && entry.name === "restart");
-    if (!action) return;
-    closedInfo.value = null;
-    setPanelStatus(props.panel, "running");
+const stream = useTerminalStream({
+  source: Source,
+  onSnapshot: (bytes) => {
+    running();
     term?.reset();
-    await client.request("invoke", { id: action.id, args: [] });
-    term?.focus();
-  } catch {}
+    term?.write(bytes);
+  },
+  onData: (bytes) => {
+    running();
+    term?.write(bytes);
+  },
+  onClosed: (code) => {
+    exitCode.value = code;
+    view.status = "exited";
+  },
+});
+
+function fitToHost(): void {
+  const host = hostRef.value;
+  if (host && host.clientWidth >= MinVisiblePx && host.clientHeight >= MinVisiblePx) fit?.fit();
 }
 
-function handleContextMenu(event) {
-  const hasSelection = Boolean(term?.hasSelection());
-  openContextMenu(
-    event,
-    [
-      { label: t("context.copy"), disabled: !hasSelection, action: copySelection },
-      { label: t("context.paste"), action: () => void pasteClipboard() },
-      { label: t("context.select_all"), action: () => term?.selectAll() },
-      { label: t("context.clear"), action: () => term?.clear() },
-      "separator",
-      { label: t("context.restart"), disabled: streamNode.value === undefined, action: () => void restartSession() },
-    ],
-    { label: t("title") },
-  );
+async function restartSession(): Promise<void> {
+  if (!restart.ready) return;
+  running();
+  term?.reset();
+  await restart.invoke().catch(() => {});
+  term?.focus();
+}
+
+function showMenu(event: MouseEvent): void {
+  openContextMenu(event, [
+    { label: t("context.copy"), disabled: !term?.hasSelection(), action: () => term && copySelection(term, clipboard) },
+    { label: t("context.paste"), action: () => term && void paste(term, clipboard) },
+    { label: t("context.select_all"), action: () => term?.selectAll() },
+    { label: t("context.clear"), action: () => term?.clear() },
+    "separator",
+    { label: t("context.restart"), disabled: !restart.ready, action: () => void restartSession() },
+  ], { label: t("title") });
 }
 
 usePanelFocus(rootRef, {
   focus: () => {
-    if (!term) return false;
-    term.focus();
-    return true;
+    term?.focus();
+    return term !== null;
   },
 });
 
-watch(themeVersion, scheduleTheme);
-
-watch(streamNode, async (id) => {
-  if (id === undefined) return;
-  try {
-    const description = await client.request("node", { id });
-    const paramValue = (name) => description?.exports?.find((entry) => entry.kind === "param" && entry.name === name)?.value;
-    const configuredTitle = paramValue("title") || paramValue("command");
-    if (!customTitle && configuredTitle) setPanelTitle(props.panel, configuredTitle);
-  } catch {}
+watch(() => configuredTitle.value || command.value, (title) => {
+  if (!ownTitle && title) view.title = title;
 }, { immediate: true });
 
-onMounted(() => {
-  visible = Boolean(hostRef.value && hostRef.value.clientWidth >= 16 && hostRef.value.clientHeight >= 16);
-  const initialTheme = readTerminalTheme();
-  appliedThemeKey = JSON.stringify(initialTheme.theme);
-  appliedFontFamily = initialTheme.fontFamily;
-  appliedFontSize = initialTheme.fontSize;
-  term = new Terminal({
-    cursorBlink: true,
-    allowProposedApi: false,
-    allowTransparency: true,
-    convertEol: false,
-    scrollback: 5000,
-    fontFamily: initialTheme.fontFamily,
-    fontSize: initialTheme.fontSize,
-    theme: initialTheme.theme,
-  });
-  fitAddon = new FitAddon();
-  term.loadAddon(fitAddon);
-  term.open(hostRef.value);
-  term.onRender(alignContent);
-  term.onResize(({ cols, rows }) => {
-    alignContent();
-    stream?.resize(cols, rows);
-  });
+watch(look, (next, previous) => {
+  if (!term || !next) return;
+  const changed = lookChanges(next, previous);
+  if (changed.theme) term.options.theme = next.theme;
+  if (!changed.font) return;
+  Object.assign(term.options, { fontFamily: next.fontFamily, fontSize: next.fontSize });
   fitToHost();
+});
 
-  term.parser.registerOscHandler(52, (data) => {
-    const sep = data.indexOf(";");
-    if (sep === -1) return false;
-    const payload = data.slice(sep + 1);
-    if (!payload || payload === "?") return false;
-    try {
-      const text = new TextDecoder().decode(decodeBase64Bytes(payload));
-      const view = rootRef.value?.ownerDocument?.defaultView ?? window;
-      void view.navigator?.clipboard?.writeText?.(text).catch(() => {});
-      return true;
-    } catch {
-      return false;
-    }
+onMounted(() => {
+  const current = new Terminal({ cursorBlink: true, allowTransparency: true, scrollback: 5000, ...look.value });
+  term = current;
+  fit = new FitAddon();
+  current.loadAddon(fit);
+  current.open(hostRef.value!);
+  current.onRender(() => alignContent(current));
+  current.onResize(({ cols, rows }) => {
+    alignContent(current);
+    stream.resize(cols, rows);
   });
-
-  term.attachCustomKeyEventHandler((event) => {
-    if (event.type !== "keydown") return true;
-    const view = event.view ?? rootRef.value?.ownerDocument?.defaultView ?? window;
-    const mac = isMac(view);
-    for (const verb of WebNavVerbs) {
-      if (verb === "focus_search") continue;
-      if (matchesExpression(event, effectiveBind(verb), { mac })) return false;
-    }
-    const lower = event.key?.toLowerCase?.() ?? "";
-    const copyShift = event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && lower === "c";
-    const pasteShift = event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && lower === "v";
-    const copyPlain = (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && !event.shiftKey && !event.altKey && lower === "c";
-    const pastePlain = (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && !event.shiftKey && !event.altKey && lower === "v";
-
-    if (copyShift || (copyPlain && term.hasSelection())) {
-      copySelection();
-      if (copyPlain) term.clearSelection();
-      return false;
-    }
-    if (pasteShift || pastePlain) {
-      void pasteClipboard();
-      return false;
-    }
-    return true;
+  current.onTitleChange((title) => {
+    if (!title) return;
+    ownTitle = true;
+    view.title = title;
   });
-
-  term.onTitleChange((nextTitle) => {
-    if (!nextTitle) return;
-    customTitle = true;
-    setPanelTitle(props.panel, nextTitle);
-  });
-
-  term.onData((data) => {
-    stream?.write(data);
-  });
-
-  stream = client.stream(props.panel, {
-    source: "Terminal-wgui::Pty",
-    cols: term.cols,
-    rows: term.rows,
-    onSnapshot: (bytes) => {
-      closedInfo.value = null;
-      setPanelStatus(props.panel, "running");
-      term?.reset();
-      if (bytes.length) term?.write(bytes);
-    },
-    onData: (bytes) => {
-      if (closedInfo.value) closedInfo.value = null;
-      setPanelStatus(props.panel, "running");
-      if (bytes.length) term?.write(bytes);
-    },
-    onClosed: (exitCode) => {
-      closedInfo.value = { exitCode };
-      setPanelStatus(props.panel, "exited");
-    },
-  });
-
-  // ResizeObserver runs before paint, so fit the grid in the same frame as the panel.
-  resizeObserver = new ResizeObserver((entries) => {
-    const rect = entries.at(-1)?.contentRect;
-    if (rect) visible = rect.width >= 16 && rect.height >= 16;
-    fitToHost();
-  });
-  resizeObserver.observe(hostRef.value);
+  current.onData((data) => stream.write(data));
+  attachWorkspace(current, clipboard, workspaceKey, isMac(page()));
+  fitToHost();
+  stream.open(current.cols, current.rows);
+  // ResizeObserver runs before paint, so the grid fits in the same frame as the panel.
+  observer = new ResizeObserver(fitToHost);
+  observer.observe(hostRef.value!);
 });
 
 onBeforeUnmount(() => {
-  const view = rootRef.value?.ownerDocument?.defaultView ?? window;
-  if (themeFrame) {
-    (view.cancelAnimationFrame ?? cancelAnimationFrame)(themeFrame);
-    themeFrame = 0;
-  }
-  if (themeTimer) {
-    (view.clearTimeout ?? clearTimeout)(themeTimer);
-    themeTimer = 0;
-  }
-  setPanelTitle(props.panel, null);
-  setPanelStatus(props.panel, null);
-  resizeObserver?.disconnect();
-  resizeObserver = null;
-  stream?.close();
-  stream = null;
+  view.title = null;
+  view.status = null;
+  observer?.disconnect();
   term?.dispose();
   term = null;
-  fitAddon = null;
 });
 </script>
 
 <template>
-  <div ref="rootRef" class="terminal-panel" data-wgui-terminal @contextmenu="handleContextMenu">
+  <div ref="rootRef" class="terminal-panel" data-wgui-terminal @contextmenu="showMenu">
     <div ref="hostRef" class="terminal-host" @pointerdown="term?.focus()" />
-    <div v-if="closedInfo" class="terminal-banner">
-      <span>{{ t("closed.message", { code: closedInfo.exitCode }) }}</span>
+    <div v-if="exitCode !== null" class="terminal-banner">
+      <span>{{ t("closed.message", { code: exitCode }) }}</span>
       <button type="button" @click="restartSession">{{ t("closed.restart") }}</button>
     </div>
   </div>

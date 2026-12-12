@@ -338,9 +338,25 @@ double Protocol::maxChannelHz() const noexcept {
 
 json Protocol::dispatchMutationOp(std::string_view op, const json& request, bool insideBatch) {
     if (op == "set") {
-        const auto exportId = request.at("id").get<Lattice::ExportId>();
+        auto exportId = request.at("id").get<Lattice::ExportId>();
         const auto& value = request.at("value");
+        const bool viaLink = request.contains("source") && !request.at("source").is_null();
+        if (viaLink) {
+            if (!isActiveParameter(exportId) || !nodes_.exports.link(exportId))
+                throw Failure("Link", "The parameter has no link");
+            const auto link = traceParamLink(exportId);
+            if (link.state != LinkState::Ready || link.source != request.at("source").get<Lattice::ExportId>())
+                throw Failure("Link", "The source cannot be edited through this link");
+            if (value.is_string() && value.get_ref<const std::string&>().starts_with('&'))
+                throw Failure("Type", "Expected a value for the source");
+            exportId = link.source;
+        }
         if (hooks_.trySet && hooks_.trySet(exportId, value, request)) return nullptr;
+        if (viaLink && value.is_object() && value.contains("range")) {
+            const auto current = inspector_.value(exportId);
+            if (current && (current->is<double>() || current->is<int64_t>()))
+                throw Failure("Type", "Expected a value for the source");
+        }
         if (value.is_object() && value.contains("range") && value.contains("value") && value.at("value").is_null())
             throw Failure("Type", "value must have the parameter's type");
         const auto converted = Json::valueFromJson(value);
@@ -373,6 +389,7 @@ json Protocol::dispatchMutationOp(std::string_view op, const json& request, bool
         std::string expr = targetIt->get<std::string>();
         if (expr.empty() || expr == "&") throw Failure("Link", "Expected a target path");
         if (!expr.starts_with('&')) expr.insert(expr.begin(), '&');
+        if (hooks_.trySet && hooks_.trySet(exportId, json(expr), request)) return nullptr;
         std::optional<Lattice::Mutations::GroupScope> editScope;
         if (!insideBatch) {
             if (const auto gesture = gestureKey(request); !gesture.empty()) {

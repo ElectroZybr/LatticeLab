@@ -191,6 +191,8 @@ function clearDragHints() {
                 v-if="panelsMap.get(panelId)"
                 :panel-id="panelId"
                 :kind="panelsMap.get(panelId).kind"
+                :title="panelsMap.get(panelId).title"
+                :status="panelsMap.get(panelId).status"
                 :group-id="area.group"
                 :active="groups.get(area.group).activePanel === panelId"
                 :icon="panels[panelsMap.get(panelId).kind]?.icon"

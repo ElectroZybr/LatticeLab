@@ -37,8 +37,6 @@ public:
     void decorateNode(Lattice::NodeId id, nlohmann::json& description) const;
     bool trySet(Lattice::ExportId id, const nlohmann::json& value, const nlohmann::json& request);
 
-    std::optional<nlohmann::json> dispatchOp(std::string_view op, const nlohmann::json& request);
-
     std::optional<Instances> findPanel(const std::string& name) const;
     std::optional<Instances> findGroup(const std::string& name) const;
 
@@ -54,8 +52,21 @@ public:
 
     std::optional<Platform::WindowBox> windowBox(const std::string& name) const;
     void recordWindow(const std::string& name, const nlohmann::json& observed, std::optional<uint64_t> applied = {});
+    void reportWindowState(const std::string& name, const nlohmann::json& state,
+                           std::optional<uint64_t> revision = std::nullopt,
+                           const std::optional<std::array<double, 2>>& groupMinimum = std::nullopt);
     void newWindow();
+    void removeWindow(const std::string& name);
     void windowCommand(const std::string& name, std::string_view command);
+    void addPanel(const std::string& name, const std::string& kind, const std::string& groupName,
+                  const std::string& windowName);
+    std::optional<Lattice::NodeId> removePanel(const std::string& name, std::optional<uint64_t> generation = {});
+    void arrange(const nlohmann::json& request);
+    nlohmann::json foldGesture(const nlohmann::json& request);
+    bool toggleFold(const std::string& groupName, const std::string& side, uint64_t layoutEdits,
+                    uint64_t layoutRevision);
+    bool snapBoundary(Lattice::ExportId id, Lattice::ExportId expectedSource, double value,
+                      const std::string& coalesce = {});
     std::string activatePanel(const std::string& kind, const std::string& preferredGroup, const std::string& window,
                               bool newInstance);
     void closePanel(const std::string& name, int64_t generation);
@@ -163,27 +174,18 @@ private:
     void applyFold(Lattice::ExportId source, const FoldPlan& plan, double position,
                    std::optional<double> gestureStart = std::nullopt);
     bool resizeFold(Lattice::ExportId source, double value, std::optional<double> gestureStart = std::nullopt);
-    bool snapBoundary(Lattice::ExportId id, Lattice::ExportId expectedSource, double value,
-                      const std::string& coalesce = {});
     void recordFoldMetrics(const nlohmann::json& metrics);
-    nlohmann::json foldGesture(const nlohmann::json& request);
-    bool toggleFold(const nlohmann::json& request);
     bool toggleFold(Lattice::NodeId group, std::string_view side);
 
-    void setLinked(Lattice::ExportId id, Lattice::ExportId expectedSource, const nlohmann::json& value,
-                   std::optional<double> start, const std::string& coalesce = {});
     void rebindSide(Lattice::ExportId id, std::string_view path);
     bool joinContact(Lattice::ExportId source, const GroupGeometry& group, int side,
                      const std::vector<GroupGeometry>& groups);
     bool joinBoundaryContacts(Lattice::ExportId source);
     void setGroupSide(Lattice::ExportId id, const nlohmann::json& value, std::optional<double> start,
-                      const std::string& coalesce = {});
+                      const std::string& coalesce = {}, bool viaLink = false);
 
     void removeEmptyWindow(Lattice::NodeId window);
     void arrangeTree(const nlohmann::json& layoutSpec);
-    void addPanel(const std::string& name, const std::string& kind, const std::string& groupName,
-                  const std::string& windowName);
-    std::optional<Lattice::NodeId> removePanel(const std::string& name, std::optional<uint64_t> generation = {});
 };
 
 } // namespace Wgui

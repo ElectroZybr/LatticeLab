@@ -37,7 +37,7 @@ function pluralRule(code) {
   return rule;
 }
 
-export function formatMessage(template, vars, code = locale.value) {
+function formatMessage(template, vars, code = locale.value) {
   let text = template;
   if (text && typeof text === "object") {
     const count = Number(vars?.count);

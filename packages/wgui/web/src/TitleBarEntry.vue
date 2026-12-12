@@ -122,7 +122,7 @@ function apply(option) {
     const source = linked.value?.source;
     let payload = value;
     if (source === undefined && typeof payload === "string" && payload.startsWith("&")) payload = `\\${payload}`;
-    return client.request(source === undefined ? "set" : "setLinked", { id: props.entry.export, source, value: payload });
+    return client.request("set", { id: props.entry.export, ...(source !== undefined ? { source } : {}), value: payload });
   });
 }
 </script>

@@ -11,7 +11,7 @@ import {
   selectionState,
 } from "./contextMenu.js";
 
-export const DefaultWebBinds = Object.freeze({
+const DefaultWebBinds = Object.freeze({
   cut: "Mod+KeyX",
   copy: "Mod+KeyC",
   paste: "Mod+KeyV",
@@ -34,7 +34,7 @@ export const DefaultWebBinds = Object.freeze({
 });
 
 export const WebEditVerbs = Object.freeze(["cut", "copy", "paste", "select_all"]);
-export const WebContextVerbs = Object.freeze(["copy_path", "paste_link"]);
+const WebContextVerbs = Object.freeze(["copy_path", "paste_link"]);
 export const WebZoomVerbs = Object.freeze(["ui_zoom_in", "ui_zoom_out", "ui_zoom_reset"]);
 export const WebNavVerbs = Object.freeze([
   "focus_left", "focus_right", "focus_up", "focus_down",
@@ -80,6 +80,7 @@ const KeyLabelMap = Object.freeze({
 
 export const routerBinds = shallowRef(new Map());
 
+/** @param {Window | null} [view] */
 export function isMac(view = globalThis.window) {
   return /mac/i.test(view?.navigator?.userAgent ?? "");
 }
@@ -134,7 +135,7 @@ export function matchesExpression(event, expression, options = {}) {
   return parseTriggerExpression(expression, options).some((chain) => matchesKeyEvent(event, chain));
 }
 
-export function matchesWheelEvent(event, chain) {
+function matchesWheelEvent(event, chain) {
   if (!event || !chain || chain.mouseTrigger !== "MouseWheel") return false;
   return Boolean(event.ctrlKey) === chain.ctrl && Boolean(event.altKey) === chain.alt &&
     Boolean(event.shiftKey) === chain.shift && Boolean(event.metaKey) === chain.meta;

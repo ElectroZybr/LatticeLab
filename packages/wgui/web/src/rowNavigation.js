@@ -51,7 +51,7 @@ export function findControlForSlot(row, slot) {
   return null;
 }
 
-export function focusRowTarget(row, slot = null) {
+function focusRowTarget(row, slot = null) {
   if (!row) return null;
   const matched = findControlForSlot(row, slot);
   const target = matched ?? row;
@@ -93,6 +93,24 @@ export function stepRowControl(row, target, direction) {
   return false;
 }
 
+/**
+ * @param {{
+ *   container: any,
+ *   rowSelector: string,
+ *   ids: any,
+ *   idOf: (row: any) => any,
+ *   findRow?: (id: any) => any,
+ *   revealRow?: (id: any) => any,
+ *   selectedId?: any,
+ *   horizontalControls?: boolean,
+ *   onExitTop?: () => any,
+ *   onRowKeydown?: (event: KeyboardEvent, ctx: any) => any,
+ *   onFocusRow?: (id: any) => any,
+ *   panelRoot?: any,
+ *   onPanelSearch?: () => any,
+ *   fallbackFocus?: () => any,
+ * }} options
+ */
 export function useRowNavigation({
   container,
   rowSelector,
@@ -109,6 +127,7 @@ export function useRowNavigation({
   onPanelSearch,
   fallbackFocus,
 }) {
+  /** @type {import("vue").Ref<any>} */
   const focusedId = ref(null);
   let stickySlot = null;
   let lastControl = null;

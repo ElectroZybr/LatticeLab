@@ -31,9 +31,16 @@ export interface TreeNode {
   [key: string]: unknown;
 }
 
+export interface PendingChoice {
+  name: string;
+  param: ExportId;
+  options: LatticeValue[];
+  [key: string]: unknown;
+}
+
 export interface TreeSnapshot {
   nodes: TreeNode[];
-  pending: unknown[];
+  pending: PendingChoice[];
   revision: number;
   [key: string]: unknown;
 }
@@ -59,6 +66,7 @@ export interface ParamRules {
   scale?: string;
   unit?: string;
   choices?: LatticeValue[];
+  locked?: boolean;
   [key: string]: unknown;
 }
 
@@ -75,7 +83,11 @@ export interface ExportDescriptor {
   referenceCount?: number;
   effectiveRange?: [number, number];
   rules?: ParamRules;
+  unit?: unknown;
+  commitOnRelease?: boolean;
+  relativePointer?: boolean;
   args?: Array<{ name: string; type: string }>;
+  arguments?: Array<{ name: string; type: string }>;
   [key: string]: unknown;
 }
 
@@ -83,9 +95,16 @@ export interface NodeDescription {
   id: NodeId;
   name: string;
   type: string;
+  path?: string;
+  implementation?: string;
   status?: string;
   exports: ExportDescriptor[];
-  table?: { columns: Array<{ name: string; type?: string; unit?: string; editable?: boolean }>; actions: Record<string, ExportId> };
+  table?: {
+    columns: Array<{ name: string; type?: string; unit?: string; readable?: boolean; editable?: boolean }>;
+    actions: ExportId[] | Record<string, ExportId>;
+    locked?: boolean;
+    setExport?: ExportId;
+  };
   [key: string]: unknown;
 }
 
@@ -163,7 +182,7 @@ export interface DataStreamHandle {
 export interface LatticeState {
   connected: boolean;
   nodes: TreeNode[];
-  pending: unknown[];
+  pending: PendingChoice[];
   revision: number;
   error: string | null;
   errorCode: string | null;

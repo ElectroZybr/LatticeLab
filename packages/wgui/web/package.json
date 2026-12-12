@@ -9,11 +9,14 @@
     "panels": "node scripts/check-panels.mjs --env && vite build --config panels.vite.js",
     "check:panels": "node scripts/check-panels.mjs",
     "test": "node --test tests/ packages/*/tests/",
-    "preview": "vite preview --host 127.0.0.1 --port 4174 --strictPort"
+    "preview": "vite preview --host 127.0.0.1 --port 4174 --strictPort",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "6.0.10",
-    "vite": "8.3.6"
+    "typescript": "6.0.3",
+    "vite": "8.3.6",
+    "vue-tsc": "3.4.1"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",
@@ -21,6 +24,7 @@
     "cytoscape": "^3.35.0",
     "cytoscape-fcose": "^2.2.0",
     "lucide-vue-next": "1.0.0",
+    "uplot": "^1.6.32",
     "vue": "3.5.45"
   }
 }

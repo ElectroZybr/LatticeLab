@@ -1,40 +1,42 @@
-<script setup>
+<script setup lang="ts">
 import { FolderTree, Search, SlidersHorizontal, Terminal } from "lucide-vue-next";
 import { computed, nextTick, ref, useId, watch } from "vue";
-import { client, useClient, useLocale } from "wgui";
-import { inspectNode } from "./inspect.js";
+import { useAction, useLocale, useNode, type ExportId, type NodeId } from "wgui";
+import { useInspect } from "./inspect.ts";
 
-const props = defineProps({ context: { type: Object, required: true } });
+interface SearchEntry {
+  kind: "node" | "param" | "action";
+  node: NodeId;
+  id?: ExportId;
+  name: string;
+  path: string;
+}
+
+const props = defineProps<{ context: { ready?: boolean; widgetId?: NodeId } }>();
 const { t } = useLocale("lattice-wgui", "search");
-const state = useClient();
-const icons = { node: FolderTree, param: SlidersHorizontal, action: Terminal };
-const input = ref(null);
-const list = ref(null);
+const { inspectNode } = useInspect();
+const icons = { node: FolderTree, param: SlidersHorizontal, action: Terminal } as const;
+const widget = useNode({ type: "TitleBarWidget", name: "Lattice-wgui::TreeSearch" });
+const search = useAction(() => props.context.widgetId ?? widget.id, "search");
+const input = ref<HTMLInputElement | null>(null);
+const list = ref<HTMLElement | null>(null);
 const query = ref("");
 const opened = ref(false);
 const waiting = ref(false);
-const error = ref(null);
-const entries = ref([]);
+const error = ref<string | null>(null);
+const entries = ref<SearchEntry[]>([]);
 const active = ref(0);
 const listId = useId();
 const needle = computed(() => query.value.trim());
 const shown = computed(() => opened.value && Boolean(needle.value));
-const actionOwner = computed(() => props.context.widgetId ?? state.value.windows.find(({ name }) => name === props.context.windowName)
-  ?.titleBar?.widgets.find(({ implementation }) => implementation === "Lattice-wgui::TreeSearch")?.id);
-const ready = computed(() => props.context.ready && actionOwner.value !== undefined);
-let searchExport;
+const ready = computed(() => Boolean(props.context.ready) && search.ready);
 
-watch([actionOwner, () => state.value.connected], () => { searchExport = undefined; });
-
-function findExport(owner) {
-  return client.request("node", { id: owner }).then(({ exports }) => {
-    const action = exports.find(({ kind, name }) => kind === "action" && name === "search");
-    if (!action) throw Error(t("unavailable"));
-    return action.id;
-  });
+function errorMessage(failure: unknown): string {
+  if (typeof failure === "object" && failure !== null && "message" in failure) return String(failure.message);
+  return String(failure);
 }
 
-watch([needle, shown, ready, actionOwner], ([text, visible, available, owner], _, cleanup) => {
+watch([needle, shown, ready], ([text, visible, available], _, cleanup) => {
   entries.value = [];
   active.value = 0;
   error.value = null;
@@ -43,15 +45,11 @@ watch([needle, shown, ready, actionOwner], ([text, visible, available, owner], _
   let current = true;
   const view = input.value?.ownerDocument.defaultView ?? window;
   const timer = view.setTimeout(async () => {
-    const pending = searchExport ??= findExport(owner);
     try {
-      const id = await pending;
-      if (!current) return;
-      const [matches] = await client.request("invoke", { id, args: [text] });
-      if (current) entries.value = matches;
+      const [matches] = await search.invoke(text);
+      if (current) entries.value = Array.isArray(matches) ? (matches as unknown as SearchEntry[]) : [];
     } catch (failure) {
-      if (searchExport === pending) searchExport = undefined;
-      if (current) error.value = failure.message;
+      if (current) error.value = errorMessage(failure);
     } finally {
       if (current) waiting.value = false;
     }
@@ -62,7 +60,7 @@ watch([needle, shown, ready, actionOwner], ([text, visible, available, owner], _
   });
 });
 
-function choose(entry) {
+function choose(entry: SearchEntry | undefined): void {
   if (!entry) return;
   const target = input.value?.ownerDocument.defaultView ?? window;
   opened.value = false;
@@ -71,8 +69,8 @@ function choose(entry) {
   inspectNode(entry.node, entry.id, target, { focus: true });
 }
 
-async function step(event, direction) {
-  if (event.currentTarget.readOnly) return;
+async function step(event: KeyboardEvent, direction: number): Promise<void> {
+  if ((event.currentTarget as HTMLInputElement).readOnly) return;
   event.preventDefault();
   event.stopPropagation();
   const wasShown = shown.value;
@@ -88,13 +86,13 @@ async function step(event, direction) {
   list.value?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
 }
 
-function confirm() {
+function confirm(): void {
   if (shown.value) choose(entries.value[active.value]);
   opened.value = false;
 }
 
-function leave(event) {
-  if (!event.currentTarget.contains(event.relatedTarget)) opened.value = false;
+function leave(event: FocusEvent): void {
+  if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) opened.value = false;
 }
 </script>
 

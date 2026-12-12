@@ -3,7 +3,7 @@ import { defineConfig, searchForWorkspaceRoot } from "vite";
 import vue from "@vitejs/plugin-vue";
 
 // The shared modules keep fixed names and every export: the import map of index.html points panel packages at them.
-const shared = { vue: "src/shared/vue.js", wgui: "src/shared/wgui.js" };
+const shared = { vue: "src/shared/vue.js", wgui: "src/shared/wgui.ts" };
 
 export default defineConfig({
   base: "./",

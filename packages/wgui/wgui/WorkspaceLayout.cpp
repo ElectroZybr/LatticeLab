@@ -321,7 +321,8 @@ void WorkspaceLayout::decorateNode(NodeId id, json& description) const {
 
 bool WorkspaceLayout::trySet(Lattice::ExportId id, const json& value, const json& request) {
     if (!isGroupSide(id)) return false;
-    setGroupSide(id, value, gestureStart(request), Protocol::gestureKey(request));
+    const bool viaLink = request.contains("source") && !request.at("source").is_null();
+    setGroupSide(id, value, gestureStart(request), Protocol::gestureKey(request), viaLink);
     return true;
 }
 
@@ -638,12 +639,11 @@ json WorkspaceLayout::foldGesture(const json& request) {
     return resizeFold(source.source, request.at("position").get<double>());
 }
 
-bool WorkspaceLayout::toggleFold(const json& request) {
-    if (request.at("layoutEdits").get<uint64_t>() != layoutEdits_ ||
-        request.at("layoutRevision").get<uint64_t>() != layoutRevision_)
-        return false;
-    const auto group = findGroup(request.at("group").get<std::string>());
-    return group && toggleFold(group->id(), request.at("side").get<std::string>());
+bool WorkspaceLayout::toggleFold(const std::string& groupName, const std::string& side, uint64_t layoutEdits,
+                                 uint64_t layoutRevision) {
+    if (layoutEdits != layoutEdits_ || layoutRevision != layoutRevision_) return false;
+    const auto group = findGroup(groupName);
+    return group && toggleFold(group->id(), side);
 }
 
 bool WorkspaceLayout::toggleFold(NodeId group, std::string_view side) {
@@ -672,37 +672,6 @@ bool WorkspaceLayout::toggleFold(NodeId group, std::string_view side) {
     auto layoutScope = nodes_.mutations.group("layout", "layout");
     applyFold(source.source, *plan, position);
     return true;
-}
-
-void WorkspaceLayout::setLinked(Lattice::ExportId id, Lattice::ExportId expectedSource, const json& value,
-                                std::optional<double> start, const std::string& coalesce) {
-    if (!protocol_.isActiveParameter(id) || !nodes_.exports.link(id))
-        throw Failure("Link", "The parameter has no link");
-    const auto link = protocol_.traceParamLink(id);
-    if (link.state != Protocol::LinkState::Ready || link.source != expectedSource)
-        throw Failure("Link", "The source cannot be edited through this link");
-    if (value.is_string() && value.get_ref<const std::string&>().starts_with('&'))
-        throw Failure("Type", "Expected a value for the source");
-    if (value.is_number() && hasIncompatibleFollower(link.source))
-        throw Failure("Link", "A dependent boundary uses an incompatible link");
-    std::optional<Lattice::Mutations::GroupScope> group;
-    if (isGroupSide(link.source)) {
-        group.emplace(nodes_.mutations.group("layout", "layout", coalesce));
-    } else if (!coalesce.empty()) {
-        const auto* entry = nodes_.exports.get(link.source);
-        group.emplace(nodes_.mutations.group(entry ? entry->name : "param", "param", coalesce));
-    }
-    if (isGroupSide(link.source)) {
-        if (!value.is_number()) throw Failure("Type", "Expected a coordinate");
-        if (resizeFold(link.source, value.get<double>(), start)) return;
-        if (!inSideRange(value.get<double>(), sideRange(link.source))) rejectSideRange();
-    } else if (value.is_object() && value.contains("range") && readJsonParam(link.source).is_number()) {
-        throw Failure("Type", "Expected a value for the source");
-    }
-    if (value.is_object() && value.contains("range") && value.contains("value") && value.at("value").is_null())
-        throw Failure("Type", "value must have the parameter's type");
-    protocol_.inspector().set(link.source, Json::valueFromJson(value).value_or(Lattice::Value{}));
-    if (!start && isGroupSide(link.source)) joinBoundaryContacts(link.source);
 }
 
 void WorkspaceLayout::rebindSide(Lattice::ExportId id, std::string_view path) {
@@ -757,7 +726,14 @@ bool WorkspaceLayout::joinBoundaryContacts(Lattice::ExportId source) {
 }
 
 void WorkspaceLayout::setGroupSide(Lattice::ExportId id, const json& value, std::optional<double> start,
-                                   const std::string& coalesce) {
+                                   const std::string& coalesce, bool viaLink) {
+    if (!viaLink && value.is_string() && value.get_ref<const std::string&>().starts_with('&')) {
+        rebindSide(id, std::string_view(value.get_ref<const std::string&>()).substr(1));
+        return;
+    }
+    if (viaLink && !value.is_number()) throw Failure("Type", "Expected a coordinate");
+    if (viaLink && value.is_number() && hasIncompatibleFollower(id))
+        throw Failure("Link", "A dependent boundary uses an incompatible link");
     auto group = nodes_.mutations.group("layout", "layout", coalesce);
     const auto* next = &value;
     const bool rangeEdit = value.is_object() && value.contains("range") && value.contains("value");
@@ -966,8 +942,10 @@ void WorkspaceLayout::arrangeTree(const json& layoutSpec) {
 void WorkspaceLayout::addPanel(const std::string& name, const std::string& kind, const std::string& groupName,
                                const std::string& windowName) {
     if (findPanel(name)) throw std::invalid_argument("The panel already exists");
-    auto group = findGroup(groupName);
-    if (!group) group.emplace(ensure(ensure(instances_, "Window", windowName), "Group", groupName));
+    const std::string targetGroup = groupName.empty() ? std::string("unassigned") : groupName;
+    const std::string targetWindow = windowName.empty() ? std::string("main") : windowName;
+    auto group = findGroup(targetGroup);
+    if (!group) group.emplace(ensure(ensure(instances_, "Window", targetWindow), "Group", targetGroup));
     group->add("Panel", name);
     group->set("Panel", name, json{{"kind", kind}});
 }
@@ -998,7 +976,8 @@ std::string WorkspaceLayout::activatePanel(const std::string& kind, const std::s
     const auto views = catalogViews_();
     if (!std::ranges::any_of(views, [&](const auto& view) { return view.value("kind", "") == kind; }))
         throw std::invalid_argument("Unknown panel kind");
-    const auto window = ensure(instances_, "Window", windowName);
+    const std::string targetWindow = windowName.empty() ? std::string("main") : windowName;
+    const auto window = ensure(instances_, "Window", targetWindow);
     const auto groupType = nodes_.blueprints.id<Group>();
     const auto panelType = nodes_.blueprints.id<Panel>();
     const auto panelIn = [&](NodeId windowId) -> std::optional<std::pair<NodeId, std::string>> {
@@ -1029,13 +1008,13 @@ std::string WorkspaceLayout::activatePanel(const std::string& kind, const std::s
         }
     }
 
-    std::string groupName = preferredGroup;
+    std::string groupName = preferredGroup.empty() ? std::string("unassigned") : preferredGroup;
     if (!window.has("Group", groupName)) {
         const auto groups = children(window.id(), groupType);
         if (!groups.empty())
             groupName = nodes_.registry.require(groups.front()).name;
         else if (findGroup(groupName)) {
-            const auto prefix = groupName + "-" + windowName;
+            const auto prefix = groupName + "-" + targetWindow;
             groupName = prefix;
             for (size_t index = 2; findGroup(groupName); ++index) groupName = std::format("{}-{}", prefix, index);
         }
@@ -1045,92 +1024,54 @@ std::string WorkspaceLayout::activatePanel(const std::string& kind, const std::s
         name = std::format("{}-{}", kind, index);
         if (!findPanel(name)) break;
     }
-    addPanel(name, kind, groupName, windowName);
+    addPanel(name, kind, groupName, targetWindow);
     window.set("Group", groupName, json{{"active", name}});
     return name;
 }
 
-std::optional<json> WorkspaceLayout::dispatchOp(std::string_view op, const json& request) {
-    if (op == "addPanel") {
-        addPanel(request.at("name").get<std::string>(), request.at("kind").get<std::string>(),
-                 request.value("group", std::string("unassigned")), request.value("window", std::string("main")));
-        return json(nullptr);
+void WorkspaceLayout::arrange(const json& request) {
+    if (request.value("layoutEdits", layoutEdits_) != layoutEdits_ ||
+        request.value("layoutRevision", layoutRevision_) != layoutRevision_)
+        throw Failure("StaleLayout", "The workspace has changed");
+    {
+        auto layoutScope = nodes_.mutations.group("layout", "layout");
+        arrangeTree(request.at("windows"));
     }
-    if (op == "removePanel") {
-        removePanel(request.at("name").get<std::string>());
-        return json(nullptr);
-    }
-    if (op == "arrangeTree") {
-        if (request.value("layoutEdits", layoutEdits_) != layoutEdits_ ||
-            request.value("layoutRevision", layoutRevision_) != layoutRevision_)
-            throw Failure("StaleLayout", "The workspace has changed");
-        {
-            auto layoutScope = nodes_.mutations.group("layout", "layout");
-            arrangeTree(request.at("windows"));
-        }
-        if (const auto metrics = request.find("foldMetrics"); metrics != request.end()) recordFoldMetrics(*metrics);
-        if (const auto changes = request.find("layoutChanges"); changes != request.end())
-            layoutChanges_ = std::max<int64_t>(0, changes->get<int64_t>());
-        return json(nullptr);
-    }
-    if (op == "foldBoundary") return foldGesture(request);
-    if (op == "toggleFold") return json(toggleFold(request));
-    if (op == "snapBoundary")
-        return json(snapBoundary(request.at("id").get<Lattice::ExportId>(),
-                                 request.at("source").get<Lattice::ExportId>(), request.at("value").get<double>(),
-                                 Protocol::gestureKey(request)));
-    if (op == "setWindow") {
-        const auto name = request.at("name").get<std::string>();
-        if (!instances_.has("Window", name)) instances_.add("Window", name);
-        instances_.set("Window", name, request.at("state"));
-        return json(nullptr);
-    }
-    if (op == "windowState") {
-        const auto name = request.at("name").get<std::string>();
-        recordWindow(name, request.at("state"), request.value("revision", 0ull));
-        if (const auto minimum = request.find("groupMinimum"); minimum != request.end()) {
-            const auto limits = minimum->get<std::array<double, 2>>();
-            const auto window = *instances_.child("Window", name);
-            if (std::ranges::all_of(limits, [](double value) { return std::isfinite(value) && value > 0; })) {
-                const auto generation = nodes_.registry.generation(window);
-                const auto metrics = foldMetrics_.find(window);
-                // Once reported, a viewport and its minima follow the same saved geometry.
-                if (metrics == foldMetrics_.end() || metrics->second.generation != generation) {
-                    auto& previous = groupMinimum_[window];
-                    if (previous.generation != generation || previous.size != limits) {
-                        previous = {generation, limits};
-                        protocol_.markRulesChanged();
-                        protocol_.invalidateStructure();
-                    }
-                }
-            }
-        }
-        return json(nullptr);
-    }
-    if (op == "removeWindow") {
-        const auto name = request.at("name").get<std::string>();
-        if (const auto window = instances_.under("Window", name)) {
-            const auto groups = children(window->id(), nodes_.blueprints.id<Group>());
-            if (std::ranges::any_of(
-                    groups, [&](auto group) { return !children(group, nodes_.blueprints.id<Panel>()).empty(); }))
-                throw std::invalid_argument("The window still contains panels");
-            for (const auto group : groups) nodes_.builder.del(window->id(), group);
-            static_cast<Window*>(nodes_.registry.require(window->id()).object.ptr)->openWhenEmpty = false;
-            removeEmptyWindow(window->id());
+    if (const auto metrics = request.find("foldMetrics"); metrics != request.end()) recordFoldMetrics(*metrics);
+    if (const auto changes = request.find("layoutChanges"); changes != request.end())
+        layoutChanges_ = std::max<int64_t>(0, changes->get<int64_t>());
+}
+
+void WorkspaceLayout::reportWindowState(const std::string& name, const json& state, std::optional<uint64_t> revision,
+                                        const std::optional<std::array<double, 2>>& groupMinimum) {
+    recordWindow(name, state, revision.value_or(0ull));
+    if (!groupMinimum) return;
+    const auto window = *instances_.child("Window", name);
+    if (!std::ranges::all_of(*groupMinimum, [](double value) { return std::isfinite(value) && value > 0; })) return;
+    const auto generation = nodes_.registry.generation(window);
+    const auto metrics = foldMetrics_.find(window);
+    // Once reported, a viewport and its minima follow the same saved geometry.
+    if (metrics == foldMetrics_.end() || metrics->second.generation != generation) {
+        auto& previous = groupMinimum_[window];
+        if (previous.generation != generation || previous.size != *groupMinimum) {
+            previous = {generation, *groupMinimum};
+            protocol_.markRulesChanged();
             protocol_.invalidateStructure();
         }
-        return json(nullptr);
     }
-    if (op == "setLinked") {
-        setLinked(request.at("id").get<Lattice::ExportId>(), request.at("source").get<Lattice::ExportId>(),
-                  request.at("value"), gestureStart(request), Protocol::gestureKey(request));
-        return json(nullptr);
+}
+
+void WorkspaceLayout::removeWindow(const std::string& name) {
+    if (const auto window = instances_.under("Window", name)) {
+        const auto groups = children(window->id(), nodes_.blueprints.id<Group>());
+        if (std::ranges::any_of(groups,
+                                [&](auto group) { return !children(group, nodes_.blueprints.id<Panel>()).empty(); }))
+            throw std::invalid_argument("The window still contains panels");
+        for (const auto group : groups) nodes_.builder.del(window->id(), group);
+        static_cast<Window*>(nodes_.registry.require(window->id()).object.ptr)->openWhenEmpty = false;
+        removeEmptyWindow(window->id());
+        protocol_.invalidateStructure();
     }
-    if (op == "rebindSide") {
-        rebindSide(request.at("id").get<Lattice::ExportId>(), request.at("path").get_ref<const std::string&>());
-        return json(nullptr);
-    }
-    return std::nullopt;
 }
 
 Lattice::ParamResult WorkspaceLayout::loadLayout(Lattice::DocumentIO& io, const std::filesystem::path& file) {

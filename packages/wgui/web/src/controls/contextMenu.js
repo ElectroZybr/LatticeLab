@@ -92,6 +92,7 @@ export function normalizeLinkPath(text) {
   return null;
 }
 
+/** @param {string} text @param {Window | null} [view] */
 export async function writeClipboardText(text, view = globalThis.window) {
   const value = String(text ?? "");
   if (!value) return false;
@@ -106,6 +107,7 @@ export async function writeClipboardText(text, view = globalThis.window) {
   return false;
 }
 
+/** @param {Window | null} [view] */
 export async function readClipboardText(view = globalThis.window) {
   if (view?.wguiEdit?.readText) return await view.wguiEdit.readText();
   if (view?.navigator?.clipboard?.readText) return await view.navigator.clipboard.readText();
@@ -141,7 +143,7 @@ export function useContextTarget(elRef, scope, resolve) {
   );
 }
 
-export function collectContextProviders(target, event = null) {
+function collectContextProviders(target, event = null) {
   const providers = [];
   for (let el = target; el; el = el.parentElement ?? null) {
     const entries = contextRegistry.get(el);

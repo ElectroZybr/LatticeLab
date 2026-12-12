@@ -3,15 +3,19 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const StrictDefaults = {
-  vue: { lines: 200, canvas2d: 0, computedStyle: 0, rawClient: 0 },
-  script: { lines: 200, canvas2d: 0, computedStyle: 0, rawClient: 0 },
+  vue: { lines: 200, canvas2d: 0, computedStyle: 0, rawClient: 0, legacyClient: 0, javascript: 0 },
+  script: { lines: 200, canvas2d: 0, computedStyle: 0, rawClient: 0, legacyClient: 0, javascript: 0 },
   css: { lines: 80, hexColor: 0 },
+  sdk: { lines: 250, javascript: 0 },
 };
 
 const Patterns = {
   canvas2d: /\.getContext\(\s*["']2d["']\s*\)/g,
   computedStyle: /\bgetComputedStyle\s*\(/g,
   rawClient: /\bclient\.(?:request|watch)\s*\(/g,
+  // `client` and `useClient` stay in `wgui` only for panels not yet on the SDK composables.
+  legacyClient: /\bimport\s*\{[^}]*\b(?:client|useClient)\b[^}]*\}\s*from\s*["']wgui["']/g,
+  scriptTag: /<script\b[^>]*>/g,
   hexColor: /#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/g,
 };
 
@@ -27,6 +31,10 @@ function countMatches(text, regex) {
 
 function classifyFile(relPath) {
   const normalized = relPath.replace(/\\/g, "/");
+  if (normalized.startsWith("packages/wgui/web/src/panel/") &&
+      (normalized.endsWith(".vue") || normalized.endsWith(".js") || normalized.endsWith(".ts"))) {
+    return "sdk";
+  }
   if (normalized.endsWith("/config/style.css")) return "css";
   if (normalized.endsWith(".vue")) return "vue";
   if (normalized.endsWith(".js") || normalized.endsWith(".ts")) return "script";
@@ -41,9 +49,19 @@ export function measureFile(relPath, content) {
     metrics.hexColor = countMatches(content, Patterns.hexColor);
     return { kind, metrics };
   }
+  const isVue = relPath.endsWith(".vue");
+  const javascript = isVue
+    ? (content.match(Patterns.scriptTag) ?? []).filter((tag) => !/\blang=["']ts["']/.test(tag)).length
+    : Number(relPath.endsWith(".js"));
+  if (kind === "sdk") {
+    metrics.javascript = javascript;
+    return { kind, metrics };
+  }
   metrics.canvas2d = countMatches(content, Patterns.canvas2d);
   metrics.computedStyle = countMatches(content, Patterns.computedStyle);
   metrics.rawClient = countMatches(content, Patterns.rawClient);
+  metrics.legacyClient = countMatches(content, Patterns.legacyClient);
+  metrics.javascript = javascript;
   return { kind, metrics };
 }
 
@@ -101,15 +119,22 @@ export function checkRepo({ rootDir, pkgDirs = null, ratchet = {} }) {
   const nextRatchet = {};
   const shrinkHints = [];
 
-  for (const pkgDir of targets) {
-    for (const fullPath of collectPackageFiles(pkgDir)) {
-      const rel = path.relative(rootDir, fullPath).replace(/\\/g, "/");
-      const content = fs.readFileSync(fullPath, "utf8");
-      const res = auditFile(rel, content, ratchet[rel] ?? {});
-      errors.push(...res.errors);
-      if (Object.keys(res.exceeding).length > 0) nextRatchet[rel] = res.exceeding;
-      if (res.shrinkable) shrinkHints.push(rel);
+  const files = [];
+  for (const pkgDir of targets) files.push(...collectPackageFiles(pkgDir));
+  if (pkgDirs === null) {
+    const sdkDir = path.join(rootDir, "packages", "wgui", "web", "src", "panel");
+    for (const full of walkFiles(sdkDir).sort()) {
+      if (full.endsWith(".vue") || full.endsWith(".js") || full.endsWith(".ts")) files.push(full);
     }
+  }
+
+  for (const fullPath of files) {
+    const rel = path.relative(rootDir, fullPath).replace(/\\/g, "/");
+    const content = fs.readFileSync(fullPath, "utf8");
+    const res = auditFile(rel, content, ratchet[rel] ?? {});
+    errors.push(...res.errors);
+    if (Object.keys(res.exceeding).length > 0) nextRatchet[rel] = res.exceeding;
+    if (res.shrinkable) shrinkHints.push(rel);
   }
   return { errors, nextRatchet, shrinkHints };
 }

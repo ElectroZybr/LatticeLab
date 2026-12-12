@@ -214,8 +214,17 @@ export class LatticeClient {
   dataStream({ node, panel, source, params = {}, hz = 60, onData, onUnsupported, onClosed }: DataStreamOptions = {}): DataStreamHandle {
     let curParams = params;
     let curHz = hz;
+    let dirty = false;
     const handle = this.channel("data", {
-      openParams: () => (node !== undefined ? { node, params: curParams, hz: curHz } : { panel, ...(source ? { source } : {}), params: curParams, hz: curHz }),
+      openParams: () => {
+        dirty = false;
+        return node !== undefined ? { node, params: curParams, hz: curHz } : { panel, ...(source ? { source } : {}), params: curParams, hz: curHz };
+      },
+      onOpen: () => {
+        if (!dirty) return;
+        dirty = false;
+        handle.send({ params: curParams, hz: curHz });
+      },
       onBinary: ({ view, sequence }) => {
         handle.ack();
         onData?.(view, sequence);
@@ -227,7 +236,8 @@ export class LatticeClient {
       configure: (nextParams, nextHz) => {
         if (nextParams !== undefined) curParams = nextParams;
         if (nextHz !== undefined) curHz = nextHz;
-        handle.send({ params: curParams, hz: curHz });
+        if (handle.id()) handle.send({ params: curParams, hz: curHz });
+        else dirty = true;
       },
       close: () => handle.close(),
     };

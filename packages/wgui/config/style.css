@@ -359,4 +359,292 @@
   /* A view with controls floating over its top-left corner. */
   .overlaid { position: relative; width: 100%; height: 100%; }
   .overlay-bar { position: absolute; top: 6px; left: 6px; display: flex; align-items: center; }
+
+  /* Shared ParamField and ActionButton views. */
+  .row.action { margin-bottom: 5px; }
+  .row.action > button {
+    box-sizing: border-box; height: var(--control-height); padding: 0 12px;
+    line-height: calc(var(--control-height) - 2px); text-align: center;
+  }
+  .row .error, .row .readonly { grid-column: 1 / -1; }
+  .row .param-label { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+  .row .param-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+  .row .param-source { padding: 0; border: 0; background: transparent; color: var(--heading); }
+  :where(:root:not([data-input-mode="keyboard"])) .row .param-source:hover {
+    border-color: transparent; background: transparent; color: var(--heading); text-decoration: underline;
+  }
+  .row .reference-count {
+    display: inline-flex; gap: 3px; min-height: 22px; padding: 0 4px;
+    color: var(--heading); font-variant-numeric: tabular-nums;
+  }
+  @media (hover: hover) {
+    .row:not(:hover, :focus-within) .reference-count[aria-expanded="false"] { opacity: 0; pointer-events: none; }
+  }
+  .row .value { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .row .value > :not(.param-action) { flex: 1; min-width: 0; }
+  .row .value > input[type="checkbox"] { flex: 0 0 auto; margin: 0 auto; }
+  .row .param-action { display: grid; place-items: center; flex: none; inline-size: 24px; }
+  .row .revert, .floating-panel-header .revert {
+    padding: 0 6px; min-height: 22px; color: var(--warning);
+  }
+  .row .revert { width: 24px; padding: 0; }
+  .row .unlink, .row.linked-param .value :is(input[type="text"], .wgui-select, code) { color: var(--heading); }
+  .row.linked-param input[type="checkbox"] { accent-color: var(--heading); }
+  .row.broken-param .unlink,
+  .row.broken-param .value input[type="text"],
+  .row.linked-param.invalid .value input[type="text"] { color: var(--danger); }
+  .row.broken-param input[type="text"],
+  .row.invalid input[type="text"] { border-color: var(--danger); }
+  .range, .color, .arguments { display: flex; gap: 6px; align-items: center; min-width: 0; }
+  .vector { display: flex; gap: 4px; }
+  .vector > .number-drag { flex: 1; min-width: 0; gap: 2px; }
+  .vector .number-drag-handle { flex-basis: 12px; }
+  .vector input[type="text"] { padding-inline: 4px; }
+  .range .number-drag { flex: 0 1 45%; min-width: 0; }
+  .row .value > .number-settings,
+  .row .value > .param-lock {
+    flex: 0 0 var(--control-height); height: var(--control-height); width: var(--control-height);
+  }
+  .row .value > .param-lock { color: var(--text-muted); }
+  .row .value > .param-lock.active { color: var(--text-secondary); }
+  @media (hover: hover) {
+    .row:not(:hover, :focus-within) .param-lock:not(.active) { opacity: 0; pointer-events: none; }
+  }
+  .row .value > .param-unit {
+    flex: 0 0 auto; inline-size: 10ch; min-inline-size: 0;
+    box-sizing: border-box; display: inline-flex; align-items: center; justify-content: space-between; gap: 4px;
+    height: var(--control-height); padding: 0 7px; font: inherit; line-height: normal;
+    border: 1px solid var(--border); border-radius: var(--radius-sm);
+    background: var(--bg-secondary); color: var(--text);
+    transition: border-color 0.12s, background 0.12s; cursor: pointer;
+  }
+  .row .value > .param-unit:hover { background: var(--bg-secondary); border-color: var(--text-muted); color: var(--text); }
+  .row .value > .param-unit:focus,
+  .row .value > .param-unit[aria-expanded="true"] { border-color: var(--accent); outline: none; }
+  .row .value > .param-unit .param-unit-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .value > .param-unit .param-unit-chevron { flex: none; opacity: 0.7; }
+  .unit-menu-list .unit-option-name {
+    margin-inline-start: auto; padding-inline-start: 12px; color: var(--text-muted); font-size: calc(1rem - 2px);
+  }
+  .unit-menu-list .unit-menu-sep { height: 1px; background: var(--border); }
+  .row .value > :is(.param-unit-badge, .param-locked-value) {
+    box-sizing: border-box; display: block; flex: 0 0 auto; inline-size: 10ch; min-inline-size: 0;
+    height: var(--control-height); padding: 0 7px; font: inherit; line-height: calc(var(--control-height) - 2px);
+    text-align: left; border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+    border-radius: var(--radius-sm); background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+    color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    cursor: default; outline: none;
+  }
+  .row .value > .param-locked-value { inline-size: 14ch; padding: 0 8px; font-variant-numeric: tabular-nums; }
+  .row .value > :is(.param-unit-badge, .param-locked-value):hover {
+    border-color: color-mix(in srgb, var(--border) 60%, transparent);
+    background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+    color: var(--text-secondary);
+  }
+  .row .value > :is(.param-unit-badge, .param-locked-value):focus { border-color: var(--accent); outline: none; }
+  .wgui-field-grid {
+    display: grid; column-gap: var(--field-column-gap);
+    grid-template-columns: max-content minmax(min-content, 1fr);
+  }
+  .wgui-field-grid > * { grid-column: 1 / -1; }
+  .wgui-field-grid > .row { grid-template-columns: subgrid; }
+  .wgui-field-grid .param-label { grid-column: 1; }
+  .wgui-field-grid .value { grid-column: 2; min-inline-size: min-content; }
+  .wgui-field-grid :is(.param-label, .action > button) { max-inline-size: 22ch; }
+  .wgui-field-grid > .row.action { margin-bottom: 0; }
+  .wgui-field-grid .action > button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wgui-field-grid .value > :not(.param-action, .number-settings, .param-lock, .param-unit, .param-unit-badge) { flex: 0 1 auto; max-inline-size: 100%; }
+  .wgui-field-grid .value > .number-fields { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(12ch, 14ch); }
+  .wgui-field-grid .value > .number-fields.range { grid-template-columns: minmax(7ch, 14ch) minmax(12ch, 14ch); }
+  .wgui-field-grid .value .number-slider { inline-size: 100%; }
+  .wgui-field-grid .value > input[type="text"],
+  .wgui-field-grid .arguments input { box-sizing: border-box; flex: 0 1 26ch; inline-size: 0; min-inline-size: 18ch; }
+  .wgui-field-grid .arguments input.numeric { flex-basis: 14ch; min-inline-size: 12ch; }
+  .wgui-field-grid .value > .wgui-select { inline-size: max-content; }
+  .wgui-field-grid .value > .color { inline-size: calc(12ch + 34px); }
+  .wgui-field-grid .value > :is(.wgui-select, .color, .param-locked-value) { flex-shrink: 0; }
+  .dot.connecting { background: var(--warning); }
+  .dot.lost, .dot.failed { background: var(--danger); }
+  .dot.left, .dot.offline { background: var(--text-muted); }
+  .floating-panel.param-references-popup { width: 336px; }
+  .param-reference-list { display: grid; gap: 3px; padding: 6px 0 0; margin: 0; list-style: none; }
+  .param-reference-list button {
+    display: grid; width: 100%; gap: 2px; padding: 4px 6px; text-align: start;
+  }
+  .param-reference-list code { color: var(--text-secondary); overflow-wrap: anywhere; }
+  .floating-panel.numeric-settings-popup { width: 396px; }
+  .editor-settings {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+    align-items: start; gap: 6px 8px; padding-top: 7px;
+  }
+  .editor-settings label {
+    display: grid; gap: 3px; min-width: 0; font-size: calc(1rem - 1px); color: var(--text-secondary);
+  }
+  .editor-settings input[type="number"] {
+    appearance: textfield; width: 100%; box-sizing: border-box; padding: 2px 6px;
+    color: var(--text); font-variant-numeric: tabular-nums;
+  }
+  .editor-settings input[type="number"]::-webkit-inner-spin-button,
+  .editor-settings input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
+  .editor-settings select { width: 100%; padding: 2px 6px; color: var(--text); }
+  .editor-settings .axis-sensitivity {
+    display: flex; flex-wrap: wrap; gap: 4px 12px; font-variant-numeric: tabular-nums;
+  }
+  .editor-settings .error { grid-column: 1 / -1; margin: 0; color: var(--danger); }
+  .color :is(input[type="text"], .table-cell-value) { flex: 1; width: 0; }
+  .color span.swatch { cursor: default; }
+
+  /* Shared TableView and revert preview styles. */
+  .wgui-table { --table-gutter: calc(var(--panel-padding-inline) + 18px); font-variant-numeric: tabular-nums; }
+  .wgui-table .table-section-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .wgui-table .table-lock { width: 22px; height: 22px; padding: 0; color: var(--text-muted); }
+  .wgui-table .table-lock.active { color: var(--text-secondary); }
+  .wgui-table .table-head-frame {
+    min-width: calc(100% + 2 * var(--panel-padding-inline));
+    margin-inline: calc(-1 * var(--panel-padding-inline));
+    position: sticky; top: calc(-1 * var(--panel-padding-block)); z-index: 2;
+    background: var(--surface-sticky, var(--bg));
+    container: table-head / scroll-state;
+  }
+  @container table-head scroll-state(stuck: top) {
+    .wgui-table .table-head-frame > .table-head {
+      background: var(--surface-sticky-stuck, var(--bg));
+      backdrop-filter: var(--surface-backdrop, none);
+    }
+  }
+  .wgui-table .table-frame {
+    margin-inline: calc(-1 * var(--panel-padding-inline));
+    contain: layout style;
+  }
+  .wgui-table .table-grid {
+    display: grid; column-gap: 3px; align-items: center; box-sizing: border-box;
+    padding-inline: var(--table-gutter) var(--panel-padding-inline); min-width: 100%;
+  }
+  .wgui-table .table-head { height: var(--list-row-height); color: var(--text-secondary); }
+  .wgui-table .table-column {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 9px; font-size: calc(1rem - 1.5px);
+  }
+  .wgui-table .table-body { position: relative; width: 100%; contain: layout style paint; }
+  .wgui-table .table-canvas-wrap {
+    position: absolute; top: 0; left: 0; width: 100%; overflow: clip; pointer-events: none; z-index: 0;
+  }
+  .wgui-table .table-canvas { display: block; pointer-events: none; }
+  .wgui-table .table-row {
+    position: absolute; top: 0; left: 0; width: 100%; scroll-margin-top: var(--list-row-height);
+    contain: strict;
+  }
+  .wgui-table .table-active-row {
+    position: absolute; top: 0; left: 0; width: 100%; pointer-events: none; z-index: 2;
+  }
+  .wgui-table .table-active-cell { position: absolute; top: 0; left: 0; pointer-events: auto; }
+  .wgui-table .table-row:focus-within { z-index: 1; }
+  .wgui-table .table-probe { position: absolute; width: 0; padding: 0; border: 0; visibility: hidden; pointer-events: none; }
+  .wgui-table .table-theme-probe { position: absolute; top: 0; left: 0; width: 0; visibility: hidden; pointer-events: none; }
+  .wgui-table .table-probe-tokens {
+    box-sizing: content-box; width: 0; height: 0; overflow: hidden;
+    color: var(--accent); background-color: var(--bg-hover);
+    border: 1px solid transparent;
+    border-top-color: var(--danger); border-bottom-color: var(--warning); border-left-color: var(--bg-secondary);
+    padding: var(--list-row-height) var(--panel-padding-inline) var(--panel-padding-block) var(--table-gutter);
+  }
+  .wgui-table .table-revert {
+    position: absolute; left: calc((var(--table-gutter) - 20px) / 2 + 3px); z-index: 2; transform: translateY(-50%);
+    width: 20px; height: 22px; padding: 0; color: var(--warning);
+  }
+  .wgui-table .table-index { color: var(--text-secondary); font-size: calc(1rem - 1.5px); text-align: center; }
+  .wgui-table .table-cell { display: flex; align-items: center; min-width: 0; height: 100%; }
+  .wgui-table .table-cell > * { flex: 1; min-width: 0; }
+  .wgui-table .table-cell > input[type="checkbox"] { flex: 0 0 auto; margin: 0 auto; }
+  .wgui-table :is(.table-cell .readonly, .table-cell-value) {
+    box-sizing: border-box; height: var(--control-height, 26px); contain: layout style size;
+    font: inherit; line-height: calc(var(--control-height, 26px) - 2px); text-align: left;
+    padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+    background: var(--bg-secondary); color: var(--text); outline: none;
+    overflow: clip; text-overflow: ellipsis; white-space: nowrap;
+    cursor: text;
+  }
+  .wgui-table .table-cell .readonly,
+  .wgui-table .table-cell-value.readonly {
+    border-color: color-mix(in srgb, var(--border) 60%, transparent);
+    background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+    color: var(--text-secondary); cursor: default;
+  }
+  :where(:root:not([data-input-mode="keyboard"])) .wgui-table .table-cell-value.readonly:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--border) 60%, transparent);
+    background: color-mix(in srgb, var(--bg-secondary) 55%, transparent);
+    color: var(--text-secondary);
+  }
+  .wgui-table .table-cell-value.readonly:focus { border-color: var(--accent); }
+  .wgui-table .table-cell-value.numeric { cursor: ew-resize; }
+  :where(:root:not([data-input-mode="keyboard"])) .wgui-table .table-cell-value:hover:not(:disabled) {
+    border-color: var(--border); background: var(--bg-secondary); color: var(--text);
+  }
+  .wgui-table .table-cell-value:focus { border-color: var(--accent); outline: none; }
+  .wgui-table .table-cell :is(input[type="text"], .wgui-select, .swatch):focus { border-color: var(--accent); }
+  .wgui-table .table-row-anchor,
+  .wgui-table .table-row-anchor:hover,
+  .wgui-table .table-row-anchor:focus,
+  .wgui-table .table-row-anchor:focus-within {
+    pointer-events: none; z-index: 1; background: transparent;
+  }
+  .wgui-table .table-row-anchor .table-cell { pointer-events: none; }
+  .wgui-table .table-row-anchor .table-cell :is(.table-cell-value, .table-cell-value.readonly, .readonly, .table-color-trigger) {
+    background: transparent; border-color: transparent; color: transparent; box-shadow: none;
+  }
+  .wgui-table .table-row-anchor .table-cell :is(.table-cell-value, .table-cell-value.readonly, .table-color-trigger):focus {
+    border-color: var(--accent);
+  }
+  .wgui-table .table-row-anchor input[type="checkbox"] { opacity: 0; }
+  .wgui-table .table-row-anchor input[type="checkbox"]:focus-visible { opacity: 1; }
+  .wgui-table .table-cell.invalid :is(input[type="text"], .table-cell-value) { border-color: var(--danger); }
+  .wgui-table .table-error { margin: 4px 0 0; font-size: calc(1rem - 1.5px); color: var(--danger); }
+
+  .revert-preview :is(input[type="text"], input[type="number"], .swatch, .wgui-select, .table-cell-value),
+  :is(.row .value, .wgui-table .table-cell).revert-preview :is(input[type="text"], .swatch, .wgui-select, .table-cell-value) {
+    border-color: var(--warning);
+  }
+  .revert-preview input[type="checkbox"] { outline: 1px solid var(--warning); outline-offset: 1px; }
+  .revert-preview.wgui-switch,
+  .revert-preview .wgui-switch { border-color: var(--warning); }
+  .revert-preview code.readonly { color: var(--warning); }
+
+  .wgui-chart { position: relative; width: 100%; height: 100%; min-height: 0; overflow: hidden; user-select: none; }
+  .wgui-chart-host { width: 100%; height: 100%; }
+  .wgui-chart-host.empty { visibility: hidden; }
+  .wgui-chart > .wgui-panel-empty { position: absolute; inset: 0; pointer-events: none; }
+  .wgui-chart .uplot { width: 100%; height: 100%; font-family: var(--font-mono); }
+  .wgui-chart .u-cursor-x { border-right: 1px solid color-mix(in srgb, var(--text-muted) 45%, transparent); }
+  .wgui-chart .u-cursor-y { display: none; }
+  .wgui-chart-tooltip {
+    position: absolute; top: 0; left: 0; pointer-events: none; z-index: 4;
+    display: flex; flex-direction: column; gap: 1px; padding: 4px 7px;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--bg-secondary) 92%, transparent);
+    border: 1px solid var(--border); box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
+    font-family: var(--font-mono); font-variant-numeric: tabular-nums;
+    font-size: 11px; line-height: 1.3; white-space: nowrap;
+  }
+  .wgui-chart-tooltip-y { color: var(--text); font-weight: 600; }
+  .wgui-chart-tooltip-x { color: var(--text-muted); font-size: 10px; }
+
+  .wgui-graph-stage { position: relative; flex: 1 1 auto; min-height: 0; width: 100%; overflow: hidden; }
+  .wgui-graph-grid {
+    position: absolute; inset: 0; z-index: 0; pointer-events: none;
+    background-image: radial-gradient(circle, color-mix(in srgb, var(--text-muted) 26%, transparent) 1px, transparent 1px);
+  }
+  .wgui-graph-cy { position: relative; z-index: 1; width: 100%; height: 100%; }
+  .wgui-graph-empty {
+    position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+    font-size: 12px; color: var(--text-muted);
+  }
+  .wgui-graph-tooltip {
+    position: absolute; top: 0; left: 0; pointer-events: none; z-index: 4;
+    display: flex; flex-direction: column; gap: 2px; max-width: 280px; padding: 5px 8px;
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--bg-secondary) 94%, transparent);
+    border: 1px solid var(--border); box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
+    font-size: 11px; line-height: 1.35;
+  }
+  .wgui-graph-tooltip-title { color: var(--text); font-weight: 600; font-family: var(--font-mono); }
+  .wgui-graph-tooltip-sub { color: var(--text-muted); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 }

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from "vue";
 import { underlay } from "./registry.js";
-import { useClient } from "./useClient.js";
+import { useClient } from "./panel/mirror.ts";
 import FrameView from "./FrameView.vue";
 import TitleBarItems from "./TitleBarItems.vue";
 import WindowControls from "./WindowControls.vue";

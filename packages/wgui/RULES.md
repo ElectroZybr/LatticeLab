@@ -3,16 +3,26 @@
 Веб-правила живут отдельно от общих правил C++ ([Rules.md](../../docs/ru/Rules.md)): они обязательны для
 `packages/wgui/web/`, всех адаптеров `packages/*-wgui/web/` и их `config/style.css`.
 
-## Архитектура SDK (только дополнение, без переписывания панелей)
+## Архитектура SDK
 
-1. **`@lattice/sdk`** (`packages/wgui/web/packages/lattice-sdk/`, чистый TypeScript без Vue/DOM) — `LatticeClient`, протокол, бинарный `Channel`, декодер таблиц `Lattice::Table`, конвертер единиц измерения.
-2. **`wgui` Panel SDK** (`packages/wgui/web/src/`, импорт `from "wgui"`):
-   - реактивные composables: `useTree`, `useNode`, `useParam`, `useAction`, `useTable`, `useTheme`;
-   - базовые представления: `<FrameView>`, `<TableView>`, `<ParamField>`, `<ActionButton>`, `<NodePicker>`, `<ChartView>` (`uPlot`);
-   - контролы и меню: `<Select>`, `<NumberDrag>`, `<NumberSlider>`, `<ColorSwatch>`, `<ValueInput>`, `<ContextMenu>`, `<FloatingPanel>`, `<MenuPopup>`, `<Icon>`.
-3. **`packages/*-wgui/web/`** — только тонкая декларативная композиция поверх примитивов SDK. Сложные визуализации — либо через библиотеку / `<ChartView>`, либо через GPU `FrameSourceAPI` + `<FrameView>`.
+Принципы и целевой API — [проект GUI](../../docs/ru/articles/GUI.md#панельный-sdk), ход переноса — [TODO](TODO.md).
+Здесь — только то, что есть в коде.
 
-**Граница панели адаптера:** панель выбирает, какие экспорты показывать и менять, но только у узлов своих зависимостей (`Lattice-wgui` — любой узел, `Nodes-wgui` — Nodes, `Graphics-wgui` — Graphics). Общие примитивы SDK (`<FrameView>`, `<TableView>`, `<ParamField>`) о содержимом домена не знают; что лежит поверх кадра, решает панель пакета. Правило держится так же строго, как граф модулей.
+1. **`@lattice/sdk`** (`packages/wgui/web/packages/lattice-sdk/`, строгий TypeScript без Vue/DOM) — `LatticeClient`, протокол, бинарный `Channel`, zero-copy декодер окна `Lattice::Table` (`decodeTableColumns`, `decodeTableWindow`).
+2. **`wgui` Panel SDK** (`packages/wgui/web/src/panel/`, импорт `from "wgui"`), строгий TypeScript. Возвращают реактивные объекты, подписки живут с компонентом:
+   - `useNode(filter)`, `useChild(parent, filter)` — единственный подходящий узел зеркала дерева; несколько кандидатов — `error` с их путями; `useNodes(filter, parent?)` — список подходящих узлов; `useTree()` — зеркало дерева (`nodes`, `pending`, `pathOf`, `choose`);
+   - `useParam<T>(node, name)` — `id`, `value`, `rules`, `error`, `set()`; `useAction(node, name)` — `ready`, `invoke()`; `useNodeExports(node, reloadKey?)` — описание и живые экспорты узла; `useChildExports(parent, filter, kind, name)` — экспорты дочерних узлов;
+   - `useTable(node, { first, count, hz })` — окно таблицы узла: `columns`, `rows`, `records`, `total`, `error`;
+   - `usePanel()` — `id`, узел `Panel`, `title` и `status` вкладки; `useSelection()` — выбранный узел;
+   - `useCssTheme(root, read)` — чтение CSS-переменных темы с троттлингом и проверкой видимости; `useTerminalStream(options)` — байтовый поток терминала; `useDataStream(options)` — бинарный поток `DataStreamAPI` панели;
+   - компоненты `<FrameView>`, `<ParamField>`, `<ActionButton>`, `<TableView>`, `<ChartView>` (`uPlot`), `<GraphView>` (`cytoscape`), `<NodePicker>`, `<Select>`, `<FloatingPanel>`, `<Icon>`.
+3. **`packages/*-wgui/web/`** — только тонкая декларативная композиция поверх SDK на TypeScript (`panels.ts`, `<script setup lang="ts">`). Сложные визуализации — через одобренную библиотеку или GPU `FrameSourceAPI` + `<FrameView>`.
+
+Состояние панели: то, что переживает перенос и перезапуск, — параметр узла (`useParam`); то, что показывает
+оболочка (заголовок, статус вкладки), — `usePanel()`; остальное — локальные `ref` компонента. Глобальных
+`reactive` в модулях панелей, `localStorage` и своих копий дерева нет.
+
+**Граница панели адаптера:** панель выбирает, какие экспорты показывать и менять, но только у узлов своих зависимостей (`Lattice-wgui` — любой узел, `Nodes-wgui` — Nodes, `Graphics-wgui` — Graphics). Общие примитивы SDK (`<FrameView>`, `useTable`) о содержимом домена не знают; что лежит поверх кадра, решает панель пакета. Правило держится так же строго, как граф модулей.
 
 ## Жёсткие пределы
 
@@ -29,10 +39,12 @@
 
 1. **Никаких сырых вызовов протокола в `.vue`:** не звать напрямую `client.request(...)` и `client.watch(...)` — использовать composables SDK (старые файлы удерживаются в `panel-ratchet.json` без роста).
 2. **Никаких самописных Canvas-движков в панелях:** запрещён `getContext("2d")` в `packages/*-wgui/`. Отрисовка — через `<TableView>`, `<ChartView>`, `<FrameView>`, одобренную библиотеку (`xterm`, `cytoscape`, `uPlot`) или C++/WGSL `FrameSourceAPI`.
-3. **Никакого `getComputedStyle(...)` в панелях:** цвета и шрифты берутся из `useTheme()` и CSS-токенов.
+3. **Никакого `getComputedStyle(...)` в панелях:** цвета и шрифты берутся из CSS-токенов темы и `paletteColors()`.
 4. **Никаких жёстких цветов `#hex` в `packages/*-wgui/config/style.css`:** только переменные `Theme` (`var(--bg)`, `var(--text)`, `var(--accent)`, `color-mix()`).
-5. **Никакого дублирования `Tree` / `Inspector` внутри панелей:** выбор узла/канала/параметра — `<NodePicker>`, рендер параметров/действий — `<ParamField>` / `<ActionButton>`.
+5. **Никакого дублирования `Tree` / `Inspector` внутри панелей:** настройки узла показывает инспектор `Lattice-wgui` (`useSelection().select(id)`); общие `<NodePicker>`, `<ParamField>`, `<ActionButton>` появятся в SDK по [TODO](TODO.md).
 6. **Никаких самописных бинарных протоколов** поверх `DataStreamAPI`, дублирующих `Lattice::Table` или существующие потоки, без явного согласования границы.
+7. **Никакого JavaScript в новом коде:** `panels.ts`, `<script setup lang="ts">`, хелперы `.ts` (метрика `javascript`).
+8. **Никакого `client` и `useClient`:** узлы — `useNode`/`useChild`, экспорты — `useParam`/`useAction`/`useTable`; своё состояние панели — по таблице выше (метрика `legacyClient`).
 
 ## Антипаттерны
 
@@ -45,8 +57,9 @@
 
 ```sh
 cd packages/wgui/web
-npm run check:panels   # проверяет пределы, запреты и ratchet (также запускается на npm run panels)
+npm run check:panels   # проверяет пределы, запреты и ratchet для *-wgui и packages/wgui/web/src/panel/ (также на npm run panels)
 npm test               # модульные тесты SDK и check-panels
+npm run typecheck      # vue-tsc: SDK и панели на TypeScript
 ```
 
 ## Известные нарушения (не брать за образец)
@@ -57,16 +70,11 @@ npm test               # модульные тесты SDK и check-panels
 
 ### В панелях `packages/*-wgui/`
 
-- **Lattice-wgui:** `TableSection.vue` (1282 строки, свой `getContext("2d")`, `getComputedStyle`, `client.*`) и `tableCanvas.js` (471 строка, `getComputedStyle`) — заменяются общим `<TableView>` в SDK; `ParamRow.vue` (556 строк), `PackagesPanel.vue` (403), `InspectorPanel.vue` (306), `TreePanel.vue` (299), `PackagePanel.vue` (237), `packages.js` (243), `UnitPicker.vue` (228), `config/style.css` (512 строк, 1 `#hex`).
-- **Nodes-wgui:** `TopologyPanel.vue` (1047 строк, `getComputedStyle`, `client.*`), `graphModel.js` (618 строк), `config/style.css` (184 строки).
-- **Telemetry-wgui:** `PlotPanel.vue` (632 строки, свой `getContext("2d")` ×2, `getComputedStyle`, `client.*`) — заменяется на `<ChartView>` (`uPlot`) в SDK.
-- **Terminal-wgui:** `TerminalPanel.vue` (398 строк, `getComputedStyle`, `client.*`), `config/style.css` (231 строка).
-- **Journal-wgui:** `journalStore.js` (195 строк, 7 вызовов `client.*`) и `config/style.css` (204 строки) — заменяются `useTable` + `<TableView>` в SDK.
-- **Сырые вызовы `client.request`/`client.watch`:** временно присутствуют во всех перечисленных панелях, а также в `ScenePanel.vue`, `ActionRow.vue`, `TreeSearch.vue`, `config.js`, `ParamReferences.vue`, `editors.js`, `units.js` до переноса на composables SDK.
+- **Lattice-wgui:** `config/style.css` (156 строк — 5 панелей в одном пакете).
+- Все `.vue`/`.ts` файлы всех `*-wgui` пакетов и CSS всех остальных панелей в пределах правил; `client` и `useClient` удалены из модуля `wgui`.
 
 ### Внутри `packages/wgui/web/` (превышение предела 250 строк на модуль/компонент)
 
-- `src/App.vue` (1887 строк) — требует декомпозиции на отдельные компоненты и модули оболочки.
 - `packages/panes/src/stage.ts` (748), `areas.ts` (512); `packages/lattice-sdk/src/client.ts` (438).
 - `src/controls/contextMenu.js` (517), `keybinds.js` (320), `FloatingPanel.vue` (307).
 - `src/panelFocus.js` (298), `rowNavigation.js` (297), `theme.js` (290), `WorkspaceStage.vue` (283).

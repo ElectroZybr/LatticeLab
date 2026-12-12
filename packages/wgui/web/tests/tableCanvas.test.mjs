@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { computeCanvasWindow, computeColumnLayout, hitTestCell, quantizeUp } from "../../../lattice-wgui/web/tableCanvas.js";
+import { BinaryColumn } from "../packages/lattice-sdk/src/index.ts";
+import { computeCanvasWindow, computeColumnLayout, hitTestCell, quantizeUp } from "../src/panel/tableView/geometry.ts";
+import { uiTypeForBinary } from "../src/panel/tableView/types.ts";
 
 test("quantizeUp snaps positive values to multiples of step", () => {
   assert.equal(quantizeUp(0, 256), 256);
@@ -65,4 +67,13 @@ test("computeCanvasWindow fits small tables inside exact total height", () => {
     firstRow: 0,
     lastRow: 4,
   });
+});
+
+test("uiTypeForBinary maps BinaryColumn kinds to UI editor types", () => {
+  assert.equal(uiTypeForBinary(BinaryColumn.F64), "float");
+  assert.equal(uiTypeForBinary(BinaryColumn.I64), "int");
+  assert.equal(uiTypeForBinary(BinaryColumn.Bool), "bool");
+  assert.equal(uiTypeForBinary(BinaryColumn.Rgba8), "string");
+  assert.equal(uiTypeForBinary(BinaryColumn.Utf8), "string");
+  assert.equal(uiTypeForBinary(BinaryColumn.Null), null);
 });

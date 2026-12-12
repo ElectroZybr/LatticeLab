@@ -1,4 +1,6 @@
 export { LatticeClient } from "./client.ts";
+export { BinaryColumn, decodeTableColumns, decodeTableWindow, formatRgba8, readTableCell } from "./table.ts";
+export type { BinaryColumnData, BinaryTableColumns, BinaryTableWindow, Utf8Column } from "./table.ts";
 export type {
   BatchOp,
   ChannelBinaryPacket,
@@ -17,6 +19,7 @@ export type {
   NodeDescription,
   NodeId,
   ParamRules,
+  PendingChoice,
   ProtocolError,
   ReferenceEntry,
   TableWindow,

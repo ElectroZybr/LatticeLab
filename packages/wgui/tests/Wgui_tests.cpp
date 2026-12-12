@@ -316,6 +316,14 @@ TEST(Wgui_BridgeStreamsTerminalBytesAndKeepsNodeUntilPanelRemoved, Lattice::Fixt
     ActionRouter router(ExportsView(runtime.nodes), rootId);
     Wgui::PageInput input;
     Wgui::Bridge bridge(runtime.nodes, rootId, router, input);
+    const auto addPanelId = runtime.nodes.exports.action<std::string, std::string, std::string, std::string>(
+        rootId, "add_panel",
+        [&bridge](Lattice::ActionContext&, const std::string& name, const std::string& kind, const std::string& group,
+                  const std::string& window) { bridge.addPanel(name, kind, group, window); },
+        {"name", "kind", "group", "window"});
+    const auto removePanelId = runtime.nodes.exports.action<std::string>(
+        rootId, "remove_panel",
+        [&bridge](Lattice::ActionContext&, const std::string& name) { bridge.removePanel(name); }, {"name"});
 
     const std::string url = bridge.url();
     const uint16_t port = static_cast<uint16_t>(std::stoul(url.substr(url.rfind(':') + 1)));
@@ -345,11 +353,9 @@ TEST(Wgui_BridgeStreamsTerminalBytesAndKeepsNodeUntilPanelRemoved, Lattice::Fixt
     REQUIRE(waitReply(1).at("ok") == true);
 
     sendReq({{"req", 2},
-             {"op", "addPanel"},
-             {"name", "term-1"},
-             {"kind", "terminal"},
-             {"group", "activity"},
-             {"window", "main"}});
+             {"op", "invoke"},
+             {"id", addPanelId},
+             {"args", nlohmann::json::array({"term-1", "terminal", "activity", "main"})}});
     REQUIRE(waitReply(2).at("ok") == true);
 
     sendReq({{"req", 3},
@@ -444,7 +450,7 @@ TEST(Wgui_BridgeStreamsTerminalBytesAndKeepsNodeUntilPanelRemoved, Lattice::Fixt
     runtime.nodes.ops.maintain();
     CHECK(destroyed == 0);
 
-    sendReq({{"req", 7}, {"op", "removePanel"}, {"name", "term-1"}});
+    sendReq({{"req", 7}, {"op", "invoke"}, {"id", removePanelId}, {"args", nlohmann::json::array({"term-1"})}});
     REQUIRE(waitReply(7).at("ok") == true);
     runtime.nodes.ops.maintain();
     CHECK(destroyed == 1);
@@ -964,6 +970,13 @@ args = ["$selectedPath"]
     ActionRouter router(ExportsView(runtime.nodes), wguiId);
     Wgui::PageInput input;
     Wgui::Bridge bridge(runtime.nodes, wguiId, router, input);
+    {
+        ::NodeBuild wguiBuild{wguiId, runtime.nodes};
+        wguiBuild.param(
+            "selected", [&] { return bridge.selectedNode(); }, [&](int64_t id) { return bridge.setSelected(id); });
+    }
+    const auto selectedExport = runtime.nodes.exports.find(wguiId, "selected");
+    REQUIRE(selectedExport != Lattice::InvalidExportId);
     bridge.useBars(files.io, {dir.root / "bars"});
 
     const std::string url = bridge.url();
@@ -1007,17 +1020,23 @@ args = ["$selectedPath"]
     CHECK(snap.at("floatingViews")[0].at("web") == "packages/test/web");
 
     CHECK(!bridge.hasSelected());
+    CHECK(bridge.selectedNode() == -1);
     CHECK(bridge.selectedPath().empty());
 
-    sendReq({{"req", 2}, {"op", "select"}, {"id", targetId}});
+    sendReq({{"req", 2}, {"op", "set"}, {"id", selectedExport}, {"value", static_cast<int64_t>(targetId)}});
     REQUIRE(waitReply(2).at("ok") == true);
     CHECK(bridge.hasSelected());
+    CHECK(bridge.selectedNode() == static_cast<int64_t>(targetId));
     CHECK(bridge.selectedPath() == "/Target");
 
-    sendReq({{"req", 3}, {"op", "select"}, {"id", nullptr}});
+    sendReq({{"req", 3}, {"op", "set"}, {"id", selectedExport}, {"value", -1}});
     REQUIRE(waitReply(3).at("ok") == true);
     CHECK(!bridge.hasSelected());
+    CHECK(bridge.selectedNode() == -1);
     CHECK(bridge.selectedPath().empty());
+
+    sendReq({{"req", 4}, {"op", "set"}, {"id", selectedExport}, {"value", 999999}});
+    CHECK(waitReply(4).at("ok") == false);
 
     for (std::string_view cmd : {"minimize", "maximize", "close"}) {
         bridge.windowCommand("main", cmd);
@@ -1455,5 +1474,111 @@ label = "Run"
     CHECK(deep.at("items")[0].at("bind") == "run_tool");
     CHECK(deep.at("items")[0].at("args") == nlohmann::json::array({"$exportPath"}));
 
+    runtime.nodes.ops.destroyBranch(rootId);
+}
+
+TEST(Wgui_SetWithSourceRebindSideAndNoLayoutCustomOps, Lattice::Fixture) {
+    Lattice::Context runtime;
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Panel, composeTestPanel>("Panel"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Group, composeTestGroup>("Group"), "Wgui");
+    runtime.nodes.blueprints.addImplementation(Lattice::implementation<Window, composeTestWindow>("Window"), "Wgui");
+
+    const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Wgui");
+    ActionRouter router(ExportsView(runtime.nodes), rootId);
+    Wgui::PageInput input;
+    Wgui::Bridge bridge(runtime.nodes, rootId, router, input);
+
+    double srcVal = 1.0;
+    double dstVal = 1.0;
+    const auto srcExport = runtime.nodes.exports.param(rootId, "src_param", srcVal);
+    const auto dstExport = runtime.nodes.exports.param(rootId, "dst_param", dstVal);
+    REQUIRE(static_cast<bool>(runtime.nodes.exports.link(dstExport, srcExport, "/src_param")));
+
+    bridge.addPanel("p1", "inspector", "g1", "main");
+    bridge.addPanel("p2", "tree", "g2", "main");
+    const auto winId = runtime.nodes.registry.find("main", rootId, runtime.nodes.blueprints.id<Window>());
+    const auto g1 = runtime.nodes.registry.find("g1", winId, runtime.nodes.blueprints.id<Group>());
+    const auto g2 = runtime.nodes.registry.find("g2", winId, runtime.nodes.blueprints.id<Group>());
+    REQUIRE(g1 != Lattice::InvalidNodeId);
+    REQUIRE(g2 != Lattice::InvalidNodeId);
+    const auto g1Left = runtime.nodes.exports.find(g1, "left");
+    const auto g1Right = runtime.nodes.exports.find(g1, "right");
+    const auto g1Top = runtime.nodes.exports.find(g1, "top");
+    const auto g1Bottom = runtime.nodes.exports.find(g1, "bottom");
+    const auto g2Left = runtime.nodes.exports.find(g2, "left");
+    const auto g2Right = runtime.nodes.exports.find(g2, "right");
+    const auto g2Top = runtime.nodes.exports.find(g2, "top");
+    const auto g2Bottom = runtime.nodes.exports.find(g2, "bottom");
+    (void)runtime.nodes.exports.set(g1Left, Lattice::Value{0.0});
+    (void)runtime.nodes.exports.set(g1Right, Lattice::Value{0.5});
+    (void)runtime.nodes.exports.set(g1Top, Lattice::Value{0.0});
+    (void)runtime.nodes.exports.set(g1Bottom, Lattice::Value{1.0});
+    (void)runtime.nodes.exports.set(g2Left, Lattice::Value{0.5});
+    (void)runtime.nodes.exports.set(g2Right, Lattice::Value{1.0});
+    (void)runtime.nodes.exports.set(g2Top, Lattice::Value{0.0});
+    (void)runtime.nodes.exports.set(g2Bottom, Lattice::Value{1.0});
+
+    const std::string url = bridge.url();
+    const uint16_t port = static_cast<uint16_t>(std::stoul(url.substr(url.rfind(':') + 1)));
+    Peer peer(port, bridge.token());
+    REQUIRE(eventually([&] {
+        bridge.tick();
+        return peer.open.load();
+    }));
+
+    const auto sendReq = [&](nlohmann::json msg) { peer.socket.sendText(msg.dump()); };
+    const auto waitReply = [&](int reqId) {
+        nlohmann::json found;
+        REQUIRE(eventually([&] {
+            bridge.tick();
+            for (const auto& msg : peer.takeJson()) {
+                if (msg.contains("req") && msg["req"] == reqId) {
+                    found = msg;
+                    return true;
+                }
+            }
+            return false;
+        }));
+        return found;
+    };
+
+    sendReq({{"req", 1}, {"op", "hello"}, {"protocol", 2}});
+    REQUIRE(waitReply(1).at("ok") == true);
+
+    // `set` with `source` writes through a link and rejects a mismatched source.
+    sendReq({{"req", 2}, {"op", "set"}, {"id", dstExport}, {"source", srcExport}, {"value", 4.5}});
+    REQUIRE(waitReply(2).at("ok") == true);
+    CHECK(srcVal == 4.5);
+
+    sendReq({{"req", 3}, {"op", "set"}, {"id", dstExport}, {"source", dstExport}, {"value", 9.0}});
+    const auto wrongSource = waitReply(3);
+    CHECK(wrongSource.at("ok") == false);
+    CHECK(wrongSource.at("error").at("code") == "Link");
+    CHECK(srcVal == 4.5);
+
+    // `set` with `&path` on a group side enforces same-axis rebindSide and rejects cross-axis.
+    const Lattice::TreeView tree{runtime.nodes};
+    const std::string g1Path = tree.path(g1).substr(tree.path(rootId).size());
+    sendReq({{"req", 4}, {"op", "set"}, {"id", g2Left}, {"value", "&" + g1Path + "/right"}});
+    REQUIRE(waitReply(4).at("ok") == true);
+    REQUIRE(runtime.nodes.exports.link(g2Left) != nullptr);
+    CHECK(runtime.nodes.exports.link(g2Left)->target == g1Right);
+
+    sendReq({{"req", 5}, {"op", "set"}, {"id", g2Left}, {"value", "&" + g1Path + "/top"}});
+    const auto crossAxis = waitReply(5);
+    CHECK(crossAxis.at("ok") == false);
+    CHECK(crossAxis.at("error").at("code") == "Link");
+
+    // Legacy layout customOps are completely removed from Protocol.
+    int req = 10;
+    for (const auto* legacyOp :
+         {"addPanel", "removePanel", "arrangeTree", "setLinked", "rebindSide", "setWindow", "removeWindow"}) {
+        sendReq({{"req", req}, {"op", legacyOp}});
+        const auto reply = waitReply(req++);
+        CHECK(reply.at("ok") == false);
+        CHECK(reply.at("error").at("code") == "Protocol");
+    }
+
+    peer.socket.stop();
     runtime.nodes.ops.destroyBranch(rootId);
 }

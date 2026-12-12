@@ -55,11 +55,20 @@ export interface PlacedGroup {
   right?: number;
   bottom?: number;
   links?: Partial<Record<Side, string>>;
-  children?: PlacedNode[];
-  axis?: SplitAxis;
+  children?: undefined;
+  axis?: undefined;
 }
 
-export type PlacedNode = PlacedGroup;
+// A division of the window between its areas: no id, no views of its own.
+export interface PlacedSplit {
+  id?: undefined;
+  background?: undefined;
+  weight?: number;
+  axis?: SplitAxis;
+  children: PlacedNode[];
+}
+
+export type PlacedNode = PlacedGroup | PlacedSplit;
 
 export interface LayoutWindowResult {
   name: string;
