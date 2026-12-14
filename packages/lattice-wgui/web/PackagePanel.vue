@@ -1,7 +1,7 @@
 <script lang="ts">
 import { Package } from "lucide-vue-next";
 
-export const panel = { kind: "package", group: "details", title: "Package", icon: Package };
+export const panel = { kind: "package", group: "context", title: "Package", icon: Package };
 </script>
 
 <script setup lang="ts">

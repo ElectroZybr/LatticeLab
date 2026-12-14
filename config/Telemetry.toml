@@ -1,0 +1,6 @@
+# Default telemetry channels.
+[Telemetry.Series.fps]
+source = "/Wgui/FrameSourceAPI:main/fps"
+mode = "periodic"
+period_ms = 50.0
+capacity = 200

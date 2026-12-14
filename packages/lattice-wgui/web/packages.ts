@@ -37,7 +37,7 @@ function createPackagesStore() {
   const enableAction = useAction(host, "enable");
   const unloadAction = useAction(host, "unload");
   const rescanAction = useAction(host, "rescan");
-  const showPanel = useAction(useNode({ type: "Workspace" }), "show_panel");
+  const showPanel = useAction(useNode({ type: "Wgui" }), "show_panel");
   const hostExports = useNodeExports(host);
 
   const state = shallowReactive({
@@ -71,12 +71,12 @@ function createPackagesStore() {
   };
   const selectPackage = (id: string | null, { reveal = true } = {}): void => {
     state.selectedId = id;
-    if (reveal && id) void showPanel.invoke("package", "details", "").catch(() => {});
+    if (reveal && id) void showPanel.invoke("package", "context", "").catch(() => {});
   };
   const focusPackage = (id: string): void => {
     state.selectedId = id;
     state.focusRequest = { id, seq: ++focusSeq };
-    void showPanel.invoke("package", "details", "").catch(() => {});
+    void showPanel.invoke("package", "context", "").catch(() => {});
   };
   const setError = (id: string, msg: string | null): void => {
     const next = new Map(state.itemErrors); msg ? next.set(id, msg) : next.delete(id); state.itemErrors = next;
