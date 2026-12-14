@@ -61,8 +61,7 @@ jobs:
       - uses: xmake-io/github-action-setup-xmake@v1
         with:
           xmake-version: "3.1.1"
-          package-cache: true
-          package-cache-key: ${{ matrix.os }}-${{ matrix.toolchain }}
+          package-cache: false
           build-cache: true
           build-cache-key: ${{ matrix.os }}-${{ matrix.toolchain }}-portable
 
@@ -76,8 +75,34 @@ jobs:
             libxinerama-dev libxcursor-dev libxi-dev libxrender-dev libxss-dev \
             libgl1-mesa-dev libwayland-dev wayland-protocols libxkbcommon-dev
 
+      - name: Compute package cache key
+        id: pkgcache
+        shell: bash
+        run: |
+          xmake repo -u -y
+          KEY="$(xmake l utils.ci.packageskey | tail -n 1 | tr -d '\r\n')"
+          DIR="$(xmake l -c 'import("core.package.package"); print(package.installdir())' | tail -n 1 | tr -d '\r\n')"
+          printf 'key=%s\n' "$KEY" >> "$GITHUB_OUTPUT"
+          printf 'dir=%s\n' "$DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Restore xmake packages cache
+        id: pkg-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.pkgcache.outputs.dir }}
+          key: xmake-pkgs-v1-${{ matrix.os }}-${{ matrix.toolchain }}-${{ steps.pkgcache.outputs.key }}
+          restore-keys: |
+            xmake-pkgs-v1-${{ matrix.os }}-${{ matrix.toolchain }}-
+
       - name: Configure portable build
         run: xmake f -y -m release --toolchain=${{ matrix.toolchain }} --native=n
+
+      - name: Save xmake packages cache
+        if: steps.pkg-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.pkgcache.outputs.dir }}
+          key: xmake-pkgs-v1-${{ matrix.os }}-${{ matrix.toolchain }}-${{ steps.pkgcache.outputs.key }}
 
       - name: Check release version
         run: |
