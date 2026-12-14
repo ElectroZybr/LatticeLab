@@ -3,7 +3,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <fstream>
+#include <memory>
 #include <unordered_set>
 #include <vector>
 
@@ -36,6 +38,13 @@ struct TestHost final : Rgui::PanelHost {
         menuAction = items.front().onSelect;
     }
 };
+
+std::unique_ptr<Wgpu::Device> tryCreateDevice(Wgpu::Instance& instance) {
+    try {
+        return std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& error) { SKIP(error.what()); }
+    return nullptr;
+}
 
 void writeTga(const char* path, uint32_t width, uint32_t height, const std::vector<std::byte>& rgba,
               uint32_t bytesPerRow) {
@@ -78,7 +87,8 @@ TEST(RguiDock_GroupBoundsClampsMinimumAndNeighbors, Lattice::Fixture) {
 
 TEST(RguiDock_RendersThreeGroupWorkspaceToOffscreenTexture, Lattice::Fixture) {
     Wgpu::Instance instance;
-    Wgpu::Device device(instance);
+    auto devicePtr = tryCreateDevice(instance);
+    auto& device = *devicePtr;
     const uint64_t initialErrors = Wgpu::errorCount();
     const size_t initialResources = device.resources().size();
 
@@ -193,7 +203,8 @@ TEST(RguiDock_RendersThreeGroupWorkspaceToOffscreenTexture, Lattice::Fixture) {
 
 TEST(RguiDock_SplitterDragResizesGroupsAndUpdatesCrossSplitter, Lattice::Fixture) {
     Wgpu::Instance instance;
-    Wgpu::Device device(instance);
+    auto devicePtr = tryCreateDevice(instance);
+    auto& device = *devicePtr;
     constexpr int width = 960;
     constexpr int height = 540;
 
@@ -327,7 +338,8 @@ TEST(RguiDock_PinwheelLinkClassesAndThroughShift, Lattice::Fixture) {
 
 TEST(RguiDock_CtrlTearDetachesAndPartingMovesOnlyShrinkingSide, Lattice::Fixture) {
     Wgpu::Instance instance;
-    Wgpu::Device device(instance);
+    auto devicePtr = tryCreateDevice(instance);
+    auto& device = *devicePtr;
     Rgui::WgpuRenderer renderer(device);
     Rgui::RmlSession session(&renderer);
     constexpr int W = 800, H = 400;
@@ -448,7 +460,8 @@ TEST(RguiDock_CollapsedFoldUnfoldAndRigidAxis, Lattice::Fixture) {
         void update(float) override { ++updates; }
     };
     Wgpu::Instance instance;
-    Wgpu::Device device(instance);
+    auto devicePtr = tryCreateDevice(instance);
+    auto& device = *devicePtr;
     Rgui::WgpuRenderer renderer(device);
     Rgui::RmlSession session(&renderer);
     Rml::Context* ctx = Rml::CreateContext("dock-collapse-test", Rml::Vector2i(1000, 500));
@@ -551,7 +564,8 @@ TEST(RguiDock_UnderlayRegionBboxOpaqueAndTransparent, Lattice::Fixture) {
 
 TEST(RguiDock_TabModesEdgeModesAndEventScopeCleanup, Lattice::Fixture) {
     Wgpu::Instance instance;
-    Wgpu::Device device(instance);
+    auto devicePtr = tryCreateDevice(instance);
+    auto& device = *devicePtr;
     const uint64_t initialErrors = Wgpu::errorCount();
     const size_t initialResources = device.resources().size();
     {
@@ -661,7 +675,8 @@ TEST(RguiDock_TabModesEdgeModesAndEventScopeCleanup, Lattice::Fixture) {
 
 TEST(RguiDock_UnlinkedTouchingGroupsShareOneSplitterAndDragTogether, Lattice::Fixture) {
     Wgpu::Instance instance;
-    Wgpu::Device device(instance);
+    auto devicePtr = tryCreateDevice(instance);
+    auto& device = *devicePtr;
     Rgui::WgpuRenderer renderer(device);
     Rgui::RmlSession session(&renderer);
     constexpr int W = 1000, H = 500;

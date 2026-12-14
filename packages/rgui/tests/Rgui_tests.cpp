@@ -1,11 +1,13 @@
 #include <RmlUi/Core.h>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <fstream>
 #include <Lattice/Composition.hpp>
 #include <Lattice/kernel/Context.hpp>
 #include <array>
 #include <lattice-test/Tests.hpp>
+#include <memory>
 #include <rgui/ViewAPI.hpp>
 #include <rgui/InputMap.hpp>
 #include <rgui/RmlRuntime.hpp>
@@ -48,11 +50,19 @@ void writeTga(const char* path, uint32_t width, uint32_t height, const std::vect
     }
 }
 
+std::unique_ptr<Wgpu::Device> tryCreateDevice(Wgpu::Instance& instance) {
+    try {
+        return std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& error) { SKIP(error.what()); }
+    return nullptr;
+}
+
 } // namespace
 
 TEST(Rgui_RendersDocumentToOffscreenTextureCleanly, Lattice::Fixture) {
     Wgpu::Instance instance;
-    Wgpu::Device device(instance);
+    auto devicePtr = tryCreateDevice(instance);
+    auto& device = *devicePtr;
     const uint64_t initialErrors = Wgpu::errorCount();
     const size_t initialResources = device.resources().size();
 
@@ -153,7 +163,8 @@ TEST(Rgui_InputMapCoversKeysModsAndCursors, Lattice::Fixture) {
 
 TEST(Rgui_Gate1RepresentativeFrameScreenshot, Lattice::Fixture) {
     Wgpu::Instance instance;
-    Wgpu::Device device(instance);
+    auto devicePtr = tryCreateDevice(instance);
+    auto& device = *devicePtr;
     const uint64_t initialErrors = Wgpu::errorCount();
     const size_t initialResources = device.resources().size();
 

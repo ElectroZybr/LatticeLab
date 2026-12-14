@@ -1450,8 +1450,8 @@ speed = 9
     REQUIRE((warned(f, "Scene.scene.Slow")), "A type with no implementation of that name is reported");
 
     nodes.blueprints.add("Other::Fast");
-    const auto near = nodes.registry.find("near", scene, nodes.blueprints.id<Backend>());
-    REQUIRE(nodes.exports.set(nodes.exports.find(near, "speed"), Value{int64_t{7}}).ok());
+    const auto nearNode = nodes.registry.find("near", scene, nodes.blueprints.id<Backend>());
+    REQUIRE(nodes.exports.set(nodes.exports.find(nearNode, "speed"), Value{int64_t{7}}).ok());
     const auto file = f.directory / "qualified.yaml";
     f.action("save", file.string());
     const auto saved = f.io->read(file);

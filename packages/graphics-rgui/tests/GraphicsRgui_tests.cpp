@@ -1,15 +1,21 @@
 #include <RmlUi/Core.h>
+#include <exception>
 #include <graphics-rgui/SceneView.hpp>
 #include <graphics/Scene.hpp>
 #include <graphics/Viewport.hpp>
 #include <graphics/objects/Camera.hpp>
 #include <lattice-test/Tests.hpp>
+#include <memory>
 #include <rgui/Runtime.hpp>
 #include <wgpu/Device.hpp>
 
 TEST(GraphicsRgui_SceneViewZeroCopyRenderAndCleanup, Lattice::Fixture) {
     Wgpu::Instance instance;
-    Wgpu::Device device(instance);
+    std::unique_ptr<Wgpu::Device> devicePtr;
+    try {
+        devicePtr = std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& error) { SKIP(error.what()); }
+    auto& device = *devicePtr;
     const uint64_t initialErrors = Wgpu::errorCount();
     const size_t initialResources = device.resources().size();
 

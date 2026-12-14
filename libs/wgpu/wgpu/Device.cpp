@@ -191,6 +191,16 @@ std::vector<WGPUAdapter> Instance::enumerateAdapters() {
     wgpuInstanceRequestAdapter(instance_, &options, callback);
     while (!request.done.load(std::memory_order_acquire)) wgpuInstanceProcessEvents(instance_);
     if (!request.adapter) return {};
+    WGPUAdapterInfo info{};
+    if (wgpuAdapterGetInfo(request.adapter, &info) == WGPUStatus_Success) {
+        const bool emptyBackend =
+            info.backendType == WGPUBackendType_Null || info.backendType == WGPUBackendType_Undefined;
+        wgpuAdapterInfoFreeMembers(info);
+        if (emptyBackend) {
+            wgpuAdapterRelease(request.adapter);
+            return {};
+        }
+    }
     return {request.adapter};
 }
 

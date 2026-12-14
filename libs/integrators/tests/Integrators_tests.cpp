@@ -53,7 +53,7 @@ struct World {
         for (const auto x : pos) force.push_back(forces.at(x));
         publish<Pos>(pos), publish<Vel>(vel), publish<Force>(force);
         auto mass = parts.field<InvMass>(0).write(memory);
-        std::ranges::fill(Data::Cpu::write<InvMass>(*mass, pos.size()).column<InvMass>(), invMass);
+        std::ranges::fill(Data::Cpu::write<InvMass>(*mass, pos.size()).template column<InvMass>(), invMass);
         parts.field<InvMass>(0).publish(std::move(*mass));
         program.setStages({{&first, &firstCpu}, {&forces, &forces}, {&second, &secondCpu}});
     }

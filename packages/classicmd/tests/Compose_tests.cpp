@@ -5,6 +5,7 @@
 #include <classicmd/Atoms.hpp>
 #include <Lattice/kernel/PipelineAPI.hpp>
 #include <filesystem>
+#include <machinewgpu/GpuDevice.hpp>
 #include <nodes/Network.hpp>
 #include <parallel/Planner.hpp>
 #include <parallel/ProgramTables.hpp>
@@ -150,6 +151,12 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     CHECK(linkedStep == 7.0);
     CHECK(nodes.exports.value<double>(simTimeId) > initialSimTime);
 
+    auto* gpu = NodeBuild{root, nodes}.focus<Machine::GpuDevice>().get();
+    if (!gpu) {
+        nodes.ops.destroyBranch(root);
+        SKIP("no GPU device");
+    }
+
     // Edit placement to place `lj` on gpu0 for part 1: dynamically rebalances atoms across parts 0..1.
     REQUIRE((progTable->rows() == 7), "program table reflects all 7 pure-CPU BSP instructions");
     {
@@ -205,6 +212,11 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     auto* schedModel =
         static_cast<Lattice::Table*>(nodes.factory.resolve(schedulerModelId, runtime.blueprints.id<Lattice::Table>()));
     REQUIRE((schedPrograms != nullptr && schedModel != nullptr), "Scheduler exposes programs and model tables");
+
+    if (!gpu->device().has(::Wgpu::Feature::Timestamps)) {
+        nodes.ops.destroyBranch(root);
+        SKIP("GPU timestamps are required for HEFT profiling");
+    }
 
     REQUIRE((nodes.exports.set(policyParam, Value{"HEFT"})), "HEFT is an implementation of Scheduler/policy");
     nodes.ops.maintain();

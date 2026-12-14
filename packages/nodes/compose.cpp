@@ -410,16 +410,19 @@ auto composeSelf(NodeBuild& slot) {
 
     // GPUs share one instance of the process: the adapters come from it.
     auto gpuInstance = std::make_shared<Wgpu::Instance>();
-    auto gpu =
-        slot.emplaceShared<Machine::GpuDevice>("gpu0", gpuInstance, Transfer::DomainId{domain++}, machine.events());
-    gpu.action("adapter", [](Machine::GpuDevice& self, Lattice::ActionContext& context) {
-        context.emit(Lattice::Value{self.adapter()});
-    });
-    gpu.action("resources", [](Machine::GpuDevice& self, Lattice::ActionContext& context) {
-        context.emit(Lattice::Value{self.device().resources().report()});
-    });
-    gpu.status(gpu->status);
-    serveMemory(gpu);
+    try {
+        (void)gpuInstance->adapterInfo();
+        auto gpu =
+            slot.emplaceShared<Machine::GpuDevice>("gpu0", gpuInstance, Transfer::DomainId{domain++}, machine.events());
+        gpu.action("adapter", [](Machine::GpuDevice& self, Lattice::ActionContext& context) {
+            context.emit(Lattice::Value{self.adapter()});
+        });
+        gpu.action("resources", [](Machine::GpuDevice& self, Lattice::ActionContext& context) {
+            context.emit(Lattice::Value{self.device().resources().report()});
+        });
+        gpu.status(gpu->status);
+        serveMemory(gpu);
+    } catch (const Lattice::ExceptionBase& error) { Logger::info("Nodes", "no GPU device: {}", error.what()); }
     return node;
 }
 
