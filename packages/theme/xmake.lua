@@ -5,7 +5,7 @@ target("Theme")
     set_kind("shared")
     add_files("compose.cpp", "theme/*.cpp")
     if is_plat("windows", "mingw") then
-        add_syslinks("gdi32")
+        add_syslinks("gdi32", "user32")
     elseif is_plat("macosx") then
         add_frameworks("CoreText", "CoreFoundation")
     end
@@ -17,7 +17,7 @@ target("Theme.tests")
     add_rules("lab.test")
     add_files("tests/*.cpp", "theme/Fonts.cpp")
     if is_plat("windows", "mingw") then
-        add_syslinks("gdi32")
+        add_syslinks("gdi32", "user32")
     elseif is_plat("macosx") then
         add_frameworks("CoreText", "CoreFoundation")
     end

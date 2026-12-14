@@ -20,6 +20,9 @@ target("WindowManager.core")
         add_frameworks("Cocoa", "QuartzCore")
     elseif is_plat("linux") then
         add_syslinks("dl")
+        -- Static libSDL3.a and libglfw3.a both embed wayland-scanner protocol descriptors.
+        add_shflags("-Wl,--allow-multiple-definition", {force = true, public = true})
+        add_ldflags("-Wl,--allow-multiple-definition", {force = true, public = true})
     elseif is_plat("windows") then
         add_syslinks("comdlg32")
     end
