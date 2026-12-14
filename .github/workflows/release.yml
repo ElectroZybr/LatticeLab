@@ -50,6 +50,14 @@ jobs:
         with:
           node-version: "24"
 
+      - name: Upgrade LLVM on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco upgrade llvm -y --no-progress
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & "C:\Program Files\LLVM\bin\clang-cl.exe" --version
+
       - uses: xmake-io/github-action-setup-xmake@v1
         with:
           xmake-version: "3.1.1"
@@ -63,7 +71,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-14 g++-14 pkg-config patchelf \
-            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            libdbus-1-dev libgbm-dev \
+            libx11-dev libxcb1-dev libxext-dev libxfixes-dev libxrandr-dev \
+            libxinerama-dev libxcursor-dev libxi-dev libxrender-dev libxss-dev \
             libgl1-mesa-dev libwayland-dev wayland-protocols libxkbcommon-dev
 
       - name: Configure portable build

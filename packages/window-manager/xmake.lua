@@ -2,11 +2,7 @@ includes("../actions")
 
 add_requires("stb")
 add_requires("glfw >=3.4", {configs = {wayland = is_plat("linux")}})
-if is_plat("linux") then
-    add_requires("pkgconfig::sdl3", {alias = "sdl3"})
-else
-    add_requires("libsdl3", {alias = "sdl3"})
-end
+add_requires("libsdl3", {alias = "sdl3"})
 
 -- Header-only window & frame contracts: renderers and GUI depend on this without linking GLFW or WindowManager.core.
 target("WindowManager.api")

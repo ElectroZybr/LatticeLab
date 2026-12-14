@@ -1,6 +1,8 @@
 -- Lattice builds with clang-cl only (TypeName.hpp); packages do not inherit the project toolchain.
 if is_plat("windows") then
     add_requireconfs("**", {configs = {toolchains = "clang-cl"}})
+    -- xmake-repo's python 3.14.3 win64 archive lacks python.exe at root.
+    add_requireconfs("python", "**.python", {version = "3.12.10", override = true})
 end
 
 -- The core: a release or a commit of its main (`xmake lattice-update`, docs/ru/Versioning.md); a
