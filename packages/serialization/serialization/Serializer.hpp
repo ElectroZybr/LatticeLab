@@ -116,11 +116,6 @@ private:
     std::optional<Lattice::Document> document_;
 
     Layer project_, user_;
-    struct StartupBranch {
-        std::string type;
-        std::string name;
-    };
-    std::vector<StartupBranch> declaredStartupBranches_;
     std::unordered_map<Lattice::NodeId, uint64_t> startupBranches_;
     Lattice::Object inactivePackages_;
     bool loaded_ = false;
@@ -240,7 +235,7 @@ private:
     void checkRoot() const;
     static std::filesystem::path resolveProfilePath(const std::optional<std::string>& profile);
     void applyUserLayer(const std::filesystem::path& input, bool allowMissing);
-    void buildStartupBranches(std::span<const StartupBranch> entries, std::string_view onlyPackage = {});
+    void buildPackageBranches(std::string_view onlyPackage);
     void warn(std::string text);
     void retry(const Waiting& waiting);
     void retryWaiting();
@@ -255,6 +250,10 @@ private:
     };
 
     void visit(Lattice::NodeId owner, const Lattice::Object& config, const std::string& keys, const Scope& scope);
+    void applyAliasEntry(Lattice::NodeId owner, const std::string& name, const Lattice::Value& spec,
+                         const std::string& path, const Scope& scope);
+    void applyAliases(Lattice::NodeId owner, const Lattice::Array& entries, const std::string& keys,
+                      const Scope& scope);
     void param(Lattice::NodeId owner, Lattice::ExportId id, const std::string& name, const Lattice::Value& value,
                const std::string& keys, const Scope& scope);
     void instances(Lattice::NodeId owner, Lattice::BlueprintId type, std::string_view key,
@@ -264,10 +263,12 @@ private:
     /// What builds an instance of `key`: the type when it composes, or the one implementation
     /// from the catalog of that name (`Light` → `Graphics::Light`).
     Lattice::BlueprintId buildable(Lattice::BlueprintId type, std::string_view key) const;
-    bool
-    branchOfPackage(Lattice::BlueprintId id) const; // composed by a package: started by [Startup], not by configuration
+    bool branchOfPackage(Lattice::BlueprintId id) const; // composed by a package: started automatically or explicitly
+    bool explicitPackage(Lattice::BlueprintId id) const;
     bool packageRoot(Lattice::BlueprintId id) const;
     bool startupBranch(Lattice::NodeId id) const;
+    bool hasActiveRoot(Lattice::BlueprintId bp, std::string_view name) const;
+    std::vector<std::string> projectExplicitNames(std::string_view pkgId) const;
     void assign(Lattice::ExportId id, const Lattice::Value& value, const std::string& keys, const Scope& scope);
     Lattice::NodeId named(Lattice::NodeId parent, std::string_view name) const;
     Lattice::BlueprintId type(std::string_view name) const;

@@ -15,7 +15,7 @@ const { t } = useLocale("lattice-wgui", "package");
 const { inspectNode } = useInspect();
 const {
   state: packagesState, configuredEnabled, focusPackage, isOverridden,
-  packageById, revertEnabled, runWithDeps, statusLabel,
+  packageById, revertEnabled, statusLabel,
 } = usePackages();
 const panelEl = ref<HTMLElement | null>(null);
 const Selector = "button:not(:disabled), a[href]";
@@ -81,13 +81,7 @@ const depTitle = (id: string): string => { const target = packageById(id); retur
     </header>
     <p v-if="pkg.pendingRestart" class="package-warn">{{ t("pending_restart_detail") }}</p>
     <p v-if="pkg.reason" class="package-alert">{{ pkg.reason }}</p>
-    <div v-if="actionError" class="package-alert">
-      <span>{{ actionError.message }}</span>
-      <div v-if="actionError.canCascade || actionError.canRecursive" class="package-alert-actions">
-        <button v-if="actionError.canCascade" type="button" :disabled="isBusy" @click="runWithDeps(pkg, false)">{{ t("action.disable_cascade") }}</button>
-        <button v-if="actionError.canRecursive" type="button" :disabled="isBusy" @click="runWithDeps(pkg, true)">{{ t("action.enable_recursive") }}</button>
-      </div>
-    </div>
+    <div v-if="actionError" class="package-alert"><span>{{ actionError }}</span></div>
     <p v-if="pkg.description" class="package-desc">{{ pkg.description }}</p>
     <dl class="package-tech">
       <template v-if="pkg.author"><dt>{{ t("field.author") }}</dt><dd>{{ pkg.author }}</dd></template>

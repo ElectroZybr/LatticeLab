@@ -154,6 +154,36 @@ void collectTables(const Object& tree, const std::string& keys, std::unordered_s
     }
 }
 
+std::vector<std::string> collectExplicitNames(const Value& section) {
+    std::vector<std::string> names;
+    if (const auto* obj = asObject(section)) {
+        for (const auto& [name, entry] : *obj)
+            if (!name.empty() && asObject(entry)) names.push_back(name);
+    } else if (section.is<Array>()) {
+        for (const auto& item : section.require<Array>()) {
+            const auto* entry = asObject(item);
+            if (!entry || entry->size() != 1) continue;
+            const auto& [name, fields] = *entry->begin();
+            if (!name.empty() && asObject(fields)) names.push_back(name);
+        }
+    }
+    std::ranges::sort(names);
+    names.erase(std::ranges::unique(names).begin(), names.end());
+    return names;
+}
+
+bool dependsOnExplicit(const PackageManager& packages, const PackageCandidate& cand,
+                       std::unordered_set<std::string>& visiting) {
+    if (!cand.manifest.autoStart && cand.manifest.hasComposition) return true;
+    if (!visiting.insert(cand.manifest.id).second) return false;
+    const bool result = std::ranges::any_of(cand.manifest.dependencies, [&](const auto& dep) {
+        const auto* depCand = packages.findCandidate(dep.id);
+        return depCand && dependsOnExplicit(packages, *depCand, visiting);
+    });
+    visiting.erase(cand.manifest.id);
+    return result;
+}
+
 double number(const Value& value, const std::string& path) {
     if (value.is<int64_t>()) return double(value.require<int64_t>());
     if (value.is<double>()) return value.require<double>();
@@ -416,12 +446,10 @@ void Serializer::changed(ExportId id, ParamChange change) {
             if (clearTableOverridesUnder(found->second.node)) ++baselines_;
         }
     }
-    if (!applying_ && change == ParamChange::Set && !declaredStartupBranches_.empty() && entry->name == "enabled") {
-        const auto& ownerNode = nodes_.registry.require(entry->owner);
-        const auto* pkgBp = ownerNode.type() != InvalidBlueprintId ? nodes_.blueprints.get(ownerNode.type()) : nullptr;
-        if (pkgBp && pkgBp->name == "Package" && saved(id).is<bool>() && saved(id).require<bool>())
-            buildStartupBranches(declaredStartupBranches_, ownerNode.name);
-    }
+    if (!applying_ && (change == ParamChange::Set || change == ParamChange::Follow) &&
+        entry->owner == named(root_, "Packages") && entry->name != "paths" && saved(id).is<bool>() &&
+        saved(id).require<bool>())
+        buildPackageBranches(entry->name);
 }
 
 ExportId Serializer::ownedAction(NodeId node, std::string_view name) const {
@@ -603,6 +631,15 @@ void Serializer::onMutation(const MutationEvent& event) {
     if (!applying_) ++revision_;
 }
 
+bool isSingleKeyObjectArray(const Value& value) {
+    if (!value.is<Array>()) return false;
+    const auto& arr = value.require<Array>();
+    return !arr.empty() && std::ranges::all_of(arr, [](const Value& item) {
+        const auto* obj = asObject(item);
+        return obj && obj->size() == 1 && !obj->begin()->first.empty();
+    });
+}
+
 /// `&name` or `["&name", arg1, ...]`: an alias spec to another export.
 bool parseAliasSpec(const Value& value, std::string& target, std::vector<Value>& boundArgs) {
     boundArgs.clear();
@@ -689,8 +726,11 @@ void Serializer::built() {
         for (const auto id : nodes_.registry.children(root_)) {
             const auto& node = nodes_.registry.require(id);
             if (node.state == NodeState::Active && packageRoot(node.bp) &&
-                nodes_.registry.generation(id) > since.generation)
+                nodes_.registry.generation(id) > since.generation) {
                 startupBranches_.insert_or_assign(id, nodes_.registry.generation(id));
+                if (!node.name.empty() && explicitPackage(node.bp))
+                    declarations_.insert_or_assign(id, nodes_.registry.generation(id));
+            }
         }
         bindNewFileVariants(since);
         retryWaiting();
@@ -759,7 +799,10 @@ void Serializer::loadProject() {
 
 void Serializer::indexVariants(std::vector<std::string>& warnings) {
     const auto branch = [this](std::string_view key) {
-        return type(key) != InvalidBlueprintId || named(root_, key) != InvalidNodeId;
+        if (named(root_, key) != InvalidNodeId) return true;
+        try {
+            return type(key) != InvalidBlueprintId;
+        } catch (const Exception<Blueprints>&) { return false; }
     };
     const auto files = fileSections();
     variants_.index(roots(), io_, branch, files, warnings);
@@ -776,7 +819,7 @@ Variants::FileSections Serializer::fileSections() {
             std::vector<std::string> extensions;
             if (multi) {
                 const auto* fs = static_cast<const FileSet*>(nodes_.query.resolve(id, type));
-                if (!fs || fs->extensions.empty()) continue;
+                if (!fs || fs->extensions.empty() || !fs->autoIndex) continue;
                 extensions = fs->extensions;
             } else {
                 const auto* fv = static_cast<const FileVariants*>(nodes_.query.resolve(id, type));
@@ -1045,7 +1088,16 @@ std::pair<std::string, std::string> Serializer::key(NodeId owner) const {
         size_t matches = 0;
         for (auto id : nodes_.registry.children(node.parent))
             if (nodes_.registry.require(id).name == node.name) ++matches;
-        if (matches == 1 && type(node.name) == InvalidBlueprintId) return {"", node.name};
+        if (matches == 1) {
+            bool typeConflict = false;
+            try {
+                if (const auto t = type(node.name); t != InvalidBlueprintId) {
+                    const auto* bp = nodes_.blueprints.get(t);
+                    typeConflict = bp && !bp->meta.composeSlot;
+                }
+            } catch (const Exception<Blueprints>&) {}
+            if (!typeConflict) return {"", node.name};
+        }
     }
     return {label, node.name};
 }
@@ -1110,6 +1162,16 @@ Object Serializer::layer(NodeId owner) {
             for (auto& [k, v] : tablePatch)
                 if (!config.emplace(k, std::move(v)).second)
                     throw Error("Table row key '{}' collides with a child or parameter", k);
+            if (nodes_.exports.allowsAliases(id) && config.size() >= 2 && tablePatch.empty() && !filled) {
+                Array orderedAliases;
+                for (const auto eid : nodes_.exports.owned(id)) {
+                    if (!nodes_.exports.isAlias(eid)) continue;
+                    const auto ov = overrides_.find(eid);
+                    const auto* e = nodes_.exports.get(eid);
+                    if (ov != overrides_.end() && e) orderedAliases.emplace_back(Object{{e->name, copy(ov->second)}});
+                }
+                if (orderedAliases.size() == config.size()) return Value{std::move(orderedAliases)};
+            }
             return Value{std::move(config)};
         }();
         // A slot under its choice: `slot.Implementation.param`, or the params alone when the
@@ -1144,7 +1206,10 @@ Object Serializer::layer(NodeId owner) {
         if (names.size() < 2) continue;
         auto& value = result.at(type);
         const auto& children = value.require<Object>();
-        if (!std::ranges::all_of(children, [](const auto& child) { return asObject(child.second); })) continue;
+        if (!std::ranges::all_of(children, [](const std::pair<const std::string, Value>& child) {
+                return asObject(child.second) || child.second.is<Array>();
+            }))
+            continue;
         Array ordered;
         ordered.reserve(names.size());
         for (const auto& name : names) ordered.emplace_back(Object{{name, children.at(name)}});
@@ -1680,49 +1745,74 @@ std::filesystem::path Serializer::resolveProfilePath(const std::optional<std::st
     return path;
 }
 
-void Serializer::buildStartupBranches(std::span<const StartupBranch> entries, std::string_view onlyPackage) {
-    if (entries.empty()) return;
-    std::string onlyBpName;
-    if (!onlyPackage.empty()) {
-        if (const auto* cand = nodes_.packages ? nodes_.packages->findCandidate(onlyPackage) : nullptr;
-            cand && cand->compositionBlueprint != InvalidBlueprintId) {
-            onlyBpName = nodes_.blueprints.require(cand->compositionBlueprint).name;
-        }
-    }
-    const auto hasActiveChild = [&](BlueprintId bp, std::string_view name) {
-        for (const auto child : nodes_.registry.children(root_)) {
-            const auto& node = nodes_.registry.require(child);
-            if (node.state != NodeState::Retiring && node.bp == bp && node.name == name) return true;
-        }
-        return false;
-    };
+void Serializer::buildPackageBranches(std::string_view onlyPackage) {
+    if (onlyPackage.empty()) return;
+    const auto* cand = nodes_.packages ? nodes_.packages->findCandidate(onlyPackage) : nullptr;
+    const BlueprintId bp = (cand && cand->compositionBlueprint != InvalidBlueprintId)
+                               ? cand->compositionBlueprint
+                               : nodes_.blueprints.resolve(onlyPackage);
+    if (bp == InvalidBlueprintId) return;
+    const bool autoStart = cand ? cand->manifest.autoStart : true;
+    const std::string bpName = nodes_.blueprints.require(bp).name;
 
+    const Since since{nodes_.registry.lastGeneration(), nodes_.exports.size()};
     std::vector<NodeId> addedNodes;
-    auto batch = nodes_.builder.begin();
-    for (const auto& entry : entries) {
-        if (!onlyPackage.empty() && entry.type != onlyPackage && (onlyBpName.empty() || entry.type != onlyBpName))
-            continue;
-        const BlueprintId bp = nodes_.blueprints.resolve(entry.type);
-        if (bp == InvalidBlueprintId) {
-            if (!onlyPackage.empty()) continue;
-            const auto* cand = nodes_.packages ? nodes_.packages->findCandidate(entry.type) : nullptr;
-            if (cand && (!cand->enabled || cand->status == LoadStatus::Disabled ||
-                         cand->status == LoadStatus::MissingDependency))
-                continue;
-            warn(std::format("Unknown startup blueprint '{}'", entry.type));
-            continue;
+    {
+        ScopedFlag guardApplying{applying_, true};
+        if (autoStart) {
+            if (!hasActiveRoot(bp, "")) addedNodes.push_back(nodes_.builder.add(root_, bp, ""));
+        } else {
+            for (const auto& name : projectExplicitNames(onlyPackage))
+                if (!hasActiveRoot(bp, name)) addedNodes.push_back(nodes_.builder.add(root_, bp, name));
+            const auto checkUserNames = [&](const std::string& key) {
+                if (key.empty()) return;
+                const auto it = inactivePackages_.find(key);
+                if (it == inactivePackages_.end()) return;
+                for (const auto& name : collectExplicitNames(it->second)) {
+                    if (hasActiveRoot(bp, name)) continue;
+                    const NodeId id = nodes_.builder.add(root_, bp, name);
+                    declarations_.insert_or_assign(id, nodes_.registry.generation(id));
+                    addedNodes.push_back(id);
+                }
+            };
+            checkUserNames(std::string(onlyPackage));
+            if (bpName != onlyPackage) checkUserNames(bpName);
         }
-        if (hasActiveChild(bp, entry.name)) continue;
-        addedNodes.push_back(batch.add(root_, bp, entry.name));
     }
     if (addedNodes.empty()) return;
-    batch.commit();
-    if (!onlyPackage.empty()) {
-        for (const NodeId branchId : addedNodes) {
-            for (const NodeId svcNode : nodes_.ops.services(branchId)) {
-                auto* service = nodes_.ops.service(svcNode);
-                if (service && !service->running() && service->launch() == ServiceLaunch::Worker) service->start();
-            }
+
+    for (const NodeId id : addedNodes) {
+        const auto& node = nodes_.registry.require(id);
+        if (node.state == NodeState::Active && packageRoot(node.bp))
+            startupBranches_.emplace(id, nodes_.registry.generation(id));
+    }
+    bindNewFileVariants(since);
+
+    Layer projectSlice, userSlice;
+    projectSlice.project = true;
+    const auto collectConfig = [&](const std::string& key) {
+        if (key.empty()) return;
+        if (const auto it = project_.tree.find(key); it != project_.tree.end() && !projectSlice.tree.contains(key)) {
+            projectSlice.tree.emplace(key, copy(it->second));
+            const std::string prefix = key + ".";
+            for (const auto& [ok, ov] : project_.origins)
+                if (ok == key || ok.starts_with(prefix)) projectSlice.origins.emplace(ok, ov);
+        }
+        if (const auto it = inactivePackages_.find(key); it != inactivePackages_.end()) {
+            userSlice.tree.try_emplace(key, copy(it->second));
+            inactivePackages_.erase(it);
+        }
+    };
+    collectConfig(std::string(onlyPackage));
+    if (bpName != onlyPackage) collectConfig(bpName);
+    if (!projectSlice.tree.empty()) apply(projectSlice, {}, true);
+    remember(since.exports);
+    if (!userSlice.tree.empty()) apply(userSlice, {}, true);
+    seen_ = {nodes_.registry.lastGeneration(), nodes_.exports.size()};
+    for (const NodeId branchId : addedNodes) {
+        for (const NodeId svcNode : nodes_.ops.services(branchId)) {
+            auto* service = nodes_.ops.service(svcNode);
+            if (service && !service->running() && service->launch() == ServiceLaunch::Worker) service->start();
         }
     }
 }
@@ -1764,65 +1854,39 @@ void Serializer::boot(std::optional<std::string> profile) {
     warned_.clear();
     waiting_.clear();
     added_ = false;
-    declaredStartupBranches_.clear();
 
     const std::filesystem::path profilePath = resolveProfilePath(profile);
     std::unordered_map<std::string, bool> packageOverrides;
-    std::vector<StartupBranch> startupEntries;
 
-    const auto readStartupOverrides = [&](const Object& tree, std::string_view origin) {
+    const auto readPackageOverrides = [&](const Object& tree) {
         if (const auto pkgIt = tree.find("Packages"); pkgIt != tree.end()) {
             if (const auto* pkgObj = asObject(pkgIt->second)) {
-                const auto readEnabled = [&](const std::string& pkgId, const Value& pkgCfg) {
-                    const auto* cfgObj = asObject(pkgCfg);
-                    if (!cfgObj) return;
-                    if (const auto enIt = cfgObj->find("enabled"); enIt != cfgObj->end() && enIt->second.is<bool>())
-                        packageOverrides[pkgId] = enIt->second.require<bool>();
-                };
-                for (const auto& [key, val] : *pkgObj) {
-                    if (key == "Package") {
-                        if (const auto* entriesObj = asObject(val))
-                            for (const auto& [pkgId, pkgCfg] : *entriesObj) readEnabled(pkgId, pkgCfg);
-                    } else {
-                        readEnabled(key, val);
-                    }
-                }
+                for (const auto& [pkgId, val] : *pkgObj)
+                    if (val.is<bool>()) packageOverrides[pkgId] = val.require<bool>();
             }
-        }
-        if (const auto startIt = tree.find("Startup"); startIt != tree.end()) {
-            if (const auto* startObj = asObject(startIt->second)) {
-                if (const auto brIt = startObj->find("branches"); brIt != startObj->end() && brIt->second.is<Array>()) {
-                    startupEntries.clear();
-                    for (const auto& item : brIt->second.require<Array>()) {
-                        if (!item.is<std::string>()) continue;
-                        const std::string& full = item.require<std::string>();
-                        const size_t dot = full.rfind('.');
-                        if (dot == std::string::npos) {
-                            if (!full.empty()) startupEntries.push_back({full, {}});
-                        } else {
-                            auto type = full.substr(0, dot);
-                            auto name = full.substr(dot + 1);
-                            if (type.empty() || name.empty())
-                                throw Error("Invalid startup branch '{}' in {}", full, origin);
-                            startupEntries.push_back({std::move(type), std::move(name)});
-                        }
-                    }
-                }
-            }
+        } else if (const auto fsIt = tree.find("FileSet"); fsIt != tree.end()) {
+            if (const auto* fsObj = asObject(fsIt->second))
+                if (const auto nestedIt = fsObj->find("Packages"); nestedIt != fsObj->end())
+                    if (const auto* pkgObj = asObject(nestedIt->second))
+                        for (const auto& [pkgId, val] : *pkgObj)
+                            if (val.is<bool>()) packageOverrides[pkgId] = val.require<bool>();
         }
     };
 
     const auto startupFile = projectDirectory_ / "Startup.toml";
     if (std::filesystem::is_regular_file(startupFile)) {
         const auto doc = io_.read(startupFile);
-        readStartupOverrides(doc.root(), startupFile.string());
+        readPackageOverrides(doc.root());
     }
     const auto projectPackageOverrides = packageOverrides;
+    std::optional<Document> profileDoc;
+    const Object* profileLattice = nullptr;
     if (std::filesystem::is_regular_file(profilePath)) {
-        const auto doc = io_.read(profilePath);
-        if (const auto* section = doc.get("Lattice")) {
-            if (!asObject(*section)) throw Error("'Lattice' must be a table in '{}'", profilePath.string());
-            readStartupOverrides(*asObject(*section), profilePath.string());
+        profileDoc = io_.read(profilePath);
+        if (const auto* section = profileDoc->get("Lattice")) {
+            profileLattice = asObject(*section);
+            if (!profileLattice) throw Error("'Lattice' must be a table in '{}'", profilePath.string());
+            readPackageOverrides(*profileLattice);
         }
     }
 
@@ -1836,10 +1900,56 @@ void Serializer::boot(std::optional<std::string> profile) {
         nodes_.packages->checkCandidates();
         nodes_.packages->loadCandidates();
         nodes_.ops.maintain();
+
+        // Phase 1: auto-start packages that do not depend on explicit packages before indexing project variants,
+        // so Theme/Wgui/CLI/Actions register their FileVariants/FileSet receivers first.
+        auto batch = nodes_.builder.begin();
+        bool anyAdded = false;
+        for (const PackageCandidate* cand : nodes_.packages->queue()) {
+            if (!cand || cand->status != LoadStatus::Loaded || !cand->manifest.hasComposition ||
+                cand->compositionBlueprint == InvalidBlueprintId || !cand->manifest.autoStart)
+                continue;
+            std::unordered_set<std::string> visiting;
+            if (dependsOnExplicit(*nodes_.packages, *cand, visiting)) continue;
+            if (!hasActiveRoot(cand->compositionBlueprint, "")) {
+                batch.add(root_, cand->compositionBlueprint, "");
+                anyAdded = true;
+            }
+        }
+        if (anyAdded) batch.commit();
     }
 
-    declaredStartupBranches_ = std::move(startupEntries);
-    buildStartupBranches(declaredStartupBranches_);
+    // Phase 2: index and compose project variants across all loaded packages + Phase 1 receivers.
+    loadProject();
+    // Package enablement from Startup.toml + profile was already applied before building startup
+    // branches; re-applying project's Packages section here would unload profile-enabled packages
+    // and destroy their startup branches.
+    project_.tree.erase("Packages");
+
+    // Phase 3: build explicit package instances (and any autoStart packages depending on them) in load order.
+    if (nodes_.packages != nullptr) {
+        for (const PackageCandidate* cand : nodes_.packages->queue()) {
+            if (!cand || cand->status != LoadStatus::Loaded || !cand->manifest.hasComposition ||
+                cand->compositionBlueprint == InvalidBlueprintId)
+                continue;
+            const BlueprintId bp = cand->compositionBlueprint;
+            if (cand->manifest.autoStart) {
+                if (!hasActiveRoot(bp, "")) nodes_.builder.add(root_, bp, "");
+                continue;
+            }
+            for (const auto& name : projectExplicitNames(cand->manifest.id))
+                if (!hasActiveRoot(bp, name)) nodes_.builder.add(root_, bp, name);
+            if (profileLattice) {
+                if (const auto it = profileLattice->find(cand->manifest.id); it != profileLattice->end()) {
+                    for (const auto& name : collectExplicitNames(it->second)) {
+                        if (hasActiveRoot(bp, name)) continue;
+                        const NodeId id = nodes_.builder.add(root_, bp, name);
+                        declarations_.insert_or_assign(id, nodes_.registry.generation(id));
+                    }
+                }
+            }
+        }
+    }
 
     startupBranches_.clear();
     for (const auto id : nodes_.registry.children(root_)) {
@@ -1848,28 +1958,16 @@ void Serializer::boot(std::optional<std::string> profile) {
             startupBranches_.emplace(id, nodes_.registry.generation(id));
     }
 
-    loadProject();
-    // Package enablement from Startup.toml + profile was already applied before building startup
-    // branches; re-applying project's Packages section here would unload profile-enabled packages
-    // and destroy their startup branches.
-    project_.tree.erase("Packages");
     loaded_ = true;
     apply(project_, {}, true);
     remember(0);
     if (!packageOverrides.empty()) {
-        const BlueprintId packagesBp = nodes_.blueprints.find("Packages");
-        NodeId packagesNode =
-            packagesBp != InvalidBlueprintId ? nodes_.registry.find("", root_, packagesBp) : InvalidNodeId;
-        if (packagesNode == InvalidNodeId) packagesNode = named(root_, "Packages");
-        const BlueprintId pkgBp = nodes_.blueprints.find("Package");
-        if (packagesNode != InvalidNodeId && pkgBp != InvalidBlueprintId) {
+        const NodeId packagesNode = named(root_, "Packages");
+        if (packagesNode != InvalidNodeId) {
             for (const auto& [pkgId, _] : packageOverrides) {
-                const NodeId entryNode = nodes_.registry.find(pkgId, packagesNode, pkgBp);
-                if (entryNode == InvalidNodeId) continue;
-                if (const ExportId enabledId = nodes_.exports.find(entryNode, "enabled");
-                    enabledId != InvalidExportId) {
+                if (const ExportId enabledId = nodes_.exports.find(packagesNode, pkgId); enabledId != InvalidExportId) {
                     const auto projIt = projectPackageOverrides.find(pkgId);
-                    const bool projectDefault = projIt != projectPackageOverrides.end() ? projIt->second : true;
+                    const bool projectDefault = projIt != projectPackageOverrides.end() ? projIt->second : false;
                     baseline_.insert_or_assign(enabledId, Baseline{Value{projectDefault}, {}});
                 }
             }
@@ -1986,6 +2084,13 @@ bool Serializer::branchOfPackage(BlueprintId id) const {
     return blueprint && blueprint->meta.compose && !blueprint->meta.composeSlot;
 }
 
+bool Serializer::explicitPackage(BlueprintId id) const {
+    if (!nodes_.packages || id == InvalidBlueprintId) return false;
+    for (const auto& [_, cand] : nodes_.packages->candidates())
+        if (cand.compositionBlueprint == id && !cand.manifest.autoStart) return true;
+    return false;
+}
+
 bool Serializer::packageRoot(BlueprintId id) const {
     const auto* blueprint = nodes_.blueprints.get(id);
     return blueprint && std::ranges::any_of(packageCatalogs(), [&](const auto& package) {
@@ -1998,15 +2103,38 @@ bool Serializer::startupBranch(NodeId id) const {
     return found != startupBranches_.end() && found->second == nodes_.registry.generation(id);
 }
 
+bool Serializer::hasActiveRoot(BlueprintId bp, std::string_view name) const {
+    for (const auto child : nodes_.registry.children(root_)) {
+        const auto& node = nodes_.registry.require(child);
+        if (node.state != NodeState::Retiring && node.bp == bp && node.name == name) return true;
+    }
+    return false;
+}
+
+std::vector<std::string> Serializer::projectExplicitNames(std::string_view pkgId) const {
+    std::vector<std::string> names;
+    for (const auto& [_, section] : variants_.sections()) {
+        if (section.keys.size() < 2 || section.keys[0] != pkgId) continue;
+        names.push_back(section.keys[1]);
+    }
+    std::ranges::sort(names);
+    names.erase(std::ranges::unique(names).begin(), names.end());
+    return names;
+}
+
 bool Serializer::member(const std::vector<NodeId>& instances, std::string_view key) const {
-    const auto keyType = type(key);
-    for (auto instance : instances) {
+    for (auto instance : instances)
         if (nodes_.exports.find(instance, key) != InvalidExportId || named(instance, key) != InvalidNodeId) return true;
-        if (keyType != InvalidBlueprintId)
-            for (auto child : nodes_.registry.children(instance))
-                if (isType(child, keyType)) return true;
+    BlueprintId keyType = InvalidBlueprintId;
+    try {
+        keyType = type(key);
+    } catch (const Exception<Blueprints>&) { return false; }
+    if (keyType == InvalidBlueprintId) return false;
+    for (auto instance : instances) {
+        for (auto child : nodes_.registry.children(instance))
+            if (isType(child, keyType)) return true;
         // A catalog type names children to build, even before the first of them exists.
-        if (keyType != InvalidBlueprintId && buildable(keyType, key) != InvalidBlueprintId) return true;
+        if (buildable(keyType, key) != InvalidBlueprintId) return true;
     }
     return false;
 }
@@ -2249,6 +2377,50 @@ std::string Serializer::where(const Scope& scope, const std::string& keys) const
 
 // Application
 
+void Serializer::applyAliasEntry(NodeId owner, const std::string& name, const Value& spec, const std::string& path,
+                                 const Scope& scope) {
+    if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId) {
+        param(owner, id, name, spec, path.size() > name.size() ? path.substr(0, path.size() - name.size() - 1) : "",
+              scope);
+        return;
+    }
+    std::string target;
+    std::vector<Value> boundArgs;
+    if (parseAliasSpec(spec, target, boundArgs)) {
+        const auto result = ExportsView{nodes_}.addAlias(owner, name, target, boundArgs);
+        if (result) {
+            if (!scope.layer.project)
+                if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId)
+                    overrides_.insert_or_assign(id, saved(id));
+        } else if (result.rejection().code == ParamError::Link) {
+            if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId)
+                scope.links.insert_or_assign(id, Waiting{id, copy(spec), path, where(scope, path)});
+        } else {
+            warn(std::format("'{}' not applied{}: {}", path, where(scope, path), result.rejection().message));
+        }
+        return;
+    }
+    warn(std::format("'{}' names no parameter, branch or type{}: skipped", path, where(scope, path)));
+}
+
+void Serializer::applyAliases(NodeId owner, const Array& entries, const std::string& keys, const Scope& scope) {
+    for (const auto& item : entries) {
+        const auto* entry = asObject(item);
+        if (!entry || entry->size() != 1) {
+            warn(std::format("'{}' expected single-key alias entry{}: skipped", keys, where(scope, keys)));
+            continue;
+        }
+        const auto& [name, spec] = *entry->begin();
+        std::string target;
+        std::vector<Value> boundArgs;
+        if (parseAliasSpec(spec, target, boundArgs)) {
+            applyAliasEntry(owner, name, spec, join(keys, name), scope);
+        } else {
+            visit(owner, *entry, keys, scope);
+        }
+    }
+}
+
 void Serializer::visit(NodeId owner, const Object& config, const std::string& keys, const Scope& scope) {
     if (const auto* section = keys.empty() ? nullptr : variants_.find(keys); section && section->sources.size() > 1)
         choice(owner, keys);
@@ -2289,6 +2461,11 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
             }
             if (nodes_.registry.require(child).state == NodeState::Active && value(child, item, path, scope)) continue;
             if (!branch) {
+                if (nodes_.registry.require(child).state == NodeState::Active && item.is<Array>() &&
+                    nodes_.exports.allowsAliases(child)) {
+                    applyAliases(child, item.require<Array>(), path, scope);
+                    continue;
+                }
                 warn(std::format("'{}' is a branch, not a value{}: skipped", path, where(scope, path)));
                 continue;
             }
@@ -2303,14 +2480,16 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
                 if (nodes_.registry.require(id).state == NodeState::Active && isType(id, childType))
                     taken = value(id, item, path, scope) || taken;
             if (taken) continue;
-            if (!scope.layer.project && item.is<Array>() && buildable(childType, name) != InvalidBlueprintId) {
+            if (item.is<Array>() && buildable(childType, name) != InvalidBlueprintId) {
                 Object children;
                 std::vector<std::string> order;
                 for (const auto& declared : item.require<Array>()) {
                     const auto* entry = asObject(declared);
                     if (!entry || entry->size() != 1) break;
                     const auto& [key, fields] = *entry->begin();
-                    if (key.empty() || !asObject(fields) || !children.emplace(key, fields).second) break;
+                    if (key.empty() || (!asObject(fields) && !fields.is<Array>()) ||
+                        !children.emplace(key, fields).second)
+                        break;
                     order.push_back(key);
                 }
                 if (!order.empty() && order.size() == item.require<Array>().size()) {
@@ -2321,8 +2500,8 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
         }
         if (childType == InvalidBlueprintId || !branch) {
             if (owner == root_ && branch &&
-                (name == "Startup" || (nodes_.packages && nodes_.packages->findCandidate(name) &&
-                                       nodes_.packages->findCandidate(name)->status != LoadStatus::Loaded))) {
+                (nodes_.packages && nodes_.packages->findCandidate(name) &&
+                 nodes_.packages->findCandidate(name)->status != LoadStatus::Loaded)) {
                 if (!scope.layer.project && scope.since.generation == 0)
                     inactivePackages_.insert_or_assign(name, copy(item));
                 continue;
@@ -2343,17 +2522,7 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
             std::string target;
             std::vector<Value> boundArgs;
             if (parseAliasSpec(config.at(name), target, boundArgs)) {
-                const auto result = ExportsView{nodes_}.addAlias(owner, name, target, boundArgs);
-                if (result) {
-                    if (!scope.layer.project)
-                        if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId)
-                            overrides_.insert_or_assign(id, saved(id));
-                } else if (result.rejection().code == ParamError::Link) {
-                    if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId)
-                        scope.links.insert_or_assign(id, Waiting{id, copy(config.at(name)), path, where(scope, path)});
-                } else {
-                    warn(std::format("'{}' not applied{}: {}", path, where(scope, path), result.rejection().message));
-                }
+                applyAliasEntry(owner, name, config.at(name), path, scope);
                 continue;
             }
         }
@@ -2480,7 +2649,7 @@ NodeId Serializer::addInstance(NodeId owner, BlueprintId type, std::string_view 
 
 void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key, const Object& config,
                            const std::string& keys, const Scope& scope, std::span<const std::string> order) {
-    const bool startupPackage = owner == root_ && packageRoot(type);
+    const bool startupPackage = owner == root_ && packageRoot(type) && !explicitPackage(type);
     const bool retainInactive = !scope.layer.project && scope.since.generation == 0;
     std::vector<NodeId> all;
     for (auto id : nodes_.registry.children(owner))
@@ -2510,19 +2679,22 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
     Object common;
     std::vector<std::string> names(order.begin(), order.end());
     if (order.empty()) {
+        const bool allTables =
+            !all.empty() && std::ranges::all_of(all, [&](NodeId id) { return table(id) != nullptr; });
         for (const auto& [key, value] : config) {
             const auto existing = [&](NodeId id) { return nodes_.registry.require(id).name == key; };
-            if (asObject(value) && (std::ranges::any_of(all, existing) || !member(all, key)))
+            if ((asObject(value) || (!allTables && isSingleKeyObjectArray(value))) &&
+                (std::ranges::any_of(all, existing) || !member(all, key)))
                 names.push_back(key);
             else
                 common.emplace(key, value);
         }
         std::ranges::sort(names);
     }
-    // A branch of a package comes from [Startup]: with none started, the project layer has nothing to configure and
-    // builds nothing, not even one to try whether a key names an instance.
+    // A branch of a package starts automatically or from explicit root sections: the project layer configures every
+    // instance and builds none, not even one to try whether a key names an instance.
     if (all.empty() && scope.layer.project && branchOfPackage(build)) {
-        if (!names.empty())
+        if (!names.empty() && !explicitPackage(build))
             warn(std::format("'{}' is a key of every {} and no instance exists to take it{}: skipped",
                              join(keys, names.front()), key, where(scope, join(keys, names.front()))));
         return;
@@ -2596,6 +2768,8 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
         }
         if (const auto* own = asObject(value)) {
             if (!this->value(instance, value, path, scope)) visit(instance, *own, path, scope);
+        } else if (value.is<Array>() && nodes_.exports.allowsAliases(instance)) {
+            applyAliases(instance, value.require<Array>(), path, scope);
         }
     }
     if (!order.empty() && !scope.since.generation && !all.empty()) {

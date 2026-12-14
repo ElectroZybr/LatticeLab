@@ -1,25 +1,19 @@
-// Shared ref-counted state and runtime actions for the package list and package details panels.
-import { effectScope, onScopeDispose, shallowReactive, watch, type EffectScope } from "vue";
-import {
-  useAction, useChildExports, useLocale, useNode, useTree,
-  type ChildExportHandle, type NodeId,
-} from "wgui";
+// Shared ref-counted state and staged batch actions for PackagesPanel and PackagePanel.
+import { computed, effectScope, onScopeDispose, shallowReactive, watch, type EffectScope } from "vue";
+import { useAction, useLocale, useNode, useNodeExports, useTree, type ChildExportHandle, type NodeId } from "wgui";
 import { useConfigOverrides } from "./config.ts";
+import { computePackagePlan, applyStagedToggle } from "./packagePlan.ts";
 
 export interface PackageDependency { id: string; requirement?: string; }
 export interface PackageInstance { node: NodeId; path: string; host?: boolean; }
 export interface PackageImplementation { api: string; name: string; }
-
 export interface PackageInfo {
-  id: string;
-  name?: string; version?: string; description?: string; author?: string;
-  license?: string; homepage?: string; path?: string; kernelApi?: string;
+  id: string; name?: string; version?: string; description?: string; author?: string;
+  license?: string; homepage?: string; path?: string; kernelApi?: string; lifecycle?: string;
   status: string; reason?: string; enabled: boolean; hasLibrary?: boolean; pendingRestart?: boolean;
   dependencies?: PackageDependency[]; requiredBy?: string[];
   instances?: PackageInstance[]; implementations?: PackageImplementation[];
 }
-
-export interface PackageActionError { message: string; canCascade: boolean; canRecursive: boolean; }
 
 const errorText = (failure: unknown): string =>
   (typeof failure === "object" && failure !== null && "message" in failure ? String(failure.message) : String(failure));
@@ -27,10 +21,8 @@ const errorText = (failure: unknown): string =>
 export function statusKind(status: string): "active" | "disabled" | "busy" | "error" {
   if (status === "loaded") return "active";
   if (status === "disabled" || status === "non_checked" || status === "valid" || status === "queued") return "disabled";
-  if (status === "unloading") return "busy";
-  return "error";
+  return status === "unloading" ? "busy" : "error";
 }
-
 export function dotClass(status: string): string {
   const kind = statusKind(status);
   return kind === "active" ? "" : kind === "busy" ? "connecting" : kind === "disabled" ? "offline" : "failed";
@@ -40,35 +32,34 @@ function createPackagesStore() {
   const { overrides, revert } = useConfigOverrides();
   const { t } = useLocale("lattice-wgui", "packages");
   const tree = useTree();
-  const host = useNode({ type: "Packages" });
+  const host = useNode({ type: "FileSet", name: "Packages" });
   const listAction = useAction(host, "list");
   const enableAction = useAction(host, "enable");
-  const disableAction = useAction(host, "disable");
+  const unloadAction = useAction(host, "unload");
   const rescanAction = useAction(host, "rescan");
   const showPanel = useAction(useNode({ type: "Workspace" }), "show_panel");
-  const enabledExports = useChildExports(host, { type: "Package" }, "param", "enabled");
+  const hostExports = useNodeExports(host);
 
   const state = shallowReactive({
-    items: [] as PackageInfo[],
-    loading: false,
-    scanning: false,
-    panelError: null as string | null,
-    selectedId: null as string | null,
-    packagesNodeId: null as NodeId | null,
+    items: [] as PackageInfo[], loading: false, scanning: false, applying: false,
+    panelError: null as string | null, selectedId: null as string | null, packagesNodeId: null as NodeId | null,
     enabledParams: new Map<string, ChildExportHandle>() as ReadonlyMap<string, ChildExportHandle>,
-    busy: new Set<string>(),
-    itemErrors: new Map<string, PackageActionError>(),
-    focusRequest: null as { id: string; seq: number } | null,
-    previewRevertId: null as string | null,
+    staged: new Map<string, boolean>(), busy: new Set<string>(), itemErrors: new Map<string, string>(),
+    focusRequest: null as { id: string; seq: number } | null, previewRevertId: null as string | null,
   });
 
-  watch(enabledExports, (map) => { state.enabledParams = map; }, { immediate: true });
+  watch(() => [host.id, hostExports.entries] as const, ([hostId, entries]) => {
+    state.enabledParams = hostId === null ? new Map() : new Map(
+      entries.filter((e) => e.kind === "param" && e.name !== "paths")
+        .map((e) => [e.name, { nodeId: hostId, exportId: e.id, set: (v) => hostExports.set(e.id, v) }]),
+    );
+  }, { immediate: true });
   let latest = 0, focusSeq = 0;
 
-  const statusLabel = (status: string): string => {
-    const known = ["loaded", "disabled", "unloading", "missing_dependency", "incompatible_version", "dependency_cycle", "failed"];
-    return known.includes(status) ? t(`status.${status}`) : status;
-  };
+  const stagedPlan = computed(() => computePackagePlan(state.items, state.staged));
+  const statusLabel = (status: string): string =>
+    (["loaded", "disabled", "unloading", "missing_dependency", "incompatible_version", "dependency_cycle", "failed"].includes(status)
+      ? t(`status.${status}`) : status);
   const packageById = (id: string | null): PackageInfo | null => (id ? state.items.find((pkg) => pkg.id === id) ?? null : null);
   const isOverridden = (id: string): boolean => {
     const entry = state.enabledParams.get(id);
@@ -87,16 +78,15 @@ function createPackagesStore() {
     state.focusRequest = { id, seq: ++focusSeq };
     void showPanel.invoke("package", "details", "").catch(() => {});
   };
+  const setError = (id: string, msg: string | null): void => {
+    const next = new Map(state.itemErrors); msg ? next.set(id, msg) : next.delete(id); state.itemErrors = next;
+  };
 
-  function setBusy(id: string, active: boolean): void {
-    const next = new Set(state.busy);
-    if (active) next.add(id); else next.delete(id);
-    state.busy = next;
-  }
-  function setError(id: string, info: PackageActionError | null): void {
-    const next = new Map(state.itemErrors);
-    if (info) next.set(id, info); else next.delete(id);
-    state.itemErrors = next;
+  function pruneStaged(): void {
+    const byId = new Map(state.items.map((p) => [p.id, p]));
+    const next = new Map(state.staged);
+    for (const [id, want] of next) if (!byId.has(id) || byId.get(id)!.enabled === want) next.delete(id);
+    if (next.size !== state.staged.size) state.staged = next;
   }
 
   async function refreshPackages(): Promise<void> {
@@ -114,51 +104,45 @@ function createPackagesStore() {
       state.items = Array.isArray(list) ? (list as unknown as PackageInfo[]) : [];
       state.panelError = null;
       if (state.selectedId && !state.items.some((pkg) => pkg.id === state.selectedId)) state.selectedId = null;
-    } catch (failure) {
-      if (request === latest) state.panelError = errorText(failure);
-    } finally {
-      if (request === latest) state.loading = false;
-    }
+      pruneStaged();
+    } catch (failure) { if (request === latest) state.panelError = errorText(failure); }
+    finally { if (request === latest) state.loading = false; }
   }
 
-  async function toggleEnabled(pkg: PackageInfo, target: boolean): Promise<void> {
-    setBusy(pkg.id, true); setError(pkg.id, null);
+  function stageToggle(pkg: PackageInfo, target: boolean): void {
+    setError(pkg.id, null);
+    state.staged = applyStagedToggle(state.items, state.staged, pkg, target);
+  }
+  const discardStaged = (): void => { state.staged = new Map(); state.itemErrors = new Map(); };
+
+  async function applyStaged(): Promise<void> {
+    const { toDisable, toEnable } = stagedPlan.value;
+    if ((!toDisable.length && !toEnable.length) || state.applying) return;
+    state.applying = true; state.panelError = null; state.itemErrors = new Map();
     try {
-      const entry = state.enabledParams.get(pkg.id);
-      if (entry) await entry.set(target);
-      else if (target && enableAction.ready) await enableAction.invoke(pkg.id, false);
-      else if (!target && disableAction.ready) await disableAction.invoke(pkg.id, false);
-      await refreshPackages();
-    } catch (failure) {
-      setError(pkg.id, {
-        message: errorText(failure),
-        canCascade: !target && Boolean(pkg.requiredBy?.length) && disableAction.ready,
-        canRecursive: target && Boolean(pkg.dependencies?.length) && enableAction.ready,
-      });
-      selectPackage(pkg.id, { reveal: true });
-    } finally { setBusy(pkg.id, false); }
-  }
-
-  async function runWithDeps(pkg: PackageInfo, enable: boolean): Promise<void> {
-    const action = enable ? enableAction : disableAction;
-    if (!action.ready) return;
-    setBusy(pkg.id, true); setError(pkg.id, null);
-    try { await action.invoke(pkg.id, true); await refreshPackages(); }
-    catch (failure) { setError(pkg.id, { message: errorText(failure), canCascade: false, canRecursive: false }); }
-    finally { setBusy(pkg.id, false); }
+      for (const id of toDisable) {
+        const entry = state.enabledParams.get(id);
+        if (entry) await entry.set(false);
+        else if (unloadAction.ready) await unloadAction.invoke(id, false);
+      }
+      for (const id of toEnable) {
+        const entry = state.enabledParams.get(id);
+        if (entry) await entry.set(true);
+        else if (enableAction.ready) await enableAction.invoke(id, false);
+      }
+      state.staged = new Map();
+    } catch (failure) { state.panelError = errorText(failure); }
+    finally { state.applying = false; await refreshPackages(); }
   }
 
   async function revertEnabled(pkg: PackageInfo): Promise<void> {
     const entry = state.enabledParams.get(pkg.id);
     if (!entry) return;
     if (state.previewRevertId === pkg.id) state.previewRevertId = null;
-    setBusy(pkg.id, true); setError(pkg.id, null);
-    try {
-      await revert(entry.exportId);
-      if (state.previewRevertId === pkg.id) state.previewRevertId = null;
-      await refreshPackages();
-    } catch (failure) { setError(pkg.id, { message: errorText(failure), canCascade: false, canRecursive: false }); }
-    finally { setBusy(pkg.id, false); }
+    const busy = new Set(state.busy); busy.add(pkg.id); state.busy = busy; setError(pkg.id, null);
+    try { await revert(entry.exportId); state.previewRevertId = null; await refreshPackages(); }
+    catch (failure) { setError(pkg.id, errorText(failure)); }
+    finally { const next = new Set(state.busy); next.delete(pkg.id); state.busy = next; }
   }
 
   async function rescanPackages(): Promise<void> {
@@ -170,31 +154,22 @@ function createPackagesStore() {
   }
 
   watch(() => [tree.connected, tree.revision, host.id, listAction.ready], () => { void refreshPackages(); }, { immediate: true });
-
   return {
-    state, statusLabel, packageById, isOverridden, configuredEnabled,
-    selectPackage, focusPackage, refreshPackages, toggleEnabled, runWithDeps, revertEnabled, rescanPackages,
+    state, stagedPlan, statusLabel, packageById, isOverridden, configuredEnabled,
+    selectPackage, focusPackage, refreshPackages, stageToggle, discardStaged, applyStaged, revertEnabled, rescanPackages,
   };
 }
 
 export type PackagesStore = ReturnType<typeof createPackagesStore>;
-
-let activeScope: EffectScope | null = null;
-let activeStore: PackagesStore | null = null;
-let users = 0;
+let activeScope: EffectScope | null = null, activeStore: PackagesStore | null = null, users = 0;
 
 /** Ref-counted packages store shared between `PackagesPanel` and `PackagePanel`. */
 export function usePackages(): PackagesStore {
-  if (!activeStore) {
-    activeScope = effectScope(true);
-    activeStore = activeScope.run(createPackagesStore)!;
-  }
+  if (!activeStore) { activeScope = effectScope(true); activeStore = activeScope.run(createPackagesStore)!; }
   ++users;
   onScopeDispose(() => {
     if (--users > 0) return;
-    activeScope?.stop();
-    activeScope = null;
-    activeStore = null;
+    activeScope?.stop(); activeScope = null; activeStore = null;
   }, true);
   return activeStore;
 }

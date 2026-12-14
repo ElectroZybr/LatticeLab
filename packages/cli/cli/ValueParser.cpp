@@ -195,17 +195,20 @@ Lattice::NodeId resolveTreePath(const Lattice::TreeView& tree, Lattice::NodeId c
                 current = root;
             } else {
                 Lattice::NodeId found = Lattice::InvalidNodeId;
-
-                for (Lattice::NodeId child : tree.children(current)) {
+                const auto children = tree.children(current);
+                for (Lattice::NodeId child : children) {
                     if (tree.label(child) != segment) continue;
-
                     if (found != Lattice::InvalidNodeId) return Lattice::InvalidNodeId;
-
                     found = child;
                 }
-
+                if (found == Lattice::InvalidNodeId) {
+                    for (Lattice::NodeId child : children) {
+                        if (tree.info(child).name != segment) continue;
+                        if (found != Lattice::InvalidNodeId) return Lattice::InvalidNodeId;
+                        found = child;
+                    }
+                }
                 if (found == Lattice::InvalidNodeId) return Lattice::InvalidNodeId;
-
                 current = found;
             }
         }

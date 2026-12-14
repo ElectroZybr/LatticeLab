@@ -41,5 +41,3 @@ extern "C" constinit const Lattice::Package lattice_package{
     .dependencies = {{.id = "Wgui"}, {.id = "Telemetry"}},
     .implementations = implementations,
 };
-
-extern "C" void compose(NodeBuild) {}

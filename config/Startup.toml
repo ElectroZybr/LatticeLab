@@ -1,25 +1,30 @@
-[Packages.Package]
-WindowManager = { enabled = false }
-
-[Startup]
-branches = [
-    "Journal",
-    "Units",
-    "History",
-    "Telemetry",
-    "Theme",
-    "ParamSettings",
-    "Nodes",
-    "Scheduler",
-    "ClassicMD.Universe1",
-    "Graphics.main",
-    "Capture",
-    "Actions",
-    "Wgui",
-    "Journal-wgui",
-    "WindowManager",
-    "CLI",
-    "Nodes-cli",
-    "CLI-wgui",
-    "Checks",
-]
+[Packages]
+Journal = true
+Units = true
+History = true
+Telemetry = true
+Theme = true
+ParamSettings = true
+Nodes = true
+Scheduler = true
+ClassicMD = true
+Graphics = true
+Capture = true
+Actions = true
+CLI = true
+Nodes-cli = true
+Checks = true
+WindowManager = false
+Rgui = false
+Rgui-dock = false
+Lattice-rgui = false
+Graphics-rgui = false
+Journal-rgui = false
+Wgui = true
+CLI-wgui = true
+Graphics-wgui = true
+Journal-wgui = true
+Lattice-wgui = true
+Nodes-wgui = true
+Telemetry-wgui = true
+Terminal-wgui = true

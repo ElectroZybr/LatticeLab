@@ -1,6 +1,9 @@
 [messages]
 title = "Packages"
 pending_restart = "Applies after restart"
+restart_tag = "restart"
+apply = "Apply"
+cancel = "Cancel"
 data_only = "data only"
 missing_node = "Packages node not found in runtime"
 empty = "No matching packages"

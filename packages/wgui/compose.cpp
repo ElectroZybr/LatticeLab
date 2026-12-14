@@ -150,7 +150,18 @@ extern "C" void compose(NodeBuild root) {
     Lattice::exportFileVariants(layoutVariants);
     root.emplace<PanelCatalog>("catalog");
 
-    auto workspace = root.construct<Wgui::Workspace>(bridge);
+    auto& runtime = Lattice::Meta::system(root);
+    const auto parentId = runtime.registry.require(root.id()).parent;
+    auto workspace = root.construct<Wgui::Workspace>(bridge, [&runtime, parentId] {
+        if (const auto quitId = runtime.exports.find(parentId, "quit"); quitId != Lattice::InvalidExportId) {
+            const auto resolved = runtime.exports.resolve(quitId);
+            if (resolved.invoke && resolved.requiredArguments == 0) {
+                Lattice::ActionContext ctx{parentId};
+                resolved.invoke(resolved.object, ctx, {});
+            }
+        }
+    });
+    workspace.onMaintain(&Wgui::Workspace::maintain);
     workspace.param("snap_px", bridge->snapPx).unit("px").setter([view = bridge.get()](int64_t px) {
         return view->setSnapPx(px);
     });
@@ -251,7 +262,7 @@ extern "C" void compose(NodeBuild root) {
             context.emit(Lattice::Value{std::format("Saved {}x{} to {}", saved.width, saved.height, saved.path)});
         },
         {"path", "target", "rect"});
-    workspace.service(&Wgui::Workspace::run, &Wgui::Workspace::requestStop, ServiceLaunch::Host);
+    workspace.service(&Wgui::Workspace::run, &Wgui::Workspace::requestStop, ServiceLaunch::Worker);
 }
 
 // Binds resolve from the input target (the camera controller of a scene shown here), or from this node while there

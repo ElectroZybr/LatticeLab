@@ -33,7 +33,11 @@ fs::path findElectron() {
 }
 }
 
-Workspace::Workspace(Bridge& bridge) : bridge_(bridge) {}
+Workspace::Workspace(Bridge& bridge, std::function<void()> onWindowClosed)
+    : bridge_(bridge), onWindowClosed_(std::move(onWindowClosed)),
+      placementScript_(moduleRoot() / "wgui" / "platform" / "kwin-placement.js") {}
+
+Workspace::~Workspace() = default;
 
 void Workspace::run(const std::function<void()>& idle) {
     if (stopping_) return;
@@ -48,21 +52,15 @@ void Workspace::run(const std::function<void()>& idle) {
                                 {"WGUI_HANDLES", bridge_.handles()},
                                 {"WGUI_WEB", (root / "web").string()},
                                 {"WGUI_ROOT", Platform::applicationDirectory().string()}});
-    const auto placement = Platform::startPlacement(
-        root / "wgui" / "platform" / "kwin-placement.js", electron.pid(),
-        {[this](const std::string& window) { return bridge_.windowBox(window); },
-         [this](const std::string& window, double x, double y) { bridge_.moveWindow(window, x, y); }});
-    // One tick per frame of the fastest open screen, as the window loop of Shell: the runtime, then input and frames.
-    auto next = std::chrono::steady_clock::now();
+    electronPid_.store(electron.pid());
     while (electron.running() && !stopping_) {
         idle();
-        bridge_.frame();
-        if (placement) placement->poll();
-        next = std::max(next + bridge_.period(), std::chrono::steady_clock::now());
-        std::this_thread::sleep_until(next);
+        std::this_thread::sleep_for(Poll);
     }
+    electronPid_.store(0);
     if (!stopping_) {
         if (electron.exitCode() != 0) throw Error("Electron exited with code {}", electron.exitCode());
+        windowClosed_.store(true);
         return;
     }
 
@@ -70,5 +68,24 @@ void Workspace::run(const std::function<void()>& idle) {
     electron.terminate();
     const auto deadline = std::chrono::steady_clock::now() + StopTimeout;
     while (electron.running() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(Poll);
+}
+
+void Workspace::maintain() {
+    if (const int pid = electronPid_.load(); pid > 0) {
+        if (!placement_ || placementPid_ != pid) {
+            placement_.reset();
+            placementPid_ = pid;
+            placement_ = Platform::startPlacement(
+                placementScript_, pid,
+                {[this](const std::string& window) { return bridge_.windowBox(window); },
+                 [this](const std::string& window, double x, double y) { bridge_.moveWindow(window, x, y); }});
+        }
+        if (placement_) placement_->poll();
+    } else if (placement_) {
+        placement_.reset();
+        placementPid_ = 0;
+    }
+    bridge_.frame();
+    if (windowClosed_.exchange(false) && onWindowClosed_) onWindowClosed_();
 }
 }

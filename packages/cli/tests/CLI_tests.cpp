@@ -738,7 +738,7 @@ TEST(CLI_formatsPackageListAndInfo, Lattice::Fixture) {
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
     DLLoader dlLoader;
     PackageManager packages(runtime.nodes, dlLoader);
-    packages.discover(dir);
+    packages.scanDirectory(dir);
     packages.checkCandidates();
     packages.loadCandidates();
     {

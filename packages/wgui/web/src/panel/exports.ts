@@ -179,6 +179,7 @@ export interface NodeExports {
   readonly error: string | null;
   readonly loading: boolean;
   refresh(): Promise<void>;
+  set(id: ExportId, value: LatticeValue): Promise<void>;
 }
 
 /** Live description and watched parameter values of a node, sharing the `useDescription` cache. */
@@ -204,6 +205,7 @@ export function useNodeExports(node: NodeSource, reloadKey?: MaybeRefOrGetter<un
     error: computed(() => current.value?.error.value ?? null),
     loading: computed(() => current.value?.loading.value ?? false),
     refresh: () => current.value?.refresh() ?? Promise.resolve(),
+    set: async (id: ExportId, value: LatticeValue) => { await client.sdk.set(id, value); },
   }) as unknown as NodeExports;
 }
 

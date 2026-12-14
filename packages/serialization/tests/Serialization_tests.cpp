@@ -2052,16 +2052,14 @@ TEST(Serialization_bootProfileAndOverrideValue, Lattice::Fixture) {
     } restoreCwd{previousCwd};
     std::filesystem::current_path(f.directory);
 
-    writeFile(f.directory / "config/Startup.toml", R"toml(
-[Startup]
-branches = ["TestRun.alpha"]
-)toml");
+    const auto testRunBp = nodes.blueprints.resolve("TestRun");
+    const NodeId preAlpha = nodes.builder.add(f.root, testRunBp, "alpha");
+    REQUIRE(preAlpha != InvalidNodeId);
 
     // 1. Short profile name "agent" -> user/agent.yaml; missing file starts clean.
     f.action("boot", std::string("agent"));
     REQUIRE(f.warnings().empty());
 
-    const auto testRunBp = nodes.blueprints.resolve("TestRun");
     const auto settingsBp = nodes.blueprints.id<Settings>();
     const NodeId alpha = nodes.registry.find("alpha", f.root, testRunBp);
     REQUIRE(alpha != InvalidNodeId);
@@ -2097,13 +2095,10 @@ branches = ["TestRun.alpha"]
     CHECK(savedText.find("iterations:") == std::string::npos);
     CHECK(savedText.find("profile:") == std::string::npos);
 
-    // 2. Existing profile overrides Startup.branches cleanly and preserves user settings.
+    // 2. Existing profile builds declared named branches cleanly and preserves user settings.
     const auto customYaml = f.directory / "custom.yaml";
     writeFile(customYaml, R"yaml(
 Lattice:
-  Startup:
-    branches:
-      - TestRun.beta
   TestRun:
     beta:
       settings:
@@ -2123,7 +2118,7 @@ Lattice:
     second.action("save");
     std::ifstream resavedStream(customYaml);
     const std::string resavedText{std::istreambuf_iterator<char>{resavedStream}, {}};
-    CHECK(resavedText.find("TestRun.beta") != std::string::npos);
+    CHECK(resavedText.find("beta:") != std::string::npos);
     CHECK(resavedText.find("dt: 1.25") != std::string::npos);
 }
 
@@ -2138,52 +2133,39 @@ TEST(Serialization_bootDoesNotUnloadProfileEnabledPackage, Lattice::Fixture) {
     } restoreCwd{previousCwd};
     std::filesystem::current_path(f.directory);
 
-    struct TestPackagesRoot {};
-    struct TestPackageEntry { bool enabled = true; };
-    const BlueprintId packagesBp = detail::ensureObject<TestPackagesRoot>(nodes.blueprints, "Packages");
-    const BlueprintId pkgBp = detail::ensureObject<TestPackageEntry>(nodes.blueprints, "Package");
-    const NodeId packagesNode = nodes.factory.emplace(
-        f.root, packagesBp, "",
-        [](void* storage, NodeId, void*) { std::construct_at(static_cast<TestPackagesRoot*>(storage)); }, nullptr,
-        detail::objectOps<TestPackagesRoot>(), false);
-    const NodeId entryNode = nodes.factory.emplace(
-        packagesNode, pkgBp, "TestRun",
-        [](void* storage, NodeId, void*) { std::construct_at(static_cast<TestPackageEntry*>(storage)); }, nullptr,
-        detail::objectOps<TestPackageEntry>(), false);
-    auto* entry = static_cast<TestPackageEntry*>(nodes.factory.resolve(entryNode, pkgBp));
-    REQUIRE(entry != nullptr);
-
     bool disabledDuringBoot = false;
-    NodeBuild{entryNode, nodes}.param("enabled", entry->enabled).setter([&](const bool& value) -> ParamResult {
-        if (!value) disabledDuringBoot = true;
-        entry->enabled = value;
-        return {};
-    });
+    auto packagesSet = NodeBuild{f.root, nodes}.emplace<FileSet>(
+        "Packages", std::vector<std::string>{".so"},
+        [&](const std::filesystem::path&, bool value) {
+            if (!value) disabledDuringBoot = true;
+            return ParamResult{};
+        },
+        false);
+    Lattice::exportFileSet(packagesSet);
+    packagesSet->setSources({{"TestRun", f.directory / "libTestRun.so"}});
+    const NodeId packagesNode = packagesSet.id();
 
     writeFile(f.directory / "config/Startup.toml", R"toml(
-[Packages.Package]
-TestRun = { enabled = false }
-
-[Startup]
-branches = ["TestRun.alpha"]
+[Packages]
+TestRun = false
 )toml");
     writeFile(f.directory / "user/override.yaml", R"yaml(
 Lattice:
   Packages:
-    Package:
-      TestRun:
-        enabled: true
+    TestRun: true
+  TestRun:
+    alpha: {}
 )yaml");
 
     f.action("boot", std::string("override"));
     REQUIRE(f.warnings().empty());
     CHECK(!disabledDuringBoot);
-    CHECK(entry->enabled);
+    CHECK(packagesSet->entries().at("TestRun").enabled);
 
     const NodeId alpha = nodes.registry.find("alpha", f.root, nodes.blueprints.resolve("TestRun"));
     CHECK(alpha != InvalidNodeId);
 
-    const ExportId enabledId = nodes.exports.find(entryNode, "enabled");
+    const ExportId enabledId = nodes.exports.find(packagesNode, "TestRun");
     REQUIRE(enabledId != InvalidExportId);
     auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
     CHECK(serializer.overrides().at("params").require<Object>().contains(std::to_string(enabledId)));
@@ -2191,8 +2173,8 @@ Lattice:
     f.action("save");
     std::ifstream savedStream(f.directory / "user/override.yaml");
     const std::string savedText{std::istreambuf_iterator<char>{savedStream}, {}};
-    CHECK(savedText.find("TestRun:") != std::string::npos);
-    CHECK(savedText.find("enabled: true") != std::string::npos);
+    CHECK(savedText.find("Packages:") != std::string::npos);
+    CHECK(savedText.find("TestRun: true") != std::string::npos);
 }
 
 TEST(Serialization_dynamicAliases, Lattice::Fixture) {
@@ -2259,4 +2241,236 @@ TEST(Serialization_dynamicAliases, Lattice::Fixture) {
     ActionContext reloadedCtx{reloadedMenu.id()};
     ExportsView{reloadedNodes}.invoke(reloadedBump, reloadedCtx);
     CHECK(reloadedInvoked == 5);
+}
+
+TEST(Serialization_orderedAliasesRoundTrip, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const NodeId run = nodes.builder.add(f.root, nodes.blueprints.resolve("TestRun"), "run");
+    auto menu = NodeBuild{run, nodes}.branch("menu");
+    menu.allowAliases();
+    NodeBuild{run, nodes}.action("z_target", [](ActionContext&) {});
+    NodeBuild{run, nodes}.action("a_target", [](ActionContext&) {});
+
+    f.load(tree(Object{
+        {"TestRun",
+         Object{
+             {"run",
+              Object{
+                  {"menu",
+                   Array{
+                       Object{{"z_act", std::string("&/run/z_target")}},
+                       Object{{"a_act", std::string("&/run/a_target")}},
+                       Object{{"m_param", std::string("&/run/settings/dt")}},
+                   }},
+              }},
+         }},
+    }));
+    REQUIRE(f.warnings().empty());
+    auto ownedNames = [](const NodeSystem& ns, NodeId owner) {
+        std::vector<std::string> out;
+        for (ExportId id : ns.exports.owned(owner)) out.emplace_back(ns.exports.get(id)->name);
+        return out;
+    };
+    CHECK((ownedNames(nodes, menu.id()) == std::vector<std::string>{"z_act", "a_act", "m_param"}));
+
+    const auto savedPath = f.directory / "user/ordered_aliases.yaml";
+    f.action("save", savedPath.string());
+
+    SerializerFixture reloaded(project);
+    auto& rn = reloaded.runtime.nodes;
+    const NodeId rr = rn.builder.add(reloaded.root, rn.blueprints.resolve("TestRun"), "run");
+    auto rm = NodeBuild{rr, rn}.branch("menu");
+    rm.allowAliases();
+    NodeBuild{rr, rn}.action("z_target", [](ActionContext&) {});
+    NodeBuild{rr, rn}.action("a_target", [](ActionContext&) {});
+
+    reloaded.action("load", savedPath.string());
+    REQUIRE(reloaded.warnings().empty());
+    CHECK((ownedNames(rn, rm.id()) == std::vector<std::string>{"z_act", "a_act", "m_param"}));
+}
+
+TEST(Serialization_namedRootNodeSurvivesAmbiguousShortBlueprint, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const auto previousCwd = std::filesystem::current_path();
+    struct RestoreCwd {
+        std::filesystem::path path;
+        ~RestoreCwd() { std::filesystem::current_path(path); }
+    } restoreCwd{previousCwd};
+    std::filesystem::current_path(f.directory);
+
+    auto packagesSet = NodeBuild{f.root, nodes}.emplace<FileSet>(
+        "Packages", std::vector<std::string>{".so"}, [](const std::filesystem::path&, bool) { return ParamResult{}; },
+        false);
+    Lattice::exportFileSet(packagesSet);
+    packagesSet->setSources({{"Alpha", f.directory / "libAlpha.so"}});
+
+    // Two distinct packages exporting blueprints with the same short name ("Packages") must not break
+    // variant indexing or serialization for the named Root/Packages FileSet node.
+    f.runtime.blueprints.addComposition("Alpha::Packages", composeRun);
+    f.runtime.blueprints.addComposition("Beta::Packages", composeRun);
+
+    writeFile(f.directory / "config/Startup.toml", R"toml(
+[Packages]
+Alpha = false
+)toml");
+    writeFile(f.directory / "user/override.yaml", R"yaml(
+Lattice:
+  Packages:
+    Alpha: true
+)yaml");
+
+    f.action("boot", std::string("override"));
+    REQUIRE(f.warnings().empty());
+    CHECK(packagesSet->entries().at("Alpha").enabled);
+
+    f.action("save");
+    std::ifstream savedStream(f.directory / "user/override.yaml");
+    const std::string savedText{std::istreambuf_iterator<char>{savedStream}, {}};
+    CHECK(savedText.find("Packages:") != std::string::npos);
+    CHECK(savedText.find("Alpha: true") != std::string::npos);
+}
+
+TEST(Serialization_namedRootNodeDoesNotBreakOnSingleSlotImplementationBlueprint, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    const auto previousCwd = std::filesystem::current_path();
+    struct RestoreCwd {
+        std::filesystem::path path;
+        ~RestoreCwd() { std::filesystem::current_path(path); }
+    } restoreCwd{previousCwd};
+    std::filesystem::current_path(f.directory);
+
+    auto packagesSet = NodeBuild{f.root, nodes}.emplace<FileSet>(
+        "Packages", std::vector<std::string>{".so"}, [](const std::filesystem::path&, bool) { return ParamResult{}; },
+        false);
+    Lattice::exportFileSet(packagesSet);
+    packagesSet->setSources({{"Alpha", f.directory / "libAlpha.so"}});
+
+    // A single slot implementation blueprint sharing short name "Packages" must not cause Serializer::key
+    // to nest FileSet:Packages under `FileSet:\n  Packages:`.
+    f.runtime.blueprints.addImplementation(Lattice::implementation<Backend, composeSlow>("Packages"), "Alpha");
+
+    writeFile(f.directory / "config/Startup.toml", R"toml(
+[Packages]
+Alpha = false
+)toml");
+    writeFile(f.directory / "user/override.yaml", R"yaml(
+Lattice:
+  Packages:
+    Alpha: true
+)yaml");
+
+    f.action("boot", std::string("override"));
+    REQUIRE(f.warnings().empty());
+    f.action("save");
+
+    std::ifstream savedStream(f.directory / "user/override.yaml");
+    const std::string savedText{std::istreambuf_iterator<char>{savedStream}, {}};
+    CHECK(savedText.find("FileSet:") == std::string::npos);
+    CHECK(savedText.find("Packages:") != std::string::npos);
+    CHECK(savedText.find("Alpha: true") != std::string::npos);
+
+    SerializerFixture reloaded(project);
+    reloaded.runtime.blueprints.addImplementation(Lattice::implementation<Backend, composeSlow>("Packages"), "Alpha");
+    auto reloadedSet = NodeBuild{reloaded.root, reloaded.runtime.nodes}.emplace<FileSet>(
+        "Packages", std::vector<std::string>{".so"}, [](const std::filesystem::path&, bool) { return ParamResult{}; },
+        false);
+    Lattice::exportFileSet(reloadedSet);
+    reloadedSet->setSources({{"Alpha", f.directory / "libAlpha.so"}});
+    reloaded.action("boot", std::string("override"));
+    REQUIRE(reloaded.warnings().empty());
+    CHECK(reloadedSet->entries().at("Alpha").enabled);
+}
+
+TEST(Serialization_hotEnableBuildsDeclaredBranchAndAppliesSavedConfig, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.packages = &f.packages;
+    const auto previousCwd = std::filesystem::current_path();
+    struct RestoreCwd {
+        std::filesystem::path path;
+        ~RestoreCwd() { std::filesystem::current_path(path); }
+    } restoreCwd{previousCwd};
+    std::filesystem::current_path(f.directory);
+
+    writeFile(f.directory / "pkgs/HotPkg/package.toml", "id = \"HotPkg\"\nversion = \"1.0.0\"\n");
+    writeFile(f.directory / "pkgs/ImplOnly/package.toml", "id = \"ImplOnly\"\nversion = \"1.0.0\"\n");
+    f.packages.discover(f.directory / "pkgs");
+
+    auto packagesSet = NodeBuild{f.root, nodes}.emplace<FileSet>(
+        "Packages", std::vector<std::string>{".so"},
+        [&](const std::filesystem::path& file, bool on) {
+            if (on && file.filename() == "libHotPkg.so" && nodes.blueprints.find("HotPkg") == InvalidBlueprintId)
+                f.runtime.blueprints.addComposition("HotPkg", composeRun);
+            return ParamResult{};
+        },
+        false);
+    Lattice::exportFileSet(packagesSet);
+    packagesSet->setSources({{"HotPkg", f.directory / "libHotPkg.so"}, {"ImplOnly", f.directory / "libImplOnly.so"}});
+
+    writeFile(f.directory / "config/Startup.toml", R"toml(
+[Packages]
+HotPkg = false
+ImplOnly = false
+)toml");
+    writeFile(f.directory / "user/hot.yaml", R"yaml(
+Lattice:
+  HotPkg:
+    settings:
+      iterations: 42
+)yaml");
+
+    f.action("boot", std::string("hot"));
+    REQUIRE(f.warnings().empty());
+    CHECK(nodes.blueprints.find("HotPkg") == InvalidBlueprintId);
+
+    ExportsView ev{nodes};
+    const ExportId hotToggle = nodes.exports.find(packagesSet.id(), "HotPkg");
+    const ExportId implOnlyToggle = nodes.exports.find(packagesSet.id(), "ImplOnly");
+    REQUIRE(ev.set(ev.resolveExport(hotToggle), Value{true}));
+    REQUIRE(ev.set(ev.resolveExport(implOnlyToggle), Value{true}));
+
+    // Auto-start branch is built on hot-enable and receives retained user config; ImplOnly creates no branch.
+    const BlueprintId hotBp = nodes.blueprints.resolve("HotPkg");
+    REQUIRE(hotBp != InvalidBlueprintId);
+    const NodeId branch = nodes.registry.find("", f.root, hotBp);
+    REQUIRE(branch != InvalidNodeId);
+    const NodeId settings = nodes.registry.find("settings", branch, nodes.blueprints.id<Settings>());
+    REQUIRE(settings != InvalidNodeId);
+    CHECK(ev.value(nodes.exports.find(settings, "iterations")) == Value{int64_t(42)});
+    CHECK(nodes.registry.find("", f.root, nodes.blueprints.find("ImplOnly")) == InvalidNodeId);
+}
+
+TEST(Serialization_bootAutoStartWithoutStartupSection, Lattice::Fixture) {
+    const std::filesystem::path project = LAB_ROOT;
+    SerializerFixture f(project);
+    auto& nodes = f.runtime.nodes;
+    nodes.packages = &f.packages;
+    const auto previousCwd = std::filesystem::current_path();
+    struct RestoreCwd {
+        std::filesystem::path path;
+        ~RestoreCwd() { std::filesystem::current_path(path); }
+    } restoreCwd{previousCwd};
+    std::filesystem::current_path(f.directory);
+
+    writeFile(f.directory / "config/Startup.toml", R"toml(
+[Packages]
+StdIo = true
+Serialization = true
+)toml");
+
+    const BlueprintId stdioBp = nodes.blueprints.resolve("StdIo");
+    REQUIRE(nodes.registry.find("", f.root, stdioBp) == InvalidNodeId);
+
+    f.action("boot", std::string("auto"));
+    REQUIRE(f.warnings().empty());
+
+    // autoStart = true package builds its unnamed root branch solely from [Packages] without [Startup].
+    CHECK(nodes.registry.find("", f.root, stdioBp) != InvalidNodeId);
 }

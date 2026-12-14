@@ -827,6 +827,7 @@ extern "C" constinit const Lattice::Package lattice_package{
     .version = {1, 0, 0},
     .dependencies = {{.id = "Nodes", .min = {1, 0, 0}}},
     .implementations = implementations,
+    .autoStart = false,
 };
 
 // Commands of the simulation thread: every export runs through them, so reads, writes and

@@ -4,25 +4,16 @@
 
 namespace {
 
-auto composeTree(NodeBuild& node) {
+template<class Panel>
+auto composePanel(NodeBuild& node) {
     auto tree = node.tree();
-    return node.construct<LatticeRgui::TreePanel, Rgui::ViewAPI>(tree, node.exports(), tree.root(node.id()));
-}
-
-auto composeInspector(NodeBuild& node) {
-    auto tree = node.tree();
-    return node.construct<LatticeRgui::InspectorPanel, Rgui::ViewAPI>(tree, node.exports(), tree.root(node.id()));
-}
-
-auto composePackages(NodeBuild& node) {
-    auto tree = node.tree();
-    return node.construct<LatticeRgui::PackagesPanel, Rgui::ViewAPI>(tree, node.exports(), tree.root(node.id()));
+    return node.construct<Panel, Rgui::ViewAPI>(tree, node.exports(), tree.root(node.id()));
 }
 
 constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<Rgui::ViewAPI, composeTree>("Tree"),
-    Lattice::implementation<Rgui::ViewAPI, composeInspector>("Inspector"),
-    Lattice::implementation<Rgui::ViewAPI, composePackages>("Packages"),
+    Lattice::implementation<Rgui::ViewAPI, composePanel<LatticeRgui::TreePanel>>("Tree"),
+    Lattice::implementation<Rgui::ViewAPI, composePanel<LatticeRgui::InspectorPanel>>("Inspector"),
+    Lattice::implementation<Rgui::ViewAPI, composePanel<LatticeRgui::PackagesPanel>>("Packages"),
 };
 
 } // namespace
@@ -38,5 +29,3 @@ extern "C" constinit const Lattice::Package lattice_package{
     .dependencies = {{.id = "Rgui"}},
     .implementations = implementations,
 };
-
-extern "C" void compose(NodeBuild) {}

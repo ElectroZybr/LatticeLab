@@ -1,6 +1,9 @@
 [messages]
 title = "Пакеты"
 pending_restart = "Применится после перезапуска"
+restart_tag = "рестарт"
+apply = "Применить"
+cancel = "Отменить"
 data_only = "только данные"
 missing_node = "Узел Packages не найден в runtime"
 empty = "Нет подходящих пакетов"

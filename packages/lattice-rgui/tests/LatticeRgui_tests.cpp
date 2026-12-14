@@ -3,6 +3,7 @@
 #include <RmlUi/Core.h>
 #include <lattice-rgui/Panels.hpp>
 #include <lattice-test/Tests.hpp>
+#include <lattice-tools/FileSet.hpp>
 #include <rgui/RmlRuntime.hpp>
 
 namespace {
@@ -33,6 +34,7 @@ TEST(LatticeRgui_TreeAndInspectorSelectEditAndInvoke, Lattice::Fixture) {
     });
     const auto rguiId = sys.builder.add(root, sys.blueprints.resolve("Rgui"), "");
     const auto simId = sys.builder.add(root, sys.blueprints.resolve("Sim"), "Sim");
+    (void)sys.factory.folder(simId, "Leaf");
     sys.ops.maintain();
 
     struct NullRender final : Rml::RenderInterface {
@@ -65,13 +67,21 @@ TEST(LatticeRgui_TreeAndInspectorSelectEditAndInvoke, Lattice::Fixture) {
 
     treePanel.mount(*doc->GetElementById("tree"), host);
     inspPanel.mount(*doc->GetElementById("insp"), host);
-    CHECK(doc->GetElementById("tree")->QuerySelector(".lt-tree-row") != nullptr);
+    auto* firstTreeRow = doc->GetElementById("tree")->QuerySelector(".lt-tree-row");
+    CHECK(firstTreeRow != nullptr);
+    CHECK(doc->GetElementById("tree")->QuerySelector(".lt-tree-guide .lt-g-h") != nullptr);
+    CHECK(doc->GetElementById("tree")->QuerySelector(".lt-tree-guide .lt-g-v.last") != nullptr);
+    treePanel.update(0.3f);
+    CHECK(doc->GetElementById("tree")->QuerySelector(".lt-tree-row") == firstTreeRow);
 
-    // Select Sim node via /Rgui/selected and verify Inspector renders its params & actions.
+    // Select Sim node via /Rgui/selected and verify Tree + Inspector update synchronously on the same frame (dt=0).
     const auto selId = exports.find(rguiId, "selected");
     REQUIRE(selId != Lattice::InvalidExportId);
     (void)exports.set(exports.resolveExport(selId), Lattice::Value{tree.path(simId)});
-    inspPanel.update(0.2f);
+    treePanel.update(0.0f);
+    CHECK(doc->GetElementById("tree")->QuerySelector(".lt-tree-row") == firstTreeRow);
+    CHECK(doc->GetElementById("tree")->QuerySelector(".lt-tree-row.selected") != nullptr);
+    inspPanel.update(0.0f);
     CHECK(doc->GetElementById("insp")->QuerySelector(".rgui-param-row") != nullptr);
     auto* actBtn = doc->GetElementById("insp")->QuerySelector(".rgui-action-btn");
     REQUIRE(actBtn != nullptr);
@@ -80,6 +90,29 @@ TEST(LatticeRgui_TreeAndInspectorSelectEditAndInvoke, Lattice::Fixture) {
 
     treePanel.unmount();
     inspPanel.unmount();
+
+    // Verify PackagesPanel stages toggles without mutating /Packages until Apply, then applies in order.
+    auto pkgsSet = NodeBuild{root, sys}.emplace<Lattice::FileSet>(
+        "Packages", std::vector<std::string>{".so"},
+        [](const std::filesystem::path&, bool) { return Lattice::ParamResult{}; }, false);
+    Lattice::exportFileSet(pkgsSet);
+    pkgsSet->setSources({{"Alpha", "/pkg/libAlpha.so"}});
+    sys.ops.maintain();
+
+    LatticeRgui::PackagesPanel pkgsPanel(tree, exports, root);
+    pkgsPanel.mount(*doc->GetElementById("tree"), host);
+    auto* pkgRow = doc->GetElementById("tree")->QuerySelector(".lt-pkg-row");
+    REQUIRE(pkgRow != nullptr);
+    auto* sw = pkgRow->QuerySelector(".rgui-switch");
+    REQUIRE(sw != nullptr);
+    sw->DispatchEvent(Rml::EventId::Click, {});
+    CHECK(!pkgsSet->entries().at("Alpha").enabled); // Staged only, not committed yet.
+    auto* applyBtn = doc->GetElementById("tree")->QuerySelector(".lt-pkg-bar .rgui-btn");
+    REQUIRE(applyBtn != nullptr);
+    applyBtn->DispatchEvent(Rml::EventId::Click, {});
+    CHECK(pkgsSet->entries().at("Alpha").enabled);
+    pkgsPanel.unmount();
+
     doc->Close();
     Rml::RemoveContext("lattice-rgui-test");
 }
