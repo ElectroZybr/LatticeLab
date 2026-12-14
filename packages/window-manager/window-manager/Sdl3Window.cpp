@@ -115,7 +115,8 @@ Sdl3Window::Sdl3Window() { createWindow(); }
 void Sdl3Window::createWindow() {
     if (window_) return;
     if (!acquireSdl()) throw Lattice::Exception<Sdl3Window>("Failed to initialize SDL3 video: {}", SDL_GetError());
-    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    SDL_WindowFlags flags =
+        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_TRANSPARENT;
     if (!state_.decorated) flags |= SDL_WINDOW_BORDERLESS;
     if (state_.fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
     if (state_.maximized) flags |= SDL_WINDOW_MAXIMIZED;

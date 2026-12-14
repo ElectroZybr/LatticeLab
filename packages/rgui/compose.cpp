@@ -94,9 +94,17 @@ extern "C" void compose(NodeBuild root) {
     runtime.param("selected", &Rgui::Runtime::selected);
     runtime.param(
         "locale", [](const Rgui::Runtime& self) { return self.locales().current(); },
-        [](Rgui::Runtime& self, const std::string& code) { return self.locales().select(code); });
+        [](Rgui::Runtime& self, const std::string& code) {
+            auto res = self.locales().select(code);
+            if (res.ok()) self.locale = self.locales().current();
+            return res;
+        },
+        [](const Rgui::Runtime& self) { return self.locales().choices(); });
     runtime.action("reload_icons", [](Rgui::Runtime& self) { self.icons().reload(); });
-    runtime.action("reload_locales", [](Rgui::Runtime& self) { self.locales().reload(); });
+    runtime.action("reload_locales", [](Rgui::Runtime& self) {
+        self.locales().reload();
+        self.locale = self.locales().current();
+    });
     runtime.action<std::string, std::optional<std::string>, std::optional<std::string>>(
         "screenshot",
         [](Rgui::Runtime& self, const std::string& path, std::optional<std::string> target,

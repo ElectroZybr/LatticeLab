@@ -107,7 +107,9 @@ public:
 private:
     struct Popup {
         Rml::ObserverPtr<Rml::Element> el;
+        int dp = 0;
         int act = -1;
+        Rml::Element* activeSub = nullptr;
         std::vector<Rml::Element*> rows;
         std::vector<std::function<void()>> onAct, onSub;
         ListenerBag ls;
@@ -132,6 +134,7 @@ private:
     std::vector<std::pair<Rml::ObserverPtr<Rml::Element>, Lattice::NodeId>> barTriggers_;
     std::vector<BarItem> barItems_;
     std::optional<bool> lastMaximized_;
+    bool openByHover_ = false;
     std::vector<Popup> popups_;
     std::vector<ViewAPI*> barV_;
     std::vector<std::pair<int, ViewAPI*>> popV_;

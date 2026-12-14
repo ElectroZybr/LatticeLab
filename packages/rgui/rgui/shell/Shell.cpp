@@ -49,19 +49,51 @@ std::string trMenu(const LocaleCatalog* loc, std::string_view key) {
     return out;
 }
 constexpr std::string_view kIcons =
-    "close:M4 4l8 8M12 4l-8 8|minimize:M3 12h10|maximize:M3 3h10v10H3z|restore:M5 5h8v8H5zM3 11V3h8|menu:M2 4h12M2 "
-    "8h12M2 12h12|new_window:M3 3h10v10H3zM8 5.5v5M5.5 8h5|"
-    "chevron-left:M10 3L5 8l5 5|chevron-right:M6 3l5 5-5 5|chevron-down:M3 6l5 5 5-5|check:M3 8.5l3.5 3.5L13 "
-    "4.5|minus:M3 8h10|"
-    "folder:M2 4h4l2 2h6v7H2z|file:M4 2h5l3 3v9H4zM9 2v3h3|search:M10 10l4 4M7 3a4 4 0 1 0 0 8a4 4 0 0 0 0-8|"
-    "settings:M8 6a2 2 0 1 0 0 4a2 2 0 0 0 0-4M8 2v2M8 12v2M2 8h2M12 8h2|undo:M5 5H2V2M2 5a6 6 0 1 1 1 7|"
-    "redo:M11 5h3V2M14 5a6 6 0 1 0-1 7|reset:M3 8a5 5 0 1 1 1.5 3.5M3 4v4h4|pin:M5 2h6l-1 4 2 2v1H4V8l2-2zM8 9v5|"
-    "save:M3 2h8l2 2v10H3zM5 2v4h5V2M5 14v-4h6v4|"
-    "tree:M3 3h4v3H3zM9 10h4v3H9zM9 4h4v3H9zM5 6v5.5h4M5 5.5h4|"
-    "sliders:M2 4h12M2 8h12M2 12h12M5 2.5v3M11 6.5v3M7 10.5v3|"
-    "package:M8 2l5.5 3v6L8 14l-5.5-3V5zM2.5 5L8 8l5.5-3M8 8v6|"
-    "scene:M8 2l5.5 3v6L8 14l-5.5-3V5zM8 8l5.5-3M8 8v6M8 8L2.5 5|"
-    "journal:M3 3h10v10H3zM5.5 6h5M5.5 8.5h5M5.5 11h3";
+    "close:<path d='M18 6 6 18'/><path d='m6 6 12 12'/>|"
+    "minimize:<path d='M5 12h14'/>|"
+    "maximize:<rect x='5' y='5' width='14' height='14' rx='1.5'/>|"
+    "restore:<rect x='7' y='5' width='12' height='12' rx='1.5'/><path d='M5 9v8.5A1.5 1.5 0 0 0 6.5 19H15'/>|"
+    "menu:<path d='M4 12h16'/><path d='M4 6h16'/><path d='M4 18h16'/>|"
+    "new_window:<rect x='3' y='3' width='18' height='18' rx='2'/><path d='M8 12h8'/><path d='M12 8v8'/>|"
+    "chevron-left:<path d='m15 18-6-6 6-6'/>|"
+    "chevron-right:<path d='m9 18 6-6-6-6'/>|"
+    "chevron-down:<path d='m6 9 6 6 6-6'/>|"
+    "check:<path d='M20 6 9 17l-5-5'/>|"
+    "minus:<path d='M5 12h14'/>|"
+    "plus:<path d='M5 12h14'/><path d='M12 5v14'/>|"
+    "folder:<path d='M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 "
+    "0-2 2v13a2 2 0 0 0 2 2Z'/>|"
+    "file:<path d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/><path d='M14 2v4a2 2 0 0 0 2 2h4'/>|"
+    "search:<path d='m21 21-4.34-4.34'/><circle cx='11' cy='11' r='8'/>|"
+    "settings:<circle cx='12' cy='12' r='3'/><path d='M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 "
+    "2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 "
+    "1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 "
+    "1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 "
+    "1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 "
+    "0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 "
+    "0-1.51 1z'/>|"
+    "undo:<path d='M9 14 4 9l5-5'/><path d='M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11'/>|"
+    "redo:<path d='m15 14 5-5-5-5'/><path d='M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13'/>|"
+    "revert:<path d='M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8'/><path d='M3 3v5h5'/>|"
+    "reset:<path d='M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8'/><path d='M3 3v5h5'/>|"
+    "unlink:<path d='M15 7h2a5 5 0 0 1 0 10h-2m-6 0H7A5 5 0 0 1 7 7h2'/>|"
+    "pin:<path d='M12 17v5'/><path d='M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 "
+    "0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 "
+    "0 1 1 1z'/>|"
+    "save:<path d='M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 "
+    "2-2z'/><path d='M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7'/><path d='M7 3v4a1 1 0 0 0 1 1h7'/>|"
+    "tree:<path d='M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 "
+    "1v5a1 1 0 0 0 1 1Z'/><path d='M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 "
+    "0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z'/><path d='M3 5a2 2 0 0 0 2 2h3'/><path d='M3 3v13a2 2 0 0 0 2 2h3'/>|"
+    "sliders:<path d='M10 5H3'/><path d='M12 19H3'/><path d='M14 3v4'/><path d='M16 17v4'/><path d='M21 12h-9'/><path "
+    "d='M21 19h-5'/><path d='M21 5h-7'/><path d='M8 10v4'/><path d='M8 12H3'/>|"
+    "package:<path d='M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 "
+    "3 8v8a2 2 0 0 0 1 1.73z'/><path d='M12 22V12'/><polyline points='3.29 7 12 12 20.71 7'/><path d='m7.5 4.27 9 "
+    "5.15'/>|"
+    "scene:<path d='M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 "
+    "0l7-4A2 2 0 0 0 21 16Z'/><path d='m3.3 7 8.7 5 8.7-5'/><path d='M12 22V12'/>|"
+    "journal:<path d='M15 12h-5'/><path d='M15 8h-5'/><path d='M19 17V5a2 2 0 0 0-2-2H4'/><path d='M8 21h12a2 2 0 0 0 "
+    "2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3'/>";
 void flatObj(const Object& o, const std::string& p, std::unordered_map<std::string, std::string>& m) {
     for (const auto& [k, v] : o)
         v.is<ObjectPtr>()
@@ -92,11 +124,16 @@ std::vector<ConfigRoot> layeredConfigRoots(std::string_view sub) {
     std::vector<ConfigRoot> out;
     std::error_code ec;
     const auto cwd = fs::current_path(ec);
+    const fs::path srcPkgs = fs::path(RGUI_CONFIG).parent_path().parent_path().parent_path();
+    const bool hasCwdPkgs = fs::is_directory(cwd / "packages", ec);
+    const fs::path pkgsRoot = hasCwdPkgs ? (cwd / "packages") : srcPkgs;
     std::vector<fs::path> pkgs;
-    for (const auto& e : fs::directory_iterator(cwd / "packages", ec))
+    for (const auto& e : fs::directory_iterator(pkgsRoot, ec))
         if (e.is_directory(ec) && fs::is_directory(e.path() / "config" / sub, ec)) pkgs.push_back(e.path());
     std::ranges::sort(pkgs);
     for (const auto& p : pkgs) out.push_back({p / "config" / sub, p.filename().string()});
+    if (!hasCwdPkgs && fs::is_directory(srcPkgs.parent_path() / "config" / sub, ec))
+        out.push_back({srcPkgs.parent_path() / "config" / sub, {}});
     for (const auto& r : {cwd / "config" / sub, cwd / "user" / "config" / sub})
         if (fs::is_directory(r, ec)) out.push_back({r, {}});
     return out;
@@ -105,8 +142,9 @@ void IconCatalog::reload() {
     icons_.clear();
     for (size_t i = 0; i < kIcons.size();) {
         size_t c = kIcons.find(':', i), b = kIcons.find('|', i), e = b == std::string_view::npos ? kIcons.size() : b;
-        auto svg = std::format("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' "
-                               "stroke='currentColor' stroke-width='1.5'><path d='{}'/></svg>",
+        auto svg = std::format("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' "
+                               "stroke='currentColor' stroke-width='2' stroke-linecap='round' "
+                               "stroke-linejoin='round'>{}</svg>",
                                kIcons.substr(c + 1, e - c - 1));
         icons_[std::string(kIcons.substr(i, c - i))] = {false, {}, std::move(svg)};
         i = e + 1;
@@ -192,11 +230,13 @@ El* ensureOverlay(Doc& doc) {
     return ov->SetId("rgui-overlay"), ov;
 }
 glm::vec2 clampToViewport(El& el, float x, float y, float m) {
+    el.SetProperty("left", std::format("{:.0f}px", x)), el.SetProperty("top", std::format("{:.0f}px", y));
     if (auto* doc = el.GetOwnerDocument()) doc->UpdateDocument();
     const auto d = el.GetContext() ? el.GetContext()->GetDimensions() : Rml::Vector2i(1280, 720);
     float cx = std::clamp(x, m, std::max(m, float(d.x) - el.GetOffsetWidth() - m)),
           cy = std::clamp(y, m, std::max(m, float(d.y) - el.GetOffsetHeight() - m));
-    el.SetProperty("left", std::format("{:.0f}px", cx)), el.SetProperty("top", std::format("{:.0f}px", cy));
+    if (std::abs(cx - x) > 0.5f) el.SetProperty("left", std::format("{:.0f}px", cx));
+    if (std::abs(cy - y) > 0.5f) el.SetProperty("top", std::format("{:.0f}px", cy));
     return {cx, cy};
 }
 void FloatingPanel::update(float dt) {
@@ -270,7 +310,19 @@ El* MenuRenderer::addItem(Popup& p, Doc&, std::string_view l, std::string_view i
     if (dis) return row;
     p.rows.push_back(row), p.onAct.push_back(a), p.onSub.push_back(sb);
     if (a) on(p.ls, row, EId::Click, [fn = std::move(a)](Ev&) { fn(); }, false, true);
-    if (sb) on(p.ls, row, EId::Mouseover, [fn = std::move(sb)](Ev&) { fn(); });
+    if (sb)
+        on(p.ls, row, EId::Mouseover, [this, dp = p.dp, row, fn = std::move(sb)](Ev&) {
+            if (dp >= 0 && dp < int(popups_.size()) && popups_[dp].activeSub == row) return;
+            fn();
+            if (dp >= 0 && dp < int(popups_.size())) popups_[dp].activeSub = row;
+        });
+    else if (p.dp >= 0)
+        on(p.ls, row, EId::Mouseover, [this, dp = p.dp](Ev&) {
+            if (dp < int(popups_.size()) && (popups_[dp].activeSub || int(popups_.size()) > dp + 1)) {
+                popups_[dp].activeSub = nullptr;
+                closePopups(dp + 1);
+            }
+        });
     return row;
 }
 std::string MenuRenderer::shortcut(NodeId sc, ExportId id) const {
@@ -326,21 +378,25 @@ void MenuRenderer::popBar(El& dst, NodeId g) {
         on(
             barLs_, btn, EId::Click,
             [this, btn, c](Ev&) {
-                if (isOpen() && openTrig_.get() == btn) return closePopups(0);
+                if (isOpen() && openTrig_.get() == btn) {
+                    if (openByHover_) return void(openByHover_ = false);
+                    return closePopups(0);
+                }
                 openPopup(*btn, c, 0);
+                openByHover_ = false;
             },
             false, true);
         on(barLs_, btn, EId::Mouseover, [this, btn, c](Ev&) {
-            if (isOpen() && openTrig_.get() != btn) openPopup(*btn, c, 0);
+            if (openTrig_.get() != btn) openPopup(*btn, c, 0), openByHover_ = true;
         });
     }
-    Popup tmp{dst.GetObserverPtr()};
+    Popup tmp{dst.GetObserverPtr(), -1};
     for (auto id : sv_.exports.owned(g)) addExp(tmp, *d, g, id, -1);
     for (auto& l : tmp.ls) barLs_.push_back(std::move(l));
 }
 void MenuRenderer::openPopup(El& a, NodeId g, int d) {
     if (auto* doc = a.GetOwnerDocument()) {
-        openGrp(*doc, a.GetAbsoluteLeft(), a.GetAbsoluteTop() + a.GetOffsetHeight() + 2.f, g, d);
+        openGrp(*doc, a.GetAbsoluteLeft(), a.GetAbsoluteTop() + a.GetOffsetHeight(), g, d);
         if (d == 0) {
             if (openTrig_) openTrig_->SetClass("open", false);
             openTrig_ = a.GetObserverPtr();
@@ -350,7 +406,7 @@ void MenuRenderer::openPopup(El& a, NodeId g, int d) {
 }
 void MenuRenderer::openContextMenu(Doc& d, glm::vec2 pos, NodeId g) { openGrp(d, pos.x, pos.y, g, 0); }
 void MenuRenderer::openContextMenu(Doc& d, glm::vec2 pos, std::span<const ContextMenuItem> items) {
-    Popup p{Rgui::mk(*ensureOverlay(d), "div", "rgui-popup")->GetObserverPtr()};
+    Popup p{Rgui::mk(*ensureOverlay(d), "div", "rgui-popup")->GetObserverPtr(), 0};
     for (const auto& it : items) {
         auto fn = [this, cb = it.onSelect] { closePopups(0), cb ? cb() : void(); };
         it.separator ? void(Rgui::mk(*p.el.get(), "div", "rgui-menu-sep"))
@@ -359,7 +415,7 @@ void MenuRenderer::openContextMenu(Doc& d, glm::vec2 pos, std::span<const Contex
     show(d, std::move(p), pos.x, pos.y, 0);
 }
 void MenuRenderer::openGrp(Doc& d, float x, float y, NodeId g, int dp) {
-    Popup pop{Rgui::mk(*ensureOverlay(d), "div", "rgui-popup")->GetObserverPtr()};
+    Popup pop{Rgui::mk(*ensureOverlay(d), "div", "rgui-popup")->GetObserverPtr(), dp};
     for (auto id : sv_.exports.owned(g)) addExp(pop, d, g, id, dp);
     for (auto c : sv_.tree.children(g)) {
         if (auto* v = sv_.resolveView ? sv_.resolveView(c) : nullptr) {
@@ -370,11 +426,18 @@ void MenuRenderer::openGrp(Doc& d, float x, float y, NodeId g, int dp) {
         auto nm = sv_.tree.info(c).name;
         auto sub = [this, idx = pop.rows.size(), c, dp, &d] {
             auto* r = popups_[dp].rows[idx];
+            auto* par = popups_[dp].el.get();
             float vw = float((d.GetContext() ? d.GetContext()->GetDimensions() : Rml::Vector2i(1280, 720)).x),
-                  rx = r->GetAbsoluteLeft() + r->GetOffsetWidth() + 2.f;
-            openGrp(d, rx + 180.f > vw ? r->GetAbsoluteLeft() - 180.f : rx, r->GetAbsoluteTop(), c, dp + 1);
+                  pl = par ? par->GetAbsoluteLeft() : r->GetAbsoluteLeft(),
+                  pr =
+                      par ? par->GetAbsoluteLeft() + par->GetOffsetWidth() : r->GetAbsoluteLeft() + r->GetOffsetWidth();
+            openGrp(d, pr, r->GetAbsoluteTop() - 1.f, c, dp + 1);
+            if (int(popups_.size()) > dp + 1)
+                if (auto* subEl = popups_[dp + 1].el.get(); subEl && pr + subEl->GetOffsetWidth() > vw)
+                    clampToViewport(*subEl, pl - subEl->GetOffsetWidth(), r->GetAbsoluteTop() - 1.f, 0.f);
         };
-        auto* row = addItem(pop, d, trMenu(sv_.locales, nm), nm, {}, sub, sub);
+        auto* row = addItem(pop, d, trMenu(sv_.locales, nm), {}, {}, sub, sub);
+        row->SetAttribute("data-name", nm);
         Rgui::mk(*row, "img", "rgui-icon-mask rgui-menu-chev")->SetAttribute("src", "icon://chevron-right");
     }
     show(d, std::move(pop), x, y, dp);
@@ -383,11 +446,20 @@ void MenuRenderer::addExp(Popup& p, Doc& d, NodeId sc, ExportId id, int dp) {
     const auto* lnk = sv_.exports.link(id);
     auto nm = sv_.exports.name(id);
     std::string lbl = trMenu(sv_.locales, nm);
+    const std::string_view barIcon = dp == -1 ? nm : std::string_view{};
     if (sv_.exports.isAlias(id) && (!lnk || lnk->target == InvalidExportId))
-        return void(addItem(p, d, lbl, nm, {}, {}, {}, true));
+        return void(addItem(p, d, lbl, barIcon, {}, {}, {}, true));
     if (sv_.exports.kind(id) != ExportKind::Action) return addParam(p, d, id, nm, dp);
+    ExportId targetId = id;
+    for (int hop = 0; hop < 16; ++hop) {
+        const auto* targetLink = sv_.exports.link(targetId);
+        if (!targetLink || targetLink->target == InvalidExportId) break;
+        targetId = targetLink->target;
+    }
+    const auto targetName = sv_.exports.name(targetId);
     const std::string keyText = shortcut(sc, id);
-    auto* row = addItem(p, d, lbl, nm, keyText, {}, {});
+    const std::string rightText = (dp >= 0 && keyText.empty() && targetName == "open_panel") ? "+" : keyText;
+    auto* row = addItem(p, d, lbl, barIcon, rightText, {}, {});
     auto rowObs = row->GetObserverPtr();
     on(
         p.ls, row, EId::Click,
@@ -400,24 +472,19 @@ void MenuRenderer::addExp(Popup& p, Doc& d, NodeId sc, ExportId id, int dp) {
         },
         false, true);
     row->SetAttribute("data-name", std::string(nm));
+    if (nm == "close" || targetName == "close") row->SetClass("rgui-menu-close", true);
     if (dp != -1) return;
     if (sv_.icons && sv_.icons->find(nm)) {
         row->SetClass("rgui-bar-icon-only", true);
         row->SetAttribute("title", keyText.empty() ? lbl : lbl + " (" + keyText + ")");
     }
-    ExportId targetId = id;
-    for (int hop = 0; hop < 16; ++hop) {
-        const auto* targetLink = sv_.exports.link(targetId);
-        if (!targetLink || targetLink->target == InvalidExportId) break;
-        targetId = targetLink->target;
-    }
     ExportId countId = InvalidExportId;
     if (const NodeId owner = sv_.exports.owner(targetId); owner != InvalidNodeId)
-        countId = sv_.exports.find(owner, std::string(sv_.exports.name(targetId)) + "Count");
+        countId = sv_.exports.find(owner, std::string(targetName) + "Count");
     Rml::ObserverPtr<El> iconObs;
     if (row->GetNumChildren() > 0 && row->GetChild(0)->GetTagName() == "img")
         iconObs = row->GetChild(0)->GetObserverPtr();
-    const bool isMax = nm == "maximize" || sv_.exports.name(targetId) == "maximize";
+    const bool isMax = nm == "maximize" || targetName == "maximize";
     barItems_.push_back({rowObs, iconObs, countId, isMax});
     sync(false);
 }
@@ -425,39 +492,42 @@ void MenuRenderer::addParam(Popup& p, Doc& d, ExportId id, std::string_view nm, 
     auto val = sv_.exports.value(id);
     auto rules = sv_.exports.rules(id);
     auto lbl = trMenu(sv_.locales, nm);
+    const std::string_view ic = dp == -1 ? nm : std::string_view{};
     if (val && val->is<bool>() && rules.choices.empty()) {
-        auto* row = addItem(p, d, lbl, nm, {}, [this, id] {
+        auto* row = addItem(p, d, lbl, ic, {}, [this, id] {
             if (auto v = sv_.exports.value(id); v && v->is<bool>())
                 (void)sv_.exports.set(sv_.exports.resolveExport(id), Value{!v->get<bool>()});
             closePopups(0);
         });
+        row->SetAttribute("data-name", std::string(nm));
         auto* sw = Rgui::mk(*row, "span", val->get<bool>() ? "rgui-menu-switch checked" : "rgui-menu-switch");
         Rgui::mk(*sw, "span", "rgui-menu-switch-thumb");
     } else if (!rules.choices.empty()) {
         int cIdx = p.el ? p.el->GetNumChildren() : 0;
         auto sub = [this, idx = p.rows.size(), id, ch = rules.choices, dp, anc = p.el, cIdx, &d] {
             auto cur = sv_.exports.value(id).value_or(Value{});
-            Popup sp{Rgui::mk(*ensureOverlay(d), "div", "rgui-popup")->GetObserverPtr()};
+            const int subDp = (dp >= 0 && dp < int(popups_.size())) ? dp + 1 : 0;
+            Popup sp{Rgui::mk(*ensureOverlay(d), "div", "rgui-popup")->GetObserverPtr(), subDp};
             for (const auto& c : ch) {
                 auto pick = [this, id, c] { (void)sv_.exports.set(sv_.exports.resolveExport(id), c), closePopups(0); };
                 const bool active = c.toString() == cur.toString();
                 auto* r = addItem(sp, d, c.toString(), {}, {}, std::move(pick));
-                if (active) {
-                    r->SetClass("checked", true);
-                    Rgui::mk(*r, "img", "rgui-icon-mask rgui-menu-check")
-                        ->SetAttribute("src", sv_.icons ? sv_.icons->sourceFor("check") : "icon://check");
-                }
+                if (active) r->SetClass("checked", true);
             }
             bool inP = dp >= 0 && dp < int(popups_.size());
             El* r = inP ? popups_[dp].rows[idx] : (anc ? anc->GetChild(cIdx) : nullptr);
-            float sx = r ? (inP ? r->GetAbsoluteLeft() + r->GetOffsetWidth() + 2.f : r->GetAbsoluteLeft()) : 0.f;
-            float sy = r ? (inP ? r->GetAbsoluteTop() : r->GetAbsoluteTop() + r->GetOffsetHeight() + 2.f) : 0.f;
-            show(d, std::move(sp), sx, sy, inP ? dp + 1 : 0);
+            El* par = inP ? popups_[dp].el.get() : nullptr;
+            float sx = r ? (inP ? (par ? par->GetAbsoluteLeft() + par->GetOffsetWidth()
+                                       : r->GetAbsoluteLeft() + r->GetOffsetWidth())
+                                : r->GetAbsoluteLeft())
+                         : 0.f;
+            float sy = r ? (inP ? r->GetAbsoluteTop() - 1.f : r->GetAbsoluteTop() + r->GetOffsetHeight()) : 0.f;
+            show(d, std::move(sp), sx, sy, subDp);
         };
-        auto* row = addItem(p, d, lbl, nm, val ? val->toString() : "", sub, dp < 0 ? std::function<void()>{} : sub);
+        auto* row = addItem(p, d, lbl, ic, val ? val->toString() : "", sub, dp < 0 ? std::function<void()>{} : sub);
         Rgui::mk(*row, "img", "rgui-icon-mask rgui-menu-chev")->SetAttribute("src", "icon://chevron-right");
     } else if (val && (val->is<int64_t>() || val->is<double>())) {
-        auto* row = addItem(p, d, lbl, nm, val->toString(), {});
+        auto* row = addItem(p, d, lbl, ic, val->toString(), {});
         auto txt = row->GetLastChild()->GetObserverPtr();
         auto bump = [this, id, rules, txt](double dir) { bumpNum(sv_.exports, id, rules, txt, dir); };
         p.onAct.back() = [bump] { bump(1.); };
@@ -499,7 +569,7 @@ void MenuRenderer::key(int k) {
         std::function(p.onAct[p.act])();
 }
 void MenuRenderer::show(Doc& d, Popup p, float x, float y, int dp) {
-    closePopups(dp), clampToViewport(*p.el.get(), x, y);
+    closePopups(dp), clampToViewport(*p.el.get(), x, y, 0.f);
     if (docLs_.empty()) {
         auto out = [this](Ev& e) {
             auto* tgt = e.GetTargetElement();
@@ -510,14 +580,31 @@ void MenuRenderer::show(Doc& d, Popup p, float x, float y, int dp) {
         };
         on(docLs_, &d, EId::Mousedown, out, true);
         on(docLs_, &d, EId::Keydown, [this](Ev& e) { key(e.GetParameter<int>("key_identifier", 0)); });
+        on(docLs_, &d, EId::Mousemove, [this](Ev& e) {
+            if (!openTrig_ || !openByHover_) return;
+            const float mx = e.GetParameter<float>("mouse_x", -1.f), my = e.GetParameter<float>("mouse_y", -1.f);
+            auto inBox = [&](El* el, float pad) {
+                if (!el) return false;
+                const float l = el->GetAbsoluteLeft(), t = el->GetAbsoluteTop();
+                return mx >= l - pad && mx <= l + el->GetOffsetWidth() + pad && my >= t - pad &&
+                       my <= t + el->GetOffsetHeight() + pad;
+            };
+            if (inBox(openTrig_.get(), 2.f)) return;
+            for (auto& q : popups_)
+                if (inBox(q.el.get(), 4.f)) return;
+            closePopups(0);
+        });
     }
     popups_.push_back(std::move(p));
 }
 void MenuRenderer::closePopups(int dp) {
     if (dp <= 0) {
         docLs_.clear();
+        openByHover_ = false;
         if (openTrig_) openTrig_->SetClass("open", false);
         openTrig_ = nullptr;
+    } else if (dp - 1 < int(popups_.size())) {
+        popups_[dp - 1].activeSub = nullptr;
     }
     std::erase_if(popV_, [&](auto& pv) { return pv.first >= dp && (pv.second->unmount(), true); });
     while (int(popups_.size()) > dp) {

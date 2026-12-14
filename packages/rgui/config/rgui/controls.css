@@ -54,7 +54,7 @@
     padding: 2dp; gap: 2dp; box-sizing: border-box;
 }
 .rgui-seg-item {
-    display: block; flex: 1; text-align: center; line-height: 20dp; padding: 0 6dp; border-radius: 3dp;
+    display: block; flex: 1; text-align: center; line-height: var(--seg-height); padding: 0 6dp; border-radius: 3dp;
     border: 1dp transparent; background-color: transparent;
     font-size: var(--font-size-xs); color: var(--text-secondary); cursor: pointer; white-space: nowrap;
 }
@@ -62,27 +62,34 @@
 .rgui-seg-item.active { background-color: var(--bg-tertiary); border-color: var(--accent-border); color: var(--text); }
 
 select.rgui-select {
-    display: flex; flex-direction: row; align-items: center;
-    width: 100%; height: var(--control-height); padding: 0 8dp; box-sizing: border-box;
-    background-color: var(--surface-control); border: 1dp var(--border); border-radius: var(--radius-sm);
-    color: var(--text); font-size: var(--font-size-sm); cursor: pointer;
+    position: relative; display: block;
+    width: 100%; height: var(--control-height); line-height: var(--control-inner-height); padding: 0 24dp 0 8dp;
+    box-sizing: border-box; background-color: var(--surface-control); border: 1dp var(--border);
+    border-radius: var(--radius-sm); color: var(--text); font-size: var(--font-size-sm); cursor: pointer;
 }
 select.rgui-select:hover { border-color: var(--text-muted); }
 select.rgui-select:focus { border-color: var(--accent); }
-select.rgui-select selectvalue { display: block; flex: 1; overflow: hidden; white-space: nowrap; }
+select.rgui-select selectvalue {
+    display: block; width: 100%; height: var(--control-inner-height); line-height: var(--control-inner-height);
+    overflow: hidden; white-space: nowrap;
+}
 select.rgui-select selectarrow {
-    display: block; width: 5dp; height: 5dp; flex-shrink: 0; margin-left: 6dp; margin-bottom: 3dp;
+    position: absolute; right: 9dp; top: 50%; margin-top: -4dp;
+    display: block; width: 5dp; height: 5dp;
     border-right: 1.5dp var(--text-secondary); border-bottom: 1.5dp var(--text-secondary);
     transform: rotate(45deg);
 }
 select.rgui-select selectbox {
     z-index: 80; background-color: var(--surface-popup); border: 1dp var(--border); border-radius: var(--radius-sm);
-    padding: 3dp; margin-top: 2dp;
+    padding: 0; margin-top: 0; overflow: hidden; filter: drop-shadow(var(--shadow-color) 0dp 6dp 8dp);
 }
 select.rgui-select selectbox option {
-    display: block; padding: 4dp 8dp; border-radius: 3dp; font-size: var(--font-size-sm); color: var(--text); cursor: pointer;
+    display: block; padding: 0 10dp; min-height: var(--list-row-height); line-height: var(--list-row-height);
+    border-radius: 0dp; font-size: var(--font-size); color: var(--text-secondary); cursor: pointer;
 }
-select.rgui-select selectbox option:hover { background-color: var(--bg-hover); }
+select.rgui-select selectbox option:first-child { border-radius: var(--radius-sm) var(--radius-sm) 0dp 0dp; }
+select.rgui-select selectbox option:last-child { border-radius: 0dp 0dp var(--radius-sm) var(--radius-sm); }
+select.rgui-select selectbox option:hover { background-color: var(--bg-hover); color: var(--text); }
 select.rgui-select selectbox option:checked { background-color: var(--accent-drop); color: var(--text); }
 
 .rgui-value-input {
@@ -95,27 +102,29 @@ select.rgui-select selectbox option:checked { background-color: var(--accent-dro
 .rgui-value-input.invalid { border-color: var(--danger); }
 .rgui-number-drag { cursor: ew-resize; }
 .rgui-input {
-    display: block; flex: 1; min-width: 0; height: 100%; box-sizing: border-box;
-    padding: 4dp 0; border-width: 0dp; background-color: transparent; color: var(--text); font-size: var(--font-size-sm);
+    display: block; flex: 1; min-width: 0; height: var(--control-inner-height); line-height: var(--control-inner-height);
+    box-sizing: border-box; padding: 0; border-width: 0dp; background-color: transparent; color: var(--text);
+    caret-color: var(--accent); cursor: text; font-size: var(--font-size-sm);
 }
 .rgui-unit {
-    display: inline-block; flex-shrink: 0; margin-left: 4dp;
+    display: inline-block; flex-shrink: 0; margin-left: 4dp; line-height: var(--control-inner-height);
     font-size: var(--font-size-xs); color: var(--text-muted); pointer-events: none;
 }
 .rgui-readonly {
-    display: block; width: 100%; height: var(--control-height); line-height: var(--control-height); padding: 0 8dp; box-sizing: border-box;
-    background-color: var(--surface-readonly); border: 1dp var(--border-subtle); border-radius: var(--radius-sm);
-    color: var(--text-secondary); font-size: var(--font-size-sm); overflow: hidden; white-space: nowrap;
+    display: block; width: 100%; height: var(--control-height); line-height: var(--control-inner-height); padding: 0 8dp;
+    box-sizing: border-box; background-color: var(--surface-readonly); border: 1dp var(--border-subtle);
+    border-radius: var(--radius-sm); color: var(--text-secondary); caret-color: var(--accent); cursor: text;
+    font-size: var(--font-size-sm); overflow: hidden; white-space: nowrap;
 }
 
 .rgui-slider {
     position: relative; width: 100%; height: var(--control-height); padding: 0 5dp; box-sizing: border-box;
-    background-color: var(--surface-control); border: 1dp var(--border); border-radius: var(--radius-sm);
-    display: flex; align-items: center; cursor: ew-resize;
+    overflow: hidden; background-color: var(--surface-control); border: 1dp var(--border);
+    border-radius: var(--radius-sm); display: flex; align-items: center; cursor: ew-resize;
 }
 .rgui-slider:hover { border-color: var(--text-muted); }
 .rgui-slider-track { width: 100%; height: 100%; position: relative; }
-.rgui-slider-fill { height: 100%; background-color: var(--accent-dim); border-radius: 2dp; }
+.rgui-slider-fill { display: none; }
 .rgui-slider-thumb {
     position: absolute; top: 3dp; bottom: 3dp; width: 10dp; margin-left: -5dp;
     border-radius: 3dp; background-color: var(--accent); pointer-events: none;
@@ -129,9 +138,10 @@ select.rgui-select selectbox option:checked { background-color: var(--accent-dro
 }
 .rgui-color-swatch:hover { border-color: var(--accent); }
 .rgui-color-text {
-    flex: 1; min-width: 0; height: var(--control-height); padding: 4dp 8dp; box-sizing: border-box;
-    background-color: var(--surface-control); border: 1dp var(--border); border-radius: var(--radius-sm);
-    font-family: var(--font-mono); font-size: var(--font-size-sm); color: var(--text);
+    flex: 1; min-width: 0; height: var(--control-height); line-height: var(--control-inner-height); padding: 0 8dp;
+    box-sizing: border-box; background-color: var(--surface-control); border: 1dp var(--border);
+    border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: var(--font-size-sm); color: var(--text);
+    caret-color: var(--accent); cursor: text;
 }
 .rgui-color-text:focus { border-color: var(--accent); }
 .rgui-color-popover {
@@ -154,25 +164,32 @@ select.rgui-select selectbox option:checked { background-color: var(--accent-dro
 
 .rgui-param-row {
     display: flex; flex-direction: row; align-items: center;
-    gap: 12dp; min-height: var(--field-height); padding: 2dp 0;
+    gap: 10dp; min-height: var(--field-height); padding: 2dp 0;
 }
 .rgui-param-name {
-    display: inline-block; width: 38%; flex: 0 0 auto;
-    font-size: var(--font-size); color: var(--text-secondary);
+    display: inline-block; width: 34%; min-width: 78dp; max-width: 128dp; flex: 0 0 auto;
+    line-height: var(--control-height); font-size: var(--font-size); color: var(--text-secondary);
     white-space: nowrap; overflow: hidden;
 }
+.rgui-param-source { color: var(--heading); cursor: pointer; }
+.rgui-param-source:hover { text-decoration: underline; }
 .rgui-param-ctrl { display: flex; flex-direction: row; align-items: center; gap: 4dp; flex: 1; min-width: 0; }
+.rgui-param-action { display: flex; align-items: center; justify-content: center; width: 22dp; height: 22dp; flex-shrink: 0; }
+.rgui-param-unlink, .rgui-param-revert {
+    display: flex; align-items: center; justify-content: center; width: 22dp; height: 22dp; padding: 0;
+    border: 0dp transparent; border-radius: var(--radius-sm); background-color: transparent; cursor: pointer;
+}
+.rgui-param-unlink:hover, .rgui-param-revert:hover { background-color: var(--bg-hover); }
+.rgui-param-unlink .rgui-icon { image-color: var(--heading); }
+.rgui-param-row.broken .rgui-param-unlink .rgui-icon { image-color: var(--danger); }
+.rgui-param-revert .rgui-icon { image-color: var(--warning); }
+.rgui-param-row.linked .rgui-input, .rgui-param-row.linked select.rgui-select,
+.rgui-param-row.linked .rgui-color-text { color: var(--heading); }
+.rgui-param-row.broken .rgui-input, .rgui-param-row.broken .rgui-color-text { color: var(--danger); }
+.rgui-param-row.broken .rgui-value-input, .rgui-param-row.broken .rgui-color-text { border-color: var(--danger); }
 .rgui-range { display: flex; flex-direction: row; align-items: center; gap: 6dp; width: 100%; min-width: 0; }
 .rgui-range .rgui-slider { flex: 1; min-width: 48dp; }
-.rgui-range .rgui-value-input { width: 84dp; flex: 0 0 auto; }
-.rgui-link-chip {
-    display: inline-flex; flex-direction: row; align-items: center; gap: 5dp;
-    height: var(--control-height); padding: 0 8dp; border-radius: var(--radius-sm); box-sizing: border-box;
-    background-color: var(--surface-control); border: 1dp var(--border); color: var(--heading); font-size: var(--font-size-sm);
-}
-.rgui-link-chip.broken { border-color: var(--danger); color: var(--danger); }
-.rgui-link-unlink { display: inline-block; color: var(--text-muted); cursor: pointer; padding: 0 2dp; }
-.rgui-link-unlink:hover { color: var(--text); }
+.rgui-range .rgui-value-input { width: 74dp; flex: 0 0 auto; }
 .rgui-action-btn {
     display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 5dp;
     align-self: flex-start; height: var(--control-height); padding: 0 12dp; border-radius: var(--radius-sm);

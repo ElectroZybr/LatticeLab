@@ -114,7 +114,14 @@ void Surface::attach(const SurfaceHandle& handle) {
         }
         if (caps.formats[i] == WGPUTextureFormat_RGBA8Unorm) state_->format = TextureFormat::RGBA8Unorm;
     }
-    if (caps.alphaModeCount) state_->alpha = caps.alphaModes[0];
+    if (caps.alphaModeCount) {
+        state_->alpha = caps.alphaModes[0];
+        for (size_t i = 0; i < caps.alphaModeCount; ++i)
+            if (caps.alphaModes[i] == WGPUCompositeAlphaMode_Premultiplied) {
+                state_->alpha = caps.alphaModes[i];
+                break;
+            }
+    }
     wgpuSurfaceCapabilitiesFreeMembers(caps);
 
     if (state_->format == TextureFormat::Undefined) {

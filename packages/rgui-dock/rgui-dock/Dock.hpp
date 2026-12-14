@@ -108,6 +108,7 @@ private:
     Rgui::EventScope domEvents_;
     Rgui::EventScope handleEvents_;
     DragState drag_;
+    float lastRootW_ = 0.0f, lastRootH_ = 0.0f;
     std::pair<Lattice::NodeId, uint64_t> pendingTransfer_{Lattice::InvalidNodeId, 0};
 };
 

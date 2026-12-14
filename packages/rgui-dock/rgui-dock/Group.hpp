@@ -32,6 +32,7 @@ struct Group {
     double expandedSpan = 0.0;
     int collapsedSide = -1;
     std::vector<Panel*> panels;
+    const std::vector<Group*>* siblings = nullptr;
 
     std::array<double, 4> sides() const noexcept { return {left, top, right, bottom}; }
     int edgeAxis() const noexcept { return (edge == "left" || edge == "right") ? 0 : 1; }

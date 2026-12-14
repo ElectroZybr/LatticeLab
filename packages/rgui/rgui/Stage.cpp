@@ -52,10 +52,10 @@ Rml::Element* resolveTarget(Rml::ElementDocument& doc, std::string_view target) 
 }
 
 std::optional<WindowEdge> hitTestResizeEdge(float x, float y, float w, float h) noexcept {
-    constexpr float kEdge = 6.0f, kCorner = 12.0f;
+    constexpr float kEdge = 6.0f, kTopEdge = 4.0f, kCorner = 12.0f;
     if (w <= kCorner * 2.0f || h <= kCorner * 2.0f) return std::nullopt;
     const bool l = x >= 0.0f && x<kEdge, r = x> w - kEdge && x <= w;
-    const bool t = y >= 0.0f && y<kEdge, b = y> h - kEdge && y <= h;
+    const bool t = y >= 0.0f && y<kTopEdge, b = y> h - kEdge && y <= h;
     if (!l && !r && !t && !b) return std::nullopt;
     const bool lc = x<kCorner, rc = x> w - kCorner, tc = y<kCorner, bc = y> h - kCorner;
     if ((l && tc) || (t && lc)) return WindowEdge::TopLeft;
@@ -183,6 +183,7 @@ void Stage::setHeader(bool enabled) {
 }
 void Stage::setBar(Lattice::NodeId barGroup) {
     barGroup_ = barGroup;
+    appliedLocaleRev_ = runtime_ ? runtime_->locales().revision() : 0;
     headerEvents_.clear();
     if (!headerEl_ || !menu_) return;
     if (barGroup_ == Lattice::InvalidNodeId) {
@@ -348,6 +349,14 @@ void Stage::frame(float dt) {
         appliedThemeRev_ = theme.revision();
         pacer_.markDirty();
     }
+    if (runtime_ && barGroup_ != Lattice::InvalidNodeId && appliedLocaleRev_ != runtime_->locales().revision())
+        setBar(barGroup_);
+    const bool frameless = !window_.decorated() && !window_.maximized() && !window_.fullscreen();
+    if (frameless != frameless_) {
+        frameless_ = frameless;
+        if (document_) document_->SetClass("rgui-frameless", frameless_);
+        pacer_.markDirty();
+    }
     if (content_) content_->update(dt);
     if (menu_ && menu_->sync(window_.maximized())) pacer_.markDirty();
     const uint64_t texRev = textureRevision_ ? *textureRevision_ : 0u;
@@ -365,8 +374,8 @@ void Stage::frame(float dt) {
         return;
     }
     try {
-        renderer_.renderFrame(surface_.view(), surface_.format(), width_, height_, *context_,
-                              theme.tokens().clearColor);
+        const auto clearColor = frameless_ ? std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f} : theme.tokens().clearColor;
+        renderer_.renderFrame(surface_.view(), surface_.format(), width_, height_, *context_, clearColor);
         surface_.present();
         pacer_.recordRendered(tickMs, msSince(t0), theme.revision(), texRev, context_->GetNextUpdateDelay(),
                               FramePacer::Clock::now());
@@ -379,6 +388,11 @@ void Stage::frame(float dt) {
 void Stage::screenshot(const std::filesystem::path& path, std::optional<std::string_view> target,
                        std::optional<std::string_view> rect) {
     if (!context_ || !document_) throw Lattice::Exception<Stage>("stage document is not ready");
+    const bool frameless = !window_.decorated() && !window_.maximized() && !window_.fullscreen();
+    if (frameless != frameless_) {
+        frameless_ = frameless;
+        document_->SetClass("rgui-frameless", frameless_);
+    }
     if (content_) content_->update(0.0f);
     renderer_.setDpiScale(scale_);
     context_->Update();
@@ -398,7 +412,9 @@ void Stage::screenshot(const std::filesystem::path& path, std::optional<std::str
               w = std::clamp(crop.x + crop.width, x0, int(width_)) - x0,
               h = std::clamp(crop.y + crop.height, y0, int(height_)) - y0;
     if (w <= 0 || h <= 0) throw Lattice::Exception<Stage>("screenshot crop rect is empty");
-    renderer_.captureToFile(*context_, path, {x0, y0, w, h}, activeTheme().tokens().clearColor);
+    const auto clearColor =
+        frameless_ ? std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f} : activeTheme().tokens().clearColor;
+    renderer_.captureToFile(*context_, path, {x0, y0, w, h}, clearColor);
 }
 
 } // namespace Rgui

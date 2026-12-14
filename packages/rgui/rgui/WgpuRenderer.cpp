@@ -44,7 +44,7 @@
 namespace Rgui {
 namespace {
 
-constexpr uint32_t UniformAlign = 256, GradAlign = 512;
+constexpr uint32_t UniformAlign = 256, GradAlign = 512, MsaaSamples = 4;
 enum class StencilMode : uint8_t { Disabled, TestEqual, WriteReplace, IntersectIncr };
 enum class CmdKind : uint8_t { Draw, StencilClear, StencilDraw, Composite, SaveTex, SaveMask, DrawShader };
 enum class FilterKind : uint8_t { Opacity, Blur, DropShadow, ColorMatrix, Mask, Passthrough };
@@ -101,8 +101,55 @@ struct TextureEntry {
     AlphaMode alpha = AlphaMode::Premultiplied;
     bool external = false;
 };
+struct MsaaTex {
+    WGPUTexture tex = nullptr;
+    WGPUTextureView view = nullptr;
+    uint32_t width = 0, height = 0;
+    Wgpu::TextureFormat fmt = Wgpu::TextureFormat::Undefined;
+    MsaaTex() = default;
+    ~MsaaTex() { reset(); }
+    MsaaTex(const MsaaTex&) = delete;
+    MsaaTex& operator=(const MsaaTex&) = delete;
+    MsaaTex(MsaaTex&& o) noexcept
+        : tex(std::exchange(o.tex, nullptr)), view(std::exchange(o.view, nullptr)), width(std::exchange(o.width, 0u)),
+          height(std::exchange(o.height, 0u)), fmt(o.fmt) {}
+    MsaaTex& operator=(MsaaTex&& o) noexcept {
+        if (this != &o) {
+            reset();
+            tex = std::exchange(o.tex, nullptr), view = std::exchange(o.view, nullptr);
+            width = std::exchange(o.width, 0u), height = std::exchange(o.height, 0u), fmt = o.fmt;
+        }
+        return *this;
+    }
+    void reset() noexcept {
+        if (view) wgpuTextureViewRelease(std::exchange(view, nullptr));
+        if (tex) wgpuTextureRelease(std::exchange(tex, nullptr));
+        width = height = 0;
+    }
+    void ensure(Wgpu::Device& dev, uint32_t w, uint32_t h, Wgpu::TextureFormat f, const char* lbl) {
+        if (tex && view && width == w && height == h && fmt == f) return;
+        reset();
+        WGPUTextureDescriptor td{};
+        td.label = Wgpu::nativeString(lbl);
+        td.size = {w, h, 1};
+        td.mipLevelCount = 1;
+        td.sampleCount = MsaaSamples;
+        td.dimension = WGPUTextureDimension_2D;
+        td.format = Wgpu::nativeFormat(f);
+        td.usage = WGPUTextureUsage_RenderAttachment;
+        tex = wgpuDeviceCreateTexture(dev.native(), &td);
+        if (!tex) throw Lattice::Exception<WgpuRenderer>("failed to create MSAA texture '{}'", lbl);
+        view = wgpuTextureCreateView(tex, nullptr);
+        if (!view) {
+            wgpuTextureRelease(std::exchange(tex, nullptr));
+            throw Lattice::Exception<WgpuRenderer>("failed to create MSAA view '{}'", lbl);
+        }
+        width = w, height = h, fmt = f;
+    }
+};
 struct LayerSlot {
-    std::unique_ptr<Wgpu::Texture> color, depthStencil;
+    std::unique_ptr<Wgpu::Texture> color;
+    MsaaTex msaaColor, msaaDepthStencil;
     BindGroupRef bindGroup;
 };
 struct FilterEntry {
@@ -266,9 +313,11 @@ void writeRgbaTex(Wgpu::Device& dev, Wgpu::Texture& tex, uint32_t w, uint32_t h,
     wgpuQueueWriteTexture(dev.queue(), &dst, px, size_t(w) * h * 4, &lo, &ext);
 }
 WGPURenderPassEncoder beginColorPass(Wgpu::CommandList& cmds, WGPUTextureView view, WGPULoadOp load = WGPULoadOp_Clear,
-                                     WGPUColor clear = {}, const WGPURenderPassDepthStencilAttachment* ds = nullptr) {
+                                     WGPUColor clear = {}, const WGPURenderPassDepthStencilAttachment* ds = nullptr,
+                                     WGPUTextureView resolve = nullptr) {
     WGPURenderPassColorAttachment col{.view = view,
                                       .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
+                                      .resolveTarget = resolve,
                                       .loadOp = load,
                                       .storeOp = WGPUStoreOp_Store,
                                       .clearValue = clear};
@@ -351,7 +400,9 @@ void flushRetired(RendererData& s) {
 }
 enum PipeFlags : uint8_t { PfVb = 1, PfBlend = 2, PfColor = 4 };
 void setPipe(RendererData& s, WGPURenderPassEncoder enc, uint64_t key, WGPUPipelineLayout pl, WGPUShaderModule mod,
-             const char* vs, const char* fs, Wgpu::TextureFormat fmt, uint8_t flags, const WGPUDepthStencilState* ds) {
+             const char* vs, const char* fs, Wgpu::TextureFormat fmt, uint8_t flags, const WGPUDepthStencilState* ds,
+             uint32_t samples = 1) {
+    key |= (uint64_t(samples) << 56);
     auto it = s.pipelines.find(key);
     if (it == s.pipelines.end()) {
         static constexpr WGPUVertexAttribute attrs[3]{
@@ -379,7 +430,7 @@ void setPipe(RendererData& s, WGPURenderPassEncoder enc, uint64_t key, WGPUPipel
                                                          .buffers = (flags & PfVb) ? &vb : nullptr},
                                               .primitive = {.topology = WGPUPrimitiveTopology_TriangleList},
                                               .depthStencil = ds,
-                                              .multisample = {.count = 1, .mask = 0xFFFFFFFF},
+                                              .multisample = {.count = samples, .mask = 0xFFFFFFFF},
                                               .fragment = &frag};
         WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(s.device.native(), &pd);
         if (!p) throw Lattice::Exception<WgpuRenderer>("failed to create Rgui pipeline");
@@ -431,10 +482,8 @@ void ensureLayers(RendererData& s, uint32_t count, Wgpu::TextureFormat fmt, uint
     for (uint32_t i = 0; i < count; ++i) {
         auto& sl = s.layerPool[i];
         if (i > 0 || needL0) ensureTex(s, sl.color, sl.bindGroup, w, h, fmt, RtTexUsage, "rgui/layer");
-        if (!sl.depthStencil || sl.depthStencil->width() != w || sl.depthStencil->height() != h)
-            sl.depthStencil = std::make_unique<Wgpu::Texture>(
-                s.device, Wgpu::TextureDesc{w, h, 1, 1, Wgpu::TextureFormat::Depth24PlusStencil8,
-                                            Wgpu::TextureUsage::RenderAttachment, "rgui/ds"});
+        sl.msaaColor.ensure(s.device, w, h, fmt, "rgui/msaa");
+        sl.msaaDepthStencil.ensure(s.device, w, h, Wgpu::TextureFormat::Depth24PlusStencil8, "rgui/ds");
     }
 }
 void ensureScratches(RendererData& s, Wgpu::TextureFormat fmt, uint32_t w, uint32_t h, bool need3) {
@@ -448,23 +497,25 @@ void openLayer(RendererData& s, FrameState& fs, Rml::LayerHandle layer) {
     fs.layerCleared[layer] = true;
     const WGPUColor clr =
         layer ? WGPUColor{} : WGPUColor{fs.clearColor[0], fs.clearColor[1], fs.clearColor[2], fs.clearColor[3]};
-    const WGPURenderPassDepthStencilAttachment ds{.view = s.layerPool[layer].depthStencil->view(),
+    const WGPURenderPassDepthStencilAttachment ds{.view = s.layerPool[layer].msaaDepthStencil.view,
                                                   .depthLoadOp = WGPULoadOp_Clear,
                                                   .depthStoreOp = WGPUStoreOp_Discard,
                                                   .depthClearValue = 1.0f,
                                                   .stencilLoadOp = first ? WGPULoadOp_Clear : WGPULoadOp_Load,
                                                   .stencilStoreOp = WGPUStoreOp_Store};
-    fs.pass = beginColorPass(*fs.cmds, (layer == 0 && !fs.usesLayer0Tex) ? fs.target : s.layerPool[layer].color->view(),
-                             first ? WGPULoadOp_Clear : WGPULoadOp_Load, clr, &ds);
+    WGPUTextureView resolve = (layer == 0 && !fs.usesLayer0Tex) ? fs.target : s.layerPool[layer].color->view();
+    fs.pass = beginColorPass(*fs.cmds, s.layerPool[layer].msaaColor.view, first ? WGPULoadOp_Clear : WGPULoadOp_Load,
+                             clr, &ds, resolve);
     wgpuRenderPassEncoderSetViewport(fs.pass, 0, 0, float(fs.width), float(fs.height), 0, 1);
     fs.activeLayer = layer;
 }
 void drawQuad(RendererData& s, FrameState& fs, WGPURenderPassEncoder p, uint64_t pk, const char* entry, bool blend,
-              WGPUBindGroup srcBg, WGPUBindGroup maskBg, const FilterUniform& uData, const WGPUDepthStencilState* ds) {
+              WGPUBindGroup srcBg, WGPUBindGroup maskBg, const FilterUniform& uData, const WGPUDepthStencilState* ds,
+              uint32_t samples = 1) {
     const uint32_t dyn = uint32_t(fs.filters.size()) * UniformAlign;
     fs.filters.push_back(uData);
     setPipe(s, p, pk, maskBg ? s.filterPipeLayout3 : s.filterPipeLayout2, s.filterShader->native(), "vs_quad", entry,
-            fs.format, PfColor | (blend ? PfBlend : 0), ds);
+            fs.format, PfColor | (blend ? PfBlend : 0), ds, samples);
     wgpuRenderPassEncoderSetBindGroup(p, 0, s.filterUniforms.bindGroup, 1, &dyn);
     wgpuRenderPassEncoderSetBindGroup(p, 1, srcBg, 0, nullptr);
     if (maskBg) wgpuRenderPassEncoderSetBindGroup(p, 2, maskBg, 0, nullptr);
@@ -552,7 +603,7 @@ void execMeshCmd(RendererData& s, FrameState& fs, const RenderCmd& cmd) {
         wgpuRenderPassEncoderSetScissorRect(fs.pass, 0, 0, fs.width, fs.height);
         const WGPUDepthStencilState ds = makeDepthStencil(uint8_t(StencilMode::WriteReplace));
         setPipe(s, fs.pass, 0x2000000ull | uint64_t(fs.format), s.uiPipeLayout, s.uiShader->native(), "vs_fullscreen",
-                "fs_nop", fs.format, 0, &ds);
+                "fs_nop", fs.format, 0, &ds, MsaaSamples);
         const uint32_t dyn0 = 0;
         wgpuRenderPassEncoderSetBindGroup(fs.pass, 0, s.drawUniforms.bindGroup, 1, &dyn0);
         wgpuRenderPassEncoderSetBindGroup(fs.pass, 1, s.whiteTexture->bindGroup, 0, nullptr);
@@ -577,7 +628,7 @@ void execMeshCmd(RendererData& s, FrameState& fs, const RenderCmd& cmd) {
         setPipe(s, fs.pass, 0x5000000ull | (uint64_t(fs.format) << 16) | (uint64_t(k) << 8) | uint64_t(cmd.stencil),
                 s.gradPipeLayout, s.gradShader->native(), "vs_grad",
                 k == GradKind::Radial ? "fs_radial" : (k == GradKind::Conic ? "fs_conic" : "fs_linear"), fs.format,
-                PfVb | PfBlend | PfColor, &ds);
+                PfVb | PfBlend | PfColor, &ds, MsaaSamples);
         wgpuRenderPassEncoderSetBindGroup(fs.pass, 0, s.gradUniforms.bindGroup, 1, &dyn);
     } else {
         AlphaMode alpha = AlphaMode::Premultiplied;
@@ -595,7 +646,7 @@ void execMeshCmd(RendererData& s, FrameState& fs, const RenderCmd& cmd) {
                 0x1000000ull | (uint64_t(fs.format) << 16) | ((stDraw ? 0xFFull : uint64_t(alpha)) << 8) |
                     uint64_t(cmd.stencil),
                 s.uiPipeLayout, s.uiShader->native(), "vs", fsE, fs.format, PfVb | (stDraw ? 0 : (PfBlend | PfColor)),
-                &ds);
+                &ds, MsaaSamples);
         wgpuRenderPassEncoderSetBindGroup(fs.pass, 0, s.drawUniforms.bindGroup, 1, &dyn);
         wgpuRenderPassEncoderSetBindGroup(fs.pass, 1, texBg, 0, nullptr);
     }
@@ -617,7 +668,7 @@ void execFrame(RendererData& s, FrameState& fs) {
                      "fs_copy", cmd.blend == Rml::BlendMode::Blend,
                      (cmd.filters.empty() && cmd.srcLayer != cmd.dstLayer) ? s.layerPool[cmd.srcLayer].bindGroup
                                                                            : s.scratchA.bindGroup,
-                     nullptr, {}, &ds);
+                     nullptr, {}, &ds, MsaaSamples);
         } else if (cmd.kind == CmdKind::SaveTex || cmd.kind == CmdKind::SaveMask) {
             closePass(fs.pass, *fs.cmds);
             execSaveLayer(s, fs, cmd);

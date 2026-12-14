@@ -39,13 +39,23 @@ std::string badgeText(std::string_view label) {
 
 } // namespace
 
-Dock::~Dock() { unmount(); }
+Dock::~Dock() {
+    unmount();
+    for (Group* g : groups_)
+        if (g && g->siblings == &groups_) g->siblings = nullptr;
+}
 
 std::filesystem::path Dock::stylesheet() const {
     return Rgui::resolvePackageConfig("rgui-dock", "rgui-dock", RGUI_DOCK_CONFIG, "dock.css");
 }
 
-void Dock::setGroups(std::vector<Group*> groups) { groups_ = std::move(groups); }
+void Dock::setGroups(std::vector<Group*> groups) {
+    for (Group* g : groups_)
+        if (g && g->siblings == &groups_) g->siblings = nullptr;
+    groups_ = std::move(groups);
+    for (Group* g : groups_)
+        if (g) g->siblings = &groups_;
+}
 
 Rgui::UnderlayRegion Dock::underlayRegion(glm::uvec2 fullSize) const noexcept {
     return computeUnderlayRegion(buildBounds(), fullSize, opaquePanels);
@@ -128,7 +138,9 @@ void Dock::update(float dt) {
             m.collapsed = m.group->collapsed;
             if (m.rootEl) m.rootEl->SetClass("collapsed", m.collapsed);
         }
-        if (geometryChanged()) applyGeometry();
+        const float rw = rootEl_ ? rootEl_->GetClientWidth() : 0.0f;
+        const float rh = rootEl_ ? rootEl_->GetClientHeight() : 0.0f;
+        if (geometryChanged() || std::abs(rw - lastRootW_) > 0.5f || std::abs(rh - lastRootH_) > 0.5f) applyGeometry();
     }
     for (auto& item : mounted_)
         if (item.mountedView && (!item.group || !item.group->collapsed)) item.mountedView->update(dt);
@@ -163,10 +175,16 @@ void Dock::rebuild() {
     if (!activeGroup_ || std::ranges::find(groups_, activeGroup_) == groups_.end()) {
         activeGroup_ = nullptr;
         for (Group* g : groups_)
-            if (g && g->tabs != "title") {
+            if (g && g->name == "workspace") {
                 activeGroup_ = g;
                 break;
             }
+        if (!activeGroup_)
+            for (Group* g : groups_)
+                if (g && g->tabs != "title") {
+                    activeGroup_ = g;
+                    break;
+                }
         if (!activeGroup_ && !groups_.empty()) activeGroup_ = groups_.front();
     }
     for (Group* group : groups_)
@@ -220,6 +238,7 @@ void Dock::buildHeader(Group* group, Rml::Element* groupEl, Panel* active) {
 
 void Dock::addTab(Group* group, Rml::Element* headerEl, Panel* panel, bool isActive) {
     Rml::Element* tabEl = Rgui::mk(*headerEl, "button", isActive ? "dock-tab active" : "dock-tab");
+    Rgui::mk(*tabEl, "span", "dock-tab-ind");
     const std::string label(panel->label());
     tabEl->SetAttribute("title", label);
     const auto icon = panel->view ? panel->view->icon() : std::string_view{};
@@ -348,19 +367,37 @@ void Dock::applyGeometry() {
             if (handles_[i].axis != sp[i].axis) mismatch = true;
         if (mismatch) rebuildHandles();
     }
+    const float rw = rootEl_ ? rootEl_->GetClientWidth() : 0.0f;
+    const float rh = rootEl_ ? rootEl_->GetClientHeight() : 0.0f;
+    lastRootW_ = rw;
+    lastRootH_ = rh;
+    const bool snapDiv = rw > 1.0f && rh > 1.0f;
+    auto px = [](long v) { return std::format("{}px", v); };
     for (size_t i = 0; i < handles_.size() && i < sp.size(); ++i) {
         if (handles_[i].axis != sp[i].axis) continue;
         handles_[i].pos = sp[i].pos;
         handles_[i].start = sp[i].start;
         handles_[i].end = sp[i].end;
-        auto place = [&](Rml::Element* el) {
-            if (!el) return;
-            el->SetProperty(sp[i].axis == 0 ? "left" : "top", pct(sp[i].pos));
-            el->SetProperty(sp[i].axis == 0 ? "top" : "left", pct(sp[i].start));
-            el->SetProperty(sp[i].axis == 0 ? "height" : "width", pct(sp[i].end - sp[i].start));
-        };
-        place(handles_[i].dividerEl);
-        place(handles_[i].element);
+        const bool vert = sp[i].axis == 0;
+        if (auto* d = handles_[i].dividerEl) {
+            if (snapDiv) {
+                const float spanP = vert ? rw : rh, spanA = vert ? rh : rw;
+                const long p0 = std::lround(sp[i].pos * spanP), a0 = std::lround(sp[i].start * spanA),
+                           a1 = std::lround(sp[i].end * spanA);
+                d->SetProperty(vert ? "left" : "top", px(p0));
+                d->SetProperty(vert ? "top" : "left", px(a0));
+                d->SetProperty(vert ? "height" : "width", px(std::max(0l, a1 - a0)));
+            } else {
+                d->SetProperty(vert ? "left" : "top", pct(sp[i].pos));
+                d->SetProperty(vert ? "top" : "left", pct(sp[i].start));
+                d->SetProperty(vert ? "height" : "width", pct(sp[i].end - sp[i].start));
+            }
+        }
+        if (auto* el = handles_[i].element) {
+            el->SetProperty(vert ? "left" : "top", pct(sp[i].pos));
+            el->SetProperty(vert ? "top" : "left", pct(sp[i].start));
+            el->SetProperty(vert ? "height" : "width", pct(sp[i].end - sp[i].start));
+        }
     }
     for (size_t i = 0; i < corners_.size() && i < corners.size(); ++i) {
         corners_[i].x = corners[i].x;

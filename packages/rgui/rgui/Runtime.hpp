@@ -24,6 +24,7 @@ class Runtime final : public ExternalTextureAPI {
 public:
     explicit Runtime(Wgpu::Device& device, Lattice::DocumentIO* io = nullptr)
         : renderer_(device), session_(&renderer_), locales_(io) {
+        locale = locales_.current();
         renderer_.setIconResolver([this](std::string_view name) -> std::optional<std::string> {
             auto src = icons_.sourceFor(name);
             return src.empty() ? std::nullopt : std::optional{std::move(src)};
@@ -50,6 +51,7 @@ public:
     Stage* primaryStage() const noexcept { return stages_.empty() ? nullptr : stages_.front(); }
 
     std::string selected;
+    std::string locale;
 
     Rml::TextureHandle registerTexture(WGPUTextureView view, uint32_t width, uint32_t height,
                                        AlphaMode alpha = AlphaMode::Opaque) override {

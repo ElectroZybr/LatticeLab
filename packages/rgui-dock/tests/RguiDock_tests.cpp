@@ -9,6 +9,7 @@
 
 #include <Lattice/Composition.hpp>
 #include <Lattice/kernel/Context.hpp>
+#include <Lattice/kernel/PackageManager.hpp>
 #include <lattice-test/Tests.hpp>
 #include <rgui-dock/Dock.hpp>
 #include <rgui/EventScope.hpp>
@@ -736,5 +737,44 @@ TEST(RguiDock_UnlinkedTouchingGroupsShareOneSplitterAndDragTogether, Lattice::Fi
     dockPtr->unmount();
     doc->Close();
     Rml::RemoveContext("dock-unlinked-shared-test");
+    lctx.nodes.ops.destroyBranch(rootId);
+}
+
+TEST(RguiDock_ComposedSideSetterClampsToNeighbors, Lattice::Fixture) {
+    DLLoader libraries;
+    Lattice::Context lctx;
+    Lattice::PackageManager packages{lctx.nodes, libraries};
+    const std::filesystem::path appRoot{LAB_ROOT};
+    packages.scanDirectory(appRoot / "packages/nodes");
+    packages.scanDirectory(appRoot / "packages/rgui");
+    packages.scanDirectory(appRoot / "packages/rgui-dock");
+    packages.checkCandidates();
+    REQUIRE(packages.loadCandidates() == 3);
+
+    const Lattice::NodeId rootId = lctx.nodes.factory.folder(Lattice::InvalidNodeId, "root");
+    const auto dockBp = lctx.blueprints.resolve("Rgui-dock::Dock");
+    const auto grpBp = lctx.blueprints.resolve("Rgui-dock::Group");
+
+    const auto dockId = lctx.nodes.builder.add(rootId, dockBp, "dock");
+    const auto navId = lctx.nodes.builder.add(dockId, grpBp, "navigation");
+    const auto wsId = lctx.nodes.builder.add(dockId, grpBp, "workspace");
+    lctx.nodes.ops.maintain();
+
+    ExportsView ex{lctx.nodes};
+    auto setVal = [&](Lattice::NodeId n, std::string_view p, double v) {
+        REQUIRE(ex.set(ex.resolveExport(ex.find(n, p)), Lattice::Value{v}).ok());
+    };
+    REQUIRE(ex.link(ex.find(wsId, "left"), "/dock/navigation/right").ok());
+    setVal(navId, "right", 0.22);
+    setVal(wsId, "right", 0.76);
+
+    // Pushing navigation/right past workspace/right - 0.08 must clamp to 0.68; below +0.08 must clamp to 0.08.
+    setVal(navId, "right", 0.95);
+    CHECK(std::abs(ex.value(ex.find(navId, "right")).value().get<double>() - 0.68) < 1e-6);
+    CHECK(std::abs(ex.value(ex.find(wsId, "left")).value().get<double>() - 0.68) < 1e-6);
+
+    setVal(navId, "right", 0.01);
+    CHECK(std::abs(ex.value(ex.find(navId, "right")).value().get<double>() - 0.08) < 1e-6);
+
     lctx.nodes.ops.destroyBranch(rootId);
 }

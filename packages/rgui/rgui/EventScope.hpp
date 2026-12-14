@@ -53,7 +53,9 @@ private:
         std::function<void(Rml::Event&)> fn;
         Entry(Rml::ObserverPtr<Rml::Element> t, Rml::EventId i, bool c, std::function<void(Rml::Event&)> f)
             : target(std::move(t)), id(i), capture(c), fn(std::move(f)) {}
-        void ProcessEvent(Rml::Event& ev) override { fn(ev); }
+        void ProcessEvent(Rml::Event& ev) override {
+            if (auto f = fn) f(ev);
+        }
     };
     std::vector<std::unique_ptr<Entry>> entries_;
 };

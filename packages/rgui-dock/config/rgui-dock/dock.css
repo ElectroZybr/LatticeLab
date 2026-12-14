@@ -36,21 +36,31 @@
     color: var(--text-secondary); white-space: nowrap; cursor: pointer;
 }
 .dock-tab {
+    position: relative; overflow: hidden;
     display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 6dp;
     height: 100%; padding: 0 10dp; font-size: var(--font-size-sm);
     color: var(--text-muted); background-color: transparent; border: 0dp transparent;
     box-sizing: border-box; cursor: pointer; white-space: nowrap; flex-shrink: 0;
 }
-.dock-edge-top .dock-tab { border-top: 2dp transparent; }
-.dock-edge-bottom .dock-tab { border-bottom: 2dp transparent; }
+.dock-tab-ind { position: absolute; pointer-events: none; background-color: transparent; }
+.dock-edge-top .dock-tab-ind { top: 0dp; left: 0dp; right: 0dp; height: 2dp; }
+.dock-edge-bottom .dock-tab-ind { bottom: 0dp; left: 0dp; right: 0dp; height: 2dp; }
 .dock-edge-left .dock-tab, .dock-edge-right .dock-tab { width: 100%; height: var(--tabs-height); padding: 0; }
-.dock-edge-left .dock-tab { border-left: 2dp transparent; }
-.dock-edge-right .dock-tab { border-right: 2dp transparent; }
+.dock-edge-left .dock-tab-ind { left: 0dp; top: 0dp; bottom: 0dp; width: 2dp; }
+.dock-edge-right .dock-tab-ind { right: 0dp; top: 0dp; bottom: 0dp; width: 2dp; }
 
-.dock-tab:hover { color: var(--text); background-color: var(--bg-hover); border-color: var(--text-secondary); }
-.dock-tab.active { color: var(--text-secondary); background-color: var(--surface-tab-active); border-color: var(--text-muted); }
-.dock-tab.active:hover { color: var(--text); border-color: var(--text-secondary); }
-.dock-group.active-group .dock-tab.active { color: var(--text); border-color: var(--accent); }
+.dock-tabs-standard .dock-header { padding: var(--panel-tab-inset); gap: var(--panel-tab-gap); }
+.dock-edge-top .dock-header { border-radius: var(--panel-header-radius-top); }
+.dock-tabs-standard .dock-tabs { gap: var(--panel-tab-gap); }
+.dock-tabs-standard .dock-tab { border-radius: var(--panel-tab-radius); }
+.dock-tab:hover { color: var(--text); background-color: var(--bg-hover); }
+.dock-tab.active { color: var(--text-secondary); background-color: var(--surface-tab-active); }
+.dock-tab.active:hover { color: var(--text); }
+.dock-tab:hover .dock-tab-ind { background-color: var(--text-secondary); }
+.dock-tab.active .dock-tab-ind { background-color: var(--text-muted); }
+.dock-tab.active:hover .dock-tab-ind { background-color: var(--text-secondary); }
+.dock-group.active-group .dock-tab.active { color: var(--text-secondary); }
+.dock-group.active-group .dock-tab.active .dock-tab-ind { background-color: var(--accent); }
 
 .dock-tabs-segments .dock-header { padding: 3dp 4dp; gap: 2dp; }
 .dock-tabs-segments .dock-tabs { gap: 2dp; }
@@ -58,15 +68,17 @@
     height: 100%; padding: 0 10dp; border-width: 0dp; border-radius: var(--radius-sm);
     background-color: transparent; color: var(--text-muted);
 }
+.dock-tabs-segments .dock-tab-ind { display: none; }
 .dock-tabs-segments .dock-tab:hover { background-color: var(--bg-hover); color: var(--text); }
 .dock-tabs-segments .dock-tab.active { background-color: var(--surface-button); color: var(--text); }
 
 .dock-tabs-title .dock-tab {
     font-size: var(--font-size-xs); font-weight: bold; text-transform: uppercase; letter-spacing: 0.06em;
-    background-color: transparent; border-top-width: 0dp; border-bottom: 2dp transparent;
+    background-color: transparent;
 }
-.dock-tabs-title .dock-tab.active { background-color: transparent; color: var(--text-secondary); border-bottom-color: var(--text-muted); }
-.dock-tabs-title.active-group .dock-tab.active { color: var(--text); border-bottom-color: var(--accent); }
+.dock-tabs-title .dock-tab-ind { top: auto; bottom: 0dp; left: 0dp; right: 0dp; height: 2dp; }
+.dock-tabs-title .dock-tab.active { background-color: transparent; color: var(--text-secondary); }
+.dock-tabs-title.active-group .dock-tab.active { color: var(--text); }
 
 .dock-tabs-icons .dock-header { height: 38dp; }
 .dock-tabs-icons.dock-edge-left .dock-header, .dock-tabs-icons.dock-edge-right .dock-header { width: 38dp; height: 100%; }
@@ -103,9 +115,9 @@
     position: absolute; width: 10dp; height: 10dp; margin-left: -5dp; margin-top: -5dp;
     z-index: 25; cursor: move; background-color: transparent;
 }
-.dock-splitter-bar { background-color: transparent; border-radius: 2dp; }
-.dock-splitter-v .dock-splitter-bar { width: 2dp; height: 100%; margin: 8dp 0; }
-.dock-splitter-h .dock-splitter-bar { height: 2dp; width: 100%; margin: 0 8dp; }
+.dock-splitter-bar { background-color: transparent; border-radius: var(--panel-radius); }
+.dock-splitter-v .dock-splitter-bar { width: 2dp; height: 100%; margin: var(--sash-inset) 0; }
+.dock-splitter-h .dock-splitter-bar { height: 2dp; width: 100%; margin: 0 var(--sash-inset); }
 .dock-splitter:hover .dock-splitter-bar, .dock-splitter.dragging .dock-splitter-bar { background-color: var(--accent); }
 
 .dock-placeholder {

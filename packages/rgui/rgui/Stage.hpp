@@ -119,7 +119,9 @@ private:
     std::unique_ptr<MenuRenderer> menu_;
     std::vector<std::filesystem::path> extraSheets_;
     uint64_t appliedThemeRev_ = 0;
+    uint64_t appliedLocaleRev_ = 0;
     bool header_ = false;
+    bool frameless_ = false;
     glm::vec2 lastCursor_{};
     bool resizeCursorActive_ = false;
     uint32_t width_ = 0, height_ = 0;

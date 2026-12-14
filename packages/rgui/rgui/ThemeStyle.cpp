@@ -98,6 +98,8 @@ ThemeTokens computeTokens(const PaletteVec& pal, std::string_view font, std::str
     const int ctrlH = compact ? 22 : std::max(26, fs + 13);
     const int fieldH = compact ? 24 : std::max(30, fs + 17);
     const int rowH = compact ? 21 : std::max(26, fs + 13);
+    const Rgb8 selBg = fromHex(findColor(pal, "a2", 0x17a7cc));
+    const char* selText = rgbToOklab(selBg).L > 0.58 ? "#000000" : "#ffffff";
     const std::string uiFont =
         terminal ? (mono.empty() ? "monospace" : std::string(mono)) : (font.empty() ? "sans-serif" : std::string(font));
     const std::string monoFont = mono.empty() ? "monospace" : std::string(mono);
@@ -112,6 +114,8 @@ ThemeTokens computeTokens(const PaletteVec& pal, std::string_view font, std::str
         {"var(--text)", hexStr(text)},
         {"var(--text-secondary)", rgbaStr(text, contrast ? 0.88 : 0.70)},
         {"var(--text-muted)", rgbaStr(text, contrast ? 0.66 : 0.44)},
+        {"var(--selection-bg)", rgbaStr(selBg, 0.88)},
+        {"var(--selection-text)", selText},
         {"var(--accent)", hexStr(acc)},
         {"var(--accent-hover)", hexStr(shiftOklab(acc, 0.04, 1.06))},
         {"var(--accent-dim)", rgbaStr(acc, 0.07)},
@@ -121,7 +125,7 @@ ThemeTokens computeTokens(const PaletteVec& pal, std::string_view font, std::str
         {"var(--name)", hexStr(fromHex(findColor(pal, "a", 0xbb9af7)))},
         {"var(--ok)", hexStr(fromHex(findColor(pal, "ok", 0x28d08a)))},
         {"var(--warning)", hexStr(wrn)},
-        {"var(--warning-dim)", rgbaStr(wrn, 0.10)},
+        {"var(--warning-dim)", rgbaStr(wrn, 0.03)},
         {"var(--danger)", hexStr(err)},
         {"var(--danger-dim)", rgbaStr(err, 0.14)},
         {"var(--danger-text)", "#ffffff"},
@@ -135,7 +139,7 @@ ThemeTokens computeTokens(const PaletteVec& pal, std::string_view font, std::str
         {"var(--surface-tabs)", glass ? rgbaStr(bg2, 0.40) : hexStr(bg2)},
         {"var(--surface-tab-active)", glass ? rgbaStr(bg, 0.34) : hexStr(bg)},
         {"var(--surface-button)", glass ? rgbaStr(bg2, 0.36) : hexStr(bg3)},
-        {"var(--surface-control)", glass ? rgbaStr(bg2, 0.36) : hexStr(bg2)},
+        {"var(--surface-control)", glass ? rgbaStr(bg2, 0.36) : hexStr(soft ? bg3 : bg2)},
         {"var(--surface-readonly)", rgbaStr(bg2, 0.55)},
         {"var(--surface-popup)", glass ? rgbaStr(bg2, 0.64) : hexStr(bg2)},
         {"var(--surface-overlay)", rgbaStr(bg2, glass ? 0.64 : 0.80)},
@@ -150,6 +154,8 @@ ThemeTokens computeTokens(const PaletteVec& pal, std::string_view font, std::str
         {"var(--titlebar-height)", dp(titleH)},
         {"var(--tabs-height)", dp(tabsH)},
         {"var(--control-height)", dp(ctrlH)},
+        {"var(--control-inner-height)", dp(std::max(16, ctrlH - 2))},
+        {"var(--seg-height)", dp(std::max(14, ctrlH - 6))},
         {"var(--field-height)", dp(fieldH)},
         {"var(--list-row-height)", dp(rowH)},
         {"var(--panel-pad-y)", dp(compact ? 8 : 14)},
@@ -158,6 +164,11 @@ ThemeTokens computeTokens(const PaletteVec& pal, std::string_view font, std::str
         {"var(--panel-control-gap)", dp(compact ? 4 : 6)},
         {"var(--panel-gap)", dp(gaps ? 4 : 0)},
         {"var(--panel-radius)", dp(gaps ? rad : 0)},
+        {"var(--panel-header-radius-top)", gaps ? std::format("{}dp {}dp 0dp 0dp", rad, rad) : "0dp"},
+        {"var(--panel-tab-inset)", dp(gaps ? 3 : 0)},
+        {"var(--panel-tab-gap)", dp(gaps ? 2 : 0)},
+        {"var(--panel-tab-radius)", dp(gaps ? std::max(0, rad - 3) : 0)},
+        {"var(--sash-inset)", dp(gaps ? std::min(12, 4 + rad) : 0)},
         {"var(--panel-border-w)", dp(gaps ? 1 : 0)},
         {"var(--panel-border)", gaps ? hexStr(border) : "transparent"},
         {"var(--panel-active-border)", gaps ? hexStr(accBorder) : "transparent"},
@@ -299,6 +310,8 @@ bool ThemeSync::sync(RmlSession& session) {
                 if (node != Lattice::InvalidNodeId)
                     for (const auto id : exports_.owned(node)) watchedExports_.insert(id);
         }
+    } else if (snippetsNode_ != Lattice::InvalidNodeId) {
+        for (const auto id : exports_.owned(snippetsNode_)) watchedExports_.insert(id);
     }
     treeDirty_ = paramsDirty_ = false;
     lastSystemHash_ = sysHash;

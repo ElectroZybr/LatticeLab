@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <string>
 
 #include <Lattice/Composition.hpp>
@@ -37,19 +39,65 @@ void configurePanel(NodeConfigure node) {
     if (auto* panel = node.self<RguiDock::Panel>()) panel->view = node.find<Rgui::ViewAPI>("view");
 }
 
+void bindSide(Lattice::ObjectBuild<RguiDock::Group>& group, NodeBuild& node, int side) {
+    auto ex = node.exports();
+    const auto g = group.get();
+    auto setter = [g, ex, side](const double& val) -> Lattice::ParamResult {
+        if (!std::isfinite(val) || val < 0.0 || val > 1.0)
+            return Lattice::reject(Lattice::ParamError::Range, "side must be in [0, 1]");
+        double clamped = val;
+        if (g->siblings && !g->siblings->empty()) {
+            const Lattice::ExportId src = g->sideExports[side];
+            const size_t lim = ex.exists() ? static_cast<size_t>(ex.size()) + 1 : 0;
+            auto followsSrc = [&](Lattice::ExportId id) {
+                if (id == src) return true;
+                if (!ex.exists() || src == Lattice::InvalidExportId || id == Lattice::InvalidExportId) return false;
+                for (size_t hop = 0; hop < lim; ++hop) {
+                    const auto* ln = ex.link(id);
+                    if (!ln || ln->target == Lattice::InvalidExportId || ln->target == id) break;
+                    if (ln->target == src) return true;
+                    id = ln->target;
+                }
+                return false;
+            };
+            std::vector<RguiDock::GroupBounds> bounds;
+            bounds.reserve(g->siblings->size());
+            for (const RguiDock::Group* sib : *g->siblings) {
+                if (!sib) continue;
+                RguiDock::GroupBounds gb{.sides = sib->sides(), .collapsedAxis = sib->collapsed ? sib->edgeAxis() : -1};
+                for (int s = 0; s < 4; ++s) {
+                    if (ex.exists() && sib->sideExports[s] != Lattice::InvalidExportId)
+                        if (auto v = ex.value(sib->sideExports[s]); v && v->is<double>())
+                            gb.sides[s] = v->get<double>();
+                    gb.moves[s] = (sib == g && s == side) || followsSrc(sib->sideExports[s]);
+                }
+                bounds.push_back(gb);
+            }
+            const auto rng = RguiDock::groupSideRange(bounds, side % 2, 0.08);
+            clamped = std::clamp(clamped, rng[0], rng[1]);
+        }
+        g->setSide(side, clamped);
+        return {};
+    };
+    static constexpr double RguiDock::Group::* members[4] = {
+        &RguiDock::Group::left,
+        &RguiDock::Group::top,
+        &RguiDock::Group::right,
+        &RguiDock::Group::bottom,
+    };
+    group.param(RguiDock::GroupSides[side], members[side]).range(0.0, 1.0).unit("ratio").setter(std::move(setter));
+}
+
 auto composeGroup(NodeBuild& node) {
     auto group = node.construct<RguiDock::Group>();
     group->name = std::string(node.name());
     group.param("active", &RguiDock::Group::active);
-    group.param("left", &RguiDock::Group::left).range(0.0, 1.0).unit("ratio");
-    group.param("top", &RguiDock::Group::top).range(0.0, 1.0).unit("ratio");
-    group.param("right", &RguiDock::Group::right).range(0.0, 1.0).unit("ratio");
-    group.param("bottom", &RguiDock::Group::bottom).range(0.0, 1.0).unit("ratio");
+    auto exports = node.exports();
+    for (int side = 0; side < 4; ++side) bindSide(group, node, side);
     group.param("tabs", &RguiDock::Group::tabs).choices({"standard", "icons", "segments", "title", "none"});
     group.param("edge", &RguiDock::Group::edge).choices({"top", "bottom", "left", "right"});
     group.param("collapsed", &RguiDock::Group::collapsed);
 
-    auto exports = node.exports();
     group->activeExport = exports.find(node.id(), "active");
     group->collapsedExport = exports.find(node.id(), "collapsed");
     for (int side = 0; side < 4; ++side) group->sideExports[side] = exports.find(node.id(), RguiDock::GroupSides[side]);
@@ -141,5 +189,3 @@ extern "C" constinit const Lattice::Package lattice_package{
     .dependencies = {{.id = "Rgui", .min = {0, 1, 0}}},
     .implementations = implementations,
 };
-
-extern "C" void compose(NodeBuild) {}

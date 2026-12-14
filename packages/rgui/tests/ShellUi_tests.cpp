@@ -12,6 +12,7 @@
 #include <rgui/ThemeStyle.hpp>
 #include <rgui/ViewAPI.hpp>
 #include <rgui/shell/Shell.hpp>
+#include <rgui/ui/views/Views.hpp>
 
 namespace {
 
@@ -466,6 +467,8 @@ TEST(ShellUi_ColorIconPopBarChoicesAndObserverSafety, Lattice::Fixture) {
     std::string barMode = "alpha";
     ::NodeBuild barBuild{barId, runtime.nodes};
     barBuild.param("barMode", barMode).choices({"alpha", "beta"});
+    barBuild.action("save", [] {});
+    barBuild.action("badge", [] {});
 
     ::NodeBuild grpBuild{grpId, runtime.nodes};
     grpBuild.action("save", [] {});
@@ -486,7 +489,20 @@ TEST(ShellUi_ColorIconPopBarChoicesAndObserverSafety, Lattice::Fixture) {
     header->SetClass("hidden", false);
     menu.mountBar(*header, barId);
 
-    // 1. Color icon vs mask icon class in popup
+    // 1. Color icon vs mask icon class on top bar; dropdown popup rows stay iconless
+    Rml::ElementList barRows;
+    header->GetElementsByClassName(barRows, "rgui-menu-row");
+    REQUIRE(barRows.size() == 3);
+    Rml::ElementList saveImgs, badgeImgs;
+    barRows[1]->GetElementsByTagName(saveImgs, "img");
+    barRows[2]->GetElementsByTagName(badgeImgs, "img");
+    REQUIRE(saveImgs.size() == 1);
+    REQUIRE(badgeImgs.size() == 1);
+    CHECK(saveImgs[0]->IsClassSet("rgui-icon-mask"));
+    CHECK(!saveImgs[0]->IsClassSet("rgui-icon-color"));
+    CHECK(badgeImgs[0]->IsClassSet("rgui-icon-color"));
+    CHECK(!badgeImgs[0]->IsClassSet("rgui-icon-mask"));
+
     Rml::ElementList triggers;
     header->GetElementsByClassName(triggers, "rgui-bar-item");
     REQUIRE(triggers.size() == 1);
@@ -495,17 +511,10 @@ TEST(ShellUi_ColorIconPopBarChoicesAndObserverSafety, Lattice::Fixture) {
     doc->GetElementsByClassName(popups, "rgui-popup");
     REQUIRE(popups.size() == 1);
     popups[0]->GetElementsByTagName(imgs, "img");
-    REQUIRE(imgs.size() == 2);
-    CHECK(imgs[0]->IsClassSet("rgui-icon-mask"));
-    CHECK(!imgs[0]->IsClassSet("rgui-icon-color"));
-    CHECK(imgs[1]->IsClassSet("rgui-icon-color"));
-    CHECK(!imgs[1]->IsClassSet("rgui-icon-mask"));
+    CHECK(imgs.empty());
     menu.closePopups(0);
 
     // 2. choices param directly on the bar (popBar) opens without OOB/crash
-    Rml::ElementList barRows;
-    header->GetElementsByClassName(barRows, "rgui-menu-row");
-    REQUIRE(barRows.size() == 1);
     clickEl(barRows[0]);
     CHECK(menu.isOpen());
     popups.clear();
@@ -518,7 +527,7 @@ TEST(ShellUi_ColorIconPopBarChoicesAndObserverSafety, Lattice::Fixture) {
     CHECK(barMode == "beta");
     CHECK(!menu.isOpen());
 
-    // Re-open bar choices to verify live check icon indicator and keep open for ObserverPtr close test
+    // Re-open bar choices to verify checked class without checkmark img and keep open for ObserverPtr close test
     clickEl(barRows[0]);
     CHECK(menu.isOpen());
     popups.clear();
@@ -530,8 +539,7 @@ TEST(ShellUi_ColorIconPopBarChoicesAndObserverSafety, Lattice::Fixture) {
     CHECK(choiceRows[1]->IsClassSet("checked"));
     imgs.clear();
     choiceRows[1]->GetElementsByTagName(imgs, "img");
-    REQUIRE(imgs.size() == 1);
-    CHECK(imgs[0]->GetAttribute<Rml::String>("src", "") == icons.sourceFor("check"));
+    CHECK(imgs.empty());
 
     // 3. Close document BEFORE destroying MenuRenderer & FloatingPanel (ObserverPtr safety)
     panel.open(*doc, "obs_test", "ObsTest");
@@ -641,5 +649,278 @@ TEST(ShellUi_HeaderToggleKeyboardAndStateSync, Lattice::Fixture) {
 
     doc->Close();
     Rml::RemoveContext("shell_header_sync_test");
+    runtime.nodes.ops.destroyBranch(rootId);
+}
+
+TEST(ShellUi_InputTextSelectionAndReadonly, Lattice::Fixture) {
+    static NullRender nullRender;
+    Rgui::RmlSession session(&nullRender);
+    auto* ctx = Rml::CreateContext("selection_and_menu_test", Rml::Vector2i(800, 400));
+    REQUIRE(ctx != nullptr);
+
+    Rgui::ThemeSync theme;
+    const std::array<std::filesystem::path, 3> sheets{
+        Rgui::RmlSession::resolveConfig("base.css"),
+        Rgui::RmlSession::resolveConfig("shell.css"),
+        Rgui::RmlSession::resolveConfig("controls.css"),
+    };
+
+    auto* doc = ctx->LoadDocumentFromMemory(
+        "<rml><head></head><body>"
+        "<div style='padding:12dp;width:260dp;'>"
+        "<div class='rgui-value-input'><input id='inp' type='text' class='rgui-input' value='hello world'/></div>"
+        "</div>"
+        "<div id='rgui-header' class='rgui-header'>"
+        "<div id='rgui-header-left' class='rgui-bar-zone'></div>"
+        "<div id='rgui-header-center' class='rgui-bar-zone'></div>"
+        "<div id='rgui-header-right' class='rgui-bar-zone'></div>"
+        "</div></body></rml>");
+    REQUIRE(doc != nullptr);
+    if (auto sheet = theme.sharedStylesheet(sheets)) doc->SetStyleSheetContainer(std::move(sheet));
+    doc->Show();
+    ctx->Update();
+
+    auto* rawInp = doc->GetElementById("inp");
+    auto* inp = dynamic_cast<Rml::ElementFormControlInput*>(rawInp);
+    REQUIRE(inp != nullptr);
+
+    // Programmatic selection and selection highlight CSS check
+    inp->Focus();
+    inp->SetSelectionRange(0, 5);
+    ctx->Update();
+    int s0 = -1, s1 = -1;
+    Rml::String selText;
+    inp->GetSelection(&s0, &s1, &selText);
+    CHECK(s0 == 0);
+    CHECK(s1 == 5);
+    CHECK(selText == "hello");
+
+    Rml::Element* selEl = nullptr;
+    for (int i = 0; i < rawInp->GetNumChildren(true); ++i) {
+        if (auto* ch = rawInp->GetChild(i); ch && ch->GetTagName() == "selection") {
+            selEl = ch;
+            break;
+        }
+    }
+    REQUIRE(selEl != nullptr);
+    const auto bg = selEl->GetProperty<Rml::Colourb>("background-color");
+    CHECK(bg.alpha > 0);
+
+    // Simulated mouse drag selection on input
+    inp->SetSelectionRange(0, 0);
+    const float y = rawInp->GetAbsoluteTop() + rawInp->GetOffsetHeight() * 0.5f;
+    const float xStart = rawInp->GetAbsoluteLeft() + 2.0f;
+    const float xEnd = rawInp->GetAbsoluteLeft() + 60.0f;
+    ctx->ProcessMouseMove(int(xStart), int(y), 0);
+    ctx->ProcessMouseButtonDown(0, 0);
+    ctx->Update();
+    ctx->ProcessMouseMove(int(xEnd), int(y), 0);
+    ctx->Update();
+    ctx->ProcessMouseButtonUp(0, 0);
+    ctx->Update();
+    int d0 = -1, d1 = -1;
+    Rml::String dragText;
+    inp->GetSelection(&d0, &d1, &dragText);
+    CHECK(d1 > d0);
+    CHECK(!dragText.empty());
+
+    // Menu verification: dropdown rows have no icons; close/quit get class selectors
+    Lattice::Context runtime;
+    const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
+    const auto wmId = runtime.nodes.factory.folder(rootId, "WindowManager");
+    const auto rguiId = runtime.nodes.factory.folder(rootId, "Rgui");
+    const auto barId = runtime.nodes.factory.folder(rguiId, "bar");
+    const auto leftId = runtime.nodes.factory.folder(barId, "left");
+    const auto fileId = runtime.nodes.factory.folder(leftId, "file");
+    const auto viewId = runtime.nodes.factory.folder(leftId, "view");
+    const auto panelsId = runtime.nodes.factory.folder(viewId, "panels");
+    const auto wsId = runtime.nodes.factory.folder(leftId, "workspace");
+    const auto rightId = runtime.nodes.factory.folder(barId, "right");
+
+    MockDocIO io;
+    Rgui::LocaleCatalog locales(&io, "en");
+    REQUIRE((locales.choices() == std::vector<std::string>{"en", "ru"}));
+
+    std::string loc = locales.current();
+    ::NodeBuild wmBuild{wmId, runtime.nodes};
+    wmBuild.action("quit", [] {});
+    wmBuild.action("close", [] {});
+    wmBuild.param("locale", loc).choices(locales.choices()).setter([&](const std::string& code) {
+        auto res = locales.select(code);
+        if (res.ok()) loc = locales.current();
+        return res;
+    });
+    ::NodeBuild fileBuild{fileId, runtime.nodes};
+    fileBuild.allowAliases();
+    REQUIRE(fileBuild.exports().addAlias(fileId, "quit", "/WindowManager/quit").ok());
+    ::NodeBuild panelsBuild{panelsId, runtime.nodes};
+    panelsBuild.allowAliases();
+    REQUIRE(panelsBuild.exports().addAlias(panelsId, "scene", "/WindowManager/quit").ok());
+    ::NodeBuild wsBuild{wsId, runtime.nodes};
+    wsBuild.allowAliases();
+    REQUIRE(wsBuild.exports().addAlias(wsId, "language", "/WindowManager/locale").ok());
+    ::NodeBuild rightBuild{rightId, runtime.nodes};
+    rightBuild.allowAliases();
+    REQUIRE(rightBuild.exports().addAlias(rightId, "close", "/WindowManager/close").ok());
+
+    Rgui::IconCatalog icons;
+    Rgui::PanelHost host;
+    Rgui::ShellServices sv{
+        .exports = fileBuild.exports(), .tree = fileBuild.tree(), .locales = &locales, .icons = &icons};
+    Rgui::MenuRenderer menu(sv, host);
+    auto* header = doc->GetElementById("rgui-header");
+    REQUIRE(header != nullptr);
+    menu.mountBar(*header, barId);
+
+    Rml::ElementList triggers;
+    header->GetElementsByClassName(triggers, "rgui-bar-item");
+    REQUIRE(triggers.size() == 3);
+    triggers[0]->DispatchEvent(Rml::EventId::Mouseover, {});
+    REQUIRE(menu.isOpen());
+    Rml::ElementList popupRows;
+    doc->GetElementsByClassName(popupRows, "rgui-popup");
+    REQUIRE(popupRows.size() == 1);
+    CHECK(std::abs(popupRows[0]->GetAbsoluteLeft()) < 1.0f);
+    clickEl(triggers[0]);
+    CHECK(menu.isOpen());
+    clickEl(triggers[0]);
+    REQUIRE(!menu.isOpen());
+    clickEl(triggers[0]);
+    REQUIRE(menu.isOpen());
+    // Click-opened menu stays pinned when mouse moves outside the menu bounds.
+    ctx->ProcessMouseMove(1100, 600, 0);
+    ctx->Update();
+    CHECK(menu.isOpen());
+    menu.closePopups(0);
+
+    // EventScope survives clearing itself inside a click handler (no UAF).
+    {
+        Rgui::Ui::EventScope selfClearScope;
+        int selfClearCalls = 0;
+        auto* selfBtn = doc->AppendChild(doc->CreateElement("div"));
+        selfClearScope.on(selfBtn, Rml::EventId::Click, [&](Rml::Event&) {
+            ++selfClearCalls;
+            selfClearScope.clear();
+        });
+        clickEl(selfBtn);
+        CHECK(selfClearCalls == 1);
+        doc->RemoveChild(selfBtn);
+    }
+    clickEl(triggers[0]);
+    REQUIRE(menu.isOpen());
+
+    popupRows.clear();
+    doc->GetElementsByClassName(popupRows, "rgui-popup");
+    REQUIRE(popupRows.size() == 1);
+    Rml::ElementList dropRows;
+    popupRows[0]->GetElementsByClassName(dropRows, "rgui-menu-row");
+    REQUIRE(dropRows.size() == 1);
+    CHECK(!dropRows[0]->IsClassSet("danger"));
+    Rml::ElementList dropImgs;
+    dropRows[0]->GetElementsByTagName(dropImgs, "img");
+    CHECK(dropImgs.empty());
+
+    // Hovering View with a submenu child opens depth-0 only (no cascade), and re-hovering submenu row does not flicker.
+    ctx->ProcessMouseMove(0, 0, 0);
+    triggers[1]->DispatchEvent(Rml::EventId::Mouseover, {});
+    popupRows.clear();
+    doc->GetElementsByClassName(popupRows, "rgui-popup");
+    REQUIRE(popupRows.size() == 1);
+    auto* panelsRow = popupRows[0]->QuerySelector(".rgui-menu-row");
+    REQUIRE(panelsRow != nullptr);
+    panelsRow->DispatchEvent(Rml::EventId::Mouseover, {});
+    popupRows.clear();
+    doc->GetElementsByClassName(popupRows, "rgui-popup");
+    REQUIRE(popupRows.size() == 2);
+    auto* subPopup = popupRows[1];
+    panelsRow->DispatchEvent(Rml::EventId::Mouseover, {});
+    popupRows.clear();
+    doc->GetElementsByClassName(popupRows, "rgui-popup");
+    REQUIRE(popupRows.size() == 2);
+    CHECK(popupRows[1] == subPopup);
+    menu.closePopups(0);
+
+    // Language param with .choices() renders an enabled submenu containing en and ru
+    triggers[2]->DispatchEvent(Rml::EventId::Mouseover, {});
+    popupRows.clear();
+    doc->GetElementsByClassName(popupRows, "rgui-popup");
+    REQUIRE(popupRows.size() == 1);
+    auto* langRow = popupRows[0]->QuerySelector(".rgui-menu-row");
+    REQUIRE(langRow != nullptr);
+    CHECK(!langRow->IsClassSet("disabled"));
+    langRow->DispatchEvent(Rml::EventId::Mouseover, {});
+    popupRows.clear();
+    doc->GetElementsByClassName(popupRows, "rgui-popup");
+    REQUIRE(popupRows.size() == 2);
+    Rml::ElementList langChoices;
+    popupRows[1]->GetElementsByClassName(langChoices, "rgui-menu-row");
+    REQUIRE(langChoices.size() == 2);
+    clickEl(langChoices[1]);
+    CHECK(locales.current() == "ru");
+
+    Rml::ElementList closeBtns;
+    header->GetElementsByClassName(closeBtns, "rgui-menu-close");
+    REQUIRE(closeBtns.size() == 1);
+
+    // Locked ParamField creates selectable read-only <input> that blocks edits
+    int64_t lockedSteps = 540;
+    const auto roNodeId = runtime.nodes.factory.folder(rootId, "roNode");
+    ::NodeBuild roBuild{roNodeId, runtime.nodes};
+    roBuild.param("steps", lockedSteps).locked();
+    const auto stepsId = roBuild.exports().find(roNodeId, "steps");
+    REQUIRE(stepsId != Lattice::InvalidExportId);
+    Rgui::Ui::EventScope roScope;
+    auto roField = Rgui::Ui::ParamField(*doc, roScope, roBuild.exports(), stepsId);
+    REQUIRE(roField.row != nullptr);
+    Rml::ElementList roInputs;
+    roField.row->GetElementsByClassName(roInputs, "rgui-readonly");
+    REQUIRE(roInputs.size() == 1);
+    auto* roInp = dynamic_cast<Rml::ElementFormControlInput*>(roInputs[0]);
+    REQUIRE(roInp != nullptr);
+    CHECK(roInp->GetValue() == "540");
+    ctx->Update();
+    roInp->Focus();
+    roInp->SetSelectionRange(0, 3);
+    int r0 = -1, r1 = -1;
+    Rml::String roSel;
+    roInp->GetSelection(&r0, &r1, &roSel);
+    CHECK(roSel == "540");
+    ctx->ProcessTextInput(static_cast<Rml::Character>('x'));
+    ctx->ProcessKeyDown(Rml::Input::KI_BACK, 0);
+    ctx->Update();
+    CHECK(roInp->GetValue() == "540");
+
+    // Linked ParamField renders editor + unlink button + source nav; modified ParamField renders revert button
+    std::string srcColor = "#1b1b1f", linkedColor;
+    roBuild.param("srcColor", srcColor);
+    roBuild.param("bgColor", linkedColor);
+    const auto bgId = roBuild.exports().find(roNodeId, "bgColor");
+    REQUIRE(bgId != Lattice::InvalidExportId);
+    REQUIRE(roBuild.exports().link(bgId, "/roNode/srcColor").ok());
+    Lattice::NodeId navDest = Lattice::InvalidNodeId;
+    int reverted = 0;
+    auto linkedField = Rgui::Ui::ParamField(
+        *doc, roScope, roBuild.exports(), bgId, nullptr, {}, [&](Lattice::NodeId d) { navDest = d; }, false);
+    REQUIRE(linkedField.row != nullptr);
+    CHECK(linkedField.row->IsClassSet("linked"));
+    CHECK(linkedField.row->QuerySelector(".rgui-param-unlink") != nullptr);
+    CHECK(linkedField.row->QuerySelector(".rgui-color-picker") != nullptr);
+    CHECK(linkedField.row->QuerySelector(".rgui-link-chip") == nullptr);
+    if (auto* srcLbl = linkedField.row->QuerySelector(".rgui-param-source")) {
+        clickEl(srcLbl);
+        CHECK(navDest == roNodeId);
+    }
+    const auto srcId = roBuild.exports().find(roNodeId, "srcColor");
+    auto revField =
+        Rgui::Ui::ParamField(*doc, roScope, roBuild.exports(), srcId, nullptr, {}, {}, true, [&] { ++reverted; });
+    REQUIRE(revField.row != nullptr);
+    auto* revBtn = revField.row->QuerySelector(".rgui-param-revert");
+    REQUIRE(revBtn != nullptr);
+    clickEl(revBtn);
+    CHECK(reverted == 1);
+
+    roScope.clear();
+    doc->Close();
+    Rml::RemoveContext("selection_and_menu_test");
     runtime.nodes.ops.destroyBranch(rootId);
 }
