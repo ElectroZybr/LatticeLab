@@ -46,7 +46,7 @@ template<class First, class FirstCpu, class Second, class SecondCpu>
 struct World {
     World(std::vector<glm::vec3> pos, std::vector<glm::vec3> vel, float invMass, size_t mobile)
         : particles({.parts = 1, .capacity = 4}) {
-        auto& parts = particles.parts();
+        Data::Table& parts = particles.parts();
         parts.add<Pos>(), parts.add<Vel>(), parts.add<Force>({.buffers = 3}), parts.add<InvMass>();
         particles.setRows(0, pos.size(), mobile);
         std::vector<glm::vec3> force;
@@ -65,7 +65,7 @@ struct World {
     }
     template<class Field>
     void publish(const std::vector<glm::vec3>& rows) {
-        auto& versions = particles.parts().field<Field>(0);
+        auto& versions = particles.parts().template field<Field>(0);
         auto write = versions.write(memory);
         const auto view = Data::Cpu::write<Field>(*write, rows.size());
         for (size_t i = 0; i < rows.size(); ++i) {
@@ -77,7 +77,7 @@ struct World {
     }
     template<class Field>
     glm::vec3 get(size_t row) {
-        const auto lease = particles.parts().field<Field>(0).source().latest()->read();
+        const auto lease = particles.parts().template field<Field>(0).source().latest()->read();
         const auto view = Data::Cpu::read<Field>(lease, particles.rows(0));
         return {view.template column<typename Field::X>()[row], view.template column<typename Field::Y>()[row],
                 view.template column<typename Field::Z>()[row]};

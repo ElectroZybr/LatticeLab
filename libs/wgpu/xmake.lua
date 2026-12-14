@@ -2,7 +2,9 @@
 -- kernels. No rendering (the renderer builds its passes and pipelines on it), no runtime Lattice.
 target("Wgpu")
     set_kind("shared")
-    add_rules("utils.symbols.export_all", {export_classes = true})
+    add_rules("utils.symbols.export_all", {export_classes = true, export_filter = function (symbol)
+        return symbol:startswith("?") and not symbol:startswith("??_G") and not symbol:startswith("??_E")
+    end})
     add_files("wgpu/*.cpp")
     add_defines('WGPU_SOURCE_ROOT="' .. os.projectdir():gsub("\\", "/") .. '"')
     add_headerfiles("(wgpu/*.hpp)")

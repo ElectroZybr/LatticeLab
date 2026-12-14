@@ -2,7 +2,9 @@
 -- partitions of a CPU kernel (an arena of oneTBB): plain C++, no runtime.
 target("Tasks")
     set_kind("shared")
-    add_rules("utils.symbols.export_all", {export_classes = true})
+    add_rules("utils.symbols.export_all", {export_classes = true, export_filter = function (symbol)
+        return symbol:startswith("?") and not symbol:startswith("??_G") and not symbol:startswith("??_E")
+    end})
     add_files("tasks/*.cpp")
     add_headerfiles("(tasks/*.hpp)")
     add_includedirs(".", {public = true})

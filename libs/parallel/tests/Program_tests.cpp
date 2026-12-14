@@ -22,15 +22,15 @@ struct Vel {
 };
 using StartPos = Parallel::StepStart<Pos>;
 
-Parallel::StageAccess access(std::vector<Parallel::Name> reads, std::vector<Parallel::Name> writes,
-                             Parallel::Reach reach = Parallel::Reach::Rows) {
+Parallel::StageAccess stageAccess(std::vector<Parallel::Name> reads, std::vector<Parallel::Name> writes,
+                                  Parallel::Reach reach = Parallel::Reach::Rows) {
     return {.reads = std::move(reads), .writes = std::move(writes), .reach = reach};
 }
 
 /// x += v
 struct Drift final : Parallel::StageModelAPI, Parallel::Cpu::KernelAPI {
     Parallel::StageAccess access() const override {
-        return ::access(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>());
+        return stageAccess(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>());
     }
     void run(const Parallel::Cpu::PartIo& io, size_t begin, size_t end) override {
         const auto pos = io.read<Pos>();
@@ -44,7 +44,7 @@ struct Drift final : Parallel::StageModelAPI, Parallel::Cpu::KernelAPI {
 /// v = x − x на начале шага + сумма x всех частей
 struct Measure final : Parallel::StageModelAPI, Parallel::Cpu::KernelAPI {
     Parallel::StageAccess access() const override {
-        return ::access(Parallel::fields<StartPos, Pos>(), Parallel::fields<Vel>(), Parallel::Reach::All);
+        return stageAccess(Parallel::fields<StartPos, Pos>(), Parallel::fields<Vel>(), Parallel::Reach::All);
     }
     void prepare() override { ++prepared; }
     void run(const Parallel::Cpu::PartIo& io, size_t begin, size_t end) override {
@@ -88,9 +88,9 @@ std::vector<float> latest(Data::Table& parts, size_t part) {
 // it reads, the version the step began with, or every part for a stage that sees them all.
 TEST(Parallel_program_links_inputs_to_their_producers, Lattice::Fixture) {
     const std::vector<std::optional<Parallel::StageAccess>> stages{
-        access(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),                            // drift
-        access(Parallel::fields<StartPos, Pos>(), Parallel::fields<Vel>(), Parallel::Reach::All), // measure
-        access(Parallel::fields<Vel>(), Parallel::fields<Vel>()),                                 // damp
+        stageAccess(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),                            // drift
+        stageAccess(Parallel::fields<StartPos, Pos>(), Parallel::fields<Vel>(), Parallel::Reach::All), // measure
+        stageAccess(Parallel::fields<Vel>(), Parallel::fields<Vel>()),                                 // damp
     };
     const auto program = Parallel::build(stages, 2);
     REQUIRE((program.instructions.size() == 6), "a stage over each of two parts");
@@ -115,10 +115,10 @@ TEST(Parallel_program_links_inputs_to_their_producers, Lattice::Fixture) {
 // A stage without access — publication — waits for everything before it, everything after waits for it.
 TEST(Parallel_program_opaque_stage_is_a_barrier, Lattice::Fixture) {
     const std::vector<std::optional<Parallel::StageAccess>> stages{
-        access(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()), // drift
-        std::nullopt,                                                  // publish
-        access(Parallel::fields<Vel>(), Parallel::fields<Vel>()),      // damp
-        std::nullopt,                                                  // publish again
+        stageAccess(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()), // drift
+        std::nullopt,                                                       // publish
+        stageAccess(Parallel::fields<Vel>(), Parallel::fields<Vel>()),      // damp
+        std::nullopt,                                                       // publish again
         std::nullopt,
     };
     const auto program = Parallel::build(stages, 2);
@@ -189,12 +189,14 @@ TEST(Parallel_build_inserts_deduplicated_copies_and_respects_step_start_domains,
     //    damp(Vel -> Vel) on cpu0, publish(Barrier needing Pos on cpu0).
     const std::vector<Parallel::StageBuildSpec> specs{
         {.name = "drift",
-         .access = access(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),
+         .access = stageAccess(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),
          .partDevices = {0, 0}},
         {.name = "measure",
-         .access = access(Parallel::fields<StartPos, Pos>(), Parallel::fields<Vel>(), Parallel::Reach::All),
+         .access = stageAccess(Parallel::fields<StartPos, Pos>(), Parallel::fields<Vel>(), Parallel::Reach::All),
          .partDevices = {1, 1}},
-        {.name = "damp", .access = access(Parallel::fields<Vel>(), Parallel::fields<Vel>()), .partDevices = {0, 0}},
+        {.name = "damp",
+         .access = stageAccess(Parallel::fields<Vel>(), Parallel::fields<Vel>()),
+         .partDevices = {0, 0}},
         {.name = "publish", .access = std::nullopt, .barrierReads = Parallel::fields<Pos>(), .barrierDevice = 0},
     };
     const Parallel::DomainMap initialDomains{
@@ -235,7 +237,7 @@ TEST(Parallel_build_inserts_deduplicated_copies_and_respects_step_start_domains,
     //    and the publish barrier inserts one Copy(Pos, gpu0->cpu0, publishCopy=true) per part.
     const std::vector<Parallel::StageBuildSpec> allGpu{
         {.name = "drift",
-         .access = access(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),
+         .access = stageAccess(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),
          .partDevices = {1, 1}},
         {.name = "publish", .access = std::nullopt, .barrierReads = Parallel::fields<Pos>(), .barrierDevice = 0},
     };
@@ -297,9 +299,9 @@ TEST(Parallel_placement_and_program_tables, Lattice::Fixture) {
 
     const std::vector<Parallel::StageBuildSpec> specs{
         {.name = "predict",
-         .access = access(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),
+         .access = stageAccess(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),
          .partDevices = {0}},
-        {.name = "lj", .access = access(Parallel::fields<Pos>(), Parallel::fields<Vel>()), .partDevices = {1}},
+        {.name = "lj", .access = stageAccess(Parallel::fields<Pos>(), Parallel::fields<Vel>()), .partDevices = {1}},
         {.name = "publish", .access = std::nullopt, .barrierReads = {}, .barrierDevice = 0},
     };
     const auto prog = Parallel::build(specs, 1);
@@ -326,10 +328,10 @@ TEST(Parallel_placement_and_program_tables, Lattice::Fixture) {
     // Contiguous ranges in `inputs` and `after` collapse to `A..B`; non-contiguous stay comma-separated.
     const std::vector<Parallel::StageBuildSpec> rangeSpecs{
         {.name = "predict",
-         .access = access(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),
+         .access = stageAccess(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),
          .partDevices = {0, 0, 0, 0}},
         {.name = "lj",
-         .access = access(Parallel::fields<Pos>(), Parallel::fields<Vel>(), Parallel::Reach::All),
+         .access = stageAccess(Parallel::fields<Pos>(), Parallel::fields<Vel>(), Parallel::Reach::All),
          .partDevices = {0, 0, 0, 0}},
         {.name = "publish", .access = std::nullopt, .barrierReads = {}, .barrierDevice = 0},
     };
@@ -361,13 +363,15 @@ TEST(Parallel_placement_and_program_tables, Lattice::Fixture) {
 TEST(Parallel_build_supports_resident_sets_active_parts_and_publish_kind, Lattice::Fixture) {
     const std::vector<Parallel::StageBuildSpec> specs{
         {.name = "drift",
-         .access = access(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),
+         .access = stageAccess(Parallel::fields<Pos, Vel>(), Parallel::fields<Pos>()),
          .partDevices = {1, 0}},
         {.name = "measure",
-         .access = access(Parallel::fields<Pos>(), Parallel::fields<Vel>(), Parallel::Reach::All),
+         .access = stageAccess(Parallel::fields<Pos>(), Parallel::fields<Vel>(), Parallel::Reach::All),
          .partDevices = {1, 0}},
         {.name = "publish", .access = std::nullopt, .publishReads = Parallel::fields<Pos>()},
-        {.name = "damp", .access = access(Parallel::fields<Vel>(), Parallel::fields<Vel>()), .partDevices = {1, 0}},
+        {.name = "damp",
+         .access = stageAccess(Parallel::fields<Vel>(), Parallel::fields<Vel>()),
+         .partDevices = {1, 0}},
     };
     Parallel::BuildContext ctx;
     // Pos(p0) and Vel(p0) are already resident in both cpu0 and gpu0 (0, 1).
