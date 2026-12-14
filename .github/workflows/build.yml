@@ -60,7 +60,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-14 g++-14 pkg-config \
-            libdbus-1-dev libgbm-dev \
+            libdbus-1-dev libgbm-dev libsodium-dev \
             libx11-dev libxcb1-dev libxext-dev libxfixes-dev libxrandr-dev \
             libxinerama-dev libxcursor-dev libxi-dev libxrender-dev libxss-dev \
             libgl1-mesa-dev libwayland-dev wayland-protocols libxkbcommon-dev

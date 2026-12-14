@@ -152,7 +152,7 @@ public:
             if (slave > STDERR_FILENO) ::close(slave);
 
             sigset_t empty;
-            ::sigemptyset(&empty);
+            sigemptyset(&empty);
             ::sigprocmask(SIG_SETMASK, &empty, nullptr);
             for (int sig : {SIGINT, SIGQUIT, SIGTERM, SIGHUP, SIGPIPE, SIGTSTP, SIGTTIN, SIGTTOU})
                 ::signal(sig, SIG_DFL);
