@@ -5,7 +5,7 @@ end
 
 -- The core: a release or a commit of its main (`xmake lattice-update`, docs/ru/Versioning.md); a
 -- working copy with --lattice_source=../Lattice.
-local lattice_version = "f407db2361ab87767b3816d14f9c0caf7f800281"
+local lattice_version = "95895ecc9b7af5f77e0b78e3c384091cb1685f8f"
 local lattice_packages = {
     "lattice", "lattice-tools", "lattice-messages", "lattice-logger", "lattice-sysinfo", "lattice-test", "lbm-runner"
 }
