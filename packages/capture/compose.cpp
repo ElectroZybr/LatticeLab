@@ -2,9 +2,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <ctime>
 #include <filesystem>
 #include <format>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -56,8 +58,15 @@ std::string parentSegment(std::string_view path) {
 }
 
 std::string timestampSuffix() {
-    const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
-    return std::format("{:%Y%m%d_%H%M%S}", std::chrono::current_zone()->to_local(now));
+    const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    std::tm local{};
+    {
+        static std::mutex timeMutex;
+        std::scoped_lock lock(timeMutex);
+        if (const std::tm* tm = std::localtime(&now)) local = *tm;
+    }
+    return std::format("{:04d}{:02d}{:02d}_{:02d}{:02d}{:02d}", local.tm_year + 1900, local.tm_mon + 1, local.tm_mday,
+                       local.tm_hour, local.tm_min, local.tm_sec);
 }
 
 std::filesystem::path resolveCapturePath(const std::optional<std::string>& requestedPath, std::string_view dir,

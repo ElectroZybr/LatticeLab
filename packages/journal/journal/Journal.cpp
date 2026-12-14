@@ -4,8 +4,10 @@
 #include <array>
 #include <chrono>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <format>
+#include <mutex>
 #include <utility>
 
 #include <lattice-tools/Exception.hpp>
@@ -102,8 +104,14 @@ void appendUtf8Column(std::vector<std::byte>& out, const Manager& manager, size_
 }
 
 std::string formatLocalTime(std::chrono::system_clock::time_point tp) {
-    return std::format("{:%H:%M:%S}",
-                       std::chrono::current_zone()->to_local(std::chrono::floor<std::chrono::seconds>(tp)));
+    const std::time_t stamp = std::chrono::system_clock::to_time_t(tp);
+    std::tm local{};
+    {
+        static std::mutex timeMutex;
+        std::scoped_lock lock(timeMutex);
+        if (const std::tm* tm = std::localtime(&stamp)) local = *tm;
+    }
+    return std::format("{:02d}:{:02d}:{:02d}", local.tm_hour, local.tm_min, local.tm_sec);
 }
 
 std::string formatLocation(const Lattice::Message& msg) {

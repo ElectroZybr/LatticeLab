@@ -46,8 +46,9 @@ target("Wgui.web")
         local web = path.join(target:scriptdir(), "web")
         layout.place(path.join(target:scriptdir(), "config"))
         local npm = function (args, envs)
-            local found = assert(find_tool("npm"), "Wgui web assets require Node.js 22.12+ and npm")
-            os.vrunv(found.program, args, {curdir = web, envs = envs})
+            local name = is_host("windows") and "npm.cmd" or "npm"
+            local found = assert(find_tool(name, {shell = is_host("windows")}), "Wgui web assets require Node.js 22.12+ and npm")
+            os.vrunv(found.program, args, {curdir = web, envs = envs, shell = is_host("windows")})
         end
         local page = path.join(layout.root(), "packages", "wgui", "web")
         depend.on_changed(function () npm({"ci"}) end, {dependfile = target:dependfile("modules"),

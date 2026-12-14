@@ -1,4 +1,5 @@
 #include "YamlParser.hpp"
+#include <lattice-tools/Charconv.hpp>
 #include <yaml-cpp/yaml.h>
 #include <algorithm>
 #include <charconv>
@@ -58,7 +59,7 @@ Value scalar(const YAML::Node& node) {
         if (std::regex_match(text, floating)) {
             const auto view = std::string_view(text).substr(text.front() == '+' ? 1 : 0);
             double result;
-            const auto conversion = std::from_chars(view.data(), view.data() + view.size(), result);
+            const auto conversion = Lattice::fromChars(view.data(), view.data() + view.size(), result);
             if (conversion.ec != std::errc{} || conversion.ptr != view.data() + view.size())
                 throw Error("YAML number '{}' is outside double range", text);
             return result;

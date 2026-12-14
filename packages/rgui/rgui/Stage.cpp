@@ -6,6 +6,7 @@
 
 #include <RmlUi/Core.h>
 #include <lattice-messages/Messages.hpp>
+#include <lattice-tools/Charconv.hpp>
 #include <lattice-tools/Exception.hpp>
 
 #include "InputMap.hpp"
@@ -30,7 +31,7 @@ CaptureRect parseCaptureRect(std::string_view text) {
     std::array<double, 4> v{};
     for (int i = 0; i < 4; ++i) {
         while (!text.empty() && text.front() == ' ') text.remove_prefix(1);
-        const auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), v[i]);
+        const auto [ptr, ec] = Lattice::fromChars(text.data(), text.data() + text.size(), v[i]);
         if (ec != std::errc{} || !std::isfinite(v[i])) throw Lattice::Exception<Stage>("invalid screenshot rect");
         text.remove_prefix(size_t(ptr - text.data()));
         while (!text.empty() && text.front() == ' ') text.remove_prefix(1);

@@ -7,6 +7,7 @@
 #include <format>
 #include <unordered_set>
 
+#include <lattice-tools/Charconv.hpp>
 #include <lattice-tools/Exception.hpp>
 
 namespace Units {
@@ -173,7 +174,7 @@ struct Parser {
         }
         if (std::isdigit(ch) || ch == '.') {
             double val = 0.0;
-            const auto [ptr, ec] = std::from_chars(in.data() + pos, in.data() + in.size(), val);
+            const auto [ptr, ec] = Lattice::fromChars(in.data() + pos, in.data() + in.size(), val);
             if (ec != std::errc{} || ptr == in.data() + pos || !std::isfinite(val) || val <= 0.0) {
                 err = "invalid numeric factor";
                 return std::nullopt;

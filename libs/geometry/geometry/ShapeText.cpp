@@ -8,6 +8,7 @@
 #include <optional>
 #include <variant>
 
+#include <lattice-tools/Charconv.hpp>
 #include <lattice-tools/Exception.hpp>
 
 namespace Geometry {
@@ -226,7 +227,7 @@ private:
             ++end;
         float value = 0.0f;
         const char* first = text_.data() + begin + (begin < text_.size() && text_[begin] == '+');
-        const auto [last, error] = std::from_chars(first, text_.data() + end, value);
+        const auto [last, error] = Lattice::fromChars(first, text_.data() + end, value);
         if (end == begin || error != std::errc{} || last != text_.data() + end) {
             size_t bad = begin;
             while (bad < text_.size() && !std::isspace(static_cast<unsigned char>(text_[bad])) && text_[bad] != ',' &&

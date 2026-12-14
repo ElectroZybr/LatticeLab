@@ -151,8 +151,9 @@ bool containsText(std::string_view text, std::string_view needle) {
 }
 
 bool startsWithText(std::string_view text, std::string_view prefix) {
+    if (prefix.size() > text.size()) return false;
     const auto lower = [](char value) { return std::tolower(static_cast<unsigned char>(value)); };
-    return std::ranges::starts_with(text, prefix, {}, lower, lower);
+    return std::ranges::equal(text.substr(0, prefix.size()), prefix, {}, lower, lower);
 }
 
 std::string argumentUsage(std::span<const std::string> names, size_t required) {
