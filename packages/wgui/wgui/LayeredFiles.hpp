@@ -82,7 +82,7 @@ inline std::vector<ScannedFile> scan(const std::vector<Root>& roots,
             if (!accept(file)) continue;
             const auto depth = pathDepth(file.lexically_relative(root.folder));
             const auto size = item.file_size(error);
-            const auto mtime = item.last_write_time(error).time_since_epoch().count();
+            const auto mtime = static_cast<int64_t>(item.last_write_time(error).time_since_epoch().count());
             entries.push_back({file, root.folder, root.package, rootIndex, depth, size, mtime});
         }
     }
