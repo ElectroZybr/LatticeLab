@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <memory>
 #include <poll.h>
@@ -31,6 +32,18 @@ inline std::string socketDirectory() {
 inline std::string defaultSocketAddress() {
     return (std::filesystem::path(socketDirectory()) / ("latticelab-cli-" + std::to_string(::getpid()) + ".sock"))
         .string();
+}
+
+inline bool configureNonBlockingSocket(int fd) noexcept {
+    if (fd < 0) return false;
+    const int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) return false;
+    if (::fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) return false;
+#ifdef SO_NOSIGPIPE
+    int one = 1;
+    ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+    return true;
 }
 
 inline void setEnv(const char* name, const std::string& value) { ::setenv(name, value.c_str(), 1); }
@@ -154,8 +167,11 @@ public:
         sockaddr_un un{};
         if (address_.size() >= sizeof(un.sun_path)) return;
         ::unlink(address_.c_str());
-        const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-        if (fd < 0) return;
+        const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        if (!configureNonBlockingSocket(fd)) {
+            if (fd >= 0) ::close(fd);
+            return;
+        }
         un.sun_family = AF_UNIX;
         std::memcpy(un.sun_path, address_.data(), address_.size());
         const socklen_t len = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + address_.size() + 1);
@@ -184,8 +200,11 @@ public:
 
     std::unique_ptr<AttachConnection> accept() {
         if (fd_ < 0) return nullptr;
-        const int client = ::accept4(fd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
-        if (client < 0) return nullptr;
+        const int client = ::accept(fd_, nullptr, nullptr);
+        if (!configureNonBlockingSocket(client)) {
+            if (client >= 0) ::close(client);
+            return nullptr;
+        }
         return std::make_unique<AttachConnection>(client);
     }
 
@@ -197,8 +216,11 @@ private:
 inline std::unique_ptr<AttachConnection> connectAttach(const std::string& address) {
     sockaddr_un un{};
     if (address.empty() || address.size() >= sizeof(un.sun_path)) return nullptr;
-    const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    if (fd < 0) return nullptr;
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (!configureNonBlockingSocket(fd)) {
+        if (fd >= 0) ::close(fd);
+        return nullptr;
+    }
     un.sun_family = AF_UNIX;
     std::memcpy(un.sun_path, address.data(), address.size());
     const socklen_t len = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + address.size() + 1);

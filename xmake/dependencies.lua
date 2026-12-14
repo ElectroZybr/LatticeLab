@@ -31,6 +31,10 @@ add_requires("dawn")
 add_requires("cppzmq", "tbb", "asio 1.36.0")
 -- A system ZeroMQ may lack CurveZMQ support.
 add_requireconfs("cppzmq.zeromq", {override = true, system = false, configs = {curve = true}})
+-- Static libsodium enables -fPIE when --enable-shared=no, breaking .so linkage on Linux x86_64.
+if is_plat("linux") then
+    add_requireconfs("cppzmq.zeromq.libsodium", {override = true, configs = {cxflags = "-fPIC"}})
+end
 
 -- Runtime dependency shared by the composed packages.
 target("Lattice")
