@@ -54,6 +54,7 @@ export type {
   GroupStyle,
   HeldSash,
   NormalizedGeometry,
+  SlideMeta,
   StageOptions,
   StageSnapshot,
 } from "./stage.ts";

@@ -49,7 +49,7 @@
     --accent-dim: color-mix(in srgb, var(--accent) 7%, transparent);
     --accent-drop: color-mix(in srgb, var(--accent) 20%, transparent);
     --warning-dim: color-mix(in srgb, var(--warning) 3%, transparent);
-    --scroll-thumb-hover: rgb(from color-mix(in srgb, var(--text) 23%, var(--bg)) r g b / 1);
+    --scroll-thumb-hover: color-mix(in srgb, var(--text) 23%, transparent);
     --scroll-thumb: var(--scroll-thumb-hover);
 
     --radius: 10px;
@@ -110,6 +110,14 @@
   code { font-family: var(--font-mono); }
   ::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); }
   ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  :is(.wgui-panel-content, .floating-panel, .wgui-context-menu, .titlebar-menu-list, .tree-list, .tree-panel .pending, .packages-list, .journal-list, .journal-toast-list, .inspector, .table-frame, .terminal-viewport, textarea, pre) {
+    --scroll-thumb: transparent;
+    transition: --scroll-thumb 0.8s ease-out;
+  }
+  :is(.wgui-panel-content, .floating-panel, .wgui-context-menu, .titlebar-menu-list, .tree-list, .tree-panel .pending, .packages-list, .journal-list, .journal-toast-list, .inspector, .table-frame, .terminal-viewport, textarea, pre):hover {
+    --scroll-thumb: var(--scroll-thumb-hover);
+    transition-duration: 0.3s;
+  }
   ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: min(4px, var(--radius-sm)); }
   ::-webkit-scrollbar-thumb:vertical { min-height: 24px; }
   ::-webkit-scrollbar-thumb:horizontal { min-width: 24px; }

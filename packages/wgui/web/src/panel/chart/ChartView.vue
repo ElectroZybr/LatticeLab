@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import uPlot from "uplot";
-import "./uplot.css";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useCssTheme, type CssReader } from "../css.ts";
 import { formatWithUnit, withAlpha, type ChartData, type ChartSeriesSpec } from "./format.ts";

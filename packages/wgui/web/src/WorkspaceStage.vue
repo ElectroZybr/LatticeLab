@@ -76,6 +76,10 @@ function groupStyleInfo(area) {
   return { model, tabs, edge, collapsed };
 }
 
+function slideMetaOf(groupId) {
+  return props.snapshot.slidingMeta?.get(groupId) ?? null;
+}
+
 function startTabDrag(panelId, groupId, event) {
   event.stopPropagation();
   event.dataTransfer?.setData("text/plain", panelId);
@@ -154,10 +158,19 @@ function clearDragHints() {
             'active-group': activeGroupId === area.group,
             collapsed: groupStyleInfo(area).collapsed,
             sliding: snapshot.sliding.has(area.group),
+            'slide-x': slideMetaOf(area.group)?.axis === 'x',
+            'slide-y': slideMetaOf(area.group)?.axis === 'y',
+            'slide-trailing': Boolean(slideMetaOf(area.group)?.trailing),
           },
         ]"
         :data-group-id="area.group"
-        :style="{ left: `${area.x}px`, top: `${area.y}px`, width: `${area.w}px`, height: `${area.h}px` }"
+        :style="{
+          left: `${area.x}px`,
+          top: `${area.y}px`,
+          width: `${area.w}px`,
+          height: `${area.h}px`,
+          '--slide-size': slideMetaOf(area.group) ? `${slideMetaOf(area.group).contentSize}px` : undefined,
+        }"
         @pointerdown.capture="onSelectGroup(area.group)"
       >
         <div

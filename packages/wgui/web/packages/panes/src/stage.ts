@@ -65,6 +65,12 @@ export interface NormalizedGeometry {
   collapsed: CollapseState | undefined;
 }
 
+export interface SlideMeta {
+  axis: Axis;
+  trailing: boolean;
+  contentSize: number;
+}
+
 export interface StageSnapshot {
   areas: Area[];
   visibleAreas: Area[];
@@ -77,6 +83,7 @@ export interface StageSnapshot {
   tearing: boolean;
   hovered: string | null;
   sliding: ReadonlySet<string>;
+  slidingMeta: ReadonlyMap<string, SlideMeta>;
   size: Size;
   busy: boolean;
 }
@@ -140,12 +147,14 @@ export function createStage(options: StageOptions = {}) {
   let areas: Area[] = [];
   let animatedAreas: Area[] | null = null;
   let sliding = new Set<string>();
+  let slidingMeta = new Map<string, SlideMeta>();
   let size: Size = { width: 0, height: 0 };
   let basis: { areas: Area[]; size: Size } | null = null;
   let tearing = false;
   let held: HeldSash | null = null;
   let hovered: string | null = null;
   let busy = false;
+  let cancelTween: (() => void) | undefined;
   let stopAnimation: (() => void) | undefined;
   let nextArea = 1;
   let snapshot: StageSnapshot | null = null;
@@ -192,6 +201,7 @@ export function createStage(options: StageOptions = {}) {
       tearing,
       hovered,
       sliding,
+      slidingMeta,
       size,
       busy,
     };
@@ -222,13 +232,32 @@ export function createStage(options: StageOptions = {}) {
   }
 
   function animatePlacement(from: readonly Area[], view: Window | null | undefined, slidingIds: string[], done?: () => void): void {
+    cancelTween?.();
+    cancelTween = undefined;
+    stopAnimation = undefined;
     const previous = new Map(from.map((area) => [area.id, area]));
     const between = (a: number, b: number, eased: number) => Math.round(a + (b - a) * eased);
     sliding = new Set(slidingIds);
+    slidingMeta = new Map();
+    for (const groupId of slidingIds) {
+      const target = panelsOf(areas).find((area) => area.group === groupId);
+      const start = target ? previous.get(target.id) : undefined;
+      if (!target || !start) continue;
+      const fold = target.collapsed ?? start.collapsed;
+      const axis: Axis = fold?.axis ?? (Math.abs(target.w - start.w) >= Math.abs(target.h - start.h) ? "x" : "y");
+      const trailing = fold?.trailing ?? (axis === "x" ? target.x === start.x : target.y === start.y);
+      const startSpan = axis === "x" ? start.w : start.h;
+      const targetSpan = axis === "x" ? target.w : target.h;
+      const expanded = Math.max(startSpan, targetSpan, Math.round(fold?.size ?? 0));
+      const strip = Math.min(startSpan, targetSpan);
+      slidingMeta.set(groupId, { axis, trailing, contentSize: Math.max(0, expanded - strip) });
+    }
     const finish = () => {
+      cancelTween = undefined;
       stopAnimation = undefined;
       animatedAreas = null;
       sliding = new Set();
+      slidingMeta = new Map();
       done?.();
       emit();
     };
@@ -252,8 +281,9 @@ export function createStage(options: StageOptions = {}) {
       },
       finish,
     );
+    cancelTween = cancel;
     stopAnimation = () => {
-      cancel();
+      cancelTween?.();
       finish();
     };
   }
@@ -433,8 +463,16 @@ export function createStage(options: StageOptions = {}) {
         return true;
       }
       const sideways = currentStyle.edge === "left" || currentStyle.edge === "right";
-      const preferred = currentStyle.edge === "left" || currentStyle.edge === "top";
+      const preferredFor = (axis: Axis): boolean => {
+        const start = axis === "x" ? area.x : area.y;
+        const end = axis === "x" ? area.x + area.w : area.y + area.h;
+        const extent = axis === "x" ? size.width : size.height;
+        if (start === 0 && end < extent) return true;
+        if (end === extent && start > 0) return false;
+        return currentStyle.edge === "left" || currentStyle.edge === "top";
+      };
       for (const axis of sideways ? (["x", "y"] as const) : (["y", "x"] as const)) {
+        const preferred = preferredFor(axis);
         for (const trailing of [preferred, !preferred]) {
           if (await options.requestFold("toggleFold", { group: groupId, side: sideOf(axis, trailing) })) return true;
         }
@@ -585,16 +623,33 @@ export function createStage(options: StageOptions = {}) {
     const base = areas;
     const view = stageEl.ownerDocument.defaultView!;
     let finished = false;
+    let previewFolded = new Set<string>();
     held = initialHeld;
     const ctrl = setup(base, () => {
       if (!finished && ctrl.changed()) preview();
     });
+    const applyFoldDiff = (folds: readonly FoldPlanEntry[], nextAreas: Area[], afterSet?: () => void) => {
+      const nextFolded = new Set(folds.map((entry) => entry.group));
+      const toggled = [...new Set([...previewFolded, ...nextFolded])].filter(
+        (id) => previewFolded.has(id) !== nextFolded.has(id),
+      );
+      previewFolded = nextFolded;
+      if (toggled.length) {
+        const from = visibleAreas();
+        areas = nextAreas;
+        afterSet?.();
+        animatePlacement(from, view, toggled);
+      } else {
+        areas = nextAreas;
+        afterSet?.();
+        emit();
+      }
+    };
     const preview = () => {
       const moved = ctrl.project(false);
       options.onFoldPreview?.(moved.folds);
-      areas = settle(moved.panels);
       if (moved.pos !== undefined) held = { ...initialHeld, pos: moved.pos };
-      emit();
+      applyFoldDiff(moved.folds, settle(moved.panels));
     };
     const finish = async (released: boolean) => {
       finished = true;
@@ -602,14 +657,16 @@ export function createStage(options: StageOptions = {}) {
       if (released && ctrl.changed()) {
         const moved = ctrl.project(true);
         options.onFoldPreview?.(moved.folds);
-        areas = settle(updateAreaLinks(base, moved.panels, true, ctrl.contacts()));
+        held = null;
+        applyFoldDiff(moved.folds, settle(updateAreaLinks(base, moved.panels, true, ctrl.contacts())), remember);
       } else {
+        stopAnimation?.();
         options.onFoldPreview?.([]);
         areas = base;
+        held = null;
+        remember();
+        emit();
       }
-      held = null;
-      remember();
-      emit();
       options.onChange?.({ immediate: released && ctrl.changed() });
     };
     emit();

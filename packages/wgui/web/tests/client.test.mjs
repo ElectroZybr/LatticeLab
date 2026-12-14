@@ -178,3 +178,50 @@ test("client.dataStream dispatches binary data frames, sends channelAck, reconfi
   assert.equal(closed, 1);
   ds.close();
 });
+
+test("LatticeClient runs onOpen before setting connected=true and opens reactive channels once", async () => {
+  const { LatticeClient } = await import("../packages/lattice-sdk/src/index.ts");
+  let peer = null;
+  const PrevWebSocket = globalThis.WebSocket;
+  globalThis.WebSocket = class {
+    sent = [];
+    constructor() { peer = this; }
+    send(raw) {
+      const req = JSON.parse(raw);
+      this.sent.push(req);
+      if (req.op === "hello") {
+        queueMicrotask(() => this.onmessage({ data: JSON.stringify({ req: req.req, ok: true, result: { protocol: 2, snapshot: { nodes: [] } } }) }));
+      } else {
+        queueMicrotask(() => this.onmessage({ data: JSON.stringify({ req: req.req, ok: true, result: { channel: 1, supported: true } }) }));
+      }
+    }
+  };
+  try {
+    let onOpenResolved = false;
+    const sdk = new LatticeClient({
+      protocol: 2,
+      onOpen: async () => {
+        await Promise.resolve();
+        onOpenResolved = true;
+      },
+    });
+    const openedDuringConnect = [];
+    let reactiveHandle = null;
+    sdk.subscribe(() => {
+      if (sdk.getState().connected && !reactiveHandle) {
+        openedDuringConnect.push(onOpenResolved);
+        reactiveHandle = sdk.channel("frame", { openParams: () => ({ area: "main", shared: onOpenResolved }) });
+      }
+    });
+    sdk.connect("ws://127.0.0.1", "tok");
+    await peer.onopen();
+    for (let i = 0; i < 4; ++i) await Promise.resolve();
+    assert.deepEqual(openedDuringConnect, [true]);
+    const opens = peer.sent.filter((m) => m.op === "channelOpen");
+    assert.equal(opens.length, 1);
+    assert.equal(opens[0].shared, true);
+    reactiveHandle?.close();
+  } finally {
+    globalThis.WebSocket = PrevWebSocket;
+  }
+});

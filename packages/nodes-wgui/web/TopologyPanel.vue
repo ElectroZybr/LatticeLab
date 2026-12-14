@@ -19,7 +19,7 @@ type SelectedDetail = { kind: "edge"; data: TopologyEdgeData } | { kind: "device
 
 const tree = useTree();
 const selection = useSelection();
-const showPanel = useAction(useNode({ type: "Workspace" }), "show_panel");
+const showPanel = useAction(useNode({ type: "Wgui" }), "show_panel");
 const { t } = useLocale("nodes-wgui", "nodes-topology");
 
 const nodesBranch = useNode({ type: "Nodes" });

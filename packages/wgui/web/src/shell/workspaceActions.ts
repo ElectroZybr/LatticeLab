@@ -15,7 +15,7 @@ const cache: WorkspaceActionCache = {
 
 function findWorkspaceNodeId(): NodeId {
   const nodes = client.sdk.getState().nodes;
-  const workspace = nodes.find((node) => node.type === "Workspace" && !node.retiring);
+  const workspace = nodes.find((node) => node.type === "Wgui" && !node.retiring);
   if (!workspace) throw new Error("Workspace node is not available");
   return workspace.id;
 }

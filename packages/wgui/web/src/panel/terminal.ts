@@ -1,4 +1,3 @@
-import "./xterm.css";
 import { onScopeDispose } from "vue";
 import type { ChannelHandle } from "../../packages/lattice-sdk/src/index.ts";
 import { client } from "../client.js";

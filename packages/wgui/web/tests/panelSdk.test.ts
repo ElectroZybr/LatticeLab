@@ -20,7 +20,7 @@ const snapshot = {
     { id: 4, parent: 1, depth: 1, name: "alpha", type: "Channel", retiring: false },
     { id: 5, parent: 1, depth: 1, name: "beta", type: "Channel", retiring: false },
     { id: 6, parent: 4, depth: 2, name: "child", type: "Item", retiring: false },
-    { id: 7, parent: 1, depth: 1, name: "Wgui", type: "Workspace", retiring: false },
+    { id: 7, parent: 1, depth: 1, name: "", type: "Wgui", implementation: "Workspace", retiring: false },
   ],
   selected: 2,
 };
@@ -75,8 +75,9 @@ class MockSocket {
           ok: true,
           result: {
             id: 7,
-            name: "Wgui",
-            type: "Workspace",
+            name: "",
+            type: "Wgui",
+            implementation: "Workspace",
             exports: [
               { id: 301, name: "selected", kind: "param", type: "int", value: 2 },
               { id: 302, name: "toggle_fold", kind: "action", arguments: [] },

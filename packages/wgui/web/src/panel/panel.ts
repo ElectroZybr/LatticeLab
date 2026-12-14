@@ -52,7 +52,7 @@ export interface Selection {
 
 /** The node selected in the workspace, backed by the `Wgui/selected` parameter. */
 export function useSelection(): Selection {
-  const selectedParam = useParam<number>(useNode({ type: "Workspace" }), "selected");
+  const selectedParam = useParam<number>(useNode({ type: "Wgui" }), "selected");
   return reactive({
     selected: computed(() => mirror.value.selected),
     select: (id: NodeId | null) => { void selectedParam.set(id ?? -1); },

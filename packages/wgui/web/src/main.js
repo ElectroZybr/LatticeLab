@@ -1,3 +1,5 @@
+import "./panel/xterm.css";
+import "./panel/chart/uplot.css";
 import { createApp } from "vue";
 import App from "./App.vue";
 import { loadStyles, themeWindow } from "./theme.js";

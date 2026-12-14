@@ -341,16 +341,19 @@ export class LatticeClient {
   async #hello(): Promise<void> {
     try {
       const reply = await this.#send<{ protocol: number; snapshot?: TreeSnapshot }>("hello", { protocol: this.#protocol });
-      this.#update({ connected: true, error: null, errorCode: null });
       if (reply?.snapshot?.nodes) this.#applySnapshot(reply.snapshot);
+      await this.#options.onOpen?.(reply?.snapshot);
+      const existingChannels = [...this.#channels];
+      this.#channelIds.clear();
+      this.#update({ connected: true, error: null, errorCode: null });
+      for (const entry of existingChannels) {
+        if (!entry.closed && this.#channels.has(entry)) {
+          entry.id = 0;
+          this.#openChannel(entry);
+        }
+      }
       const ids = [...this.#watchers.keys()];
       if (ids.length) await this.#send("watch", { ids, hz: this.#watchHz });
-      await this.#options.onOpen?.(reply?.snapshot);
-      this.#channelIds.clear();
-      for (const entry of this.#channels) {
-        entry.id = 0;
-        this.#openChannel(entry);
-      }
     } catch (error) {
       const protocolError = error as ProtocolError;
       this.#update({ error: protocolError?.message ?? String(error), errorCode: protocolError?.code ?? null });

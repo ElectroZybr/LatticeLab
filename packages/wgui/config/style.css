@@ -98,7 +98,7 @@
 
   /* The scene under the grid gets the pointer through the empty places: only groups, sashes, corners, and menus take it. */
   .layered:not(.dragging) .stage { pointer-events: none; }
-  .layered:not(.dragging) .stage :is(.area-group, .area-group *, .area-sash, .area-corner, .empty-window-open-panel) { pointer-events: auto; }
+  .layered:not(.dragging) .stage :is(.area-group, .area-sash, .area-corner, .empty-window-open-panel) { pointer-events: auto; }
 
   .area-group {
     position: absolute; display: flex; box-sizing: border-box; overflow: hidden;
@@ -647,4 +647,18 @@
   }
   .wgui-graph-tooltip-title { color: var(--text); font-weight: 600; font-family: var(--font-mono); }
   .wgui-graph-tooltip-sub { color: var(--text-muted); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+}
+
+@layer wgui-panels {
+  .area-group.sliding > .area-group-content { overflow: hidden; }
+  .area-group.sliding.slide-x > .area-group-content > .wgui-panel {
+    position: absolute; top: 0; bottom: 0; width: var(--slide-size); height: auto;
+  }
+  .area-group.sliding.slide-x.slide-trailing > .area-group-content > .wgui-panel { right: 0; }
+  .area-group.sliding.slide-x:not(.slide-trailing) > .area-group-content > .wgui-panel { left: 0; }
+  .area-group.sliding.slide-y > .area-group-content > .wgui-panel {
+    position: absolute; left: 0; right: 0; width: auto; height: var(--slide-size);
+  }
+  .area-group.sliding.slide-y.slide-trailing > .area-group-content > .wgui-panel { bottom: 0; }
+  .area-group.sliding.slide-y:not(.slide-trailing) > .area-group-content > .wgui-panel { top: 0; }
 }

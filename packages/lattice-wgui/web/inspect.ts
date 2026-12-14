@@ -10,7 +10,7 @@ const focusedExport = shallowRef<FocusedExport | null>(null);
 
 export function useInspect() {
   const selection = useSelection();
-  const showPanel = useAction(useNode({ type: "Workspace" }), "show_panel");
+  const showPanel = useAction(useNode({ type: "Wgui" }), "show_panel");
   watch(() => selection.selected, (node) => {
     if (focusedExport.value?.node !== node) focusedExport.value = null;
   });
