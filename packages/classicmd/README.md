@@ -63,8 +63,12 @@ ClassicMD:<name> [service]     Simulation (Tasks::Loop + счётчики шаг
 [задача](../../docs/ru/plans/Execution.md#исполнение-шага-на-устройствах-и-нодах).
 
 ```toml
-[Startup]
-ClassicMD.Universe1 = "on"
+# config/Startup.toml
+[Packages]
+ClassicMD = true
+
+# config/Universe.toml (или пользовательский профиль)
+[ClassicMD.Universe1]
 ```
 
 ## Использование вне runtime

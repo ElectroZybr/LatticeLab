@@ -30,8 +30,8 @@ CLI ● up                       сервис: точка — его стату�
 не ждёт host. Логи тоже передаются в worker для вывода.
 
 ```toml
-[Startup]
-CLI = ["on"]
+[Packages]
+CLI = true
 ```
 
 ```sh

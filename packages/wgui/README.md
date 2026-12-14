@@ -155,9 +155,9 @@ Window:
 
 На узле `Wgui/layout` выбор `selected` переключает файлы из `config/wgui/layout/` и `user/config/wgui/layout/`.
 Serialization индексирует имена файлов, Wgui читает и проверяет выбранный конфиг `[Wgui.layout]`. Пакетный
-[`standard`](config/wgui/layout/standard.toml) ставит навигацию и инспектор друг под другом слева.
-Правые стороны навигации и инспектора образуют общий разделитель. Сцена занимает оставшуюся часть окна,
-нижняя группа `activity` появляется с первой вкладкой.
+[`standard`](config/wgui/layout/standard.toml) задаёт базовую раскладку, а проектный вариант
+[`standard`](../../config/wgui/layout/standard.toml) переопределяет её по умолчанию (`navigation` и `context` слева,
+`scene` в центре, `details` справа, нижняя группа `activity` появляется с первой вкладкой).
 [`wide`](../../config/wgui/layout/wide.toml) добавляет вложенные деления, а
 [`dual-monitor`](../../config/wgui/layout/dual-monitor.toml) переносит часть тех же групп во второе окно.
 
@@ -181,7 +181,7 @@ Serialization индексирует имена файлов, Wgui читает 
 
 ## Панели пакетов
 
-В пакете с панелями только `compose.cpp` и `web/`: файлы `.vue` и `panels.js`, который экспортирует `panels` — массив
+В пакете с панелями только `compose.cpp` и `web/`: файлы `.vue` и `panels.ts`, который экспортирует `panels` — массив
 `{ kind, group, title, icon, view, underlay, frames }`. `group` задаёт исходную группу вкладки, по умолчанию `unassigned`.
 Стили используют общие классы тем Wgui.
 

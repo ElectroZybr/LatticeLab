@@ -109,7 +109,7 @@ xmake lua xmake/bundle.lua v0.1.4 dist && xmake lua xmake/smoke.lua dist
 
 ```text
 LatticeLab                      программа (lab.application)
-lattice.toml, LICENSE, config/, assets/
+LICENSE, config/, assets/
 packages/<модуль>/lib<Имя>.so   пакеты
 lib/lib<Имя>.so                 разделяемые библиотеки libs/ и их внешние .so (Dawn — libwebgpu_dawn.so)
 packages/<модуль>/shaders/      шейдеры модуля, так же libs/<модуль>/shaders/
@@ -135,7 +135,7 @@ user/                           слой пользователя этого к�
 target("Wgui")
     set_kind("shared")
     add_files("compose.cpp")
-    set_values("lab.files", "electron", "composition.toml", "lattice.toml")
+    set_values("lab.files", "electron", "config")
 ```
 
 Тест или бенч объявляется явно; правило задаёт только вид программы, каталог вывода,
@@ -173,16 +173,18 @@ xmake run LatticeLab                        # из корня приложени
 cd build/release/linux/LatticeLab && ./LatticeLab
 ```
 
-Что запускать, задаёт `lattice.toml`:
+Какие пакеты загружать, задаёт `config/Startup.toml`:
 
 ```toml
-[Startup]
-StdIo = "on"
-Nodes = "on"                # ресурсы машины: домены памяти, GPU
-ClassicMD.Universe1 = "on"
-Shell = ["on", "host"]      # сервис в host-потоке (окно)
-CLI = ["on"]
+[Packages]
+Nodes = true                # ресурсы машины: домены памяти, GPU
+ClassicMD = true
+Graphics = true
+Wgui = true
+CLI = true
 ```
+
+Пакеты с `autoStart = true` поднимают безымянную ветку автоматически. Пакеты с `autoStart = false` (`ClassicMD`, `Graphics`) создают именованные ветки из явных секций конфигурации (например, `[ClassicMD.Universe1]` в `config/Universe.toml` и `[Graphics.main]` в `config/Scene.toml`).
 
 Значения runtime по умолчанию — в `config/`. Изменения параметров, сделанные из CLI, сохраняются
 в `user/runtime.yaml` и применяются при следующем запуске. Если удалённый или

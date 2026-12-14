@@ -88,7 +88,7 @@ xmake build -y
 xmake run LatticeLab
 ```
 
-The build is laid out as the release in `build/<mode>/<plat>/LatticeLab/` and runs from there. What starts is configured in `lattice.toml`. Details: [Build.md](docs/ru/Build.md).
+The build is laid out as the release in `build/<mode>/<plat>/LatticeLab/` and runs from there. What starts is configured in `config/Startup.toml` (`[Packages]`). Details: [Build.md](docs/ru/Build.md).
 
 ---
 
@@ -100,7 +100,7 @@ The build is laid out as the release in `build/<mode>/<plat>/LatticeLab/` and ru
 - `config/` - runtime defaults
 - `user/` - local user data such as saved configuration, not tracked in git
 - `assets/` - resources
-- `app/`, `legacy/` - the old application, being moved into packages
+- `legacy/` - the old application, being moved into packages
 
 ---
 

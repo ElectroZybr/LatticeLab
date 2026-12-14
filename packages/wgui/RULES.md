@@ -41,7 +41,7 @@
 2. **Никаких самописных Canvas-движков в панелях:** запрещён `getContext("2d")` в `packages/*-wgui/`. Отрисовка — через `<TableView>`, `<ChartView>`, `<FrameView>`, одобренную библиотеку (`xterm`, `cytoscape`, `uPlot`) или C++/WGSL `FrameSourceAPI`.
 3. **Никакого `getComputedStyle(...)` в панелях:** цвета и шрифты берутся из CSS-токенов темы и `paletteColors()`.
 4. **Никаких жёстких цветов `#hex` в `packages/*-wgui/config/style.css`:** только переменные `Theme` (`var(--bg)`, `var(--text)`, `var(--accent)`, `color-mix()`).
-5. **Никакого дублирования `Tree` / `Inspector` внутри панелей:** настройки узла показывает инспектор `Lattice-wgui` (`useSelection().select(id)`); общие `<NodePicker>`, `<ParamField>`, `<ActionButton>` появятся в SDK по [TODO](TODO.md).
+5. **Никакого дублирования `Tree` / `Inspector` внутри панелей:** настройки узла показывает инспектор `Lattice-wgui` (`useSelection().select(id)`); общие поля и выбор узлов бери из SDK (`<NodePicker>`, `<ParamField>`, `<ActionButton>`).
 6. **Никаких самописных бинарных протоколов** поверх `DataStreamAPI`, дублирующих `Lattice::Table` или существующие потоки, без явного согласования границы.
 7. **Никакого JavaScript в новом коде:** `panels.ts`, `<script setup lang="ts">`, хелперы `.ts` (метрика `javascript`).
 8. **Никакого `client` и `useClient`:** узлы — `useNode`/`useChild`, экспорты — `useParam`/`useAction`/`useTable`; своё состояние панели — по таблице выше (метрика `legacyClient`).
@@ -70,12 +70,12 @@ npm run typecheck      # vue-tsc: SDK и панели на TypeScript
 
 ### В панелях `packages/*-wgui/`
 
-- **Lattice-wgui:** `config/style.css` (156 строк — 5 панелей в одном пакете).
+- **Lattice-wgui:** `config/style.css` (155 строк — 5 панелей в одном пакете).
 - Все `.vue`/`.ts` файлы всех `*-wgui` пакетов и CSS всех остальных панелей в пределах правил; `client` и `useClient` удалены из модуля `wgui`.
 
 ### Внутри `packages/wgui/web/` (превышение предела 250 строк на модуль/компонент)
 
-- `packages/panes/src/stage.ts` (748), `areas.ts` (512); `packages/lattice-sdk/src/client.ts` (438).
-- `src/controls/contextMenu.js` (517), `keybinds.js` (320), `FloatingPanel.vue` (307).
-- `src/panelFocus.js` (298), `rowNavigation.js` (297), `theme.js` (290), `WorkspaceStage.vue` (283).
+- `packages/panes/src/stage.ts` (805), `areas.ts` (512); `packages/lattice-sdk/src/client.ts` (451).
+- `src/controls/contextMenu.js` (519), `keybinds.js` (321), `FloatingPanel.vue` (307).
+- `src/panelFocus.js` (302), `rowNavigation.js` (316), `theme.js` (290), `WorkspaceStage.vue` (298).
 

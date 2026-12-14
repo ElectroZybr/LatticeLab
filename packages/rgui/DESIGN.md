@@ -85,7 +85,7 @@ Root
                     └── Panel:plot-1        view = Telemetry-rgui::Plot (перенесена без пересоздания узла)
 ```
 
-Если в `Startup.toml` вместо `WindowManager + Rgui` включён `Wgui`, он выступает единственным `ServiceLaunch::Host` и точно так же регистрирует свой один `PageInput` в `/Actions/binds`.
+Если в `Startup.toml` вместо `WindowManager + Rgui` включён `Wgui`, он запускается как `ServiceLaunch::Worker` с выходом по закрытию окна и точно так же регистрирует свой один `PageInput` в `/Actions/binds`.
 
 ## 3. Конфигурация (только штатная `Serialization` + TSV)
 
