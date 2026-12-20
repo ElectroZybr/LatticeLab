@@ -18,7 +18,7 @@ std::filesystem::path latticeStylesheet();
 
 /// Shared base state for Lattice panels reading TreeView/ExportsView directly.
 struct LatticePanelBase : public Rgui::ViewAPI {
-    LatticePanelBase(Lattice::TreeView tree, ExportsView exports, Lattice::NodeId root)
+    LatticePanelBase(Lattice::TreeView tree, Lattice::ExportsView exports, Lattice::NodeId root)
         : tree_(tree), exports_(exports), root_(root) {}
     std::filesystem::path stylesheet() const override { return latticeStylesheet(); }
     void unmount() override {
@@ -34,7 +34,7 @@ protected:
         host.attachStylesheet(Rgui::Ui::controlsStylesheet());
     }
     Lattice::TreeView tree_;
-    ExportsView exports_;
+    Lattice::ExportsView exports_;
     Lattice::NodeId root_ = Lattice::InvalidNodeId;
     Rml::Element* container_ = nullptr;
     Rgui::PanelHost* host_ = nullptr;

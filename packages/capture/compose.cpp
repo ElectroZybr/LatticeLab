@@ -22,6 +22,17 @@
 #include <graphics/objects/Camera.hpp>
 #include <lattice-messages/Messages.hpp>
 
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "Capture",
+    .name = "Capture",
+    .description = "Offscreen scene image export (PNG, JPG, BMP, TGA) and video streaming via ffmpeg",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {0, 1, 0},
+    .dependencies = {{.id = "Graphics", .min = {1, 0, 0}}},
+};
+
 namespace {
 
 constexpr int64_t DefaultWidth = 1920;
@@ -197,7 +208,7 @@ class Video final {
 public:
     using Clock = std::chrono::steady_clock;
 
-    Video(Scene& scene, ExportsView exports) : scene_(scene), exports_(exports) {}
+    Video(Scene& scene, Lattice::ExportsView exports) : scene_(scene), exports_(exports) {}
 
     ~Video() { retire(); }
 
@@ -576,7 +587,7 @@ private:
     }
 
     Scene& scene_;
-    ExportsView exports_;
+    Lattice::ExportsView exports_;
     std::vector<CameraEntry> cameras_;
     std::vector<ViewportEntry> viewports_;
 
@@ -605,18 +616,7 @@ private:
 
 } // namespace Capture
 
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "Capture",
-    .name = "Capture",
-    .description = "Offscreen scene image export (PNG, JPG, BMP, TGA) and video streaming via ffmpeg",
-    .author = "ElectroZybr",
-    .license = "MIT",
-    .homepage = "https://latticelab.dev",
-    .version = {0, 1, 0},
-    .dependencies = {{.id = "Graphics", .min = {1, 0, 0}}},
-};
-
-extern "C" void compose(NodeBuild root) {
+extern "C" void compose(Lattice::NodeBuild root) {
     auto scene = root.mount<Scene>();
     root.candidatesFrom<Camera>(scene);
 
@@ -627,16 +627,11 @@ extern "C" void compose(NodeBuild root) {
     image.param("quality", &Capture::Image::quality).range(int64_t{1}, int64_t{100}).unit("%");
     image.param("camera", &Capture::Image::camera);
     image.param("dir", &Capture::Image::dir);
-    image
-        .action<std::optional<std::string>, std::optional<int64_t>, std::optional<int64_t>, std::optional<std::string>>(
-            "save",
-            [](Capture::Image& self, Lattice::ActionContext& context, std::optional<std::string> path,
-               std::optional<int64_t> width, std::optional<int64_t> height, std::optional<std::string> camera) {
-                context.emit(Lattice::Value{self.save(std::move(path), width, height, std::move(camera))});
-            },
-            {"path", "width", "height", "camera"});
+    image.action("save", &Capture::Image::save, {"path", "width", "height", "camera"});
 
     auto video = root.emplace<Capture::Video>("", scene, root.exports());
+    video.onMaintain(&Capture::Video::maintain);
+    video.onRetire(&Capture::Video::retire);
     video.param("width", &Capture::Video::width).range(int64_t{2}, MaxDimension).unit("px");
     video.param("height", &Capture::Video::height).range(int64_t{2}, MaxDimension).unit("px");
     video.param("fps", &Capture::Video::fps).range(1.0, 240.0).unit("fps");
@@ -649,31 +644,19 @@ extern "C" void compose(NodeBuild root) {
     video.param("mode", &Capture::Video::mode).choices({"realtime", "manual"});
     video.param("sync", &Capture::Video::sync).choices({"off", "viewport"});
     video.param("viewport", &Capture::Video::viewport);
-    const Lattice::ExportId clockId = video.param("clock", &Capture::Video::clock, &Capture::Video::setClock);
+    const Lattice::ExportId clockId = video.param("clock", &Capture::Video::clock).setter(&Capture::Video::setClock);
     video.param("interval", &Capture::Video::interval).range(0.0, 1e12);
     video.param("recording", &Capture::Video::recording).locked().watch(video->recordingRev);
     video.param("frames", &Capture::Video::frames).unit("frame").locked().watch(video->framesRev);
     video.param("dropped", &Capture::Video::dropped).unit("frame").locked().watch(video->droppedRev);
     video.param("elapsed_s", &Capture::Video::elapsed_s).unit("s").locked().watch(video->elapsedRev);
     video->bindClock(clockId);
-    video.action<std::optional<std::string>, std::optional<int64_t>, std::optional<int64_t>, std::optional<double>>(
-        "start",
-        [](Capture::Video& self, Lattice::ActionContext& context, std::optional<std::string> path,
-           std::optional<int64_t> width, std::optional<int64_t> height, std::optional<double> fps) {
-            context.emit(Lattice::Value{self.start(std::move(path), width, height, fps)});
-        },
-        {"path", "width", "height", "fps"});
-    video.action("frame", [](Capture::Video& self, Lattice::ActionContext& context) {
-        context.emit(Lattice::Value{self.captureSingleFrame()});
-    });
-    video.action("stop", [](Capture::Video& self, Lattice::ActionContext& context) {
-        context.emit(Lattice::Value{self.stop()});
-    });
-    video.onMaintain(&Capture::Video::maintain);
-    video.onRetire(&Capture::Video::retire);
+    video.action("start", &Capture::Video::start, {"path", "width", "height", "fps"});
+    video.action("frame", &Capture::Video::captureSingleFrame);
+    video.action("stop", &Capture::Video::stop);
 }
 
-extern "C" void configure(NodeConfigure root) {
+extern "C" void configure(Lattice::NodeConfigure root) {
     auto images = root.children<Capture::Image>();
     auto videos = root.children<Capture::Video>();
     const Scene* targetScene = !videos.empty()   ? &videos.front()->scene()

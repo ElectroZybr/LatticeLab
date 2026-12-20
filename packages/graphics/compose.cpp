@@ -27,6 +27,21 @@
 #include <format>
 #include <transfer/Input.hpp>
 
+// A scene: its objects, lights and cameras are children, put there by code or by the
+// configuration (`config/Scene.toml`). Frames of it are drawn by whoever asks for them —
+// a window (`Graphics::WindowFrame`) or a panel — owning their own viewport.
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "Graphics",
+    .name = "Graphics",
+    .description = "3D scene rendering over WebGPU: viewports, cameras, lighting, spheres, and CSG/SDF meshes",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {1, 0, 0},
+    .dependencies = {{.id = "Nodes", .min = {1, 0, 0}}},
+    .autoStart = false,
+};
+
 namespace {
 
 // Input of any camera controller, declared once on TransformController.
@@ -50,18 +65,18 @@ Lattice::ObjectBuild<T> exportControls(Lattice::ObjectBuild<T> controller) {
 // owns the slot gives it the camera of the viewport under the cursor. Shared: a frame of the
 // scene, in another branch, makes it its input target.
 template<class Controller>
-auto composeController(NodeBuild& slot) {
-    return exportControls(slot.constructShared<Controller, TransformController, InputTargetAPI>());
+auto composeController(Lattice::NodeBuild& slot) {
+    return exportControls(slot.construct<Controller, TransformController, InputTargetAPI>().share());
 }
 
-/// A variant of the `controller` slot, named after its type: FreeCameraController → FreeCamera.
+/// Register a variant of the `controller` slot, named after its type: FreeCameraController → FreeCamera.
 template<class Controller>
-constexpr Lattice::Implementation controller() {
+void addController(Lattice::PackageBuild& pkg) {
     constexpr std::string_view type = Lattice::typeName<Controller>();
     constexpr auto colon = type.rfind(':');
     constexpr auto name = type.substr(colon == std::string_view::npos ? 0 : colon + 1);
     constexpr std::string_view suffix = "Controller";
-    return Lattice::implementation<TransformController, composeController<Controller>>(
+    pkg.impl<TransformController, composeController<Controller>>(
         name.ends_with(suffix) ? name.substr(0, name.size() - suffix.size()) : name);
 }
 
@@ -85,21 +100,21 @@ void exportMesh(Lattice::ObjectBuild<MeshObject>& mesh) {
 
 // Renderers on the slot of a scene object: built on the layout of its scene; their programs
 // are built on the first draw.
-auto composeImpostorSpheres(NodeBuild& slot) {
+auto composeImpostorSpheres(Lattice::NodeBuild& slot) {
     return slot.construct<ImpostorSpheres, SphereRenderer>(slot.owner<Scene>()->layout());
 }
 
-auto composeShadedMesh(NodeBuild& slot) {
+auto composeShadedMesh(Lattice::NodeBuild& slot) {
     return slot.construct<ShadedMesh, MeshRenderer>(slot.owner<Scene>()->layout());
 }
 
 // The lighting model of a scene (its `lighting` slot).
-auto composeBlinnPhong(NodeBuild& slot) { return slot.construct<BlinnPhong, LightingModel>(); }
+auto composeBlinnPhong(Lattice::NodeBuild& slot) { return slot.construct<BlinnPhong, LightingModel>(); }
 
 // A version of a source in a domain (Transfer::Input, Data::FieldInput), followed while the
 // input lives; closed when it retires, destroyed once drained and released by the draws that used it.
 template<class In, class... Args>
-Lattice::ObjectBuild<In> input(NodeBuild& node, std::string_view name, Args&&... args) {
+Lattice::ObjectBuild<In> input(Lattice::NodeBuild& node, std::string_view name, Args&&... args) {
     auto in = node.emplace<In>(name, std::forward<Args>(args)...);
     in.onRetire([](In& self) { self.close(); });
     in.readyToDestroy([](const In& self) { return self.idle(); });
@@ -108,8 +123,8 @@ Lattice::ObjectBuild<In> input(NodeBuild& node, std::string_view name, Args&&...
 
 // A material of the scenes: a candidate every object chooses from by its `material`
 // parameter (the scene's choice is the default). Edits show at once.
-auto composeMaterial(NodeBuild& node) {
-    auto material = node.constructShared<Material>();
+auto composeMaterial(Lattice::NodeBuild& node) {
+    auto material = node.construct<Material>().share();
     material.param("color", &Material::color);
     material.param("opacity", &Material::opacity).range(0.0f, 1.0f).unit("ratio");
     material.param("emission", &Material::emission);
@@ -122,7 +137,7 @@ auto composeMaterial(NodeBuild& node) {
 // when it does not resolve.
 void bindParam(Lattice::ObjectBuild<Spheres>& spheres, std::string_view name, std::string Spheres::* member,
                Spheres::Value value) {
-    spheres.param(name, member, [value](Spheres& self, const std::string& spec) -> Lattice::ParamResult {
+    spheres.param(name, member).setter([value](Spheres& self, const std::string& spec) -> Lattice::ParamResult {
         if (const auto error = self.bind(value, spec)) return Lattice::reject(Lattice::ParamError::Invalid, *error);
         return {};
     });
@@ -130,7 +145,7 @@ void bindParam(Lattice::ObjectBuild<Spheres>& spheres, std::string_view name, st
 
 // Spheres of the published tabular data (`Data::PublishedSource`): the published fields of
 // their parts and optional lookup table, on the GPU, drawn part by part.
-auto composeSpheres(NodeBuild& node) {
+auto composeSpheres(Lattice::NodeBuild& node) {
     auto source = node.mount<Data::PublishedSource>();
     auto gpu = node.mount<Machine::GpuDevice>();
     // A version of every published field of every part, delivered to the GPU.
@@ -160,7 +175,7 @@ auto composeSpheres(NodeBuild& node) {
 
 // The walls of a published CSG/SDF shape (`Geometry::ShapeSourceAPI`): their blocks in host memory, a mesh, the
 // generator of its surface and geometric frame, a mesh object and its renderer.
-auto composeWalls(NodeBuild& node) {
+auto composeWalls(Lattice::NodeBuild& node) {
     auto shapes = node.mount<Geometry::ShapeSourceAPI>();
     auto host = node.mount<Machine::CpuDevice>();
     auto gpu = node.mount<Machine::GpuDevice>();
@@ -168,8 +183,8 @@ auto composeWalls(NodeBuild& node) {
     // The generator owns geometric construction; the mesh holds its output, the object draws it.
     auto mesh = node.emplace<GpuMesh>("mesh", gpu->device(), std::string("walls"));
     auto generator = node.emplace<BoundaryMesher>("generator", published.get(), *mesh, 128u);
-    generator.param("resolution", &BoundaryMesher::resolution).range(8u, 1024u).unit("count");
     generator.onMaintain([](BoundaryMesher& self) { self.update(); });
+    generator.param("resolution", &BoundaryMesher::resolution).range(8u, 1024u).unit("count");
     node.focus<Material>();
     node.addSlot<MeshRenderer>("renderer");
     auto walls = node.construct<MeshObject, SceneObject>(mesh);
@@ -178,7 +193,7 @@ auto composeWalls(NodeBuild& node) {
 }
 
 // A light of a scene: built here or by the configuration (`[Graphics.main.Light.sun]`).
-auto composeLight(NodeBuild& node) {
+auto composeLight(Lattice::NodeBuild& node) {
     auto light = node.construct<Light>();
     light.param("color", &Light::color);
     light.param("intensity", &Light::intensity);
@@ -190,7 +205,7 @@ auto composeLight(NodeBuild& node) {
 }
 
 // A camera of a scene: built here or by the configuration (`[Graphics.main.Camera.top]`).
-auto composeCamera(NodeBuild& node) {
+auto composeCamera(Lattice::NodeBuild& node) {
     auto camera = node.construct<Camera>();
     camera.param("position", camera->transform().position);
     return camera;
@@ -198,39 +213,39 @@ auto composeCamera(NodeBuild& node) {
 
 // Ambiguous choices are valid before configuration selects one; observing the role triggers reconfigure on set.
 template<class T>
-T* tryFocus(const NodeConfigure& node) {
+T* tryFocus(const Lattice::NodeConfigure& node) {
     try {
         return node.focus<T>();
     } catch (const Lattice::ExceptionBase&) { return nullptr; }
 }
 
-void configureSpheres(NodeConfigure node) {
+void configureSpheres(Lattice::NodeConfigure node) {
     auto* spheres = node.self<Spheres>();
     spheres->setMaterial(tryFocus<Material>(node));
     spheres->setRenderer(node.find<SphereRenderer>("renderer"));
 }
 
-void configureWalls(NodeConfigure node) {
+void configureWalls(Lattice::NodeConfigure node) {
     auto* mesh = node.self<MeshObject>();
     mesh->setMaterial(tryFocus<Material>(node));
     mesh->setRenderer(node.find<MeshRenderer>("renderer"));
 }
 
 // A view of the mounted scene: built inside the frame owner, borrowing the scene's cameras.
-auto composeViewport(NodeBuild& node) {
+auto composeViewport(Lattice::NodeBuild& node) {
     auto scene = node.mount<Scene>();
     node.candidatesFrom<Camera>(scene);
     node.focus<Camera>();
-    return node.constructShared<Viewport>(scene);
+    return node.construct<Viewport>(scene).share();
 }
 
-void configureViewport(NodeConfigure node) {
+void configureViewport(Lattice::NodeConfigure node) {
     auto* viewport = node.self<Viewport>();
     viewport->setCamera(tryFocus<Camera>(node));
 }
 
 // The frame of a window (the shell's `window`): owns a viewport over the mounted scene.
-auto composeWindow(NodeBuild& node) {
+auto composeWindow(Lattice::NodeBuild& node) {
     auto gpu = node.mount<Machine::GpuDevice>();
     auto window = node.require<WindowAPI>("native");
     node.compose("Graphics::Viewport", "viewport");
@@ -238,57 +253,42 @@ auto composeWindow(NodeBuild& node) {
     auto render =
         node.construct<Render, FrameAPI>(gpu->device(), std::make_unique<SurfaceTarget>(gpu->device(), *window.get()));
     // Global: binds resolve from the controller of the scene, which is not under the window.
-    node.globalParam("cursor", render->cursor()).unit("px");
+    node.param("cursor", render->cursor()).global().unit("px");
     // Input target of this window: the controller of the scene under the cursor. It stays
     // on the last one when the cursor leaves every viewport.
     render->onHover([active = node.focus<InputTargetAPI>()](Viewport* viewport) mutable {
-        if (viewport && viewport->scene().controller) active.set(viewport->scene().controller);
+        if (viewport && viewport->scene().controller)
+            active.set(static_cast<InputTargetAPI*>(viewport->scene().controller));
     });
     return render;
 }
 
-void configureWindow(NodeConfigure node) {
+void configureWindow(Lattice::NodeConfigure node) {
     if (auto* render = node.self<Render>()) render->setViewports(node.children<Viewport>());
 }
 
+} // namespace
+
+extern "C" void provide(Lattice::PackageBuild& pkg) {
+    addController<FreeCameraController>(pkg);
+    addController<OrbitCameraController>(pkg);
+    addController<TrackballCameraController>(pkg);
+    addController<Camera2DController>(pkg);
+    pkg.impl<Light, composeLight>("Light");
+    pkg.impl<Camera, composeCamera>("Camera");
+    pkg.impl<Material, composeMaterial>("Material");
+    pkg.impl<Spheres, composeSpheres>("Spheres", configureSpheres);
+    pkg.impl<MeshObject, composeWalls>("Walls", configureWalls);
+    pkg.impl<SphereRenderer, composeImpostorSpheres>("Impostor");
+    pkg.impl<MeshRenderer, composeShadedMesh>("Shaded");
+    pkg.impl<LightingModel, composeBlinnPhong>("BlinnPhong");
+    pkg.impl<Viewport, composeViewport>("Viewport", configureViewport);
+    pkg.impl<FrameAPI, composeWindow>("WindowFrame", configureWindow);
 }
 
-// A scene: its objects, lights and cameras are children, put there by code or by the
-// configuration (`config/Scene.toml`). Frames of it are drawn by whoever asks for them —
-// a window (`Graphics::WindowFrame`) or a panel — owning their own viewport.
-constinit const Lattice::Implementation implementations[] = {
-    controller<FreeCameraController>(),
-    controller<OrbitCameraController>(),
-    controller<TrackballCameraController>(),
-    controller<Camera2DController>(),
-    Lattice::implementation<Light, composeLight>("Light"),
-    Lattice::implementation<Camera, composeCamera>("Camera"),
-    Lattice::implementation<Material, composeMaterial>("Material"),
-    Lattice::implementation<Spheres, composeSpheres>("Spheres", configureSpheres),
-    Lattice::implementation<MeshObject, composeWalls>("Walls", configureWalls),
-    Lattice::implementation<SphereRenderer, composeImpostorSpheres>("Impostor"),
-    Lattice::implementation<MeshRenderer, composeShadedMesh>("Shaded"),
-    Lattice::implementation<LightingModel, composeBlinnPhong>("BlinnPhong"),
-    Lattice::implementation<Viewport, composeViewport>("Viewport", configureViewport),
-    Lattice::implementation<FrameAPI, composeWindow>("WindowFrame", configureWindow),
-};
-
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "Graphics",
-    .name = "Graphics",
-    .description = "3D scene rendering over WebGPU: viewports, cameras, lighting, spheres, and CSG/SDF meshes",
-    .author = "ElectroZybr",
-    .license = "MIT",
-    .homepage = "https://latticelab.dev",
-    .version = {1, 0, 0},
-    .dependencies = {{.id = "Nodes", .min = {1, 0, 0}}},
-    .implementations = implementations,
-    .autoStart = false,
-};
-
-extern "C" void compose(NodeBuild root) {
+extern "C" void compose(Lattice::NodeBuild root) {
     auto gpu = root.mount<Machine::GpuDevice>();
-    auto scene = root.constructShared<Scene>(gpu->device());
+    auto scene = root.construct<Scene>(gpu->device()).share();
     scene.param("ambient", &Scene::ambient);
     scene.param("background", &Scene::background); // the palette's `bg` by default: config/scene.toml
     root.addSlot<LightingModel>("lighting");
@@ -305,7 +305,7 @@ extern "C" void compose(NodeBuild root) {
 
 // Live wiring with the tree: the scene draws its objects under its lights with the lighting
 // model on its slot, and its controller moves cameras.
-extern "C" void configure(NodeConfigure root) {
+extern "C" void configure(Lattice::NodeConfigure root) {
     auto* scene = root.self<Scene>();
     scene->layout().setLighting(root.find<LightingModel>("lighting"));
     scene->setObjects(root.children<SceneObject>());

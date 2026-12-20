@@ -1,6 +1,5 @@
 #pragma once
 
-#include <Lattice/kernel/NodeSystem.hpp>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +12,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <wgui/Inspector.hpp>
+#include <wgui/Instances.hpp>
 #include <wgui/Transport.hpp>
 
 namespace Wgui {
@@ -51,7 +51,7 @@ public:
         std::function<void(uint64_t client, bool lastClient)> onClientClosed;
     };
 
-    Protocol(Lattice::NodeSystem& nodes, Lattice::NodeId root, Hooks hooks = {});
+    Protocol(Runtime rt, Lattice::NodeId root, Hooks hooks = {});
 
     Protocol(const Protocol&) = delete;
     Protocol& operator=(const Protocol&) = delete;
@@ -126,7 +126,7 @@ private:
 
     using ReferenceCounts = std::unordered_map<Lattice::ExportId, size_t>;
 
-    Lattice::NodeSystem& nodes_;
+    Runtime rt_;
     Hooks hooks_;
     std::string token_;
     Transport transport_;

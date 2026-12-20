@@ -1,4 +1,5 @@
 #include <Lattice/Composition.hpp>
+#include <Lattice/kernel/FileExports.hpp>
 #include <lattice-tools/FileSet.hpp>
 #include <lattice-tools/FileVariants.hpp>
 #include <lattice-tools/TextTheme.hpp>
@@ -24,9 +25,9 @@ Lattice::ParamResult requireCssFile(const std::filesystem::path& file) {
     return {};
 }
 
-}
+} // namespace
 
-extern "C" void compose(NodeBuild root) {
+extern "C" void compose(Lattice::NodeBuild root) {
     auto look = root.construct<Theme::Stylesheets>();
 
     // The palette of the process (`TextTheme::system()`) on its own node, a param per base color — those of

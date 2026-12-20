@@ -29,19 +29,21 @@ public:
     void reload();
     bool hasWindow(std::string_view name) const;
 
-    nlohmann::json project(const Lattice::TreeView& tree, const ::ExportsView& exports, Lattice::NodeId wguiId,
+    nlohmann::json project(const Lattice::TreeView& tree, const Lattice::ExportsView& exports, Lattice::NodeId wguiId,
                            std::string_view scope, std::string_view target, const nlohmann::json& panelViews,
                            const LinkDescription& describeLink = {}) const;
 
-    nlohmann::json projectPanels(const Lattice::TreeView& tree, const ::ExportsView& exports, Lattice::NodeId wguiId,
-                                 const nlohmann::json& panelViews, const LinkDescription& describeLink = {}) const;
+    nlohmann::json projectPanels(const Lattice::TreeView& tree, const Lattice::ExportsView& exports,
+                                 Lattice::NodeId wguiId, const nlohmann::json& panelViews,
+                                 const LinkDescription& describeLink = {}) const;
 
-    nlohmann::json projectContext(const Lattice::TreeView& tree, const ::ExportsView& exports, Lattice::NodeId wguiId,
-                                  std::string_view target, const nlohmann::json& panelViews,
+    nlohmann::json projectContext(const Lattice::TreeView& tree, const Lattice::ExportsView& exports,
+                                  Lattice::NodeId wguiId, std::string_view target, const nlohmann::json& panelViews,
                                   const LinkDescription& describeLink = {}) const;
 
-    nlohmann::json projectContexts(const Lattice::TreeView& tree, const ::ExportsView& exports, Lattice::NodeId wguiId,
-                                   const nlohmann::json& panelViews, const LinkDescription& describeLink = {}) const;
+    nlohmann::json projectContexts(const Lattice::TreeView& tree, const Lattice::ExportsView& exports,
+                                   Lattice::NodeId wguiId, const nlohmann::json& panelViews,
+                                   const LinkDescription& describeLink = {}) const;
 
     static Lattice::NodeId resolveNodePath(const Lattice::TreeView& tree, Lattice::NodeId from, std::string_view path);
 

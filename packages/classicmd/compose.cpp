@@ -34,6 +34,18 @@
 #include <transferwgpu/Storage.hpp>
 #include <type_traits>
 
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "ClassicMD",
+    .name = "Classical Molecular Dynamics",
+    .description = "Classical molecular dynamics simulation: atoms, vessel boundaries, force fields, integrators",
+    .author = "ElectroZybr",
+    .license = "GPL-3.0-only",
+    .homepage = "https://latticelab.dev",
+    .version = {1, 0, 0},
+    .dependencies = {{.id = "Nodes", .min = {1, 0, 0}}},
+    .autoStart = false,
+};
+
 namespace {
 
 // Временно, до генераторов: общее число атомов; число частей — по слотам устройств (1 часть на устройство).
@@ -47,7 +59,7 @@ using Lattice::PipelineAPI;
 using Lattice::Ref;
 using Queue = ObjectBuild<Tasks::Queue>;
 
-Machine::GpuDevice* tryMountGpu(NodeBuild& node) {
+Machine::GpuDevice* tryMountGpu(Lattice::NodeBuild& node) {
     try {
         return node.mount<Machine::GpuDevice>().get();
     } catch (...) { return nullptr; }
@@ -64,7 +76,9 @@ Lattice::ParamResult refusal(Geometry::ShapeError& error) {
 // A setter method as a param setter: its refusal (std::expected) becomes the param's.
 template<class T, class R, class V>
 auto checked(R (T::*set)(V)) {
-    return [set](T& self, const std::remove_cvref_t<V>& value) -> Lattice::ParamResult {
+    using Param =
+        std::conditional_t<std::same_as<std::remove_cvref_t<V>, std::string_view>, std::string, std::remove_cvref_t<V>>;
+    return [set](T& self, const Param& value) -> Lattice::ParamResult {
         if constexpr (std::is_void_v<R>) {
             (self.*set)(value);
             return {};
@@ -77,7 +91,7 @@ auto checked(R (T::*set)(V)) {
 
 // A stage of the step: a node whose object is the model, its kernels on CPU and optional GPU below it.
 template<class Model, class CpuKernel, class GpuKernel, class... Args>
-auto composeStage(NodeBuild stage, const Ref<ClassicMD::Atoms>& atoms, const Ref<Tasks::Queue>& commands,
+auto composeStage(Lattice::NodeBuild stage, const Ref<ClassicMD::Atoms>& atoms, const Ref<Tasks::Queue>& commands,
                   Machine::GpuDevice* gpu, Args&&... args) {
     auto model = stage.construct<Model, Parallel::StageModelAPI, Parallel::Part>(std::forward<Args>(args)...);
     model.executeOn(commands);
@@ -89,7 +103,7 @@ auto composeStage(NodeBuild stage, const Ref<ClassicMD::Atoms>& atoms, const Ref
 // The scheme on the slot of the step wraps the body of the step: its first half, the body the
 // context gives (the scheme does not know what it wraps), its second half.
 template<class First, class FirstCpu, class FirstGpu, class Second, class SecondCpu, class SecondGpu>
-auto composeIntegrator(NodeBuild& slot, std::string_view first, std::string_view second) {
+auto composeIntegrator(Lattice::NodeBuild& slot, std::string_view first, std::string_view second) {
     auto scheme = slot.construct<Integrators::Scheme, ParticleDynamics::IntegratorAPI>();
     const auto commands = slot.require<Tasks::Queue>("commands");
     const auto atoms = slot.require<ClassicMD::Atoms>("atoms");
@@ -104,14 +118,14 @@ auto composeIntegrator(NodeBuild& slot, std::string_view first, std::string_view
     return scheme;
 }
 
-auto composeVerlet(NodeBuild& slot) {
+auto composeVerlet(Lattice::NodeBuild& slot) {
     return composeIntegrator<Integrators::VerletPredict, Integrators::Cpu::VerletPredict,
                              Integrators::Wgpu::VerletPredict, Integrators::VerletCorrect,
                              Integrators::Cpu::VerletCorrect, Integrators::Wgpu::VerletCorrect>(slot, "predict",
                                                                                                 "correct");
 }
 
-auto composeKdk(NodeBuild& slot) {
+auto composeKdk(Lattice::NodeBuild& slot) {
     return composeIntegrator<Integrators::KdkKickDrift, Integrators::Cpu::KdkKickDrift, Integrators::Wgpu::KdkKickDrift,
                              Integrators::KdkKick, Integrators::Cpu::KdkKick, Integrators::Wgpu::KdkKick>(slot, "drift",
                                                                                                           "kick");
@@ -119,7 +133,7 @@ auto composeKdk(NodeBuild& slot) {
 
 // The threads of the CPU device every stage of the step splits its rows over: how many
 // (0 — all of the device) and the fewest rows worth a thread of their own.
-auto composeThreads(NodeBuild& root, Machine::CpuDevice& host, const Queue& commands) {
+auto composeThreads(Lattice::NodeBuild& root, Machine::CpuDevice& host, const Queue& commands) {
     auto threads = root.emplace<Tasks::Team>("threads", host.pool());
     threads.executeOn(commands);
     threads.param("workers", &Tasks::Team::workers).range(0u, uint32_t(host.pool().threads())).unit("count");
@@ -128,39 +142,41 @@ auto composeThreads(NodeBuild& root, Machine::CpuDevice& host, const Queue& comm
 }
 
 // The region: the vessel's shape, its box follows from it; the laws of its walls below it.
-auto composeSpace(NodeBuild region, const Queue& commands) {
+auto composeSpace(Lattice::NodeBuild region, const Queue& commands) {
     auto space = region.construct<Domain>();
     space.executeOn(commands);
-    space.param("shape", &Domain::shape, checked(&Domain::setShapeText));
+    space.param("shape", &Domain::shape).setter(checked(&Domain::setShapeText));
     auto laws = region.emplace<WallLaws>("laws", space);
     laws.executeOn(commands);
-    laws.param("law", &WallLaws::law, checked(&WallLaws::setLaw))
+    laws.param("law", &WallLaws::law)
+        .setter(checked(&WallLaws::setLaw))
         .choices({WallLaws::LawNames[0], WallLaws::LawNames[1], WallLaws::LawNames[2]});
-    laws.param("restitution", &WallLaws::restitution, checked(&WallLaws::setRestitution))
+    laws.param("restitution", &WallLaws::restitution)
+        .setter(checked(&WallLaws::setRestitution))
         .range(0.0f, 1.0f)
         .unit("ratio");
-    laws.param("stiffness", &WallLaws::stiffness, checked(&WallLaws::setStiffness)).range(1e-3f, 1e6f);
-    laws.param("range", &WallLaws::range, checked(&WallLaws::setRange)).range(1e-3f, 10.0f);
-    laws.param("exponent", &WallLaws::exponent, checked(&WallLaws::setExponent)).range(1.0f, 12.0f);
+    laws.param("stiffness", &WallLaws::stiffness).setter(checked(&WallLaws::setStiffness)).range(1e-3f, 1e6f);
+    laws.param("range", &WallLaws::range).setter(checked(&WallLaws::setRange)).range(1e-3f, 10.0f);
+    laws.param("exponent", &WallLaws::exponent).setter(checked(&WallLaws::setExponent)).range(1.0f, 12.0f);
     return std::pair{std::move(space), std::move(laws)};
 }
 
 // The body of the step, a subprogram the scheme wraps: boundary conditions, then forces, in
 // tree order.
-auto composeInteractions(NodeBuild interactions, const ObjectBuild<ClassicMD::Atoms>& atoms,
+auto composeInteractions(Lattice::NodeBuild interactions, const ObjectBuild<ClassicMD::Atoms>& atoms,
                          const ObjectBuild<Domain>& space, const ObjectBuild<WallLaws>& laws, const Queue& commands,
                          Machine::GpuDevice* gpu) {
     auto boundary = interactions.branch("boundary");
-    composeStage<Boundaries::Wrap, Boundaries::Cpu::Wrap, Boundaries::Wgpu::Wrap>(boundary.branch("wrap"), atoms,
-                                                                                  commands, gpu, space->space());
+    composeStage<Boundaries::Wrap, Boundaries::Cpu::Wrap, Boundaries::Wgpu::Wrap>(boundary.branch("wrap"), atoms.ref(),
+                                                                                  commands.ref(), gpu, space->space());
     composeStage<Boundaries::WallConstraint, Boundaries::Cpu::WallConstraint, Boundaries::Wgpu::WallConstraint>(
-        boundary.branch("walls"), atoms, commands, gpu, laws);
+        boundary.branch("walls"), atoms.ref(), commands.ref(), gpu, laws);
     auto forces = interactions.branch("forces");
     composeStage<Boundaries::WallForce, Boundaries::Cpu::WallForce, Boundaries::Wgpu::WallForce>(
-        forces.branch("walls"), atoms, commands, gpu, laws);
+        forces.branch("walls"), atoms.ref(), commands.ref(), gpu, laws);
     // Lennard-Jones between atoms: the well depth, the size of an atom, how far a pair feels.
     auto pairs = composeStage<ForceFields::Pairs, ForceFields::Cpu::Pairs, ForceFields::Wgpu::Pairs>(
-        forces.branch("lj"), atoms, commands, gpu, space->space());
+        forces.branch("lj"), atoms.ref(), commands.ref(), gpu, space->space());
     pairs.param("epsilon", pairs->potential.epsilon).range(0.0f, 1e3f);
     pairs.param("sigma", pairs->potential.sigma).range(1e-3f, 10.0f);
     pairs.param("cutoff", pairs->potential.cutoff).range(1e-3f, 30.0f);
@@ -170,7 +186,7 @@ auto composeInteractions(NodeBuild interactions, const ObjectBuild<ClassicMD::At
 // The step is the program of its stages: the scheme (any IntegratorAPI a package implements,
 // one fills the slot itself) around the interactions, then publication — a barrier, the point
 // where readers (rendering) get particles and boundaries in the memory of the CPU device.
-auto composeStep(NodeBuild step, Machine::CpuDevice& host, Machine::GpuDevice* gpu,
+auto composeStep(Lattice::NodeBuild step, Machine::CpuDevice& host, Machine::GpuDevice* gpu,
                  const ObjectBuild<ClassicMD::Atoms>& atoms, const ObjectBuild<ClassicMD::AtomData>& data,
                  const ObjectBuild<Domain>& space, const ObjectBuild<WallLaws>& laws,
                  const ObjectBuild<Tasks::Team>& threads, const Queue& commands) {
@@ -180,12 +196,15 @@ auto composeStep(NodeBuild step, Machine::CpuDevice& host, Machine::GpuDevice* g
     auto publish = step.branch("publish");
     auto& memory = host.memory().provider();
     auto particles =
-        publish.emplaceShared<ParticleDynamics::ParticleSource<ClassicMD::DataId>, ParticleDynamics::ParticleSourceAPI,
-                              Data::PublishedSource, PipelineAPI>("particles", atoms, host.memory(), &data->table());
+        publish
+            .emplace<ParticleDynamics::ParticleSource<ClassicMD::DataId>, ParticleDynamics::ParticleSourceAPI,
+                     Data::PublishedSource, PipelineAPI>("particles", atoms, host.memory(), &data->table())
+            .share();
     particles.executeOn(commands);
     publish
-        .emplaceShared<Boundaries::Cpu::BoundaryPublisher, Boundaries::BoundarySourceAPI, Geometry::ShapeSourceAPI,
-                       PipelineAPI>("boundaries", space, memory)
+        .emplace<Boundaries::Cpu::BoundaryPublisher, Boundaries::BoundarySourceAPI, Geometry::ShapeSourceAPI,
+                 PipelineAPI>("boundaries", space, memory)
+        .share()
         .executeOn(commands);
     publish.construct<Pipeline, PipelineAPI>();
 
@@ -193,18 +212,19 @@ auto composeStep(NodeBuild step, Machine::CpuDevice& host, Machine::GpuDevice* g
     if (gpu) allowedDevices.emplace_back("gpu0");
     auto placement = step.emplace<Parallel::PlacementTable>("placement", std::move(allowedDevices));
     placement.executeOn(commands);
-    Lattice::exportTable(placement);
+    placement.table();
 
     auto programTable = step.emplace<Parallel::ProgramTable>("program");
     programTable.executeOn(commands);
-    Lattice::exportTable(programTable);
+    programTable.table();
 
     std::optional<Parallel::Hybrid::GpuTarget> gpuTarget;
     if (gpu) gpuTarget.emplace(Parallel::Hybrid::GpuTarget{gpu->device(), gpu->memory()});
 
-    auto program = step.constructShared<Parallel::Hybrid::Program, PipelineAPI, Parallel::SchedulableAPI>(
-        atoms->parts(), host.memory(), threads, std::move(gpuTarget), placement.operator->(),
-        programTable.operator->());
+    auto program = step.construct<Parallel::Hybrid::Program, PipelineAPI, Parallel::SchedulableAPI>(
+                           atoms->parts(), host.memory(), threads, std::move(gpuTarget), placement.operator->(),
+                           programTable.operator->())
+                       .share();
     program->setRebalancer([atomsPtr = atoms.operator->(), &hostMemory = host.memory(),
                             gpuDevice = gpu ? &gpu->device() : nullptr,
                             slots = atoms->parts().count()](std::span<const Parallel::PlacementRule> rules,
@@ -318,6 +338,7 @@ public:
     Lattice::ColumnView column(size_t index) const override { return inner_.column(index); }
     bool columnReadable(size_t index) const override { return inner_.columnReadable(index); }
     bool columnEditable(size_t index) const override { return inner_.columnEditable(index); }
+    bool canAddRow() const noexcept override { return true; }
 
     Lattice::Value cell(size_t col, size_t row) const override {
         const auto [field, localCol] = locateColumn(col);
@@ -337,11 +358,15 @@ public:
         return type.read(view.element(localCol, localRow));
     }
 
-    Lattice::Array readRows(size_t first, size_t count) const override {
+    Lattice::Array readRows(Lattice::TableWindow win) const override {
         const size_t total = rows();
-        const size_t begin = std::min(total, first);
-        const size_t end = begin + std::min(total - begin, count);
-        if (begin == end) return inner_.readRows(first, count);
+        const size_t begin = std::min(total, win.firstRow);
+        const size_t end = begin + std::min(total - begin, win.rowCount);
+        const size_t totalCols = columns();
+        const size_t beginCol = std::min(totalCols, win.firstCol);
+        const size_t colCount = std::min(totalCols - beginCol, win.colCount);
+        const size_t endCol = beginCol + colCount;
+        if (begin == end || colCount == 0) return inner_.readRows(win);
 
         struct PartWindow {
             size_t part = 0;
@@ -360,49 +385,65 @@ public:
                 const size_t from = std::max(begin, partOffset) - partOffset;
                 const size_t to = std::min(end, partEnd) - partOffset;
                 windows.push_back({part, partOffset, from, to});
+                size_t colScan = 0;
                 for (const auto field : table_.fields()) {
-                    const auto latest = const_cast<Data::Table&>(table_).field(field, part).source().latest();
-                    if (latest && latest->domain() != hostDomain) anyRemote = true;
+                    const size_t fieldCols = table_.schema(field).columns.size();
+                    const size_t fieldEnd = colScan + fieldCols;
+                    if (fieldEnd > beginCol && colScan < endCol) {
+                        const auto latest = const_cast<Data::Table&>(table_).field(field, part).source().latest();
+                        if (latest && latest->domain() != hostDomain) anyRemote = true;
+                    }
+                    colScan = fieldEnd;
                 }
             }
             partOffset = partEnd;
         }
-        if (!anyRemote) return inner_.readRows(first, count);
+        if (!anyRemote) return inner_.readRows(win);
 
-        const size_t nCols = columns();
         Lattice::Array result(end - begin);
-        for (auto& entry : result) entry = Lattice::Value{Lattice::Array(nCols)};
-        for (const auto& win : windows) {
+        for (auto& entry : result) entry = Lattice::Value{Lattice::Array(colCount)};
+        for (const auto& pw : windows) {
             size_t colOffset = 0;
             for (const auto field : table_.fields()) {
                 const auto& declared = table_.schema(field);
                 const size_t fieldCols = declared.columns.size();
-                const bool anyReadable = std::ranges::any_of(
-                    declared.columns, [](const Data::ColumnSchema& col) { return col.type.read != nullptr; });
+                const size_t fieldEnd = colOffset + fieldCols;
+                if (fieldEnd <= beginCol || colOffset >= endCol) {
+                    colOffset = fieldEnd;
+                    continue;
+                }
+                const size_t cFrom = std::max(beginCol, colOffset) - colOffset;
+                const size_t cTo = std::min(endCol, fieldEnd) - colOffset;
+                bool anyReadable = false;
+                for (size_t c = cFrom; c < cTo; ++c)
+                    if (declared.columns[c].type.read != nullptr) {
+                        anyReadable = true;
+                        break;
+                    }
                 if (anyReadable) {
-                    auto& versions = const_cast<Data::Table&>(table_).field(field, win.part);
+                    auto& versions = const_cast<Data::Table&>(table_).field(field, pw.part);
                     if (const auto latest = versions.source().latest()) {
                         std::optional<Transfer::ReadLease> lease;
                         std::vector<std::byte> scratch;
-                        const auto view = readSnapshotToView(field, win.part, *latest, lease, scratch);
-                        const size_t rowEnd = std::min(win.to, view.rows());
-                        for (size_t c = 0; c < fieldCols; ++c) {
+                        const auto view = readSnapshotToView(field, pw.part, *latest, lease, scratch);
+                        const size_t rowEnd = std::min(pw.to, view.rows());
+                        for (size_t c = cFrom; c < cTo; ++c) {
                             const auto readFn = declared.columns[c].type.read;
                             if (!readFn) continue;
-                            for (size_t r = win.from; r < rowEnd; ++r)
-                                std::get<Lattice::ArrayPtr>(result[win.partOffset + r - begin])->at(colOffset + c) =
-                                    readFn(view.element(c, r));
+                            for (size_t r = pw.from; r < rowEnd; ++r)
+                                std::get<Lattice::ArrayPtr>(result[pw.partOffset + r - begin])
+                                    ->at(colOffset + c - beginCol) = readFn(view.element(c, r));
                         }
                     }
                 }
-                colOffset += fieldCols;
+                colOffset = fieldEnd;
             }
         }
         return result;
     }
 
-    bool readBinaryWindow(size_t first, size_t count, std::vector<std::byte>& out, uint64_t& stamp) const override {
-        if (!post_) return readBinaryWindowLocal(first, count, out, stamp);
+    bool readBinaryWindow(Lattice::TableWindow win, std::vector<std::byte>& out, uint64_t& stamp) const override {
+        if (!post_) return readBinaryWindowLocal(win, out, stamp);
         bool schedule = false;
         uint64_t scheduleStamp = stamp;
         {
@@ -411,7 +452,9 @@ public:
                 out.clear();
                 return false;
             }
-            if (async_->ready && async_->readyFirst == first && async_->readyCount == count) {
+            if (async_->ready && async_->readyWin.firstRow == win.firstRow &&
+                async_->readyWin.rowCount == win.rowCount && async_->readyWin.firstCol == win.firstCol &&
+                async_->readyWin.colCount == win.colCount) {
                 out = std::move(async_->readyBuffer);
                 stamp = async_->readyStamp;
                 async_->ready = false;
@@ -426,7 +469,7 @@ public:
             }
         }
         if (schedule) {
-            post_([self = this, state = async_, first, count, prevStamp = scheduleStamp]() {
+            post_([self = this, state = async_, win, prevStamp = scheduleStamp]() {
                 {
                     std::scoped_lock lock(state->mutex);
                     if (!state->alive) {
@@ -436,7 +479,7 @@ public:
                 }
                 std::vector<std::byte> local;
                 uint64_t nextStamp = prevStamp;
-                const bool ok = self->readBinaryWindowLocal(first, count, local, nextStamp);
+                const bool ok = self->readBinaryWindowLocal(win, local, nextStamp);
                 std::scoped_lock lock(state->mutex);
                 state->inFlight = false;
                 if (!state->alive) return;
@@ -446,8 +489,7 @@ public:
                 }
                 if (!local.empty()) {
                     state->ready = true;
-                    state->readyFirst = first;
-                    state->readyCount = count;
+                    state->readyWin = win;
                     state->readyStamp = nextStamp;
                     state->readyBuffer = std::move(local);
                 }
@@ -462,10 +504,6 @@ public:
     }
 
 protected:
-    void* mutableElement(size_t column, size_t /*row*/) override {
-        throw Error("Column {} is not directly addressable", column);
-    }
-
     void writeElement(size_t index, size_t row, const void* value) override {
         const auto [part, localRow] = locateRow(row);
         (void)localRow;
@@ -474,32 +512,6 @@ protected:
     }
 
 private:
-    static std::optional<Lattice::BinaryColumnType> binaryColumnType(const Lattice::TableType& type) {
-        if (!type.read) return Lattice::BinaryColumnType::Null;
-        if (type.is<float>()) return Lattice::BinaryColumnType::F32;
-        if (type.is<double>()) return Lattice::BinaryColumnType::F64;
-        if (type.is<int32_t>()) return Lattice::BinaryColumnType::I32;
-        if (type.is<uint32_t>()) return Lattice::BinaryColumnType::U32;
-        if (type.is<int64_t>()) return Lattice::BinaryColumnType::I64;
-        if (type.is<bool>()) return Lattice::BinaryColumnType::Bool;
-        if (type.is<Data::Color>()) return Lattice::BinaryColumnType::Rgba8;
-        if (type.is<std::string>()) return Lattice::BinaryColumnType::Utf8;
-        return std::nullopt;
-    }
-
-    static size_t fixedByteSize(Lattice::BinaryColumnType kind) {
-        switch (kind) {
-        case Lattice::BinaryColumnType::F32:
-        case Lattice::BinaryColumnType::I32:
-        case Lattice::BinaryColumnType::U32:
-        case Lattice::BinaryColumnType::Rgba8: return 4;
-        case Lattice::BinaryColumnType::F64:
-        case Lattice::BinaryColumnType::I64: return 8;
-        case Lattice::BinaryColumnType::Bool: return 1;
-        default: return 0;
-        }
-    }
-
     std::pair<Data::Table::FieldId, size_t> locateColumn(size_t index) const {
         size_t offset = index;
         for (const auto field : table_.fields()) {
@@ -601,24 +613,35 @@ private:
         }
     }
 
-    bool readBinaryWindowLocal(size_t first, size_t count, std::vector<std::byte>& out, uint64_t& stamp) const {
+    bool readBinaryWindowLocal(Lattice::TableWindow win, std::vector<std::byte>& out, uint64_t& stamp) const {
         const auto fields = table_.fields();
+        const size_t totalCols = columns();
+        const size_t beginCol = std::min(totalCols, win.firstCol);
+        const size_t colCount = std::min(totalCols - beginCol, win.colCount);
+        const size_t endCol = beginCol + colCount;
+
         std::vector<Lattice::BinaryColumnType> colTypes;
-        colTypes.reserve(columns());
+        colTypes.reserve(colCount);
+        size_t scanCol = 0;
         for (const auto field : fields) {
             for (const auto& col : table_.schema(field).columns) {
-                const auto encoded = binaryColumnType(col.type);
-                if (!encoded) {
-                    out.clear();
-                    return false;
+                if (scanCol >= beginCol && scanCol < endCol) {
+                    if (!col.type.read) {
+                        colTypes.push_back(Lattice::BinaryColumnType::Null);
+                    } else if (col.type.binaryType == Lattice::BinaryColumnType::Null) {
+                        out.clear();
+                        return false;
+                    } else {
+                        colTypes.push_back(col.type.binaryType);
+                    }
                 }
-                colTypes.push_back(*encoded);
+                ++scanCol;
             }
         }
 
         const size_t total = rows();
-        const size_t begin = std::min(total, first);
-        const size_t end = begin + std::min(total - begin, count);
+        const size_t begin = std::min(total, win.firstRow);
+        const size_t end = begin + std::min(total - begin, win.rowCount);
         const size_t rowCount = end - begin;
 
         struct PartWindow {
@@ -650,12 +673,27 @@ private:
         mix(total);
         mix(begin);
         mix(rowCount);
-        mix(colTypes.size());
+        mix(totalCols);
+        mix(beginCol);
+        mix(colCount);
 
+        size_t fieldColOffset = 0;
         for (size_t fi = 0; fi < fields.size(); ++fi) {
             const auto field = fields[fi];
-            const bool anyReadable = std::ranges::any_of(
-                table_.schema(field).columns, [](const Data::ColumnSchema& col) { return col.type.read != nullptr; });
+            const auto& declared = table_.schema(field).columns;
+            const size_t fieldCols = declared.size();
+            const size_t fieldEnd = fieldColOffset + fieldCols;
+            bool anyReadable = false;
+            if (fieldEnd > beginCol && fieldColOffset < endCol) {
+                const size_t cFrom = std::max(beginCol, fieldColOffset) - fieldColOffset;
+                const size_t cTo = std::min(endCol, fieldEnd) - fieldColOffset;
+                for (size_t c = cFrom; c < cTo; ++c)
+                    if (declared[c].type.read != nullptr) {
+                        anyReadable = true;
+                        break;
+                    }
+            }
+            fieldColOffset = fieldEnd;
             if (!anyReadable) continue;
             for (size_t wi = 0; wi < windows.size(); ++wi) {
                 auto& versions = const_cast<Data::Table&>(table_).field(field, windows[wi].part);
@@ -685,18 +723,21 @@ private:
         }
         stamp = nextStamp;
 
-        const size_t headerBytes = (16 + colTypes.size() + 7) & ~size_t{7};
-        out.assign(headerBytes, std::byte{0});
-        const uint32_t headerWords[4]{static_cast<uint32_t>(total), static_cast<uint32_t>(begin),
-                                      static_cast<uint32_t>(rowCount), static_cast<uint32_t>(colTypes.size())};
-        std::memcpy(out.data(), headerWords, sizeof(headerWords));
-        if (!colTypes.empty()) std::memcpy(out.data() + 16, colTypes.data(), colTypes.size());
+        Lattice::BinaryTableWriter writer(out);
+        writer.begin(total, begin, rowCount, totalCols, beginCol, colTypes);
 
         size_t colIndex = 0;
         for (size_t fi = 0; fi < fields.size(); ++fi) {
             const auto field = fields[fi];
             const auto& declared = table_.schema(field);
             const size_t fieldCols = declared.columns.size();
+            const size_t fieldEnd = colIndex + fieldCols;
+            if (fieldEnd <= beginCol || colIndex >= endCol) {
+                colIndex = fieldEnd;
+                continue;
+            }
+            const size_t cFrom = std::max(beginCol, colIndex) - colIndex;
+            const size_t cTo = std::min(endCol, fieldEnd) - colIndex;
 
             struct OpenedWindow {
                 PartWindow win;
@@ -705,9 +746,14 @@ private:
                 std::optional<Data::ColumnsView<const std::byte>> view;
             };
             std::vector<OpenedWindow> opened;
-            const bool needField =
-                rowCount > 0 && std::ranges::any_of(declared.columns,
-                                                    [](const Data::ColumnSchema& c) { return c.type.read != nullptr; });
+            bool needField = false;
+            if (rowCount > 0) {
+                for (size_t c = cFrom; c < cTo; ++c)
+                    if (declared.columns[c].type.read != nullptr) {
+                        needField = true;
+                        break;
+                    }
+            }
             if (needField) {
                 opened.resize(windows.size());
                 for (size_t wi = 0; wi < windows.size(); ++wi) {
@@ -718,8 +764,8 @@ private:
                 }
             }
 
-            for (size_t c = 0; c < fieldCols; ++c, ++colIndex) {
-                const auto kind = colTypes[colIndex];
+            for (size_t c = cFrom; c < cTo; ++c) {
+                const auto kind = colTypes[colIndex + c - beginCol];
                 if (kind == Lattice::BinaryColumnType::Null) continue;
                 if (kind == Lattice::BinaryColumnType::Utf8) {
                     const size_t colStart = out.size();
@@ -758,7 +804,7 @@ private:
                     continue;
                 }
 
-                const size_t elemSize = fixedByteSize(kind);
+                const size_t elemSize = declared.columns[c].type.size;
                 const size_t rawBytes = rowCount * elemSize;
                 const size_t alignedBytes = (rawBytes + 7) & ~size_t{7};
                 const size_t colStart = out.size();
@@ -772,6 +818,7 @@ private:
                                 item.view->element(c, item.win.from), copyCount * elemSize);
                 }
             }
+            colIndex = fieldEnd;
         }
         return true;
     }
@@ -782,8 +829,7 @@ private:
         bool inFlight = false;
         bool ready = false;
         bool supported = true;
-        size_t readyFirst = 0;
-        size_t readyCount = 0;
+        Lattice::TableWindow readyWin{};
         uint64_t readyStamp = 0;
         std::vector<std::byte> readyBuffer;
     };
@@ -798,72 +844,18 @@ private:
 
 // The branch object is the simulation running `step` on its loop service; `run <steps>` is
 // a job the console watches (`--watch`): the loop holds it until the next run.
-void composeLoop(NodeBuild& root, const ObjectBuild<Parallel::Hybrid::Program>& step, const Queue& commands) {
+void composeLoop(Lattice::NodeBuild& root, const ObjectBuild<Parallel::Hybrid::Program>& step, const Queue& commands) {
     auto sim = root.construct<Simulation>(step, commands);
     sim.executeOn(commands);
-    sim.action<uint64_t>("run",
-                         [](Simulation& self, Lattice::ActionContext& context, uint64_t steps) {
-                             context.present(self.runSteps(steps));
-                         },
-                         {"steps"});
     sim.service(&Simulation::run, &Simulation::requestStop);
     sim.param("steps", &Simulation::steps).unit("count").watch(sim->revision);
     sim.param("sim_time", &Simulation::simTime).watch(sim->revision);
+    sim.action("run",
+               [](Simulation& self, Lattice::ActionContext& context, uint64_t steps) {
+                   context.present(self.runSteps(steps));
+               },
+               {"steps"});
 }
-} // namespace
-
-constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<ParticleDynamics::IntegratorAPI, composeVerlet>("Verlet"),
-    Lattice::implementation<ParticleDynamics::IntegratorAPI, composeKdk>("KDK"),
-};
-
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "ClassicMD",
-    .name = "Classical Molecular Dynamics",
-    .description = "Classical molecular dynamics simulation: atoms, vessel boundaries, force fields, integrators",
-    .author = "ElectroZybr",
-    .license = "GPL-3.0-only",
-    .homepage = "https://latticelab.dev",
-    .version = {1, 0, 0},
-    .dependencies = {{.id = "Nodes", .min = {1, 0, 0}}},
-    .implementations = implementations,
-    .autoStart = false,
-};
-
-// Commands of the simulation thread: every export runs through them, so reads, writes and
-// calls never overlap a step.
-extern "C" void compose(NodeBuild root) {
-    auto commands = root.emplace<Tasks::Queue>("commands");
-    auto host = root.mount<Machine::CpuDevice>();
-    Machine::GpuDevice* gpu = tryMountGpu(root);
-    auto threads = composeThreads(root, *host, commands);
-    auto data = root.emplace<ClassicMD::AtomData, Data::Rows, Lattice::Table>("data", host->memory());
-    data.executeOn(commands);
-    Lattice::exportTable(data);
-    const size_t deviceSlots = gpu ? 2u : 1u;
-    auto atoms =
-        root.emplace<ClassicMD::Atoms>("atoms", Data::Table::Shape{.parts = deviceSlots, .capacity = AtomCount});
-    atoms.executeOn(commands);
-    auto [space, laws] = composeSpace(root.branch("space"), commands);
-    // Временно, до генераторов: атомы не ближе размера атома (σ 0.2) друг к другу.
-    ClassicMD::fillRegion(*atoms, host->memory(), *space, AtomCount, 0.05f, 1.0f, 0.2f, 1, /*activeParts=*/1);
-    auto step = composeStep(root.branch("step"), *host, gpu, atoms, data, space, laws, threads, commands);
-    auto* atomsPtr = atoms.operator->();
-    auto* queuePtr = commands.operator->();
-    auto postToCommands = [queuePtr](std::function<void()> task) { queuePtr->post(std::move(task)); };
-    auto onEdited = [atomsPtr] { atomsPtr->notifyEdited(); };
-    if (gpu) {
-        Lattice::exportTable(atoms, std::make_shared<AtomsTable>(atoms->parts(), host->memory(), *gpu,
-                                                                 std::move(onEdited), std::move(postToCommands)));
-    } else {
-        Lattice::exportTable(atoms,
-                             std::make_shared<Data::TableAdapter>(atoms->parts(), host->memory(), std::move(onEdited),
-                                                                  std::function<void()>{}, std::move(postToCommands)));
-    }
-    composeLoop(root, step, commands);
-}
-
-namespace {
 
 std::string stageNameOf(const Parallel::StageModelAPI* model) {
     if (!model) return "stage";
@@ -880,8 +872,8 @@ std::string stageNameOf(const Parallel::StageModelAPI* model) {
 }
 
 // The stages of a subtree in tree order; a body takes the stages of its subprogram in its place.
-void appendStages(const NodeConfigure& from, const NodeConfigure& root, std::vector<Parallel::Hybrid::Stage>& stages,
-                  int depth = 0) {
+void appendStages(const Lattice::NodeConfigure& from, const Lattice::NodeConfigure& root,
+                  std::vector<Parallel::Hybrid::Stage>& stages, int depth = 0) {
     if (depth > 16) throw std::runtime_error("a body of the step calls itself");
     std::set<Lattice::NodeId> nestedSubprogramParts;
     for (const auto& [seq, seqNode] : from.collectNodes<Parallel::Sequence>()) {
@@ -917,7 +909,7 @@ void appendStages(const NodeConfigure& from, const NodeConfigure& root, std::vec
 
 // The program of the step: the stages of its subtree in tree order — the scheme with the body in
 // it — then the opaque stages of the step's node, publication.
-void configureProgram(const NodeConfigure& root) {
+void configureProgram(const Lattice::NodeConfigure& root) {
     for (auto [program, node] : root.collectNodes<Parallel::Hybrid::Program>()) {
         std::vector<Parallel::Hybrid::Stage> stages;
         appendStages(node, root, stages);
@@ -941,11 +933,49 @@ void configureProgram(const NodeConfigure& root) {
         program->setStages(std::move(stages));
     }
 }
+
 } // namespace
+
+extern "C" void provide(Lattice::PackageBuild& pkg) {
+    pkg.impl<ParticleDynamics::IntegratorAPI, composeVerlet>("Verlet");
+    pkg.impl<ParticleDynamics::IntegratorAPI, composeKdk>("KDK");
+}
+
+// Commands of the simulation thread: every export runs through them, so reads, writes and
+// calls never overlap a step.
+extern "C" void compose(Lattice::NodeBuild root) {
+    auto commands = root.emplace<Tasks::Queue>("commands");
+    auto host = root.mount<Machine::CpuDevice>();
+    Machine::GpuDevice* gpu = tryMountGpu(root);
+    auto threads = composeThreads(root, *host, commands);
+    auto data = root.emplace<ClassicMD::AtomData, Data::Rows, Lattice::Table>("data", host->memory());
+    data.executeOn(commands);
+    data.table();
+    const size_t deviceSlots = gpu ? 2u : 1u;
+    auto atoms =
+        root.emplace<ClassicMD::Atoms>("atoms", Data::Table::Shape{.parts = deviceSlots, .capacity = AtomCount});
+    atoms.executeOn(commands);
+    auto [space, laws] = composeSpace(root.branch("space"), commands);
+    // Временно, до генераторов: атомы не ближе размера атома (σ 0.2) друг к другу.
+    ClassicMD::fillRegion(*atoms, host->memory(), *space, AtomCount, 0.05f, 1.0f, 0.2f, 1, /*activeParts=*/1);
+    auto step = composeStep(root.branch("step"), *host, gpu, atoms, data, space, laws, threads, commands);
+    auto* atomsPtr = atoms.operator->();
+    auto* queuePtr = commands.operator->();
+    auto postToCommands = [queuePtr](std::function<void()> task) { queuePtr->post(std::move(task)); };
+    auto onEdited = [atomsPtr] { atomsPtr->notifyEdited(); };
+    if (gpu) {
+        atoms.table(std::make_shared<AtomsTable>(atoms->parts(), host->memory(), *gpu, std::move(onEdited),
+                                                 std::move(postToCommands)));
+    } else {
+        atoms.table(std::make_shared<Data::TableAdapter>(atoms->parts(), host->memory(), std::move(onEdited),
+                                                         std::function<void()>{}, std::move(postToCommands)));
+    }
+    composeLoop(root, step, commands);
+}
 
 // Every pipeline takes the stages now below it, the program its stages: a new integrator on the
 // slot reaches the step here, before the old one goes.
-extern "C" void configure(NodeConfigure root) {
+extern "C" void configure(Lattice::NodeConfigure root) {
     Lattice::configurePipelines(root);
     configureProgram(root);
     const auto schemes = root.collect<Integrators::Scheme>();

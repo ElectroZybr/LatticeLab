@@ -18,7 +18,7 @@
 #include <fstream>
 #include <json/ValueJson.hpp>
 #include <stdio/IOSubsystem.hpp>
-#include <Lattice/kernel/BasicTable.hpp>
+#include <lattice-tools/BasicTable.hpp>
 #include <stdio/JsonParser.hpp>
 #include <stdio/TomlParser.hpp>
 #include <stdio/YamlParser.hpp>
@@ -38,6 +38,11 @@
 using namespace std::chrono_literals;
 
 namespace {
+
+Wgui::Runtime makeWguiRuntime(Lattice::NodeSystem& nodes, Lattice::NodeId root) {
+    return Wgui::Runtime{Lattice::TreeView{nodes}, Lattice::ExportsView{nodes}, Lattice::StatusView{nodes},
+                         Lattice::TreeControl{nodes, root}, Lattice::MutationsView{nodes.mutations}};
+}
 
 template<class Predicate>
 bool eventually(Predicate&& predicate) {
@@ -126,12 +131,12 @@ struct MockTerminalStream final : TerminalStreamAPI {
     int exitCode() const override { return code; }
 };
 
-auto composeTestPanel(NodeBuild& node) {
+auto composeTestPanel(Lattice::NodeBuild& node) {
     auto panel = node.construct<Panel>();
     panel.param("kind", &Panel::kind);
     return panel;
 }
-auto composeTestGroup(NodeBuild& node) {
+auto composeTestGroup(Lattice::NodeBuild& node) {
     auto group = node.construct<Group>();
     group.param("active", &Group::active);
     group.param("left", &Group::left);
@@ -143,14 +148,14 @@ auto composeTestGroup(NodeBuild& node) {
     group.param("collapsed", &Group::collapsed);
     return group;
 }
-auto composeTestWindow(NodeBuild& node) {
+auto composeTestWindow(Lattice::NodeBuild& node) {
     auto win = node.construct<Window>();
     win.param("position", &Window::position);
     win.param("size", &Window::size);
     win.param("state", &Window::state);
     return win;
 }
-auto composeTestStream(NodeBuild& node) { return node.construct<MockTerminalStream, TerminalStreamAPI>(); }
+auto composeTestStream(Lattice::NodeBuild& node) { return node.construct<MockTerminalStream, TerminalStreamAPI>(); }
 
 }
 
@@ -176,24 +181,23 @@ TEST(Wgui_InspectorReadsAndWritesTableCells, Lattice::Fixture) {
     const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
     Lattice::NodeId tableId = Lattice::InvalidNodeId;
     {
-        ::NodeBuild root{rootId, runtime.nodes};
-        auto table = root.emplace<Lattice::BasicTable, Lattice::Table>("kinds");
-        table->addColumn<std::string>("name");
-        table->addColumn<float>("radius");
-        table->addColumn<glm::vec3>("offset");
-        table->addRows(2);
-        Lattice::exportTable(table);
+        Lattice::NodeBuild root{rootId, runtime.nodes};
+        auto table = root.emplace<Lattice::BasicTable>("kinds");
+        table.ref()->addColumn<std::string>("name");
+        table.ref()->addColumn<float>("radius");
+        table.ref()->addColumn<glm::vec3>("offset");
+        table.ref()->addRows(2);
+        table.table();
         tableId = table.id();
     }
-    Wgui::Inspector inspector(ExportsView(runtime.nodes), Lattice::TreeView(runtime.nodes),
+    Wgui::Inspector inspector(Lattice::ExportsView(runtime.nodes), Lattice::TreeView(runtime.nodes),
                               Lattice::StatusView(runtime.nodes), rootId);
 
     const auto node = Json::toJson(inspector.node(tableId));
     REQUIRE(node.contains("table"));
     CHECK(node.at("table").at("columns").size() == 3);
-    CHECK(node.at("table").at("actions").size() == 4);
-    CHECK(node.at("table").contains("setExport"));
-    CHECK(node.at("table").contains("locked"));
+    CHECK(node.at("table").at("columns")[0].at("editable").get<bool>());
+    CHECK(node.at("table").at("canAddRow").get<bool>());
 
     inspector.setCell(tableId, 1, "radius", Lattice::Value{int64_t{2}});
     inspector.setCell(tableId, 1, "offset", Lattice::Value{Lattice::Array{int64_t{1}, int64_t{2}, int64_t{3}}});
@@ -227,28 +231,28 @@ TEST(Wgui_InspectorHidesAddRowAndLockForReadOnlyTable, Lattice::Fixture) {
         bool columnEditable(size_t) const override { return false; }
 
     protected:
-        void* mutableElement(size_t, size_t) override { throw Lattice::Exception<Lattice::Table>("read-only"); }
+        void writeElement(size_t, size_t, const void*) override {
+            throw Lattice::Exception<Lattice::Table>("read-only");
+        }
     };
 
     Lattice::Context runtime;
     const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
     Lattice::NodeId tableId = Lattice::InvalidNodeId;
     {
-        ::NodeBuild root{rootId, runtime.nodes};
-        auto table = root.emplace<ReadOnlyTable, Lattice::Table>("readonly");
-        Lattice::exportTable(table);
+        Lattice::NodeBuild root{rootId, runtime.nodes};
+        auto table = root.emplace<ReadOnlyTable>("readonly");
+        table.table();
         tableId = table.id();
     }
-    Wgui::Inspector inspector(ExportsView(runtime.nodes), Lattice::TreeView(runtime.nodes),
+    Wgui::Inspector inspector(Lattice::ExportsView(runtime.nodes), Lattice::TreeView(runtime.nodes),
                               Lattice::StatusView(runtime.nodes), rootId);
 
     const auto node = Json::toJson(inspector.node(tableId));
     REQUIRE(node.contains("table"));
     CHECK(node.at("table").at("columns").size() == 1);
     CHECK(!node.at("table").at("columns")[0].at("editable").get<bool>());
-    CHECK(node.at("table").at("actions").size() == 5);
-    CHECK(!node.at("table").contains("setExport"));
-    CHECK(!node.at("table").contains("locked"));
+    CHECK(!node.at("table").at("canAddRow").get<bool>());
     runtime.nodes.ops.destroyBranch(rootId);
 }
 
@@ -313,9 +317,9 @@ TEST(Wgui_BridgeStreamsTerminalBytesAndKeepsNodeUntilPanelRemoved, Lattice::Fixt
                                                "Test");
 
     const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Wgui");
-    ActionRouter router(ExportsView(runtime.nodes), rootId);
+    ActionRouter router(Lattice::ExportsView(runtime.nodes), rootId);
     Wgui::PageInput input;
-    Wgui::Bridge bridge(runtime.nodes, rootId, router, input);
+    Wgui::Bridge bridge(makeWguiRuntime(runtime.nodes, rootId), rootId, router, input);
     const auto addPanelId = runtime.nodes.exports.action<std::string, std::string, std::string, std::string>(
         rootId, "add_panel",
         [&bridge](Lattice::ActionContext&, const std::string& name, const std::string& kind, const std::string& group,
@@ -469,34 +473,32 @@ TEST(Wgui_data_stream_binary_table, Lattice::Fixture) {
         size_t columns() const noexcept override { return 1; }
         Lattice::ColumnView column(size_t index) const override {
             if (index != 0) throw Lattice::Exception<Lattice::Table>("bad column");
-            return {"x", colType, values.data(), values.size(), false};
+            return {"x", colType, values.data(), values.size(), sizeof(float)};
         }
         void resize(size_t n) override {
             values.resize(n);
             ++version;
         }
-        bool readBinaryWindow(size_t first, size_t count, std::vector<std::byte>& out, uint64_t& stamp) const override {
-            const size_t begin = std::min(first, values.size());
-            const size_t n = std::min(count, values.size() - begin);
+        bool readBinaryWindow(Lattice::TableWindow win, std::vector<std::byte>& out, uint64_t& stamp) const override {
+            const size_t begin = std::min(win.firstRow, values.size());
+            const size_t n = std::min(win.rowCount, values.size() - begin);
             const uint64_t next = (version << 32) ^ (uint64_t(begin) << 16) ^ uint64_t(n);
             if (stamp != 0 && stamp == next) {
                 out.clear();
                 return true;
             }
             stamp = next;
-            const size_t headerBytes = 24;
-            const size_t payloadBytes = ((n * sizeof(float)) + 7) & ~size_t{7};
-            out.assign(headerBytes + payloadBytes, std::byte{0});
-            const uint32_t words[4]{static_cast<uint32_t>(values.size()), static_cast<uint32_t>(begin),
-                                    static_cast<uint32_t>(n), 1u};
-            std::memcpy(out.data(), words, sizeof(words));
-            out[16] = static_cast<std::byte>(Lattice::BinaryColumnType::F32);
-            if (n > 0) std::memcpy(out.data() + headerBytes, values.data() + begin, n * sizeof(float));
+            const Lattice::BinaryColumnType types[1]{Lattice::BinaryColumnType::F32};
+            Lattice::BinaryTableWriter writer(out);
+            writer.begin(values.size(), begin, n, 1, 0, types);
+            writer.writeColumn(column(0), begin, n);
             return true;
         }
 
     protected:
-        void* mutableElement(size_t /*col*/, size_t row) override { return &values.at(row); }
+        void writeElement(size_t /*col*/, size_t row, const void* value) override {
+            std::memcpy(&values.at(row), value, sizeof(float));
+        }
     };
 
     Lattice::Context runtime;
@@ -507,17 +509,17 @@ TEST(Wgui_data_stream_binary_table, Lattice::Fixture) {
     Lattice::NodeId tableNode = Lattice::InvalidNodeId;
     LiveTable* liveTable = nullptr;
     {
-        ::NodeBuild parent{dataRoot, runtime.nodes};
-        auto node = parent.emplace<LiveTable, Lattice::Table>("live");
-        liveTable = node.operator->();
-        Lattice::exportTable(node);
+        Lattice::NodeBuild parent{dataRoot, runtime.nodes};
+        auto node = parent.emplace<LiveTable>("live");
+        liveTable = node.ref().get();
+        node.table();
         tableNode = node.id();
     }
 
     const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Wgui");
-    ActionRouter router(ExportsView(runtime.nodes), rootId);
+    ActionRouter router(Lattice::ExportsView(runtime.nodes), rootId);
     Wgui::PageInput input;
-    Wgui::Bridge bridge(runtime.nodes, rootId, router, input);
+    Wgui::Bridge bridge(makeWguiRuntime(runtime.nodes, rootId), rootId, router, input);
 
     const std::string url = bridge.url();
     const uint16_t port = static_cast<uint16_t>(std::stoul(url.substr(url.rfind(':') + 1)));
@@ -571,7 +573,7 @@ TEST(Wgui_data_stream_binary_table, Lattice::Fixture) {
     REQUIRE(packets.size() == 1);
     {
         const auto& pkt = packets[0];
-        REQUIRE(pkt.size() >= 24 + 24 + 8);
+        REQUIRE(pkt.size() >= 24 + 32 + 8);
         uint32_t hdr[4]{};
         std::memcpy(hdr, pkt.data(), sizeof(hdr));
         CHECK((hdr[0] == streamId && hdr[3] == 1u));
@@ -579,8 +581,8 @@ TEST(Wgui_data_stream_binary_table, Lattice::Fixture) {
         std::memcpy(&seq, pkt.data() + 16, sizeof(seq));
         CHECK(seq == 1u);
         float f0 = 0, f1 = 0;
-        std::memcpy(&f0, pkt.data() + 48, 4);
-        std::memcpy(&f1, pkt.data() + 52, 4);
+        std::memcpy(&f0, pkt.data() + 56, 4);
+        std::memcpy(&f1, pkt.data() + 60, 4);
         CHECK((f0 == 2.0f && f1 == 3.0f));
     }
 
@@ -604,7 +606,7 @@ TEST(Wgui_data_stream_binary_table, Lattice::Fixture) {
         return !packets.empty();
     }));
     float updated = 0;
-    std::memcpy(&updated, packets[0].data() + 52, 4);
+    std::memcpy(&updated, packets[0].data() + 60, 4);
     CHECK(updated == 99.5f);
 
     // Reconfigure window forces fresh frame for the new window.
@@ -621,7 +623,7 @@ TEST(Wgui_data_stream_binary_table, Lattice::Fixture) {
         return !packets.empty();
     }));
     float row3 = 0;
-    std::memcpy(&row3, packets[0].data() + 48, 4);
+    std::memcpy(&row3, packets[0].data() + 56, 4);
     CHECK(row3 == 4.0f);
 
     sendReq({{"req", 6}, {"op", "channelClose"}, {"channel", streamId}});
@@ -635,20 +637,20 @@ TEST(Wgui_data_stream_binary_table, Lattice::Fixture) {
 namespace {
 struct PanelCatalog {};
 
-auto composeTestPanelCatalog(NodeBuild& node) { return node.construct<PanelCatalog>(); }
-auto composeTestPanelView(NodeBuild& node) {
+auto composeTestPanelCatalog(Lattice::NodeBuild& node) { return node.construct<PanelCatalog>(); }
+auto composeTestPanelView(Lattice::NodeBuild& node) {
     auto view = node.construct<PanelView>(PanelView{"packages/test/web", "terminal"});
     view.param("web", &PanelView::web);
     view.param("kind", &PanelView::kind);
     return view;
 }
-auto composeTestTitleBarWidget(NodeBuild& node) {
+auto composeTestTitleBarWidget(Lattice::NodeBuild& node) {
     auto widget = node.construct<TitleBarWidget>(TitleBarWidget{"packages/test/web", "mock-widget"});
     widget.param("web", &TitleBarWidget::web);
     widget.param("kind", &TitleBarWidget::kind);
     return widget;
 }
-auto composeTestFloatingView(NodeBuild& node) {
+auto composeTestFloatingView(Lattice::NodeBuild& node) {
     auto view = node.construct<FloatingView>(FloatingView{"packages/test/web", "mock-floating"});
     view.param("web", &FloatingView::web);
     view.param("kind", &FloatingView::kind);
@@ -711,16 +713,16 @@ TEST(Wgui_BarCatalogLayersItemsAndPolling, Lattice::Fixture) {
     bool choiceFlag = true;
     int64_t count = 1;
     {
-        ::NodeBuild wguiBuild{wguiId, runtime.nodes};
-        wguiBuild.action<std::string>("run", [](Lattice::ActionContext&, const std::string&) {}, {"arg"});
-        wguiBuild.action<std::string, std::string, std::string>(
-            "show_panel", [](Lattice::ActionContext&, const std::string&, const std::string&, const std::string&) {},
-            {"kind", "group", "window"});
-        wguiBuild.action<std::string, std::string, std::string>(
-            "open_panel", [](Lattice::ActionContext&, const std::string&, const std::string&, const std::string&) {},
-            {"kind", "group", "window"});
+        Lattice::NodeBuild wguiBuild{wguiId, runtime.nodes};
+        wguiBuild.action("run", [](Lattice::ActionContext&, const std::string&) {}, {"arg"});
+        wguiBuild.action("show_panel",
+                         [](Lattice::ActionContext&, const std::string&, const std::string&, const std::string&) {},
+                         {"kind", "group", "window"});
+        wguiBuild.action("open_panel",
+                         [](Lattice::ActionContext&, const std::string&, const std::string&, const std::string&) {},
+                         {"kind", "group", "window"});
 
-        ::NodeBuild targetBuild{targetId, runtime.nodes};
+        Lattice::NodeBuild targetBuild{targetId, runtime.nodes};
         targetBuild.param("mode", mode).choices({"a", "b"});
         targetBuild.param("beta", flagB);
         targetBuild.param("alpha", flagA);
@@ -843,7 +845,7 @@ enabled = false
     Wgui::BarCatalog catalog(files.io, {dir.root / "pkg-a", dir.root / "pkg-b", dir.root / "user"});
     const nlohmann::json panelViews = nlohmann::json::array({{{"name", "Test::Terminal"}, {"kind", "terminal"}}});
 
-    const auto mainBar = catalog.project(Lattice::TreeView{runtime.nodes}, ::ExportsView{runtime.nodes}, wguiId,
+    const auto mainBar = catalog.project(Lattice::TreeView{runtime.nodes}, Lattice::ExportsView{runtime.nodes}, wguiId,
                                          "window", "main", panelViews);
     REQUIRE(mainBar.is_object());
     const auto& left = mainBar.at("zones").at("left");
@@ -873,8 +875,8 @@ enabled = false
     CHECK(center[1].at("id") == widgetId);
     CHECK(center[1].at("widgetKind") == "mock-widget");
 
-    const auto defaultWin = catalog.project(Lattice::TreeView{runtime.nodes}, ::ExportsView{runtime.nodes}, wguiId,
-                                            "window", "default", panelViews);
+    const auto defaultWin = catalog.project(Lattice::TreeView{runtime.nodes}, Lattice::ExportsView{runtime.nodes},
+                                            wguiId, "window", "default", panelViews);
     REQUIRE(defaultWin.is_object());
     const auto& winRight = defaultWin.at("zones").at("right");
     REQUIRE(winRight.size() == 2);
@@ -882,8 +884,8 @@ enabled = false
     CHECK(winRight[1].at("fallback") == "close");
     CHECK(winRight[1].at("tone") == "danger");
 
-    auto panelBars =
-        catalog.projectPanels(Lattice::TreeView{runtime.nodes}, ::ExportsView{runtime.nodes}, wguiId, panelViews);
+    auto panelBars = catalog.projectPanels(Lattice::TreeView{runtime.nodes}, Lattice::ExportsView{runtime.nodes},
+                                           wguiId, panelViews);
     REQUIRE(panelBars.contains("terminal"));
     auto termRight = panelBars.at("terminal").at("zones").at("right");
     REQUIRE(termRight.size() == 2);
@@ -900,8 +902,8 @@ order = 0
 enabled = true
 )");
     REQUIRE(catalog.poll());
-    panelBars =
-        catalog.projectPanels(Lattice::TreeView{runtime.nodes}, ::ExportsView{runtime.nodes}, wguiId, panelViews);
+    panelBars = catalog.projectPanels(Lattice::TreeView{runtime.nodes}, Lattice::ExportsView{runtime.nodes}, wguiId,
+                                      panelViews);
     termRight = panelBars.at("terminal").at("zones").at("right");
     REQUIRE(termRight.size() == 3);
     CHECK(termRight[2].at("fallback") == "restart");
@@ -909,9 +911,9 @@ enabled = true
     // Typed named children resolve by short name when unique and reject ambiguity.
     struct NamedChildA { int a = 1; };
     struct NamedChildB { int b = 2; };
-    const auto styleId = NodeBuild{targetId, runtime.nodes}.emplace<NamedChildA>("style").id();
-    const auto dup1 = NodeBuild{targetId, runtime.nodes}.emplace<NamedChildA>("shared").id();
-    const auto dup2 = NodeBuild{targetId, runtime.nodes}.emplace<NamedChildB>("shared").id();
+    const auto styleId = Lattice::NodeBuild{targetId, runtime.nodes}.emplace<NamedChildA>("style").id();
+    const auto dup1 = Lattice::NodeBuild{targetId, runtime.nodes}.emplace<NamedChildA>("shared").id();
+    const auto dup2 = Lattice::NodeBuild{targetId, runtime.nodes}.emplace<NamedChildB>("shared").id();
     (void)dup1;
     (void)dup2;
     const Lattice::TreeView treeView{runtime.nodes};
@@ -942,8 +944,8 @@ TEST(Wgui_BridgeBarCatalogSelectionAndWindowCommand, Lattice::Fixture) {
     runtime.nodes.builder.add(wguiId, runtime.nodes.blueprints.resolve("Wgui::PanelCatalog"), "catalog");
     runtime.nodes.builder.add(wguiId, runtime.nodes.blueprints.resolve("Wgui::Window"), "main");
     {
-        ::NodeBuild wguiBuild{wguiId, runtime.nodes};
-        wguiBuild.action<std::string>("act", [](Lattice::ActionContext&, const std::string&) {}, {"arg"});
+        Lattice::NodeBuild wguiBuild{wguiId, runtime.nodes};
+        wguiBuild.action("act", [](Lattice::ActionContext&, const std::string&) {}, {"arg"});
     }
 
     BarTempDir dir("bridge");
@@ -967,13 +969,13 @@ action = "/Wgui/act"
 args = ["$selectedPath"]
 )");
 
-    ActionRouter router(ExportsView(runtime.nodes), wguiId);
+    ActionRouter router(Lattice::ExportsView(runtime.nodes), wguiId);
     Wgui::PageInput input;
-    Wgui::Bridge bridge(runtime.nodes, wguiId, router, input);
+    Wgui::Bridge bridge(makeWguiRuntime(runtime.nodes, wguiId), wguiId, router, input);
     {
-        ::NodeBuild wguiBuild{wguiId, runtime.nodes};
-        wguiBuild.param(
-            "selected", [&] { return bridge.selectedNode(); }, [&](int64_t id) { return bridge.setSelected(id); });
+        Lattice::NodeBuild wguiBuild{wguiId, runtime.nodes};
+        wguiBuild.param("selected", [&] { return bridge.selectedNode(); })
+            .setter([&](int64_t id) { return bridge.setSelected(id); });
     }
     const auto selectedExport = runtime.nodes.exports.find(wguiId, "selected");
     REQUIRE(selectedExport != Lattice::InvalidExportId);
@@ -1115,9 +1117,9 @@ TEST(Wgui_BridgeIconsRequestAndReload, Lattice::Fixture) {
     dir.write("icons/package/test.svg", "<svg/>");
     dir.write("icons/brand/logo.png", "png");
 
-    ActionRouter router(ExportsView(runtime.nodes), wguiId);
+    ActionRouter router(Lattice::ExportsView(runtime.nodes), wguiId);
     Wgui::PageInput input;
-    Wgui::Bridge bridge(runtime.nodes, wguiId, router, input);
+    Wgui::Bridge bridge(makeWguiRuntime(runtime.nodes, wguiId), wguiId, router, input);
     bridge.useIcons({dir.root / "icons"});
 
     const std::string url = bridge.url();
@@ -1183,9 +1185,9 @@ TEST(Wgui_BridgeScreenshotRoundTripValidationAndErrors, Lattice::Fixture) {
     const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
     const auto wguiId = runtime.nodes.factory.folder(rootId, "Wgui");
 
-    ActionRouter router(ExportsView(runtime.nodes), wguiId);
+    ActionRouter router(Lattice::ExportsView(runtime.nodes), wguiId);
     Wgui::PageInput input;
-    Wgui::Bridge bridge(runtime.nodes, wguiId, router, input);
+    Wgui::Bridge bridge(makeWguiRuntime(runtime.nodes, wguiId), wguiId, router, input);
 
     // Offline & validation rejections.
     for (auto bad : {std::string(""), std::string("/tmp/shot.gif"), std::string("/tmp/noext")}) {
@@ -1325,18 +1327,19 @@ TEST(Wgui_BridgeTraceParamLinkHandlesStringsCoercionAndComponents, Lattice::Fixt
         int64_t bounded = 5;
     } target;
 
-    auto srcBuild = NodeBuild{rootId, runtime.nodes}.emplace<Source>("src");
-    *srcBuild = source;
-    const auto srcColorId = srcBuild.param("color", srcBuild->color);
-    const auto srcStepId = srcBuild.param("step", srcBuild->step);
-    const auto srcPosId = srcBuild.param("pos", srcBuild->pos);
+    auto srcBuild = Lattice::NodeBuild{rootId, runtime.nodes}.emplace<Source>("src");
+    *srcBuild.ref() = source;
+    const auto srcColorId = srcBuild.param("color", &Source::color).id();
+    const auto srcStepId = srcBuild.param("step", &Source::step).id();
+    const auto srcPosId = srcBuild.param("pos", &Source::pos).id();
 
-    auto dstBuild = NodeBuild{rootId, runtime.nodes}.emplace<Target>("dst");
-    *dstBuild = target;
-    const auto dstColorId = dstBuild.param("color", dstBuild->color);
-    const auto dstStepFId = dstBuild.param("stepF", dstBuild->stepF);
-    const auto dstPosXId = dstBuild.param("posX", dstBuild->posX);
-    const Lattice::ExportId dstBoundedId = dstBuild.param("bounded", dstBuild->bounded).range(int64_t{0}, int64_t{50});
+    auto dstBuild = Lattice::NodeBuild{rootId, runtime.nodes}.emplace<Target>("dst");
+    *dstBuild.ref() = target;
+    const auto dstColorId = dstBuild.param("color", &Target::color).id();
+    const auto dstStepFId = dstBuild.param("stepF", &Target::stepF).id();
+    const auto dstPosXId = dstBuild.param("posX", &Target::posX).id();
+    const Lattice::ExportId dstBoundedId =
+        dstBuild.param("bounded", &Target::bounded).range(int64_t{0}, int64_t{50}).id();
 
     REQUIRE(runtime.nodes.exports.link(dstColorId, srcColorId, "/src/color"));
     REQUIRE(runtime.nodes.exports.link(dstStepFId, srcStepId, "/src/step"));
@@ -1345,9 +1348,9 @@ TEST(Wgui_BridgeTraceParamLinkHandlesStringsCoercionAndComponents, Lattice::Fixt
     // Next write exceeds dstBounded's range [0..50], keeping bounded at 42 while src/step becomes 100 -> stale.
     REQUIRE(runtime.nodes.exports.set(srcStepId, Lattice::Value{int64_t{100}}));
 
-    ActionRouter router(ExportsView(runtime.nodes), wguiId);
+    ActionRouter router(Lattice::ExportsView(runtime.nodes), wguiId);
     Wgui::PageInput input;
-    Wgui::Bridge bridge(runtime.nodes, wguiId, router, input);
+    Wgui::Bridge bridge(makeWguiRuntime(runtime.nodes, wguiId), wguiId, router, input);
 
     const std::string url = bridge.url();
     const uint16_t port = static_cast<uint16_t>(std::stoul(url.substr(url.rfind(':') + 1)));
@@ -1406,8 +1409,8 @@ TEST(Wgui_BarCatalogContextScopeAndBindForwarding, Lattice::Fixture) {
     const auto toolsId = runtime.nodes.factory.folder(rootId, "Tools");
     bool flag = true;
     {
-        ::NodeBuild build{toolsId, runtime.nodes};
-        build.action<std::string>("run", [](Lattice::ActionContext&, const std::string&) {}, {"path"});
+        Lattice::NodeBuild build{toolsId, runtime.nodes};
+        build.action("run", [](Lattice::ActionContext&, const std::string&) {}, {"path"});
         build.param("flag", flag);
     }
 
@@ -1453,7 +1456,7 @@ label = "Run"
 )");
 
     Wgui::BarCatalog catalog(files.io, {dir.root / "pkg"});
-    const auto contexts = catalog.projectContexts(Lattice::TreeView{runtime.nodes}, ::ExportsView{runtime.nodes},
+    const auto contexts = catalog.projectContexts(Lattice::TreeView{runtime.nodes}, Lattice::ExportsView{runtime.nodes},
                                                   wguiId, nlohmann::json::array());
     REQUIRE(contexts.contains("param"));
     const auto& paramMenu = contexts.at("param");
@@ -1484,9 +1487,9 @@ TEST(Wgui_SetWithSourceRebindSideAndNoLayoutCustomOps, Lattice::Fixture) {
     runtime.nodes.blueprints.addImplementation(Lattice::implementation<Window, composeTestWindow>("Window"), "Wgui");
 
     const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Wgui");
-    ActionRouter router(ExportsView(runtime.nodes), rootId);
+    ActionRouter router(Lattice::ExportsView(runtime.nodes), rootId);
     Wgui::PageInput input;
-    Wgui::Bridge bridge(runtime.nodes, rootId, router, input);
+    Wgui::Bridge bridge(makeWguiRuntime(runtime.nodes, rootId), rootId, router, input);
 
     double srcVal = 1.0;
     double dstVal = 1.0;

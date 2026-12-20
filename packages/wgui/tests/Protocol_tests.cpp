@@ -1,12 +1,12 @@
 #include <lattice-test/Tests.hpp>
 
 #include <Lattice/Composition.hpp>
-#include <Lattice/kernel/BasicTable.hpp>
 #include <Lattice/kernel/Context.hpp>
 #include <atomic>
 #include <chrono>
 #include <cstring>
 #include <ixwebsocket/IXWebSocket.h>
+#include <lattice-tools/BasicTable.hpp>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -17,6 +17,11 @@
 using namespace std::chrono_literals;
 
 namespace {
+
+Wgui::Runtime makeWguiRuntime(Lattice::NodeSystem& nodes, Lattice::NodeId root) {
+    return Wgui::Runtime{Lattice::TreeView{nodes}, Lattice::ExportsView{nodes}, Lattice::StatusView{nodes},
+                         Lattice::TreeControl{nodes, root}, Lattice::MutationsView{nodes.mutations}};
+}
 
 template<class Predicate>
 bool eventually(Predicate&& predicate) {
@@ -107,18 +112,18 @@ TEST(Protocol_PrimitivesAndWatch, Lattice::Fixture) {
     struct Item { double gain = 1.5; };
     Lattice::NodeId itemId = Lattice::InvalidNodeId;
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         auto item = root.emplace<Item>("item");
         item.param("gain", &Item::gain).range(0.0, 10.0);
-        item.action<std::string>("ping",
-                                 [](Item&, Lattice::ActionContext& context, const std::string& v) {
-                                     context.emit(Lattice::Value{"pong:" + v});
-                                 },
-                                 {"arg"});
+        item.action("ping",
+                    [](Item&, Lattice::ActionContext& context, const std::string& v) {
+                        context.emit(Lattice::Value{"pong:" + v});
+                    },
+                    {"arg"});
         itemId = item.id();
     }
 
-    Wgui::Protocol protocol(runtime.nodes, rootId);
+    Wgui::Protocol protocol(makeWguiRuntime(runtime.nodes, rootId), rootId);
     bool sawReset = false;
     const auto obs = runtime.nodes.exports.observeParameters([&](Lattice::ExportId id, Lattice::ParamChange change) {
         if (change == Lattice::ParamChange::Reset) sawReset = true;
@@ -204,14 +209,14 @@ TEST(Protocol_LinkReferencesUnlink, Lattice::Fixture) {
     Lattice::ExportId srcId = Lattice::InvalidExportId;
     Lattice::ExportId dstId = Lattice::InvalidExportId;
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         auto node = root.emplace<Pair>("pair");
         srcId = node.param("src", &Pair::src).id();
         dstId = node.param("dst", &Pair::dst).id();
         pairId = node.id();
     }
 
-    Wgui::Protocol protocol(runtime.nodes, rootId);
+    Wgui::Protocol protocol(makeWguiRuntime(runtime.nodes, rootId), rootId);
     Peer peer(protocol.port(), protocol.token());
     REQUIRE(eventually([&] { return peer.open.load(); }));
     REQUIRE(sendReq(protocol, peer, 1, {{"op", "hello"}, {"protocol", Wgui::Protocol::Version}}).at("ok").get<bool>());
@@ -264,7 +269,7 @@ TEST(Protocol_BatchMutationGroup, Lattice::Fixture) {
     Lattice::ExportId bId = Lattice::InvalidExportId;
     Lattice::ExportId sumId = Lattice::InvalidExportId;
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         auto node = root.emplace<State>("state");
         aId = node.param("a", &State::a).id();
         bId = node.param("b", &State::b).id();
@@ -276,7 +281,7 @@ TEST(Protocol_BatchMutationGroup, Lattice::Fixture) {
     const uint64_t hookId =
         runtime.nodes.mutations.observe([&](const Lattice::MutationEvent& ev) { events.push_back(ev); });
 
-    Wgui::Protocol protocol(runtime.nodes, rootId);
+    Wgui::Protocol protocol(makeWguiRuntime(runtime.nodes, rootId), rootId);
     Peer peer(protocol.port(), protocol.token());
     REQUIRE(eventually([&] { return peer.open.load(); }));
     REQUIRE(sendReq(protocol, peer, 1, {{"op", "hello"}, {"protocol", Wgui::Protocol::Version}}).at("ok").get<bool>());
@@ -332,16 +337,16 @@ TEST(Protocol_TableRowsAndSetCell, Lattice::Fixture) {
     const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
     Lattice::NodeId tableId = Lattice::InvalidNodeId;
     {
-        ::NodeBuild root{rootId, runtime.nodes};
-        auto table = root.emplace<Lattice::BasicTable, Lattice::Table>("atoms");
-        table->addColumn<std::string>("name");
-        table->addColumn<double>("mass");
-        table->addRows(2);
-        Lattice::exportTable(table);
+        Lattice::NodeBuild root{rootId, runtime.nodes};
+        auto table = root.emplace<Lattice::BasicTable>("atoms");
+        table.ref()->addColumn<std::string>("name");
+        table.ref()->addColumn<double>("mass");
+        table.ref()->addRows(2);
+        table.table();
         tableId = table.id();
     }
 
-    Wgui::Protocol protocol(runtime.nodes, rootId);
+    Wgui::Protocol protocol(makeWguiRuntime(runtime.nodes, rootId), rootId);
     Peer peer(protocol.port(), protocol.token());
     REQUIRE(eventually([&] { return peer.open.load(); }));
     REQUIRE(sendReq(protocol, peer, 1, {{"op", "hello"}, {"protocol", Wgui::Protocol::Version}}).at("ok").get<bool>());
@@ -375,34 +380,32 @@ TEST(Protocol_TableBinaryStream, Lattice::Fixture) {
         size_t columns() const noexcept override { return 1; }
         Lattice::ColumnView column(size_t index) const override {
             if (index != 0) throw Lattice::Exception<Lattice::Table>("bad column");
-            return {"x", colType, values.data(), values.size(), false};
+            return {"x", colType, values.data(), values.size(), sizeof(float)};
         }
         void resize(size_t n) override {
             values.resize(n);
             ++version;
         }
-        bool readBinaryWindow(size_t first, size_t count, std::vector<std::byte>& out, uint64_t& stamp) const override {
-            const size_t begin = std::min(first, values.size());
-            const size_t n = std::min(count, values.size() - begin);
+        bool readBinaryWindow(Lattice::TableWindow win, std::vector<std::byte>& out, uint64_t& stamp) const override {
+            const size_t begin = std::min(win.firstRow, values.size());
+            const size_t n = std::min(win.rowCount, values.size() - begin);
             const uint64_t next = (version << 32) ^ (uint64_t(begin) << 16) ^ uint64_t(n);
             if (stamp != 0 && stamp == next) {
                 out.clear();
                 return true;
             }
             stamp = next;
-            const size_t headerBytes = 24;
-            const size_t payloadBytes = ((n * sizeof(float)) + 7) & ~size_t{7};
-            out.assign(headerBytes + payloadBytes, std::byte{0});
-            const uint32_t words[4]{static_cast<uint32_t>(values.size()), static_cast<uint32_t>(begin),
-                                    static_cast<uint32_t>(n), 1u};
-            std::memcpy(out.data(), words, sizeof(words));
-            out[16] = static_cast<std::byte>(Lattice::BinaryColumnType::F32);
-            if (n > 0) std::memcpy(out.data() + headerBytes, values.data() + begin, n * sizeof(float));
+            const Lattice::BinaryColumnType types[1]{Lattice::BinaryColumnType::F32};
+            Lattice::BinaryTableWriter writer(out);
+            writer.begin(values.size(), begin, n, 1, 0, types);
+            writer.writeColumn(column(0), begin, n);
             return true;
         }
 
     protected:
-        void* mutableElement(size_t /*col*/, size_t row) override { return &values.at(row); }
+        void writeElement(size_t /*col*/, size_t row, const void* value) override {
+            std::memcpy(&values.at(row), value, sizeof(float));
+        }
     };
 
     Lattice::Context runtime;
@@ -410,14 +413,14 @@ TEST(Protocol_TableBinaryStream, Lattice::Fixture) {
     Lattice::NodeId tableNode = Lattice::InvalidNodeId;
     LiveTable* liveTable = nullptr;
     {
-        ::NodeBuild root{rootId, runtime.nodes};
-        auto node = root.emplace<LiveTable, Lattice::Table>("live");
-        liveTable = node.operator->();
-        Lattice::exportTable(node);
+        Lattice::NodeBuild root{rootId, runtime.nodes};
+        auto node = root.emplace<LiveTable>("live");
+        liveTable = node.ref().get();
+        node.table();
         tableNode = node.id();
     }
 
-    Wgui::Protocol protocol(runtime.nodes, rootId);
+    Wgui::Protocol protocol(makeWguiRuntime(runtime.nodes, rootId), rootId);
     Peer peer(protocol.port(), protocol.token());
     REQUIRE(eventually([&] { return peer.open.load(); }));
     REQUIRE(sendReq(protocol, peer, 1, {{"op", "hello"}, {"protocol", Wgui::Protocol::Version}}).at("ok").get<bool>());
@@ -443,8 +446,8 @@ TEST(Protocol_TableBinaryStream, Lattice::Fixture) {
     }));
     REQUIRE(packets.size() == 1);
     float f0 = 0, f1 = 0;
-    std::memcpy(&f0, packets[0].data() + 48, 4);
-    std::memcpy(&f1, packets[0].data() + 52, 4);
+    std::memcpy(&f0, packets[0].data() + 56, 4);
+    std::memcpy(&f1, packets[0].data() + 60, 4);
     CHECK((f0 == 2.0f && f1 == 3.0f));
 
     REQUIRE(sendReq(protocol, peer, 3, {{"op", "channelAck"}, {"channel", channelId}}).at("ok").get<bool>());
@@ -458,7 +461,7 @@ TEST(Protocol_TableBinaryStream, Lattice::Fixture) {
         return !packets.empty();
     }));
     float updated = 0;
-    std::memcpy(&updated, packets[0].data() + 52, 4);
+    std::memcpy(&updated, packets[0].data() + 60, 4);
     CHECK(updated == 42.5f);
 
     REQUIRE(sendReq(protocol, peer, 4, {{"op", "channelAck"}, {"channel", channelId}}).at("ok").get<bool>());
@@ -474,7 +477,7 @@ TEST(Protocol_TableBinaryStream, Lattice::Fixture) {
         return !packets.empty();
     }));
     float row3 = 0;
-    std::memcpy(&row3, packets[0].data() + 48, 4);
+    std::memcpy(&row3, packets[0].data() + 56, 4);
     CHECK(row3 == 4.0f);
 
     REQUIRE(sendReq(protocol, peer, 6, {{"op", "channelClose"}, {"channel", channelId}}).at("ok").get<bool>());

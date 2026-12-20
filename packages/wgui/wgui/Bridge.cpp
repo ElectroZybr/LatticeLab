@@ -51,7 +51,7 @@ constexpr auto IdlePeriod = std::chrono::milliseconds(16);
 } // namespace
 
 struct Bridge::State {
-    Lattice::NodeSystem& nodes;
+    Runtime rt;
     Instances instances;
     ActionRouter& router;
     PageInput& input;
@@ -79,9 +79,9 @@ struct Bridge::State {
     HandleChannel handles{protocol.token()};
     uint64_t parameterObserver;
 
-    State(Lattice::NodeSystem& system, Lattice::NodeId root, ActionRouter& binds, PageInput& page, int64_t& snap)
-        : nodes(system), instances(system, root), router(binds), input(page), snapPx(snap),
-          protocol(system, root,
+    State(Runtime runtime, Lattice::NodeId root, ActionRouter& binds, PageInput& page, int64_t& snap)
+        : rt(std::move(runtime)), instances(rt, root), router(binds), input(page), snapPx(snap),
+          protocol(rt, root,
                    Protocol::Hooks{
                        .respectsLink = [this](Lattice::ExportId from,
                                               Lattice::ExportId to) { return layout.respectsLayout(from, to); },
@@ -99,8 +99,8 @@ struct Bridge::State {
                            },
                    }),
           layout(
-              system, instances, protocol, snap, [this] { return catalogViews(); }, [this] { return bars.get(); }),
-          parameterObserver(nodes.exports.observeParameters([this](auto id, Lattice::ParamChange change) {
+              rt, instances, protocol, snap, [this] { return catalogViews(); }, [this] { return bars.get(); }),
+          parameterObserver(rt.exports.observeParameters([this](auto id, Lattice::ParamChange change) {
               protocol.notifyParamChanged(id);
               if (change == Lattice::ParamChange::Range || change == Lattice::ParamChange::Lock)
                   protocol.markRulesChanged();
@@ -111,29 +111,28 @@ struct Bridge::State {
     }
 
     ~State() {
-        nodes.exports.unobserveParameters(parameterObserver);
+        rt.exports.unobserveParameters(parameterObserver);
         router.unregisterInput(input);
     }
 
     template<typename API>
-    Lattice::BlueprintId findImplementation(const std::string& name, std::string_view noneMessage,
-                                            std::string_view missingPrefix) const {
-        const auto api = nodes.blueprints.find<API>();
-        if (api != Lattice::InvalidBlueprintId)
-            for (const auto implementation : nodes.blueprints.implementations(api))
-                if (name.empty() || nodes.blueprints.get(implementation)->name == name) return implementation;
+    std::string findImplementation(const std::string& name, std::string_view noneMessage,
+                                   std::string_view missingPrefix) const {
+        for (const auto bpId : rt.control.implementationIds<API>()) {
+            const auto info = rt.control.blueprintInfo(bpId);
+            if (info && (name.empty() || info->name == name || info->shortName == name)) return info->name;
+        }
         throw Failure("NotFound",
                       name.empty() ? std::string(noneMessage) : std::format("{} '{}'", missingPrefix, name));
     }
 
     template<typename API>
     API* resolveSource(const std::optional<Instances>& owner, std::string_view typeName, const std::string& name,
-                       Lattice::BlueprintId implementation = Lattice::InvalidBlueprintId, bool build = false) const {
+                       std::string_view implementation = {}, bool build = false) const {
         if (!owner) return nullptr;
-        const auto api = nodes.blueprints.find<API>();
-        if (build && implementation != Lattice::InvalidBlueprintId && !owner->has(typeName, name))
+        if (build && !implementation.empty() && !owner->has(typeName, name))
             owner->addImplementation(implementation, name);
-        return static_cast<API*>(owner->object(typeName, name, api));
+        return owner->object<API>(typeName, name);
     }
 
     std::optional<Instances> frameOwner(const std::string& area, bool panel) const {
@@ -149,7 +148,7 @@ struct Bridge::State {
                 bool panel = false;
                 bool shareable = false;
                 bool sharing = false;
-                Lattice::BlueprintId implementation = Lattice::InvalidBlueprintId;
+                std::string implementation;
                 uint32_t width = 0;
                 uint32_t height = 0;
                 bool sized = false;
@@ -229,7 +228,7 @@ struct Bridge::State {
         protocol.registerChannel("terminal", [this](uint64_t clientId, uint32_t id, const json& request, json& reply) {
             struct TermState {
                 std::string panel;
-                Lattice::BlueprintId implementation = Lattice::InvalidBlueprintId;
+                std::string implementation;
                 uint32_t cols = 80;
                 uint32_t rows = 24;
                 bool initialized = false;
@@ -360,12 +359,7 @@ struct Bridge::State {
         });
     }
 
-    bool hasSelected() const {
-        if (!selectedNode) return false;
-        const auto* node = nodes.registry.get(*selectedNode);
-        return node && node->state == NodeState::Active &&
-               nodes.registry.generation(*selectedNode) == selectedGeneration;
-    }
+    bool hasSelected() const { return selectedNode && rt.control.isAlive(*selectedNode, selectedGeneration); }
 
     int64_t selectedNodeId() const { return hasSelected() ? static_cast<int64_t>(*selectedNode) : -1; }
 
@@ -375,14 +369,13 @@ struct Bridge::State {
             selectedGeneration = 0;
         } else {
             const auto nodeId = static_cast<NodeId>(id);
-            const auto* node = nodes.registry.get(nodeId);
-            if (!node || node->state != NodeState::Active)
+            if (!rt.tree.contains(nodeId) || rt.tree.info(nodeId).state != NodeState::Active)
                 return Lattice::reject(Lattice::ParamError::Invalid, "Unknown node");
             selectedNode = nodeId;
-            selectedGeneration = nodes.registry.generation(nodeId);
+            selectedGeneration = rt.tree.generation(nodeId);
         }
         for (const auto name : {"selected", "selected_path"})
-            if (const auto exportId = nodes.exports.find(instances.id(), name); exportId != Lattice::InvalidExportId)
+            if (const auto exportId = rt.exports.find(instances.id(), name); exportId != Lattice::InvalidExportId)
                 protocol.notifyParamChanged(exportId);
         protocol.invalidateStructure();
         return {};
@@ -390,10 +383,9 @@ struct Bridge::State {
 
     std::string selectedPath() const {
         if (!hasSelected()) return {};
-        const Lattice::TreeView tree{nodes};
-        const auto root = tree.root(instances.id());
-        const auto full = tree.path(*selectedNode);
-        const auto prefix = tree.path(root);
+        const auto root = rt.tree.root(instances.id());
+        const auto full = rt.tree.path(*selectedNode);
+        const auto prefix = rt.tree.path(root);
         if (full.size() <= prefix.size()) return "/";
         return full.substr(prefix.size());
     }
@@ -457,19 +449,16 @@ struct Bridge::State {
         auto groups = json::array();
         auto panels = layout.panelTree(groups, &cachedPanelViews);
         auto windows = layout.windowStates(cachedPanelViews);
-        const Lattice::TreeView treeView{nodes};
-        const ::ExportsView exportsView{nodes};
         next["panels"] = std::move(panels);
         next["panelViews"] = cachedPanelViews;
         next["floatingViews"] = catalogFloatingViews();
-        next["panelBars"] = bars
-                                ? bars->projectPanels(treeView, exportsView, instances.id(), cachedPanelViews, linkDesc)
-                                : json::object();
+        next["panelBars"] = bars ? bars->projectPanels(rt.tree, rt.exports, instances.id(), cachedPanelViews, linkDesc)
+                                 : json::object();
         next["contextMenus"] =
-            bars ? bars->projectContexts(treeView, exportsView, instances.id(), cachedPanelViews, linkDesc)
+            bars ? bars->projectContexts(rt.tree, rt.exports, instances.id(), cachedPanelViews, linkDesc)
                  : json::object();
         next["windowBar"] =
-            bars ? bars->project(treeView, exportsView, instances.id(), "window", "default", cachedPanelViews, linkDesc)
+            bars ? bars->project(rt.tree, rt.exports, instances.id(), "window", "default", cachedPanelViews, linkDesc)
                  : json(nullptr);
         next["selected"] = hasSelected() ? json(*selectedNode) : json(nullptr);
         next["selectedPath"] = selectedPath();
@@ -490,18 +479,15 @@ struct Bridge::State {
     json catalogViews() {
         const auto catalog = instances.under("PanelCatalog", "catalog");
         if (!catalog) return json::array();
-        const auto panelApi = nodes.blueprints.find<PanelView>();
-        const auto widgetApi = nodes.blueprints.find<TitleBarWidget>();
-        const auto floatingApi = nodes.blueprints.find<FloatingView>();
-        const uint64_t rev = nodes.blueprints.revision();
+        const uint64_t rev = rt.control.blueprintsRevision();
         if (viewsRevision != rev) {
-            catalog->addEach("PanelView", panelApi);
-            catalog->addEach("TitleBarWidget", widgetApi);
-            catalog->addEach("FloatingView", floatingApi);
+            catalog->addEach<PanelView>("PanelView");
+            catalog->addEach<TitleBarWidget>("TitleBarWidget");
+            catalog->addEach<FloatingView>("FloatingView");
             viewsRevision = rev;
         }
-        return (catalog->hasEach("PanelView", panelApi) && catalog->hasEach("TitleBarWidget", widgetApi) &&
-                catalog->hasEach("FloatingView", floatingApi))
+        return (catalog->hasEach<PanelView>("PanelView") && catalog->hasEach<TitleBarWidget>("TitleBarWidget") &&
+                catalog->hasEach<FloatingView>("FloatingView"))
                    ? catalog->list("PanelView")
                    : json(nullptr);
     }
@@ -512,8 +498,8 @@ struct Bridge::State {
     }
 };
 
-Bridge::Bridge(Lattice::NodeSystem& nodes, Lattice::NodeId root, ActionRouter& router, PageInput& input)
-    : state_(std::make_unique<State>(nodes, root, router, input, snapPx)) {}
+Bridge::Bridge(Runtime rt, Lattice::NodeId root, ActionRouter& router, PageInput& input)
+    : state_(std::make_unique<State>(std::move(rt), root, router, input, snapPx)) {}
 
 Bridge::~Bridge() = default;
 

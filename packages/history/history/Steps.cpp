@@ -15,22 +15,14 @@ struct Overloaded : Ts... {
     using Ts::operator()...;
 };
 
-std::string pathSegment(const Lattice::NodeSystem& nodes, Lattice::NodeId id) {
-    const auto& node = nodes.registry.require(id);
-    if (node.type() == Lattice::InvalidBlueprintId) return node.name;
-    const auto type = nodes.blueprints.require(node.type()).shortName();
-    return node.name.empty() ? type : std::format("{}:{}", type, node.name);
-}
-
-Lattice::ExportId resolveParamExport(const Lattice::NodeSystem& nodes, Lattice::NodeId root, const ParamStep& step) {
-    if (isAlive(nodes, step.m.owner, step.m.ownerGeneration)) {
-        const auto* entry = nodes.exports.get(step.m.id);
-        if (entry && entry->owner == step.m.owner && entry->name == step.m.exportName &&
-            entry->kind == Lattice::ExportKind::Param)
+Lattice::ExportId resolveParamExport(const Runtime& rt, Lattice::NodeId root, const ParamStep& step) {
+    if (isAlive(rt, step.m.owner, step.m.ownerGeneration)) {
+        if (step.m.id != Lattice::InvalidExportId && rt.exports.owner(step.m.id) == step.m.owner &&
+            rt.exports.name(step.m.id) == step.m.exportName && rt.exports.kind(step.m.id) == Lattice::ExportKind::Param)
             return step.m.id;
     }
-    const auto owner = resolveNode(nodes, root, step.m.owner, step.m.ownerGeneration, step.fallbackPath);
-    return owner == Lattice::InvalidNodeId ? Lattice::InvalidExportId : nodes.exports.find(owner, step.m.exportName);
+    const auto owner = resolveNode(rt, root, step.m.owner, step.m.ownerGeneration, step.fallbackPath);
+    return owner == Lattice::InvalidNodeId ? Lattice::InvalidExportId : rt.exports.find(owner, step.m.exportName);
 }
 
 bool sameParamTarget(const ParamStep& a, const ParamStep& b) {
@@ -59,23 +51,23 @@ void mergeTrailing(std::vector<Step>& steps, size_t floor, T incoming, auto same
     if (!isNoOpFn(incoming)) steps.push_back(std::move(incoming));
 }
 
-bool applyParamStep(Lattice::NodeSystem& nodes, Lattice::NodeId root, const ParamStep& param, bool undoMode) {
-    const Lattice::ExportId target = resolveParamExport(nodes, root, param);
+bool applyParamStep(const Runtime& rt, Lattice::NodeId root, const ParamStep& param, bool undoMode) {
+    const Lattice::ExportId target = resolveParamExport(rt, root, param);
     if (target == Lattice::InvalidExportId) {
         Lattice::Message::warning("History", "Export '{}' on '{}' is no longer available", param.m.exportName,
                                   param.fallbackPath);
         return false;
     }
     const auto& snap = undoMode ? param.m.before : param.m.after;
-    ::ExportsView view{nodes};
     Lattice::ParamResult result;
     if (param.m.rangeChanged) {
         const Lattice::Value val = snap.link ? Lattice::Value{"&" + *snap.link} : snap.value;
-        result = snap.rangeOverride ? view.setRange(target, *snap.rangeOverride, val) : view.resetRange(target, val);
+        result = snap.rangeOverride ? rt.exports.setRange(target, *snap.rangeOverride, val)
+                                    : rt.exports.resetRange(target, val);
     } else if (param.m.linkChanged && snap.link) {
-        result = view.link(target, *snap.link);
+        result = rt.exports.link(target, *snap.link);
     } else {
-        result = nodes.exports.set(target, snap.value);
+        result = rt.exports.set(rt.exports.resolveExport(target), snap.value);
     }
     if (!result) {
         Lattice::Message::warning("History", "Failed to apply '{}': {}", param.m.exportName,
@@ -85,23 +77,23 @@ bool applyParamStep(Lattice::NodeSystem& nodes, Lattice::NodeId root, const Para
     return true;
 }
 
-bool applyTreeMoveStep(Lattice::NodeSystem& nodes, const Lattice::TreeMoveMutation& move, bool undoMode) {
+bool applyTreeMoveStep(const Runtime& rt, const Lattice::TreeMoveMutation& move, bool undoMode) {
     const Lattice::NodeId dstParent = undoMode ? move.oldParent : move.newParent;
     const uint64_t dstParentGen = undoMode ? move.oldParentGeneration : move.newParentGeneration;
     Lattice::NodeId dstBefore = undoMode ? move.oldBefore : move.newBefore;
     const uint64_t dstBeforeGen = undoMode ? move.oldBeforeGeneration : move.newBeforeGeneration;
-    if (!isAlive(nodes, move.node, move.generation) || !isAlive(nodes, dstParent, dstParentGen)) {
+    if (!isAlive(rt, move.node, move.generation) || !isAlive(rt, dstParent, dstParentGen)) {
         Lattice::Message::warning("History", "Moved node #{} or destination #{} is no longer active", move.node,
                                   dstParent);
         return false;
     }
     if (dstBefore != Lattice::InvalidNodeId &&
-        (!isAlive(nodes, dstBefore, dstBeforeGen) || nodes.registry.require(dstBefore).parent != dstParent)) {
+        (!isAlive(rt, dstBefore, dstBeforeGen) || rt.tree.parent(dstBefore) != dstParent)) {
         Lattice::Message::warning("History", "Sibling #{} moved away; appending node #{} to end", dstBefore, move.node);
         dstBefore = Lattice::InvalidNodeId;
     }
     try {
-        nodes.builder.move(move.node, dstParent, dstBefore);
+        rt.control.move(move.node, dstParent, dstBefore);
         return true;
     } catch (const std::exception& error) {
         Lattice::Message::warning("History", "Failed to replay move of #{}: {}", move.node, error.what());
@@ -109,23 +101,19 @@ bool applyTreeMoveStep(Lattice::NodeSystem& nodes, const Lattice::TreeMoveMutati
     }
 }
 
-bool applyTableCellStep(Lattice::NodeSystem& nodes, Lattice::NodeId root, const TableCellStep& cell, bool undoMode) {
-    const Lattice::NodeId node = resolveNode(nodes, root, cell.m.node, cell.m.generation, cell.fallbackPath);
+bool applyTableCellStep(const Runtime& rt, Lattice::NodeId root, const TableCellStep& cell, bool undoMode) {
+    const Lattice::NodeId node = resolveNode(rt, root, cell.m.node, cell.m.generation, cell.fallbackPath);
     if (node == Lattice::InvalidNodeId) {
         Lattice::Message::warning("History", "Table node '{}' is no longer available", cell.fallbackPath);
         return false;
     }
-    const Lattice::ExportId setAction = nodes.exports.find(node, "set");
-    if (setAction == Lattice::InvalidExportId) {
-        Lattice::Message::warning("History", "Table node '{}' has no 'set' action", cell.fallbackPath);
+    if (!rt.exports.hasTable(node)) {
+        Lattice::Message::warning("History", "Table node '{}' has no bound table", cell.fallbackPath);
         return false;
     }
     const auto& value = undoMode ? cell.m.before : cell.m.after;
     try {
-        Lattice::ActionContext ctx{node};
-        const std::vector<Lattice::Value> args{Lattice::Value{cell.m.row}, Lattice::Value{cell.m.column},
-                                               cloneValue(value)};
-        nodes.exports.invoke(setAction, ctx, args);
+        rt.exports.setTableCell(node, static_cast<size_t>(cell.m.row), cell.m.column, cloneValue(value));
         return true;
     } catch (const std::exception& error) {
         Lattice::Message::warning("History", "Failed to apply table cell {}[{}]: {}", cell.m.column, cell.m.row,
@@ -134,8 +122,8 @@ bool applyTableCellStep(Lattice::NodeSystem& nodes, Lattice::NodeId root, const 
     }
 }
 
-bool applyCustomStep(const Lattice::NodeSystem& nodes, const Lattice::CustomMutation& custom, bool undoMode) {
-    if (custom.owner != Lattice::InvalidNodeId && !isAlive(nodes, custom.owner, custom.generation)) {
+bool applyCustomStep(const Runtime& rt, const Lattice::CustomMutation& custom, bool undoMode) {
+    if (custom.owner != Lattice::InvalidNodeId && !isAlive(rt, custom.owner, custom.generation)) {
         Lattice::Message::warning("History", "Owner #{} of '{}' is no longer active", custom.owner, custom.label);
         return false;
     }
@@ -228,16 +216,17 @@ bool snapshotsEqual(const Lattice::ParamSnapshot& a, const Lattice::ParamSnapsho
     return valuesEqual(a.value, b.value);
 }
 
-std::string captureNodePath(const Lattice::NodeSystem& nodes, Lattice::NodeId root, Lattice::NodeId node) {
-    if (node == Lattice::InvalidNodeId || !nodes.registry.get(node)) return {};
+std::string captureNodePath(const Runtime& rt, Lattice::NodeId root, Lattice::NodeId node) {
+    if (node == Lattice::InvalidNodeId || !rt.tree.contains(node)) return {};
     std::vector<std::string> parts;
     size_t total = 0;
     for (auto cur = node; cur != Lattice::InvalidNodeId && cur != root;) {
-        const auto* entry = nodes.registry.get(cur);
-        if (!entry || entry->parent == Lattice::InvalidNodeId) break;
-        parts.push_back(pathSegment(nodes, cur));
+        if (!rt.tree.contains(cur)) break;
+        const auto parent = rt.tree.parent(cur);
+        if (parent == Lattice::InvalidNodeId) break;
+        parts.push_back(rt.tree.label(cur));
         total += 1 + parts.back().size();
-        cur = entry->parent;
+        cur = parent;
     }
     if (parts.empty()) return "/";
     std::string result;
@@ -249,8 +238,8 @@ std::string captureNodePath(const Lattice::NodeSystem& nodes, Lattice::NodeId ro
     return result;
 }
 
-Lattice::NodeId resolveNodePath(const Lattice::NodeSystem& nodes, Lattice::NodeId root, std::string_view path) {
-    if (path.empty() || !nodes.registry.get(root)) return Lattice::InvalidNodeId;
+Lattice::NodeId resolveNodePath(const Runtime& rt, Lattice::NodeId root, std::string_view path) {
+    if (path.empty() || !rt.tree.contains(root)) return Lattice::InvalidNodeId;
     if (path == "/") return root;
     Lattice::NodeId current = root;
     size_t pos = path.front() == '/' ? 1 : 0;
@@ -258,11 +247,10 @@ Lattice::NodeId resolveNodePath(const Lattice::NodeSystem& nodes, Lattice::NodeI
         const size_t next = path.find('/', pos);
         const std::string_view seg = path.substr(pos, next - pos);
         if (!seg.empty()) {
-            const auto children = nodes.registry.children(current);
+            const auto children = rt.tree.children(current);
             const auto it = std::ranges::find_if(children, [&](Lattice::NodeId child) {
-                const auto* node = nodes.registry.get(child);
-                return node && node->state == Lattice::NodeState::Active &&
-                       (node->name == seg || pathSegment(nodes, child) == seg);
+                const auto info = rt.tree.info(child);
+                return info.state == Lattice::NodeState::Active && (info.name == seg || rt.tree.label(child) == seg);
             });
             if (it == children.end()) return Lattice::InvalidNodeId;
             current = *it;
@@ -273,30 +261,25 @@ Lattice::NodeId resolveNodePath(const Lattice::NodeSystem& nodes, Lattice::NodeI
     return current;
 }
 
-bool isAlive(const Lattice::NodeSystem& nodes, Lattice::NodeId id, uint64_t generation) {
-    const auto* node = nodes.registry.get(id);
-    return node && node->state == Lattice::NodeState::Active && nodes.registry.generation(id) == generation;
+bool isAlive(const Runtime& rt, Lattice::NodeId id, uint64_t generation) { return rt.control.isAlive(id, generation); }
+
+Lattice::NodeId resolveNode(const Runtime& rt, Lattice::NodeId root, Lattice::NodeId id, uint64_t generation,
+                            std::string_view fallbackPath) {
+    if (isAlive(rt, id, generation)) return id;
+    const auto fallback = resolveNodePath(rt, root, fallbackPath);
+    if (fallback == Lattice::InvalidNodeId || !rt.tree.contains(fallback)) return Lattice::InvalidNodeId;
+    return rt.tree.info(fallback).state == Lattice::NodeState::Active ? fallback : Lattice::InvalidNodeId;
 }
 
-Lattice::NodeId resolveNode(const Lattice::NodeSystem& nodes, Lattice::NodeId root, Lattice::NodeId id,
-                            uint64_t generation, std::string_view fallbackPath) {
-    if (isAlive(nodes, id, generation)) return id;
-    const auto fallback = resolveNodePath(nodes, root, fallbackPath);
-    if (fallback == Lattice::InvalidNodeId) return Lattice::InvalidNodeId;
-    const auto* node = nodes.registry.get(fallback);
-    return (node && node->state == Lattice::NodeState::Active) ? fallback : Lattice::InvalidNodeId;
-}
-
-ParamStep makeParamStep(const Lattice::NodeSystem& nodes, Lattice::NodeId root, Lattice::ParamMutation param) {
-    auto path = captureNodePath(nodes, root, param.owner);
+ParamStep makeParamStep(const Runtime& rt, Lattice::NodeId root, Lattice::ParamMutation param) {
+    auto path = captureNodePath(rt, root, param.owner);
     param.before = cloneSnapshot(param.before);
     param.after = cloneSnapshot(param.after);
     return {std::move(param), std::move(path)};
 }
 
-TableCellStep makeTableCellStep(const Lattice::NodeSystem& nodes, Lattice::NodeId root,
-                                Lattice::TableCellMutation cell) {
-    auto path = captureNodePath(nodes, root, cell.node);
+TableCellStep makeTableCellStep(const Runtime& rt, Lattice::NodeId root, Lattice::TableCellMutation cell) {
+    auto path = captureNodePath(rt, root, cell.node);
     cell.before = cloneValue(cell.before);
     cell.after = cloneValue(cell.after);
     return {std::move(cell), std::move(path)};
@@ -327,47 +310,46 @@ void appendStep(std::vector<Step>& steps, size_t floor, Step step) {
     steps.push_back(std::move(step));
 }
 
-std::string describeStepTarget(const Lattice::NodeSystem& nodes, Lattice::NodeId root, const Step& step) {
+std::string describeStepTarget(const Runtime& rt, Lattice::NodeId root, const Step& step) {
     return std::visit(Overloaded{
                           [](const ParamStep& p) { return joinNodeExport(p.fallbackPath, p.m.exportName); },
-                          [&](const Lattice::TreeMoveMutation& m) { return captureNodePath(nodes, root, m.node); },
+                          [&](const Lattice::TreeMoveMutation& m) { return captureNodePath(rt, root, m.node); },
                           [](const TableCellStep& c) {
                               if (c.fallbackPath.empty()) return std::format("[{}].{}", c.m.row, c.m.column);
                               return std::format("{}[{}].{}", c.fallbackPath, c.m.row, c.m.column);
                           },
                           [&](const Lattice::CustomMutation& c) {
                               return c.owner == Lattice::InvalidNodeId ? std::string{}
-                                                                       : captureNodePath(nodes, root, c.owner);
+                                                                       : captureNodePath(rt, root, c.owner);
                           },
                       },
                       step);
 }
 
-std::string describeEntryTarget(const Lattice::NodeSystem& nodes, Lattice::NodeId root,
-                                const std::vector<Step>& steps) {
+std::string describeEntryTarget(const Runtime& rt, Lattice::NodeId root, const std::vector<Step>& steps) {
     if (steps.empty()) return {};
-    return describeStepTarget(nodes, root, steps.front());
+    return describeStepTarget(rt, root, steps.front());
 }
 
-bool applyStep(Lattice::NodeSystem& nodes, Lattice::NodeId root, const Step& step, bool undoMode) {
+bool applyStep(const Runtime& rt, Lattice::NodeId root, const Step& step, bool undoMode) {
     return std::visit(Overloaded{
-                          [&](const ParamStep& p) { return applyParamStep(nodes, root, p, undoMode); },
-                          [&](const Lattice::TreeMoveMutation& m) { return applyTreeMoveStep(nodes, m, undoMode); },
-                          [&](const TableCellStep& c) { return applyTableCellStep(nodes, root, c, undoMode); },
-                          [&](const Lattice::CustomMutation& c) { return applyCustomStep(nodes, c, undoMode); },
+                          [&](const ParamStep& p) { return applyParamStep(rt, root, p, undoMode); },
+                          [&](const Lattice::TreeMoveMutation& m) { return applyTreeMoveStep(rt, m, undoMode); },
+                          [&](const TableCellStep& c) { return applyTableCellStep(rt, root, c, undoMode); },
+                          [&](const Lattice::CustomMutation& c) { return applyCustomStep(rt, c, undoMode); },
                       },
                       step);
 }
 
-bool applyEntry(Lattice::NodeSystem& nodes, Lattice::NodeId root, bool* replayFlag, const Entry& entry, bool undoMode) {
+bool applyEntry(const Runtime& rt, Lattice::NodeId root, bool* replayFlag, const Entry& entry, bool undoMode) {
     ReplayGuard guard{replayFlag};
     size_t applied = 0;
     if (undoMode) {
         for (size_t i = entry.steps.size(); i > 0; --i)
-            if (applyStep(nodes, root, entry.steps[i - 1], true)) ++applied;
+            if (applyStep(rt, root, entry.steps[i - 1], true)) ++applied;
     } else {
         for (const auto& step : entry.steps)
-            if (applyStep(nodes, root, step, false)) ++applied;
+            if (applyStep(rt, root, step, false)) ++applied;
     }
     return applied > 0;
 }

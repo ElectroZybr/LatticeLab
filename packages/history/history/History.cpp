@@ -29,7 +29,7 @@ std::string_view resolveStackName(std::string_view category) noexcept {
 
 struct Manager::Impl {
     int64_t& limit;
-    Lattice::NodeSystem* nodes = nullptr;
+    Runtime rt;
     Lattice::NodeId root = Lattice::InvalidNodeId;
     Lattice::NodeId owner = Lattice::InvalidNodeId;
     uint64_t observer = 0;
@@ -46,18 +46,18 @@ struct Manager::Impl {
         return stack.empty() ? std::string_view{activeStack} : stack;
     }
     ~Impl() {
-        if (nodes && observer != 0) nodes->mutations.unobserve(observer);
+        if (rt.mutations && observer != 0) rt.mutations.unobserve(observer);
     }
 
-    void attach(Lattice::NodeSystem& nextNodes, Lattice::NodeId nextRoot, Lattice::NodeId nextOwner) {
-        if (nodes && observer != 0) nodes->mutations.unobserve(observer);
-        nodes = &nextNodes;
+    void attach(Runtime nextRt, Lattice::NodeId nextRoot, Lattice::NodeId nextOwner) {
+        if (rt.mutations && observer != 0) rt.mutations.unobserve(observer);
+        rt = std::move(nextRt);
         root = nextRoot;
         owner = nextOwner;
         for (Stack* stack : stacks)
-            if (stack) stack->attach(*nodes, root, stack->name());
-        for (auto& [name, stack] : pending) stack.attach(*nodes, root, name);
-        observer = nodes->mutations.observe([this](const Lattice::MutationEvent& event) { onMutation(event); });
+            if (stack) stack->attach(rt, root, stack->name());
+        for (auto& [name, stack] : pending) stack.attach(rt, root, name);
+        observer = rt.mutations.observe([this](const Lattice::MutationEvent& event) { onMutation(event); });
     }
 
     Stack* findStack(std::string_view name) const {
@@ -73,7 +73,7 @@ struct Manager::Impl {
                                               std::forward_as_tuple());
         it->second.limit = limit;
         it->second.setReplayFlag(&replaying);
-        if (nodes) it->second.attach(*nodes, root, std::string{name});
+        if (rt) it->second.attach(rt, root, std::string{name});
         return it->second;
     }
 
@@ -90,22 +90,18 @@ struct Manager::Impl {
     }
 
     Lattice::NodeId findChildNode(std::string_view name, bool activeOnly = true) const {
-        if (!nodes || owner == Lattice::InvalidNodeId) return Lattice::InvalidNodeId;
-        for (const Lattice::NodeId child : nodes->registry.children(owner)) {
-            const auto& node = nodes->registry.require(child);
-            if (node.name == name && (!activeOnly || node.state == Lattice::NodeState::Active)) return child;
+        if (!rt || owner == Lattice::InvalidNodeId || !rt.tree.contains(owner)) return Lattice::InvalidNodeId;
+        for (const Lattice::NodeId child : rt.tree.children(owner)) {
+            const auto info = rt.tree.info(child);
+            if (info.name == name && (!activeOnly || info.state == Lattice::NodeState::Active)) return child;
         }
         return Lattice::InvalidNodeId;
     }
 
-    Stack* resolveNodeStack(Lattice::NodeId child) const {
-        const auto stackBp = nodes->blueprints.find<Stack>();
-        return stackBp == Lattice::InvalidBlueprintId ? nullptr
-                                                      : static_cast<Stack*>(nodes->query.resolve(child, stackBp));
-    }
+    Stack* resolveNodeStack(Lattice::NodeId child) const { return rt.control.resolve<Stack>(child).get(); }
 
-    Lattice::NodeId materializeStack(const std::string& name, Lattice::BlueprintId bp) {
-        const Lattice::NodeId child = nodes->builder.add(owner, bp, name);
+    Lattice::NodeId materializeStack(const std::string& name) {
+        const Lattice::NodeId child = rt.control.add(owner, "History::UndoStack", name);
         if (Stack* created = resolveNodeStack(child)) {
             created->setReplayFlag(&replaying);
             created->limit = limit;
@@ -119,16 +115,14 @@ struct Manager::Impl {
     }
 
     void maintain() {
-        if (!nodes || owner == Lattice::InvalidNodeId || pending.empty()) return;
-        const auto bp = nodes->blueprints.resolve("History::UndoStack");
-        if (bp == Lattice::InvalidBlueprintId) return;
+        if (!rt || owner == Lattice::InvalidNodeId || pending.empty()) return;
 
         std::vector<std::string> names;
         names.reserve(pending.size());
         for (const auto& [name, _] : pending) names.push_back(name);
         for (const auto& name : names) {
             if (const Lattice::NodeId existing = findChildNode(name, false); existing != Lattice::InvalidNodeId) {
-                if (nodes->registry.require(existing).state == Lattice::NodeState::Active) {
+                if (rt.tree.info(existing).state == Lattice::NodeState::Active) {
                     if (Stack* target = resolveNodeStack(existing)) {
                         target->setReplayFlag(&replaying);
                         target->adopt(std::move(pending.at(name)));
@@ -137,7 +131,9 @@ struct Manager::Impl {
                 }
                 continue;
             }
-            materializeStack(name, bp);
+            try {
+                materializeStack(name);
+            } catch (const std::exception&) { break; }
         }
     }
 
@@ -162,12 +158,12 @@ struct Manager::Impl {
                        },
                        [this](const Lattice::ParamMutation& p) {
                            if (!detail::snapshotsEqual(p.before, p.after))
-                               pushStep(detail::makeParamStep(*nodes, root, p), p.exportName, "param");
+                               pushStep(detail::makeParamStep(rt, root, p), p.exportName, "param");
                        },
                        [this](const Lattice::TreeMoveMutation& m) { pushStep(m, "move", "tree"); },
                        [this](const Lattice::TableCellMutation& c) {
                            if (!detail::valuesEqual(c.before, c.after))
-                               pushStep(detail::makeTableCellStep(*nodes, root, c), c.column, "table");
+                               pushStep(detail::makeTableCellStep(rt, root, c), c.column, "table");
                        },
                        [this](const Lattice::CustomMutation& c) {
                            auto copy = c;
@@ -208,7 +204,7 @@ struct Manager::Impl {
         {
             detail::ReplayGuard guard{&replaying};
             for (size_t i = openGroup->steps.size(); i > floor; --i)
-                (void)detail::applyStep(*nodes, root, openGroup->steps[i - 1], true);
+                (void)detail::applyStep(rt, root, openGroup->steps[i - 1], true);
         }
         openGroup->steps.resize(floor);
         if (!openGroup->savepoints.empty()) openGroup->savepoints.pop_back();
@@ -217,8 +213,8 @@ struct Manager::Impl {
 
     void recordEntry(std::string label, std::string category, std::string coalesceKey,
                      std::vector<detail::Step> steps) {
-        if (!nodes) return;
-        std::string target = detail::describeEntryTarget(*nodes, root, steps);
+        if (!rt) return;
+        std::string target = detail::describeEntryTarget(rt, root, steps);
         const std::string_view stackName = resolveStackName(category);
         ensureMutableStack(stackName).push({nextId++, std::move(label), std::move(category), std::move(target),
                                             std::move(coalesceKey), std::move(steps)});
@@ -227,14 +223,14 @@ struct Manager::Impl {
 
 Manager::Manager() : impl_(std::make_unique<Impl>(limit)) {}
 
-Manager::Manager(Lattice::NodeSystem& nodes, Lattice::NodeId root, Lattice::NodeId owner) : Manager() {
-    attach(nodes, root, owner);
+Manager::Manager(Runtime rt, Lattice::NodeId root, Lattice::NodeId owner) : Manager() {
+    attach(std::move(rt), root, owner);
 }
 
 Manager::~Manager() = default;
 
-void Manager::attach(Lattice::NodeSystem& nodes, Lattice::NodeId root, Lattice::NodeId owner) {
-    impl_->attach(nodes, root, owner);
+void Manager::attach(Runtime rt, Lattice::NodeId root, Lattice::NodeId owner) {
+    impl_->attach(std::move(rt), root, owner);
 }
 
 void Manager::setStacks(std::vector<Stack*> stacks) { impl_->setStacks(std::move(stacks)); }
@@ -249,15 +245,16 @@ Lattice::ParamResult Manager::setLimit(int64_t next) {
 }
 
 Lattice::NodeId Manager::addStack(const std::string& name) {
-    if (!impl_->nodes) throw Error("History::Manager is not attached");
+    if (!impl_->rt) throw Error("History::Manager is not attached");
     if (name.empty()) throw Error("Stack name must not be empty");
     if (impl_->findChildNode(name) != Lattice::InvalidNodeId) throw Error("History stack '{}' already exists", name);
     for (const Stack* stack : impl_->stacks)
         if (stack && stack->name() == name) throw Error("History stack '{}' already exists", name);
 
     if (impl_->owner != Lattice::InvalidNodeId) {
-        const auto bp = impl_->nodes->blueprints.resolve("History::UndoStack");
-        if (bp != Lattice::InvalidBlueprintId) return impl_->materializeStack(name, bp);
+        try {
+            return impl_->materializeStack(name);
+        } catch (const std::exception&) {}
     }
     impl_->ensureMutableStack(name);
     return Lattice::InvalidNodeId;
@@ -265,12 +262,12 @@ Lattice::NodeId Manager::addStack(const std::string& name) {
 
 void Manager::removeStack(const std::string& name) {
     if (name == "default") throw Error("Cannot remove default history stack");
-    if (!impl_->nodes) throw Error("History::Manager is not attached");
+    if (!impl_->rt) throw Error("History::Manager is not attached");
 
     bool removed = false;
     if (const Lattice::NodeId child = impl_->findChildNode(name); child != Lattice::InvalidNodeId) {
         std::erase_if(impl_->stacks, [&](const Stack* s) { return s && s->name() == name; });
-        impl_->nodes->builder.del(impl_->owner, child);
+        impl_->rt.control.remove(child);
         removed = true;
     }
     if (impl_->pending.erase(name) > 0) removed = true;

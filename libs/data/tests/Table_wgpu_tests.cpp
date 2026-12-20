@@ -101,7 +101,7 @@ TEST(Data_table_adapter_reads_and_edits_gpu_field, Lattice::Fixture) {
 
         int written = 0;
         Data::TableAdapter adapter{atoms, host, [&] { ++written; }, [&] { gpu.serve(); }};
-        const auto rows = adapter.readRows(2, 3);
+        const auto rows = adapter.readRows({.firstRow = 2, .rowCount = 3});
         REQUIRE(rows.size() == 3);
         REQUIRE(rows[0].get<Lattice::Array>()[2].get<double>() == 3.5);
         REQUIRE(rows[2].get<Lattice::Array>()[2].get<double>() == 5.5);

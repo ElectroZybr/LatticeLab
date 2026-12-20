@@ -8,15 +8,14 @@
 #include <vector>
 
 #include <Lattice/kernel/Consts.hpp>
-#include <Lattice/kernel/Exports.hpp>
-#include <Lattice/kernel/NodeSystem.hpp>
+#include <Lattice/kernel/ExportTypes.hpp>
 
 #include "Stack.hpp"
 
 namespace History {
 
 /**
- * Coordinates domain-scoped undo/redo stacks over Lattice::Mutations.
+ * Coordinates domain-scoped undo/redo stacks over Lattice::MutationsView.
  *
  * `param`, `tree`, `table`, `default`, and empty categories route to the `default` stack;
  * any other explicit domain category (such as `atoms` or `layout`) routes to its own stack.
@@ -26,12 +25,12 @@ public:
     int64_t limit = 200;
 
     Manager();
-    Manager(Lattice::NodeSystem& nodes, Lattice::NodeId root, Lattice::NodeId owner = Lattice::InvalidNodeId);
+    Manager(Runtime rt, Lattice::NodeId root, Lattice::NodeId owner = Lattice::InvalidNodeId);
     ~Manager();
     Manager(const Manager&) = delete;
     Manager& operator=(const Manager&) = delete;
 
-    void attach(Lattice::NodeSystem& nodes, Lattice::NodeId root, Lattice::NodeId owner = Lattice::InvalidNodeId);
+    void attach(Runtime rt, Lattice::NodeId root, Lattice::NodeId owner = Lattice::InvalidNodeId);
     void setStacks(std::vector<Stack*> stacks);
     void maintain();
 

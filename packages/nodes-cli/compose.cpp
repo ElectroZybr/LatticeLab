@@ -9,7 +9,6 @@
 #include <vector>
 
 #include <Lattice/Composition.hpp>
-#include <Lattice/kernel/MetaAccess.hpp>
 #include <cli/CLI.hpp>
 #include <cli/Command.hpp>
 #include <lattice-logger/Logger.hpp>
@@ -18,21 +17,31 @@
 #include <nodes-cli/Session.hpp>
 #include <nodes-cli/Sessions.hpp>
 
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "Nodes-cli",
+    .name = "Nodes CLI",
+    .description = "Remote CLI command execution and interactive sessions over Nodes",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {1, 0, 0},
+    .dependencies = {{.id = "Nodes", .min = {1, 0, 0}}, {.id = "CLI", .min = {1, 0, 0}}},
+};
+
 namespace {
 
-auto composeSessionTerminal(NodeBuild& slot) { return slot.construct<NodesCli::ChannelTerminal, Console::Terminal>(); }
-
-constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<Console::Terminal, composeSessionTerminal>("Session"),
-};
+auto composeSessionTerminal(Lattice::NodeBuild& slot) {
+    return slot.construct<NodesCli::ChannelTerminal, Console::Terminal>();
+}
 
 /// Wires active `Nodes::Network` branches to local CLI command execution and interactive sessions.
 class Bridge {
 public:
     static constexpr size_t SessionsPerPeer = 8;
 
-    Bridge(::ExportsView exports, Lattice::TreeView tree, Lattice::NodeId top, Lattice::Focus<Console::CLI> cli)
-        : exports_(exports), tree_(tree), top_(top), cli_(cli),
+    Bridge(Lattice::ExportsView exports, Lattice::TreeView tree, Lattice::TreeControl control, Lattice::NodeId top,
+           Lattice::Focus<Console::CLI> cli)
+        : exports_(exports), tree_(tree), control_(control), top_(top), cli_(cli),
           commands_(std::make_shared<Console::CommandDispatcher>()),
           sessions_([this](std::string_view name) { return findRemote(name); },
                     [this](Lattice::NodeId branch) -> Nodes::Network* {
@@ -43,11 +52,9 @@ public:
         commands_->setTree(tree_);
     }
 
-    void setRuntime(Lattice::NodeSystem* runtime) noexcept { runtime_ = runtime; }
-
     NodesCli::Sessions& sessions() noexcept { return sessions_; }
 
-    void syncNetworks(const std::vector<NodeConfigure::Entry<Nodes::Network>>& entries) {
+    void syncNetworks(const std::vector<Lattice::NodeConfigure::Entry<Nodes::Network>>& entries) {
         std::unordered_map<Lattice::NodeId, Nodes::Network*> next;
         next.reserve(entries.size());
         for (const auto& entry : entries) {
@@ -68,7 +75,7 @@ public:
     void retire() {
         if (auto* target = cli_.get()) target->forget(sessions_);
         for (const auto& [branch, network] : networks_) {
-            if (runtime_->registry.get(branch)) {
+            if (tree_.contains(branch)) {
                 network->setRun({});
                 for (const auto& [node, terminal] : terminals(branch)) {
                     network->sendSession(terminal->peer, terminal->session, Nodes::Network::SessionPart::Closed);
@@ -105,16 +112,18 @@ private:
             branchFilter = name.substr(0, slash);
             nodeName = name.substr(slash + 1);
         }
-        const auto type = runtime_->blueprints.find<Nodes::Node>();
-        if (type == Lattice::InvalidBlueprintId) return {};
         std::vector<std::pair<NodesCli::Sessions::Target, std::string>> matches;
         for (const auto& [branch, _] : networks_) {
             const auto branchName = tree_.info(branch).name;
             if (!branchFilter.empty() && branchName != branchFilter) continue;
-            const auto node = runtime_->registry.find(nodeName, branch, type);
-            if (node == Lattice::InvalidNodeId) continue;
-            auto* found = static_cast<Nodes::Node*>(runtime_->factory.resolve(node, type));
-            if (found && !found->self()) matches.push_back({{branch, found}, std::string{branchName}});
+            for (const auto child : tree_.children(branch)) {
+                const auto info = tree_.info(child);
+                if (info.state != Lattice::NodeState::Active || info.name != nodeName) continue;
+                auto ref = control_.resolve<Nodes::Node>(child);
+                auto* found = ref.get();
+                if (found && !found->self()) matches.push_back({{branch, found}, std::string{branchName}});
+                break;
+            }
         }
         if (matches.empty()) return {};
         if (matches.size() == 1) return matches.front().first;
@@ -130,18 +139,20 @@ private:
     std::vector<std::pair<Lattice::NodeId, NodesCli::ChannelTerminal*>> terminals(Lattice::NodeId networkId) const {
         std::vector<std::pair<Lattice::NodeId, NodesCli::ChannelTerminal*>> result;
         const auto branch = cli_.id();
-        const auto type = runtime_->blueprints.find<NodesCli::ChannelTerminal>();
-        if (branch == Lattice::InvalidNodeId || type == Lattice::InvalidBlueprintId) return result;
-        for (const auto child : runtime_->registry.children(branch))
-            if (auto* terminal = static_cast<NodesCli::ChannelTerminal*>(runtime_->factory.resolve(child, type));
-                terminal && terminal->networkId == networkId)
+        if (branch == Lattice::InvalidNodeId || !tree_.contains(branch)) return result;
+        for (const auto child : tree_.children(branch)) {
+            auto ref = control_.resolve<NodesCli::ChannelTerminal>(child);
+            if (auto* terminal = ref.get(); terminal && terminal->networkId == networkId)
                 result.emplace_back(child, terminal);
+        }
         return result;
     }
 
     void removeTerminal(Lattice::NodeId node) const {
-        const auto parent = runtime_->registry.require(node).parent;
-        if (runtime_->registry.require(parent).state == Lattice::NodeState::Active) runtime_->builder.del(parent, node);
+        const auto parent = tree_.parent(node);
+        if (parent != Lattice::InvalidNodeId && tree_.contains(parent) &&
+            tree_.info(parent).state == Lattice::NodeState::Active)
+            control_.remove(node);
     }
 
     void removeTerminalsFor(Lattice::NodeId networkId) const {
@@ -189,16 +200,16 @@ private:
             }
             const auto* peer = network.peer(message.peer);
             const auto who = peer && !peer->handshake.name.empty() ? peer->handshake.name : std::string{"node"};
-            const auto type = runtime_->blueprints.id<Console::Terminal>();
             std::string name;
-            for (size_t n = 1; name.empty() || runtime_->registry.find(name, branch, type) != Lattice::InvalidNodeId;
-                 ++n)
-                name = std::format("{}-{}", who, n);
+            const auto hasName = [&](std::string_view candidate) {
+                for (const auto child : tree_.children(branch))
+                    if (tree_.info(child).name == candidate) return true;
+                return false;
+            };
+            for (size_t n = 1; name.empty() || hasName(name); ++n) name = std::format("{}-{}", who, n);
             try {
-                const auto node =
-                    runtime_->builder.add(branch, runtime_->blueprints.resolve("Nodes-cli::Session"), name);
-                auto* terminal = static_cast<NodesCli::ChannelTerminal*>(
-                    runtime_->factory.resolve(node, runtime_->blueprints.id<NodesCli::ChannelTerminal>()));
+                const auto node = control_.add(branch, "Nodes-cli::Session", name);
+                auto terminal = control_.resolve<NodesCli::ChannelTerminal>(node);
                 terminal->networkId = networkId;
                 terminal->peer = message.peer;
                 terminal->session = message.session;
@@ -219,10 +230,10 @@ private:
         }
     }
 
-    ::ExportsView exports_;
+    Lattice::ExportsView exports_;
     Lattice::TreeView tree_;
+    Lattice::TreeControl control_;
     Lattice::NodeId top_;
-    Lattice::NodeSystem* runtime_ = nullptr;
     Lattice::Focus<Console::CLI> cli_;
     std::shared_ptr<Console::CommandDispatcher> commands_;
     NodesCli::Sessions sessions_;
@@ -231,34 +242,23 @@ private:
 
 } // namespace
 
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "Nodes-cli",
-    .name = "Nodes CLI",
-    .description = "Remote CLI command execution and interactive sessions over Nodes",
-    .author = "ElectroZybr",
-    .license = "MIT",
-    .homepage = "https://latticelab.dev",
-    .version = {1, 0, 0},
-    .dependencies = {{.id = "Nodes", .min = {1, 0, 0}}, {.id = "CLI", .min = {1, 0, 0}}},
-    .implementations = implementations,
-};
+extern "C" void provide(Lattice::PackageBuild& pkg) { pkg.impl<Console::Terminal, composeSessionTerminal>("Session"); }
 
-extern "C" void compose(NodeBuild root) {
+extern "C" void compose(Lattice::NodeBuild root) {
     auto tree = root.tree();
     const auto top = tree.root(root.id());
     auto cli = root.focus<Console::CLI>();
-    auto bridge = root.construct<Bridge>(root.exports(), tree, top, cli);
-    bridge->setRuntime(&Lattice::Meta::system(root));
+    auto bridge = root.construct<Bridge>(root.exports(), tree, root.treeControl(), top, cli);
     bridge.onMaintain([](Bridge& self) { self.serve(); });
     bridge.onRetire([](Bridge& self) { self.retire(); });
-    bridge.action<std::string>("session",
-                               [](Bridge& self, Lattice::ActionContext& context, std::string node) {
-                                   self.openSession(context, std::move(node));
-                               },
-                               {"node"});
+    bridge.action("session",
+                  [](Bridge& self, Lattice::ActionContext& context, std::string node) {
+                      self.openSession(context, std::move(node));
+                  },
+                  {"node"});
 }
 
-extern "C" void configure(NodeConfigure root) {
+extern "C" void configure(Lattice::NodeConfigure root) {
     auto* bridge = root.self<Bridge>();
     if (!bridge) return;
     bridge->syncNetworks(root.candidateNodes<Nodes::Network>());

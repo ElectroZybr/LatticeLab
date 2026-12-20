@@ -36,7 +36,7 @@ std::string_view typeName(const Lattice::Value& value);
 // The runtime as structured data for clients. Host thread only.
 class Inspector final {
 public:
-    Inspector(ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId root);
+    Inspector(Lattice::ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId root);
 
     Lattice::Value tree() const;
     Lattice::Value pending() const;
@@ -48,13 +48,13 @@ public:
     void setLocked(Lattice::ExportId id, bool locked) const;
     void reset(Lattice::ExportId id) const;
     Lattice::Value invoke(Lattice::ExportId id, const Lattice::Array& arguments) const;
-    /// A window of a table node (Lattice::exportTable): `{total, rows, types}`, cells as values.
+    /// A window of a table node (`obj.table()`): `{total, first, rows, types}`, cells as values.
     Lattice::Value rows(Lattice::NodeId id, int64_t first, int64_t count) const;
     /// One cell of a table node from a value in the form the cell has now.
     void setCell(Lattice::NodeId id, int64_t row, const std::string& column, const Lattice::Value& value) const;
 
 private:
-    ExportsView exports_;
+    Lattice::ExportsView exports_;
     Lattice::TreeView tree_;
     Lattice::StatusView statuses_;
     Lattice::NodeId root_;

@@ -14,9 +14,20 @@
 #include <window-manager/FrameAPI.hpp>
 #include <window-manager/WindowAPI.hpp>
 
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "Rgui",
+    .name = "RmlUi Native GUI",
+    .description = "In-process native HTML/CSS GUI over RmlUi 6.3 and WebGPU",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {0, 1, 0},
+    .dependencies = {{.id = "Nodes", .min = {1, 0, 0}}},
+};
+
 namespace {
 
-auto composeStage(NodeBuild& node) {
+auto composeStage(Lattice::NodeBuild& node) {
     auto gpu = node.mount<Machine::GpuDevice>();
     auto runtime = node.mount<Rgui::Runtime>();
     auto native = node.require<WindowAPI>("native");
@@ -40,16 +51,16 @@ auto composeStage(NodeBuild& node) {
     return stage;
 }
 
-void configureStage(NodeConfigure node) {
+void configureStage(Lattice::NodeConfigure node) {
     auto* stage = node.self<Rgui::Stage>();
     if (!stage) return;
     stage->setContent(node.find<Rgui::ViewAPI>("content"));
     stage->syncBar(node.id());
 }
 
-auto composeWelcome(NodeBuild& node) { return node.construct<Rgui::WelcomeView, Rgui::ViewAPI>(); }
+auto composeWelcome(Lattice::NodeBuild& node) { return node.construct<Rgui::WelcomeView, Rgui::ViewAPI>(); }
 
-auto composeExportGroup(NodeBuild& node) {
+auto composeExportGroup(Lattice::NodeBuild& node) {
     node.allowAliases();
     return node.construct<Rgui::ExportGroup>();
 }
@@ -64,59 +75,44 @@ void takeScreenshot(Rgui::Runtime& rt, const std::string& path, std::optional<st
 
 } // namespace
 
-constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<FrameAPI, composeStage>("Frame", configureStage),
-    Lattice::implementation<Rgui::ViewAPI, composeWelcome>("Welcome"),
-    Lattice::implementation<Rgui::ExportGroup, composeExportGroup>("Group"),
-};
+extern "C" void provide(Lattice::PackageBuild& pkg) {
+    pkg.impl<FrameAPI, composeStage>("Frame", configureStage);
+    pkg.impl<Rgui::ViewAPI, composeWelcome>("Welcome");
+    pkg.impl<Rgui::ExportGroup, composeExportGroup>("Group");
+}
 
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "Rgui",
-    .name = "RmlUi Native GUI",
-    .description = "In-process native HTML/CSS GUI over RmlUi 6.3 and WebGPU",
-    .author = "ElectroZybr",
-    .license = "MIT",
-    .homepage = "https://latticelab.dev",
-    .version = {0, 1, 0},
-    .dependencies = {{.id = "Nodes", .min = {1, 0, 0}}},
-    .implementations = implementations,
-};
-
-extern "C" void compose(NodeBuild root) {
+extern "C" void compose(Lattice::NodeBuild root) {
     auto gpu = root.mount<Machine::GpuDevice>();
     Lattice::DocumentIO* io = nullptr;
     try {
         io = root.focus<Lattice::DocumentIO>().get();
     } catch (const std::exception&) {}
-    auto runtime = root.constructShared<Rgui::Runtime, Rgui::ExternalTextureAPI>(gpu->device(), io);
+    auto runtime = root.construct<Rgui::Runtime, Rgui::ExternalTextureAPI>(gpu->device(), io).share();
     runtime->theme().bind(root.tree(), root.exports(), root.tree().root(root.id()));
 
     runtime.param("selected", &Rgui::Runtime::selected);
-    runtime.param(
-        "locale", [](const Rgui::Runtime& self) { return self.locales().current(); },
-        [](Rgui::Runtime& self, const std::string& code) {
+    runtime.param("locale", [](const Rgui::Runtime& self) { return self.locales().current(); })
+        .setter([](Rgui::Runtime& self, const std::string& code) {
             auto res = self.locales().select(code);
             if (res.ok()) self.locale = self.locales().current();
             return res;
-        },
-        [](const Rgui::Runtime& self) { return self.locales().choices(); });
+        })
+        .options([](const Rgui::Runtime& self) { return self.locales().choices(); });
     runtime.action("reload_icons", [](Rgui::Runtime& self) { self.icons().reload(); });
     runtime.action("reload_locales", [](Rgui::Runtime& self) {
         self.locales().reload();
         self.locale = self.locales().current();
     });
-    runtime.action<std::string, std::optional<std::string>, std::optional<std::string>>(
+    runtime.action(
         "screenshot",
         [](Rgui::Runtime& self, const std::string& path, std::optional<std::string> target,
            std::optional<std::string> rect) { takeScreenshot(self, path, std::move(target), std::move(rect)); },
         {"path", "target", "rect"});
-    runtime.action<std::string>("show_panel",
-                                [](Rgui::Runtime& self, const std::string& name) { self.selected = name; }, {"panel"});
-    runtime.action<std::string>("open_panel",
-                                [](Rgui::Runtime& self, const std::string& name) { self.selected = name; }, {"panel"});
-    runtime.action<std::string>("close_panel",
-                                [](Rgui::Runtime& self, const std::string& name) {
-                                    if (self.selected == name) self.selected.clear();
-                                },
-                                {"panel"});
+    runtime.action("show_panel", [](Rgui::Runtime& self, const std::string& name) { self.selected = name; }, {"panel"});
+    runtime.action("open_panel", [](Rgui::Runtime& self, const std::string& name) { self.selected = name; }, {"panel"});
+    runtime.action("close_panel",
+                   [](Rgui::Runtime& self, const std::string& name) {
+                       if (self.selected == name) self.selected.clear();
+                   },
+                   {"panel"});
 }

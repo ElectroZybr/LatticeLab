@@ -186,7 +186,7 @@ TEST(Rgui_Gate1RepresentativeFrameScreenshot, Lattice::Fixture) {
 
         Lattice::Context lctx;
         const auto rootId = lctx.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
-        ::NodeBuild root{rootId, lctx.nodes};
+        Lattice::NodeBuild root{rootId, lctx.nodes};
         bool enabled = true;
         std::string mode = "Standard";
         double value = 42.0;

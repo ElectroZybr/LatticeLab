@@ -40,9 +40,9 @@ struct RuntimeFixture : Fixture {
 
     ~RuntimeFixture() override { ctx.nodes.ops.destroyBranch(root); }
 
-    ::NodeBuild build(NodeId id) {
+    Lattice::NodeBuild build(NodeId id) {
         ctx.nodes.registry.require(id);
-        return ::NodeBuild{id, ctx.nodes};
+        return Lattice::NodeBuild{id, ctx.nodes};
     }
 };
 

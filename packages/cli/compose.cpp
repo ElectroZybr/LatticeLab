@@ -5,12 +5,23 @@
 #include <vector>
 
 #include <Lattice/Composition.hpp>
+#include <Lattice/kernel/FileExports.hpp>
 #include <cli/AttachServer.hpp>
 #include <cli/CLI.hpp>
 #include <cli/LocalTerminal.hpp>
 #include <lattice-tools/TextTheme.hpp>
 #include <lattice-tools/Document.hpp>
 #include <lattice-tools/FileVariants.hpp>
+
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "CLI",
+    .name = "Command-Line Interface",
+    .description = "Interactive runtime console for tree navigation, parameters, actions, and remote sessions",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {1, 0, 0},
+};
 
 namespace {
 
@@ -70,39 +81,27 @@ void exportStyle(Lattice::ObjectBuild<T>& terminal) {
     terminal.param("path_color", style.pathColor);
 }
 
-auto composeAttached(NodeBuild& node) {
+auto composeAttached(Lattice::NodeBuild& node) {
     auto keys = node.require<Console::KeyBindings>("keys");
     auto attach = node.require<AttachHost>("attach");
     auto terminal = node.construct<Console::StreamTerminal, Console::Terminal>(keys, attach->takePending());
     exportStyle(terminal);
-    terminal.param("logs", &Console::StreamTerminal::receiveLogs, [](Console::StreamTerminal& self, const bool& value) {
-        self.setReceiveLogs(value);
-        return Lattice::ParamResult{};
-    });
+    terminal.param("logs", &Console::StreamTerminal::receiveLogs)
+        .setter([](Console::StreamTerminal& self, const bool& value) {
+            self.setReceiveLogs(value);
+            return Lattice::ParamResult{};
+        });
     return terminal;
 }
 
-constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<Console::Terminal, composeAttached>("Attached"),
-};
+} // namespace
 
-}
+extern "C" void provide(Lattice::PackageBuild& pkg) { pkg.impl<Console::Terminal, composeAttached>("Attached"); }
 
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "CLI",
-    .name = "Command-Line Interface",
-    .description = "Interactive runtime console for tree navigation, parameters, actions, and remote sessions",
-    .author = "ElectroZybr",
-    .license = "MIT",
-    .homepage = "https://latticelab.dev",
-    .version = {1, 0, 0},
-    .implementations = implementations,
-};
-
-extern "C" void compose(NodeBuild root) {
+extern "C" void compose(Lattice::NodeBuild root) {
     auto io = root.mount<Lattice::DocumentIO>();
     auto keys = root.emplace<Console::KeyBindings, Lattice::Table>("keys");
-    Lattice::exportTable(keys);
+    keys.table();
     keys.action("edit", &Console::KeyBindings::edit, {"verb", "triggers"});
     auto bindsVariants = root.emplace<Lattice::FileVariants>(
         "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
@@ -117,7 +116,9 @@ extern "C" void compose(NodeBuild root) {
     exportStyle(local);
 
     // Shared: Nodes finds it for `session` and builds the terminals of sessions other nodes open here.
-    auto cli = root.constructShared<Console::CLI>(root.exports(), root.tree(), root.statuses(), root.id());
+    auto cli = root.construct<Console::CLI>(root.exports(), root.tree(), root.statuses(), root.id()).share();
+    cli.service(&Console::CLI::run, &Console::CLI::requestStop);
+    cli.onMaintain(&Console::CLI::processCommands);
 
     auto attach =
         root.emplace<AttachHost>("attach", *cli, root.collection<Console::Terminal>(), root.statuses(), root.id());
@@ -129,18 +130,16 @@ extern "C" void compose(NodeBuild root) {
     cli.param("action_color", theme.style(theme.find("action")));
     root.param("socket", [ptr = attach.get()] { return ptr->address(); });
 
-    cli.globalAction("ls", &Console::CLI::showList);
-    cli.globalAction("help", &Console::CLI::showHelp);
-    cli.globalAction("cd", &Console::CLI::changeDirectory, {"path"});
-    cli.globalAction("tree", &Console::CLI::showTree, {"pattern"});
-    cli.globalAction("exports", &Console::CLI::showExports, {"pattern"});
-    cli.globalAction("logo", &Console::CLI::showLogo);
-    cli.globalAction("sysinfo", &Console::CLI::showSystemInfo);
-    cli.onMaintain(&Console::CLI::processCommands);
-    cli.service(&Console::CLI::run, &Console::CLI::requestStop);
+    cli.action("ls", &Console::CLI::showList).global();
+    cli.action("help", &Console::CLI::showHelp).global();
+    cli.action("cd", &Console::CLI::changeDirectory, {"path"}).global();
+    cli.action("tree", &Console::CLI::showTree, {"pattern"}).global();
+    cli.action("exports", &Console::CLI::showExports, {"pattern"}).global();
+    cli.action("logo", &Console::CLI::showLogo).global();
+    cli.action("sysinfo", &Console::CLI::showSystemInfo).global();
 }
 
 // CLI serves the terminals currently below its branch.
-extern "C" void configure(NodeConfigure root) {
+extern "C" void configure(Lattice::NodeConfigure root) {
     root.self<Console::CLI>()->setTerminals(root.children<Console::Terminal>());
 }

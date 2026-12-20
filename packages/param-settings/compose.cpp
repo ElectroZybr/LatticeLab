@@ -4,7 +4,18 @@
 
 #include "Editor.hpp"
 
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "ParamSettings",
+    .name = "Parameter Settings",
+    .description = "Numeric parameter editor settings: slider step, scale, and drag sensitivity profiles",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {0, 1, 0},
+};
+
 namespace {
+
 using Error = Lattice::Exception<EditorSettings::Profile>;
 using namespace Lattice;
 
@@ -14,14 +25,10 @@ auto composeEditor(NodeBuild& node) {
     editor.param("step", &EditorSettings::Profile::step).range(0.0, std::numeric_limits<double>::max());
     editor.param("scale", &EditorSettings::Profile::scale).choices({"linear", "log"});
     editor.param("sensitivity", &EditorSettings::Profile::sensitivity).range(0.0, std::numeric_limits<double>::max());
-    editor.param("bounds", &EditorSettings::Profile::bounds, &EditorSettings::Profile::setBounds);
+    editor.param("bounds", &EditorSettings::Profile::bounds).setter(&EditorSettings::Profile::setBounds);
     editor.param("unit", &EditorSettings::Profile::unit);
     return editor;
 }
-
-constinit const Implementation implementations[] = {
-    implementation<EditorSettings::Profile, composeEditor>("Editor"),
-};
 
 std::string nodePath(const TreeView& tree, NodeId root, NodeId node) {
     if (node == root) return "/";
@@ -30,7 +37,7 @@ std::string nodePath(const TreeView& tree, NodeId root, NodeId node) {
     return prefix.empty() ? "/" + path : path.substr(prefix.size());
 }
 
-ExportId parameter(const ::ExportsView& exports, const TreeView& tree, NodeId root, const std::string& target) {
+ExportId parameter(const ExportsView& exports, const TreeView& tree, NodeId root, const std::string& target) {
     if (target.starts_with('#')) {
         ExportId id = InvalidExportId;
         const auto [end, error] = std::from_chars(target.data() + 1, target.data() + target.size(), id);
@@ -46,7 +53,7 @@ ExportId parameter(const ::ExportsView& exports, const TreeView& tree, NodeId ro
     return InvalidExportId;
 }
 
-NodeId profile(const ::ExportsView& exports, const TreeView& tree, NodeId root, const std::string& target) {
+NodeId profile(const ExportsView& exports, const TreeView& tree, NodeId root, const std::string& target) {
     NodeId found = InvalidNodeId;
     for (const auto node : tree.children(root)) {
         const auto info = tree.info(node);
@@ -59,7 +66,7 @@ NodeId profile(const ::ExportsView& exports, const TreeView& tree, NodeId root, 
     return found;
 }
 
-NodeId createProfile(const ::ExportsView& exports, const TreeView& tree, NodeId root,
+NodeId createProfile(const ExportsView& exports, const TreeView& tree, NodeId root,
                      const Collection<EditorSettings::Profile>& editors, const std::string& target) {
     const auto children = tree.children(root);
     std::string name;
@@ -73,7 +80,7 @@ NodeId createProfile(const ::ExportsView& exports, const TreeView& tree, NodeId 
     return id;
 }
 
-EditorSettings::Profile readProfile(const ::ExportsView& exports, NodeId owner) {
+EditorSettings::Profile readProfile(const ExportsView& exports, NodeId owner) {
     EditorSettings::Profile result;
     const auto read = [&](std::string_view name) { return exports.value(exports.find(owner, name)); };
     if (const auto value = read("step")) result.step = value->get<double>();
@@ -84,7 +91,7 @@ EditorSettings::Profile readProfile(const ::ExportsView& exports, NodeId owner) 
     return result;
 }
 
-Object resolve(const ::ExportsView& exports, const TreeView& tree, const Collection<EditorSettings::Profile>& editors,
+Object resolve(const ExportsView& exports, const TreeView& tree, const Collection<EditorSettings::Profile>& editors,
                NodeId branch, const EditorSettings::Profile& defaults, const std::string& target, bool create) {
     const auto root = tree.root(branch);
     const auto id = parameter(exports, tree, root, target);
@@ -102,27 +109,17 @@ Object resolve(const ::ExportsView& exports, const TreeView& tree, const Collect
     if (owner != InvalidNodeId) result.emplace("owner", static_cast<int64_t>(owner));
     return result;
 }
-}
 
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "ParamSettings",
-    .name = "Parameter Settings",
-    .description = "Numeric parameter editor settings: slider step, scale, and drag sensitivity profiles",
-    .author = "ElectroZybr",
-    .license = "MIT",
-    .homepage = "https://latticelab.dev",
-    .version = {0, 1, 0},
-    .implementations = implementations,
-};
+} // namespace
 
-extern "C" void compose(NodeBuild root) {
+extern "C" void provide(Lattice::PackageBuild& pkg) { pkg.impl<composeEditor>("Editor"); }
+
+extern "C" void compose(Lattice::NodeBuild root) {
     auto defaults = root.construct<EditorSettings::Profile>();
-    root.action<std::string, std::optional<bool>>(
-        "resolve",
-        [exports = root.exports(), tree = root.tree(), editors = root.collection<EditorSettings::Profile>(),
-         branch = root.id(),
-         settings = &*defaults](ActionContext& context, std::string target, std::optional<bool> create) {
-            context.emit(resolve(exports, tree, editors, branch, *settings, target, create.value_or(false)));
-        },
-        {"target", "create"});
+    root.action("resolve",
+                [exports = root.exports(), tree = root.tree(), editors = root.collection<EditorSettings::Profile>(),
+                 branch = root.id(), settings = &*defaults](const std::string& target, std::optional<bool> create) {
+                    return resolve(exports, tree, editors, branch, *settings, target, create.value_or(false));
+                },
+                {"target", "create"});
 }

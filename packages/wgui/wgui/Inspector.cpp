@@ -54,7 +54,7 @@ Value rulesToValue(const Lattice::ParamRules& rules) {
     return Value{std::move(result)};
 }
 
-Lattice::ParamResult setRange(const ExportsView& exports, Lattice::ExportId id, const Value& shape,
+Lattice::ParamResult setRange(const Lattice::ExportsView& exports, Lattice::ExportId id, const Value& shape,
                               const Object& settings) {
     const auto rangeIt = settings.find("range");
     if (rangeIt == settings.end() || !rangeIt->second.is<Array>() || !std::get<Lattice::ArrayPtr>(rangeIt->second) ||
@@ -125,7 +125,8 @@ std::string_view typeName(const Value& value) {
     return names[value.index()];
 }
 
-Inspector::Inspector(ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId root)
+Inspector::Inspector(Lattice::ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses,
+                     Lattice::NodeId root)
     : exports_(exports), tree_(tree), statuses_(statuses), root_(tree.root(root)) {}
 
 Value Inspector::tree() const {
@@ -252,36 +253,24 @@ Value Inspector::describeUnit(uint16_t id) const {
 }
 
 Value Inspector::table(Lattice::NodeId id) const {
-    const auto columns = ownedAction(id, "columns"), rows = ownedAction(id, "rows"), set = ownedAction(id, "set");
-    if (columns == Lattice::InvalidExportId || rows == Lattice::InvalidExportId) return {};
-    // The table's own actions: the grid shows them, the list of actions does not.
-    Array actions{Value{static_cast<int64_t>(columns)}, Value{static_cast<int64_t>(rows)}};
-    for (const auto action : {set, ownedAction(id, "view")})
-        if (action != Lattice::InvalidExportId) actions.push_back(Value{static_cast<int64_t>(action)});
+    if (!exports_.hasTable(id)) return {};
     try {
-        const auto describedValue = call(columns, {});
-        if (!describedValue.is<Array>() || !std::get<Lattice::ArrayPtr>(describedValue)) return {};
-        auto described = *std::get<Lattice::ArrayPtr>(describedValue);
-        bool anyEditable = false;
-        for (auto& columnValue : described) {
-            if (!columnValue.is<Object>() || !std::get<Lattice::ObjectPtr>(columnValue)) continue;
-            auto column = *std::get<Lattice::ObjectPtr>(columnValue);
-            if (set == Lattice::InvalidExportId)
-                column["editable"] = Value{false};
-            else if (const auto it = column.find("editable"); it != column.end() && it->second.is<bool>())
-                anyEditable |= it->second.get<bool>();
-            columnValue = Value{std::move(column)};
+        const auto info = exports_.tableColumns(id);
+        Array described;
+        described.reserve(info.size());
+        for (const auto& col : info) {
+            Object obj{{"name", Value{col.name}},
+                       {"type", Value{col.type}},
+                       {"editable", Value{col.editable}},
+                       {"readable", Value{col.readable}}};
+            if (!col.unit.empty()) obj.emplace("unit", Value{col.unit});
+            described.push_back(Value{std::move(obj)});
         }
-        if (!anyEditable) {
-            if (const auto addRow = ownedAction(id, "addRow"); addRow != Lattice::InvalidExportId)
-                actions.push_back(Value{static_cast<int64_t>(addRow)});
-        }
-        Object result{{"columns", Value{std::move(described)}}, {"actions", Value{std::move(actions)}}};
-        if (set != Lattice::InvalidExportId && anyEditable) {
-            result.emplace("setExport", Value{static_cast<int64_t>(set)});
-            result.emplace("locked", Value{exports_.locked(set)});
-        }
-        return Value{std::move(result)};
+        const auto* tbl = exports_.table(id);
+        return Value{Object{{"columns", Value{std::move(described)}},
+                            {"canAddRow", Value{tbl && tbl->canAddRow()}},
+                            {"canRemoveRow", Value{tbl && tbl->canRemoveRow()}},
+                            {"actions", Value{Array{}}}}};
     } catch (const std::exception&) {
         return {}; // a table that cannot describe itself now is shown by its exports alone
     }
@@ -289,14 +278,18 @@ Value Inspector::table(Lattice::NodeId id) const {
 
 Value Inspector::rows(Lattice::NodeId id, int64_t first, int64_t count) const {
     if (!tree_.contains(id)) throw failure("NotFound", std::format("No node #{}", id));
-    const auto action = ownedAction(id, "rows");
-    if (action == Lattice::InvalidExportId) throw failure("Type", "Not a table");
-    const auto window = call(action, {Value{first}, Value{count}});
-    auto result = window.require<Object>();
+    if (!exports_.hasTable(id)) throw failure("Type", "Not a table");
+    const size_t beginRow = static_cast<size_t>(std::max<int64_t>(0, first));
+    const auto window =
+        exports_.readTableRows(id, Lattice::TableWindow{.firstRow = beginRow,
+                                                        .rowCount = static_cast<size_t>(std::max<int64_t>(0, count))});
+    Object result{{"total", Value{static_cast<int64_t>(window.totalRows)}},
+                  {"first", Value{static_cast<int64_t>(std::min(beginRow, window.totalRows))}},
+                  {"rows", Value{window.rows}}};
     // The type of each column as a param's (`float`, `vec3`, …) from the first row: JSON alone loses int/float.
     Array types;
-    if (const auto& rows = result.at("rows").require<Array>(); !rows.empty())
-        for (const auto& cell : rows.front().require<Array>())
+    if (!window.rows.empty())
+        for (const auto& cell : window.rows.front().require<Array>())
             types.push_back(isNull(cell) ? Value{} : Value{std::string(typeName(cell))});
     result["types"] = Value{std::move(types)};
     return Value{std::move(result)};
@@ -304,23 +297,20 @@ Value Inspector::rows(Lattice::NodeId id, int64_t first, int64_t count) const {
 
 void Inspector::setCell(Lattice::NodeId id, int64_t row, const std::string& column, const Value& value) const {
     if (!tree_.contains(id)) throw failure("NotFound", std::format("No node #{}", id));
-    const auto set = ownedAction(id, "set"), columns = ownedAction(id, "columns"), rows = ownedAction(id, "rows");
-    if (set == Lattice::InvalidExportId || columns == Lattice::InvalidExportId || rows == Lattice::InvalidExportId)
-        throw failure("Type", "Not an editable table");
+    if (!exports_.hasTable(id)) throw failure("Type", "Not an editable table");
+    if (row < 0) throw failure("Range", std::format("No row {}", row));
     // The cell's current value gives the form of the new one, as a param's value does.
-    const auto names = call(columns, {});
-    const auto window = call(rows, {Value{row}, Value{int64_t{1}}});
-    const auto& found = window.require<Object>().at("rows").require<Array>();
-    if (found.empty()) throw failure("Range", std::format("No row {}", row));
-    const auto& cells = found.front().require<Array>();
-    const auto& list = names.require<Array>();
+    const auto cols = exports_.tableColumns(id);
+    const auto window =
+        exports_.readTableRows(id, Lattice::TableWindow{.firstRow = static_cast<size_t>(row), .rowCount = 1});
+    if (window.rows.empty()) throw failure("Range", std::format("No row {}", row));
+    const auto& cells = window.rows.front().require<Array>();
     std::optional<Value> converted;
-    for (size_t index = 0; index < list.size() && index < cells.size(); ++index)
-        if (list[index].require<Object>().at("name").get<std::string>() == column)
-            converted = coerceValue(value, cells[index]);
+    for (size_t index = 0; index < cols.size() && index < cells.size(); ++index)
+        if (cols[index].name == column) converted = coerceValue(value, cells[index]);
     if (!converted) throw failure("Type", std::format("Column '{}' does not take this value", column));
     try {
-        call(set, {Value{row}, Value{column}, std::move(*converted)});
+        exports_.setTableCell(id, static_cast<size_t>(row), column, *converted);
     } catch (const Failure&) { throw; } catch (const std::exception& error) {
         throw failure("Invalid", error.what());
     }

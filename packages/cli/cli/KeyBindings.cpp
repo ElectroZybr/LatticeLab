@@ -125,14 +125,6 @@ void KeyBindings::resize(size_t rows) {
         throw Lattice::Exception<KeyBindings>("CLI keybindings have a fixed set of {} intents", IntentNames.size());
 }
 
-void* KeyBindings::mutableElement(size_t column, size_t row) {
-    if (row >= size_t(Intent::Count))
-        throw Lattice::Exception<KeyBindings>("Row {} is out of range [0, {})", row, IntentNames.size());
-    if (column == 0) return &colVerb_[row];
-    if (column == 1) return &colTriggers_[row];
-    throw Lattice::Exception<KeyBindings>("Column {} is out of range [0, 2)", column);
-}
-
 void KeyBindings::writeElement(size_t column, size_t row, const void* value) {
     if (row >= size_t(Intent::Count))
         throw Lattice::Exception<KeyBindings>("Row {} is out of range [0, {})", row, IntentNames.size());

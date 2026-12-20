@@ -156,6 +156,14 @@ compose — описание дерева, а не программа: чита�
 - Объект, который читают из другого потока, получает набор сеттером с синхронизацией.
 - Метаданные пакета — `constinit` в `lattice_package`; blueprint пакета называется по `id`.
 
+**Порядок в `compose.cpp`:**
+
+1. `#include`.
+2. `extern "C" constinit const Lattice::Package lattice_package{...};` — паспорт пакета всегда сверху.
+3. Один `namespace { ... }` — хелперы, `compose<Имя>` / `configure<Имя>` реализаций и веток; закрывается `} // namespace`. Если в файле есть именованное пространство имён для типов пакета (как `namespace Capture` для `Capture::Image`/`Capture::Video`), оно идёт сразу после `namespace {}`.
+4. Точки входа `extern "C"` в порядке жизненного цикла: `provide` → `compose` → `configure` с квалифицированными параметрами `Lattice::PackageBuild&`, `Lattice::NodeBuild`, `Lattice::NodeConfigure`.
+5. Внутри `compose` / `compose<Имя>` для каждого узла: создание и привязка потока (`emplace`/`mount`/`slot`/`child`, `executeOn`) → жизненный цикл и состояние (`service`, `onMaintain`, `onRetire`, `status`) → экспорты (`param` → `table` → `action`), сохраняя порядок зависимостей между узлами.
+
 ## Модуль
 
 ```text

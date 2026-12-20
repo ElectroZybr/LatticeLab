@@ -10,7 +10,6 @@
 #include <memory>
 
 #include <Lattice/Composition.hpp>
-#include <Lattice/kernel/MetaAccess.hpp>
 #include <bench/EdgeBench.hpp>
 #include <lattice-logger/Logger.hpp>
 #include <lattice-tools/Document.hpp>
@@ -30,6 +29,16 @@
 #include <nodes/TopologyTables.hpp>
 #include <nodes/Transports.hpp>
 #include <nodes/VirtualTopology.hpp>
+
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "Nodes",
+    .name = "Nodes",
+    .description = "Machine resources (NUMA CPU, GPU, memory domains) and multi-node cluster networking",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {1, 0, 0},
+};
 
 namespace {
 
@@ -99,39 +108,25 @@ std::string text(const Nodes::Node::DataBench& bench) {
 void exportNode(Lattice::ObjectBuild<Nodes::Node>& node) {
     node.onMaintain([](Nodes::Node& self) { self.serve(); });
     node.status(node->status);
-    node.action("status", [](Nodes::Node& self, Lattice::ActionContext& context) {
-        context.emit(Lattice::Value{text(self.describe())});
-    });
-    node.action<std::string>(
-        "message", [](Nodes::Node& self, Lattice::ActionContext&, std::string text) { self.message(text); }, {"text"});
-    node.action<std::string>("exec",
-                             [](Nodes::Node& self, Lattice::ActionContext& context, std::string command) {
-                                 context.emit(Lattice::Value{self.exec(std::move(command))});
-                             },
-                             {"command"});
-    node.action<std::string>("databench",
-                             [](Nodes::Node& self, Lattice::ActionContext& context, std::string size) {
-                                 context.emit(Lattice::Value{text(self.databench(bytesOf(size)))});
-                             },
-                             {"size"});
+    node.action("status", [](Nodes::Node& self) { return text(self.describe()); });
+    node.action("message", &Nodes::Node::message, {"text"});
+    node.action("exec", &Nodes::Node::exec, {"command"});
+    node.action("databench",
+                [](Nodes::Node& self, std::string_view size) { return text(self.databench(bytesOf(size))); }, {"size"});
 }
 
 // What this node says about itself: its devices as they are now.
 // The devices of this node as domains of its topology.
-std::vector<Nodes::Router::Device> devicesOf(Lattice::NodeSystem& runtime, Lattice::NodeId self) {
+std::vector<Nodes::Router::Device> devicesOf(const Lattice::TreeControl& control, const Lattice::TreeView& tree,
+                                             Lattice::NodeId self) {
     std::vector<Nodes::Router::Device> devices;
-    const auto cpuType = runtime.blueprints.find<Machine::CpuDevice>();
-    const auto gpuType = runtime.blueprints.find<Machine::GpuDevice>();
-    auto* node = static_cast<Nodes::Node*>(runtime.factory.resolve(self, runtime.blueprints.id<Nodes::Node>()));
-    for (const auto child : runtime.registry.children(self)) {
-        const auto& name = runtime.registry.require(child).name;
-        if (auto* cpu = cpuType == Lattice::InvalidBlueprintId
-                            ? nullptr
-                            : static_cast<Machine::CpuDevice*>(runtime.factory.resolve(child, cpuType)))
+    auto node = control.resolve<Nodes::Node>(self);
+    if (!node) return devices;
+    for (const auto child : tree.children(self)) {
+        const auto name = tree.name(child);
+        if (auto cpu = control.resolve<Machine::CpuDevice>(child))
             devices.push_back({name, Nodes::Router::Device::Kind::Cpu, {}, uint32_t(cpu->pool().threads())});
-        else if (gpuType != Lattice::InvalidBlueprintId) {
-            auto* gpu = static_cast<Machine::GpuDevice*>(runtime.factory.resolve(child, gpuType));
-            if (!gpu) continue;
+        else if (auto gpu = control.resolve<Machine::GpuDevice>(child)) {
             Nodes::Router::Device device{name, Nodes::Router::Device::Kind::Gpu, {}};
             // The adapter's PCI ids find what the system says of its link.
             for (const auto& known : node->machine()->info().gpus)
@@ -145,18 +140,12 @@ std::vector<Nodes::Router::Device> devicesOf(Lattice::NodeSystem& runtime, Latti
 }
 
 // `Bench` runs the edge benches on the host and the first GPU of this node.
-void setEdgeBenchTarget(Lattice::NodeSystem& runtime, Lattice::NodeId self) {
-    const auto cpuType = runtime.blueprints.find<Machine::CpuDevice>();
-    const auto gpuType = runtime.blueprints.find<Machine::GpuDevice>();
+void setEdgeBenchTarget(const Lattice::TreeControl& control, const Lattice::TreeView& tree, Lattice::NodeId self) {
     Nodes::EdgeBench::Target target;
-    for (const auto child : runtime.registry.children(self)) {
-        if (cpuType != Lattice::InvalidBlueprintId)
-            if (auto* cpu = static_cast<Machine::CpuDevice*>(runtime.factory.resolve(child, cpuType));
-                cpu && cpu->host())
-                target.host = &cpu->memory();
-        if (gpuType != Lattice::InvalidBlueprintId && !target.gpu)
-            if (auto* gpu = static_cast<Machine::GpuDevice*>(runtime.factory.resolve(child, gpuType)))
-                target.gpu = &gpu->memory();
+    for (const auto child : tree.children(self)) {
+        if (auto cpu = control.resolve<Machine::CpuDevice>(child); cpu && cpu->host()) target.host = &cpu->memory();
+        if (!target.gpu)
+            if (auto gpu = control.resolve<Machine::GpuDevice>(child)) target.gpu = &gpu->memory();
     }
     Nodes::EdgeBench::setTarget(target.host && target.gpu ? std::optional{target} : std::nullopt);
 }
@@ -338,21 +327,15 @@ std::string text(const CarryReport& report) {
     return out;
 }
 
-Nodes::Summary describe(Lattice::NodeSystem& runtime, Lattice::NodeId self) {
+Nodes::Summary describe(const Lattice::TreeControl& control, const Lattice::TreeView& tree, Lattice::NodeId self) {
     Nodes::Summary summary;
-    const auto cpuType = runtime.blueprints.find<Machine::CpuDevice>();
-    const auto gpuType = runtime.blueprints.find<Machine::GpuDevice>();
-    for (const auto child : runtime.registry.children(self)) {
-        Nodes::Summary::Device device{.name = runtime.registry.require(child).name};
+    for (const auto child : tree.children(self)) {
+        Nodes::Summary::Device device{.name = tree.name(child)};
         Lattice::Status::Snapshot status;
-        if (auto* cpu = cpuType == Lattice::InvalidBlueprintId
-                            ? nullptr
-                            : static_cast<Machine::CpuDevice*>(runtime.factory.resolve(child, cpuType))) {
+        if (auto cpu = control.resolve<Machine::CpuDevice>(child)) {
             device.resources = std::format("{} threads, {} cores", cpu->pool().threads(), cpu->pool().cores());
             status = cpu->status.read();
-        } else if (auto* gpu = gpuType == Lattice::InvalidBlueprintId
-                                   ? nullptr
-                                   : static_cast<Machine::GpuDevice*>(runtime.factory.resolve(child, gpuType))) {
+        } else if (auto gpu = control.resolve<Machine::GpuDevice>(child)) {
             device.resources = gpu->adapter();
             status = gpu->status.read();
         } else
@@ -387,7 +370,7 @@ void addDevices(Lattice::TreeFormatter::TreeNode& node, const Nodes::Summary& su
 
 // This machine: the node and its devices. Consumers mount a device by its type (CpuDevice,
 // GpuDevice) for local access.
-auto composeSelf(NodeBuild& slot) {
+auto composeSelf(Lattice::NodeBuild& slot) {
     auto node = slot.construct<Nodes::Node>(slot.mount<Nodes::Network>(), std::make_unique<Machine::Node>());
     exportNode(node);
     auto& machine = *node->machine();
@@ -397,14 +380,13 @@ auto composeSelf(NodeBuild& slot) {
     if (numa.empty()) numa.emplace_back();
     uint64_t domain = 1;
     for (size_t i = 0; i < numa.size(); ++i) {
-        auto cpu =
-            slot.emplaceShared<Machine::CpuDevice>(std::format("cpu{}", i), numa[i], Transfer::DomainId{domain++},
-                                                   machine.events(), i == 0, coresOf(machine.info(), numa[i]));
-        cpu.action("pool", [](Machine::CpuDevice& self, Lattice::ActionContext& context) {
-            context.emit(
-                Lattice::Value{std::format("{} threads, {} cores", self.pool().threads(), self.pool().cores())});
-        });
+        auto cpu = slot.emplace<Machine::CpuDevice>(std::format("cpu{}", i), numa[i], Transfer::DomainId{domain++},
+                                                    machine.events(), i == 0, coresOf(machine.info(), numa[i]))
+                       .share();
         cpu.status(cpu->status);
+        cpu.action("pool", [](Machine::CpuDevice& self) {
+            return std::format("{} threads, {} cores", self.pool().threads(), self.pool().cores());
+        });
         serveMemory(cpu);
     }
 
@@ -412,15 +394,11 @@ auto composeSelf(NodeBuild& slot) {
     auto gpuInstance = std::make_shared<Wgpu::Instance>();
     try {
         (void)gpuInstance->adapterInfo();
-        auto gpu =
-            slot.emplaceShared<Machine::GpuDevice>("gpu0", gpuInstance, Transfer::DomainId{domain++}, machine.events());
-        gpu.action("adapter", [](Machine::GpuDevice& self, Lattice::ActionContext& context) {
-            context.emit(Lattice::Value{self.adapter()});
-        });
-        gpu.action("resources", [](Machine::GpuDevice& self, Lattice::ActionContext& context) {
-            context.emit(Lattice::Value{self.device().resources().report()});
-        });
+        auto gpu = slot.emplace<Machine::GpuDevice>("gpu0", gpuInstance, Transfer::DomainId{domain++}, machine.events())
+                       .share();
         gpu.status(gpu->status);
+        gpu.action("adapter", &Machine::GpuDevice::adapter);
+        gpu.action("resources", [](Machine::GpuDevice& self) { return self.device().resources().report(); });
         serveMemory(gpu);
     } catch (const Lattice::ExceptionBase& error) { Logger::info("Nodes", "no GPU device: {}", error.what()); }
     return node;
@@ -428,7 +406,7 @@ auto composeSelf(NodeBuild& slot) {
 
 // Another node: its address, its key and how far it is trusted.
 template<bool Asking>
-auto composeOther(NodeBuild& slot) {
+auto composeOther(Lattice::NodeBuild& slot) {
     auto node = slot.construct<Nodes::Node>(slot.mount<Nodes::Network>());
     node.param("address", node->address);
     node.param("key", node->key);
@@ -446,30 +424,9 @@ auto composeOther(NodeBuild& slot) {
 }
 
 // `connect` and a file build a known node; a node not trusted here that connected builds one that asks.
-auto composeRemote(NodeBuild& slot) { return composeOther<false>(slot); }
-auto composeAsking(NodeBuild& slot) { return composeOther<true>(slot); }
+auto composeRemote(Lattice::NodeBuild& slot) { return composeOther<false>(slot); }
+auto composeAsking(Lattice::NodeBuild& slot) { return composeOther<true>(slot); }
 
-constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<Nodes::Node, composeSelf>("Self"),
-    Lattice::implementation<Nodes::Node, composeRemote>("Remote"),
-    Lattice::implementation<Nodes::Node, composeAsking>("Asking"),
-};
-
-}
-
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "Nodes",
-    .name = "Nodes",
-    .description = "Machine resources (NUMA CPU, GPU, memory domains) and multi-node cluster networking",
-    .author = "ElectroZybr",
-    .license = "MIT",
-    .homepage = "https://latticelab.dev",
-    .version = {1, 0, 0},
-    .implementations = implementations,
-};
-
-// The network of nodes: this machine and the others, each a Node with its devices.
-namespace {
 // Path segment sequence matching Wgui `client.js:#pathOf` (`"/Type:name/..."`).
 std::string wguiPathOf(const Lattice::TreeView& tree, Lattice::NodeId rootNode, Lattice::NodeId id) {
     std::vector<std::string> parts;
@@ -496,15 +453,24 @@ std::string statusLabel(const Lattice::Status::Snapshot& snapshot) {
 }
 
 // The instance of the branch: empty for the node of the machine (`Nodes = "on"`).
-std::string branchInstance(NodeBuild& root) {
+std::string branchInstance(Lattice::NodeBuild& root) {
     const auto name = root.name();
     return name == "Nodes" ? std::string{} : std::string{name};
 }
+
+} // namespace
+
+extern "C" void provide(Lattice::PackageBuild& pkg) {
+    pkg.impl<composeSelf>("Self");
+    pkg.impl<composeRemote>("Remote");
+    pkg.impl<composeAsking>("Asking");
 }
 
-extern "C" void compose(NodeBuild root) {
+// The network of nodes: this machine and the others, each a Node with its devices.
+extern "C" void compose(Lattice::NodeBuild root) {
     auto exports = root.exports();
     auto tree = root.tree();
+    auto control = root.treeControl();
     const auto top = tree.root(root.id());
     // The node of the machine: `user/nodes`, its name from there or the machine's. Another instance
     // of the branch (`Nodes.second = "on"`) is another node: its own directory, name and any free port.
@@ -513,30 +479,28 @@ extern "C" void compose(NodeBuild root) {
     auto known = instance.empty() ? root.emplace<Nodes::KnownNodes>("known", *io)
                                   : root.emplace<Nodes::KnownNodes>(
                                         "known", *io, std::format("user/nodes/{}", instance), "tcp://*:*", instance);
-    auto* runtime = &Lattice::Meta::system(root);
     std::vector<std::string> failures;
     known->prepare(failures);
     const auto name = known->name(failures);
     for (const auto& failure : failures) Logger::warning("Nodes", "{}", failure);
     auto network =
-        root.constructShared<Nodes::Network>(name, std::vector<Control::PackageVersion>{{"Nodes", 1, 0, 0}},
-                                             Nodes::Network::Run{}, [known = known.ref()] { return known->keys(); });
+        root.construct<Nodes::Network>(name, std::vector<Control::PackageVersion>{{"Nodes", 1, 0, 0}},
+                                       Nodes::Network::Run{}, [known = known.ref()] { return known->keys(); })
+            .share();
     network->onMessage = [](const Nodes::Network::Peer& peer, const std::string& text) {
         Logger::info("Nodes", "{}: {}", peer.handshake.name, text);
     };
+    // Peers learn at once that this node goes; the sockets keep a moment to send it.
+    network.onRetire([](Nodes::Network& self) { self.leave(); });
     // This node's topology: its piece from its devices, the pieces other nodes tell, plus read-only tables.
     auto topologyBranch = root.branch("topology");
-    auto topology = topologyBranch.constructShared<Nodes::Router, Topology::TopologyAPI>(name);
+    auto topology = topologyBranch.construct<Nodes::Router, Topology::TopologyAPI>(name).share();
     auto linksTable = topologyBranch.emplace<Nodes::TopologyTable>("links");
-    Lattice::exportTable(linksTable);
+    linksTable.table();
     auto domainsTable = topologyBranch.emplace<Nodes::TopologyTable>("domains");
-    Lattice::exportTable(domainsTable);
+    domainsTable.table();
     // What `measure` found to each node, one way: outlives the edge when the node goes for a moment.
     const auto sent = std::make_shared<std::map<std::string, Topology::Measured>>();
-    network.param("listen", network->listen);
-    network.param("encrypt", network->encrypt);
-    network.param("beacon", network->beacon);
-    network.param("data", network->dataPort);
 
     // A file of the directory is the configuration of one node: its keys are the node's exports.
     const auto apply = [exports, branch = root.id()](Lattice::NodeId node, const Lattice::Object& values,
@@ -551,36 +515,35 @@ extern "C" void compose(NodeBuild root) {
                 Logger::warning("Nodes", "{}: {}: {}", origin, param, result.rejection().message);
         }
     };
+    const auto findNodeChild = [tree, control](Lattice::NodeId branch, std::string_view childName) {
+        for (const auto child : tree.children(branch))
+            if (tree.name(child) == childName && control.resolve<Nodes::Node>(child)) return child;
+        return Lattice::InvalidNodeId;
+    };
     // A remote node is a child built from the implementation, under a name no other node holds.
-    const auto addRemote = [runtime, branch = root.id(), apply](std::string name, const Lattice::Object& values,
-                                                                std::string_view origin,
-                                                                std::string_view implementation = "Nodes::Remote") {
-        const auto type = runtime->blueprints.id<Nodes::Node>();
+    const auto addRemote = [control, findNodeChild, branch = root.id(),
+                            apply](std::string name, const Lattice::Object& values, std::string_view origin,
+                                   std::string_view implementation = "Nodes::Remote") {
         const auto base = name.empty() ? std::string{"node"} : name;
         name = base;
-        for (size_t n = 2; runtime->registry.find(name, branch, type) != Lattice::InvalidNodeId; ++n)
+        for (size_t n = 2; findNodeChild(branch, name) != Lattice::InvalidNodeId; ++n)
             name = std::format("{}-{}", base, n);
-        const auto node = runtime->builder.add(branch, runtime->blueprints.resolve(implementation), name);
+        const auto node = control.add(branch, implementation, name);
         apply(node, values, origin);
         return std::pair{node, name};
     };
-    // Other nodes, as the registry holds them: no list of our own.
-    const auto others = [runtime, branch = root.id()] {
+    // Other nodes, as the tree holds them: no list of our own.
+    const auto others = [tree, control, branch = root.id()] {
         std::vector<std::pair<Lattice::NodeId, Nodes::Node*>> result;
-        const auto type = runtime->blueprints.id<Nodes::Node>();
-        for (const auto child : runtime->registry.children(branch))
-            if (auto* node = static_cast<Nodes::Node*>(runtime->factory.resolve(child, type)); node && !node->self())
-                result.emplace_back(child, node);
+        for (const auto child : tree.children(branch))
+            if (auto node = control.resolve<Nodes::Node>(child); node && !node->self())
+                result.emplace_back(child, node.get());
         return result;
     };
-    // Peers learn at once that this node goes; the sockets keep a moment to send it.
-    network.onRetire([](Nodes::Network& self) { self.leave(); });
     // The node of this machine among the children: the one with the devices.
-    const auto selfNode = [runtime, branch = root.id()] {
-        const auto type = runtime->blueprints.id<Nodes::Node>();
-        for (const auto child : runtime->registry.children(branch))
-            if (auto* node = static_cast<Nodes::Node*>(runtime->factory.resolve(child, type)); node && node->self())
-                return child;
+    const auto selfNode = [tree, control, branch = root.id()] {
+        for (const auto child : tree.children(branch))
+            if (auto node = control.resolve<Nodes::Node>(child); node && node->self()) return child;
         return Lattice::InvalidNodeId;
     };
     struct VirtualState {
@@ -592,42 +555,36 @@ extern "C" void compose(NodeBuild root) {
     };
     const auto virtualState = std::make_shared<VirtualState>();
 
-    const auto syncTopologyTables = [runtime, tree, top, selfNode, others, router = topology.ref(),
+    const auto syncTopologyTables = [control, tree, top, selfNode, others, router = topology.ref(),
                                      links = linksTable.ref(), domains = domainsTable.ref(), virtualState, name]() {
         std::vector<Nodes::DomainMeta> meta;
         if (const auto selfId = selfNode(); selfId != Lattice::InvalidNodeId) {
-            const auto cpuType = runtime->blueprints.find<Machine::CpuDevice>();
-            const auto gpuType = runtime->blueprints.find<Machine::GpuDevice>();
-            for (const auto child : runtime->registry.children(selfId)) {
-                const auto& devName = runtime->registry.require(child).name;
-                if (cpuType != Lattice::InvalidBlueprintId) {
-                    if (auto* cpu = static_cast<Machine::CpuDevice*>(runtime->factory.resolve(child, cpuType))) {
-                        meta.push_back({name,
-                                        devName,
-                                        "cpu",
-                                        {},
-                                        statusLabel(cpu->status.read()),
-                                        wguiPathOf(tree, top, child),
-                                        false});
-                        continue;
-                    }
+            for (const auto child : tree.children(selfId)) {
+                const auto devName = tree.name(child);
+                if (auto cpu = control.resolve<Machine::CpuDevice>(child)) {
+                    meta.push_back({name,
+                                    devName,
+                                    "cpu",
+                                    {},
+                                    statusLabel(cpu->status.read()),
+                                    wguiPathOf(tree, top, child),
+                                    false});
+                    continue;
                 }
-                if (gpuType != Lattice::InvalidBlueprintId) {
-                    if (auto* gpu = static_cast<Machine::GpuDevice*>(runtime->factory.resolve(child, gpuType))) {
-                        meta.push_back({name,
-                                        devName,
-                                        "gpu",
-                                        {},
-                                        statusLabel(gpu->status.read()),
-                                        wguiPathOf(tree, top, child),
-                                        false});
-                    }
+                if (auto gpu = control.resolve<Machine::GpuDevice>(child)) {
+                    meta.push_back({name,
+                                    devName,
+                                    "gpu",
+                                    {},
+                                    statusLabel(gpu->status.read()),
+                                    wguiPathOf(tree, top, child),
+                                    false});
                 }
             }
         }
         for (const auto& [id, node] : others()) {
             const auto desc = node->describe();
-            const auto peerName = !desc.name.empty() ? desc.name : runtime->registry.require(id).name;
+            const auto peerName = !desc.name.empty() ? desc.name : tree.name(id);
             meta.push_back({peerName, {}, {}, {}, statusLabel(node->status.read()), wguiPathOf(tree, top, id), false});
         }
         meta.insert(meta.end(), virtualState->meta.begin(), virtualState->meta.end());
@@ -677,8 +634,9 @@ extern "C" void compose(NodeBuild root) {
             Logger::info("Nodes", "{} {}", who, Nodes::Network::stateName(state));
     };
     // Known nodes come once the configuration has set the directory: at the first maintain.
-    network.onMaintain([known = known.ref(), apply, addRemote, others, selfNode, runtime, sent, syncTopologyTables,
-                        router = topology.ref(), branch = root.id(), loaded = std::make_shared<bool>(false),
+    network.onMaintain([known = known.ref(), apply, addRemote, others, selfNode, control, tree, sent,
+                        syncTopologyTables, router = topology.ref(), branch = root.id(),
+                        loaded = std::make_shared<bool>(false),
                         nextSummary = std::make_shared<std::chrono::steady_clock::time_point>(),
                         nextCards = std::make_shared<std::chrono::steady_clock::time_point>(),
                         networks = std::make_shared<std::vector<Lattice::SystemInfo::NetworkInfo>>(),
@@ -711,9 +669,9 @@ extern "C" void compose(NodeBuild root) {
         if (const auto now = std::chrono::steady_clock::now(); now >= *nextSummary) {
             *nextSummary = now + std::chrono::milliseconds{500};
             if (const auto node = selfNode(); node != Lattice::InvalidNodeId) {
-                self.setSummary(describe(*runtime, node).encode());
-                router->setDevices(devicesOf(*runtime, node));
-                setEdgeBenchTarget(*runtime, node);
+                self.setSummary(describe(control, tree, node).encode());
+                router->setDevices(devicesOf(control, tree, node));
+                setEdgeBenchTarget(control, tree, node);
             }
             // Interfaces come and go while the program runs: the cards are looked up anew now and then.
             if (now >= *nextCards) {
@@ -766,8 +724,8 @@ extern "C" void compose(NodeBuild root) {
         // Gone, expired or answered elsewhere: nothing asks any more.
         for (const auto& [id, node] : nodes)
             if (node->asking() && std::ranges::none_of(requests, [&](const auto& r) { return r.key == node->key; }))
-                runtime->builder.del(branch, id);
-        std::erase_if(nodes, [&](const auto& node) { return !runtime->registry.get(node.first); });
+                control.remove(id);
+        std::erase_if(nodes, [&](const auto& node) { return !tree.contains(node.first); });
         size_t waiting = std::ranges::count_if(nodes, [](const auto& node) { return node.second->asking(); });
         for (const auto& request : requests) {
             if (waiting >= 8) break;
@@ -778,18 +736,18 @@ extern "C" void compose(NodeBuild root) {
                 "request", "Nodes::Asking");
             ++waiting;
             Logger::warning("Nodes", "{} at {} asks to connect: {}/trust ∈ {{reject, once, trust}}", name,
-                            request.address, runtime->ops.stringPath(node));
+                            request.address, tree.path(node));
         }
         // Trust decides the file: kept for `trust`, none for `once`; `reject` removes the node.
         for (const auto& [id, node] : nodes) {
             if (!node->takeTrustChange()) continue;
-            const auto name = runtime->registry.require(id).name;
+            const auto name = tree.name(id);
             if (node->trust == "trust")
                 known->write(name, Lattice::Object{{"address", Lattice::Value{node->address}},
                                                    {"key", Lattice::Value{node->key}}});
             else
                 known->remove(name);
-            if (node->trust == "reject") runtime->builder.del(branch, id);
+            if (node->trust == "reject") control.remove(id);
         }
         // A node allowed by `allow` that connected here becomes known: its child and its file, its
         // address to connect back after a restart.
@@ -802,18 +760,20 @@ extern "C" void compose(NodeBuild root) {
             Logger::info("Nodes", "{} connected: known as Node:{}", peer.address, name);
         }
     });
+    network.param("listen", network->listen);
+    network.param("encrypt", network->encrypt);
+    network.param("beacon", network->beacon);
+    network.param("data", network->dataPort);
     // `devices`: every node and its devices — this one as it is, the others as they said.
-    network.action("devices", [runtime, selfNode, others](Nodes::Network& self, Lattice::ActionContext& context) {
+    network.action("devices", [control, tree, selfNode, others](Nodes::Network& self) {
         Lattice::TreeFormatter output("Nodes", Lattice::TextTheme::system());
         if (const auto node = selfNode(); node != Lattice::InvalidNodeId)
-            addDevices(output.branch(std::format("{}  <a2>self</>", self.name)), describe(*runtime, node), true);
+            addDevices(output.branch(std::format("{}  <a2>self</>", self.name)), describe(control, tree, node), true);
         auto rest = others();
-        std::ranges::sort(rest, {},
-                          [runtime](const auto& entry) { return runtime->registry.require(entry.first).name; });
+        std::ranges::sort(rest, {}, [tree](const auto& entry) { return tree.name(entry.first); });
         for (const auto& [id, node] : rest) {
             const auto status = node->status.read();
-            auto line =
-                std::format("{}  {}", runtime->registry.require(id).name, stateMark(status.state, status.detail));
+            auto line = std::format("{}  {}", tree.name(id), stateMark(status.state, status.detail));
             if (status.latency && status.state == Lattice::Status::State::Ready)
                 line += std::format(" <mut>{} ms</>",
                                     std::chrono::duration_cast<std::chrono::milliseconds>(*status.latency).count());
@@ -823,17 +783,16 @@ extern "C" void compose(NodeBuild root) {
             auto& branch = output.branch(line);
             if (summary) addDevices(branch, *summary, current);
         }
-        context.emit(Lattice::Value{output.format().render()});
+        return output.format().render();
     });
-    topology.action("topology", [network = network.get()](Nodes::Router& self, Lattice::ActionContext& context) {
-        context.emit(Lattice::Value{text(self.graph(), *network)});
-    });
+    topology.action("topology",
+                    [network = network.get()](Nodes::Router& self) { return text(self.graph(), *network); });
     // The edges to other nodes, to each GPU, or to one of them, by the benches: they block for seconds, as databench.
     // An edge is measured by the node it leaves: the way back is the `measure` of that node.
-    topology.action<std::optional<std::string>>(
+    topology.action(
         "measure",
-        [runtime, selfNode, sent, syncTopologyTables, network = network.get()](
-            Nodes::Router& self, Lattice::ActionContext& context, std::optional<std::string> device) {
+        [control, tree, selfNode, sent, syncTopologyTables,
+         network = network.get()](Nodes::Router& self, std::optional<std::string> device) -> std::string {
             std::string nodesReport;
             std::map<std::string, Control::PeerId> ready;
             for (const auto& [id, peer] : network->peers())
@@ -855,28 +814,26 @@ extern "C" void compose(NodeBuild root) {
             }
             if (toNode) {
                 syncTopologyTables();
-                return context.emit(Lattice::Value{nodesReport});
+                return nodesReport;
             }
             const auto node = selfNode();
             if (node == Lattice::InvalidNodeId) throw std::runtime_error("this node has no devices yet");
-            const auto cpuType = runtime->blueprints.find<Machine::CpuDevice>();
-            const auto gpuType = runtime->blueprints.find<Machine::GpuDevice>();
             Transfer::DomainAPI* host = nullptr;
-            for (const auto child : runtime->registry.children(node))
-                if (cpuType != Lattice::InvalidBlueprintId)
-                    if (auto* cpu = static_cast<Machine::CpuDevice*>(runtime->factory.resolve(child, cpuType));
-                        cpu && cpu->host())
-                        host = &cpu->memory();
-            if (!host || gpuType == Lattice::InvalidBlueprintId) {
+            bool hasGpu = false;
+            for (const auto child : tree.children(node)) {
+                if (auto cpu = control.resolve<Machine::CpuDevice>(child); cpu && cpu->host()) host = &cpu->memory();
+                if (control.resolve<Machine::GpuDevice>(child)) hasGpu = true;
+            }
+            if (!host || !hasGpu) {
                 if (nodesReport.empty()) throw std::runtime_error("no host and GPU to measure");
                 syncTopologyTables();
-                return context.emit(Lattice::Value{nodesReport});
+                return nodesReport;
             }
             std::string report = nodesReport;
-            for (const auto child : runtime->registry.children(node)) {
-                auto* gpu = static_cast<Machine::GpuDevice*>(runtime->factory.resolve(child, gpuType));
+            for (const auto child : tree.children(node)) {
+                auto gpu = control.resolve<Machine::GpuDevice>(child);
                 if (!gpu) continue;
-                const auto& name = runtime->registry.require(child).name;
+                const auto name = tree.name(child);
                 if (device && *device != name && *device != self.node() + "." + name) continue;
                 const auto result = Nodes::EdgeBench::measure({host, &gpu->memory()});
                 auto up = result.upload;
@@ -897,31 +854,28 @@ extern "C" void compose(NodeBuild root) {
             syncTopologyTables();
             if (report.empty())
                 throw std::runtime_error(device ? std::format("no GPU '{}'", *device) : "no GPU to measure");
-            context.emit(Lattice::Value{report});
+            return report;
         },
         {"device"});
-    const auto domainOfDevice = [runtime, selfNode](std::string_view name) -> std::optional<Transfer::DomainAPI*> {
+    const auto domainOfDevice = [control, tree,
+                                 selfNode](std::string_view name) -> std::optional<Transfer::DomainAPI*> {
         const auto node = selfNode();
         if (node == Lattice::InvalidNodeId) return std::nullopt;
-        const auto cpuType = runtime->blueprints.find<Machine::CpuDevice>();
-        const auto gpuType = runtime->blueprints.find<Machine::GpuDevice>();
-        for (const auto child : runtime->registry.children(node)) {
-            if (runtime->registry.require(child).name != name) continue;
-            if (cpuType != Lattice::InvalidBlueprintId)
-                if (auto* cpu = static_cast<Machine::CpuDevice*>(runtime->factory.resolve(child, cpuType)))
-                    return cpu->host() ? nullptr : static_cast<Transfer::DomainAPI*>(&cpu->memory());
-            if (gpuType != Lattice::InvalidBlueprintId)
-                if (auto* gpu = static_cast<Machine::GpuDevice*>(runtime->factory.resolve(child, gpuType)))
-                    return static_cast<Transfer::DomainAPI*>(&gpu->memory());
+        for (const auto child : tree.children(node)) {
+            if (tree.name(child) != name) continue;
+            if (auto cpu = control.resolve<Machine::CpuDevice>(child))
+                return cpu->host() ? nullptr : static_cast<Transfer::DomainAPI*>(&cpu->memory());
+            if (auto gpu = control.resolve<Machine::GpuDevice>(child))
+                return static_cast<Transfer::DomainAPI*>(&gpu->memory());
         }
         return std::nullopt;
     };
     network->findDevice = domainOfDevice;
     // A generated dataset from a device here to a device of another node, by a Route on each side.
-    topology.action<std::string, std::string, std::string>(
+    topology.action(
         "carry",
-        [network = network.get(), domainOfDevice](Nodes::Router& self, Lattice::ActionContext& context,
-                                                  std::string from, std::string to, std::string size) {
+        [network = network.get(), domainOfDevice](Nodes::Router& self, std::string from, std::string to,
+                                                  std::string size) {
             const auto start = from.starts_with(self.node() + ".") ? from.substr(self.node().size() + 1) : from;
             const auto device = domainOfDevice(start);
             if (!device) throw std::runtime_error(std::format("no device '{}' here", from));
@@ -981,18 +935,16 @@ extern "C" void compose(NodeBuild root) {
                            {"network", expected[1], median(&Nodes::Carry::Legs::network)},
                            {"host → device", expected[2], median(&Nodes::Carry::Legs::up)}};
             report.total = {"total", route.time, median(&Nodes::Carry::Legs::total)};
-            context.emit(Lattice::Value{text(report)});
+            return text(report);
         },
         {"from", "to", "size"});
-    topology.action<std::string, std::string, std::string>(
-        "route",
-        [](Nodes::Router& self, Lattice::ActionContext& context, std::string from, std::string to, std::string size) {
-            const auto& graph = self.graph();
-            context.emit(
-                Lattice::Value{text(graph, graph.route(domainOf(graph, from), domainOf(graph, to), bytesOf(size)))});
-        },
-        {"from", "to", "size"});
-    network.action("nearby", [](Nodes::Network& self, Lattice::ActionContext& context) {
+    topology.action("route",
+                    [](Nodes::Router& self, std::string_view from, std::string_view to, std::string_view size) {
+                        const auto& graph = self.graph();
+                        return text(graph, graph.route(domainOf(graph, from), domainOf(graph, to), bytesOf(size)));
+                    },
+                    {"from", "to", "size"});
+    network.action("nearby", [](Nodes::Network& self) {
         std::string text;
         for (const auto& neighbor : self.nearby()) {
             bool up = false;
@@ -1008,57 +960,53 @@ extern "C" void compose(NodeBuild root) {
                        ? std::format("no node heard: UDP {} (multicast {}) may be closed by a firewall here or there",
                                      Control::Beacon::DefaultPort, Control::Beacon::DefaultGroup)
                        : "no beacon: " + self.beaconFailure();
-        context.emit(Lattice::Value{text});
+        return text;
     });
-    network.action("address", [](Nodes::Network& self, Lattice::ActionContext& context) {
-        context.emit(
-            Lattice::Value{std::format("{}  key {}  data {}", self.address(), self.publicKey(), self.dataAddress())});
+    network.action("address", [](Nodes::Network& self) {
+        return std::format("{}  key {}  data {}", self.address(), self.publicKey(), self.dataAddress());
     });
-    network.action<std::string>(
-        "allow", [](Nodes::Network& self, Lattice::ActionContext&, std::string key) { self.allow(key); }, {"key"});
-    network.action("peers", [](Nodes::Network& self, Lattice::ActionContext& context) {
+    network.action("allow", [](Nodes::Network& self, std::string_view key) { self.allow(std::string(key)); }, {"key"});
+    network.action("peers", [](Nodes::Network& self) {
         std::string text;
         for (const auto& [id, peer] : self.peers())
             text += std::format("{} {} {} {}\n", peer.handshake.name.empty() ? "?" : peer.handshake.name,
                                 peer.incoming ? "in" : "out", Nodes::Network::stateName(peer.state),
                                 peer.latency ? std::format("{} µs", peer.latency->count()) : "");
-        context.emit(Lattice::Value{text.empty() ? "no peers" : text});
+        return text.empty() ? std::string{"no peers"} : text;
     });
-    network.action<std::string>(
-        "connect",
-        [known = known.ref(), addRemote, others, apply, runtime](Nodes::Network& self, Lattice::ActionContext& context,
-                                                                 std::string name) {
-            // Where it listens and its key, as its beacon says.
-            const auto nearby = self.nearby();
-            const auto found =
-                std::ranges::find_if(nearby, [&](const auto& neighbor) { return neighbor.name == name; });
-            if (found == nearby.end())
-                throw std::runtime_error(std::format("{} is not heard nearby (nearby lists who is)", name));
-            Lattice::Object values{{"address", Lattice::Value{found->address}}, {"key", Lattice::Value{found->key}}};
-            // A node already here — by its key or its name — is updated, not built twice.
-            const auto nodes = others();
-            const auto here = std::ranges::find_if(nodes, [&](const auto& node) {
-                return node.second->key == found->key || runtime->registry.require(node.first).name == name;
-            });
-            if (here != nodes.end()) {
-                name = runtime->registry.require(here->first).name;
-                apply(here->first, values, "connect");
-            } else
-                name = addRemote(name, values, "connect").second;
-            known->write(name, std::move(values));
-            context.emit(Lattice::Value{std::format("{} → {}, saved in {}", name, found->address, known->directory)});
+    network.action("connect",
+                   [known = known.ref(), addRemote, others, apply, tree](Nodes::Network& self, std::string name) {
+                       // Where it listens and its key, as its beacon says.
+                       const auto nearby = self.nearby();
+                       const auto found =
+                           std::ranges::find_if(nearby, [&](const auto& neighbor) { return neighbor.name == name; });
+                       if (found == nearby.end())
+                           throw std::runtime_error(std::format("{} is not heard nearby (nearby lists who is)", name));
+                       Lattice::Object values{{"address", Lattice::Value{found->address}},
+                                              {"key", Lattice::Value{found->key}}};
+                       // A node already here — by its key or its name — is updated, not built twice.
+                       const auto nodes = others();
+                       const auto here = std::ranges::find_if(nodes, [&](const auto& node) {
+                           return node.second->key == found->key || tree.name(node.first) == name;
+                       });
+                       if (here != nodes.end()) {
+                           name = tree.name(here->first);
+                           apply(here->first, values, "connect");
+                       } else
+                           name = addRemote(name, values, "connect").second;
+                       known->write(name, std::move(values));
+                       return std::format("{} → {}, saved in {}", name, found->address, known->directory);
+                   },
+                   {"name"});
+    network.action(
+        "forget",
+        [known = known.ref(), control, findNodeChild, branch = root.id()](Nodes::Network&, std::string_view name) {
+            const auto node = findNodeChild(branch, name);
+            if (node != Lattice::InvalidNodeId) control.remove(node);
+            known->remove(std::string(name));
+            return std::format("{} forgotten", name);
         },
         {"name"});
-    network.action<std::string>("forget",
-                                [known = known.ref(), runtime, branch = root.id()](
-                                    Nodes::Network&, Lattice::ActionContext& context, std::string name) {
-                                    const auto node =
-                                        runtime->registry.find(name, branch, runtime->blueprints.id<Nodes::Node>());
-                                    if (node != Lattice::InvalidNodeId) runtime->builder.del(branch, node);
-                                    known->remove(name);
-                                    context.emit(Lattice::Value{std::format("{} forgotten", name)});
-                                },
-                                {"name"});
 
     // This machine is a node like the others, under its own name.
     root.compose("Nodes::Self", name);

@@ -24,7 +24,8 @@ std::filesystem::path SceneView::stylesheet() const {
 }
 
 void SceneView::focusController() {
-    if (viewport_.scene().controller && inputFocus_.valid()) inputFocus_.set(viewport_.scene().controller);
+    if (viewport_.scene().controller && inputFocus_.valid())
+        inputFocus_.set(static_cast<InputTargetAPI*>(viewport_.scene().controller));
 }
 
 void SceneView::mount(Rml::Element& container, Rgui::PanelHost&) {

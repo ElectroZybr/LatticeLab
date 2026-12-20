@@ -182,7 +182,7 @@ TEST(Units_LatticeSerializationAndTelemetry, Lattice::Fixture,
     ExportId massExport = InvalidExportId;
     ExportId typoExport = InvalidExportId;
     {
-        ::NodeBuild parent{root, nodes};
+        Lattice::NodeBuild parent{root, nodes};
         auto frames = parent.emplace<Frames>("Frames");
         drawnExport = frames.param("drawn", &Frames::drawn).unit("frame").id();
         lengthExport = frames.param("length", &Frames::length).unit("m").id();

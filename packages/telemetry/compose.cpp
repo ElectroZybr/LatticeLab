@@ -7,13 +7,25 @@
 #include "telemetry/Channel.hpp"
 #include "telemetry/Manager.hpp"
 
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "Telemetry",
+    .name = "Telemetry",
+    .description = "Non-intrusive observation of exports, node statuses, and pipeline steps into time series",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {0, 1, 0},
+};
+
 namespace {
+
 using namespace Lattice;
 
 auto composeChannel(NodeBuild& node) {
     auto channel = node.construct<Telemetry::Channel>();
     channel->setOwner(node.id());
     channel->attach(node.exports(), node.tree(), node.statuses(), node.tree().root(node.id()));
+    channel.status(channel->status);
 
     channel.param("source", &Telemetry::Channel::source).setter(&Telemetry::Channel::setSource);
     channel.param("x_source", &Telemetry::Channel::xSource).setter(&Telemetry::Channel::setXSource);
@@ -32,7 +44,6 @@ auto composeChannel(NodeBuild& node) {
         .range(16, 65536)
         .unit("count");
     channel.param("enabled", &Telemetry::Channel::enabled);
-    channel.status(channel->status);
 
     channel
         .param("count",
@@ -48,12 +59,13 @@ auto composeChannel(NodeBuild& node) {
     channel.param("avg", [](const Telemetry::Channel& self) { return self.series().stats().avg; });
     channel.param("rate", [](const Telemetry::Channel& self) { return self.series().stats().rate; });
 
-    channel.action("clear", &Telemetry::Channel::clear);
-    channel.action("export", &Telemetry::Channel::exportFile, {"path"});
     channel.table(channel->series())
         .stamp(&Telemetry::TimeSeries::stamp)
         .span("x", &Telemetry::TimeSeries::rawX)
         .span("y", &Telemetry::TimeSeries::rawY);
+
+    channel.action("clear", &Telemetry::Channel::clear);
+    channel.action("export", &Telemetry::Channel::exportFile, {"path"});
     return channel;
 }
 
@@ -62,16 +74,6 @@ void configureChannel(NodeConfigure node) {
 }
 
 } // namespace
-
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "Telemetry",
-    .name = "Telemetry",
-    .description = "Non-intrusive observation of exports, node statuses, and pipeline steps into time series",
-    .author = "ElectroZybr",
-    .license = "MIT",
-    .homepage = "https://latticelab.dev",
-    .version = {0, 1, 0},
-};
 
 extern "C" void provide(Lattice::PackageBuild& pkg) { pkg.impl<composeChannel>("Series", configureChannel); }
 

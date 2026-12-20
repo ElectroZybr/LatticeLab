@@ -85,7 +85,7 @@ private:
     ListenerBag ls_;
 };
 struct ShellServices {
-    ExportsView exports;
+    Lattice::ExportsView exports;
     Lattice::TreeView tree;
     const LocaleCatalog* locales{};
     const IconCatalog* icons{};

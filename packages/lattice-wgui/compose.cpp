@@ -12,19 +12,31 @@
 #include <wgui/PanelView.hpp>
 #include <wgui/TitleBarWidget.hpp>
 
-// The panels of the Lattice tree: tree, inspector, package list and package details.
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "Lattice-wgui",
+    .name = "Lattice panels",
+    .description = "Core Wgui panels for any Lattice runtime: node tree, inspector, and package manager",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {0, 1, 0},
+    .dependencies = {{.id = "Wgui"}},
+};
+
 namespace {
-auto makePanel(NodeBuild& node, std::string_view kind) {
+
+// The panels of the Lattice tree: tree, inspector, package list and package details.
+auto makePanel(Lattice::NodeBuild& node, std::string_view kind) {
     auto view = node.construct<PanelView>(PanelView{WGUI_PANELS, std::string(kind)});
     view.param("web", &PanelView::web);
     view.param("kind", &PanelView::kind);
     return view;
 }
 
-auto composeTree(NodeBuild& node) { return makePanel(node, "tree"); }
-auto composeInspector(NodeBuild& node) { return makePanel(node, "inspector"); }
-auto composePackages(NodeBuild& node) { return makePanel(node, "packages"); }
-auto composePackage(NodeBuild& node) { return makePanel(node, "package"); }
+auto composeTree(Lattice::NodeBuild& node) { return makePanel(node, "tree"); }
+auto composeInspector(Lattice::NodeBuild& node) { return makePanel(node, "inspector"); }
+auto composePackages(Lattice::NodeBuild& node) { return makePanel(node, "packages"); }
+auto composePackage(Lattice::NodeBuild& node) { return makePanel(node, "package"); }
 
 std::string lower(std::string_view text) {
     std::string result(text);
@@ -32,7 +44,7 @@ std::string lower(std::string_view text) {
     return result;
 }
 
-Lattice::Array searchTree(const Lattice::TreeView& tree, const ExportsView& exports, Lattice::NodeId root,
+Lattice::Array searchTree(const Lattice::TreeView& tree, const Lattice::ExportsView& exports, Lattice::NodeId root,
                           std::string_view query) {
     const auto needle = lower(query);
     if (needle.empty()) return {};
@@ -78,13 +90,13 @@ Lattice::Array searchTree(const Lattice::TreeView& tree, const ExportsView& expo
     return result;
 }
 
-auto composeTreeSearch(NodeBuild& node) {
+auto composeTreeSearch(Lattice::NodeBuild& node) {
     auto widget = node.construct<TitleBarWidget>(TitleBarWidget{WGUI_PANELS, "tree-search"});
     widget.param("web", &TitleBarWidget::web);
     widget.param("kind", &TitleBarWidget::kind);
     const Lattice::TreeView tree = node.tree();
-    const ::ExportsView exports = node.exports();
-    node.action<std::string>(
+    const Lattice::ExportsView exports = node.exports();
+    node.action(
         "search",
         [tree, exports, root = tree.root(widget.id())](Lattice::ActionContext& context, const std::string& query) {
             context.emit(Lattice::Value{searchTree(tree, exports, root, query)});
@@ -93,23 +105,12 @@ auto composeTreeSearch(NodeBuild& node) {
     return widget;
 }
 
-constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<PanelView, composeTree>("Tree"),
-    Lattice::implementation<PanelView, composeInspector>("Inspector"),
-    Lattice::implementation<PanelView, composePackages>("Packages"),
-    Lattice::implementation<PanelView, composePackage>("Package"),
-    Lattice::implementation<TitleBarWidget, composeTreeSearch>("TreeSearch"),
-};
-}
+} // namespace
 
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "Lattice-wgui",
-    .name = "Lattice panels",
-    .description = "Core Wgui panels for any Lattice runtime: node tree, inspector, and package manager",
-    .author = "ElectroZybr",
-    .license = "MIT",
-    .homepage = "https://latticelab.dev",
-    .version = {0, 1, 0},
-    .dependencies = {{.id = "Wgui"}},
-    .implementations = implementations,
-};
+extern "C" void provide(Lattice::PackageBuild& pkg) {
+    pkg.impl<PanelView, composeTree>("Tree");
+    pkg.impl<PanelView, composeInspector>("Inspector");
+    pkg.impl<PanelView, composePackages>("Packages");
+    pkg.impl<PanelView, composePackage>("Package");
+    pkg.impl<TitleBarWidget, composeTreeSearch>("TreeSearch");
+}

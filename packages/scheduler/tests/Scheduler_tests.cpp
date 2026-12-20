@@ -138,20 +138,20 @@ TEST(Scheduler_multiProgramLoadBalancing, Lattice::Fixture) {
     };
     const std::map<std::type_index, uint64_t> bytes{{typeid(Pos), 16384}, {typeid(Force), 16384}};
 
-    auto heavyBuild = NodeBuild{root, nodes}.emplace<MockSchedulable, Parallel::SchedulableAPI>(
+    auto heavyBuild = Lattice::NodeBuild{root, nodes}.emplace<MockSchedulable, Parallel::SchedulableAPI>(
         "heavy", devices, stages, bytes, std::vector<std::pair<double, double>>{{1400.0, 185.0}});
-    auto lightBuild = NodeBuild{root, nodes}.emplace<MockSchedulable, Parallel::SchedulableAPI>(
+    auto lightBuild = Lattice::NodeBuild{root, nodes}.emplace<MockSchedulable, Parallel::SchedulableAPI>(
         "light", devices, stages, bytes, std::vector<std::pair<double, double>>{{60.0, 40.0}});
 
     auto schedNode = nodes.factory.folder(root, "Scheduler");
-    auto programsTable = NodeBuild{schedNode, nodes}.emplace<Scheduler::ProgramsTable>("programs");
-    auto modelTable = NodeBuild{schedNode, nodes}.emplace<Scheduler::ModelTable>("model");
-    auto manager = NodeBuild{schedNode, nodes}.construct<Scheduler::Manager>(programsTable, modelTable);
+    auto programsTable = Lattice::NodeBuild{schedNode, nodes}.emplace<Scheduler::ProgramsTable>("programs");
+    auto modelTable = Lattice::NodeBuild{schedNode, nodes}.emplace<Scheduler::ModelTable>("model");
+    auto manager = Lattice::NodeBuild{schedNode, nodes}.construct<Scheduler::Manager>(programsTable, modelTable);
     manager->setPrograms({{heavyBuild.id(), "heavy", heavyBuild.get()}, {lightBuild.id(), "light", lightBuild.get()}});
     manager.onMaintain(&Scheduler::Manager::maintain);
     manager.onRetire(&Scheduler::Manager::close);
 
-    auto manualNode = NodeBuild{schedNode, nodes}.emplace<Scheduler::ManualPolicy, Scheduler::PolicyAPI>("policy");
+    auto manualNode = Lattice::NodeBuild{schedNode, nodes}.emplace<Scheduler::ManualPolicy, Scheduler::PolicyAPI>("policy");
     const Lattice::NodeId manualId = manualNode.id();
     manager->setPolicy(manualNode.get());
 
@@ -163,7 +163,7 @@ TEST(Scheduler_multiProgramLoadBalancing, Lattice::Fixture) {
     REQUIRE(modelTable->rows() == 0);
 
     nodes.ops.destroyBranch(manualId);
-    auto heftNode = NodeBuild{schedNode, nodes}.emplace<Scheduler::HeftPolicy, Scheduler::PolicyAPI>("policy");
+    auto heftNode = Lattice::NodeBuild{schedNode, nodes}.emplace<Scheduler::HeftPolicy, Scheduler::PolicyAPI>("policy");
     const Lattice::NodeId heftId = heftNode.id();
     heftNode->warmupSteps = 2;
     heftNode->replanInterval = 20;
@@ -187,7 +187,8 @@ TEST(Scheduler_multiProgramLoadBalancing, Lattice::Fixture) {
 
     // Switching back to Manual clears observers and model table cleanly.
     nodes.ops.destroyBranch(heftId);
-    auto manualAgain = NodeBuild{schedNode, nodes}.emplace<Scheduler::ManualPolicy, Scheduler::PolicyAPI>("policy");
+    auto manualAgain =
+        Lattice::NodeBuild{schedNode, nodes}.emplace<Scheduler::ManualPolicy, Scheduler::PolicyAPI>("policy");
     manager->setPolicy(manualAgain.get());
     nodes.ops.maintain();
     REQUIRE(!heavyBuild->hasObserver() && !lightBuild->hasObserver());
@@ -201,7 +202,7 @@ TEST(Scheduler_usesTopologyTransferCosts, Lattice::Fixture) {
     auto& nodes = runtime.nodes;
     const auto root = nodes.factory.folder(Lattice::InvalidNodeId, "Root");
 
-    auto topoBuild = NodeBuild{root, nodes}.emplace<MockTopology, Topology::TopologyAPI>("topology");
+    auto topoBuild = Lattice::NodeBuild{root, nodes}.emplace<MockTopology, Topology::TopologyAPI>("topology");
     topoBuild->fixedLatencyUs = 500.0;
 
     const std::vector<std::string> devices{"cpu0", "gpu0"};
@@ -216,19 +217,19 @@ TEST(Scheduler_usesTopologyTransferCosts, Lattice::Fixture) {
          .supportedDevices = {0u, 1u}},
     };
     const std::map<std::type_index, uint64_t> bytes{{typeid(Pos), 500000}, {typeid(Force), 500000}};
-    auto progBuild = NodeBuild{root, nodes}.emplace<MockSchedulable, Parallel::SchedulableAPI>(
+    auto progBuild = Lattice::NodeBuild{root, nodes}.emplace<MockSchedulable, Parallel::SchedulableAPI>(
         "prog", devices, stages, bytes, std::vector<std::pair<double, double>>{{10.0, 10.0}, {20.0, 15.0}});
 
     auto schedNode = nodes.factory.folder(root, "Scheduler");
-    auto programsTable = NodeBuild{schedNode, nodes}.emplace<Scheduler::ProgramsTable>("programs");
-    auto modelTable = NodeBuild{schedNode, nodes}.emplace<Scheduler::ModelTable>("model");
-    auto manager = NodeBuild{schedNode, nodes}.construct<Scheduler::Manager>(programsTable, modelTable);
+    auto programsTable = Lattice::NodeBuild{schedNode, nodes}.emplace<Scheduler::ProgramsTable>("programs");
+    auto modelTable = Lattice::NodeBuild{schedNode, nodes}.emplace<Scheduler::ModelTable>("model");
+    auto manager = Lattice::NodeBuild{schedNode, nodes}.construct<Scheduler::Manager>(programsTable, modelTable);
     manager->setPrograms({{progBuild.id(), "prog", progBuild.get()}});
     manager->setTopology(topoBuild.get());
     manager.onMaintain(&Scheduler::Manager::maintain);
     manager.onRetire(&Scheduler::Manager::close);
 
-    auto heftNode = NodeBuild{schedNode, nodes}.emplace<Scheduler::HeftPolicy, Scheduler::PolicyAPI>("policy");
+    auto heftNode = Lattice::NodeBuild{schedNode, nodes}.emplace<Scheduler::HeftPolicy, Scheduler::PolicyAPI>("policy");
     heftNode->warmupSteps = 2;
     heftNode->replanInterval = 20;
     manager->setPolicy(heftNode.get());

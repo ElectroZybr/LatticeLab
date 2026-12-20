@@ -23,9 +23,9 @@ bool isHexColor(std::string_view s) {
 
 } // namespace
 
-FieldRow ParamField(El& parent, EventScope& scope, ExportsView exports, Lattice::ExportId id, Rgui::PanelHost* host,
-                    std::function<void()> onStructureChange, std::function<void(Lattice::NodeId)> onNavigate,
-                    bool modified, std::function<void()> onRevert) {
+FieldRow ParamField(El& parent, EventScope& scope, Lattice::ExportsView exports, Lattice::ExportId id,
+                    Rgui::PanelHost* host, std::function<void()> onStructureChange,
+                    std::function<void(Lattice::NodeId)> onNavigate, bool modified, std::function<void()> onRevert) {
     FieldRow out;
     if (!exports || id == NoExport) return out;
 
@@ -171,7 +171,8 @@ FieldRow ParamField(El& parent, EventScope& scope, ExportsView exports, Lattice:
     return out;
 }
 
-El* ActionButton(El& parent, EventScope& scope, ExportsView exports, Lattice::NodeId owner, Lattice::ExportId id) {
+El* ActionButton(El& parent, EventScope& scope, Lattice::ExportsView exports, Lattice::NodeId owner,
+                 Lattice::ExportId id) {
     if (!exports || id == NoExport) return nullptr;
     auto* btn = Rgui::mk(parent, "div", "rgui-action-btn");
     if (!btn) return nullptr;

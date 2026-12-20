@@ -422,14 +422,14 @@ TEST(ThemeSync_TokensCacheSharedSheetsAndCyrillicFonts, Lattice::Fixture) {
         std::string font = "sans-serif", fontMono = "monospace";
         int64_t fontSize = 14, scale = 125;
         std::string acc = "#33aa77", stylePath = Rgui::RmlSession::resolveConfig("compact.css").string();
-        ::NodeBuild tb{themeId, lctx.nodes};
+        Lattice::NodeBuild tb{themeId, lctx.nodes};
         tb.param("font", font);
         tb.param("font_mono", fontMono);
         tb.param("font_size", fontSize);
         tb.param("scale", scale);
-        ::NodeBuild pb{palId, lctx.nodes};
+        Lattice::NodeBuild pb{palId, lctx.nodes};
         pb.param("acc", acc);
-        ::NodeBuild sb{styleId, lctx.nodes};
+        Lattice::NodeBuild sb{styleId, lctx.nodes};
         sb.param("path", stylePath);
 
         sync.bind(tb.tree(), tb.exports(), rootId);

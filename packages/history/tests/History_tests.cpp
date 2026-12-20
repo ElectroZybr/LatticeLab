@@ -6,15 +6,19 @@
 #include <vector>
 
 #include <Lattice/Composition.hpp>
-#include <Lattice/kernel/BasicTable.hpp>
 #include <Lattice/kernel/Context.hpp>
 #include <Lattice/kernel/DLLoader.hpp>
 #include <Lattice/kernel/PackageManager.hpp>
 #include <history/History.hpp>
+#include <lattice-tools/BasicTable.hpp>
 
 using namespace Lattice;
 
 namespace {
+
+History::Runtime makeRuntime(NodeSystem& nodes, NodeId root) {
+    return {TreeView{nodes}, ExportsView{nodes}, TreeControl{nodes, root}, MutationsView{nodes.mutations}};
+}
 
 struct ParamsFixture : Fixture {
     Context run_ctx;
@@ -29,9 +33,9 @@ struct ParamsFixture : Fixture {
 
     ~ParamsFixture() override { run_ctx.nodes.ops.destroyBranch(root); }
 
-    ::NodeBuild build(NodeId id) {
+    Lattice::NodeBuild build(NodeId id) {
         run_ctx.nodes.registry.require(id);
-        return ::NodeBuild{id, run_ctx.nodes};
+        return Lattice::NodeBuild{id, run_ctx.nodes};
     }
 };
 
@@ -91,6 +95,7 @@ struct DecodedBinaryWindow {
 size_t align8(size_t n) { return (n + 7u) & ~size_t{7u}; }
 
 std::vector<std::string> decodeUtf8Col(const std::vector<std::byte>& buf, size_t& cursor, uint32_t rowCount) {
+    if (rowCount == 0) return {};
     const size_t offsetsBytes = static_cast<size_t>(rowCount + 1) * sizeof(uint32_t);
     REQUIRE(cursor + offsetsBytes <= buf.size());
     std::vector<uint32_t> offsets(rowCount + 1);
@@ -113,21 +118,23 @@ std::vector<std::string> decodeUtf8Col(const std::vector<std::byte>& buf, size_t
 }
 
 DecodedBinaryWindow decodeBinaryWindow(const std::vector<std::byte>& buf) {
-    REQUIRE(buf.size() >= 24);
+    REQUIRE(buf.size() >= 32);
     REQUIRE(buf.size() % 8 == 0);
     DecodedBinaryWindow w;
-    uint32_t words[4]{};
+    uint32_t words[6]{};
     std::memcpy(words, buf.data(), sizeof(words));
     w.totalRows = words[0];
     w.firstRow = words[1];
     w.rowCount = words[2];
-    w.colCount = words[3];
+    REQUIRE(words[3] == 6);
+    REQUIRE(words[4] == 0);
+    w.colCount = words[5];
     REQUIRE(w.colCount == 6);
 
     w.colTypes.resize(w.colCount);
-    std::memcpy(w.colTypes.data(), buf.data() + 16, w.colCount);
-    size_t cursor = align8(16 + w.colCount);
-    REQUIRE(cursor == 24);
+    std::memcpy(w.colTypes.data(), buf.data() + 24, w.colCount);
+    size_t cursor = align8(24 + w.colCount);
+    REQUIRE(cursor == 32);
 
     const auto readI64Col = [&] {
         const size_t span = align8(static_cast<size_t>(w.rowCount) * sizeof(int64_t));
@@ -153,7 +160,7 @@ DecodedBinaryWindow decodeBinaryWindow(const std::vector<std::byte>& buf) {
 TEST(History_ParamsLinksRangesAndDeepCopy, ParamsFixture,
      "Отмена и повтор параметров, ссылок, диапазонов и глубокая изоляция вложенных значений.") {
     auto& nodes = fixture.run_ctx.nodes;
-    History::Manager history(nodes, fixture.root);
+    History::Manager history(makeRuntime(nodes, fixture.root), fixture.root);
     Settings settings;
     auto node = fixture.build(fixture.root);
     const ExportId dt = node.param("dt", settings.dt).range(0.01, 1.0);
@@ -165,7 +172,7 @@ TEST(History_ParamsLinksRangesAndDeepCopy, ParamsFixture,
     const auto token =
         nodes.exports.observeParameters([&](ExportId id, ParamChange change) { observed.emplace_back(id, change); });
 
-    ExportsView view{nodes};
+    Lattice::ExportsView view{nodes};
     REQUIRE(nodes.exports.set(dt, Value{0.5}));
     REQUIRE(view.set(nodes.exports.resolve(scene), Value{"&bg"}));
     REQUIRE(settings.scene == "#111111");
@@ -212,10 +219,10 @@ TEST(History_ChoicesFocusSlotAndPathFallback, ParamsFixture,
     nodes.blueprints.addImplementation(implementation<Renderer, composeHardware>("Hardware"));
     nodes.blueprints.addImplementation(implementation<Renderer, composeSoftware>("Software"));
 
-    History::Manager history(nodes, fixture.root);
+    History::Manager history(makeRuntime(nodes, fixture.root), fixture.root);
     auto node = fixture.build(fixture.root);
-    auto cpu = node.emplaceShared<Device>("cpu", "cpu");
-    auto gpu = node.emplaceShared<Device>("gpu", "gpu");
+    auto cpu = node.emplace<Device>("cpu", "cpu").share();
+    auto gpu = node.emplace<Device>("gpu", "gpu").share();
     node.focus<Device>(cpu.ref());
     auto slot = node.addSlot<Renderer>("renderer");
     slot.select("Hardware");
@@ -247,7 +254,7 @@ TEST(History_ChoicesFocusSlotAndPathFallback, ParamsFixture,
 TEST(History_TreeMoveAndParamsSingleStack, ParamsFixture,
      "Перенос узлов Builder::move и правки параметров идут в едином строгом стеке default без дыр.") {
     auto& nodes = fixture.run_ctx.nodes;
-    History::Manager history(nodes, fixture.root);
+    History::Manager history(makeRuntime(nodes, fixture.root), fixture.root);
     const NodeId g1 = nodes.factory.folder(fixture.root, "g1");
     const NodeId g2 = nodes.factory.folder(fixture.root, "g2");
     const NodeId a = nodes.factory.folder(g1, "a");
@@ -284,7 +291,7 @@ TEST(History_TreeMoveAndParamsSingleStack, ParamsFixture,
 TEST(History_DomainStacksIsolation, ParamsFixture,
      "Домены param/tree/table делят default, а atoms и layout живут в независимых стеках без взаимной обрезки.") {
     auto& nodes = fixture.run_ctx.nodes;
-    History::Manager history(nodes, fixture.root);
+    History::Manager history(makeRuntime(nodes, fixture.root), fixture.root);
 
     Settings s;
     const ExportId dt = fixture.build(fixture.root).param("dt", s.dt);
@@ -349,7 +356,7 @@ TEST(History_DomainStacksIsolation, ParamsFixture,
 TEST(History_JumpCoalesceCancelSuppressAndInvalidSkip, ParamsFixture,
      "jump, склейка, вложенный cancel, suppress, setLimit и пропуск мёртвых узлов.") {
     auto& nodes = fixture.run_ctx.nodes;
-    History::Manager history(nodes, fixture.root);
+    History::Manager history(makeRuntime(nodes, fixture.root), fixture.root);
     const NodeId temp = nodes.factory.folder(fixture.root, "temp");
     Settings tempS, mainS;
     const ExportId tempDt = fixture.build(temp).param("dt", tempS.dt);
@@ -424,7 +431,7 @@ TEST(History_JumpCoalesceCancelSuppressAndInvalidSkip, ParamsFixture,
 TEST(History_TableCellUndoRedoAndObserverSync, ParamsFixture,
      "Изменения ячеек таблицы откатываются, склеиваются и уведомляют сторонних наблюдателей при replay.") {
     auto& nodes = fixture.run_ctx.nodes;
-    History::Manager history(nodes, fixture.root);
+    History::Manager history(makeRuntime(nodes, fixture.root), fixture.root);
 
     auto branch = fixture.build(nodes.factory.folder(fixture.root, "branch"));
     auto table = branch.emplace<Lattice::BasicTable, Lattice::Table>("kinds");
@@ -433,14 +440,12 @@ TEST(History_TableCellUndoRedoAndObserverSync, ParamsFixture,
     table->addRows(2);
     table->set(0, 0, Lattice::Value{"H"});
     table->set(1, 0, Lattice::Value{1.0});
-    Lattice::exportTable(table);
+    table.table();
 
-    const auto setAction = nodes.exports.find(table.id(), "set");
-    REQUIRE(setAction != Lattice::InvalidExportId);
+    ExportsView exports{nodes};
+    REQUIRE(exports.hasTable(table.id()));
     const auto setCell = [&](int64_t row, const std::string& col, Lattice::Value val) {
-        Lattice::ActionContext ctx{table.id()};
-        const std::vector<Lattice::Value> args{Lattice::Value{row}, Lattice::Value{col}, std::move(val)};
-        nodes.exports.invoke(setAction, ctx, args);
+        exports.setTableCell(table.id(), static_cast<size_t>(row), col, val);
     };
 
     std::vector<double> observedAfter;
@@ -480,34 +485,48 @@ TEST(History_TableCellUndoRedoAndObserverSync, ParamsFixture,
 TEST(History_StackTableAndBinaryWindow, ParamsFixture,
      "StackTable: колонки, строки, запрет записи и бинарное окно readBinaryWindow со stamp.") {
     auto& nodes = fixture.run_ctx.nodes;
-    History::Manager history(nodes, fixture.root);
+    const auto rt = makeRuntime(nodes, fixture.root);
+    History::Manager history(rt, fixture.root);
     const NodeId branch = nodes.factory.folder(fixture.root, "sim");
     Settings s;
     const ExportId dt = fixture.build(branch).param("dt", s.dt);
 
-    history.addStack("default");
-    const History::Stack* stack = history.findStack("default");
-    REQUIRE(stack != nullptr);
-    auto table = stack->table();
+    auto histNode = fixture.build(nodes.factory.folder(fixture.root, "hist"));
+    auto stackBuild = histNode.emplace<History::Stack>("default");
+    stackBuild->attach(rt, fixture.root, "default");
+    stackBuild.table(&History::Stack::entries)
+        .stamp(&History::Stack::stamp)
+        .column("id", [](const History::detail::Entry& e) { return static_cast<int64_t>(e.id); })
+        .column("state",
+                [](const History::detail::Entry& e) -> std::string_view { return e.undone ? "undone" : "applied"; })
+        .column("category", &History::detail::Entry::category)
+        .column("target", &History::detail::Entry::target)
+        .column("label", &History::detail::Entry::label)
+        .column("steps", [](const History::detail::Entry& e) { return static_cast<int64_t>(e.steps.size()); });
+    history.setStacks({stackBuild.get()});
+    ExportsView exports{nodes};
+    Lattice::Table* table = exports.table(stackBuild.id());
+    REQUIRE(table != nullptr);
     REQUIRE(table->columns() == 6);
     for (size_t c = 0; c < 6; ++c) {
         REQUIRE(table->columnReadable(c));
         REQUIRE(!table->columnEditable(c));
     }
 
-    // Empty table binary window: 24-byte header + 4 empty Utf8 columns (8 bytes each) = 56 bytes
+    // Empty table binary window: 32-byte header (24 + 6 type bytes + 2 pad); empty columns emit 0 bytes
     std::vector<std::byte> bin;
     uint64_t stamp = 0;
-    REQUIRE(table->readBinaryWindow(0, 10, bin, stamp));
+    const TableWindow win{.firstRow = 0, .rowCount = 10};
+    REQUIRE(table->readBinaryWindow(win, bin, stamp));
     REQUIRE(stamp != 0);
-    REQUIRE(bin.size() == 56);
+    REQUIRE(bin.size() == 32);
     {
         const auto decoded = decodeBinaryWindow(bin);
         REQUIRE(decoded.totalRows == 0 && decoded.rowCount == 0);
     }
 
     // Same stamp -> empty out
-    REQUIRE(table->readBinaryWindow(0, 10, bin, stamp));
+    REQUIRE(table->readBinaryWindow(win, bin, stamp));
     REQUIRE(bin.empty());
 
     // Push two entries and verify table cells + readRows + binary window
@@ -532,7 +551,7 @@ TEST(History_StackTableAndBinaryWindow, ParamsFixture,
     REQUIRE(refusedSet && refusedResize);
     REQUIRE(table->rows() == 2);
 
-    REQUIRE(table->readBinaryWindow(0, 10, bin, stamp));
+    REQUIRE(table->readBinaryWindow(win, bin, stamp));
     {
         const auto decoded = decodeBinaryWindow(bin);
         REQUIRE(decoded.totalRows == 2 && decoded.rowCount == 2);
@@ -544,7 +563,7 @@ TEST(History_StackTableAndBinaryWindow, ParamsFixture,
 
     // Undo updates stamp and flips row 1 state to "undone"
     REQUIRE(history.undo());
-    REQUIRE(table->readBinaryWindow(0, 10, bin, stamp));
+    REQUIRE(table->readBinaryWindow(win, bin, stamp));
     {
         const auto decoded = decodeBinaryWindow(bin);
         REQUIRE((decoded.states == std::vector<std::string>{"applied", "undone"}));
@@ -553,7 +572,7 @@ TEST(History_StackTableAndBinaryWindow, ParamsFixture,
     // Clear resets table to 0 rows and updates stamp
     history.clear("default");
     REQUIRE(table->rows() == 0);
-    REQUIRE(table->readBinaryWindow(0, 10, bin, stamp));
+    REQUIRE(table->readBinaryWindow(win, bin, stamp));
     REQUIRE(decodeBinaryWindow(bin).totalRows == 0);
 }
 
@@ -602,7 +621,7 @@ TEST(History_DynamicPackageStacksAndActions, ParamsFixture,
     });
     REQUIRE(findChild("atoms") == InvalidNodeId);
 
-    ExportsView view{nodes};
+    Lattice::ExportsView view{nodes};
     const auto undoAct = view.resolve(view.role("undo"), fixture.root);
     const auto redoAct = view.resolve(view.role("redo"), fixture.root);
     const auto listAct = view.resolve(view.role("history"), fixture.root);
@@ -619,14 +638,10 @@ TEST(History_DynamicPackageStacksAndActions, ParamsFixture,
     const NodeId atomsStackNode = findChild("atoms");
     REQUIRE(atomsStackNode != InvalidNodeId);
 
-    // Direct stack actions and table actions on Stack:atoms
+    // Direct stack actions and table view on Stack:atoms
     const ExportId atomRedo = nodes.exports.find(atomsStackNode, "redo");
     const ExportId atomJump = nodes.exports.find(atomsStackNode, "jump");
-    const ExportId atomRows = nodes.exports.find(atomsStackNode, "rows");
-    const ExportId atomCols = nodes.exports.find(atomsStackNode, "columns");
-    const ExportId atomView = nodes.exports.find(atomsStackNode, "view");
-    REQUIRE(atomRedo != InvalidExportId && atomJump != InvalidExportId && atomRows != InvalidExportId &&
-            atomCols != InvalidExportId && atomView != InvalidExportId);
+    REQUIRE(atomRedo != InvalidExportId && atomJump != InvalidExportId && view.hasTable(atomsStackNode));
 
     {
         ActionContext ctx{atomsStackNode};
@@ -640,14 +655,10 @@ TEST(History_DynamicPackageStacksAndActions, ParamsFixture,
         REQUIRE(atomCount == 0);
     }
     {
-        ActionContext ctx{atomsStackNode};
-        const std::vector<Value> args{Value{int64_t{0}}, Value{int64_t{10}}};
-        nodes.exports.invoke(atomRows, ctx, args);
-        REQUIRE(ctx.output().size() == 1);
-        const auto& rows = std::get<Value>(ctx.output().front()).require<Object>().at("rows").require<Array>();
-        REQUIRE(rows.size() == 1);
-        REQUIRE(rows[0].require<Array>()[1].get<std::string>() == "undone");
-        REQUIRE(rows[0].require<Array>()[2].get<std::string>() == "atoms");
+        const auto window = view.readTableRows(atomsStackNode, {.firstRow = 0, .rowCount = 10});
+        REQUIRE(window.rows.size() == 1);
+        REQUIRE(window.rows[0].require<Array>()[1].get<std::string>() == "undone");
+        REQUIRE(window.rows[0].require<Array>()[2].get<std::string>() == "atoms");
     }
 
     // Global undo/redo/history default to "default" (re-resolve after maintain added Stack:atoms actions)
@@ -749,7 +760,7 @@ TEST(History_ActiveStackSelection, ParamsFixture,
     REQUIRE(nodes.exports.value(activeExp).get<std::string>() == "layout");
     REQUIRE(nodes.exports.value(undoCountExp).get<int64_t>() == 1);
 
-    ExportsView view{nodes};
+    Lattice::ExportsView view{nodes};
     const auto globalUndo = view.resolve(view.role("undo"), fixture.root);
     const auto globalRedo = view.resolve(view.role("redo"), fixture.root);
     {

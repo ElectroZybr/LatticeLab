@@ -333,21 +333,19 @@ std::string MenuRenderer::shortcut(NodeId sc, ExportId id) const {
         for (auto a : sv_.tree.children(c))
             if (sv_.tree.info(a).name == "binds") b = a;
     }
-    auto vid = b != InvalidNodeId ? sv_.exports.find(b, "view") : InvalidExportId;
-    if (vid == InvalidExportId) return {};
-    ActionContext ctx{b};
-    sv_.exports.invoke(vid, ctx);
-    if (ctx.output().empty() || !std::holds_alternative<ActionView>(ctx.output()[0])) return {};
-    const auto& tbl = std::get<ActionView>(ctx.output()[0]).as<Table>();
-    auto vc = tbl.findColumn("verb"), tc = tbl.findColumn("triggers");
+    const auto* tbl = b != InvalidNodeId ? sv_.exports.table(b) : nullptr;
+    if (!tbl) return {};
+    const auto vc = tbl->findColumn("verb"), tc = tbl->findColumn("triggers");
     if (!vc || !tc) return {};
-    auto verbs = tbl.column(*vc).values<std::string>(), trigs = tbl.column(*tc).values<std::string>();
     const auto* lnk = sv_.exports.link(id);
-    auto n1 = sv_.exports.name(id),
-         n2 = (lnk && lnk->target != InvalidExportId) ? sv_.exports.name(lnk->target) : std::string_view{};
-    for (size_t i = 0; i < verbs.size() && i < trigs.size(); ++i)
-        if (verbs[i] == n1 || (!n2.empty() && (verbs[i] == n2 || verbs[i].ends_with("/" + std::string(n2)))))
-            return fmtKey(trigs[i]);
+    const auto n1 = sv_.exports.name(id),
+               n2 = (lnk && lnk->target != InvalidExportId) ? sv_.exports.name(lnk->target) : std::string_view{};
+    const size_t nRows = tbl->rows();
+    for (size_t i = 0; i < nRows; ++i) {
+        const auto verb = tbl->cell(*vc, i).get<std::string>();
+        if (verb == n1 || (!n2.empty() && (verb == n2 || verb.ends_with("/" + std::string(n2)))))
+            return fmtKey(tbl->cell(*tc, i).get<std::string>());
+    }
     return {};
 }
 void MenuRenderer::mountBar(El& c, NodeId g) {

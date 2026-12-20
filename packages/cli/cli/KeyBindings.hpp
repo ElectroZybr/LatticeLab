@@ -122,11 +122,11 @@ public:
     using Lattice::Table::column;
     size_t rows() const noexcept override { return size_t(Intent::Count); }
     size_t columns() const noexcept override { return 2; }
+    bool columnEditable(size_t index) const override { return index == 1; }
     Lattice::ColumnView column(size_t index) const override;
     void resize(size_t rows) override;
 
 protected:
-    void* mutableElement(size_t column, size_t row) override;
     void writeElement(size_t column, size_t row, const void* value) override;
     void written(size_t column, size_t row) override;
 

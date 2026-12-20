@@ -286,8 +286,8 @@ TEST(Capture_composeImageAndClockLinkedVideo, Lattice::Fixture) {
     DLLoader libraries;
     auto* lib = libraries.loadLibrary(captureLibPath);
     REQUIRE(lib != nullptr, "Capture shared library loaded");
-    auto composeFn = lib->symbol<void (*)(NodeBuild)>("compose");
-    auto configureFn = lib->symbol<void (*)(NodeConfigure)>("configure");
+    auto composeFn = lib->symbol<void (*)(Lattice::NodeBuild)>("compose");
+    auto configureFn = lib->symbol<void (*)(Lattice::NodeConfigure)>("configure");
     REQUIRE(composeFn != nullptr, "Capture exports compose");
     REQUIRE(configureFn != nullptr, "Capture exports configure");
 
@@ -296,10 +296,10 @@ TEST(Capture_composeImageAndClockLinkedVideo, Lattice::Fixture) {
 
     auto& nodes = runtime.nodes;
     const auto root = nodes.factory.folder(Lattice::InvalidNodeId, "root");
-    auto sceneNode = NodeBuild{root, nodes}.emplaceShared<Scene>("main", *native);
-    auto camNode = NodeBuild{sceneNode.id(), nodes}.emplace<Camera>("front");
+    auto sceneNode = Lattice::NodeBuild{root, nodes}.emplace<Scene>("main", *native).share();
+    auto camNode = Lattice::NodeBuild{sceneNode.id(), nodes}.emplace<Camera>("front");
     camNode->setPosition({0.0f, 0.0f, 4.0f});
-    NodeBuild{sceneNode.id(), nodes}.candidates<Camera>();
+    Lattice::NodeBuild{sceneNode.id(), nodes}.candidates<Camera>();
     const auto captureNode = nodes.builder.add(root, captureBp, "Capture");
     struct Cleanup {
         Lattice::NodeOps& ops;
@@ -324,7 +324,7 @@ TEST(Capture_composeImageAndClockLinkedVideo, Lattice::Fixture) {
         int64_t steps = 0;
         Lattice::Revision revision;
     };
-    auto simBranch = NodeBuild{root, nodes}.branch("sim");
+    auto simBranch = Lattice::NodeBuild{root, nodes}.branch("sim");
     auto simObj = simBranch.emplace<SimSource>("src");
     const Lattice::ExportId simStepsId =
         simBranch.param("steps", [s = simObj.operator->()] { return s->steps; }).watch(simObj->revision);

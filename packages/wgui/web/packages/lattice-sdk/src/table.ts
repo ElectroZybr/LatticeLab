@@ -35,6 +35,8 @@ export interface BinaryTableColumns {
   total: number;
   first: number;
   count: number;
+  totalCols: number;
+  firstCol: number;
   types: Uint8Array;
   columns: BinaryColumnData[];
 }
@@ -46,7 +48,7 @@ export interface BinaryTableWindow {
   rows: LatticeValue[][];
 }
 
-const HeaderSize = 16;
+const HeaderSize = 24;
 const utf8 = new TextDecoder();
 const align8 = (pos: number): number => (pos + 7) & ~7;
 
@@ -98,7 +100,9 @@ export function decodeTableColumns(view: DataView): BinaryTableColumns {
   const total = view.getUint32(0, true);
   const first = view.getUint32(4, true);
   const count = view.getUint32(8, true);
-  const colCount = view.getUint32(12, true);
+  const totalCols = view.getUint32(12, true);
+  const firstCol = view.getUint32(16, true);
+  const colCount = view.getUint32(20, true);
   if (view.byteLength < HeaderSize + colCount) throw new Error("Truncated table column types");
 
   const types = new Uint8Array(view.buffer, view.byteOffset + HeaderSize, colCount);
@@ -165,12 +169,16 @@ export function decodeTableColumns(view: DataView): BinaryTableColumns {
         break;
       }
       case BinaryColumn.Utf8: {
+        if (count === 0) {
+          columns[c] = { offsets: new Uint32Array(0), buffer: view.buffer, bytesStart: cursor, poolBytes: 0 };
+          break;
+        }
         const offsetsBytes = (count + 1) * 4;
         requireBounds(cursor, offsetsBytes, endOffset, "Utf8 offsets");
         const offsets = aligned4
           ? new Uint32Array(view.buffer, cursor, count + 1)
           : new Uint32Array(view.buffer.slice(cursor, cursor + offsetsBytes));
-        const poolBytes = count > 0 ? (offsets[count] ?? 0) : 0;
+        const poolBytes = offsets[count] ?? 0;
         const span = align8(offsetsBytes + poolBytes);
         requireBounds(cursor, span, endOffset, "Utf8 pool");
         for (let r = 0; r < count; ++r) {
@@ -186,7 +194,7 @@ export function decodeTableColumns(view: DataView): BinaryTableColumns {
         throw new Error(`Unknown table column type ${kind}`);
     }
   }
-  return { total, first, count, types, columns };
+  return { total, first, count, totalCols, firstCol, types, columns };
 }
 
 /** Rows of the window in table order; unknown column types and truncated buffers throw. */

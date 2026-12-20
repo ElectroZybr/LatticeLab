@@ -294,8 +294,8 @@ TEST(Parallel_placement_and_program_tables, Lattice::Fixture) {
 
     std::vector<std::byte> bin;
     uint64_t pStamp = 0;
-    REQUIRE((placement.readBinaryWindow(0, 10, bin, pStamp) && !bin.empty() && pStamp != 0));
-    REQUIRE((placement.readBinaryWindow(0, 10, bin, pStamp) && bin.empty()));
+    REQUIRE((placement.readBinaryWindow({.firstRow = 0, .rowCount = 10}, bin, pStamp) && !bin.empty() && pStamp != 0));
+    REQUIRE((placement.readBinaryWindow({.firstRow = 0, .rowCount = 10}, bin, pStamp) && bin.empty()));
 
     const std::vector<Parallel::StageBuildSpec> specs{
         {.name = "predict",
@@ -322,8 +322,8 @@ TEST(Parallel_placement_and_program_tables, Lattice::Fixture) {
              progTable.cell(4, 1).get<std::string>() == "cpu0 -> gpu0" && progTable.cell(8, 1).get<double>() == 12.5));
 
     uint64_t tStamp = 0;
-    REQUIRE((progTable.readBinaryWindow(0, 100, bin, tStamp) && !bin.empty() && tStamp != 0));
-    REQUIRE((progTable.readBinaryWindow(0, 100, bin, tStamp) && bin.empty()));
+    REQUIRE((progTable.readBinaryWindow({.firstRow = 0, .rowCount = 100}, bin, tStamp) && !bin.empty() && tStamp != 0));
+    REQUIRE((progTable.readBinaryWindow({.firstRow = 0, .rowCount = 100}, bin, tStamp) && bin.empty()));
 
     // Contiguous ranges in `inputs` and `after` collapse to `A..B`; non-contiguous stay comma-separated.
     const std::vector<Parallel::StageBuildSpec> rangeSpecs{

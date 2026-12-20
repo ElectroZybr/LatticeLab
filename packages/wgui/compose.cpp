@@ -1,5 +1,5 @@
 #include <Lattice/Composition.hpp>
-#include <Lattice/kernel/MetaAccess.hpp>
+#include <Lattice/kernel/FileExports.hpp>
 #include <Lattice/kernel/TreeView.hpp>
 #include <actions/ActionRouter.hpp>
 #include <actions/InputTargetAPI.hpp>
@@ -18,7 +18,19 @@
 #include <wgui/Panel.hpp>
 #include <wgui/Workspace.hpp>
 
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "Wgui",
+    .name = "Web GUI",
+    .description = "Electron/Vue dockable workspace, WebSocket runtime bridge, layouts, and shared GPU frames",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {0, 1, 0},
+    .dependencies = {{.id = "Actions", .min = {1, 0, 0}}},
+};
+
 namespace {
+
 struct PanelCatalog {};
 
 Wgui::Bridge::ScreenshotRect parseScreenshotRect(std::string_view text) {
@@ -43,35 +55,33 @@ Wgui::Bridge::ScreenshotRect parseScreenshotRect(std::string_view text) {
     return {values[0], values[1], values[2], values[3]};
 }
 
-auto composePanel(NodeBuild& node) {
+auto composePanel(Lattice::NodeBuild& node) {
     auto panel = node.construct<Panel>();
     panel.param("kind", &Panel::kind);
-    auto& runtime = Lattice::Meta::system(node);
+    const auto tree = node.tree();
+    const auto control = node.treeControl();
     const auto id = node.id();
-    node.param(
-        "group",
-        [tree = node.tree(), id] {
-            const auto parent = tree.info(tree.parent(id));
-            return parent.type == "Group" ? parent.name : std::string{};
-        },
-        [&runtime, id](const std::string& name) -> Lattice::ParamResult {
-            const auto windowType = runtime.blueprints.id<Window>();
-            const auto groupType = runtime.blueprints.id<Group>();
-            const auto parent = runtime.registry.require(id).parent;
-            const auto& source = runtime.registry.require(parent);
-            if (source.type() != groupType)
+    node.param("group",
+               [tree, id] {
+                   const auto parent = tree.info(tree.parent(id));
+                   return parent.type == "Group" ? parent.name : std::string{};
+               })
+        .setter([tree, control, id](const std::string& name) -> Lattice::ParamResult {
+            const auto parent = tree.parent(id);
+            const auto source = tree.info(parent);
+            if (source.type != "Group")
                 return Lattice::reject(Lattice::ParamError::Invalid, "The panel must belong to a group");
-            const auto workspace = runtime.registry.require(source.parent).parent;
-            for (auto window : runtime.registry.children(workspace)) {
-                const auto& owner = runtime.registry.require(window);
-                if (owner.type() != windowType || owner.state != Lattice::NodeState::Active) continue;
-                for (auto group : runtime.registry.children(window)) {
-                    const auto& target = runtime.registry.require(group);
-                    if (target.type() != groupType || target.state != Lattice::NodeState::Active || target.name != name)
+            const auto workspace = tree.parent(source.parent);
+            for (const auto window : tree.children(workspace)) {
+                const auto owner = tree.info(window);
+                if (owner.type != "Window" || owner.state != Lattice::NodeState::Active) continue;
+                for (const auto group : tree.children(window)) {
+                    const auto target = tree.info(group);
+                    if (target.type != "Group" || target.state != Lattice::NodeState::Active || target.name != name)
                         continue;
                     if (group == parent) return {};
                     try {
-                        runtime.builder.move(id, group);
+                        control.move(id, group);
                         return {};
                     } catch (const std::exception& error) {
                         return Lattice::reject(Lattice::ParamError::Invalid, error.what());
@@ -83,7 +93,7 @@ auto composePanel(NodeBuild& node) {
     return panel;
 }
 
-auto composeGroup(NodeBuild& node) {
+auto composeGroup(Lattice::NodeBuild& node) {
     auto group = node.construct<Group>();
     group.param("active", &Group::active);
     group.param("left", &Group::left).range(0.0, 1.0).unit("ratio");
@@ -96,7 +106,7 @@ auto composeGroup(NodeBuild& node) {
     return group;
 }
 
-auto composeWindow(NodeBuild& node) {
+auto composeWindow(Lattice::NodeBuild& node) {
     auto window = node.construct<Window>();
     window.param("position", &Window::position).unit("px").setter([target = window.get()](const glm::vec2& pos) {
         target->position = pos;
@@ -108,37 +118,27 @@ auto composeWindow(NodeBuild& node) {
     return window;
 }
 
-constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<Panel, composePanel>("Panel"),
-    Lattice::implementation<Group, composeGroup>("Group"),
-    Lattice::implementation<Window, composeWindow>("Window"),
-};
+} // namespace
+
+extern "C" void provide(Lattice::PackageBuild& pkg) {
+    pkg.impl<Panel, composePanel>("Panel");
+    pkg.impl<Group, composeGroup>("Group");
+    pkg.impl<Window, composeWindow>("Window");
 }
 
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "Wgui",
-    .name = "Web GUI",
-    .description = "Electron/Vue dockable workspace, WebSocket runtime bridge, layouts, and shared GPU frames",
-    .author = "ElectroZybr",
-    .license = "MIT",
-    .homepage = "https://latticelab.dev",
-    .version = {0, 1, 0},
-    .dependencies = {{.id = "Actions", .min = {1, 0, 0}}},
-    .implementations = implementations,
-};
-
-extern "C" void compose(NodeBuild root) {
+extern "C" void compose(Lattice::NodeBuild root) {
     auto io = root.mount<Lattice::DocumentIO>();
     auto router = root.mount<ActionRouter>();
     auto input = root.emplace<Wgui::PageInput, InputAPI>("input");
 
-    auto bridge = root.emplace<Wgui::Bridge>("bridge", Lattice::Meta::system(root), root.id(), router, input);
+    const Wgui::Runtime rt{root.tree(), root.exports(), root.statuses(), root.treeControl(), root.mutations()};
+    auto bridge = root.emplace<Wgui::Bridge>("bridge", rt, root.id(), router, input);
     bridge->useLocales(*io.get());
     bridge->useBars(*io.get());
     bridge->useIcons();
+    bridge.onMaintain(&Wgui::Bridge::tick);
     bridge.param("tick_ms", bridge->tickMs).unit("ms").locked();
     bridge.param("peak_ms", bridge->peakMs).unit("ms").locked();
-    bridge.onMaintain(&Wgui::Bridge::tick);
 
     auto layoutVariants = root.emplace<Lattice::FileVariants>(
         "layout", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},
@@ -150,124 +150,113 @@ extern "C" void compose(NodeBuild root) {
     Lattice::exportFileVariants(layoutVariants);
     root.emplace<PanelCatalog>("catalog");
 
-    auto& runtime = Lattice::Meta::system(root);
-    const auto parentId = runtime.registry.require(root.id()).parent;
-    auto workspace = root.construct<Wgui::Workspace>(bridge, [&runtime, parentId] {
-        if (const auto quitId = runtime.exports.find(parentId, "quit"); quitId != Lattice::InvalidExportId) {
-            const auto resolved = runtime.exports.resolve(quitId);
-            if (resolved.invoke && resolved.requiredArguments == 0) {
-                Lattice::ActionContext ctx{parentId};
-                resolved.invoke(resolved.object, ctx, {});
-            }
+    const auto exports = root.exports();
+    const auto parentId = root.tree().parent(root.id());
+    auto workspace = root.construct<Wgui::Workspace>(bridge, [exports, parentId] {
+        if (const auto quitId = exports.find(parentId, "quit"); quitId != Lattice::InvalidExportId) {
+            if (exports.requiredArguments(quitId) == 0) exports.call(quitId, {}, parentId);
         }
     });
+    workspace.service(&Wgui::Workspace::run, &Wgui::Workspace::requestStop, Lattice::ServiceLaunch::Worker);
     workspace.onMaintain(&Wgui::Workspace::maintain);
     workspace.param("snap_px", bridge->snapPx).unit("px").setter([view = bridge.get()](int64_t px) {
         return view->setSnapPx(px);
     });
-    root.param(
-        "locale", [view = bridge.get()] { return view->locale(); },
-        [view = bridge.get()](const std::string& code) { return view->setLocale(code); },
-        [view = bridge.get()] { return view->localeChoices(); });
-    root.param(
-        "selected", [view = bridge.get()] { return view->selectedNode(); },
-        [view = bridge.get()](int64_t id) { return view->setSelected(id); });
+    root.param("locale", [view = bridge.get()] { return view->locale(); })
+        .setter([view = bridge.get()](const std::string& code) { return view->setLocale(code); })
+        .options([view = bridge.get()] { return view->localeChoices(); });
+    root.param("selected", [view = bridge.get()] { return view->selectedNode(); })
+        .setter([view = bridge.get()](int64_t id) { return view->setSelected(id); });
     root.param("selected_path", [view = bridge.get()] { return view->selectedPath(); });
     workspace.action("reload_locales", [view = bridge.get()](Wgui::Workspace&) { view->reloadLocales(); });
     workspace.action("reload_bars", [view = bridge.get()](Wgui::Workspace&) { view->reloadBars(); });
     workspace.action("reload_icons", [view = bridge.get()](Wgui::Workspace&) { view->reloadIcons(); });
     workspace.action("new_window", [view = bridge.get()](Wgui::Workspace&) { view->newWindow(); });
-    root.action<std::string>("minimize_window",
-                             [view = bridge.get()](Lattice::ActionContext&, const std::string& window) {
-                                 view->windowCommand(window, "minimize");
-                             },
-                             {"window"});
-    root.action<std::string>("maximize_window",
-                             [view = bridge.get()](Lattice::ActionContext&, const std::string& window) {
-                                 view->windowCommand(window, "maximize");
-                             },
-                             {"window"});
-    root.action<std::string>("close_window",
-                             [view = bridge.get()](Lattice::ActionContext&, const std::string& window) {
-                                 view->windowCommand(window, "close");
-                             },
-                             {"window"});
-    root.action<std::string, std::string, std::string>(
-        "show_panel",
-        [view = bridge.get()](Lattice::ActionContext& context, const std::string& kind, const std::string& group,
-                              const std::string& window) {
-            context.emit(Lattice::Value{view->activatePanel(kind, group, window, false)});
-        },
-        {"kind", "group", "window"});
-    root.action<std::string, std::string, std::string>(
-        "open_panel",
-        [view = bridge.get()](Lattice::ActionContext& context, const std::string& kind, const std::string& group,
-                              const std::string& window) {
-            context.emit(Lattice::Value{view->activatePanel(kind, group, window, true)});
-        },
-        {"kind", "group", "window"});
-    root.action<std::string, int64_t>("close_panel",
-                                      [view = bridge.get()](Lattice::ActionContext&, const std::string& name,
-                                                            int64_t generation) { view->closePanel(name, generation); },
-                                      {"panel", "generation"});
-    root.action<std::string, std::string, std::string, std::string>(
-        "add_panel",
-        [view = bridge.get()](Lattice::ActionContext&, const std::string& name, const std::string& kind,
-                              const std::string& group,
-                              const std::string& window) { view->addPanel(name, kind, group, window); },
-        {"name", "kind", "group", "window"});
-    root.action<std::string>(
-        "remove_panel",
-        [view = bridge.get()](Lattice::ActionContext&, const std::string& name) { view->removePanel(name); }, {"name"});
-    root.action<Lattice::Value>(
-        "arrange", [view = bridge.get()](Lattice::ActionContext&, const Lattice::Value& spec) { view->arrange(spec); },
-        {"spec"});
-    root.action<Lattice::Value>("fold_boundary",
-                                [view = bridge.get()](Lattice::ActionContext& context, const Lattice::Value& spec) {
-                                    context.emit(view->foldBoundary(spec));
-                                },
-                                {"spec"});
-    root.action<std::string, std::string, int64_t, int64_t>(
-        "toggle_fold",
-        [view = bridge.get()](Lattice::ActionContext& context, const std::string& group, const std::string& side,
-                              int64_t layoutEdits, int64_t layoutRevision) {
-            context.emit(Lattice::Value{view->toggleFold(group, side, layoutEdits, layoutRevision)});
-        },
-        {"group", "side", "layout_edits", "layout_revision"});
-    root.action<int64_t, int64_t, double, std::optional<std::string>>(
-        "snap_boundary",
-        [view = bridge.get()](Lattice::ActionContext& context, int64_t id, int64_t source, double value,
-                              std::optional<std::string> gesture) {
-            context.emit(Lattice::Value{view->snapBoundary(id, source, value, gesture.value_or(std::string{}))});
-        },
-        {"id", "source", "value", "gesture"});
-    root.action<std::string, Lattice::Value, std::optional<int64_t>, std::optional<Lattice::Value>>(
-        "window_state",
-        [view = bridge.get()](Lattice::ActionContext&, const std::string& name, const Lattice::Value& state,
-                              std::optional<int64_t> revision, std::optional<Lattice::Value> groupMinimum) {
-            view->reportWindowState(name, state, revision, groupMinimum);
-        },
-        {"name", "state", "revision", "group_minimum"});
-    root.action<std::string>(
-        "remove_window",
-        [view = bridge.get()](Lattice::ActionContext&, const std::string& name) { view->removeWindow(name); },
-        {"name"});
-    root.action<std::string, std::optional<std::string>, std::optional<std::string>>(
-        "screenshot",
-        [view = bridge.get()](Lattice::ActionContext& context, const std::string& path,
-                              std::optional<std::string> target, std::optional<std::string> rect) {
-            std::optional<Wgui::Bridge::ScreenshotRect> parsedRect;
-            if (rect && !rect->empty()) parsedRect = parseScreenshotRect(*rect);
-            const auto saved = view->screenshot(path, std::move(target), parsedRect);
-            context.emit(Lattice::Value{std::format("Saved {}x{} to {}", saved.width, saved.height, saved.path)});
-        },
-        {"path", "target", "rect"});
-    workspace.service(&Wgui::Workspace::run, &Wgui::Workspace::requestStop, ServiceLaunch::Worker);
+    root.action("minimize_window",
+                [view = bridge.get()](Lattice::ActionContext&, const std::string& window) {
+                    view->windowCommand(window, "minimize");
+                },
+                {"window"});
+    root.action("maximize_window",
+                [view = bridge.get()](Lattice::ActionContext&, const std::string& window) {
+                    view->windowCommand(window, "maximize");
+                },
+                {"window"});
+    root.action("close_window",
+                [view = bridge.get()](Lattice::ActionContext&, const std::string& window) {
+                    view->windowCommand(window, "close");
+                },
+                {"window"});
+    root.action("show_panel",
+                [view = bridge.get()](Lattice::ActionContext& context, const std::string& kind,
+                                      const std::string& group, const std::string& window) {
+                    context.emit(Lattice::Value{view->activatePanel(kind, group, window, false)});
+                },
+                {"kind", "group", "window"});
+    root.action("open_panel",
+                [view = bridge.get()](Lattice::ActionContext& context, const std::string& kind,
+                                      const std::string& group, const std::string& window) {
+                    context.emit(Lattice::Value{view->activatePanel(kind, group, window, true)});
+                },
+                {"kind", "group", "window"});
+    root.action("close_panel",
+                [view = bridge.get()](Lattice::ActionContext&, const std::string& name, int64_t generation) {
+                    view->closePanel(name, generation);
+                },
+                {"panel", "generation"});
+    root.action("add_panel",
+                [view = bridge.get()](Lattice::ActionContext&, const std::string& name, const std::string& kind,
+                                      const std::string& group,
+                                      const std::string& window) { view->addPanel(name, kind, group, window); },
+                {"name", "kind", "group", "window"});
+    root.action("remove_panel",
+                [view = bridge.get()](Lattice::ActionContext&, const std::string& name) { view->removePanel(name); },
+                {"name"});
+    root.action("arrange",
+                [view = bridge.get()](Lattice::ActionContext&, const Lattice::Value& spec) { view->arrange(spec); },
+                {"spec"});
+    root.action("fold_boundary",
+                [view = bridge.get()](Lattice::ActionContext& context, const Lattice::Value& spec) {
+                    context.emit(view->foldBoundary(spec));
+                },
+                {"spec"});
+    root.action("toggle_fold",
+                [view = bridge.get()](Lattice::ActionContext& context, const std::string& group,
+                                      const std::string& side, int64_t layoutEdits, int64_t layoutRevision) {
+                    context.emit(Lattice::Value{view->toggleFold(group, side, layoutEdits, layoutRevision)});
+                },
+                {"group", "side", "layout_edits", "layout_revision"});
+    root.action("snap_boundary",
+                [view = bridge.get()](Lattice::ActionContext& context, int64_t id, int64_t source, double value,
+                                      std::optional<std::string> gesture) {
+                    context.emit(
+                        Lattice::Value{view->snapBoundary(id, source, value, gesture.value_or(std::string{}))});
+                },
+                {"id", "source", "value", "gesture"});
+    root.action("window_state",
+                [view = bridge.get()](Lattice::ActionContext&, const std::string& name, const Lattice::Value& state,
+                                      std::optional<int64_t> revision, std::optional<Lattice::Value> groupMinimum) {
+                    view->reportWindowState(name, state, revision, groupMinimum);
+                },
+                {"name", "state", "revision", "group_minimum"});
+    root.action("remove_window",
+                [view = bridge.get()](Lattice::ActionContext&, const std::string& name) { view->removeWindow(name); },
+                {"name"});
+    root.action("screenshot",
+                [view = bridge.get()](Lattice::ActionContext& context, const std::string& path,
+                                      std::optional<std::string> target, std::optional<std::string> rect) {
+                    std::optional<Wgui::Bridge::ScreenshotRect> parsedRect;
+                    if (rect && !rect->empty()) parsedRect = parseScreenshotRect(*rect);
+                    const auto saved = view->screenshot(path, std::move(target), parsedRect);
+                    context.emit(
+                        Lattice::Value{std::format("Saved {}x{} to {}", saved.width, saved.height, saved.path)});
+                },
+                {"path", "target", "rect"});
 }
 
 // Binds resolve from the input target (the camera controller of a scene shown here), or from this node while there
 // is none or the choice is not made.
-extern "C" void configure(NodeConfigure root) {
+extern "C" void configure(Lattice::NodeConfigure root) {
     Lattice::NodeId target = Lattice::InvalidNodeId;
     try {
         target = root.focusId<InputTargetAPI>();

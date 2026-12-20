@@ -1,6 +1,5 @@
 #pragma once
 
-#include <Lattice/kernel/BasicTable.hpp>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -9,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <format>
+#include <lattice-tools/BasicTable.hpp>
 #include <lattice-tools/Exception.hpp>
 #include <lattice-tools/TableAPI.hpp>
 #include <mutex>
@@ -56,88 +56,6 @@ inline std::optional<size_t> parseUnsigned(std::string_view text) noexcept {
     const auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
     if (ec != std::errc{} || ptr != text.data() + text.size()) return std::nullopt;
     return value;
-}
-
-inline void appendBytes(std::vector<std::byte>& out, const void* data, size_t bytes) {
-    if (bytes == 0) return;
-    const auto* ptr = static_cast<const std::byte*>(data);
-    out.insert(out.end(), ptr, ptr + bytes);
-}
-
-inline void pad8(std::vector<std::byte>& out) {
-    const size_t rem = out.size() & size_t{7};
-    if (rem != 0) out.insert(out.end(), size_t{8} - rem, std::byte{0});
-}
-
-inline std::optional<Lattice::BinaryColumnType> binaryTypeOf(const Lattice::TableType& type) noexcept {
-    using Bin = Lattice::BinaryColumnType;
-    if (type.is<double>()) return Bin::F64;
-    if (type.is<int64_t>()) return Bin::I64;
-    if (type.is<bool>()) return Bin::Bool;
-    if (type.is<std::string>()) return Bin::Utf8;
-    return std::nullopt;
-}
-
-inline void writeBinaryColumn(const Lattice::ColumnView& view, Lattice::BinaryColumnType kind, size_t begin,
-                              size_t rowCount, std::vector<std::byte>& out) {
-    switch (kind) {
-    case Lattice::BinaryColumnType::F64:
-        appendBytes(out, view.values<double>().data() + begin, rowCount * sizeof(double));
-        pad8(out);
-        return;
-    case Lattice::BinaryColumnType::I64:
-        appendBytes(out, view.values<int64_t>().data() + begin, rowCount * sizeof(int64_t));
-        pad8(out);
-        return;
-    case Lattice::BinaryColumnType::Bool: {
-        const auto values = view.values<bool>();
-        for (size_t i = 0; i < rowCount; ++i) out.push_back(static_cast<std::byte>(values[begin + i] ? 1 : 0));
-        pad8(out);
-        return;
-    }
-    case Lattice::BinaryColumnType::Utf8: {
-        const auto values = view.values<std::string>();
-        std::vector<uint32_t> offsets(rowCount + 1, 0);
-        for (size_t i = 0; i < rowCount; ++i)
-            offsets[i + 1] = offsets[i] + static_cast<uint32_t>(values[begin + i].size());
-        appendBytes(out, offsets.data(), offsets.size() * sizeof(uint32_t));
-        for (size_t i = 0; i < rowCount; ++i) appendBytes(out, values[begin + i].data(), values[begin + i].size());
-        pad8(out);
-        return;
-    }
-    default: return;
-    }
-}
-
-inline bool writeBasicTableBinaryWindow(const Lattice::BasicTable& table, uint64_t currentStamp, size_t first,
-                                        size_t count, std::vector<std::byte>& out, uint64_t& stamp) {
-    if (stamp != 0 && stamp == currentStamp) {
-        out.clear();
-        return true;
-    }
-    const size_t colCount = table.columns();
-    std::vector<Lattice::BinaryColumnType> kinds;
-    kinds.reserve(colCount);
-    for (size_t c = 0; c < colCount; ++c) {
-        const auto encoded = binaryTypeOf(table.column(c).type());
-        if (!encoded) {
-            out.clear();
-            return false;
-        }
-        kinds.push_back(*encoded);
-    }
-    const size_t total = table.rows();
-    const size_t begin = std::min(total, first);
-    const size_t rowCount = std::min(total - begin, count);
-    out.clear();
-    const uint32_t header[4]{static_cast<uint32_t>(total), static_cast<uint32_t>(begin),
-                             static_cast<uint32_t>(rowCount), static_cast<uint32_t>(colCount)};
-    appendBytes(out, header, sizeof(header));
-    for (const auto kind : kinds) out.push_back(static_cast<std::byte>(kind));
-    pad8(out);
-    for (size_t c = 0; c < colCount; ++c) writeBinaryColumn(table.column(c), kinds[c], begin, rowCount, out);
-    stamp = currentStamp;
-    return true;
 }
 
 inline std::string joinStrings(std::span<const std::string> items, std::string_view sep) {
@@ -343,6 +261,8 @@ public:
         return true;
     }
 
+    bool canAddRow() const noexcept override { return true; }
+
     size_t rows() const noexcept override {
         std::lock_guard lock(mutex_);
         return table_.rows();
@@ -362,14 +282,21 @@ public:
         return table_.cell(col, row);
     }
 
-    Lattice::Array readRows(size_t first, size_t count) const override {
+    Lattice::Array readRows(Lattice::TableWindow win) const override {
         std::lock_guard lock(mutex_);
-        return table_.readRows(first, count);
+        return table_.readRows(win);
     }
 
-    bool readBinaryWindow(size_t first, size_t count, std::vector<std::byte>& out, uint64_t& stamp) const override {
+    bool readBinaryWindow(Lattice::TableWindow win, std::vector<std::byte>& out, uint64_t& stamp) const override {
         std::lock_guard lock(mutex_);
-        return detail::writeBasicTableBinaryWindow(table_, stamp_, first, count, out, stamp);
+        if (stamp != 0 && stamp == stamp_) {
+            out.clear();
+            return true;
+        }
+        uint64_t localStamp = 0;
+        if (!table_.readBinaryWindow(win, out, localStamp)) return false;
+        stamp = stamp_;
+        return true;
     }
 
     void resize(size_t newRows) override {
@@ -391,10 +318,6 @@ public:
     }
 
 protected:
-    void* mutableElement(size_t column, size_t /*row*/) override {
-        throw Error("Column {} is not directly addressable; use set()", column);
-    }
-
     void writeElement(size_t column, size_t row, const void* value) override {
         const std::string trimmed{detail::trimAscii(*static_cast<const std::string*>(value))};
         std::lock_guard lock(mutex_);
@@ -526,20 +449,24 @@ public:
         return table_.cell(col, row);
     }
 
-    Lattice::Array readRows(size_t first, size_t count) const override {
+    Lattice::Array readRows(Lattice::TableWindow win) const override {
         std::lock_guard lock(mutex_);
-        return table_.readRows(first, count);
+        return table_.readRows(win);
     }
 
-    bool readBinaryWindow(size_t first, size_t count, std::vector<std::byte>& out, uint64_t& stamp) const override {
+    bool readBinaryWindow(Lattice::TableWindow win, std::vector<std::byte>& out, uint64_t& stamp) const override {
         std::lock_guard lock(mutex_);
-        return detail::writeBasicTableBinaryWindow(table_, stamp_, first, count, out, stamp);
+        if (stamp != 0 && stamp == stamp_) {
+            out.clear();
+            return true;
+        }
+        uint64_t localStamp = 0;
+        if (!table_.readBinaryWindow(win, out, localStamp)) return false;
+        stamp = stamp_;
+        return true;
     }
 
     void resize(size_t) override { throw Error("Program table is read-only"); }
-
-protected:
-    void* mutableElement(size_t, size_t) override { throw Error("Program table is read-only"); }
 
 private:
     static Lattice::BasicTable makeSchemaTable() {

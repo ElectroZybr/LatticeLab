@@ -1,6 +1,5 @@
 #pragma once
 
-#include <Lattice/kernel/NodeSystem.hpp>
 #include <filesystem>
 #include <functional>
 #include <nlohmann/json.hpp>
@@ -8,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <wgui/GroupBounds.hpp>
 #include <wgui/Instances.hpp>
@@ -27,7 +27,7 @@ class Protocol;
 // Holds no transport, WebSocket stream, Electron handle, or catalog-asset state. Host thread only.
 class WorkspaceLayout final {
 public:
-    WorkspaceLayout(Lattice::NodeSystem& nodes, Instances& instances, Protocol& protocol, int64_t& snapPx,
+    WorkspaceLayout(Runtime rt, Instances& instances, Protocol& protocol, int64_t& snapPx,
                     std::function<nlohmann::json()> catalogViews, std::function<BarCatalog*()> bars);
 
     void onParamChanged(Lattice::ExportId id, Lattice::ParamChange change);
@@ -114,7 +114,7 @@ private:
         std::array<double, 2> range;
     };
 
-    Lattice::NodeSystem& nodes_;
+    Runtime rt_;
     Instances& instances_;
     Protocol& protocol_;
     int64_t& snapPx_;

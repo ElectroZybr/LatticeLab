@@ -1,5 +1,6 @@
 #include <Lattice/Composition.hpp>
 #include <Lattice/kernel/Context.hpp>
+#include <Lattice/kernel/FileExports.hpp>
 #include <RmlUi/Core.h>
 #include <lattice-rgui/Panels.hpp>
 #include <lattice-test/Tests.hpp>
@@ -21,11 +22,11 @@ TEST(LatticeRgui_TreeAndInspectorSelectEditAndInvoke, Lattice::Fixture) {
     Lattice::Context runtime;
     auto& sys = runtime.nodes;
     const auto root = sys.factory.folder(Lattice::InvalidNodeId, "Root");
-    sys.blueprints.addComposition("Rgui", [](NodeBuild n) {
+    sys.blueprints.addComposition("Rgui", [](Lattice::NodeBuild n) {
         auto r = n.construct<MockRgui>();
         r.param("selected", &MockRgui::selected);
     });
-    sys.blueprints.addComposition("Sim", [](NodeBuild n) {
+    sys.blueprints.addComposition("Sim", [](Lattice::NodeBuild n) {
         auto s = n.construct<MockSim>();
         s.param("running", &MockSim::running);
         s.param("dt", &MockSim::dt);
@@ -60,7 +61,7 @@ TEST(LatticeRgui_TreeAndInspectorSelectEditAndInvoke, Lattice::Fixture) {
     doc->Show();
 
     Lattice::TreeView tree(sys);
-    ExportsView exports(sys);
+    Lattice::ExportsView exports(sys);
     Rgui::PanelHost host;
     LatticeRgui::TreePanel treePanel(tree, exports, root);
     LatticeRgui::InspectorPanel inspPanel(tree, exports, root);
@@ -92,7 +93,7 @@ TEST(LatticeRgui_TreeAndInspectorSelectEditAndInvoke, Lattice::Fixture) {
     inspPanel.unmount();
 
     // Verify PackagesPanel stages toggles without mutating /Packages until Apply, then applies in order.
-    auto pkgsSet = NodeBuild{root, sys}.emplace<Lattice::FileSet>(
+    auto pkgsSet = Lattice::NodeBuild{root, sys}.emplace<Lattice::FileSet>(
         "Packages", std::vector<std::string>{".so"},
         [](const std::filesystem::path&, bool) { return Lattice::ParamResult{}; }, false);
     Lattice::exportFileSet(pkgsSet);

@@ -2,7 +2,9 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <format>
 
 #include <lattice-tools/Color.hpp>
@@ -24,6 +26,10 @@ static_assert(sizeof(Color) == 4);
 /// Ячейка-цвет как значение: "#rrggbb" (непрозрачный) или "#rrggbbaa"; принимает их же или [r, g, b(, a)] в 0..1.
 template<>
 struct Lattice::CellTraits<Data::Color> {
+    static constexpr BinaryColumnType binaryType = BinaryColumnType::Rgba8;
+    static void writeBinary(const Data::Color& cell, std::byte* dst) noexcept {
+        std::memcpy(dst, &cell, sizeof(Data::Color));
+    }
     static Value toValue(const Data::Color& cell) {
         if (cell.a == 255) return Value{std::format("#{:02x}{:02x}{:02x}", cell.r, cell.g, cell.b)};
         return Value{std::format("#{:02x}{:02x}{:02x}{:02x}", cell.r, cell.g, cell.b, cell.a)};

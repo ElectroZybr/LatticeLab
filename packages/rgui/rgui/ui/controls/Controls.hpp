@@ -16,7 +16,7 @@ using El = Rml::Element;
 using BoolCb = std::function<void(bool)>;
 using StrCb = std::function<void(std::string_view)>;
 using NumCb = std::function<void(double)>;
-using Ex = ExportsView;
+using Ex = Lattice::ExportsView;
 using ExId = Lattice::ExportId;
 inline constexpr ExId NoExport = Lattice::InvalidExportId;
 struct UnitDisplayInfo {

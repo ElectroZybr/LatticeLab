@@ -18,7 +18,7 @@ namespace Console {
 std::string formatRules(const Lattice::ParamRules& rules);
 
 class CommandDispatcher {
-    ExportsView exports_;
+    Lattice::ExportsView exports_;
     Lattice::TreeView tree_;
     const Lattice::TextTheme* theme_ = &Lattice::TextTheme::system();
     void reply(Terminal&, Level, std::string_view) const;
@@ -40,7 +40,7 @@ class CommandDispatcher {
 
 public:
     void setTheme(const Lattice::TextTheme& theme) { theme_ = &theme; }
-    void setExports(ExportsView exports) { exports_ = exports; }
+    void setExports(Lattice::ExportsView exports) { exports_ = exports; }
     void setTree(Lattice::TreeView tree) { tree_ = tree; }
     struct Executed {
         bool ok = false;
@@ -53,7 +53,7 @@ public:
     /// Whole lines that `text` (typed up to the cursor) may become: the word being typed
     /// completed from the tree and the exports, as `execute` would read it. Sorted.
     std::vector<std::string> complete(Lattice::NodeId current, std::string_view text) const;
-    ExportsView getExports() { return exports_; }
+    Lattice::ExportsView getExports() { return exports_; }
 };
 
 }

@@ -13,26 +13,37 @@
 #include <window-manager/Window.hpp>
 #include <window-manager/WindowAPI.hpp>
 
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "WindowManager",
+    .name = "WindowManager",
+    .description = "Unified native window host (SDL3/GLFW backends, multi-window loop, shared WindowInput)",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {1, 0, 0},
+    .dependencies = {{.id = "Actions", .min = {1, 0, 0}}},
+};
+
 namespace {
 
-auto composeGlfwWindow(NodeBuild& slot) { return slot.construct<GlfwWindow, WindowAPI>(); }
-auto composeSdl3Window(NodeBuild& slot) { return slot.construct<Sdl3Window, WindowAPI>(); }
+auto composeGlfwWindow(Lattice::NodeBuild& slot) { return slot.construct<GlfwWindow, WindowAPI>(); }
+auto composeSdl3Window(Lattice::NodeBuild& slot) { return slot.construct<Sdl3Window, WindowAPI>(); }
 
 template<class T, class S>
 void natParam(Lattice::ObjectBuild<ManagedWindow>& w, std::string_view n, T (WindowAPI::*g)() const,
               void (WindowAPI::*s)(S), std::optional<T> ManagedWindow::* pending) {
-    w.param(
-        n, [g, pending](const ManagedWindow& m) { return m.native ? (m.native->*g)() : (m.*pending).value_or(T{}); },
-        [s, pending](ManagedWindow& m, const T& v) {
-            if (m.native)
-                (m.native->*s)(v);
-            else
-                m.*pending = v;
-            return Lattice::ParamResult{};
-        });
+    w.param(n, [g, pending](const ManagedWindow& m) {
+         return m.native ? (m.native->*g)() : (m.*pending).value_or(T{});
+     }).setter([s, pending](ManagedWindow& m, const T& v) {
+        if (m.native)
+            (m.native->*s)(v);
+        else
+            m.*pending = v;
+        return Lattice::ParamResult{};
+    });
 }
 
-auto composeManagedWindow(NodeBuild& node) {
+auto composeManagedWindow(Lattice::NodeBuild& node) {
     auto native = node.addSlot<WindowAPI>("native");
     native.select("WindowManager::Sdl3");
     node.addSlot<FrameAPI>("frame");
@@ -42,7 +53,7 @@ auto composeManagedWindow(NodeBuild& node) {
     natParam(win, "size", &WindowAPI::windowSize, &WindowAPI::setWindowSize, &ManagedWindow::pendingSize);
     natParam(win, "maximized", &WindowAPI::maximized, &WindowAPI::setMaximized, &ManagedWindow::pendingMaximized);
     natParam(win, "fullscreen", &WindowAPI::fullscreen, &WindowAPI::setFullscreen, &ManagedWindow::pendingFullscreen);
-    win.param("decorated", &ManagedWindow::decorated, [](ManagedWindow& self, const bool& v) {
+    win.param("decorated", &ManagedWindow::decorated).setter([](ManagedWindow& self, const bool& v) {
         self.decorated = v;
         if (self.native) self.native->setDecorated(v);
         return Lattice::ParamResult{};
@@ -53,7 +64,7 @@ auto composeManagedWindow(NodeBuild& node) {
     return win;
 }
 
-void configureManagedWindow(NodeConfigure node) {
+void configureManagedWindow(Lattice::NodeConfigure node) {
     auto* win = node.self<ManagedWindow>();
     if (!win) return;
     win->name = std::string(node.name());
@@ -71,7 +82,7 @@ void configureManagedWindow(NodeConfigure node) {
     }
 }
 
-std::string createManagedWindow(const Lattice::Collection<ManagedWindow>& windows, ExportsView exports,
+std::string createManagedWindow(const Lattice::Collection<ManagedWindow>& windows, Lattice::ExportsView exports,
                                 std::optional<std::string> name, std::optional<std::string> frame) {
     std::string winName = name.value_or(std::string{});
     if (!winName.empty() && windows.contains(winName))
@@ -108,45 +119,32 @@ void pruneClosedWindows(const Lattice::Collection<ManagedWindow>& windows, const
 
 } // namespace
 
-constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<WindowAPI, composeGlfwWindow>("Glfw"),
-    Lattice::implementation<WindowAPI, composeSdl3Window>("Sdl3"),
-    Lattice::implementation<ManagedWindow, composeManagedWindow>("Window", configureManagedWindow),
-};
+extern "C" void provide(Lattice::PackageBuild& pkg) {
+    pkg.impl<WindowAPI, composeGlfwWindow>("Glfw");
+    pkg.impl<WindowAPI, composeSdl3Window>("Sdl3");
+    pkg.impl<composeManagedWindow>("Window", configureManagedWindow);
+}
 
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "WindowManager",
-    .name = "WindowManager",
-    .description = "Unified native window host (SDL3/GLFW backends, multi-window loop, shared WindowInput)",
-    .author = "ElectroZybr",
-    .license = "MIT",
-    .homepage = "https://latticelab.dev",
-    .version = {1, 0, 0},
-    .dependencies = {{.id = "Actions", .min = {1, 0, 0}}},
-    .implementations = implementations,
-};
-
-extern "C" void compose(NodeBuild root) {
+extern "C" void compose(Lattice::NodeBuild root) {
     root.focus<InputTargetAPI>();
     auto router = root.mount<ActionRouter>();
     auto loop = root.construct<WindowSystem>(router);
-    loop.service(&WindowSystem::run, &WindowSystem::requestStop, ServiceLaunch::Host);
+    loop.service(&WindowSystem::run, &WindowSystem::requestStop, Lattice::ServiceLaunch::Host);
     auto loopRef = loop.ref();
     auto windows = root.collection<ManagedWindow>();
     auto exports = root.exports();
     loop.onMaintain([windows](WindowSystem& self) { pruneClosedWindows(windows, self); });
-    root.action<std::optional<std::string>, std::optional<std::string>>(
-        "new_window",
-        [windows, exports](Lattice::ActionContext& ctx, std::optional<std::string> n, std::optional<std::string> f) {
-            ctx.emit(Lattice::Value{createManagedWindow(windows, exports, std::move(n), std::move(f))});
-        },
-        {"name", "frame"});
+    root.action("new_window",
+                [windows, exports](std::optional<std::string> n, std::optional<std::string> f) {
+                    return createManagedWindow(windows, exports, std::move(n), std::move(f));
+                },
+                {"name", "frame"});
     auto winAct = [&](std::string_view act, auto fn) {
-        root.action<std::optional<std::string>>(act,
-                                                [loopRef, fn](std::optional<std::string> w) {
-                                                    if (auto* m = loopRef->findWindow(w.value_or(""))) (m->*fn)();
-                                                },
-                                                {"window"});
+        root.action(act,
+                    [loopRef, fn](std::optional<std::string> w) {
+                        if (auto* m = loopRef->findWindow(w.value_or(""))) (m->*fn)();
+                    },
+                    {"window"});
     };
     winAct("close_window", &ManagedWindow::close);
     winAct("minimize_window", &ManagedWindow::minimize);
@@ -155,7 +153,7 @@ extern "C" void compose(NodeBuild root) {
     root.compose("WindowManager::Window", "main");
 }
 
-extern "C" void configure(NodeConfigure root) {
+extern "C" void configure(Lattice::NodeConfigure root) {
     auto* loop = root.self<WindowSystem>();
     if (!loop) return;
     loop->setWindows(root.children<ManagedWindow>());

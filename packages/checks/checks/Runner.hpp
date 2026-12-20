@@ -7,8 +7,8 @@
 #include <string_view>
 #include <utility>
 
-#include <Lattice/kernel/BasicTable.hpp>
 #include <Lattice/kernel/ExportTypes.hpp>
+#include <lattice-tools/BasicTable.hpp>
 #include <lbm-runner/Benchmarks.hpp>
 
 /// Runs registered Lattice benchmarks and keeps their result tables.

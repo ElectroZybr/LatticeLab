@@ -16,7 +16,7 @@
 namespace LatticeRgui {
 namespace {
 
-Lattice::ExportId findSelectedExport(Lattice::TreeView tree, ExportsView exports, Lattice::NodeId root) {
+Lattice::ExportId findSelectedExport(Lattice::TreeView tree, Lattice::ExportsView exports, Lattice::NodeId root) {
     if (!tree || !exports) return Lattice::InvalidExportId;
     for (auto ch : tree.children(root))
         if (tree.info(ch).type == "Rgui") return exports.find(ch, "selected");
@@ -33,7 +33,7 @@ Lattice::NodeId findSerializer(Lattice::TreeView tree, Lattice::NodeId root) {
     return Lattice::InvalidNodeId;
 }
 
-std::optional<Lattice::Value> invokeAction(ExportsView ex, Lattice::NodeId n, std::string_view act,
+std::optional<Lattice::Value> invokeAction(Lattice::ExportsView ex, Lattice::NodeId n, std::string_view act,
                                            std::span<const Lattice::Value> args = {}) {
     const auto id = n != Lattice::InvalidNodeId ? ex.find(n, act) : Lattice::InvalidExportId;
     if (id == Lattice::InvalidExportId) return std::nullopt;
@@ -46,7 +46,7 @@ std::optional<Lattice::Value> invokeAction(ExportsView ex, Lattice::NodeId n, st
     return std::nullopt;
 }
 
-std::unordered_set<Lattice::ExportId> overriddenParams(ExportsView exports, Lattice::NodeId ser) {
+std::unordered_set<Lattice::ExportId> overriddenParams(Lattice::ExportsView exports, Lattice::NodeId ser) {
     std::unordered_set<Lattice::ExportId> out;
     const auto v = invokeAction(exports, ser, "overrides");
     if (!v || !v->is<Lattice::ObjectPtr>() || !v->get<Lattice::ObjectPtr>()) return out;
@@ -61,19 +61,19 @@ std::unordered_set<Lattice::ExportId> overriddenParams(ExportsView exports, Latt
     return out;
 }
 
-std::string selectedPath(Lattice::TreeView tree, ExportsView exports, Lattice::NodeId root) {
+std::string selectedPath(Lattice::TreeView tree, Lattice::ExportsView exports, Lattice::NodeId root) {
     const auto id = findSelectedExport(tree, exports, root);
     if (id != Lattice::InvalidExportId)
         if (auto v = exports.value(id); v && v->is<std::string>()) return v->get<std::string>();
     return {};
 }
 
-Lattice::ExportId findChangesExport(Lattice::TreeView tree, ExportsView exports, Lattice::NodeId root) {
+Lattice::ExportId findChangesExport(Lattice::TreeView tree, Lattice::ExportsView exports, Lattice::NodeId root) {
     const auto ser = findSerializer(tree, root);
     return ser != Lattice::InvalidNodeId ? exports.find(ser, "changes") : Lattice::InvalidExportId;
 }
 
-int64_t readChanges(ExportsView exports, Lattice::ExportId cid) {
+int64_t readChanges(Lattice::ExportsView exports, Lattice::ExportId cid) {
     if (cid != Lattice::InvalidExportId)
         if (auto v = exports.value(cid); v && v->is<int64_t>()) return v->get<int64_t>();
     return -1;

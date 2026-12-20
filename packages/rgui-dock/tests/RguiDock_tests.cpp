@@ -358,7 +358,7 @@ TEST(RguiDock_CtrlTearDetachesAndPartingMovesOnlyShrinkingSide, Lattice::Fixture
     RguiDock::Dock* dockPtr = nullptr;
 
     {
-        ::NodeBuild root{rootId, lctx.nodes};
+        Lattice::NodeBuild root{rootId, lctx.nodes};
         auto mkGrp = [&](std::string_view name, double l, double r) {
             auto g = root.emplace<RguiDock::Group>(name);
             g->name = std::string(name);
@@ -399,7 +399,7 @@ TEST(RguiDock_CtrlTearDetachesAndPartingMovesOnlyShrinkingSide, Lattice::Fixture
     dockPtr->update(0.016f);
     ctx->Update();
 
-    ExportsView exports{lctx.nodes};
+    Lattice::ExportsView exports{lctx.nodes};
     REQUIRE(exports.link(rightGrp->sideExports[0]) != nullptr);
 
     // Ctrl+drag right from 0.3*800=240 to 400 (0.5): right group shrinks, left stays 0.3, link breaks.
@@ -694,7 +694,7 @@ TEST(RguiDock_UnlinkedTouchingGroupsShareOneSplitterAndDragTogether, Lattice::Fi
     RguiDock::Dock* dockPtr = nullptr;
 
     {
-        ::NodeBuild root{rootId, lctx.nodes};
+        Lattice::NodeBuild root{rootId, lctx.nodes};
         auto mkGrp = [&](std::string_view name, double l, double t, double r, double b) {
             auto g = root.emplace<RguiDock::Group>(name);
             g->name = std::string(name);
@@ -775,7 +775,7 @@ TEST(RguiDock_ComposedSideSetterClampsToNeighbors, Lattice::Fixture) {
     const auto wsId = lctx.nodes.builder.add(dockId, grpBp, "workspace");
     lctx.nodes.ops.maintain();
 
-    ExportsView ex{lctx.nodes};
+    Lattice::ExportsView ex{lctx.nodes};
     auto setVal = [&](Lattice::NodeId n, std::string_view p, double v) {
         REQUIRE(ex.set(ex.resolveExport(ex.find(n, p)), Lattice::Value{v}).ok());
     };

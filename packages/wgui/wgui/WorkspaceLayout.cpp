@@ -6,7 +6,6 @@
 #include "Panel.hpp"
 #include "Protocol.hpp"
 
-#include <Lattice/kernel/TreeView.hpp>
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -22,9 +21,9 @@ using Lattice::NodeId;
 using Lattice::NodeState;
 using nlohmann::json;
 
-WorkspaceLayout::WorkspaceLayout(Lattice::NodeSystem& nodes, Instances& instances, Protocol& protocol, int64_t& snapPx,
+WorkspaceLayout::WorkspaceLayout(Runtime rt, Instances& instances, Protocol& protocol, int64_t& snapPx,
                                  std::function<json()> catalogViews, std::function<BarCatalog*()> bars)
-    : nodes_(nodes), instances_(instances), protocol_(protocol), snapPx_(snapPx),
+    : rt_(std::move(rt)), instances_(instances), protocol_(protocol), snapPx_(snapPx),
       catalogViews_(std::move(catalogViews)), bars_(std::move(bars)) {}
 
 bool WorkspaceLayout::isBoundsParameter(std::string_view name) { return name == "position" || name == "size"; }
@@ -57,43 +56,50 @@ void WorkspaceLayout::onParamChanged(Lattice::ExportId id, Lattice::ParamChange 
     if (!recordingLayout_) layoutParameterChanged(id);
 }
 
+namespace {
+Lattice::BlueprintId nodeType(const Lattice::TreeNodeInfo& info) noexcept {
+    return info.blueprint != Lattice::InvalidBlueprintId ? info.blueprint : info.implementationBlueprint;
+}
+} // namespace
+
 void WorkspaceLayout::layoutParameterChanged(Lattice::ExportId id) {
-    const auto* entry = nodes_.exports.get(id);
-    if (!entry) return;
-    if (entry->owner == instances_.id() && entry->name == "snap_px") {
+    const auto ownerId = rt_.exports.owner(id);
+    if (ownerId == Lattice::InvalidNodeId) return;
+    const auto name = rt_.exports.name(id);
+    if (ownerId == instances_.id() && name == "snap_px") {
         protocol_.invalidateStructure();
         return;
     }
-    const auto* node = nodes_.registry.get(entry->owner);
-    if (!node || !nodes_.ops.isUnder(entry->owner, instances_.id())) return;
-    const auto type = node->type();
-    if ((type == nodes_.blueprints.find<Panel>() && entry->name == "group") ||
-        (type == nodes_.blueprints.find<Group>() &&
-         (sideAxis(entry->name) >= 0 || entry->name == "tabs" || entry->name == "edge" || entry->name == "collapsed" ||
-          entry->name == "active"))) {
+    if (!rt_.tree.contains(ownerId) || !rt_.tree.isUnder(ownerId, instances_.id())) return;
+    const auto type = nodeType(rt_.tree.info(ownerId));
+    if ((type == rt_.control.blueprintId<Panel>() && name == "group") ||
+        (type == rt_.control.blueprintId<Group>() &&
+         (sideAxis(name) >= 0 || name == "tabs" || name == "edge" || name == "collapsed" || name == "active"))) {
         ++layoutEdits_;
-        if (type != nodes_.blueprints.find<Group>() || sideAxis(entry->name) < 0) layoutStructureEdit_ = layoutEdits_;
+        if (type != rt_.control.blueprintId<Group>() || sideAxis(name) < 0) layoutStructureEdit_ = layoutEdits_;
         protocol_.invalidateStructure();
     }
 }
 
 void WorkspaceLayout::windowParameterChanged(Lattice::ExportId id) {
-    const auto* entry = nodes_.exports.get(id);
-    if (!entry || !isWindowGeometry(entry->name)) return;
-    const auto* owner = nodes_.registry.get(entry->owner);
-    if (!owner || owner->state != NodeState::Active || owner->parent != instances_.id() ||
-        owner->type() != nodes_.blueprints.find<Window>())
+    const auto ownerId = rt_.exports.owner(id);
+    if (ownerId == Lattice::InvalidNodeId) return;
+    const auto name = rt_.exports.name(id);
+    if (!isWindowGeometry(name) || !rt_.tree.contains(ownerId)) return;
+    const auto owner = rt_.tree.info(ownerId);
+    if (owner.state != NodeState::Active || owner.parent != instances_.id() ||
+        nodeType(owner) != rt_.control.blueprintId<Window>())
         return;
-    const auto generation = nodes_.registry.generation(entry->owner);
-    auto& request = geometryRequests_[entry->owner];
+    const auto generation = rt_.tree.generation(ownerId);
+    auto& request = geometryRequests_[ownerId];
     if (request.generation != generation) request = GeometryRequest{generation};
     request.revision = ++geometryRevision_;
-    request.values[entry->name] = Json::toJson(nodes_.exports.value(id));
+    if (const auto value = rt_.exports.value(id)) request.values[std::string(name)] = Json::toJson(*value);
     protocol_.invalidateStructure();
 }
 
 void WorkspaceLayout::recordWindow(const std::string& name, const json& observed, std::optional<uint64_t> applied) {
-    auto suppress = nodes_.mutations.suppress();
+    auto suppress = rt_.mutations.suppress();
     struct Restore {
         bool& flag;
         bool previous;
@@ -101,10 +107,10 @@ void WorkspaceLayout::recordWindow(const std::string& name, const json& observed
     } restore{observingWindow_, std::exchange(observingWindow_, true)};
     if (!instances_.has("Window", name)) instances_.add("Window", name);
     const auto id = *instances_.child("Window", name);
-    auto* windowObj = static_cast<Window*>(nodes_.registry.require(id).object.ptr);
+    const auto windowObj = rt_.control.resolve<Window>(id);
     const bool wasPlaced = windowObj && windowObj->placed;
     auto request = geometryRequests_.find(id);
-    if (applied && request != geometryRequests_.end() && request->second.generation == nodes_.registry.generation(id)) {
+    if (applied && request != geometryRequests_.end() && request->second.generation == rt_.tree.generation(id)) {
         // Reports queued before the native window received this edit describe its old bounds.
         if (*applied < request->second.revision) return;
         request->second.values.clear();
@@ -112,11 +118,12 @@ void WorkspaceLayout::recordWindow(const std::string& name, const json& observed
     json geometry = json::object();
     for (auto entry = observed.begin(); entry != observed.end(); ++entry) {
         if (!isWindowGeometry(entry.key())) continue;
-        const auto parameter = nodes_.exports.find(id, entry.key());
-        if (parameter == Lattice::InvalidExportId || nodes_.exports.link(parameter)) continue;
-        const auto current = nodes_.exports.value(parameter);
-        const auto next = fromJson(*entry, current);
-        if (next && (Json::toJson(current) != Json::toJson(*next) || (entry.key() == "position" && !wasPlaced)))
+        const auto parameter = rt_.exports.find(id, entry.key());
+        if (parameter == Lattice::InvalidExportId || rt_.exports.link(parameter)) continue;
+        const auto current = rt_.exports.value(parameter);
+        if (!current) continue;
+        const auto next = fromJson(*entry, *current);
+        if (next && (Json::toJson(*current) != Json::toJson(*next) || (entry.key() == "position" && !wasPlaced)))
             geometry[entry.key()] = *entry;
     }
     instances_.set("Window", name, geometry);
@@ -124,21 +131,21 @@ void WorkspaceLayout::recordWindow(const std::string& name, const json& observed
 
 json WorkspaceLayout::windowStates(const json& panelViews) {
     std::erase_if(geometryRequests_, [&](const auto& entry) {
-        const auto* node = nodes_.registry.get(entry.first);
-        return !node || node->state != NodeState::Active ||
-               nodes_.registry.generation(entry.first) != entry.second.generation;
+        if (!rt_.tree.contains(entry.first)) return true;
+        return rt_.tree.info(entry.first).state != NodeState::Active ||
+               rt_.tree.generation(entry.first) != entry.second.generation;
     });
     auto windows = instances_.list("Window");
     auto* barCatalog = bars_ ? bars_() : nullptr;
     for (auto& window : windows) {
         const auto windowName = window.at("name").get<std::string>();
         const auto id = *instances_.child("Window", windowName);
-        const auto* windowObj = static_cast<const Window*>(nodes_.registry.require(id).object.ptr);
+        const auto windowObj = rt_.control.resolve<Window>(id);
         window["placed"] = windowObj && windowObj->placed;
         if (windowObj && windowObj->openWhenEmpty) window["openWhenEmpty"] = true;
         if (barCatalog) {
             if (auto bar = barCatalog->project(
-                    Lattice::TreeView{nodes_}, ::ExportsView{nodes_}, instances_.id(), "window", windowName, panelViews,
+                    rt_.tree, rt_.exports, instances_.id(), "window", windowName, panelViews,
                     [this](Lattice::ExportId exportId) { return protocol_.describeLink(exportId); });
                 !bar.is_null())
                 window["titleBar"] = std::move(bar);
@@ -151,24 +158,24 @@ json WorkspaceLayout::windowStates(const json& panelViews) {
 
 std::vector<NodeId> WorkspaceLayout::children(NodeId owner, Lattice::BlueprintId type) const {
     std::vector<NodeId> result;
-    for (const auto id : nodes_.registry.children(owner)) {
-        const auto& node = nodes_.registry.require(id);
-        if (node.state == NodeState::Active && node.type() == type) result.push_back(id);
+    for (const auto id : rt_.tree.children(owner)) {
+        const auto info = rt_.tree.info(id);
+        if (info.state == NodeState::Active && nodeType(info) == type) result.push_back(id);
     }
     return result;
 }
 
 std::optional<Instances> WorkspaceLayout::findPanel(const std::string& name) const {
     if (const auto legacy = instances_.under("Panel", name)) return legacy;
-    for (const auto window : children(instances_.id(), nodes_.blueprints.id<Window>()))
-        for (const auto group : children(window, nodes_.blueprints.id<Group>()))
-            if (const auto panel = Instances{nodes_, group}.under("Panel", name)) return panel;
+    for (const auto window : children(instances_.id(), rt_.control.blueprintId<Window>()))
+        for (const auto group : children(window, rt_.control.blueprintId<Group>()))
+            if (const auto panel = Instances{rt_, group}.under("Panel", name)) return panel;
     return std::nullopt;
 }
 
 std::optional<Instances> WorkspaceLayout::findGroup(const std::string& name) const {
-    for (const auto window : children(instances_.id(), nodes_.blueprints.id<Window>()))
-        if (const auto group = Instances{nodes_, window}.under("Group", name)) return group;
+    for (const auto window : children(instances_.id(), rt_.control.blueprintId<Window>()))
+        if (const auto group = Instances{rt_, window}.under("Group", name)) return group;
     return std::nullopt;
 }
 
@@ -182,40 +189,38 @@ json WorkspaceLayout::readJsonParam(Lattice::ExportId id) const {
     return val ? Json::toJson(*val) : json();
 }
 
-json WorkspaceLayout::foldedState(NodeId group) const { return readJsonParam(nodes_.exports.find(group, "collapsed")); }
+json WorkspaceLayout::foldedState(NodeId group) const { return readJsonParam(rt_.exports.find(group, "collapsed")); }
 
 bool WorkspaceLayout::isGroupSide(Lattice::ExportId id) const {
-    const auto* entry = nodes_.exports.get(id);
-    const auto* group = entry ? nodes_.registry.get(entry->owner) : nullptr;
-    return group && group->state == NodeState::Active && group->type() == nodes_.blueprints.find<Group>() &&
-           sideAxis(entry->name) >= 0 && nodes_.ops.isUnder(entry->owner, instances_.id());
+    const auto ownerId = rt_.exports.owner(id);
+    if (ownerId == Lattice::InvalidNodeId || !rt_.tree.contains(ownerId)) return false;
+    const auto group = rt_.tree.info(ownerId);
+    return group.state == NodeState::Active && nodeType(group) == rt_.control.blueprintId<Group>() &&
+           sideAxis(rt_.exports.name(id)) >= 0 && rt_.tree.isUnder(ownerId, instances_.id());
 }
 
 std::string WorkspaceLayout::sideAddress(Lattice::ExportId id) const {
-    const auto& entry = *nodes_.exports.get(id);
-    return std::format("{}.{}", nodes_.registry.require(entry.owner).name, entry.name);
+    return std::format("{}.{}", rt_.tree.name(rt_.exports.owner(id)), rt_.exports.name(id));
 }
 
 bool WorkspaceLayout::sameSideAxis(Lattice::ExportId first, Lattice::ExportId second) const {
     if (!isGroupSide(first) || !isGroupSide(second)) return false;
-    const auto& a = *nodes_.exports.get(first);
-    const auto& b = *nodes_.exports.get(second);
-    return sideAxis(a.name) == sideAxis(b.name) &&
-           nodes_.registry.require(a.owner).parent == nodes_.registry.require(b.owner).parent;
+    return sideAxis(rt_.exports.name(first)) == sideAxis(rt_.exports.name(second)) &&
+           rt_.tree.parent(rt_.exports.owner(first)) == rt_.tree.parent(rt_.exports.owner(second));
 }
 
 void WorkspaceLayout::linkSide(Lattice::ExportId from, Lattice::ExportId to) {
     if (!sameSideAxis(from, to)) throw std::invalid_argument("Group sides must use the same axis and window");
     const auto path = protocol_.exportPath(to);
-    if (const auto* existing = nodes_.exports.link(from); existing && existing->target == to && existing->name == path)
+    if (const auto* existing = rt_.exports.link(from); existing && existing->target == to && existing->name == path)
         return;
-    const auto result = nodes_.exports.link(from, to, path);
+    const auto result = rt_.exports.link(from, path);
     if (!result) throw std::invalid_argument(result.rejection().message);
 }
 
 bool WorkspaceLayout::followsSide(Lattice::ExportId side, Lattice::ExportId source) const {
     while (side != source) {
-        const auto* link = nodes_.exports.link(side);
+        const auto* link = rt_.exports.link(side);
         if (!link || !sameSideAxis(side, link->target)) return false;
         side = link->target;
     }
@@ -224,17 +229,17 @@ bool WorkspaceLayout::followsSide(Lattice::ExportId side, Lattice::ExportId sour
 
 std::vector<WorkspaceLayout::GroupGeometry>
 WorkspaceLayout::windowGroups(Lattice::ExportId source, const std::unordered_set<std::string>* moved) const {
-    const auto window = nodes_.registry.require(nodes_.exports.get(source)->owner).parent;
-    const auto groupType = nodes_.blueprints.find<Group>();
-    const auto panelType = nodes_.blueprints.find<Panel>();
+    const auto window = rt_.tree.parent(rt_.exports.owner(source));
+    const auto groupType = rt_.control.blueprintId<Group>();
+    const auto panelType = rt_.control.blueprintId<Panel>();
     std::vector<GroupGeometry> result;
     for (const auto group : children(window, groupType)) {
         auto& geometry = result.emplace_back();
         geometry.owner = group;
         for (size_t index = 0; index < GroupSides.size(); ++index) {
-            const auto id = nodes_.exports.find(group, GroupSides[index]);
+            const auto id = rt_.exports.find(group, GroupSides[index]);
             geometry.sides[index] = id;
-            geometry.bounds.sides[index] = nodes_.exports.value(id).get<double>();
+            geometry.bounds.sides[index] = rt_.exports.value(id)->get<double>();
             geometry.bounds.moves[index] = moved ? moved->contains(sideAddress(id)) : followsSide(id, source);
         }
         const auto [left, top, right, bottom] = geometry.bounds.sides;
@@ -245,15 +250,15 @@ WorkspaceLayout::windowGroups(Lattice::ExportId source, const std::unordered_set
 
 double WorkspaceLayout::openMinimum(NodeId window, int axis) const {
     if (const auto found = groupMinimum_.find(window);
-        found != groupMinimum_.end() && found->second.generation == nodes_.registry.generation(window))
+        found != groupMinimum_.end() && found->second.generation == rt_.tree.generation(window))
         return found->second.size[axis];
     return 0.0;
 }
 
 std::array<double, 2> WorkspaceLayout::sideRange(Lattice::ExportId source, std::span<const GroupGeometry> groups,
                                                  std::span<const FoldChange> changes, bool includeOwnRules) const {
-    const auto axis = sideAxis(nodes_.exports.get(source)->name);
-    const auto window = nodes_.registry.require(nodes_.exports.get(source)->owner).parent;
+    const auto axis = sideAxis(rt_.exports.name(source));
+    const auto window = rt_.tree.parent(rt_.exports.owner(source));
     const auto minimum = openMinimum(window, axis);
     std::vector<GroupBounds> rectangles;
     std::array<double, 2> range{0.0, 1.0};
@@ -262,7 +267,7 @@ std::array<double, 2> WorkspaceLayout::sideRange(Lattice::ExportId source, std::
         for (size_t index = 0; index < GroupSides.size(); ++index) {
             const auto id = group.sides[index];
             if (!group.bounds.moves[index] || (!includeOwnRules && id == source)) continue;
-            const auto rules = nodes_.exports.rules(id);
+            const auto rules = rt_.exports.rules(id);
             range[0] = std::max(range[0], rules.min.value_or(0.0));
             range[1] = std::min(range[1], rules.max.value_or(1.0));
         }
@@ -290,7 +295,7 @@ std::array<double, 2> WorkspaceLayout::sideRange(Lattice::ExportId source, bool 
 }
 
 Lattice::ExportId WorkspaceLayout::sideRoot(Lattice::ExportId side) const {
-    while (const auto* link = nodes_.exports.link(side)) {
+    while (const auto* link = rt_.exports.link(side)) {
         if (!sameSideAxis(side, link->target)) break;
         side = link->target;
     }
@@ -308,11 +313,11 @@ void WorkspaceLayout::describeGroupSide(json& entry, Lattice::ExportId id) const
 }
 
 void WorkspaceLayout::decorateNode(NodeId id, json& description) const {
-    const auto& node = nodes_.registry.require(id);
-    if (node.type() == nodes_.blueprints.find<Window>() && nodes_.ops.isUnder(id, instances_.id()))
+    const auto node = rt_.tree.info(id);
+    if (nodeType(node) == rt_.control.blueprintId<Window>() && rt_.tree.isUnder(id, instances_.id()))
         for (auto& entry : description.at("exports"))
             if (entry.at("name") == "position") entry["relativePointer"] = true;
-    if (node.type() == nodes_.blueprints.find<Group>())
+    if (nodeType(node) == rt_.control.blueprintId<Group>())
         for (auto& entry : description.at("exports"))
             if (entry.at("kind") == "param")
                 if (const auto exportId = entry.at("id").get<Lattice::ExportId>(); isGroupSide(exportId))
@@ -327,12 +332,12 @@ bool WorkspaceLayout::trySet(Lattice::ExportId id, const json& value, const json
 }
 
 bool WorkspaceLayout::hasIncompatibleFollower(Lattice::ExportId source) const {
-    for (Lattice::ExportId id = 0; id < nodes_.exports.size(); ++id) {
-        const auto* link = nodes_.exports.link(id);
+    for (Lattice::ExportId id = 0; id < rt_.exports.size(); ++id) {
+        const auto* link = rt_.exports.link(id);
         if (!link || !protocol_.isActiveParameter(id)) continue;
         bool follows = false;
         auto current = id;
-        while (const auto* next = nodes_.exports.link(current)) {
+        while (const auto* next = rt_.exports.link(current)) {
             if (next->target == source) {
                 follows = true;
                 break;
@@ -349,16 +354,15 @@ std::optional<WorkspaceLayout::FoldChange> WorkspaceLayout::foldCandidate(const 
                                                                           bool opening) const {
     const auto axis = side % 2;
     if (!group.occupied || !group.bounds.moves[side] || group.bounds.moves[(side + 2) % 4]) return std::nullopt;
-    const auto window = nodes_.registry.require(group.owner).parent;
+    const auto window = rt_.tree.parent(group.owner);
     const auto found = foldMetrics_.find(window);
-    if (found == foldMetrics_.end() || found->second.generation != nodes_.registry.generation(window))
-        return std::nullopt;
+    if (found == foldMetrics_.end() || found->second.generation != rt_.tree.generation(window)) return std::nullopt;
     const auto& [generation, extents, strips] = found->second;
-    const auto measured = strips.find(nodes_.registry.require(group.owner).name);
+    const auto measured = strips.find(rt_.tree.name(group.owner));
     if (measured == strips.end()) return std::nullopt;
     const auto state = foldedState(group.owner);
     if (opening ? !foldedAlong(state, axis) : !state.empty()) return std::nullopt;
-    if (!opening && nodes_.exports.value(nodes_.exports.find(group.owner, "tabs")).get<std::string>() == "none")
+    if (!opening && rt_.exports.value(rt_.exports.find(group.owner, "tabs"))->get<std::string>() == "none")
         return std::nullopt;
     const auto minimum = openMinimum(window, axis);
     const auto width = measured->second[axis] / extents[axis];
@@ -373,7 +377,7 @@ std::optional<WorkspaceLayout::FoldChange> WorkspaceLayout::foldCandidate(const 
 std::optional<WorkspaceLayout::FoldPlan> WorkspaceLayout::boundaryFold(Lattice::ExportId source, bool increasing,
                                                                        std::span<const GroupGeometry> groups,
                                                                        std::optional<NodeId> preferred) const {
-    const auto axis = sideAxis(nodes_.exports.get(source)->name);
+    const auto axis = sideAxis(rt_.exports.name(source));
     const auto expands = increasing ? axis + 2 : axis;
     const auto shrinks = (expands + 2) % 4;
     const auto further = [increasing](double a, double b) { return increasing ? a > b : a < b; };
@@ -425,13 +429,12 @@ std::array<double, 2> WorkspaceLayout::resizeRange(Lattice::ExportId source) con
 }
 
 json WorkspaceLayout::describeFold(const FoldChange& change, std::optional<double> gestureStartValue) const {
-    const auto& group = nodes_.registry.require(change.owner);
+    const auto group = rt_.tree.info(change.owner);
     const auto axis = change.side % 2;
     const auto trailing = change.side >= 2;
-    const auto previous =
-        nodes_.exports.value(nodes_.exports.find(change.owner, GroupSides[change.side])).get<double>();
-    const auto opposite = nodes_.exports.find(change.owner, GroupSides[(change.side + 2) % 4]);
-    const auto fixed = nodes_.exports.value(opposite).get<double>();
+    const auto previous = rt_.exports.value(rt_.exports.find(change.owner, GroupSides[change.side]))->get<double>();
+    const auto opposite = rt_.exports.find(change.owner, GroupSides[(change.side + 2) % 4]);
+    const auto fixed = rt_.exports.value(opposite)->get<double>();
     const auto currentSize = std::abs(previous - fixed);
     const auto start = gestureStartValue.value_or(previous);
     const auto startingSize = (start - fixed) * (trailing ? 1 : -1);
@@ -439,8 +442,8 @@ json WorkspaceLayout::describeFold(const FoldChange& change, std::optional<doubl
     const auto restoreSize = (inSideRange(start, {0.0, 1.0}) && startingSize >= std::max(currentSize, floor) - 1e-9)
                                  ? startingSize
                                  : currentSize;
-    const auto previousEdge = nodes_.exports.value(nodes_.exports.find(change.owner, "edge")).get<std::string>();
-    const auto previousTabs = readJsonParam(nodes_.exports.find(change.owner, "tabs"));
+    const auto previousEdge = rt_.exports.value(rt_.exports.find(change.owner, "edge"))->get<std::string>();
+    const auto previousTabs = readJsonParam(rt_.exports.find(change.owner, "tabs"));
     json result{{"group", group.name},  {"threshold", change.threshold}, {"position", change.strip},
                 {"tabs", previousTabs}, {"edge", previousEdge},          {"collapsed", json::object()}};
     if (change.opening) {
@@ -480,7 +483,7 @@ void WorkspaceLayout::applyFold(Lattice::ExportId source, const FoldPlan& plan, 
     protocol_.inspector().set(source, Lattice::Value{position});
     for (size_t i = 0; i < plan.changes.size(); ++i) {
         for (const auto name : {"tabs", "edge", "collapsed"}) {
-            const auto target = nodes_.exports.find(plan.changes[i].owner, name);
+            const auto target = rt_.exports.find(plan.changes[i].owner, name);
             if (const auto& next = descriptions[i].at(name); readJsonParam(target) != next)
                 protocol_.inspector().set(target, Json::valueFromJson(next).value_or(Lattice::Value{}));
         }
@@ -491,7 +494,7 @@ void WorkspaceLayout::applyFold(Lattice::ExportId source, const FoldPlan& plan, 
 
 bool WorkspaceLayout::resizeFold(Lattice::ExportId source, double value, std::optional<double> gestureStartValue) {
     if (!inSideRange(value, {0.0, 1.0})) return false;
-    const auto previous = nodes_.exports.value(source).get<double>();
+    const auto previous = rt_.exports.value(source)->get<double>();
     if (value == previous) return false;
     const auto increasing = value > previous;
     const auto change = boundaryFold(source, increasing);
@@ -517,13 +520,12 @@ bool WorkspaceLayout::snapBoundary(Lattice::ExportId id, Lattice::ExportId expec
         hasIncompatibleFollower(link.source))
         return false;
     // A refused write, a fold, or another editor may have changed where the gesture ended.
-    if (nodes_.exports.value(link.source).get<double>() != value) return false;
+    if (rt_.exports.value(link.source)->get<double>() != value) return false;
     const auto reach = snapPx_;
-    const auto& source = *nodes_.exports.get(link.source);
-    const auto axis = sideAxis(source.name);
-    const auto window = nodes_.registry.require(source.owner).parent;
+    const auto axis = sideAxis(rt_.exports.name(link.source));
+    const auto window = rt_.tree.parent(rt_.exports.owner(link.source));
     const auto metrics = foldMetrics_.find(window);
-    if (metrics == foldMetrics_.end() || metrics->second.generation != nodes_.registry.generation(window)) return false;
+    if (metrics == foldMetrics_.end() || metrics->second.generation != rt_.tree.generation(window)) return false;
     const auto range = sideRange(link.source);
     const auto groups = windowGroups(link.source);
     const auto extent = metrics->second.extent[axis];
@@ -555,7 +557,7 @@ bool WorkspaceLayout::snapBoundary(Lattice::ExportId id, Lattice::ExportId expec
         }
     }
     if (!target) return false;
-    auto group = nodes_.mutations.group("layout", "layout", coalesce);
+    auto group = rt_.mutations.group("layout", "layout", coalesce);
     if (*target != value) protocol_.inspector().set(link.source, Lattice::Value{*target});
     const bool joined = joinBoundaryContacts(link.source);
     return *target != value || joined;
@@ -570,7 +572,7 @@ void WorkspaceLayout::recordFoldMetrics(const json& metrics) {
         const auto positive = [](double value) { return std::isfinite(value) && value > 0; };
         if (!std::ranges::all_of(extent, positive) || !std::ranges::all_of(minimum, positive)) continue;
         const std::array normalized{minimum[0] / extent[0], minimum[1] / extent[1]};
-        const auto generation = nodes_.registry.generation(*window);
+        const auto generation = rt_.tree.generation(*window);
         FoldMetrics updated{generation, extent, {}};
         for (const auto& [group, strip] : item.at("strips").items()) {
             if (const auto value = strip.get<std::array<double, 2>>(); std::ranges::all_of(value, positive))
@@ -594,12 +596,12 @@ json WorkspaceLayout::foldGesture(const json& request) {
         return false;
     const auto group = findGroup(request.at("group").get<std::string>());
     if (!group) return false;
-    const auto id = nodes_.exports.find(group->id(), request.at("side").get<std::string>());
+    const auto id = rt_.exports.find(group->id(), request.at("side").get<std::string>());
     if (!isGroupSide(id)) return false;
-    const auto axis = sideAxis(nodes_.exports.get(id)->name);
-    const auto window = nodes_.registry.require(group->id()).parent;
+    const auto axis = sideAxis(rt_.exports.name(id));
+    const auto window = rt_.tree.parent(group->id());
     const auto metrics = foldMetrics_.find(window);
-    if (metrics == foldMetrics_.end() || metrics->second.generation != nodes_.registry.generation(window)) return false;
+    if (metrics == foldMetrics_.end() || metrics->second.generation != rt_.tree.generation(window)) return false;
     const auto start = request.at("start").get<double>();
     const auto tolerance = 0.5001 / metrics->second.extent[axis];
     const auto& edges = request.at("edges");
@@ -635,7 +637,7 @@ json WorkspaceLayout::foldGesture(const json& request) {
     if (source.state != Protocol::LinkState::Ready) return false;
     const auto expected = edges.get<std::unordered_set<std::string>>();
     if (!matching(windowGroups(source.source), expected)) return false;
-    auto layoutScope = nodes_.mutations.group("layout", "layout");
+    auto layoutScope = rt_.mutations.group("layout", "layout");
     return resizeFold(source.source, request.at("position").get<double>());
 }
 
@@ -647,9 +649,9 @@ bool WorkspaceLayout::toggleFold(const std::string& groupName, const std::string
 }
 
 bool WorkspaceLayout::toggleFold(NodeId group, std::string_view side) {
-    const auto target = nodes_.exports.find(group, side);
+    const auto target = rt_.exports.find(group, side);
     if (!isGroupSide(target)) return false;
-    const auto axis = sideAxis(nodes_.exports.get(target)->name);
+    const auto axis = sideAxis(rt_.exports.name(target));
     const auto source = protocol_.traceParamLink(target);
     if (source.state != Protocol::LinkState::Ready || hasIncompatibleFollower(source.source)) return false;
     const auto state = foldedState(group);
@@ -669,7 +671,7 @@ bool WorkspaceLayout::toggleFold(NodeId group, std::string_view side) {
                               plan->range[1]);
         if (direction * (position - plan->threshold) < -1e-9) return false;
     }
-    auto layoutScope = nodes_.mutations.group("layout", "layout");
+    auto layoutScope = rt_.mutations.group("layout", "layout");
     applyFold(source.source, *plan, position);
     return true;
 }
@@ -677,7 +679,7 @@ bool WorkspaceLayout::toggleFold(NodeId group, std::string_view side) {
 void WorkspaceLayout::rebindSide(Lattice::ExportId id, std::string_view path) {
     if (!isGroupSide(id)) throw Failure("Link", "Expected a group side");
     if (hasIncompatibleFollower(id)) throw Failure("Link", "The group side has a dependent outside the layout");
-    const auto axis = sideAxis(nodes_.exports.get(id)->name);
+    const auto axis = sideAxis(rt_.exports.name(id));
     for (const auto& group : windowGroups(id)) {
         for (const auto side : {axis, axis + 2}) {
             const auto target = group.sides[side];
@@ -685,7 +687,7 @@ void WorkspaceLayout::rebindSide(Lattice::ExportId id, std::string_view path) {
             if (followsSide(target, id)) throw Failure("Link", "The link would cycle");
             if (protocol_.traceParamLink(target).state != Protocol::LinkState::Ready)
                 throw Failure("Link", "The requested target has an unavailable source");
-            if (!inSideRange(nodes_.exports.value(target).get<double>(), sideRange(id))) rejectSideRange();
+            if (!inSideRange(rt_.exports.value(target)->get<double>(), sideRange(id))) rejectSideRange();
             linkSide(id, target);
             return;
         }
@@ -714,7 +716,7 @@ bool WorkspaceLayout::joinContact(Lattice::ExportId source, const GroupGeometry&
 }
 
 bool WorkspaceLayout::joinBoundaryContacts(Lattice::ExportId source) {
-    const auto axis = sideAxis(nodes_.exports.get(source)->name);
+    const auto axis = sideAxis(rt_.exports.name(source));
     const auto groups = windowGroups(source);
     bool joined = false;
     for (const auto& group : groups) {
@@ -734,7 +736,7 @@ void WorkspaceLayout::setGroupSide(Lattice::ExportId id, const json& value, std:
     if (viaLink && !value.is_number()) throw Failure("Type", "Expected a coordinate");
     if (viaLink && value.is_number() && hasIncompatibleFollower(id))
         throw Failure("Link", "A dependent boundary uses an incompatible link");
-    auto group = nodes_.mutations.group("layout", "layout", coalesce);
+    auto group = rt_.mutations.group("layout", "layout", coalesce);
     const auto* next = &value;
     const bool rangeEdit = value.is_object() && value.contains("range") && value.contains("value");
     if (rangeEdit) {
@@ -744,10 +746,10 @@ void WorkspaceLayout::setGroupSide(Lattice::ExportId id, const json& value, std:
     bool joins = false;
     if (next->is_number()) {
         const auto coordinate = next->get<double>();
-        if (!rangeEdit && !nodes_.exports.link(id) && resizeFold(id, coordinate, start)) return;
+        if (!rangeEdit && !rt_.exports.link(id) && resizeFold(id, coordinate, start)) return;
         const auto [min, max] = sideRange(id, !rangeEdit);
         if (!inSideRange(coordinate, {min, max})) rejectSideRange();
-        joins = !start && !rangeEdit && !nodes_.exports.link(id);
+        joins = !start && !rangeEdit && !rt_.exports.link(id);
     }
     protocol_.inspector().set(id, Json::valueFromJson(value).value_or(Lattice::Value{}));
     if (joins) joinBoundaryContacts(id);
@@ -758,13 +760,12 @@ json WorkspaceLayout::panelTree(json& groups, const json* panelViews) const {
     auto panels = instances_.list("Panel");
     for (auto& panel : panels) {
         panel.erase("group");
-        panel["generation"] =
-            nodes_.registry.generation(*instances_.child("Panel", panel.at("name").get<std::string>()));
+        panel["generation"] = rt_.tree.generation(*instances_.child("Panel", panel.at("name").get<std::string>()));
     }
     auto* barCatalog = bars_ ? bars_() : nullptr;
-    for (const auto window : children(instances_.id(), nodes_.blueprints.id<Window>())) {
-        const auto windowName = nodes_.registry.require(window).name;
-        const Instances parent{nodes_, window};
+    for (const auto window : children(instances_.id(), rt_.control.blueprintId<Window>())) {
+        const auto windowName = rt_.tree.name(window);
+        const Instances parent{rt_, window};
         for (auto group : parent.list("Group")) {
             const auto name = group.at("name").get<std::string>();
             const auto contents = *parent.under("Group", name);
@@ -772,21 +773,21 @@ json WorkspaceLayout::panelTree(json& groups, const json* panelViews) const {
                 panel["group"] = name;
                 panel["window"] = windowName;
                 panel["generation"] =
-                    nodes_.registry.generation(*contents.child("Panel", panel.at("name").get<std::string>()));
+                    rt_.tree.generation(*contents.child("Panel", panel.at("name").get<std::string>()));
                 panels.push_back(std::move(panel));
             }
             auto links = json::object();
             const auto groupId = *parent.child("Group", name);
             for (const auto side : GroupSides) {
-                const auto id = nodes_.exports.find(groupId, side);
-                if (const auto* link = nodes_.exports.link(id); link && sameSideAxis(id, link->target))
+                const auto id = rt_.exports.find(groupId, side);
+                if (const auto* link = rt_.exports.link(id); link && sameSideAxis(id, link->target))
                     links[side] = sideAddress(link->target);
             }
             group["links"] = std::move(links);
             group["window"] = windowName;
             if (panelViews && barCatalog) {
                 if (auto bar = barCatalog->project(
-                        Lattice::TreeView{nodes_}, ::ExportsView{nodes_}, instances_.id(), "group", name, *panelViews,
+                        rt_.tree, rt_.exports, instances_.id(), "group", name, *panelViews,
                         [this](Lattice::ExportId exportId) { return protocol_.describeLink(exportId); });
                     !bar.is_null())
                     group["titleBar"] = std::move(bar);
@@ -798,9 +799,9 @@ json WorkspaceLayout::panelTree(json& groups, const json* panelViews) const {
 }
 
 void WorkspaceLayout::removeEmptyWindow(NodeId window) {
-    const auto& model = *static_cast<const Window*>(nodes_.registry.require(window).object.ptr);
-    if (!model.openWhenEmpty && children(window, nodes_.blueprints.id<Group>()).empty())
-        nodes_.builder.del(instances_.id(), window);
+    const auto model = rt_.control.resolve<Window>(window);
+    if ((!model || !model->openWhenEmpty) && children(window, rt_.control.blueprintId<Group>()).empty())
+        rt_.control.remove(window);
 }
 
 void WorkspaceLayout::newWindow() {
@@ -808,7 +809,7 @@ void WorkspaceLayout::newWindow() {
     do { name = std::format("window-{}", nextWindow_++); } while (instances_.has("Window", name));
     instances_.add("Window", name);
     const auto id = *instances_.child("Window", name);
-    static_cast<Window*>(nodes_.registry.require(id).object.ptr)->openWhenEmpty = true;
+    if (auto win = rt_.control.resolve<Window>(id)) win->openWhenEmpty = true;
     protocol_.invalidateStructure();
 }
 
@@ -855,68 +856,65 @@ void WorkspaceLayout::arrangeTree(const json& layoutSpec) {
     }
     if (!windowNames.contains("main")) throw std::invalid_argument("The layout needs a main window");
 
-    const auto windowType = nodes_.blueprints.id<Window>();
-    const auto groupType = nodes_.blueprints.id<Group>();
-    const auto panelType = nodes_.blueprints.id<Panel>();
+    const auto windowType = rt_.control.blueprintId<Window>();
+    const auto groupType = rt_.control.blueprintId<Group>();
+    const auto panelType = rt_.control.blueprintId<Panel>();
     std::unordered_map<std::string, NodeId> existing;
     for (const auto window : children(instances_.id(), windowType))
         for (const auto group : children(window, groupType))
-            if (!existing.emplace(nodes_.registry.require(group).name, group).second)
+            if (!existing.emplace(rt_.tree.name(group), group).second)
                 throw std::invalid_argument("The workspace has duplicate group names");
 
-    auto build = nodes_.builder.begin();
+    auto build = rt_.control.batch();
     struct Position { NodeId node, parent, before; };
     std::vector<Position> moved;
     moved.reserve(targets.size() + included.size());
     const auto move = [&](NodeId id, NodeId owner, NodeId before = Lattice::InvalidNodeId) {
-        const auto previous = nodes_.registry.require(id).parent;
-        const auto siblings = nodes_.registry.children(previous);
+        const auto previous = rt_.tree.parent(id);
+        const auto siblings = rt_.tree.children(previous);
         const auto following = std::next(std::ranges::find(siblings, id));
         const auto next = following == siblings.end() ? Lattice::InvalidNodeId : *following;
         if (previous == owner && next == before) return;
-        nodes_.builder.move(id, owner, before);
+        rt_.control.move(id, owner, before);
         moved.push_back({id, previous, next});
     };
     const auto create = [&](const Instances& owner, const auto& name, std::string_view type) {
         if (const auto id = owner.child(type, name)) return *id;
-        return build.add(owner.id(), nodes_.blueprints.find(std::format("Wgui::{}", type)), name);
+        return build.add(owner.id(), rt_.control.findBlueprint(std::format("Wgui::{}", type)), name);
     };
     std::unordered_map<std::string, NodeId> destination;
     for (const auto& window : windows) destination.emplace(window, create(instances_, window, "Window"));
     for (const auto& target : targets)
         if (!existing.contains(target.name))
-            existing.emplace(target.name,
-                             create(Instances{nodes_, destination.at(target.window)}, target.name, "Group"));
+            existing.emplace(target.name, create(Instances{rt_, destination.at(target.window)}, target.name, "Group"));
     try {
         for (const auto& target : targets) {
             const auto owner = destination.at(target.window);
             const auto group = existing.at(target.name);
-            if (nodes_.registry.require(group).parent != owner) move(group, owner);
+            if (rt_.tree.parent(group) != owner) move(group, owner);
             auto before = Lattice::InvalidNodeId;
             for (const auto panel : target.panels | std::views::reverse) {
-                if (before != Lattice::InvalidNodeId || nodes_.registry.require(panel).parent != group)
-                    move(panel, group, before);
+                if (before != Lattice::InvalidNodeId || rt_.tree.parent(panel) != group) move(panel, group, before);
                 before = panel;
             }
         }
     } catch (...) {
-        for (const auto& [node, parent, before] : moved | std::views::reverse)
-            nodes_.builder.move(node, parent, before);
+        for (const auto& [node, parent, before] : moved | std::views::reverse) rt_.control.move(node, parent, before);
         throw;
     }
     build.commit();
 
     for (const auto& target : targets) {
-        const Instances window{nodes_, destination.at(target.window)};
+        const Instances window{rt_, destination.at(target.window)};
         auto params = target.geometry;
         params["active"] = target.active;
         const auto group = existing.at(target.name);
         const auto links = target.geometry.value("links", json::object());
         for (const auto side : GroupSides) {
             if (!params.contains(side)) continue;
-            const auto id = nodes_.exports.find(group, side);
+            const auto id = rt_.exports.find(group, side);
             if (links.contains(side) ||
-                (!nodes_.exports.link(id) && Json::toJson(nodes_.exports.value(id)) == params.at(side)))
+                (!rt_.exports.link(id) && Json::toJson(*rt_.exports.value(id)) == params.at(side)))
                 params.erase(std::string(side));
         }
         window.set("Group", target.name, params);
@@ -925,16 +923,16 @@ void WorkspaceLayout::arrangeTree(const json& layoutSpec) {
         const auto links = target.geometry.value("links", json::object());
         for (const auto& [side, address] : links.items()) {
             const auto [group, edge] = splitSide(address.get_ref<const std::string&>());
-            const auto from = nodes_.exports.find(existing.at(target.name), side);
-            const auto to = nodes_.exports.find(existing.at(std::string(group)), edge);
+            const auto from = rt_.exports.find(existing.at(target.name), side);
+            const auto to = rt_.exports.find(existing.at(std::string(group)), edge);
             linkSide(from, to);
         }
     }
     for (const auto window : children(instances_.id(), windowType)) {
         for (const auto group : children(window, groupType))
-            if (!groupNames.contains(nodes_.registry.require(group).name) && children(group, panelType).empty())
-                nodes_.builder.del(window, group);
-        if (!windowNames.contains(nodes_.registry.require(window).name)) removeEmptyWindow(window);
+            if (!groupNames.contains(rt_.tree.name(group)) && children(group, panelType).empty())
+                rt_.control.remove(group);
+        if (!windowNames.contains(rt_.tree.name(window))) removeEmptyWindow(window);
     }
     protocol_.invalidateStructure();
 }
@@ -952,20 +950,20 @@ void WorkspaceLayout::addPanel(const std::string& name, const std::string& kind,
 
 std::optional<NodeId> WorkspaceLayout::removePanel(const std::string& name, std::optional<uint64_t> generation) {
     const auto panel = findPanel(name);
-    if (!panel || (generation && nodes_.registry.generation(panel->id()) != *generation)) return std::nullopt;
-    const auto parent = nodes_.registry.require(panel->id()).parent;
-    nodes_.builder.del(parent, panel->id());
+    if (!panel || (generation && rt_.tree.generation(panel->id()) != *generation)) return std::nullopt;
+    const auto parent = rt_.tree.parent(panel->id());
+    rt_.control.remove(panel->id());
     return parent;
 }
 
 void WorkspaceLayout::closePanel(const std::string& name, int64_t generation) {
     const auto parent = removePanel(name, uint64_t(generation));
     if (!parent) throw std::invalid_argument("The panel instance is no longer open");
-    const auto active = nodes_.exports.find(*parent, "active");
-    if (active != Lattice::InvalidExportId && nodes_.exports.value(active).get<std::string>() == name) {
-        const auto remaining = children(*parent, nodes_.blueprints.id<Panel>());
-        const auto next = remaining.empty() ? std::string{} : nodes_.registry.require(remaining.front()).name;
-        (void)nodes_.exports.set(active, Lattice::Value{next});
+    const auto active = rt_.exports.find(*parent, "active");
+    if (active != Lattice::InvalidExportId && rt_.exports.value(active)->get<std::string>() == name) {
+        const auto remaining = children(*parent, rt_.control.blueprintId<Panel>());
+        const auto next = remaining.empty() ? std::string{} : rt_.tree.name(remaining.front());
+        (void)rt_.exports.set(rt_.exports.resolveExport(active), Lattice::Value{next});
     }
     layoutStructureEdit_ = ++layoutEdits_;
     protocol_.invalidateStructure();
@@ -978,26 +976,26 @@ std::string WorkspaceLayout::activatePanel(const std::string& kind, const std::s
         throw std::invalid_argument("Unknown panel kind");
     const std::string targetWindow = windowName.empty() ? std::string("main") : windowName;
     const auto window = ensure(instances_, "Window", targetWindow);
-    const auto groupType = nodes_.blueprints.id<Group>();
-    const auto panelType = nodes_.blueprints.id<Panel>();
+    const auto groupType = rt_.control.blueprintId<Group>();
+    const auto panelType = rt_.control.blueprintId<Panel>();
     const auto panelIn = [&](NodeId windowId) -> std::optional<std::pair<NodeId, std::string>> {
         for (const auto group : children(windowId, groupType))
             for (const auto id : children(group, panelType)) {
-                if (nodes_.exports.value(nodes_.exports.find(id, "kind")).get<std::string>() == kind)
-                    return std::pair{group, nodes_.registry.require(id).name};
+                if (rt_.exports.value(rt_.exports.find(id, "kind"))->get<std::string>() == kind)
+                    return std::pair{group, rt_.tree.name(id)};
             }
         return std::nullopt;
     };
     if (!newInstance) {
         auto existing = panelIn(window.id());
-        for (const auto other : children(instances_.id(), nodes_.blueprints.id<Window>())) {
+        for (const auto other : children(instances_.id(), rt_.control.blueprintId<Window>())) {
             if (existing) break;
             if (other != window.id()) existing = panelIn(other);
         }
         if (existing) {
             const auto& [owner, name] = *existing;
-            const auto& group = nodes_.registry.require(owner);
-            Instances{nodes_, group.parent}.set("Group", group.name, json{{"active", name}});
+            const auto group = rt_.tree.info(owner);
+            Instances{rt_, group.parent}.set("Group", group.name, json{{"active", name}});
             const auto fold = foldedState(owner);
             if (fold.is_object() && fold.contains("trailing")) {
                 const bool trailing = fold.at("trailing").get<bool>();
@@ -1012,7 +1010,7 @@ std::string WorkspaceLayout::activatePanel(const std::string& kind, const std::s
     if (!window.has("Group", groupName)) {
         const auto groups = children(window.id(), groupType);
         if (!groups.empty())
-            groupName = nodes_.registry.require(groups.front()).name;
+            groupName = rt_.tree.name(groups.front());
         else if (findGroup(groupName)) {
             const auto prefix = groupName + "-" + targetWindow;
             groupName = prefix;
@@ -1034,7 +1032,7 @@ void WorkspaceLayout::arrange(const json& request) {
         request.value("layoutRevision", layoutRevision_) != layoutRevision_)
         throw Failure("StaleLayout", "The workspace has changed");
     {
-        auto layoutScope = nodes_.mutations.group("layout", "layout");
+        auto layoutScope = rt_.mutations.group("layout", "layout");
         arrangeTree(request.at("windows"));
     }
     if (const auto metrics = request.find("foldMetrics"); metrics != request.end()) recordFoldMetrics(*metrics);
@@ -1048,7 +1046,7 @@ void WorkspaceLayout::reportWindowState(const std::string& name, const json& sta
     if (!groupMinimum) return;
     const auto window = *instances_.child("Window", name);
     if (!std::ranges::all_of(*groupMinimum, [](double value) { return std::isfinite(value) && value > 0; })) return;
-    const auto generation = nodes_.registry.generation(window);
+    const auto generation = rt_.tree.generation(window);
     const auto metrics = foldMetrics_.find(window);
     // Once reported, a viewport and its minima follow the same saved geometry.
     if (metrics == foldMetrics_.end() || metrics->second.generation != generation) {
@@ -1063,12 +1061,12 @@ void WorkspaceLayout::reportWindowState(const std::string& name, const json& sta
 
 void WorkspaceLayout::removeWindow(const std::string& name) {
     if (const auto window = instances_.under("Window", name)) {
-        const auto groups = children(window->id(), nodes_.blueprints.id<Group>());
+        const auto groups = children(window->id(), rt_.control.blueprintId<Group>());
         if (std::ranges::any_of(groups,
-                                [&](auto group) { return !children(group, nodes_.blueprints.id<Panel>()).empty(); }))
+                                [&](auto group) { return !children(group, rt_.control.blueprintId<Panel>()).empty(); }))
             throw std::invalid_argument("The window still contains panels");
-        for (const auto group : groups) nodes_.builder.del(window->id(), group);
-        static_cast<Window*>(nodes_.registry.require(window->id()).object.ptr)->openWhenEmpty = false;
+        for (const auto group : groups) rt_.control.remove(group);
+        if (auto win = rt_.control.resolve<Window>(window->id())) win->openWhenEmpty = false;
         removeEmptyWindow(window->id());
         protocol_.invalidateStructure();
     }
@@ -1116,7 +1114,7 @@ Lattice::Document WorkspaceLayout::captureLayout() const {
 std::optional<Platform::WindowBox> WorkspaceLayout::windowBox(const std::string& name) const {
     const auto id = instances_.child("Window", name);
     if (!id) return std::nullopt;
-    const auto* window = static_cast<const Window*>(nodes_.registry.require(*id).object.ptr);
+    const auto window = rt_.control.resolve<Window>(*id);
     if (!window || !window->placed) return std::nullopt;
     return Platform::WindowBox{window->position.x, window->position.y, window->size.x, window->size.y};
 }

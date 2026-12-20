@@ -185,14 +185,14 @@ test("useParam, useAction, useTable, and usePanel follow runtime updates and enf
   assert.deepEqual(await action.invoke(), ["cleared"]);
 
   const utf8 = new TextEncoder().encode("warn");
-  const payload = new Uint8Array(48); // header 24 + utf8(8 offsets + 4 bytes = 12 -> 16) + bool(1 -> 8) = 48
+  const payload = new Uint8Array(56); // header 32 (24 + 2 types + 6 pad) + utf8(8 offsets + 4 bytes = 12 -> 16) + bool(1 -> 8) = 56
   const view = new DataView(payload.buffer);
-  [1, 0, 1, 2].forEach((v, i) => view.setUint32(i * 4, v, true));
-  payload.set([8, 6], 16);
-  view.setUint32(24, 0, true);
-  view.setUint32(28, utf8.length, true);
-  payload.set(utf8, 32);
-  payload[40] = 1;
+  [1, 0, 1, 2, 0, 2].forEach((v, i) => view.setUint32(i * 4, v, true));
+  payload.set([8, 6], 24);
+  view.setUint32(32, 0, true);
+  view.setUint32(36, utf8.length, true);
+  payload.set(utf8, 40);
+  payload[48] = 1;
   const packet = new Uint8Array(24 + payload.byteLength);
   const hdr = new DataView(packet.buffer);
   hdr.setUint32(0, 31, true);
@@ -252,14 +252,14 @@ test("useTable reconfigures live stream via channelSend without flashing rows an
   await flush();
 
   const utf8 = new TextEncoder().encode("ok");
-  const payload = new Uint8Array(48);
+  const payload = new Uint8Array(56);
   const view = new DataView(payload.buffer);
-  [1, 0, 1, 2].forEach((v, i) => view.setUint32(i * 4, v, true));
-  payload.set([8, 6], 16);
-  view.setUint32(24, 0, true);
-  view.setUint32(28, utf8.length, true);
-  payload.set(utf8, 32);
-  payload[40] = 1;
+  [1, 0, 1, 2, 0, 2].forEach((v, i) => view.setUint32(i * 4, v, true));
+  payload.set([8, 6], 24);
+  view.setUint32(32, 0, true);
+  view.setUint32(36, utf8.length, true);
+  payload.set(utf8, 40);
+  payload[48] = 1;
   const packet = new Uint8Array(24 + payload.byteLength);
   const hdr = new DataView(packet.buffer);
   hdr.setUint32(0, 31, true);

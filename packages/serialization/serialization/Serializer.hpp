@@ -9,8 +9,11 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include <Lattice/kernel/ExportsView.hpp>
 #include <Lattice/kernel/Mutations.hpp>
-#include <Lattice/kernel/NodeSystem.hpp>
+#include <Lattice/kernel/NodeViews.hpp>
+#include <Lattice/kernel/PackagesView.hpp>
+#include <Lattice/kernel/TreeView.hpp>
 #include <lattice-tools/Document.hpp>
 #include <lattice-tools/TableAPI.hpp>
 #include "Variants.hpp"
@@ -21,6 +24,14 @@ class FileVariants;
 }
 
 namespace Serialization {
+
+struct Runtime {
+    Lattice::TreeView tree;
+    Lattice::ExportsView exports;
+    Lattice::TreeControl control;
+    Lattice::MutationsView mutations;
+    Lattice::PackagesView packages;
+};
 
 /**
  * Applies configuration layers to the runtime tree and stores explicitly assigned values.
@@ -35,13 +46,11 @@ namespace Serialization {
  * files or the data itself, `{columns, rows}`. Both layers apply again to every node built later, so a
  * branch from the CLI or a replaced implementation gets the same values.
  *
- * This infrastructure object uses NodeSystem directly; it retains no NodeBuild.
  * File parsing/writing belongs to the supplied StdIo subsystem.
  */
 class Serializer {
 public:
-    Serializer(Lattice::NodeSystem& nodes, Lattice::NodeId root, Lattice::DocumentIO& io,
-               std::filesystem::path project = "config");
+    Serializer(Runtime rt, Lattice::NodeId root, Lattice::DocumentIO& io, std::filesystem::path project = "config");
     ~Serializer();
     Serializer(const Serializer&) = delete;
     Serializer& operator=(const Serializer&) = delete;
@@ -53,7 +62,7 @@ public:
     void save(std::optional<std::string> path);
     std::string status() const;
     /// Grows with every change of the user layer; loading a file is not a change.
-    uint64_t revision() const noexcept { return revision_ + nodes_.registry.moveRevision(); }
+    uint64_t revision() const noexcept { return revision_ + rt_.tree.moveRevision(); }
     /// What loading skipped: values that were refused, keys that name nothing.
     const std::vector<std::string>& warnings() const { return warnings_; }
 
@@ -94,7 +103,7 @@ private:
         Lattice::ExportId exports = 0;
     };
 
-    Lattice::NodeSystem& nodes_;
+    Runtime rt_;
     Lattice::NodeId root_;
     uint64_t generation_;
     Lattice::DocumentIO& io_;
@@ -179,7 +188,6 @@ private:
 
     void changed(Lattice::ExportId id, Lattice::ParamChange change);
     void onMutation(const Lattice::MutationEvent& event);
-    Lattice::ExportId ownedAction(Lattice::NodeId node, std::string_view name) const;
     std::vector<std::string> tableColumnNames(Lattice::NodeId node) const;
     std::optional<Lattice::Value> tableReadCell(Lattice::NodeId node, int64_t row, size_t colIndex) const;
     std::optional<std::vector<std::string>> tableRowKeys(Lattice::NodeId node) const;

@@ -60,7 +60,7 @@ TEST(Actions_contracts, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         root.param("enabled", settings.enabled).global();
         root.param("speed", settings.speed).global();
         root.action("fire", [&] { ++settings.fired; }).global();
@@ -101,7 +101,7 @@ TEST(Actions_bindCreatesUnknownTrigger, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         root.action("fire", [&] { ++fired; }).global();
         ActionRouter router{root.exports(), rootId};
         router.bind("fire", "Control+KeyQ");
@@ -125,7 +125,7 @@ TEST(Actions_setSpecificityAndLists, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         root.action("fire", [&] { ++fired; }).global();
         root.action("plain", [&] { ++suppressed; }).global();
         root.action("chord", [&] { ++chord; }).global();
@@ -187,7 +187,7 @@ TEST(Actions_tableContractAndExports, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         root.action("copy", [&] { ++copied; }).global();
         root.param("speed", speed).global();
 
@@ -260,7 +260,7 @@ TEST(Actions_tableTsvRowOrder, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         int quitFired = 0;
         int forwardCount = 0;
         glm::vec2 look{};

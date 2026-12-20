@@ -158,6 +158,6 @@ BENCH_IMPLEMENTATION(TableWindow, Read, "raw_binary", FourPartTable) {
 BENCH_IMPLEMENTATION(TableWindow, Read, "adapter_values", FourPartTable) {
     impl.measure([](FourPartTable& s, Trace& trace) {
         auto span = trace.span(Phase::Execute);
-        return s.adapter.readRows(100, s.window).size();
+        return s.adapter.readRows({.firstRow = 100, .rowCount = s.window}).size();
     });
 }

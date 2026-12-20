@@ -1,11 +1,10 @@
 #pragma once
 
-#include <Lattice/kernel/BasicTable.hpp>
 #include <cstdint>
+#include <lattice-tools/BasicTable.hpp>
 #include <lattice-tools/Exception.hpp>
 #include <lattice-tools/TableAPI.hpp>
 #include <mutex>
-#include <parallel/ProgramTables.hpp>
 #include <string>
 #include <vector>
 
@@ -84,19 +83,22 @@ public:
         std::lock_guard lock(mutex_);
         return table_.cell(col, row);
     }
-    Lattice::Array readRows(size_t first, size_t count) const override {
+    Lattice::Array readRows(Lattice::TableWindow win) const override {
         std::lock_guard lock(mutex_);
-        return table_.readRows(first, count);
+        return table_.readRows(win);
     }
-    bool readBinaryWindow(size_t first, size_t count, std::vector<std::byte>& out, uint64_t& stamp) const override {
+    bool readBinaryWindow(Lattice::TableWindow win, std::vector<std::byte>& out, uint64_t& stamp) const override {
         std::lock_guard lock(mutex_);
-        return Parallel::detail::writeBasicTableBinaryWindow(table_, stamp_, first, count, out, stamp);
+        if (stamp != 0 && stamp == stamp_) {
+            out.clear();
+            return true;
+        }
+        uint64_t localStamp = 0;
+        if (!table_.readBinaryWindow(win, out, localStamp)) return false;
+        stamp = stamp_;
+        return true;
     }
     void resize(size_t) override { throw Error("Scheduler::ProgramsTable is read-only"); }
-
-protected:
-    void* mutableElement(size_t, size_t) override { throw Error("Scheduler::ProgramsTable is read-only"); }
-    void writeElement(size_t, size_t, const void*) override { throw Error("Scheduler::ProgramsTable is read-only"); }
 
 private:
     mutable std::mutex mutex_;
@@ -156,19 +158,22 @@ public:
         std::lock_guard lock(mutex_);
         return table_.cell(col, row);
     }
-    Lattice::Array readRows(size_t first, size_t count) const override {
+    Lattice::Array readRows(Lattice::TableWindow win) const override {
         std::lock_guard lock(mutex_);
-        return table_.readRows(first, count);
+        return table_.readRows(win);
     }
-    bool readBinaryWindow(size_t first, size_t count, std::vector<std::byte>& out, uint64_t& stamp) const override {
+    bool readBinaryWindow(Lattice::TableWindow win, std::vector<std::byte>& out, uint64_t& stamp) const override {
         std::lock_guard lock(mutex_);
-        return Parallel::detail::writeBasicTableBinaryWindow(table_, stamp_, first, count, out, stamp);
+        if (stamp != 0 && stamp == stamp_) {
+            out.clear();
+            return true;
+        }
+        uint64_t localStamp = 0;
+        if (!table_.readBinaryWindow(win, out, localStamp)) return false;
+        stamp = stamp_;
+        return true;
     }
     void resize(size_t) override { throw Error("Scheduler::ModelTable is read-only"); }
-
-protected:
-    void* mutableElement(size_t, size_t) override { throw Error("Scheduler::ModelTable is read-only"); }
-    void writeElement(size_t, size_t, const void*) override { throw Error("Scheduler::ModelTable is read-only"); }
 
 private:
     mutable std::mutex mutex_;

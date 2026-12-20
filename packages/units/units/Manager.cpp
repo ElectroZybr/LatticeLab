@@ -14,39 +14,6 @@ std::string clean(std::string s) { return s == "-" ? std::string{} : s; }
 
 } // namespace
 
-template<typename T>
-void ObservedTable::addColumn(std::string name) {
-    columns_.push_back({std::move(name), Lattice::tableType<T>(), std::vector<T>(rows_)});
-}
-template void ObservedTable::addColumn<std::string>(std::string);
-template void ObservedTable::addColumn<double>(std::string);
-template void ObservedTable::addColumn<int64_t>(std::string);
-
-template<typename T>
-const std::vector<T>& ObservedTable::columnValues(size_t col) const {
-    return *std::get_if<std::vector<T>>(&columns_.at(col).data);
-}
-template const std::vector<std::string>& ObservedTable::columnValues<std::string>(size_t) const;
-template const std::vector<double>& ObservedTable::columnValues<double>(size_t) const;
-template const std::vector<int64_t>& ObservedTable::columnValues<int64_t>(size_t) const;
-
-Lattice::ColumnView ObservedTable::column(size_t index) const {
-    const auto& col = columns_.at(index);
-    const void* ptr = std::visit([](const auto& v) -> const void* { return v.data(); }, col.data);
-    return {col.name, col.type, ptr, rows_, col.type.size};
-}
-
-void ObservedTable::resize(size_t rows) {
-    for (auto& col : columns_) std::visit([rows](auto& v) { v.resize(rows); }, col.data);
-    rows_ = rows;
-    ++version_;
-}
-
-void* ObservedTable::mutableElement(size_t column, size_t row) {
-    if (column >= columns_.size() || row >= rows_) throw Error("Cell ({}, {}) out of range", column, row);
-    return std::visit([row](auto& v) -> void* { return &v[row]; }, columns_[column].data);
-}
-
 const std::vector<DisplaySystem::Entry>& DisplaySystem::fields() {
     static const std::vector<Entry> list{
         {"length", &DisplaySystem::length},     {"time", &DisplaySystem::time},
@@ -70,7 +37,7 @@ Lattice::ParamResult DisplaySystem::assign(std::string DisplaySystem::* field, c
 
 Manager::~Manager() { detach(); }
 
-void Manager::attach(::ExportsView exports, Lattice::TreeView tree) {
+void Manager::attach(Lattice::ExportsView exports, Lattice::TreeView tree) {
     detach();
     exports_ = exports;
     tree_ = tree;
@@ -88,8 +55,8 @@ void Manager::detach() {
 
 uint64_t Manager::combinedVersion() const noexcept {
     uint64_t v = system_ ? system_->version * 17u : 1u;
-    if (prefixes_) v = v * 33u + prefixes_->version();
-    if (units_) v = v * 33u + units_->version();
+    if (prefixes_) v = v * 33u + prefixes_->stamp();
+    if (units_) v = v * 33u + units_->stamp();
     return v;
 }
 
@@ -100,23 +67,23 @@ void Manager::syncIfStale() {
 void Manager::sync() {
     std::vector<PrefixRow> pRows;
     if (prefixes_) {
-        const auto& sym = prefixes_->columnValues<std::string>(0);
-        const auto& fam = prefixes_->columnValues<std::string>(1);
-        const auto& scl = prefixes_->columnValues<double>(2);
-        const auto& nam = prefixes_->columnValues<std::string>(3);
-        const auto& aut = prefixes_->columnValues<int64_t>(4);
-        const auto& dsp = prefixes_->columnValues<std::string>(5);
+        const auto sym = prefixes_->column(0).values<std::string>();
+        const auto fam = prefixes_->column(1).values<std::string>();
+        const auto scl = prefixes_->column(2).values<double>();
+        const auto nam = prefixes_->column(3).values<std::string>();
+        const auto aut = prefixes_->column(4).values<int64_t>();
+        const auto dsp = prefixes_->column(5).values<std::string>();
         for (size_t r = 0; r < prefixes_->rows(); ++r)
             pRows.push_back({clean(sym[r]), clean(fam[r]), scl[r], clean(nam[r]), aut[r] != 0, clean(dsp[r])});
     }
     std::vector<UnitRow> uRows;
     if (units_) {
-        const auto& sym = units_->columnValues<std::string>(0);
-        const auto& def = units_->columnValues<std::string>(1);
-        const auto& off = units_->columnValues<double>(2);
-        const auto& nam = units_->columnValues<std::string>(3);
-        const auto& pfx = units_->columnValues<std::string>(4);
-        const auto& dsp = units_->columnValues<std::string>(5);
+        const auto sym = units_->column(0).values<std::string>();
+        const auto def = units_->column(1).values<std::string>();
+        const auto off = units_->column(2).values<double>();
+        const auto nam = units_->column(3).values<std::string>();
+        const auto pfx = units_->column(4).values<std::string>();
+        const auto dsp = units_->column(5).values<std::string>();
         for (size_t r = 0; r < units_->rows(); ++r)
             uRows.push_back({clean(sym[r]), clean(def[r]), off[r], clean(nam[r]), clean(pfx[r]), clean(dsp[r])});
     }

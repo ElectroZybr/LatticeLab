@@ -110,7 +110,7 @@ bool styleParam(const Lattice::TreeView& tree, Lattice::NodeId owner, std::strin
 }
 
 // Choice params of the roles ambiguous from `node`, among the exports visible there.
-std::vector<Lattice::ExportId> unchosenChoices(const ExportsView& exports, Lattice::NodeId node) {
+std::vector<Lattice::ExportId> unchosenChoices(const Lattice::ExportsView& exports, Lattice::NodeId node) {
     const auto entries = exports.available(node);
     std::vector<Lattice::ExportId> result;
     for (const auto entry : entries)
@@ -123,7 +123,7 @@ std::vector<Lattice::ExportId> unchosenChoices(const ExportsView& exports, Latti
 }
 
 // An ambiguous role of objects, not of an export name: nothing to type or choose here.
-bool objectRole(const ExportsView& exports, const Lattice::VisibleExport& entry) {
+bool objectRole(const Lattice::ExportsView& exports, const Lattice::VisibleExport& entry) {
     if (entry.state != Lattice::ContextResolutionState::Ambiguous) return false;
     const auto name = exports.name(entry);
     for (const Lattice::NodeId candidate : exports.candidates(entry))
@@ -133,7 +133,7 @@ bool objectRole(const ExportsView& exports, const Lattice::VisibleExport& entry)
 }
 
 /// A param following another export shows the link and the value it gives: `&bg (#1b1b1f)`.
-std::string withLink(const ExportsView& exports, Lattice::ExportId id, std::string value) {
+std::string withLink(const Lattice::ExportsView& exports, Lattice::ExportId id, std::string value) {
     const auto* link = exports.link(id);
     if (!link) return value;
     const auto broken = link->target == Lattice::InvalidExportId ? " <err>broken</><mut>" : "";
@@ -143,7 +143,7 @@ std::string withLink(const ExportsView& exports, Lattice::ExportId id, std::stri
 /// What the configuration gives the params the user changed, from the package Serialization by agreement: its node
 /// (type `Serializer`) has an action `overrides`. Empty without it.
 using Configured = std::unordered_map<Lattice::ExportId, std::string>;
-Configured configuredValues(const ExportsView& exports, const Lattice::TreeView& tree, Lattice::NodeId root) {
+Configured configuredValues(const Lattice::ExportsView& exports, const Lattice::TreeView& tree, Lattice::NodeId root) {
     Configured result;
     for (const Lattice::TreeEntry entry : tree.subtree(root)) {
         const auto type = tree.info(entry.id).type;
@@ -176,19 +176,19 @@ std::string withConfigured(const Configured& configured, Lattice::ExportId id) {
 }
 
 /// An action forwarding its calls: ` = &rebuild`.
-std::string actionLink(const ExportsView& exports, Lattice::ExportId id) {
+std::string actionLink(const Lattice::ExportsView& exports, Lattice::ExportId id) {
     const auto* link = exports.link(id);
     return link ? std::format(" <mut>= &{}</>", Lattice::TextMarkup::escape(link->name)) : std::string{};
 }
 
-std::string formatUnchosen(const ExportsView& exports, std::string_view name, Lattice::ExportId id) {
+std::string formatUnchosen(const Lattice::ExportsView& exports, std::string_view name, Lattice::ExportId id) {
     return std::format("<param>@</> {} <mut>=</> <err>ambiguous</><mut>{}</> <mut2>#{}</>", name,
                        Lattice::TextMarkup::escape(formatRules(exports.rules(id))), id);
 }
 
 /// `unchosen`: the param chooses among the candidates of an ambiguous role and has no choice yet.
-std::string formatExport(const ExportsView& exports, const Lattice::VisibleExport& entry, std::string_view name,
-                         bool style, const Configured& configured, bool unchosen = false) {
+std::string formatExport(const Lattice::ExportsView& exports, const Lattice::VisibleExport& entry,
+                         std::string_view name, bool style, const Configured& configured, bool unchosen = false) {
     if (entry.state == Lattice::ContextResolutionState::Ambiguous) {
         std::string candidates;
         for (Lattice::NodeId candidate : exports.candidates(entry)) {
@@ -217,7 +217,7 @@ std::string formatExport(const ExportsView& exports, const Lattice::VisibleExpor
 
 }
 
-CLI::CLI(ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId context)
+CLI::CLI(Lattice::ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId context)
     : exports_(exports), tree_(tree), statuses_(statuses) {
     commands_.setExports(exports_);
     commands_.setTree(tree_);

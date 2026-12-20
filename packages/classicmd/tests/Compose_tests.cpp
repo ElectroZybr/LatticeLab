@@ -28,9 +28,11 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     REQUIRE((packages.loadCandidates() == 4), "StdIo, Nodes, Scheduler and ClassicMD load");
     auto& nodes = runtime.nodes;
     const auto root = nodes.factory.folder(InvalidNodeId, "root");
-    NodeBuild{root, nodes}.emplaceShared<Nodes::Network>(
-        "network", "test", std::vector<Control::PackageVersion>{}, [](std::string_view) { return std::string{}; },
-        [] { return Control::Keys::generate(); });
+    NodeBuild{root, nodes}
+        .emplace<Nodes::Network>(
+            "network", "test", std::vector<Control::PackageVersion>{}, [](std::string_view) { return std::string{}; },
+            [] { return Control::Keys::generate(); })
+        .share();
     try {
         nodes.builder.add(root, runtime.blueprints.resolve("Nodes::Self"), "self");
     } catch (const std::exception& error) {
@@ -114,26 +116,17 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
 
     const auto atomsNode = nodes.registry.find("atoms", branch, runtime.blueprints.id<ClassicMD::Atoms>());
     REQUIRE(atomsNode != InvalidNodeId);
-    const auto callAtoms = [&](std::string_view name, std::vector<Value> args) {
-        ActionContext ctx{atomsNode};
-        nodes.exports.invoke(nodes.exports.find(atomsNode, name), ctx, args);
-        return std::get<Value>(ctx.output().front());
-    };
-    const auto cols = callAtoms("columns", {}).get<Array>();
-    REQUIRE((cols.size() == 11 && cols.front().get<Object>().at("name").get<std::string>() == "x" &&
-             cols.back().get<Object>().at("name").get<std::string>() == "DataId"));
-    const auto window = callAtoms("rows", {Value{int64_t{248}}, Value{int64_t{5}}}).get<Object>();
-    REQUIRE((window.at("total").get<int64_t>() == 1000 && window.at("rows").get<Array>().size() == 5));
+    ExportsView exports{nodes};
+    const auto cols = exports.tableColumns(atomsNode);
+    REQUIRE((cols.size() == 11 && cols.front().name == "x" && cols.back().name == "DataId"));
+    const auto window = exports.readTableRows(atomsNode, {.firstRow = 248, .rowCount = 5});
+    REQUIRE((window.totalRows == 1000 && window.rows.size() == 5));
     const auto beforeEdit = published(0);
-    {
-        ActionContext ctx{atomsNode};
-        const std::vector<Value> args{Value{int64_t{251}}, Value{"x"}, Value{1.25}};
-        nodes.exports.invoke(nodes.exports.find(atomsNode, "set"), ctx, args);
-    }
+    exports.setTableCell(atomsNode, 251, "x", Value{1.25});
     nodes.ops.maintain();
     REQUIRE((published(0) && published(0) != beforeEdit), "editing an atom publishes immediately without stepping");
-    const auto edited = callAtoms("rows", {Value{int64_t{251}}, Value{int64_t{1}}}).get<Object>();
-    REQUIRE(edited.at("rows").get<Array>()[0].get<Array>()[0].get<double>() == 1.25);
+    const auto edited = exports.readTableRows(atomsNode, {.firstRow = 251, .rowCount = 1});
+    REQUIRE(edited.rows[0].get<Array>()[0].get<double>() == 1.25);
 
     // steps & sim_time counters + cross-type link propagation via maintain()
     CHECK(nodes.exports.value<int64_t>(stepsId) == 3);
@@ -159,15 +152,9 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
 
     // Edit placement to place `lj` on gpu0 for part 1: dynamically rebalances atoms across parts 0..1.
     REQUIRE((progTable->rows() == 7), "program table reflects all 7 pure-CPU BSP instructions");
-    {
-        ActionContext ctx{placementNode};
-        const std::vector<Value> emptyArgs;
-        nodes.exports.invoke(nodes.exports.find(placementNode, "addRow"), ctx, emptyArgs);
-    }
+    exports.addTableRow(placementNode);
     const auto setPlacement = [&](int64_t row, std::string_view col, std::string_view val) {
-        ActionContext ctx{placementNode};
-        const std::vector<Value> args{Value{row}, Value{std::string(col)}, Value{std::string(val)}};
-        nodes.exports.invoke(nodes.exports.find(placementNode, "set"), ctx, args);
+        exports.setTableCell(placementNode, static_cast<size_t>(row), col, Value{std::string(val)});
     };
     setPlacement(1, "stage", "lj");
     setPlacement(1, "parts", "1");

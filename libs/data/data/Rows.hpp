@@ -38,6 +38,9 @@ public:
         opened(table_.add(std::move(name), std::move(columns), limits));
     }
 
+    bool canAddRow() const noexcept override { return true; }
+    bool columnEditable(size_t index) const override { return column(index).type().write != nullptr; }
+
     size_t rows() const noexcept override { return table_.rows(0); }
     size_t columns() const noexcept override {
         size_t count = 0;
@@ -127,24 +130,26 @@ public:
     }
 
 protected:
-    void* mutableElement(size_t index, size_t row) override {
-        const auto [field, column] = locate(index);
-        auto& self = const_cast<Opened&>(*field);
-        if (!self.draft) self.draft = next(self);
-        return Cpu::columns(*self.draft, table_.schema(self.id)).element(column, row);
-    }
     void writeElement(size_t index, size_t row, const void* value) override {
         if (index == key_) {
             const auto name = text(value, this->column(key_).type().size);
             if (const auto found = keys_.find(name); found != keys_.end() && found->second != row)
                 throw Error("row '{}' already exists", name);
         }
-        Lattice::Table::writeElement(index, row, value);
-    }
-    void written(size_t index, size_t row) override {
         const auto [field, column] = locate(index);
         auto& self = const_cast<Opened&>(*field);
-        if (self.draft) publish(self, std::move(*std::exchange(self.draft, std::nullopt)));
+        const auto& schema = table_.schema(self.id);
+        const auto& type = schema.columns[column].type;
+        auto draft = next(self);
+        void* dst = Cpu::columns(draft, schema).element(column, row);
+        if (type.assign)
+            type.assign(dst, value);
+        else
+            std::memcpy(dst, value, type.size);
+        publish(self, std::move(draft));
+        written(index, row);
+    }
+    void written(size_t index, size_t row) override {
         if (index != key_) return;
         const auto view = this->column(key_);
         auto name = text(view.element(row), view.type().size);
@@ -156,7 +161,6 @@ private:
     struct Opened {
         Data::Table::FieldId id;
         std::optional<Transfer::ReadLease> latest;
-        std::optional<Transfer::WriteLease> draft;
     };
 
     static std::string text(const void* chars, size_t size) {

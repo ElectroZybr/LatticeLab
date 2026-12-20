@@ -44,6 +44,8 @@ public:
         }
     }
 
+    bool canAddRow() const noexcept override { return true; }
+
     size_t rows() const noexcept override {
         size_t total = 0;
         for (size_t part = 0; part < table_.count(); ++part) total += table_.rows(part);
@@ -89,15 +91,18 @@ public:
         return type.read(view.element(localCol, localRow));
     }
 
-    Lattice::Array readRows(size_t first, size_t count) const override {
+    Lattice::Array readRows(Lattice::TableWindow win) const override {
         const size_t total = rows();
-        const size_t begin = std::min(total, first);
-        const size_t end = begin + std::min(total - begin, count);
-        const size_t nCols = columns();
+        const size_t begin = std::min(total, win.firstRow);
+        const size_t end = begin + std::min(total - begin, win.rowCount);
+        const size_t totalCols = columns();
+        const size_t beginCol = std::min(totalCols, win.firstCol);
+        const size_t colCount = std::min(totalCols - beginCol, win.colCount);
+        const size_t endCol = beginCol + colCount;
         Lattice::Array result;
         result.resize(end - begin);
-        for (auto& entry : result) entry = Lattice::Value{Lattice::Array(nCols)};
-        if (begin == end) return result;
+        for (auto& entry : result) entry = Lattice::Value{Lattice::Array(colCount)};
+        if (begin == end || colCount == 0) return result;
 
         size_t partOffset = 0;
         for (size_t part = 0; part < table_.count() && partOffset < end; ++part) {
@@ -106,15 +111,15 @@ public:
             if (partEnd > begin) {
                 const size_t from = std::max(begin, partOffset) - partOffset;
                 const size_t to = std::min(end, partEnd) - partOffset;
-                fillPartRows(part, partOffset, from, to, begin, result);
+                fillPartRows(part, partOffset, from, to, begin, beginCol, endCol, result);
             }
             partOffset = partEnd;
         }
         return result;
     }
 
-    bool readBinaryWindow(size_t first, size_t count, std::vector<std::byte>& out, uint64_t& stamp) const override {
-        if (!post_) return readBinaryWindowLocal(first, count, out, stamp);
+    bool readBinaryWindow(Lattice::TableWindow win, std::vector<std::byte>& out, uint64_t& stamp) const override {
+        if (!post_) return readBinaryWindowLocal(win, out, stamp);
         bool schedule = false;
         uint64_t scheduleStamp = stamp;
         {
@@ -123,7 +128,9 @@ public:
                 out.clear();
                 return false;
             }
-            if (async_->ready && async_->readyFirst == first && async_->readyCount == count) {
+            if (async_->ready && async_->readyWin.firstRow == win.firstRow &&
+                async_->readyWin.rowCount == win.rowCount && async_->readyWin.firstCol == win.firstCol &&
+                async_->readyWin.colCount == win.colCount) {
                 out = std::move(async_->readyBuffer);
                 stamp = async_->readyStamp;
                 async_->ready = false;
@@ -138,7 +145,7 @@ public:
             }
         }
         if (schedule) {
-            post_([self = this, state = async_, first, count, prevStamp = scheduleStamp]() {
+            post_([self = this, state = async_, win, prevStamp = scheduleStamp]() {
                 {
                     std::scoped_lock lock(state->mutex);
                     if (!state->alive) {
@@ -148,7 +155,7 @@ public:
                 }
                 std::vector<std::byte> local;
                 uint64_t nextStamp = prevStamp;
-                const bool ok = self->readBinaryWindowLocal(first, count, local, nextStamp);
+                const bool ok = self->readBinaryWindowLocal(win, local, nextStamp);
                 std::scoped_lock lock(state->mutex);
                 state->inFlight = false;
                 if (!state->alive) return;
@@ -158,8 +165,7 @@ public:
                 }
                 if (!local.empty()) {
                     state->ready = true;
-                    state->readyFirst = first;
-                    state->readyCount = count;
+                    state->readyWin = win;
                     state->readyStamp = nextStamp;
                     state->readyBuffer = std::move(local);
                 }
@@ -168,24 +174,35 @@ public:
         return true;
     }
 
-    bool readBinaryWindowLocal(size_t first, size_t count, std::vector<std::byte>& out, uint64_t& stamp) const {
+    bool readBinaryWindowLocal(Lattice::TableWindow win, std::vector<std::byte>& out, uint64_t& stamp) const {
         const auto fields = table_.fields();
+        const size_t totalCols = columns();
+        const size_t beginCol = std::min(totalCols, win.firstCol);
+        const size_t colCount = std::min(totalCols - beginCol, win.colCount);
+        const size_t endCol = beginCol + colCount;
+
         std::vector<Lattice::BinaryColumnType> colTypes;
-        colTypes.reserve(columns());
+        colTypes.reserve(colCount);
+        size_t scanCol = 0;
         for (const auto field : fields) {
             for (const auto& col : table_.schema(field).columns) {
-                const auto encoded = binaryColumnType(col.type);
-                if (!encoded) {
-                    out.clear();
-                    return false;
+                if (scanCol >= beginCol && scanCol < endCol) {
+                    if (!col.type.read) {
+                        colTypes.push_back(Lattice::BinaryColumnType::Null);
+                    } else if (col.type.binaryType == Lattice::BinaryColumnType::Null) {
+                        out.clear();
+                        return false;
+                    } else {
+                        colTypes.push_back(col.type.binaryType);
+                    }
                 }
-                colTypes.push_back(*encoded);
+                ++scanCol;
             }
         }
 
         const size_t total = rows();
-        const size_t begin = std::min(total, first);
-        const size_t end = begin + std::min(total - begin, count);
+        const size_t begin = std::min(total, win.firstRow);
+        const size_t end = begin + std::min(total - begin, win.rowCount);
         const size_t rowCount = end - begin;
 
         struct PartWindow {
@@ -217,12 +234,27 @@ public:
         mix(total);
         mix(begin);
         mix(rowCount);
-        mix(colTypes.size());
+        mix(totalCols);
+        mix(beginCol);
+        mix(colCount);
 
+        size_t fieldColOffset = 0;
         for (size_t fi = 0; fi < fields.size(); ++fi) {
             const auto field = fields[fi];
-            const bool anyReadable = std::ranges::any_of(
-                table_.schema(field).columns, [](const ColumnSchema& col) { return col.type.read != nullptr; });
+            const auto& declared = table_.schema(field).columns;
+            const size_t fieldCols = declared.size();
+            const size_t fieldEnd = fieldColOffset + fieldCols;
+            bool anyReadable = false;
+            if (fieldEnd > beginCol && fieldColOffset < endCol) {
+                const size_t cFrom = std::max(beginCol, fieldColOffset) - fieldColOffset;
+                const size_t cTo = std::min(endCol, fieldEnd) - fieldColOffset;
+                for (size_t c = cFrom; c < cTo; ++c)
+                    if (declared[c].type.read != nullptr) {
+                        anyReadable = true;
+                        break;
+                    }
+            }
+            fieldColOffset = fieldEnd;
             if (!anyReadable) continue;
             for (size_t wi = 0; wi < windows.size(); ++wi) {
                 auto& versions = const_cast<Data::Table&>(table_).field(field, windows[wi].part);
@@ -254,18 +286,21 @@ public:
         }
         stamp = nextStamp;
 
-        const size_t headerBytes = (16 + colTypes.size() + 7) & ~size_t{7};
-        out.assign(headerBytes, std::byte{0});
-        const uint32_t headerWords[4]{static_cast<uint32_t>(total), static_cast<uint32_t>(begin),
-                                      static_cast<uint32_t>(rowCount), static_cast<uint32_t>(colTypes.size())};
-        std::memcpy(out.data(), headerWords, sizeof(headerWords));
-        if (!colTypes.empty()) std::memcpy(out.data() + 16, colTypes.data(), colTypes.size());
+        Lattice::BinaryTableWriter writer(out);
+        writer.begin(total, begin, rowCount, totalCols, beginCol, colTypes);
 
         size_t colIndex = 0;
         for (size_t fi = 0; fi < fields.size(); ++fi) {
             const auto field = fields[fi];
             const auto& declared = table_.schema(field);
             const size_t fieldCols = declared.columns.size();
+            const size_t fieldEnd = colIndex + fieldCols;
+            if (fieldEnd <= beginCol || colIndex >= endCol) {
+                colIndex = fieldEnd;
+                continue;
+            }
+            const size_t cFrom = std::max(beginCol, colIndex) - colIndex;
+            const size_t cTo = std::min(endCol, fieldEnd) - colIndex;
 
             struct OpenedWindow {
                 PartWindow win;
@@ -273,9 +308,14 @@ public:
                 std::optional<Transfer::ReadLease> lease;
             };
             std::vector<OpenedWindow> opened;
-            const bool needField = rowCount > 0 && std::ranges::any_of(declared.columns, [](const ColumnSchema& c) {
-                                       return c.type.read != nullptr;
-                                   });
+            bool needField = false;
+            if (rowCount > 0) {
+                for (size_t c = cFrom; c < cTo; ++c)
+                    if (declared.columns[c].type.read != nullptr) {
+                        needField = true;
+                        break;
+                    }
+            }
             if (needField) {
                 opened.reserve(windows.size());
                 for (size_t wi = 0; wi < windows.size(); ++wi) {
@@ -288,8 +328,8 @@ public:
                 }
             }
 
-            for (size_t c = 0; c < fieldCols; ++c, ++colIndex) {
-                const auto kind = colTypes[colIndex];
+            for (size_t c = cFrom; c < cTo; ++c) {
+                const auto kind = colTypes[colIndex + c - beginCol];
                 if (kind == Lattice::BinaryColumnType::Null) continue;
                 if (kind == Lattice::BinaryColumnType::Utf8) {
                     const size_t colStart = out.size();
@@ -329,7 +369,7 @@ public:
                     continue;
                 }
 
-                const size_t elemSize = fixedByteSize(kind);
+                const size_t elemSize = declared.columns[c].type.size;
                 const size_t rawBytes = rowCount * elemSize;
                 const size_t alignedBytes = (rawBytes + 7) & ~size_t{7};
                 const size_t colStart = out.size();
@@ -343,6 +383,7 @@ public:
                                 item.view->element(c, item.win.from), copyCount * elemSize);
                 }
             }
+            colIndex = fieldEnd;
         }
         return true;
     }
@@ -372,10 +413,6 @@ public:
     }
 
 protected:
-    void* mutableElement(size_t column, size_t /*row*/) override {
-        throw Error("Column {} is not directly addressable", column);
-    }
-
     void writeElement(size_t index, size_t row, const void* value) override {
         const auto [field, localCol] = locateColumn(index);
         const auto [part, localRow] = locateRow(row);
@@ -405,32 +442,6 @@ protected:
     }
 
 private:
-    static std::optional<Lattice::BinaryColumnType> binaryColumnType(const Lattice::TableType& type) {
-        if (!type.read) return Lattice::BinaryColumnType::Null;
-        if (type.is<float>()) return Lattice::BinaryColumnType::F32;
-        if (type.is<double>()) return Lattice::BinaryColumnType::F64;
-        if (type.is<int32_t>()) return Lattice::BinaryColumnType::I32;
-        if (type.is<uint32_t>()) return Lattice::BinaryColumnType::U32;
-        if (type.is<int64_t>()) return Lattice::BinaryColumnType::I64;
-        if (type.is<bool>()) return Lattice::BinaryColumnType::Bool;
-        if (type.is<Data::Color>()) return Lattice::BinaryColumnType::Rgba8;
-        if (type.is<std::string>()) return Lattice::BinaryColumnType::Utf8;
-        return std::nullopt;
-    }
-
-    static size_t fixedByteSize(Lattice::BinaryColumnType kind) {
-        switch (kind) {
-        case Lattice::BinaryColumnType::F32:
-        case Lattice::BinaryColumnType::I32:
-        case Lattice::BinaryColumnType::U32:
-        case Lattice::BinaryColumnType::Rgba8: return 4;
-        case Lattice::BinaryColumnType::F64:
-        case Lattice::BinaryColumnType::I64: return 8;
-        case Lattice::BinaryColumnType::Bool: return 1;
-        default: return 0;
-        }
-    }
-
     std::pair<Data::Table::FieldId, size_t> locateColumn(size_t index) const {
         size_t offset = index;
         for (const auto field : table_.fields()) {
@@ -468,31 +479,40 @@ private:
         return delivery.read();
     }
 
-    void fillPartRows(size_t part, size_t partOffset, size_t from, size_t to, size_t windowStart,
-                      Lattice::Array& result) const {
+    void fillPartRows(size_t part, size_t partOffset, size_t from, size_t to, size_t windowStart, size_t beginCol,
+                      size_t endCol, Lattice::Array& result) const {
         size_t colOffset = 0;
         for (const auto field : table_.fields()) {
             const auto& declared = table_.schema(field);
             const size_t fieldCols = declared.columns.size();
-            const bool anyReadable =
-                std::ranges::any_of(declared.columns, [](const ColumnSchema& col) { return col.type.read != nullptr; });
-            if (anyReadable) {
-                auto& versions = const_cast<Data::Table&>(table_).field(field, part);
-                if (const auto latest = versions.source().latest()) {
-                    const auto lease = deliver(versions, *latest);
-                    const auto schema = findSchema(field, lease);
-                    const auto view = Cpu::columns(lease, *schema);
-                    const size_t rowEnd = std::min(to, view.rows());
-                    for (size_t c = 0; c < fieldCols; ++c) {
-                        const auto readFn = declared.columns[c].type.read;
-                        if (!readFn) continue;
-                        for (size_t r = from; r < rowEnd; ++r)
-                            std::get<Lattice::ArrayPtr>(result[partOffset + r - windowStart])->at(colOffset + c) =
-                                readFn(view.element(c, r));
+            const size_t fieldEnd = colOffset + fieldCols;
+            if (fieldEnd > beginCol && colOffset < endCol) {
+                const size_t cFrom = std::max(beginCol, colOffset) - colOffset;
+                const size_t cTo = std::min(endCol, fieldEnd) - colOffset;
+                bool anyReadable = false;
+                for (size_t c = cFrom; c < cTo; ++c)
+                    if (declared.columns[c].type.read != nullptr) {
+                        anyReadable = true;
+                        break;
+                    }
+                if (anyReadable) {
+                    auto& versions = const_cast<Data::Table&>(table_).field(field, part);
+                    if (const auto latest = versions.source().latest()) {
+                        const auto lease = deliver(versions, *latest);
+                        const auto schema = findSchema(field, lease);
+                        const auto view = Cpu::columns(lease, *schema);
+                        const size_t rowEnd = std::min(to, view.rows());
+                        for (size_t c = cFrom; c < cTo; ++c) {
+                            const auto readFn = declared.columns[c].type.read;
+                            if (!readFn) continue;
+                            for (size_t r = from; r < rowEnd; ++r)
+                                std::get<Lattice::ArrayPtr>(result[partOffset + r - windowStart])
+                                    ->at(colOffset + c - beginCol) = readFn(view.element(c, r));
+                        }
                     }
                 }
             }
-            colOffset += fieldCols;
+            colOffset = fieldEnd;
         }
     }
 
@@ -550,8 +570,7 @@ private:
         bool inFlight = false;
         bool ready = false;
         bool supported = true;
-        size_t readyFirst = 0;
-        size_t readyCount = 0;
+        Lattice::TableWindow readyWin{};
         uint64_t readyStamp = 0;
         std::vector<std::byte> readyBuffer;
     };

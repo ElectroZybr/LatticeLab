@@ -17,14 +17,16 @@ extern "C" constinit const Lattice::Package lattice_package{
 };
 
 // The branch object is the shared IO over its parsers.
-extern "C" void compose(NodeBuild root) {
+extern "C" void compose(Lattice::NodeBuild root) {
     root.emplace<YamlParser, ParserAPI>("yaml");
     root.emplace<TomlParser, ParserAPI>("toml");
     root.emplace<TsvParser, ParserAPI>("tsv");
     root.emplace<JsonParser, ParserAPI>("json");
     // Parsers are assigned by configure: they follow the children of the branch.
-    root.constructShared<IOSubsystem, Lattice::DocumentIO>();
+    root.construct<IOSubsystem, Lattice::DocumentIO>().share();
 }
 
 // The IO reads with the parsers currently below the branch.
-extern "C" void configure(NodeConfigure root) { root.self<IOSubsystem>()->setParsers(root.children<ParserAPI>()); }
+extern "C" void configure(Lattice::NodeConfigure root) {
+    root.self<IOSubsystem>()->setParsers(root.children<ParserAPI>());
+}

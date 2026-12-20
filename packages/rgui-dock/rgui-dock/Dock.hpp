@@ -24,7 +24,7 @@ public:
     bool opaquePanels = true;
     std::function<void(Panel&)> transfer;
 
-    explicit Dock(ExportsView exports = {}) : exports_(exports) {}
+    explicit Dock(Lattice::ExportsView exports = {}) : exports_(exports) {}
     ~Dock() override;
 
     Dock(const Dock&) = delete;
@@ -94,7 +94,7 @@ private:
     void onPointerMove(float mouseX, float mouseY);
     void onPointerUp();
 
-    ExportsView exports_;
+    Lattice::ExportsView exports_;
     std::vector<Group*> groups_;
     Group* activeGroup_ = nullptr;
     Rgui::PanelHost* host_ = nullptr;

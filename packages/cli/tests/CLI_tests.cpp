@@ -103,7 +103,7 @@ TEST(CLI_resolvesTreePaths, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         auto folder = root.branch("folder");
         auto component = folder.emplace<PathComponent>("one");
         const TreeView tree = root.tree();
@@ -130,14 +130,14 @@ TEST(CLI_servesScriptedTerminal, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         root.branch("folder");
         auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
         terminal->lines = {"cd folder", "ls", "nope", "cd missing"};
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
         cli->setTerminals({terminal.get()});
-        cli.globalAction("ls", &Console::CLI::showList);
-        cli.globalAction("cd", &Console::CLI::changeDirectory, {"path"});
+        cli.action("ls", &Console::CLI::showList).global();
+        cli.action("cd", &Console::CLI::changeDirectory, {"path"}).global();
         REQUIRE((!terminal->path.empty()), "initial path is set");
 
         cli->theme().style(cli->theme().find("err")) = TextStyle::rgb(0x336688);
@@ -160,7 +160,7 @@ TEST(CLI_terminalsChangeWhileServing, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         auto first = root.emplace<ScriptTerminal, Console::Terminal>("first");
         auto second = root.emplace<ScriptTerminal, Console::Terminal>("second");
         first->keepOpen = true;
@@ -246,7 +246,7 @@ TEST(CLI_chainsCommandsAndAddressesByIdOrName, Lattice::Fixture) {
                            std::format("missing && #{} 9; Gain:second/#{} 4", id, id), "nope; cd Gain:second && cd .."};
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
         cli->setTerminals({terminal.get()});
-        cli.globalAction("cd", &Console::CLI::changeDirectory, {"path"});
+        cli.action("cd", &Console::CLI::changeDirectory, {"path"}).global();
         cli->run([&] { cli->processCommands(); });
         REQUIRE((first->value == 3), "a node path by name and by id address the same param");
         REQUIRE((second->value == 4), "&& skips after a failure, ; continues");
@@ -267,8 +267,8 @@ TEST(CLI_findsInTreeAndExports, Lattice::Fixture) {
         terminal->lines = {"tree NEEDLE", "exports lev", "tree | grep hay | count; nope | grep x && tree"};
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
         cli->setTerminals({terminal.get()});
-        cli.globalAction("tree", &Console::CLI::showTree, {"pattern"});
-        cli.globalAction("exports", &Console::CLI::showExports, {"pattern"});
+        cli.action("tree", &Console::CLI::showTree, {"pattern"}).global();
+        cli.action("exports", &Console::CLI::showExports, {"pattern"}).global();
         cli->run([&] { cli->processCommands(); });
         const auto& out = terminal->output;
         const size_t exportsAt = out.find("Root", out.find("Root") + 1);
@@ -302,7 +302,7 @@ TEST(CLI_helpNamesActionArguments, Lattice::Fixture) {
     const auto rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
     NodeBuild root{rootId, runtime.nodes};
     // `err` is a style of the theme: the name must stay text.
-    root.action<std::string, std::optional<int64_t>>("move", [](std::string, std::optional<int64_t>) {}, {"err", "by"});
+    root.action("move", [](std::string, std::optional<int64_t>) {}, {"err", "by"});
     Console::CLI cli{root.exports(), root.tree(), root.statuses(), rootId};
     ActionContext context{rootId};
     cli.showHelp(context);
@@ -316,8 +316,8 @@ TEST(CLI_helpShowsAmbiguousExports, Lattice::Fixture) {
     const auto rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
     NodeBuild root{rootId, runtime.nodes};
     // Two nodes export the global `mark`: the name has no single owner.
-    root.branch("a").globalAction("mark", [] {});
-    root.branch("b").globalAction("mark", [] {});
+    root.branch("a").action("mark", [] {}).global();
+    root.branch("b").action("mark", [] {}).global();
     Console::CLI cli{root.exports(), root.tree(), root.statuses(), rootId};
     ActionContext context{rootId};
     cli.showHelp(context);
@@ -329,8 +329,8 @@ TEST(CLI_helpHidesAmbiguousObjectsWithoutChoice, Lattice::Fixture) {
     Context runtime;
     const auto rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
     NodeBuild root{rootId, runtime.nodes};
-    root.branch("a").emplaceShared<Vessel>("vessel"); // shared: candidates of the root, no choice there
-    root.branch("b").emplaceShared<Vessel>("vessel");
+    root.branch("a").emplace<Vessel>("vessel").share(); // shared: candidates of the root, no choice there
+    root.branch("b").emplace<Vessel>("vessel").share();
     Console::CLI cli{root.exports(), root.tree(), root.statuses(), rootId};
     ActionContext context{rootId};
     cli.showHelp(context);
@@ -367,7 +367,7 @@ TEST(CLI_completesFromTreeAndExports, Lattice::Fixture) {
         auto vessel = root.branch("outer").emplace<Vessel>("vessel");
         vessel.param("mode", &Vessel::mode).choices({"fast", "exact"});
         vessel.param("shape", &Vessel::shape);
-        root.globalAction("mark", [] {});
+        root.action("mark", [] {}).global();
         Console::CommandDispatcher commands;
         commands.setExports(root.exports());
         commands.setTree(root.tree());
@@ -398,12 +398,12 @@ TEST(CLI_showsRefusalsAndRules, Lattice::Fixture) {
         NodeBuild root{rootId, runtime.nodes};
         auto vessel = root.emplace<Vessel>("vessel");
         const ExportId dt = vessel.param("dt", &Vessel::dt).range(1e-6f, 0.1f);
-        const ExportId shape = vessel.param("shape", &Vessel::shape, &Vessel::setShape);
+        const ExportId shape = vessel.param("shape", &Vessel::shape).setter(&Vessel::setShape);
         auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
         terminal->lines = {std::format("#{} 5", dt), std::format("#{} box(?)", shape), std::format("#{} 0.05", dt),
                            "exports"};
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
-        cli.globalAction("exports", &Console::CLI::showExports, {"pattern"});
+        cli.action("exports", &Console::CLI::showExports, {"pattern"}).global();
         cli->setTerminals({terminal.get()});
         cli->run([&] { cli->processCommands(); });
         const auto& out = terminal->output;
@@ -432,14 +432,15 @@ struct FastBackend final : Backend {
 
 auto composeSlow(NodeBuild& slot) { return slot.construct<SlowBackend, Backend>(); }
 auto composeFast(NodeBuild& slot) { return slot.construct<FastBackend, Backend>(); }
-struct BackendUser {
-    explicit BackendUser(Backend& backend) : backend(backend) {}
-    Backend& backend;
-};
+struct BackendUser { Backend* backend = nullptr; };
 
-void composePendingRun(NodeBuild root) {
-    auto backend = root.addSlot<Backend>("backend");
-    root.emplace<BackendUser>("user", backend.ref());
+void composePendingRun(Lattice::NodeBuild root) {
+    root.addSlot<Backend>("backend");
+    root.emplace<BackendUser>("user");
+}
+
+void configurePendingRun(Lattice::NodeConfigure root) {
+    if (auto* user = root.find<BackendUser>("user")) user->backend = root.find<Backend>("backend");
 }
 
 TEST(CLI_makesPendingChoices, Lattice::Fixture) {
@@ -448,18 +449,20 @@ TEST(CLI_makesPendingChoices, Lattice::Fixture) {
     runtime.blueprints.addImplementation(implementation<Backend, composeSlow>("Slow"), "Test");
     runtime.blueprints.addImplementation(implementation<Backend, composeFast>("Fast"), "Test");
     const auto branch = runtime.nodes.builder.add(
-        rootId, runtime.blueprints.addComposition("PendingRun", composePendingRun), "pending");
+        rootId, runtime.blueprints.addComposition("PendingRun", composePendingRun, configurePendingRun), "pending");
     {
-        NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
-        const auto choice = root.exports().pending().front().param;
+        const auto choice = root.exports().find(branch, "backend");
+        REQUIRE(choice != InvalidExportId, "slot exposes choice param");
         terminal->lines = {std::format("#{} Fast", choice)};
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
         cli->setTerminals({terminal.get()});
         cli->run([&] { cli->processCommands(); });
         runtime.nodes.ops.maintain();
-        REQUIRE((NodeBuild{branch, runtime.nodes}.require<BackendUser>("user")->backend.kind() == 2),
-                "the CLI choice built the branch");
+        auto* user = Lattice::NodeBuild{branch, runtime.nodes}.require<BackendUser>("user").get();
+        REQUIRE((user && user->backend && user->backend->kind() == 2),
+                "the CLI choice filled the slot and configured the branch");
     }
     runtime.nodes.ops.destroyBranch(rootId);
 }
@@ -522,11 +525,11 @@ TEST(CLI_commandsRunOnHostAndSurviveErrors, Lattice::Fixture) {
     auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
     cli->setTerminals({terminal.get()});
     cli.onMaintain(&Console::CLI::processCommands);
-    cli.globalAction("cd", &Console::CLI::changeDirectory, {"path"});
+    cli.action("cd", &Console::CLI::changeDirectory, {"path"}).global();
     const auto host = std::this_thread::get_id();
     std::thread::id executed;
-    root.globalAction("fail", [] { throw std::runtime_error("expected failure"); });
-    root.globalAction("mark", [&] { executed = std::this_thread::get_id(); });
+    root.action("fail", [] { throw std::runtime_error("expected failure"); }).global();
+    root.action("mark", [&] { executed = std::this_thread::get_id(); }).global();
     {
         RunningCLI worker{*cli};
         waitFor([&] { return terminal->attached(); }, "terminal did not attach");
@@ -550,7 +553,7 @@ TEST(CLI_removingTerminalCancelsRequestsAndStopDoesNotWait, Lattice::Fixture) {
     const auto id = runtime.nodes.factory.folder(InvalidNodeId, "Root");
     NodeBuild root{id, runtime.nodes};
     int calls = 0;
-    root.globalAction("mark", [&] { ++calls; });
+    root.action("mark", [&] { ++calls; }).global();
     auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
     terminal->lines = {"mark"};
     terminal->keepOpen = true;
@@ -619,7 +622,7 @@ TEST(CLI_forwardsSessionUntilExit, Lattice::Fixture) {
         Context runtime;
         const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
         {
-            ::NodeBuild root{rootId, runtime.nodes};
+            Lattice::NodeBuild root{rootId, runtime.nodes};
             auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
             terminal->lines = {"session nobody", "session beta", "ls"};
             if (exits) terminal->lines.push_back("exit");
@@ -627,9 +630,10 @@ TEST(CLI_forwardsSessionUntilExit, Lattice::Fixture) {
             ScriptRemotes remotes;
             remotes.shows.push_back({.kind = Console::RemoteOutput::Kind::Path, .text = "/Nodes"});
             cli->setTerminals({terminal.get()});
-            root.globalAction<std::string>(
-                "session", [&](ActionContext& context, std::string node) { cli->openSession(context, remotes, node); },
-                {"node"});
+            root.action("session",
+                        [&](ActionContext& context, std::string node) { cli->openSession(context, remotes, node); },
+                        {"node"})
+                .global();
             cli->run([&] { cli->processCommands(); });
 
             REQUIRE((terminal->output.find("No node 'nobody'") != std::string::npos), "an unknown node is named");
@@ -648,14 +652,15 @@ TEST(CLI_sessionOpensOnlyForATerminal, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
         terminal->lines = {"session beta; session beta", "exit"};
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
         ScriptRemotes remotes;
-        root.globalAction<std::string>(
-            "session", [&](ActionContext& context, std::string node) { cli->openSession(context, remotes, node); },
-            {"node"});
+        root.action("session",
+                    [&](ActionContext& context, std::string node) { cli->openSession(context, remotes, node); },
+                    {"node"})
+            .global();
         ActionContext context{rootId};
         bool refused = false;
         try {
@@ -683,7 +688,7 @@ TEST(CLI_watchesTheJobAnActionStarted, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         auto work = std::make_shared<Work>();
         Async::CompletionSource finished;
         auto starter = root.emplace<Starter>("starter", Starter{Async::Job{finished.completion(), work}});
@@ -693,7 +698,7 @@ TEST(CLI_watchesTheJobAnActionStarted, Lattice::Fixture) {
         terminal->keepOpen = true;
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
         cli->setTerminals({terminal.get()});
-        cli.globalAction("ls", &Console::CLI::showList);
+        cli.action("ls", &Console::CLI::showList).global();
         const auto started = std::chrono::steady_clock::now();
         cli->run([&] {
             cli->processCommands();
@@ -743,7 +748,7 @@ TEST(CLI_formatsPackageListAndInfo, Lattice::Fixture) {
     packages.loadCandidates();
     {
         PackageHost host(runtime.nodes, packages, rootId);
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         auto terminal = root.emplace<ScriptTerminal, Console::Terminal>("script");
         terminal->lines = {"/Packages/list", "/Packages/info Beta", "/Packages/list | grep Alpha"};
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
@@ -803,14 +808,14 @@ TEST(CLI_attachServerServesIndependentClients, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         auto folder = root.branch("folder");
         auto keys = root.emplace<Console::KeyBindings, Lattice::Table>("keys");
         auto t1 = root.emplace<Console::StreamTerminal, Console::Terminal>("s1", keys, std::move(accepted[0]));
         auto t2 = root.emplace<Console::StreamTerminal, Console::Terminal>("s2", keys, std::move(accepted[1]));
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
-        cli.globalAction("ls", &Console::CLI::showList);
-        cli.globalAction("cd", &Console::CLI::changeDirectory, {"path"});
+        cli.action("ls", &Console::CLI::showList).global();
+        cli.action("cd", &Console::CLI::changeDirectory, {"path"}).global();
         cli->setStayOpen(true);
         cli->setTerminals({t1.get(), t2.get()});
         cli.onMaintain(&Console::CLI::processCommands);
@@ -898,7 +903,7 @@ TEST(CLI_VtTerminalEmitsOscTitleOnAttachAndPathChange, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         auto keys = root.emplace<Console::KeyBindings, Lattice::Table>("keys");
         auto channel = std::make_unique<FakeChannel>();
         auto* raw = channel.get();

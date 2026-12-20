@@ -6,10 +6,11 @@
 #include <iostream>
 #include <iterator>
 #include <Lattice/Composition.hpp>
-#include <Lattice/kernel/BasicTable.hpp>
 #include <Lattice/kernel/Context.hpp>
+#include <Lattice/kernel/FileExports.hpp>
 #include <Lattice/kernel/ObjectBlueprint.hpp>
 #include <Lattice/kernel/PackageManager.hpp>
+#include <lattice-tools/BasicTable.hpp>
 #include <lattice-tools/FileSet.hpp>
 #include <lattice-tools/FileVariants.hpp>
 #include <serialization/Autosave.hpp>
@@ -70,14 +71,14 @@ auto composeFast(NodeBuild& slot) {
     return backend;
 }
 void composeSlotRun(NodeBuild root) { root.addSlot<Backend>("backend"); }
-struct BackendUser {
-    explicit BackendUser(Backend& backend) : backend(backend) {}
-    Backend& backend;
-};
+struct BackendUser { Backend* backend = nullptr; };
 
 void composePendingRun(NodeBuild root) {
-    auto backend = root.addSlot<Backend>("backend");
-    root.emplace<BackendUser>("user", backend.ref());
+    root.addSlot<Backend>("backend");
+    root.emplace<BackendUser>("user");
+}
+void configurePendingRun(NodeConfigure root) {
+    if (auto* user = root.find<BackendUser>("user")) user->backend = root.find<Backend>("backend");
 }
 template<class F>
 void rejects(F&& action) {
@@ -112,11 +113,12 @@ struct SerializerFixture {
     NodeId serBranch = InvalidNodeId;
     DocumentIO* io = nullptr;
     std::filesystem::path directory;
-    explicit SerializerFixture(const std::filesystem::path& project) {
+    explicit SerializerFixture(const std::filesystem::path& project, bool attachPackages = false) {
         packages.scanDirectory(project / "packages/stdio");
         packages.scanDirectory(project / "packages/serialization");
         packages.checkCandidates();
         REQUIRE((packages.loadCandidates() == 2), "Failed to load the real StdIo and Serialization packages");
+        if (attachPackages) runtime.nodes.packages = &packages;
         runtime.blueprints.addComposition("TestRun", composeRun);
         root = runtime.nodes.factory.folder(InvalidNodeId, "root");
         ioBranch = runtime.nodes.builder.add(root, runtime.blueprints.resolve("StdIo"), "io-package");
@@ -650,14 +652,14 @@ TEST(Serialization_pendingChoice, Lattice::Fixture) {
     auto& nodes = f.runtime.nodes;
     nodes.blueprints.addImplementation(implementation<Backend, composeSlow>("Slow"), "Test");
     nodes.blueprints.addImplementation(implementation<Backend, composeFast>("Fast"), "Test");
-    nodes.blueprints.addComposition("PendingRun", composePendingRun);
+    nodes.blueprints.addComposition("PendingRun", composePendingRun, configurePendingRun);
     f.load(tree(Object{{"PendingRun", Object{{"pending", Object{{"backend", "Fast"}}}}}}));
     REQUIRE((f.warnings().empty()), "A choice for a pending branch is not a skipped key");
     nodes.ops.maintain();
     const auto branch = nodes.registry.find("pending", f.root, nodes.blueprints.resolve("PendingRun"));
     REQUIRE((branch != InvalidNodeId), "Pending branch is missing");
-    REQUIRE((NodeBuild{branch, nodes}.require<BackendUser>("user")->backend.kind() == 2),
-            "The loaded choice built the branch");
+    auto user = NodeBuild{branch, nodes}.require<BackendUser>("user");
+    REQUIRE((user->backend != nullptr && user->backend->kind() == 2), "The loaded choice built the branch");
     f.action("save");
     auto saved = f.io->read(f.directory / "config.yaml");
     const auto& run =
@@ -1348,7 +1350,7 @@ struct Elements final : Memory, Data::Rows {
     ~Elements() { table().close(); }
 };
 
-void composeTableRun(NodeBuild root) { root.emplace<Elements, Data::Rows, Table>("data"); }
+void composeTableRun(NodeBuild root) { root.emplace<Elements, Data::Rows>("data").table(); }
 }
 
 // `Elements = "file.tsv"`, a list of files, or the rows in place; the user layer keeps the path.
@@ -1701,20 +1703,20 @@ TEST(Serialization_saveConfigMultipleFileVariantsAndAggregatedModified, Lattice:
 namespace {
 
 void composeExportedTableRun(NodeBuild root) {
-    auto data = root.emplace<Elements, Data::Rows, Table>("data");
-    Lattice::exportTable(data);
+    auto data = root.emplace<Elements, Data::Rows>("data");
+    data.table();
 }
 
 void composePlainBasicTableRun(NodeBuild root) {
-    auto data = root.emplace<Lattice::BasicTable, Table>("data");
-    data->addColumn<std::string>("tag");
-    data->addColumn<int32_t>("weight");
-    data->addRows(2);
-    data->set(0, 0, Value{"dup"});
-    data->set(1, 0, Value{int64_t{10}});
-    data->set(0, 1, Value{"dup"});
-    data->set(1, 1, Value{int64_t{20}});
-    Lattice::exportTable(data);
+    auto data = root.emplace<Lattice::BasicTable>("data");
+    data.ref()->addColumn<std::string>("tag");
+    data.ref()->addColumn<int32_t>("weight");
+    data.ref()->addRows(2);
+    data.ref()->set(0, 0, Value{"dup"});
+    data.ref()->set(1, 0, Value{int64_t{10}});
+    data.ref()->set(0, 1, Value{"dup"});
+    data.ref()->set(1, 1, Value{int64_t{20}});
+    data.table();
 }
 
 } // namespace
@@ -1735,12 +1737,8 @@ TEST(Serialization_tableOverridesSaveReloadAndRevertRow, Lattice::Fixture) {
     REQUIRE(data->rows() == 2);
 
     auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
-    const auto setExport = nodes.exports.find(dataId, "set");
-    REQUIRE(setExport != InvalidExportId);
     const auto setCell = [&](int64_t row, const std::string& col, Value val) {
-        ActionContext ctx{dataId};
-        const std::vector<Value> args{Value{row}, Value{col}, std::move(val)};
-        nodes.exports.invoke(setExport, ctx, args);
+        nodes.exports.setTableCell(dataId, size_t(row), col, val);
     };
 
     // 1. Edit cells -> overrides().tables & modified, and saved YAML has only edited cells by configured key.
@@ -1846,10 +1844,7 @@ TEST(Serialization_tableUnappliedPreservedAndIndexKeyFallback, Lattice::Fixture)
 
     auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
     // Duplicate col 0 values in PlainTableRun -> saved as "#1".
-    const auto plainSet = nodes.exports.find(plainDataId, "set");
-    ActionContext ctx{plainDataId};
-    const std::vector<Value> args{Value{int64_t{1}}, Value{"weight"}, Value{int64_t{77}}};
-    nodes.exports.invoke(plainSet, ctx, args);
+    nodes.exports.setTableCell(plainDataId, 1, "weight", Value{int64_t{77}});
 
     serializer.save(userYaml.string());
     const auto resaved = f.io->read(userYaml);
@@ -1870,14 +1865,14 @@ TEST(Serialization_tableWithFileVariantsDefersAndClearsOnSwitch, Lattice::Fixtur
     const std::filesystem::path project = LAB_ROOT;
     SerializerFixture f(project);
     auto& nodes = f.runtime.nodes;
-    auto panel = NodeBuild{f.root, nodes}.emplace<Lattice::BasicTable, Table>("Panel");
-    panel->addColumn<std::string>("verb");
-    panel->addColumn<std::string>("triggers");
-    Lattice::exportTable(panel);
+    auto panel = NodeBuild{f.root, nodes}.emplace<Lattice::BasicTable>("Panel");
+    panel.ref()->addColumn<std::string>("verb");
+    panel.ref()->addColumn<std::string>("triggers");
+    panel.table();
     const auto* io = f.io;
     auto bindsNode = NodeBuild{f.root, nodes}.emplace<FileVariants>(
         "binds", std::vector<std::string>{".toml"},
-        [io, table = panel.get()](const std::filesystem::path& file) -> ParamResult {
+        [io, table = panel.ref().get()](const std::filesystem::path& file) -> ParamResult {
             const auto doc = io->read(file);
             table->resize(0);
             const auto& rows = doc.root().at("rows").require<Array>();
@@ -1889,7 +1884,7 @@ TEST(Serialization_tableWithFileVariantsDefersAndClearsOnSwitch, Lattice::Fixtur
             }
             return {};
         },
-        FileVariants::Editing{[table = panel.get()] {
+        FileVariants::Editing{[table = panel.ref().get()] {
                                   Array rows;
                                   for (size_t i = 0; i < table->rows(); ++i)
                                       rows.push_back(Array{table->cell(0, i), table->cell(1, i)});
@@ -2018,7 +2013,7 @@ TEST(Serialization_fileSet, Lattice::Fixture) {
     CHECK(rExports.value(rExports.find(restoredSnippets, "alpha")).get<bool>() == true);
 }
 
-TEST(Serialization_ignoresAdapterTableWithoutBlueprint, Lattice::Fixture) {
+TEST(Serialization_tracksBoundAdapterTable, Lattice::Fixture) {
     SerializerFixture f(LAB_ROOT);
     auto& nodes = f.runtime.nodes;
     struct StateOwner { int tag = 0; };
@@ -2026,19 +2021,15 @@ TEST(Serialization_ignoresAdapterTableWithoutBlueprint, Lattice::Fixture) {
     backing->addColumn<float>("x");
     backing->addRows(2);
     auto stateNode = NodeBuild{f.root, nodes}.emplace<StateOwner>("atoms");
-    Lattice::exportTable(stateNode, backing);
+    stateNode.table(backing);
 
     loadProject(f, LAB_ROOT);
-    const auto setExport = nodes.exports.find(stateNode.id(), "set");
-    REQUIRE(setExport != InvalidExportId);
-    ActionContext ctx{stateNode.id()};
-    const std::vector<Value> args{Value{int64_t{0}}, Value{"x"}, Value{3.5}};
-    nodes.exports.invoke(setExport, ctx, args);
+    nodes.exports.setTableCell(stateNode.id(), 0, "x", Value{3.5});
 
     auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
     CHECK(backing->cell(0, 0).get<double>() == 3.5);
-    CHECK(serializer.overrides().at("tables").require<Object>().empty());
-    CHECK(serializer.overrides().at("modified").require<Object>().empty());
+    CHECK(serializer.overrides().at("tables").require<Object>().contains(std::to_string(stateNode.id())));
+    CHECK(serializer.overrides().at("modified").require<Object>().contains(std::to_string(stateNode.id())));
 }
 
 TEST(Serialization_bootProfileAndOverrideValue, Lattice::Fixture) {
@@ -2187,7 +2178,7 @@ TEST(Serialization_dynamicAliases, Lattice::Fixture) {
     auto strict = NodeBuild{run, nodes}.branch("strict");
 
     int invoked = 0;
-    NodeBuild{run, nodes}.action<int64_t>("bump", [&](ActionContext&, int64_t n) { invoked += int(n); }, {"n"});
+    NodeBuild{run, nodes}.action("bump", [&](ActionContext&, int64_t n) { invoked += int(n); }, {"n"});
 
     f.load(tree(Object{
         {"TestRun",
@@ -2231,8 +2222,8 @@ TEST(Serialization_dynamicAliases, Lattice::Fixture) {
     auto reloadedMenu = NodeBuild{reloadedRun, reloadedNodes}.branch("menu");
     reloadedMenu.allowAliases();
     int reloadedInvoked = 0;
-    NodeBuild{reloadedRun, reloadedNodes}.action<int64_t>(
-        "bump", [&](ActionContext&, int64_t n) { reloadedInvoked += int(n); }, {"n"});
+    NodeBuild{reloadedRun, reloadedNodes}.action("bump", [&](ActionContext&, int64_t n) { reloadedInvoked += int(n); },
+                                                 {"n"});
 
     reloaded.action("load", savedPath.string());
     REQUIRE(reloaded.warnings().empty());
@@ -2389,9 +2380,8 @@ Lattice:
 
 TEST(Serialization_hotEnableBuildsDeclaredBranchAndAppliesSavedConfig, Lattice::Fixture) {
     const std::filesystem::path project = LAB_ROOT;
-    SerializerFixture f(project);
+    SerializerFixture f(project, true);
     auto& nodes = f.runtime.nodes;
-    nodes.packages = &f.packages;
     const auto previousCwd = std::filesystem::current_path();
     struct RestoreCwd {
         std::filesystem::path path;
@@ -2449,9 +2439,8 @@ Lattice:
 
 TEST(Serialization_bootAutoStartWithoutStartupSection, Lattice::Fixture) {
     const std::filesystem::path project = LAB_ROOT;
-    SerializerFixture f(project);
+    SerializerFixture f(project, true);
     auto& nodes = f.runtime.nodes;
-    nodes.packages = &f.packages;
     const auto previousCwd = std::filesystem::current_path();
     struct RestoreCwd {
         std::filesystem::path path;

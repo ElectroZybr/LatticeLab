@@ -88,7 +88,7 @@ struct MockWorld {
 
     MockWorld() {
         rootId = lctx.nodes.factory.folder(Lattice::InvalidNodeId, "root");
-        ::NodeBuild root{rootId, lctx.nodes};
+        Lattice::NodeBuild root{rootId, lctx.nodes};
         auto p = root.emplace<MockModel>("Test");
         p->flag = model.flag;
         p->mode = model.mode;
@@ -109,59 +109,56 @@ struct MockWorld {
         auto sys = uBranch.emplace<MockModel>("system");
         sys.param("length", &MockModel::lengthDisplay);
         auto* sysPtr = sys.get();
-        u.action<int64_t>("describe",
-                          [sysPtr](MockModel&, Lattice::ActionContext& ctx, int64_t id) {
-                              Lattice::Object obj;
-                              if (id == 1) {
-                                  obj["symbol"] = Lattice::Value{"m"};
-                                  obj["displayBase"] = Lattice::Value{"m"};
-                                  obj["displayPrefix"] = Lattice::Value{sysPtr->lengthDisplay == "mm" ? "m" : ""};
-                              } else {
-                                  obj["unknown"] = Lattice::Value{true};
-                              }
-                              ctx.emit(Lattice::Value{std::move(obj)});
-                          },
-                          {"id"});
-        u.action<std::string>("resolve",
-                              [](MockModel&, Lattice::ActionContext& ctx, const std::string& expr) {
-                                  ctx.emit(Lattice::Value{expr == "m" ? int64_t(1) : int64_t(0)});
-                              },
-                              {"expr"});
-        u.action<int64_t, int64_t>(
-            "divide",
-            [](MockModel&, Lattice::ActionContext& ctx, int64_t n, int64_t d) { ctx.emit(Lattice::Value{n + d}); },
-            {"n", "d"});
-        u.action<double, std::string, std::string>(
-            "convert",
-            [](MockModel&, Lattice::ActionContext& ctx, double v, const std::string& from, const std::string& to) {
-                auto factor = [](std::string_view u) {
-                    if (u == "mm") return 0.001;
-                    if (u == "cm") return 0.01;
-                    return 1.0;
-                };
-                if (from != "m" && from != "mm" && from != "cm") throw std::runtime_error("bad unit");
-                if (to != "m" && to != "mm" && to != "cm") throw std::runtime_error("bad unit");
-                ctx.emit(Lattice::Value{v * factor(from) / factor(to)});
-            },
-            {"v", "from", "to"});
+        u.action("describe",
+                 [sysPtr](MockModel&, Lattice::ActionContext& ctx, int64_t id) {
+                     Lattice::Object obj;
+                     if (id == 1) {
+                         obj["symbol"] = Lattice::Value{"m"};
+                         obj["displayBase"] = Lattice::Value{"m"};
+                         obj["displayPrefix"] = Lattice::Value{sysPtr->lengthDisplay == "mm" ? "m" : ""};
+                     } else {
+                         obj["unknown"] = Lattice::Value{true};
+                     }
+                     ctx.emit(Lattice::Value{std::move(obj)});
+                 },
+                 {"id"});
+        u.action("resolve",
+                 [](MockModel&, Lattice::ActionContext& ctx, const std::string& expr) {
+                     ctx.emit(Lattice::Value{expr == "m" ? int64_t(1) : int64_t(0)});
+                 },
+                 {"expr"});
+        u.action("divide",
+                 [](MockModel&, Lattice::ActionContext& ctx, int64_t n, int64_t d) { ctx.emit(Lattice::Value{n + d}); },
+                 {"n", "d"});
+        u.action("convert",
+                 [](MockModel&, Lattice::ActionContext& ctx, double v, const std::string& from, const std::string& to) {
+                     auto factor = [](std::string_view u) {
+                         if (u == "mm") return 0.001;
+                         if (u == "cm") return 0.01;
+                         return 1.0;
+                     };
+                     if (from != "m" && from != "mm" && from != "cm") throw std::runtime_error("bad unit");
+                     if (to != "m" && to != "mm" && to != "cm") throw std::runtime_error("bad unit");
+                     ctx.emit(Lattice::Value{v * factor(from) / factor(to)});
+                 },
+                 {"v", "from", "to"});
 
         auto ps = root.emplace<MockModel>("ParamSettings");
-        ps.action<std::string, std::optional<bool>>(
-            "resolve",
-            [](MockModel&, Lattice::ActionContext& ctx, const std::string&, std::optional<bool>) {
-                Lattice::Object obj;
-                obj["step"] = Lattice::Value{0.5};
-                obj["sensitivity"] = Lattice::Value{0.1};
-                obj["relativeSensitivity"] = Lattice::Value{false};
-                obj["scale"] = Lattice::Value{std::string("log")};
-                obj["min"] = Lattice::Value{1.0};
-                obj["max"] = Lattice::Value{1000.0};
-                ctx.emit(Lattice::Value{std::move(obj)});
-            },
-            {"path", "create"});
+        ps.action("resolve",
+                  [](MockModel&, Lattice::ActionContext& ctx, const std::string&, std::optional<bool>) {
+                      Lattice::Object obj;
+                      obj["step"] = Lattice::Value{0.5};
+                      obj["sensitivity"] = Lattice::Value{0.1};
+                      obj["relativeSensitivity"] = Lattice::Value{false};
+                      obj["scale"] = Lattice::Value{std::string("log")};
+                      obj["min"] = Lattice::Value{1.0};
+                      obj["max"] = Lattice::Value{1000.0};
+                      ctx.emit(Lattice::Value{std::move(obj)});
+                  },
+                  {"path", "create"});
     }
     ~MockWorld() { lctx.nodes.ops.destroyBranch(rootId); }
-    ExportsView exports() { return ExportsView{lctx.nodes}; }
+    Lattice::ExportsView exports() { return Lattice::ExportsView{lctx.nodes}; }
 };
 
 void keyPress(Rml::Element* el, Rml::Input::KeyIdentifier key, int mods = 0) {

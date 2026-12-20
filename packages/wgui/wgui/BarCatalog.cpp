@@ -58,13 +58,13 @@ std::vector<std::string> splitMenuPath(std::string_view path) {
     return parts;
 }
 
-Lattice::ExportId findExport(const ExportsView& exports, NodeId owner, std::string_view name) {
+Lattice::ExportId findExport(const Lattice::ExportsView& exports, NodeId owner, std::string_view name) {
     for (const auto id : exports.owned(owner))
         if (exports.name(id) == name) return id;
     return Lattice::InvalidExportId;
 }
 
-Lattice::ExportId resolveExport(const Lattice::TreeView& tree, const ExportsView& exports, NodeId from,
+Lattice::ExportId resolveExport(const Lattice::TreeView& tree, const Lattice::ExportsView& exports, NodeId from,
                                 std::string_view path, Lattice::ExportKind kind) {
     if (!path.starts_with('/')) return Lattice::InvalidExportId;
     const auto slash = path.rfind('/');
@@ -74,7 +74,8 @@ Lattice::ExportId resolveExport(const Lattice::TreeView& tree, const ExportsView
     return exports.kind(id) == kind ? id : Lattice::InvalidExportId;
 }
 
-bool conditionMet(const Lattice::TreeView& tree, const ExportsView& exports, NodeId from, std::string_view path) {
+bool conditionMet(const Lattice::TreeView& tree, const Lattice::ExportsView& exports, NodeId from,
+                  std::string_view path) {
     if (path.empty()) return true;
     if (BarCatalog::resolveNodePath(tree, from, path) != Lattice::InvalidNodeId) return true;
     if (!path.starts_with('/')) return false;
@@ -99,8 +100,8 @@ struct WidgetInfo {
     std::string kind;
 };
 
-std::optional<WidgetInfo> findCatalogWidget(const Lattice::TreeView& tree, const ExportsView& exports, NodeId wguiId,
-                                            std::string_view implementationName) {
+std::optional<WidgetInfo> findCatalogWidget(const Lattice::TreeView& tree, const Lattice::ExportsView& exports,
+                                            NodeId wguiId, std::string_view implementationName) {
     for (const auto child : tree.children(wguiId)) {
         const auto info = tree.info(child);
         if (info.state != NodeState::Active || info.name != "catalog") continue;
@@ -189,7 +190,7 @@ json buildGroupJson(const std::string& idPrefix, const MenuNode& group, bool isC
 }
 
 json projectAction(const std::string& itemId, const std::string& key, const json& fields, const Lattice::TreeView& tree,
-                   const ExportsView& exports, NodeId wguiId) {
+                   const Lattice::ExportsView& exports, NodeId wguiId) {
     const auto actionPath = textField(fields, "action");
     const auto actionId = resolveExport(tree, exports, wguiId, actionPath, Lattice::ExportKind::Action);
     if (actionId == Lattice::InvalidExportId) return nullptr;
@@ -245,7 +246,8 @@ json projectCommand(const std::string& itemId, const std::string& key, const jso
 }
 
 json projectChoice(const std::string& itemId, const std::string& key, const json& fields, const Lattice::TreeView& tree,
-                   const ExportsView& exports, NodeId wguiId, const BarCatalog::LinkDescription& describeLink) {
+                   const Lattice::ExportsView& exports, NodeId wguiId,
+                   const BarCatalog::LinkDescription& describeLink) {
     const auto paramId = resolveExport(tree, exports, wguiId, textField(fields, "choice"), Lattice::ExportKind::Param);
     if (paramId == Lattice::InvalidExportId) return nullptr;
     json options = json::array();
@@ -272,7 +274,7 @@ json projectChoice(const std::string& itemId, const std::string& key, const json
 }
 
 json projectToggle(const std::string& itemId, const std::string& key, const json& fields, const Lattice::TreeView& tree,
-                   const ExportsView& exports, NodeId wguiId) {
+                   const Lattice::ExportsView& exports, NodeId wguiId) {
     const auto paramId = resolveExport(tree, exports, wguiId, textField(fields, "toggle"), Lattice::ExportKind::Param);
     if (paramId == Lattice::InvalidExportId) return nullptr;
     const auto current = exports.value(paramId);
@@ -289,8 +291,8 @@ json projectToggle(const std::string& itemId, const std::string& key, const json
 }
 
 std::vector<std::pair<std::string, json>> projectToggles(const std::string& key, const json& fields,
-                                                         const Lattice::TreeView& tree, const ExportsView& exports,
-                                                         NodeId wguiId) {
+                                                         const Lattice::TreeView& tree,
+                                                         const Lattice::ExportsView& exports, NodeId wguiId) {
     const auto source = BarCatalog::resolveNodePath(tree, wguiId, textField(fields, "toggles"));
     if (source == Lattice::InvalidNodeId) return {};
     const auto locale = textField(fields, "locale");
@@ -311,7 +313,7 @@ std::vector<std::pair<std::string, json>> projectToggles(const std::string& key,
 }
 
 json projectPanelsMenu(const std::string& itemId, const std::string& key, const json& fields,
-                       const ExportsView& exports, NodeId wguiId, const json& panelViews) {
+                       const Lattice::ExportsView& exports, NodeId wguiId, const json& panelViews) {
     if (!panelViews.is_array()) return nullptr;
     const auto show = findExport(exports, wguiId, "show_panel");
     const auto add = findExport(exports, wguiId, "open_panel");
@@ -353,7 +355,7 @@ json projectPanelsMenu(const std::string& itemId, const std::string& key, const 
 
 std::vector<RankedItem> projectEntryItems(std::string_view scope, std::string_view target, const std::string& itemKey,
                                           const json& fields, int64_t order, const Lattice::TreeView& tree,
-                                          const ExportsView& exports, NodeId wguiId, const json& panelViews,
+                                          const Lattice::ExportsView& exports, NodeId wguiId, const json& panelViews,
                                           const BarCatalog::LinkDescription& describeLink, bool allowWidgets) {
     const std::string itemId = std::format("{}:{}:{}", scope, target, itemKey);
     const auto kind = textField(fields, "kind");
@@ -504,7 +506,7 @@ Lattice::NodeId BarCatalog::resolveNodePath(const Lattice::TreeView& tree, Latti
     }
 }
 
-json BarCatalog::project(const Lattice::TreeView& tree, const ::ExportsView& exports, NodeId wguiId,
+json BarCatalog::project(const Lattice::TreeView& tree, const Lattice::ExportsView& exports, NodeId wguiId,
                          std::string_view scope, std::string_view target, const json& panelViews,
                          const LinkDescription& describeLink) const {
     const auto scopeIt = catalog_.find(scope);
@@ -586,7 +588,7 @@ json BarCatalog::project(const Lattice::TreeView& tree, const ::ExportsView& exp
     return {{"zones", std::move(zones)}};
 }
 
-json BarCatalog::projectPanels(const Lattice::TreeView& tree, const ::ExportsView& exports, NodeId wguiId,
+json BarCatalog::projectPanels(const Lattice::TreeView& tree, const Lattice::ExportsView& exports, NodeId wguiId,
                                const json& panelViews, const LinkDescription& describeLink) const {
     json result = json::object();
     const auto scopeIt = catalog_.find("panel");
@@ -598,7 +600,7 @@ json BarCatalog::projectPanels(const Lattice::TreeView& tree, const ::ExportsVie
     return result;
 }
 
-json BarCatalog::projectContext(const Lattice::TreeView& tree, const ::ExportsView& exports, NodeId wguiId,
+json BarCatalog::projectContext(const Lattice::TreeView& tree, const Lattice::ExportsView& exports, NodeId wguiId,
                                 std::string_view target, const json& panelViews,
                                 const LinkDescription& describeLink) const {
     const auto scopeIt = catalog_.find("context");
@@ -651,7 +653,7 @@ json BarCatalog::projectContext(const Lattice::TreeView& tree, const ::ExportsVi
     return result.empty() ? json(nullptr) : result;
 }
 
-json BarCatalog::projectContexts(const Lattice::TreeView& tree, const ::ExportsView& exports, NodeId wguiId,
+json BarCatalog::projectContexts(const Lattice::TreeView& tree, const Lattice::ExportsView& exports, NodeId wguiId,
                                  const json& panelViews, const LinkDescription& describeLink) const {
     json result = json::object();
     const auto scopeIt = catalog_.find("context");

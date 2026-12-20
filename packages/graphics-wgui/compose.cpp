@@ -4,10 +4,22 @@
 #include <wgui/FrameSource.hpp>
 #include <wgui/PanelView.hpp>
 
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "Graphics-wgui",
+    .name = "Graphics panels",
+    .description = "Wgui scene viewport panels and zero-copy GPU frame streaming for Graphics",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {0, 1, 0},
+    .dependencies = {{.id = "Wgui"}, {.id = "Graphics"}},
+};
+
+namespace {
+
 // The scene of Graphics in the workspace: its web module and the frames Wgui shows through the empty places of a
 // window.
-namespace {
-auto composeScene(NodeBuild& node) {
+auto composeScene(Lattice::NodeBuild& node) {
     auto view = node.construct<PanelView>(PanelView{WGUI_PANELS, "scene"});
     view.param("web", &PanelView::web);
     view.param("kind", &PanelView::kind);
@@ -15,7 +27,7 @@ auto composeScene(NodeBuild& node) {
 }
 
 // Frames of an area of Wgui: owns a viewport over the mounted scene.
-auto composeFrames(NodeBuild& node) {
+auto composeFrames(Lattice::NodeBuild& node) {
     auto scene = node.mount<Scene>();
     node.compose("Graphics::Viewport", "viewport");
     auto viewport = node.require<Viewport>("viewport");
@@ -29,20 +41,9 @@ auto composeFrames(NodeBuild& node) {
     return frames;
 }
 
-constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<PanelView, composeScene>("Scene"),
-    Lattice::implementation<FrameSourceAPI, composeFrames>("Frames"),
-};
-}
+} // namespace
 
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "Graphics-wgui",
-    .name = "Graphics panels",
-    .description = "Wgui scene viewport panels and zero-copy GPU frame streaming for Graphics",
-    .author = "ElectroZybr",
-    .license = "MIT",
-    .homepage = "https://latticelab.dev",
-    .version = {0, 1, 0},
-    .dependencies = {{.id = "Wgui"}, {.id = "Graphics"}},
-    .implementations = implementations,
-};
+extern "C" void provide(Lattice::PackageBuild& pkg) {
+    pkg.impl<PanelView, composeScene>("Scene");
+    pkg.impl<FrameSourceAPI, composeFrames>("Frames");
+}

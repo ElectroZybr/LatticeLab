@@ -49,9 +49,9 @@ TEST(WindowManager_contracts, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         int fired = 0;
-        root.globalAction("fire", [&] { ++fired; });
+        root.action("fire", [&] { ++fired; }).global();
 
         ActionRouter router{root.exports(), rootId};
         router.bind("fire", "KeyA");
@@ -82,17 +82,17 @@ TEST(WindowManager_windowInputTranslatesEvents, Lattice::Fixture) {
     Context runtime;
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
     {
-        ::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
         int quitFired = 0;
         int forwardCount = 0;
         glm::vec2 look{};
         glm::vec2 cursor{};
         double zoom = 0.0;
-        root.globalAction("quit", [&] { ++quitFired; });
-        root.globalAction("forward", [&] { ++forwardCount; });
-        root.globalParam("look", look);
-        root.globalParam("cursor", cursor);
-        root.globalParam("zoom", zoom);
+        root.action("quit", [&] { ++quitFired; }).global();
+        root.action("forward", [&] { ++forwardCount; }).global();
+        root.param("look", look).global();
+        root.param("cursor", cursor).global();
+        root.param("zoom", zoom).global();
 
         WindowInput input;
         ActionRouter router{root.exports(), rootId, {&input}};
@@ -137,8 +137,8 @@ TEST(WindowManager_multiWindowFocusReentrancyAndTarget, Lattice::Fixture) {
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
     const NodeId childId = runtime.nodes.factory.folder(rootId, "scene");
     {
-        ::NodeBuild root{rootId, runtime.nodes};
-        ::NodeBuild child{childId, runtime.nodes};
+        Lattice::NodeBuild root{rootId, runtime.nodes};
+        Lattice::NodeBuild child{childId, runtime.nodes};
         int rootHits = 0;
         int childHits = 0;
         StubWindow winA, winB;

@@ -16,22 +16,22 @@ TEST(JournalRgui_DisplaysEntriesFromJournalExports, Lattice::Fixture) {
     Lattice::Context runtime;
     auto& sys = runtime.nodes;
     const auto root = sys.factory.folder(Lattice::InvalidNodeId, "Root");
-    sys.blueprints.addComposition("Journal", [](NodeBuild n) {
+    sys.blueprints.addComposition("Journal", [](Lattice::NodeBuild n) {
         auto j = n.construct<MockJournal>();
         j.param("totalCount", &MockJournal::totalCount);
         j.param("unreadCount", &MockJournal::unreadCount);
-        j.action<std::optional<int64_t>>("recent",
-                                         [](MockJournal&, Lattice::ActionContext& ctx, std::optional<int64_t>) {
-                                             Lattice::Object e;
-                                             e.emplace("time", Lattice::Value{std::string("12:00:00")});
-                                             e.emplace("level", Lattice::Value{std::string("info")});
-                                             e.emplace("source", Lattice::Value{std::string("Runtime")});
-                                             e.emplace("text", Lattice::Value{std::string("Boot finished")});
-                                             Lattice::Array rows;
-                                             rows.push_back(Lattice::Value{std::move(e)});
-                                             ctx.emit(Lattice::Value{std::move(rows)});
-                                         },
-                                         {"limit"});
+        j.action("recent",
+                 [](MockJournal&, Lattice::ActionContext& ctx, std::optional<int64_t>) {
+                     Lattice::Object e;
+                     e.emplace("time", Lattice::Value{std::string("12:00:00")});
+                     e.emplace("level", Lattice::Value{std::string("info")});
+                     e.emplace("source", Lattice::Value{std::string("Runtime")});
+                     e.emplace("text", Lattice::Value{std::string("Boot finished")});
+                     Lattice::Array rows;
+                     rows.push_back(Lattice::Value{std::move(e)});
+                     ctx.emit(Lattice::Value{std::move(rows)});
+                 },
+                 {"limit"});
         j.action("markRead", [](MockJournal& self) { self.unreadCount = 0; });
         j.action("clear", [](MockJournal& self) { self.totalCount = 0; });
     });
@@ -60,7 +60,7 @@ TEST(JournalRgui_DisplaysEntriesFromJournalExports, Lattice::Fixture) {
     doc->Show();
 
     Lattice::TreeView tree(sys);
-    ExportsView exports(sys);
+    Lattice::ExportsView exports(sys);
     Rgui::PanelHost host;
     JournalRgui::JournalPanel panel(tree, exports, root);
     panel.mount(*doc->GetElementById("slot"), host);

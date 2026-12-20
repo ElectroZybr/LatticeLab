@@ -1,6 +1,5 @@
 #pragma once
 
-#include <Lattice/kernel/NodeSystem.hpp>
 #include <chrono>
 #include <cstdint>
 #include <Lattice/kernel/NodeViews.hpp>
@@ -12,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <wgui/Instances.hpp>
 #include <wgui/platform/Placement.hpp>
 
 class ActionRouter;
@@ -29,7 +29,7 @@ class PageInput;
 class Bridge final {
 public:
     // The page's keys and mouse go to `input`; `router` turns them into binds every tick.
-    Bridge(Lattice::NodeSystem& nodes, Lattice::NodeId root, ActionRouter& router, PageInput& input);
+    Bridge(Runtime rt, Lattice::NodeId root, ActionRouter& router, PageInput& input);
     ~Bridge();
 
     Bridge(const Bridge&) = delete;

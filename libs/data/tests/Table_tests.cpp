@@ -287,7 +287,7 @@ TEST(Data_table_adapter_reads_and_writes_across_parts, Lattice::Fixture) {
     REQUIRE(adapter.columnReadable(0));
     REQUIRE(adapter.columnEditable(3));
 
-    const auto win = adapter.readRows(2, 3);
+    const auto win = adapter.readRows({.firstRow = 2, .rowCount = 3});
     REQUIRE(win.size() == 3);
     REQUIRE(win[0].get<Lattice::Array>()[0].get<double>() == 3.0);
     REQUIRE(win[0].get<Lattice::Array>()[3].get<double>() == 1.0);
@@ -360,23 +360,23 @@ TEST(Data_table_adapter_binary_window_and_stamp, Lattice::Fixture) {
     Data::TableAdapter adapter{table, host};
     std::vector<std::byte> out;
     uint64_t stamp = 0;
-    REQUIRE(adapter.readBinaryWindow(1, 2, out, stamp));
+    REQUIRE(adapter.readBinaryWindow({.firstRow = 1, .rowCount = 2}, out, stamp));
     REQUIRE(stamp != 0);
-    REQUIRE(out.size() >= 24);
+    REQUIRE(out.size() >= 32);
 
-    uint32_t words[4]{};
+    uint32_t words[6]{};
     std::memcpy(words, out.data(), sizeof(words));
-    REQUIRE((words[0] == 3 && words[1] == 1 && words[2] == 2 && words[3] == 8));
-    const size_t headerBytes = (16 + 8 + 7) & ~size_t{7};
-    REQUIRE(headerBytes == 24);
-    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[16]) == Lattice::BinaryColumnType::F32);
-    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[17]) == Lattice::BinaryColumnType::F64);
-    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[18]) == Lattice::BinaryColumnType::I32);
-    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[19]) == Lattice::BinaryColumnType::U32);
-    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[20]) == Lattice::BinaryColumnType::I64);
-    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[21]) == Lattice::BinaryColumnType::Bool);
-    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[22]) == Lattice::BinaryColumnType::Rgba8);
-    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[23]) == Lattice::BinaryColumnType::Null);
+    REQUIRE((words[0] == 3 && words[1] == 1 && words[2] == 2 && words[3] == 8 && words[4] == 0 && words[5] == 8));
+    const size_t headerBytes = (24 + 8 + 7) & ~size_t{7};
+    REQUIRE(headerBytes == 32);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[24]) == Lattice::BinaryColumnType::F32);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[25]) == Lattice::BinaryColumnType::F64);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[26]) == Lattice::BinaryColumnType::I32);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[27]) == Lattice::BinaryColumnType::U32);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[28]) == Lattice::BinaryColumnType::I64);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[29]) == Lattice::BinaryColumnType::Bool);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[30]) == Lattice::BinaryColumnType::Rgba8);
+    REQUIRE(static_cast<Lattice::BinaryColumnType>(out[31]) == Lattice::BinaryColumnType::Null);
 
     size_t cursor = headerBytes;
     float xs[2]{};
@@ -413,13 +413,13 @@ TEST(Data_table_adapter_binary_window_and_stamp, Lattice::Fixture) {
 
     // Identical window & snapshot keeps stamp and yields empty output.
     const uint64_t prevStamp = stamp;
-    REQUIRE(adapter.readBinaryWindow(1, 2, out, stamp));
+    REQUIRE(adapter.readBinaryWindow({.firstRow = 1, .rowCount = 2}, out, stamp));
     REQUIRE(out.empty());
     REQUIRE(stamp == prevStamp);
 
     // Mutating triggers a fresh stamp and payload.
     adapter.set(0, 1, Lattice::Value{9.25});
-    REQUIRE(adapter.readBinaryWindow(1, 2, out, stamp));
+    REQUIRE(adapter.readBinaryWindow({.firstRow = 1, .rowCount = 2}, out, stamp));
     REQUIRE(!out.empty());
     REQUIRE(stamp != prevStamp);
 

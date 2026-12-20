@@ -45,10 +45,9 @@ json failureToJson(const Failure& failure) {
 }
 } // namespace
 
-Protocol::Protocol(Lattice::NodeSystem& nodes, Lattice::NodeId root, Hooks hooks)
-    : nodes_(nodes), hooks_(std::move(hooks)), token_(randomToken()), transport_(token_),
-      inspector_(ExportsView(nodes), Lattice::TreeView(nodes), Lattice::StatusView(nodes), root),
-      snapshot_(json::object()) {}
+Protocol::Protocol(Runtime rt, Lattice::NodeId root, Hooks hooks)
+    : rt_(std::move(rt)), hooks_(std::move(hooks)), token_(randomToken()), transport_(token_),
+      inspector_(rt_.exports, rt_.tree, rt_.statuses, root), snapshot_(json::object()) {}
 
 std::string Protocol::url() const { return std::format("ws://127.0.0.1:{}", transport_.port()); }
 
@@ -92,25 +91,25 @@ std::string Protocol::gestureKey(const json& request) {
 }
 
 bool Protocol::isActiveParameter(Lattice::ExportId id) const {
-    const auto* entry = nodes_.exports.get(id);
-    const auto* owner = entry ? nodes_.registry.get(entry->owner) : nullptr;
-    return owner && owner->state == NodeState::Active && entry->kind == Lattice::ExportKind::Param;
+    const auto owner = rt_.exports.owner(id);
+    return owner != Lattice::InvalidNodeId && rt_.tree.contains(owner) &&
+           rt_.tree.info(owner).state == NodeState::Active && rt_.exports.kind(id) == Lattice::ExportKind::Param;
 }
 
 std::string Protocol::exportPath(Lattice::ExportId id) const {
-    const auto& entry = *nodes_.exports.get(id);
-    const Lattice::TreeView tree{nodes_};
-    return tree.path(entry.owner).substr(tree.path(tree.root(entry.owner)).size()) + '/' + entry.name;
+    const auto owner = rt_.exports.owner(id);
+    const auto name = rt_.exports.name(id);
+    return rt_.tree.path(owner).substr(rt_.tree.path(rt_.tree.root(owner)).size()) + '/' + std::string(name);
 }
 
 template<typename Visit>
 void Protocol::forEachReference(Visit visit) const {
-    for (Lattice::ExportId id = 0; id < nodes_.exports.size(); ++id) {
-        const auto* link = nodes_.exports.link(id);
+    for (Lattice::ExportId id = 0; id < rt_.exports.size(); ++id) {
+        const auto* link = rt_.exports.link(id);
         if (!link || !isActiveParameter(id)) continue;
         auto target = link->target;
         while (isActiveParameter(target)) {
-            const auto* next = nodes_.exports.link(target);
+            const auto* next = rt_.exports.link(target);
             if (!next) {
                 visit(target, id);
                 break;
@@ -121,8 +120,7 @@ void Protocol::forEachReference(Visit visit) const {
 }
 
 bool Protocol::isReferenceSource(Lattice::ExportId source) const {
-    const auto* entry = nodes_.exports.get(source);
-    return entry && entry->linked && !nodes_.exports.link(source) && isActiveParameter(source);
+    return rt_.exports.hasIncomingLinks(source) && !rt_.exports.link(source) && isActiveParameter(source);
 }
 
 size_t Protocol::referenceCount(Lattice::ExportId source, std::optional<ReferenceCounts>& counts) const {
@@ -138,13 +136,13 @@ size_t Protocol::referenceCount(Lattice::ExportId source, std::optional<Referenc
 Protocol::ParamLink Protocol::traceParamLink(Lattice::ExportId id) const {
     if (!isActiveParameter(id)) return {id, LinkState::Ready};
     bool stale = false;
-    Lattice::Value value = nodes_.exports.value(id);
-    while (const auto* link = nodes_.exports.link(id)) {
+    Lattice::Value value = rt_.exports.value(id).value_or(Lattice::Value{});
+    while (const auto* link = rt_.exports.link(id)) {
         if (!isActiveParameter(link->target)) return {Lattice::InvalidExportId, LinkState::Broken, link->name};
         if (hooks_.respectsLink && !hooks_.respectsLink(id, link->target))
             return {Lattice::InvalidExportId, LinkState::Incompatible, link->name};
-        Lattice::Value target = nodes_.exports.value(link->target);
-        const auto expected = Lattice::Exports::coerceLinkValue(target, link->component, value);
+        Lattice::Value target = rt_.exports.value(link->target).value_or(Lattice::Value{});
+        const auto expected = Lattice::ExportsView::coerceLinkValue(target, link->component, value);
         stale |= !expected || Json::toJson(*expected) != Json::toJson(value);
         value = std::move(target);
         id = link->target;
@@ -155,7 +153,7 @@ Protocol::ParamLink Protocol::traceParamLink(Lattice::ExportId id) const {
 std::optional<json> Protocol::linkChoices(Lattice::ExportId id, Lattice::ExportId source) const {
     std::optional<json> choices;
     const auto constrain = [&](Lattice::ExportId parameter) {
-        auto declared = nodes_.exports.rules(parameter).choices;
+        auto declared = rt_.exports.rules(parameter).choices;
         if (declared.empty()) return;
         const auto options = Json::toJson(Lattice::Value{std::move(declared)});
         if (!choices) {
@@ -166,7 +164,7 @@ std::optional<json> Protocol::linkChoices(Lattice::ExportId id, Lattice::ExportI
                       [&](const json& value) { return !std::ranges::contains(options, value); });
     };
     constrain(source);
-    for (; id != source; id = nodes_.exports.link(id)->target) constrain(id);
+    for (; id != source; id = rt_.exports.link(id)->target) constrain(id);
     return choices;
 }
 
@@ -183,7 +181,7 @@ json Protocol::describeLink(Lattice::ExportId id) const {
         through["path"] = lostPath;
     } else {
         through["source"] = source;
-        through["node"] = nodes_.exports.get(source)->owner;
+        through["node"] = rt_.exports.owner(source);
         through["path"] = exportPath(source);
         if (auto choices = linkChoices(id, source)) through["choices"] = std::move(*choices);
     }
@@ -195,8 +193,10 @@ json Protocol::describeReferences(Lattice::ExportId source) const {
     if (!isReferenceSource(source)) return result;
     forEachReference([&](auto target, auto id) {
         if (target != source) return;
-        const auto& entry = *nodes_.exports.get(id);
-        result.push_back({{"id", id}, {"node", entry.owner}, {"name", entry.name}, {"path", exportPath(id)}});
+        result.push_back({{"id", id},
+                          {"node", rt_.exports.owner(id)},
+                          {"name", std::string(rt_.exports.name(id))},
+                          {"path", exportPath(id)}});
     });
     return result;
 }
@@ -204,21 +204,9 @@ json Protocol::describeReferences(Lattice::ExportId source) const {
 std::optional<Protocol::Channel> Protocol::openTableChannel(uint64_t clientId, uint32_t id, const json& request,
                                                             json& reply) {
     const auto nodeId = request.at("node").get<Lattice::NodeId>();
-    const auto* node = nodes_.registry.get(nodeId);
-    if (!node || node->state != NodeState::Active) throw Failure("NotFound", std::format("No node #{}", nodeId));
-    const auto viewId = nodes_.exports.find(nodeId, "view");
-    if (viewId == Lattice::InvalidExportId) {
-        reply = json{{"channel", 0}, {"supported", false}};
-        return std::nullopt;
-    }
-    Lattice::ActionContext ctx{nodeId};
-    nodes_.exports.invoke(viewId, ctx, {});
-    if (ctx.output().empty() || !std::holds_alternative<Lattice::ActionView>(ctx.output().front())) {
-        reply = json{{"channel", 0}, {"supported", false}};
-        return std::nullopt;
-    }
-    const auto& view = std::get<Lattice::ActionView>(ctx.output().front());
-    if (!view.is<Lattice::Table>()) {
+    if (!rt_.tree.contains(nodeId) || rt_.tree.info(nodeId).state != NodeState::Active)
+        throw Failure("NotFound", std::format("No node #{}", nodeId));
+    if (!rt_.exports.hasTable(nodeId)) {
         reply = json{{"channel", 0}, {"supported", false}};
         return std::nullopt;
     }
@@ -231,10 +219,10 @@ std::optional<Protocol::Channel> Protocol::openTableChannel(uint64_t clientId, u
         std::vector<std::byte> buffer;
         Lattice::NodeId node = Lattice::InvalidNodeId;
         uint64_t generation = 0;
-        Lattice::ExportId viewExport = Lattice::InvalidExportId;
-        const Lattice::Table* table = nullptr;
-        uint32_t first = 0;
-        uint32_t count = 32;
+        size_t first = 0;
+        size_t count = 32;
+        size_t firstCol = 0;
+        size_t colCount = std::numeric_limits<size_t>::max();
     };
 
     auto st = std::make_shared<TableState>();
@@ -242,15 +230,20 @@ std::optional<Protocol::Channel> Protocol::openTableChannel(uint64_t clientId, u
     st->period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / hz));
     const auto params = request.value("params", json::object());
     st->node = nodeId;
-    st->generation = nodes_.registry.generation(nodeId);
-    st->viewExport = viewId;
-    st->table = &view.as<Lattice::Table>();
-    st->first = static_cast<uint32_t>(std::max<int64_t>(0, params.value("first", int64_t{0})));
-    st->count = static_cast<uint32_t>(std::max<int64_t>(0, params.value("count", int64_t{32})));
+    st->generation = rt_.tree.generation(nodeId);
+    st->first = static_cast<size_t>(std::max<int64_t>(0, params.value("first", int64_t{0})));
+    st->count = static_cast<size_t>(std::max<int64_t>(0, params.value("count", int64_t{32})));
+    st->firstCol = static_cast<size_t>(std::max<int64_t>(0, params.value("firstCol", int64_t{0})));
+    if (params.contains("colCount") && params.at("colCount").is_number_integer())
+        st->colCount = static_cast<size_t>(std::max<int64_t>(0, params.at("colCount").get<int64_t>()));
 
     std::vector<std::byte> probe;
     uint64_t probeStamp = 0;
-    if (!st->table->readBinaryWindow(st->first, std::min<uint32_t>(st->count, 1u), probe, probeStamp)) {
+    const Lattice::TableWindow probeWin{.firstRow = st->first,
+                                        .rowCount = std::min<size_t>(st->count, 1u),
+                                        .firstCol = st->firstCol,
+                                        .colCount = st->colCount};
+    if (!rt_.exports.readTableBinary(nodeId, probeWin, probe, probeStamp)) {
         reply = json{{"channel", 0}, {"supported", false}};
         return std::nullopt;
     }
@@ -266,22 +259,24 @@ std::optional<Protocol::Channel> Protocol::openTableChannel(uint64_t clientId, u
         }
         if (const auto paramsIt = req.find("params"); paramsIt != req.end() && paramsIt->is_object()) {
             if (const auto f = paramsIt->find("first"); f != paramsIt->end() && f->is_number_integer())
-                st->first = static_cast<uint32_t>(std::max<int64_t>(0, f->get<int64_t>()));
+                st->first = static_cast<size_t>(std::max<int64_t>(0, f->get<int64_t>()));
             if (const auto c = paramsIt->find("count"); c != paramsIt->end() && c->is_number_integer())
-                st->count = static_cast<uint32_t>(std::max<int64_t>(0, c->get<int64_t>()));
+                st->count = static_cast<size_t>(std::max<int64_t>(0, c->get<int64_t>()));
+            if (const auto fc = paramsIt->find("firstCol"); fc != paramsIt->end() && fc->is_number_integer())
+                st->firstCol = static_cast<size_t>(std::max<int64_t>(0, fc->get<int64_t>()));
+            if (const auto cc = paramsIt->find("colCount"); cc != paramsIt->end() && cc->is_number_integer())
+                st->colCount = static_cast<size_t>(std::max<int64_t>(0, cc->get<int64_t>()));
         }
         st->stamp = 0;
         st->next = {};
     };
     channel.poll = [this, clientId, id, st](Clock::time_point now, int& unshown) -> bool {
-        const auto* node = nodes_.registry.get(st->node);
-        const auto* exp = nodes_.exports.get(st->viewExport);
-        if (!node || node->state != NodeState::Active || nodes_.registry.generation(st->node) != st->generation ||
-            !exp || exp->owner != st->node)
-            return false;
+        if (!rt_.control.isAlive(st->node, st->generation) || !rt_.exports.hasTable(st->node)) return false;
         if (unshown < MaxUnshown && now >= st->next) {
             st->next = now + st->period;
-            if (!st->table->readBinaryWindow(st->first, st->count, st->buffer, st->stamp)) return false;
+            const Lattice::TableWindow win{
+                .firstRow = st->first, .rowCount = st->count, .firstCol = st->firstCol, .colCount = st->colCount};
+            if (!rt_.exports.readTableBinary(st->node, win, st->buffer, st->stamp)) return false;
         }
         if (!st->buffer.empty()) {
             ++st->sequence;
@@ -342,7 +337,7 @@ json Protocol::dispatchMutationOp(std::string_view op, const json& request, bool
         const auto& value = request.at("value");
         const bool viaLink = request.contains("source") && !request.at("source").is_null();
         if (viaLink) {
-            if (!isActiveParameter(exportId) || !nodes_.exports.link(exportId))
+            if (!isActiveParameter(exportId) || !rt_.exports.link(exportId))
                 throw Failure("Link", "The parameter has no link");
             const auto link = traceParamLink(exportId);
             if (link.state != LinkState::Ready || link.source != request.at("source").get<Lattice::ExportId>())
@@ -363,8 +358,8 @@ json Protocol::dispatchMutationOp(std::string_view op, const json& request, bool
         std::optional<Lattice::Mutations::GroupScope> editScope;
         if (!insideBatch) {
             if (const auto gesture = gestureKey(request); !gesture.empty()) {
-                const auto* entry = nodes_.exports.get(exportId);
-                editScope.emplace(nodes_.mutations.group(entry ? entry->name : "param", "param", gesture));
+                const auto name = rt_.exports.name(exportId);
+                editScope.emplace(rt_.mutations.group(name.empty() ? "param" : std::string(name), "param", gesture));
             }
         }
         inspector_.set(exportId, converted.value_or(Lattice::Value{}));
@@ -393,8 +388,8 @@ json Protocol::dispatchMutationOp(std::string_view op, const json& request, bool
         std::optional<Lattice::Mutations::GroupScope> editScope;
         if (!insideBatch) {
             if (const auto gesture = gestureKey(request); !gesture.empty()) {
-                const auto* entry = nodes_.exports.get(exportId);
-                editScope.emplace(nodes_.mutations.group(entry ? entry->name : "param", "param", gesture));
+                const auto name = rt_.exports.name(exportId);
+                editScope.emplace(rt_.mutations.group(name.empty() ? "param" : std::string(name), "param", gesture));
             }
         }
         inspector_.set(exportId, Lattice::Value{expr});
@@ -403,7 +398,7 @@ json Protocol::dispatchMutationOp(std::string_view op, const json& request, bool
     if (op == "unlink") {
         const auto id = request.at("id").get<Lattice::ExportId>();
         if (!isActiveParameter(id)) throw Failure("Link", "Expected a parameter");
-        nodes_.exports.unlink(id);
+        rt_.exports.unlink(id);
         return nullptr;
     }
     if (op == "setCell") {
@@ -412,7 +407,7 @@ json Protocol::dispatchMutationOp(std::string_view op, const json& request, bool
         std::optional<Lattice::Mutations::GroupScope> editScope;
         if (!insideBatch) {
             if (const auto gesture = gestureKey(request); !gesture.empty())
-                editScope.emplace(nodes_.mutations.group(column, "table", gesture));
+                editScope.emplace(rt_.mutations.group(column, "table", gesture));
         }
         inspector_.setCell(request.at("id").get<Lattice::NodeId>(), request.at("row").get<int64_t>(), column,
                            converted.value_or(Lattice::Value{}));
@@ -496,7 +491,7 @@ json Protocol::dispatch(uint64_t clientId, Client& client, const json& request) 
             throw Failure("Protocol", "Expected 'ops' array");
         const auto label = request.value("label", std::string("batch"));
         const auto kind = request.value("kind", std::string("batch"));
-        auto scope = nodes_.mutations.group(label, kind, gestureKey(request));
+        auto scope = rt_.mutations.group(label, kind, gestureKey(request));
         json results = json::array();
         for (const auto& entry : request.at("ops")) {
             if (!entry.is_object()) throw Failure("Protocol", "Each batch op must be an object");

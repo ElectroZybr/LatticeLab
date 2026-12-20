@@ -6,8 +6,8 @@
 #include <Lattice/Composition.hpp>
 #include <Lattice/kernel/Context.hpp>
 #include <Lattice/kernel/TableExports.hpp>
+#include <lattice-tools/BasicTable.hpp>
 #include <lattice-tools/Document.hpp>
-#include <lattice-tools/TableAPI.hpp>
 #include <rgui/RmlRuntime.hpp>
 #include <rgui/ThemeStyle.hpp>
 #include <rgui/ViewAPI.hpp>
@@ -87,27 +87,6 @@ public:
     void EnableScissorRegion(bool) override {}
     void SetScissorRegion(Rml::Rectanglei) override {}
     void SetTransform(const Rml::Matrix4f*) override {}
-};
-
-class BindsTable final : public Lattice::Table {
-public:
-    std::vector<std::string> verbs{"save", "quit"};
-    std::vector<std::string> triggers{"Mod+KeyS", "Mod+KeyQ"};
-    size_t rows() const noexcept override { return verbs.size(); }
-    size_t columns() const noexcept override { return 2; }
-    Lattice::ColumnView column(size_t i) const override {
-        return i == 0 ? Lattice::ColumnView{"verb", Lattice::tableType<std::string>(), verbs.data(), verbs.size(),
-                                            sizeof(std::string)}
-                      : Lattice::ColumnView{"triggers", Lattice::tableType<std::string>(), triggers.data(),
-                                            triggers.size(), sizeof(std::string)};
-    }
-    void resize(size_t n) override {
-        verbs.resize(n);
-        triggers.resize(n);
-    }
-
-protected:
-    void* mutableElement(size_t c, size_t r) override { return c == 0 ? &verbs[r] : &triggers[r]; }
 };
 
 class StubView final : public Rgui::FloatingViewAPI {
@@ -223,28 +202,32 @@ TEST(ShellUi_ExportGroupMenuRendererAndBrokenAliases, Lattice::Fixture) {
     Rgui::LocaleCatalog locales(&io, "en", {});
 
     {
-        auto bindsTbl = std::make_shared<BindsTable>();
-        ::NodeBuild bindsBuild{bindsId, runtime.nodes};
-        bindsBuild.action("view", [bindsTbl](Lattice::ActionContext& c) { c.present<Lattice::Table>(*bindsTbl); });
+        Lattice::NodeBuild bindsBuild{bindsId, runtime.nodes};
+        auto bindsTbl = bindsBuild.construct<Lattice::BasicTable>();
+        bindsTbl->addColumn<std::string>("verb");
+        bindsTbl->addColumn<std::string>("triggers");
+        bindsTbl->addRow(std::string("save"), std::string("Mod+KeyS"));
+        bindsTbl->addRow(std::string("quit"), std::string("Mod+KeyQ"));
+        bindsTbl.table();
 
-        ::NodeBuild appBuild{appId, runtime.nodes};
+        Lattice::NodeBuild appBuild{appId, runtime.nodes};
         appBuild.action("save", [&] { ++saveCount; });
         appBuild.param("autosave", autosave);
         appBuild.param("mode", mode).choices({"fast", "accurate"});
-        appBuild.param("steps", steps).range(1, 10);
+        appBuild.param("steps", steps).range(int64_t{1}, int64_t{10});
 
-        ::NodeBuild barBuild{barId, runtime.nodes};
+        Lattice::NodeBuild barBuild{barId, runtime.nodes};
         barBuild.allowAliases();
-        ::NodeBuild leftBuild{leftId, runtime.nodes};
+        Lattice::NodeBuild leftBuild{leftId, runtime.nodes};
         leftBuild.allowAliases();
-        ::NodeBuild fileBuild{fileId, runtime.nodes};
+        Lattice::NodeBuild fileBuild{fileId, runtime.nodes};
         fileBuild.allowAliases();
         REQUIRE(fileBuild.addAlias("save", "/App/save").ok());
         CHECK(!fileBuild.addAlias("broken", "/Missing/export").ok());
         REQUIRE(fileBuild.addAlias("autosave", "/App/autosave").ok());
         REQUIRE(fileBuild.addAlias("mode", "/App/mode").ok());
         REQUIRE(fileBuild.addAlias("steps", "/App/steps").ok());
-        ::NodeBuild rightBuild{rightId, runtime.nodes};
+        Lattice::NodeBuild rightBuild{rightId, runtime.nodes};
         rightBuild.allowAliases();
         REQUIRE(rightBuild.addAlias("save", "/App/save").ok());
 
@@ -465,12 +448,12 @@ TEST(ShellUi_ColorIconPopBarChoicesAndObserverSafety, Lattice::Fixture) {
     const auto grpId = runtime.nodes.factory.folder(barId, "grp");
 
     std::string barMode = "alpha";
-    ::NodeBuild barBuild{barId, runtime.nodes};
+    Lattice::NodeBuild barBuild{barId, runtime.nodes};
     barBuild.param("barMode", barMode).choices({"alpha", "beta"});
     barBuild.action("save", [] {});
     barBuild.action("badge", [] {});
 
-    ::NodeBuild grpBuild{grpId, runtime.nodes};
+    Lattice::NodeBuild grpBuild{grpId, runtime.nodes};
     grpBuild.action("save", [] {});
     grpBuild.action("badge", [] {});
 
@@ -572,20 +555,20 @@ TEST(ShellUi_HeaderToggleKeyboardAndStateSync, Lattice::Fixture) {
 
     int64_t undoCount = 0;
     int undoCalls = 0;
-    ::NodeBuild histBuild{histId, runtime.nodes};
+    Lattice::NodeBuild histBuild{histId, runtime.nodes};
     histBuild.param("undoCount", undoCount);
     histBuild.action("undo", [&] { ++undoCalls; });
 
-    ::NodeBuild fileBuild{fileId, runtime.nodes};
+    Lattice::NodeBuild fileBuild{fileId, runtime.nodes};
     fileBuild.action("save", [] {});
-    ::NodeBuild viewBuild{viewId, runtime.nodes};
+    Lattice::NodeBuild viewBuild{viewId, runtime.nodes};
     viewBuild.action("reset", [] {});
 
-    ::NodeBuild centerBuild{centerId, runtime.nodes};
+    Lattice::NodeBuild centerBuild{centerId, runtime.nodes};
     centerBuild.allowAliases();
     REQUIRE(centerBuild.exports().addAlias(centerId, "undo", "/History/undo").ok());
 
-    ::NodeBuild rightBuild{rightId, runtime.nodes};
+    Lattice::NodeBuild rightBuild{rightId, runtime.nodes};
     rightBuild.action("maximize", [] {});
 
     Rgui::IconCatalog icons;
@@ -742,7 +725,7 @@ TEST(ShellUi_InputTextSelectionAndReadonly, Lattice::Fixture) {
     REQUIRE((locales.choices() == std::vector<std::string>{"en", "ru"}));
 
     std::string loc = locales.current();
-    ::NodeBuild wmBuild{wmId, runtime.nodes};
+    Lattice::NodeBuild wmBuild{wmId, runtime.nodes};
     wmBuild.action("quit", [] {});
     wmBuild.action("close", [] {});
     wmBuild.param("locale", loc).choices(locales.choices()).setter([&](const std::string& code) {
@@ -750,16 +733,16 @@ TEST(ShellUi_InputTextSelectionAndReadonly, Lattice::Fixture) {
         if (res.ok()) loc = locales.current();
         return res;
     });
-    ::NodeBuild fileBuild{fileId, runtime.nodes};
+    Lattice::NodeBuild fileBuild{fileId, runtime.nodes};
     fileBuild.allowAliases();
     REQUIRE(fileBuild.exports().addAlias(fileId, "quit", "/WindowManager/quit").ok());
-    ::NodeBuild panelsBuild{panelsId, runtime.nodes};
+    Lattice::NodeBuild panelsBuild{panelsId, runtime.nodes};
     panelsBuild.allowAliases();
     REQUIRE(panelsBuild.exports().addAlias(panelsId, "scene", "/WindowManager/quit").ok());
-    ::NodeBuild wsBuild{wsId, runtime.nodes};
+    Lattice::NodeBuild wsBuild{wsId, runtime.nodes};
     wsBuild.allowAliases();
     REQUIRE(wsBuild.exports().addAlias(wsId, "language", "/WindowManager/locale").ok());
-    ::NodeBuild rightBuild{rightId, runtime.nodes};
+    Lattice::NodeBuild rightBuild{rightId, runtime.nodes};
     rightBuild.allowAliases();
     REQUIRE(rightBuild.exports().addAlias(rightId, "close", "/WindowManager/close").ok());
 
@@ -865,7 +848,7 @@ TEST(ShellUi_InputTextSelectionAndReadonly, Lattice::Fixture) {
     // Locked ParamField creates selectable read-only <input> that blocks edits
     int64_t lockedSteps = 540;
     const auto roNodeId = runtime.nodes.factory.folder(rootId, "roNode");
-    ::NodeBuild roBuild{roNodeId, runtime.nodes};
+    Lattice::NodeBuild roBuild{roNodeId, runtime.nodes};
     roBuild.param("steps", lockedSteps).locked();
     const auto stepsId = roBuild.exports().find(roNodeId, "steps");
     REQUIRE(stepsId != Lattice::InvalidExportId);

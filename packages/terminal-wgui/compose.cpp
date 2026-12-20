@@ -1,21 +1,31 @@
 #include <Lattice/Composition.hpp>
 #include <Lattice/kernel/ExportsView.hpp>
-#include <Lattice/kernel/MetaAccess.hpp>
 #include <Lattice/kernel/TreeView.hpp>
 #include <array>
 #include <terminal-wgui/PtySession.hpp>
 #include <wgui/PanelView.hpp>
 #include <wgui/TerminalStream.hpp>
 
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "Terminal-wgui",
+    .name = "Terminal panels",
+    .description = "Wgui interactive PTY terminal panel",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {0, 1, 0},
+    .dependencies = {{.id = "Wgui"}},
+};
+
 namespace {
 
-Lattice::ExportId findExport(const ExportsView& exports, Lattice::NodeId node, std::string_view name) {
+Lattice::ExportId findExport(const Lattice::ExportsView& exports, Lattice::NodeId node, std::string_view name) {
     for (const auto id : exports.owned(node))
         if (exports.name(id) == name) return id;
     return Lattice::InvalidExportId;
 }
 
-Lattice::NodeId findWguiRoot(const Lattice::TreeView& tree, const ExportsView& exports, Lattice::NodeId from) {
+Lattice::NodeId findWguiRoot(const Lattice::TreeView& tree, const Lattice::ExportsView& exports, Lattice::NodeId from) {
     for (auto node = from; node != Lattice::InvalidNodeId; node = tree.parent(node)) {
         if (findExport(exports, node, "open_panel") != Lattice::InvalidExportId) return node;
     }
@@ -50,18 +60,18 @@ Lattice::NodeId findChildByName(const Lattice::TreeView& tree, Lattice::NodeId p
     return Lattice::InvalidNodeId;
 }
 
-void setParam(const ExportsView& exports, Lattice::NodeId node, std::string_view name, const Lattice::Value& value) {
+void setParam(const Lattice::ExportsView& exports, Lattice::NodeId node, std::string_view name,
+              const Lattice::Value& value) {
     const auto id = findExport(exports, node, name);
     if (id == Lattice::InvalidExportId) return;
     if (const auto result = exports.set(exports.resolveExport(id), value); !result)
         throw Lattice::Exception<PanelView>("Failed to set '{}': {}", name, result.rejection().message);
 }
 
-void openTerminal(Lattice::NodeSystem& runtime, Lattice::NodeId selfId, Lattice::ActionContext& context,
+void openTerminal(const Lattice::TreeView& tree, const Lattice::ExportsView& exports,
+                  const Lattice::TreeControl& control, Lattice::NodeId selfId, Lattice::ActionContext& context,
                   const std::string& command, const Lattice::Value& argsValue, const std::string& cwd,
                   const std::string& title, const std::string& group, const std::string& window) {
-    const Lattice::TreeView tree{runtime};
-    const ExportsView exports{runtime};
     const auto wguiId = findWguiRoot(tree, exports, selfId);
     if (wguiId == Lattice::InvalidNodeId)
         throw Lattice::Exception<PanelView>("Terminal-wgui is outside a Wgui workspace");
@@ -88,8 +98,7 @@ void openTerminal(Lattice::NodeSystem& runtime, Lattice::NodeId selfId, Lattice:
 
     const std::string streamName = "terminal-" + panelName;
     auto streamId = findChildByName(tree, panelId, streamName);
-    if (streamId == Lattice::InvalidNodeId)
-        streamId = runtime.builder.add(panelId, runtime.blueprints.resolve("Terminal-wgui::Pty"), streamName);
+    if (streamId == Lattice::InvalidNodeId) streamId = control.add(panelId, "Terminal-wgui::Pty", streamName);
 
     Lattice::Array normalizedArgs;
     if (argsValue.is<Lattice::Array>())
@@ -104,10 +113,9 @@ void openTerminal(Lattice::NodeSystem& runtime, Lattice::NodeId selfId, Lattice:
     context.emit(Lattice::Value{panelName});
 }
 
-void restartTerminal(Lattice::NodeSystem& runtime, Lattice::NodeId selfId, const std::string& panelName) {
+void restartTerminal(const Lattice::TreeView& tree, const Lattice::ExportsView& exports, Lattice::NodeId selfId,
+                     const std::string& panelName) {
     if (panelName.empty()) return;
-    const Lattice::TreeView tree{runtime};
-    const ExportsView exports{runtime};
     const auto wguiId = findWguiRoot(tree, exports, selfId);
     if (wguiId == Lattice::InvalidNodeId) return;
     const auto panelId = findPanelNode(tree, wguiId, panelName);
@@ -121,31 +129,33 @@ void restartTerminal(Lattice::NodeSystem& runtime, Lattice::NodeId selfId, const
     resolved.invoke(resolved.object, call, {});
 }
 
-auto composeTerminal(NodeBuild& node) {
+auto composeTerminal(Lattice::NodeBuild& node) {
     auto view = node.construct<PanelView>(PanelView{WGUI_PANELS, "terminal"});
     view.param("web", &PanelView::web);
     view.param("kind", &PanelView::kind);
 
-    auto& runtime = Lattice::Meta::system(node);
+    const auto tree = node.tree();
+    const auto exports = node.exports();
+    const auto control = node.treeControl();
     const auto selfId = node.id();
-    node.action<std::string, Lattice::Value, std::string, std::string, std::string, std::string>(
+    node.action(
         "open",
-        [&runtime, selfId](Lattice::ActionContext& context, const std::string& command, const Lattice::Value& argsValue,
-                           const std::string& cwd, const std::string& title, const std::string& group,
-                           const std::string& window) {
-            openTerminal(runtime, selfId, context, command, argsValue, cwd, title, group, window);
+        [tree, exports, control, selfId](
+            Lattice::ActionContext& context, const std::string& command, const Lattice::Value& argsValue,
+            const std::string& cwd, const std::string& title, const std::string& group, const std::string& window) {
+            openTerminal(tree, exports, control, selfId, context, command, argsValue, cwd, title, group, window);
         },
         {"command", "args", "cwd", "title", "group", "window"});
 
-    node.action<std::string>("restart",
-                             [&runtime, selfId](Lattice::ActionContext&, const std::string& panelName) {
-                                 restartTerminal(runtime, selfId, panelName);
-                             },
-                             {"panel"});
+    node.action("restart",
+                [tree, exports, selfId](Lattice::ActionContext&, const std::string& panelName) {
+                    restartTerminal(tree, exports, selfId, panelName);
+                },
+                {"panel"});
     return view;
 }
 
-auto composePty(NodeBuild& node) {
+auto composePty(Lattice::NodeBuild& node) {
     auto session = node.construct<TerminalWgui::PtySession, TerminalStreamAPI>();
     session.param("shell", &TerminalWgui::PtySession::shell);
     session.param("command", &TerminalWgui::PtySession::command);
@@ -159,21 +169,9 @@ auto composePty(NodeBuild& node) {
     return session;
 }
 
-constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<PanelView, composeTerminal>("Terminal"),
-    Lattice::implementation<TerminalStreamAPI, composePty>("Pty"),
-};
+} // namespace
 
+extern "C" void provide(Lattice::PackageBuild& pkg) {
+    pkg.impl<PanelView, composeTerminal>("Terminal");
+    pkg.impl<TerminalStreamAPI, composePty>("Pty");
 }
-
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "Terminal-wgui",
-    .name = "Terminal panels",
-    .description = "Wgui interactive PTY terminal panel",
-    .author = "ElectroZybr",
-    .license = "MIT",
-    .homepage = "https://latticelab.dev",
-    .version = {0, 1, 0},
-    .dependencies = {{.id = "Wgui"}},
-    .implementations = implementations,
-};

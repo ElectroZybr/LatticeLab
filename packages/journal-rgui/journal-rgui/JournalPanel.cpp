@@ -18,7 +18,7 @@ std::string objStr(const Lattice::Object& obj, std::string_view key) {
 
 } // namespace
 
-JournalPanel::JournalPanel(Lattice::TreeView tree, ExportsView exports, Lattice::NodeId root)
+JournalPanel::JournalPanel(Lattice::TreeView tree, Lattice::ExportsView exports, Lattice::NodeId root)
     : tree_(tree), exports_(exports), root_(root) {}
 
 std::filesystem::path JournalPanel::stylesheet() const {

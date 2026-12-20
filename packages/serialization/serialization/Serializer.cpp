@@ -1,6 +1,5 @@
 #include "Serializer.hpp"
-#include <Lattice/kernel/NodeViews.hpp>
-#include <Lattice/kernel/PackageManager.hpp>
+#include <Lattice/kernel/Blueprints.hpp>
 #include <Lattice/kernel/Requirements.hpp>
 #include <lattice-messages/Messages.hpp>
 #include <data/Color.hpp>
@@ -30,10 +29,7 @@ struct ScopedFlag {
     ~ScopedFlag() { target = previous; }
 };
 
-bool isAlive(const NodeSystem& nodes, NodeId id, uint64_t generation) {
-    const auto* node = nodes.registry.get(id);
-    return node && node->state == NodeState::Active && nodes.registry.generation(id) == generation;
-}
+bool isAlive(const Runtime& rt, NodeId id, uint64_t generation) { return rt.control.isAlive(id, generation); }
 
 Object nestKeys(const std::vector<std::string>& keys, Object inner) {
     for (auto key = keys.rbegin(); key != keys.rend(); ++key)
@@ -172,15 +168,15 @@ std::vector<std::string> collectExplicitNames(const Value& section) {
     return names;
 }
 
-bool dependsOnExplicit(const PackageManager& packages, const PackageCandidate& cand,
+bool dependsOnExplicit(const PackagesView& packages, const PackageInfo& info,
                        std::unordered_set<std::string>& visiting) {
-    if (!cand.manifest.autoStart && cand.manifest.hasComposition) return true;
-    if (!visiting.insert(cand.manifest.id).second) return false;
-    const bool result = std::ranges::any_of(cand.manifest.dependencies, [&](const auto& dep) {
-        const auto* depCand = packages.findCandidate(dep.id);
-        return depCand && dependsOnExplicit(packages, *depCand, visiting);
+    if (!info.autoStart && info.hasComposition) return true;
+    if (!visiting.insert(info.id).second) return false;
+    const bool result = std::ranges::any_of(info.dependencies, [&](const auto& dep) {
+        const auto depInfo = packages.info(dep.id);
+        return depInfo && dependsOnExplicit(packages, *depInfo, visiting);
     });
-    visiting.erase(cand.manifest.id);
+    visiting.erase(info.id);
     return result;
 }
 
@@ -310,105 +306,21 @@ void fill(Table& table, const Value& data) {
     }
 }
 
-void fillViaActions(NodeSystem& nodes, NodeId node, ExportId rowsAction, ExportId addRowAction, ExportId setAction,
-                    const std::vector<std::string>& colNames, const Value& data) {
-    const auto* object = asObject(data);
-    if (!object || !object->contains("columns") || !object->contains("rows") || !object->at("columns").is<Array>() ||
-        !object->at("rows").is<Array>())
-        throw Error("rows need 'columns' and 'rows' arrays");
-    std::vector<size_t> targets;
-    std::vector<std::string> resolvedNames;
-    for (const auto& name : object->at("columns").require<Array>()) {
-        if (!name.is<std::string>()) throw Error("column names must be strings");
-        const auto& wanted = name.get<std::string>();
-        size_t found = colNames.size();
-        for (size_t index = 0; index < colNames.size(); ++index)
-            if (sameName(colNames[index], wanted)) found = index;
-        if (found == colNames.size()) throw Error("the table has no column '{}'", wanted);
-        targets.push_back(found);
-        resolvedNames.push_back(colNames[found]);
-    }
-    if (targets.empty()) return;
-
-    const size_t keyCol = targets.front();
-    std::unordered_map<std::string, int64_t> rows;
-    {
-        const auto resolvedRows = nodes.exports.resolve(rowsAction);
-        int64_t first = 0;
-        constexpr int64_t Chunk = 1024;
-        while (true) {
-            ActionContext ctx{node};
-            const std::vector<Value> args{Value{first}, Value{Chunk}};
-            resolvedRows.invoke(resolvedRows.object, ctx, args);
-            const Object* obj = nullptr;
-            for (const auto& item : ctx.output())
-                if (const auto* value = std::get_if<Value>(&item))
-                    if ((obj = asObject(*value))) break;
-            if (!obj || !obj->contains("rows") || !obj->at("rows").is<Array>()) break;
-            const auto total = size_t(std::max<int64_t>(0, obj->at("total").get<int64_t>()));
-            const auto& chunk = obj->at("rows").require<Array>();
-            if (chunk.empty()) break;
-            for (size_t i = 0; i < chunk.size(); ++i) {
-                if (!chunk[i].is<Array>()) continue;
-                const auto& cells = chunk[i].require<Array>();
-                if (keyCol < cells.size() && !isNullValue(cells[keyCol]))
-                    rows.emplace(cells[keyCol].toString(), first + int64_t(i));
-            }
-            first += int64_t(chunk.size());
-            if (size_t(first) >= total) break;
-        }
-    }
-
-    const auto resolvedAdd = nodes.exports.resolve(addRowAction);
-    const auto resolvedSet = nodes.exports.resolve(setAction);
-    size_t line = 0;
-    for (const auto& item : object->at("rows").require<Array>()) {
-        ++line;
-        if (!item.is<Array>() || item.require<Array>().size() != targets.size())
-            throw Error("row {} must have {} values", line, targets.size());
-        const auto& values = item.require<Array>();
-        try {
-            const std::string keyText = values.front().toString();
-            int64_t rowIndex = -1;
-            if (const auto found = rows.find(keyText); found != rows.end()) {
-                rowIndex = found->second;
-            } else {
-                ActionContext addCtx{node};
-                resolvedAdd.invoke(resolvedAdd.object, addCtx, {});
-                for (const auto& out : addCtx.output())
-                    if (const auto* val = std::get_if<Value>(&out); val && val->is<int64_t>())
-                        rowIndex = val->get<int64_t>();
-                if (rowIndex < 0) throw Error("addRow did not return a row index");
-                ActionContext setKeyCtx{node};
-                const std::vector<Value> keyArgs{Value{rowIndex}, Value{resolvedNames[0]}, cloneValue(values.front())};
-                resolvedSet.invoke(resolvedSet.object, setKeyCtx, keyArgs);
-                rows.emplace(keyText, rowIndex);
-            }
-            for (size_t index = 1; index < values.size(); ++index) {
-                ActionContext setCtx{node};
-                const std::vector<Value> setArgs{Value{rowIndex}, Value{resolvedNames[index]},
-                                                 cloneValue(values[index])};
-                resolvedSet.invoke(resolvedSet.object, setCtx, setArgs);
-            }
-        } catch (const std::exception& error) { throw Error("row {}: {}", line, error.what()); }
-    }
 }
 
-}
-
-Serializer::Serializer(NodeSystem& nodes, NodeId root, DocumentIO& io, std::filesystem::path project)
-    : nodes_(nodes), root_(root), generation_(nodes.registry.generation(root)), io_(io),
+Serializer::Serializer(Runtime rt, NodeId root, DocumentIO& io, std::filesystem::path project)
+    : rt_(std::move(rt)), root_(root), generation_(rt_.tree.generation(root)), io_(io),
       projectDirectory_(std::move(project)),
-      observer_(nodes.exports.observeParameters([this](ExportId id, ParamChange change) { changed(id, change); })),
-      mutationObserver_(nodes.mutations.observe([this](const MutationEvent& event) { onMutation(event); })),
-      builds_(nodes.ops.observeBuilds([this] { built(); })) {
+      observer_(rt_.exports.observeParameters([this](ExportId id, ParamChange change) { changed(id, change); })),
+      mutationObserver_(rt_.mutations.observe([this](const MutationEvent& event) { onMutation(event); })),
+      builds_(rt_.tree.observeBuilds([this] { built(); })) {
     project_.project = true;
 }
 
 Serializer::~Serializer() {
-    nodes_.ops.unobserveBuilds(builds_);
-    nodes_.mutations.unobserve(mutationObserver_);
-    nodes_.exports.unobserveParameters(observer_);
+    rt_.tree.unobserveBuilds(builds_);
+    rt_.mutations.unobserve(mutationObserver_);
+    rt_.exports.unobserveParameters(observer_);
 }
 
 void Serializer::changed(ExportId id, ParamChange change) {
@@ -421,23 +333,24 @@ void Serializer::changed(ExportId id, ParamChange change) {
         return;
     }
     // A value of the project layer is not the user's: it is not saved.
-    if (applyingProject_ || !isAlive(nodes_, root_, generation_)) return;
-    const auto* entry = nodes_.exports.get(id);
-    if (!entry || entry->owner == InvalidNodeId) return;
+    if (applyingProject_ || !isAlive(rt_, root_, generation_)) return;
+    const auto owner = rt_.exports.owner(id);
+    if (owner == InvalidNodeId) return;
     // An accessor projects other state. Choices are writeable selections that the profile must remember.
-    if (entry->accessor && nodes_.exports.rules(id).choices.empty() && !entry->awaiting && !choices_.contains(id))
+    if (rt_.exports.isAccessor(id) && rt_.exports.rules(id).choices.empty() && !rt_.exports.isAwaiting(id) &&
+        !choices_.contains(id))
         return;
-    if (!nodes_.ops.isUnder(entry->owner, root_)) return;
+    if (!rt_.tree.isUnder(owner, root_)) return;
     const auto previous = overrides_.find(id);
-    const bool numericRange = change == ParamChange::Range || nodes_.exports.rules(id).min.has_value();
+    const bool numericRange = change == ParamChange::Range || rt_.exports.rules(id).min.has_value();
     const auto* recorded = !numericRange || previous == overrides_.end() ? nullptr : recordedRange(previous->second);
     if (change == ParamChange::Range) {
         const auto* value = previous == overrides_.end() ? nullptr : &previous->second;
         if (recorded) value = recorded->contains("value") ? &recorded->at("value") : nullptr;
-        overrides_.insert_or_assign(id, rangeSettings(ExportsView{nodes_}.rangeOverride(id), value));
+        overrides_.insert_or_assign(id, rangeSettings(rt_.exports.rangeOverride(id), value));
     } else {
         auto value = saved(id);
-        if (recorded) value = rangeSettings(ExportsView{nodes_}.rangeOverride(id), &value);
+        if (recorded) value = rangeSettings(rt_.exports.rangeOverride(id), &value);
         overrides_.insert_or_assign(id, std::move(value));
     }
     if (!applying_) ++revision_;
@@ -446,144 +359,67 @@ void Serializer::changed(ExportId id, ParamChange change) {
             if (clearTableOverridesUnder(found->second.node)) ++baselines_;
         }
     }
+    const auto name = rt_.exports.name(id);
     if (!applying_ && (change == ParamChange::Set || change == ParamChange::Follow) &&
-        entry->owner == named(root_, "Packages") && entry->name != "paths" && saved(id).is<bool>() &&
-        saved(id).require<bool>())
-        buildPackageBranches(entry->name);
-}
-
-ExportId Serializer::ownedAction(NodeId node, std::string_view name) const {
-    for (const auto id : nodes_.exports.owned(node)) {
-        const auto* entry = nodes_.exports.get(id);
-        if (entry && entry->kind == ExportKind::Action && entry->name == name) return id;
-    }
-    return InvalidExportId;
+        owner == named(root_, "Packages") && name != "paths" && saved(id).is<bool>() && saved(id).require<bool>())
+        buildPackageBranches(name);
 }
 
 std::vector<std::string> Serializer::tableColumnNames(NodeId node) const {
     std::vector<std::string> names;
-    if (const auto action = ownedAction(node, "columns"); action != InvalidExportId) {
-        ActionContext ctx{node};
-        const auto resolved = nodes_.exports.resolve(action);
-        resolved.invoke(resolved.object, ctx, {});
-        for (const auto& item : ctx.output()) {
-            if (const auto* value = std::get_if<Value>(&item); value && value->is<Array>()) {
-                for (const auto& col : value->require<Array>())
-                    if (const auto* obj = asObject(col); obj && obj->contains("name"))
-                        names.push_back(obj->at("name").get<std::string>());
-                return names;
-            }
-        }
-    }
-    if (const auto* target = table(node)) {
-        names.reserve(target->columns());
-        for (size_t i = 0; i < target->columns(); ++i) names.emplace_back(target->column(i).name());
-    }
+    if (!rt_.exports.hasTable(node)) return names;
+    const auto cols = rt_.exports.tableColumns(node);
+    names.reserve(cols.size());
+    for (const auto& col : cols) names.push_back(col.name);
     return names;
 }
 
 std::optional<Value> Serializer::tableReadCell(NodeId node, int64_t row, size_t colIndex) const {
-    if (row < 0) return std::nullopt;
-    if (const auto action = ownedAction(node, "rows"); action != InvalidExportId) {
-        ActionContext ctx{node};
-        const std::vector<Value> args{Value{row}, Value{int64_t{1}}};
-        const auto resolved = nodes_.exports.resolve(action);
-        resolved.invoke(resolved.object, ctx, args);
-        for (const auto& item : ctx.output()) {
-            const auto* value = std::get_if<Value>(&item);
-            const auto* obj = value ? asObject(*value) : nullptr;
-            if (!obj || !obj->contains("rows") || !obj->at("rows").is<Array>()) continue;
-            const auto& rows = obj->at("rows").require<Array>();
-            if (rows.empty() || !rows.front().is<Array>()) return std::nullopt;
-            const auto& cells = rows.front().require<Array>();
-            if (colIndex >= cells.size() || isNullValue(cells[colIndex])) return std::nullopt;
-            return cloneValue(cells[colIndex]);
-        }
-        return std::nullopt;
-    }
-    if (const auto* target = table(node)) {
-        if (size_t(row) >= target->rows() || colIndex >= target->columns()) return std::nullopt;
-        const auto col = target->column(colIndex);
-        if (!col.type().read || !col.hostAccessible()) return std::nullopt;
-        Value v = target->cell(colIndex, size_t(row));
-        return isNullValue(v) ? std::nullopt : std::optional<Value>(cloneValue(v));
-    }
-    return std::nullopt;
+    if (row < 0 || !rt_.exports.hasTable(node)) return std::nullopt;
+    const auto win = rt_.exports.readTableRows(
+        node, TableWindow{.firstRow = size_t(row), .rowCount = 1, .firstCol = colIndex, .colCount = 1});
+    if (win.rows.empty() || !win.rows.front().is<Array>()) return std::nullopt;
+    const auto& cells = win.rows.front().require<Array>();
+    if (cells.empty() || isNullValue(cells.front())) return std::nullopt;
+    return cloneValue(cells.front());
 }
 
 std::optional<std::vector<std::string>> Serializer::tableRowKeys(NodeId node) const {
-    if (const auto action = ownedAction(node, "rows"); action != InvalidExportId) {
-        std::vector<std::string> keys;
-        const auto resolved = nodes_.exports.resolve(action);
-        int64_t first = 0;
-        constexpr int64_t Chunk = 1024;
-        while (true) {
-            ActionContext ctx{node};
-            const std::vector<Value> args{Value{first}, Value{Chunk}};
-            resolved.invoke(resolved.object, ctx, args);
-            const Object* obj = nullptr;
-            for (const auto& item : ctx.output())
-                if (const auto* value = std::get_if<Value>(&item))
-                    if ((obj = asObject(*value))) break;
-            if (!obj || !obj->contains("rows") || !obj->at("rows").is<Array>()) break;
-            const auto total = size_t(std::max<int64_t>(0, obj->at("total").get<int64_t>()));
-            if (keys.empty() && total > 0) keys.reserve(total);
-            const auto& rows = obj->at("rows").require<Array>();
-            if (rows.empty()) break;
-            for (const auto& item : rows) {
-                if (!item.is<Array>() || item.require<Array>().empty()) {
-                    keys.emplace_back();
-                    continue;
-                }
-                const auto& cell = item.require<Array>().front();
-                keys.push_back(isNullValue(cell) ? std::string{} : cell.toString());
-            }
-            first += int64_t(rows.size());
-            if (keys.size() >= total) break;
-        }
-        return keys;
-    }
-    if (const auto* target = table(node)) {
-        std::vector<std::string> keys;
-        if (target->columns() == 0) return keys;
-        const auto col = target->column(0);
-        const bool readable = col.type().read && col.hostAccessible();
-        keys.reserve(target->rows());
-        for (size_t row = 0; row < target->rows(); ++row) {
-            if (!readable) {
+    if (!rt_.exports.hasTable(node)) return std::nullopt;
+    std::vector<std::string> keys;
+    size_t first = 0;
+    constexpr size_t Chunk = 1024;
+    while (true) {
+        const auto win = rt_.exports.readTableRows(
+            node, TableWindow{.firstRow = first, .rowCount = Chunk, .firstCol = 0, .colCount = 1});
+        if (win.totalCols == 0) return keys;
+        if (keys.empty() && win.totalRows > 0) keys.reserve(win.totalRows);
+        if (win.rows.empty()) break;
+        for (const auto& item : win.rows) {
+            if (!item.is<Array>() || item.require<Array>().empty()) {
                 keys.emplace_back();
                 continue;
             }
-            const auto cell = target->cell(0, row);
+            const auto& cell = item.require<Array>().front();
             keys.push_back(isNullValue(cell) ? std::string{} : cell.toString());
         }
-        return keys;
+        first += win.rows.size();
+        if (first >= win.totalRows) break;
     }
-    return std::nullopt;
+    return keys;
 }
 
 void Serializer::tableSetCell(NodeId node, int64_t row, const std::string& column, const Value& value) {
-    if (const auto action = ownedAction(node, "set"); action != InvalidExportId) {
-        ActionContext ctx{node};
-        const std::vector<Value> args{Value{row}, Value{column}, cloneValue(value)};
-        const auto resolved = nodes_.exports.resolve(action);
-        resolved.invoke(resolved.object, ctx, args);
-        return;
-    }
-    auto* target = table(node);
-    if (!target) throw Error("Node #{} is not a table", node);
-    const auto colIndex = target->findColumn(column);
-    if (!colIndex) throw Error("Column '{}' not found", column);
-    if (row < 0 || size_t(row) >= target->rows()) throw Error("Row {} is out of range", row);
-    target->set(*colIndex, size_t(row), value);
+    if (!rt_.exports.hasTable(node)) throw Error("Node #{} is not a table", node);
+    if (row < 0) throw Error("Row {} is out of range", row);
+    rt_.exports.setTableCell(node, size_t(row), column, value);
 }
 
 void Serializer::onMutation(const MutationEvent& event) {
     const auto* cell = std::get_if<TableCellMutation>(&event);
-    if (!cell || applyingProject_ || !isAlive(nodes_, root_, generation_) ||
-        !isAlive(nodes_, cell->node, cell->generation))
+    if (!cell || applyingProject_ || !isAlive(rt_, root_, generation_) || !isAlive(rt_, cell->node, cell->generation))
         return;
-    if (!nodes_.ops.isUnder(cell->node, root_)) return;
+    if (!rt_.tree.isUnder(cell->node, root_)) return;
     if (!table(cell->node)) return;
     if (isNullValue(cell->before) || isNullValue(cell->after)) return;
 
@@ -659,7 +495,7 @@ bool parseAliasSpec(const Value& value, std::string& target, std::vector<Value>&
 }
 
 Value Serializer::saved(ExportId id) const {
-    if (const auto* link = ExportsView{nodes_}.link(id)) {
+    if (const auto* link = rt_.exports.link(id)) {
         if (!link->boundArgs.empty()) {
             Array arr;
             arr.emplace_back("&" + link->name);
@@ -668,19 +504,17 @@ Value Serializer::saved(ExportId id) const {
         }
         return Value{"&" + link->name};
     }
-    Value value = copy(nodes_.exports.value(id));
+    Value value = copy(*rt_.exports.value(id));
     if (isLink(value)) return Value{"\\" + value.get<std::string>()}; // a literal `&`, not a link
     return value;
 }
 
 ParamResult Serializer::write(ExportId id, const Value& value) {
-    const ExportsView exports{nodes_};
-    if (exports.isAlias(id)) {
+    if (rt_.exports.isAlias(id)) {
         std::string target;
         std::vector<Value> boundArgs;
         if (parseAliasSpec(value, target, boundArgs)) {
-            const auto* entry = nodes_.exports.get(id);
-            auto result = exports.addAlias(entry->owner, entry->name, target, boundArgs);
+            auto result = rt_.exports.addAlias(rt_.exports.owner(id), rt_.exports.name(id), target, boundArgs);
             if (result && !applyingProject_) {
                 overrides_.insert_or_assign(id, saved(id));
                 if (!applying_) ++revision_;
@@ -689,9 +523,9 @@ ParamResult Serializer::write(ExportId id, const Value& value) {
         }
     }
     const auto* settings = recordedRange(value);
-    if (!settings) return exports.set(nodes_.exports.resolve(id), value);
-    const auto current = nodes_.exports.value(id);
-    if (!current.is<double>() && !current.is<int64_t>()) return exports.set(nodes_.exports.resolve(id), value);
+    if (!settings) return rt_.exports.set(rt_.exports.resolveExport(id), value);
+    const auto current = *rt_.exports.value(id);
+    if (!current.is<double>() && !current.is<int64_t>()) return rt_.exports.set(rt_.exports.resolveExport(id), value);
     try {
         const auto& bounds = settings->at("range");
         if (!bounds.is<Array>() || settings->size() != (settings->contains("value") ? 2u : 1u))
@@ -699,37 +533,35 @@ ParamResult Serializer::write(ExportId id, const Value& value) {
         std::optional<Value> next;
         if (settings->contains("value")) next = parameter(settings->at("value"), current, "value");
         const auto& endpoints = bounds.require<Array>();
-        if (endpoints.empty()) return exports.resetRange(id, next);
+        if (endpoints.empty()) return rt_.exports.resetRange(id, next);
         if (endpoints.size() != 2) return reject(ParamError::Range, "range requires two endpoints");
-        return exports.setRange(
+        return rt_.exports.setRange(
             id, {parameter(endpoints[0], current, "range minimum"), parameter(endpoints[1], current, "range maximum")},
             next);
     } catch (const Error& error) { return reject(ParamError::Type, error.what()); }
 }
 
 Serializer::Baseline Serializer::captureBaseline(ExportId id) const {
-    const ExportsView exports{nodes_};
-    const auto rules = exports.rules(id);
+    const auto rules = rt_.exports.rules(id);
     auto value = saved(id);
     if (!rules.min || !rules.max) return {std::move(value), {}};
-    const auto range = exports.rangeOverride(id);
+    const auto range = rt_.exports.rangeOverride(id);
     return {rangeSettings(range, &value), range.value_or(ParamRange{Value{*rules.min}, Value{*rules.max}})};
 }
 
 void Serializer::built() {
-    if (!loaded_ || applying_ || !isAlive(nodes_, root_, generation_)) return;
-    auto suppress = nodes_.mutations.suppress();
+    if (!loaded_ || applying_ || !isAlive(rt_, root_, generation_)) return;
+    auto suppress = rt_.mutations.suppress();
     const auto since = seen_;
     added_ = false;
     try {
-        std::erase_if(choices_, [this](const auto& entry) { return !nodes_.exports.get(entry.first); });
-        for (const auto id : nodes_.registry.children(root_)) {
-            const auto& node = nodes_.registry.require(id);
-            if (node.state == NodeState::Active && packageRoot(node.bp) &&
-                nodes_.registry.generation(id) > since.generation) {
-                startupBranches_.insert_or_assign(id, nodes_.registry.generation(id));
-                if (!node.name.empty() && explicitPackage(node.bp))
-                    declarations_.insert_or_assign(id, nodes_.registry.generation(id));
+        std::erase_if(choices_, [this](const auto& entry) { return rt_.exports.owner(entry.first) == InvalidNodeId; });
+        for (const auto id : rt_.tree.children(root_)) {
+            const auto node = rt_.tree.info(id);
+            const auto gen = rt_.tree.generation(id);
+            if (node.state == NodeState::Active && packageRoot(node.blueprint) && gen > since.generation) {
+                startupBranches_.insert_or_assign(id, gen);
+                if (!node.name.empty() && explicitPackage(node.blueprint)) declarations_.insert_or_assign(id, gen);
             }
         }
         bindNewFileVariants(since);
@@ -739,7 +571,7 @@ void Serializer::built() {
         apply(user_, since);
         applyInitialFiles();
     } catch (const std::exception& error) { warn(std::format("configuration of new nodes: {}", error.what())); }
-    seen_ = {nodes_.registry.lastGeneration(), nodes_.exports.size()};
+    seen_ = {rt_.tree.lastGeneration(), rt_.exports.size()};
 }
 
 void Serializer::apply(const Layer& layer, Since since, bool deferFiles) {
@@ -769,10 +601,10 @@ std::vector<Variants::Root> Serializer::roots() const {
     std::vector<Variants::Root> roots;
     std::error_code error;
     std::vector<std::filesystem::path> packages;
-    if (nodes_.packages != nullptr) {
-        for (const auto& [id, candidate] : nodes_.packages->candidates()) {
-            if (candidate.status != LoadStatus::Loaded || candidate.path.empty()) continue;
-            const auto cfg = std::filesystem::absolute(candidate.path) / "config";
+    if (rt_.packages) {
+        for (const auto& info : rt_.packages.list()) {
+            if (info.status != LoadStatus::Loaded || info.rootDir.empty()) continue;
+            const auto cfg = std::filesystem::absolute(info.rootDir) / "config";
             if (std::filesystem::is_directory(cfg, error)) packages.push_back(cfg);
         }
     } else if (std::filesystem::is_directory(packagesDirectory_, error)) {
@@ -811,18 +643,17 @@ void Serializer::indexVariants(std::vector<std::string>& warnings) {
 
 Variants::FileSections Serializer::fileSections() {
     Variants::FileSections sections;
-    const auto collectType = [&](BlueprintId type, bool multi) {
-        if (type == InvalidBlueprintId) return;
-        for (const auto id : nodes_.query.collect(root_, type)) {
-            const auto& node = nodes_.registry.require(id);
+    const auto collectType = [&]<class T>(bool multi) {
+        for (const auto id : rt_.control.collect<T>(root_)) {
+            const auto node = rt_.tree.info(id);
             if (node.state != NodeState::Active || node.name.empty()) continue;
             std::vector<std::string> extensions;
             if (multi) {
-                const auto* fs = static_cast<const FileSet*>(nodes_.query.resolve(id, type));
+                const auto fs = rt_.control.resolve<FileSet>(id);
                 if (!fs || fs->extensions.empty() || !fs->autoIndex) continue;
                 extensions = fs->extensions;
             } else {
-                const auto* fv = static_cast<const FileVariants*>(nodes_.query.resolve(id, type));
+                const auto fv = rt_.control.resolve<FileVariants>(id);
                 if (!fv || fv->extensions.empty()) continue;
                 extensions = fv->extensions;
             }
@@ -840,14 +671,14 @@ Variants::FileSections Serializer::fileSections() {
             }
         }
     };
-    collectType(nodes_.blueprints.find<FileVariants>(), false);
-    collectType(nodes_.blueprints.find<FileSet>(), true);
+    collectType.template operator()<FileVariants>(false);
+    collectType.template operator()<FileSet>(true);
     return sections;
 }
 
 void Serializer::bindFileReceivers(const Variants::FileSections& files) {
     for (const auto& [folder, file] : files) {
-        if (file.extensions.empty() || !nodes_.registry.get(file.receiver)) continue;
+        if (file.extensions.empty() || !rt_.tree.contains(file.receiver)) continue;
         std::string address;
         for (const auto& k : file.keys) address = join(address, k);
         std::map<std::string, std::filesystem::path> sources;
@@ -856,23 +687,20 @@ void Serializer::bindFileReceivers(const Variants::FileSections& files) {
             for (const auto& src : res->sources) sources.emplace(src.name, src.file);
         }
         if (file.multi) {
-            if (auto* fs =
-                    static_cast<FileSet*>(nodes_.query.resolve(file.receiver, nodes_.blueprints.find<FileSet>())))
-                fs->setSources(std::move(sources));
+            if (auto fs = rt_.control.resolve<FileSet>(file.receiver)) fs->setSources(std::move(sources));
             continue;
         }
-        auto* fv =
-            static_cast<FileVariants*>(nodes_.query.resolve(file.receiver, nodes_.blueprints.find<FileVariants>()));
+        auto fv = rt_.control.resolve<FileVariants>(file.receiver);
         if (!fv) continue;
         fv->setSources(std::move(sources));
         if (fv->chosen().empty() && res && !res->sources.empty())
             fv->setDefault(!res->packageDefault.empty() ? res->packageDefault : res->sources.front().name);
-        const auto exportId = nodes_.exports.find(file.receiver, "selected");
+        const auto exportId = rt_.exports.find(file.receiver, "selected");
         if (exportId != InvalidExportId) {
-            const auto parent = nodes_.registry.require(file.receiver).parent;
-            choices_.insert_or_assign(exportId, Choice{address, parent,
-                                                       parent == InvalidNodeId ? 0 : nodes_.registry.generation(parent),
-                                                       file.receiver, nodes_.registry.generation(file.receiver)});
+            const auto parent = rt_.tree.parent(file.receiver);
+            choices_.insert_or_assign(exportId,
+                                      Choice{address, parent, parent == InvalidNodeId ? 0 : rt_.tree.generation(parent),
+                                             file.receiver, rt_.tree.generation(file.receiver)});
         }
     }
 }
@@ -885,10 +713,10 @@ void Serializer::choice(NodeId owner, const std::string& path) {
     std::string name = keys.back();
     std::ranges::transform(name, name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
     // A child's section is chosen on its parent, next to the other choices there, as a slot is.
-    const auto parent = nodes_.registry.require(owner).parent;
+    const auto parent = rt_.tree.parent(owner);
     const auto holder = keys.size() > 1 && parent != InvalidNodeId ? parent : owner;
-    const Choice binding{path, owner, nodes_.registry.generation(owner), InvalidNodeId, 0};
-    if (const auto existing = nodes_.exports.find(holder, name); existing != InvalidExportId) {
+    const Choice binding{path, owner, rt_.tree.generation(owner), InvalidNodeId, 0};
+    if (const auto existing = rt_.exports.find(holder, name); existing != InvalidExportId) {
         const auto registered = choices_.find(existing);
         if (registered != choices_.end() && registered->second.path == path)
             registered->second = binding;
@@ -896,14 +724,15 @@ void Serializer::choice(NodeId owner, const std::string& path) {
             warn(std::format("'{}' has variants, but its node has a param '{}' of its own: no choice", path, name));
         return;
     }
-    const auto id = nodes_.exports.accessor<std::string>(
-        holder, name,
-        [this, path] {
-            const auto* current = variants_.find(path);
-            return current ? current->chosen : std::string{};
-        },
-        [this, path](const std::string& value) { return choose(path, value); },
-        [this, path] { return variants_.options(path); });
+    const auto id = rt_.control.nodeExports(holder)
+                        .param(name,
+                               [this, path] {
+                                   const auto* current = variants_.find(path);
+                                   return current ? current->chosen : std::string{};
+                               })
+                        .setter([this, path](const std::string& value) { return choose(path, value); })
+                        .options([this, path] { return variants_.options(path); })
+                        .id();
     choices_.emplace(id, binding);
 }
 
@@ -931,12 +760,12 @@ ParamResult Serializer::choose(const std::string& path, const std::string& name)
 
     std::erase_if(projectInstances_, [&](const auto& entry) {
         const auto& [id, instance] = entry;
-        return !nodes_.registry.get(id) || nodes_.registry.generation(id) != instance.generation;
+        return !rt_.tree.contains(id) || rt_.tree.generation(id) != instance.generation;
     });
     std::vector<NodeId> removed;
     for (const auto& [id, instance] : projectInstances_) {
         if (!atOrBelow(instance.path, path)) continue;
-        const auto state = nodes_.registry.require(id).state;
+        const auto state = rt_.tree.info(id).state;
         if (tables.contains(instance.path)) {
             if (state == NodeState::Retiring)
                 return reject(ParamError::Invalid, std::format("'{}' is still retiring; try again", instance.path));
@@ -944,17 +773,16 @@ ParamResult Serializer::choose(const std::string& path, const std::string& name)
             removed.push_back(id);
         }
     }
-    auto suppress = nodes_.mutations.suppress();
+    auto suppress = rt_.mutations.suppress();
     section->chosen = name;
     project_ = std::move(selected);
     for (const auto id : removed) {
-        const auto* node = nodes_.registry.get(id);
-        if (!node || node->state != NodeState::Active) continue;
+        if (!rt_.tree.contains(id) || rt_.tree.info(id).state != NodeState::Active) continue;
         const auto removedPath = projectInstances_.at(id).path;
         std::erase_if(kept,
                       [&](const auto& key) { return atOrBelow(key, removedPath) || atOrBelow(removedPath, key); });
         try {
-            nodes_.ops.retireBranch(id);
+            rt_.control.remove(id);
         } catch (const std::exception& error) {
             warnings.push_back(std::format("retiring '{}': {}", removedPath, error.what()));
         }
@@ -975,10 +803,10 @@ ParamResult Serializer::choose(const std::string& path, const std::string& name)
     ScopedFlag guardApplying{applying_, true};
     for (const auto& [id, value] : mine) (void)write(id, value);
     for (const auto& [nodeId, entry] : tableOverrides_) {
-        if (!isAlive(nodes_, nodeId, entry.generation)) continue;
+        if (!isAlive(rt_, nodeId, entry.generation)) continue;
         bool underOwners = false;
         for (const auto owner : owners)
-            if (nodes_.ops.isUnder(nodeId, owner)) underOwners = true;
+            if (rt_.tree.isUnder(nodeId, owner)) underOwners = true;
         if (!underOwners) continue;
         for (const auto& [rowIdx, rowEntry] : entry.rows)
             for (const auto& [col, cell] : rowEntry.cells) {
@@ -991,8 +819,8 @@ ParamResult Serializer::choose(const std::string& path, const std::string& name)
 }
 
 FileVariants* Serializer::fileReceiver(const Choice& choice) const {
-    if (!isAlive(nodes_, choice.receiver, choice.receiverGeneration)) return nullptr;
-    return static_cast<FileVariants*>(nodes_.query.resolve(choice.receiver, nodes_.blueprints.find<FileVariants>()));
+    if (!isAlive(rt_, choice.receiver, choice.receiverGeneration)) return nullptr;
+    return rt_.control.resolve<FileVariants>(choice.receiver).get();
 }
 
 void Serializer::applyInitialFiles() {
@@ -1001,7 +829,7 @@ void Serializer::applyInitialFiles() {
         auto* receiver = fileReceiver(choice);
         if (!receiver || !receiver->selected().empty() || receiver->chosen().empty()) continue;
         ScopedFlag guardProject{applyingProject_, true};
-        auto suppress = nodes_.mutations.suppress();
+        auto suppress = rt_.mutations.suppress();
         if (auto result = receiver->choose(receiver->chosen(), true); !result)
             warn(std::format("'{}' variant '{}' not applied: {}", choice.path, receiver->chosen(),
                              result.rejection().message));
@@ -1017,7 +845,7 @@ void Serializer::bindNewFileVariants(Since since) {
     Variants::FileSections ready;
     for (const auto& [folder, file] : files) {
         if (file.extensions.empty()) continue;
-        if (nodes_.registry.generation(file.receiver) <= since.generation) continue;
+        if (rt_.tree.generation(file.receiver) <= since.generation) continue;
         std::string address;
         for (const auto& k : file.keys) address = join(address, k);
         if (variants_.findResource(address))
@@ -1038,12 +866,12 @@ void Serializer::restoreProjectRanges(const std::unordered_set<NodeId>& owners) 
     ScopedFlag guardProject{applyingProject_, true};
     std::vector<std::pair<ExportId, Value>> configured;
     for (const auto& [id, value] : overrides_) {
-        if (!nodes_.exports.rules(id).min || !recordedRange(value) || !below(id, owners)) continue;
+        if (!rt_.exports.rules(id).min || !recordedRange(value) || !below(id, owners)) continue;
         if (const auto base = baseline_.find(id); base != baseline_.end())
             configured.emplace_back(id, base->second.setting);
     }
     for (const auto& [id, value] : configured)
-        if (nodes_.exports.get(id))
+        if (rt_.exports.owner(id) != InvalidNodeId)
             if (const auto result = write(id, value); !result)
                 warn(std::format("range of parameter #{} not restored: {}", id, result.rejection().message));
 }
@@ -1059,41 +887,43 @@ void Serializer::applyVariant(const Object& tree, const std::unordered_set<std::
 
 bool Serializer::declared(NodeId owner) const {
     const auto found = declarations_.find(owner);
-    return found != declarations_.end() && found->second == nodes_.registry.generation(owner);
+    return found != declarations_.end() && found->second == rt_.tree.generation(owner);
 }
 
 std::string Serializer::typeName(BlueprintId type) const {
-    const auto& blueprint = nodes_.blueprints.require(type);
-    const auto shortName = blueprint.shortName();
+    const auto blueprint = rt_.control.blueprintInfo(type);
+    if (!blueprint) throw Error("Unknown blueprint #{}", type);
     try {
-        if (this->type(shortName) == type) return shortName;
+        if (this->type(blueprint->shortName) == type) return blueprint->shortName;
     } catch (const Exception<Blueprints>&) {} // An ambiguous short name needs its namespace in the saved document.
-    return blueprint.name;
+    return blueprint->name;
 }
 
 std::pair<std::string, std::string> Serializer::key(NodeId owner) const {
-    const auto& node = nodes_.registry.require(owner);
+    const auto node = rt_.tree.info(owner);
     // A child built from an implementation is written by it: that is what builds it again.
-    const auto source = node.kind == NodeKind::Object && node.choice != InvalidBlueprintId ? node.choice : node.bp;
-    const auto* blueprint = nodes_.blueprints.get(source);
+    const auto source = node.kind == NodeKind::Object && node.choiceBlueprint != InvalidBlueprintId
+                            ? node.choiceBlueprint
+                            : node.blueprint;
+    const auto blueprint = rt_.control.blueprintInfo(source);
     const std::string label = blueprint ? typeName(source) : "";
     // A composition boundary carries its type so a missing branch can be rebuilt.
-    if (blueprint && blueprint->meta.compose) return {label, node.name};
+    if (blueprint && blueprint->hasCompose) return {label, node.name};
     // Built from the catalog at runtime: under the name that finds its implementation again.
-    if (node.kind == NodeKind::Object && node.choice != InvalidBlueprintId) {
-        const auto api = typeName(node.bp);
-        return {buildable(node.bp, api) == node.choice ? api : label, node.name};
+    if (node.kind == NodeKind::Object && node.choiceBlueprint != InvalidBlueprintId) {
+        const auto api = typeName(node.blueprint);
+        return {buildable(node.blueprint, api) == node.choiceBlueprint ? api : label, node.name};
     }
-    if (!node.name.empty() && nodes_.exports.find(node.parent, node.name) == InvalidExportId) {
+    if (!node.name.empty() && rt_.exports.find(node.parent, node.name) == InvalidExportId) {
         size_t matches = 0;
-        for (auto id : nodes_.registry.children(node.parent))
-            if (nodes_.registry.require(id).name == node.name) ++matches;
+        for (auto id : rt_.tree.children(node.parent))
+            if (rt_.tree.name(id) == node.name) ++matches;
         if (matches == 1) {
             bool typeConflict = false;
             try {
                 if (const auto t = type(node.name); t != InvalidBlueprintId) {
-                    const auto* bp = nodes_.blueprints.get(t);
-                    typeConflict = bp && !bp->meta.composeSlot;
+                    const auto bp = rt_.control.blueprintInfo(t);
+                    typeConflict = bp && !bp->hasComposeSlot;
                 }
             } catch (const Exception<Blueprints>&) {}
             if (!typeConflict) return {"", node.name};
@@ -1106,7 +936,7 @@ Object Serializer::tableLayer(NodeId id) const {
     const auto found = tableOverrides_.find(id);
     if (found == tableOverrides_.end()) return {};
     const auto& entry = found->second;
-    if (entry.generation != nodes_.registry.generation(id)) return {};
+    if (entry.generation != rt_.tree.generation(id)) return {};
     Object result = entry.unapplied.empty() ? Object{} : cloneObject(entry.unapplied);
     if (entry.deferredPatch) {
         for (const auto& [k, v] : *entry.deferredPatch) result.insert_or_assign(k, cloneValue(v));
@@ -1141,34 +971,33 @@ Object Serializer::tableLayer(NodeId id) const {
 }
 
 Object Serializer::layer(NodeId owner) {
-    if (nodes_.registry.require(owner).state != NodeState::Active) return {};
+    if (rt_.tree.info(owner).state != NodeState::Active) return {};
     Object result;
     std::unordered_map<std::string, std::vector<std::string>> childNames;
     for (const auto& [id, value] : overrides_) {
-        const auto* entry = nodes_.exports.get(id);
-        if (entry && entry->owner == owner) result.emplace(entry->name, copy(value));
+        if (rt_.exports.owner(id) == owner) result.emplace(rt_.exports.name(id), copy(value));
     }
-    for (auto id : nodes_.registry.children(owner)) {
-        const auto& node = nodes_.registry.require(id);
+    for (auto id : rt_.tree.children(owner)) {
+        const auto node = rt_.tree.info(id);
         if (node.state != NodeState::Active) continue;
         auto config = layer(id);
         auto tablePatch = tableLayer(id);
         // A table the user layer filled is written as it was given: `data = "file.tsv"`.
         const auto written = tables_.find(id);
-        const bool filled = written != tables_.end() && written->second.first == nodes_.registry.generation(id);
+        const bool filled = written != tables_.end() && written->second.first == rt_.tree.generation(id);
         if (config.empty() && !declared(id) && !filled && tablePatch.empty()) continue;
         Value entry = [&]() -> Value {
             if (filled && config.empty() && tablePatch.empty()) return copy(written->second.second);
             for (auto& [k, v] : tablePatch)
                 if (!config.emplace(k, std::move(v)).second)
                     throw Error("Table row key '{}' collides with a child or parameter", k);
-            if (nodes_.exports.allowsAliases(id) && config.size() >= 2 && tablePatch.empty() && !filled) {
+            if (rt_.exports.allowsAliases(id) && config.size() >= 2 && tablePatch.empty() && !filled) {
                 Array orderedAliases;
-                for (const auto eid : nodes_.exports.owned(id)) {
-                    if (!nodes_.exports.isAlias(eid)) continue;
+                for (const auto eid : rt_.exports.owned(id)) {
+                    if (!rt_.exports.isAlias(eid)) continue;
                     const auto ov = overrides_.find(eid);
-                    const auto* e = nodes_.exports.get(eid);
-                    if (ov != overrides_.end() && e) orderedAliases.emplace_back(Object{{e->name, copy(ov->second)}});
+                    if (ov != overrides_.end() && rt_.exports.owner(eid) != InvalidNodeId)
+                        orderedAliases.emplace_back(Object{{std::string(rt_.exports.name(eid)), copy(ov->second)}});
                 }
                 if (orderedAliases.size() == config.size()) return Value{std::move(orderedAliases)};
             }
@@ -1177,7 +1006,7 @@ Object Serializer::layer(NodeId owner) {
         // A slot under its choice: `slot.Implementation.param`, or the params alone when the
         // choice was not made explicitly.
         if (node.kind == NodeKind::Slot) {
-            if (const auto choice = nodes_.exports.find(owner, node.name); choice != InvalidExportId) {
+            if (const auto choice = rt_.exports.find(owner, node.name); choice != InvalidExportId) {
                 const auto found = result.find(node.name);
                 if (found != result.end() && found->second.is<std::string>()) {
                     const auto implementation = found->second.require<std::string>();
@@ -1219,10 +1048,10 @@ Object Serializer::layer(NodeId owner) {
 }
 
 void Serializer::remember(ExportId since, const std::unordered_set<NodeId>* owners) {
-    for (ExportId id = since; id < nodes_.exports.size(); ++id) {
-        const auto* entry = nodes_.exports.get(id);
-        if (!entry || entry->owner == InvalidNodeId || entry->kind != ExportKind::Param) continue;
-        if (!(owners ? below(id, *owners) : nodes_.ops.isUnder(entry->owner, root_))) continue;
+    for (ExportId id = since; id < rt_.exports.size(); ++id) {
+        const auto owner = rt_.exports.owner(id);
+        if (owner == InvalidNodeId || rt_.exports.kind(id) != ExportKind::Param) continue;
+        if (!(owners ? below(id, *owners) : rt_.tree.isUnder(owner, root_))) continue;
         try {
             baseline_.insert_or_assign(id, captureBaseline(id));
         } catch (const std::exception&) {} // unreadable: no way back to it
@@ -1232,16 +1061,16 @@ void Serializer::remember(ExportId since, const std::unordered_set<NodeId>* owne
 std::unordered_set<NodeId> Serializer::sectionNodes(const std::string& path) const {
     std::unordered_set<NodeId> owners;
     for (const auto& [id, chosen] : choices_)
-        if (const auto* entry = nodes_.exports.get(id); chosen.path == path && entry && entry->owner != InvalidNodeId &&
-                                                        isAlive(nodes_, chosen.node, chosen.generation))
+        if (chosen.path == path && rt_.exports.owner(id) != InvalidNodeId &&
+            isAlive(rt_, chosen.node, chosen.generation))
             owners.insert(chosen.node);
     return owners;
 }
 
 bool Serializer::below(ExportId id, const std::unordered_set<NodeId>& owners) const {
-    const auto* entry = nodes_.exports.get(id);
-    if (!entry) return false;
-    for (auto owner = entry->owner; owner != InvalidNodeId; owner = nodes_.registry.require(owner).parent)
+    const auto start = rt_.exports.owner(id);
+    if (start == InvalidNodeId) return false;
+    for (auto owner = start; owner != InvalidNodeId; owner = rt_.tree.parent(owner))
         if (owners.contains(owner)) return true;
     return false;
 }
@@ -1251,10 +1080,9 @@ Object Serializer::overrides() const {
     std::vector<ExportId> modified;
     for (const auto& [id, value] : overrides_) {
         const auto base = baseline_.find(id);
-        const auto* entry = nodes_.exports.get(id);
-        if (base == baseline_.end() || !entry || entry->owner == InvalidNodeId) continue;
+        if (base == baseline_.end() || rt_.exports.owner(id) == InvalidNodeId) continue;
         // The configuration's own value written again is no change of the user's.
-        const bool numericRange = nodes_.exports.rules(id).min.has_value();
+        const bool numericRange = rt_.exports.rules(id).min.has_value();
         const auto* baselineRange = numericRange ? recordedRange(base->second.setting) : nullptr;
         const auto& baselineValue = baselineRange ? baselineRange->at("value") : base->second.setting;
         const auto* range = numericRange ? recordedRange(value) : nullptr;
@@ -1269,16 +1097,15 @@ Object Serializer::overrides() const {
 
     std::unordered_map<NodeId, int64_t> counts;
     const auto addAncestors = [&](NodeId start, int64_t delta) {
-        for (auto owner = start; owner != InvalidNodeId; owner = nodes_.registry.require(owner).parent)
-            counts[owner] += delta;
+        for (auto owner = start; owner != InvalidNodeId; owner = rt_.tree.parent(owner)) counts[owner] += delta;
     };
     for (const auto id : modified)
-        if (!choices_.contains(id)) addAncestors(nodes_.exports.get(id)->owner, 1);
+        if (!choices_.contains(id)) addAncestors(rt_.exports.owner(id), 1);
 
     Object tables;
     std::unordered_map<NodeId, int64_t> tableRowCounts;
     for (const auto& [nodeId, entry] : tableOverrides_) {
-        if (!isAlive(nodes_, nodeId, entry.generation)) continue;
+        if (!isAlive(rt_, nodeId, entry.generation)) continue;
         Object rows;
         int64_t rowCount = 0;
         for (const auto& [rowIdx, rowEntry] : entry.rows) {
@@ -1291,7 +1118,7 @@ Object Serializer::overrides() const {
         if (rows.empty()) continue;
         tables.emplace(std::to_string(nodeId), std::move(rows));
         addAncestors(nodeId, rowCount);
-        for (auto owner = nodeId; owner != InvalidNodeId; owner = nodes_.registry.require(owner).parent)
+        for (auto owner = nodeId; owner != InvalidNodeId; owner = rt_.tree.parent(owner))
             tableRowCounts[owner] += rowCount;
     }
 
@@ -1319,7 +1146,7 @@ Object Serializer::overrides() const {
             const auto defaultPath =
                 (std::filesystem::path("user/config") / Variants::folder(section.path) / ("custom" + ext))
                     .generic_string();
-            const auto name = nodes_.registry.require(section.receiver).name;
+            const auto name = rt_.tree.name(section.receiver);
             auto targetObj = Object{{"section", section.path},    {"name", name},
                                     {"resource", true},           {"count", count},
                                     {"defaultPath", defaultPath}, {"extensions", std::move(exts)}};
@@ -1327,13 +1154,13 @@ Object Serializer::overrides() const {
             nodeTargets[section.receiver].push_back(std::move(targetObj));
             continue;
         }
-        const auto* entry = nodes_.exports.get(choice);
         const auto* selected = variants_.find(section.path);
-        if (!entry || entry->owner == InvalidNodeId || !nodes_.registry.get(section.node) || !selected) continue;
+        if (rt_.exports.owner(choice) == InvalidNodeId || !rt_.tree.contains(section.node) || !selected) continue;
         int64_t count = 0;
         for (const auto param : modified) {
             if (choices_.contains(param)) continue;
-            if (const auto* pe = nodes_.exports.get(param); pe && nodes_.ops.isUnder(pe->owner, section.node)) ++count;
+            const auto paramOwner = rt_.exports.owner(param);
+            if (paramOwner != InvalidNodeId && rt_.tree.isUnder(paramOwner, section.node)) ++count;
         }
         if (count) sections.emplace(std::to_string(section.node), Object{{"path", section.path}, {"count", count}});
         const auto defaultPath =
@@ -1360,8 +1187,7 @@ Object Serializer::overrides() const {
     std::vector<ExportId> choiceExportIds;
     choiceExportIds.reserve(choices_.size());
     for (const auto& [choice, _] : choices_) {
-        if (const auto* entry = nodes_.exports.get(choice); entry && entry->owner != InvalidNodeId)
-            choiceExportIds.push_back(choice);
+        if (rt_.exports.owner(choice) != InvalidNodeId) choiceExportIds.push_back(choice);
     }
     std::ranges::sort(choiceExportIds);
     Array choiceIds;
@@ -1376,12 +1202,12 @@ Object Serializer::overrides() const {
 
 void Serializer::revert(int64_t id) {
     checkRoot();
-    auto group = nodes_.mutations.group("revert", "param");
+    auto group = rt_.mutations.group("revert", "param");
     const auto param = ExportId(id);
     if (const auto found = choices_.find(param); found != choices_.end() && found->second.receiver != InvalidNodeId) {
         if (auto* receiver = fileReceiver(found->second); receiver && receiver->editable()) {
             if (receiver->chosen().empty()) throw Error("'{}' has no selected file", found->second.path);
-            auto suppress = nodes_.mutations.suppress();
+            auto suppress = rt_.mutations.suppress();
             if (const auto result = receiver->choose(receiver->chosen(), true); !result)
                 throw Error("'{}' could not be reloaded: {}", found->second.path, result.rejection().message);
             if (clearTableOverridesUnder(found->second.node)) ++revision_;
@@ -1392,37 +1218,37 @@ void Serializer::revert(int64_t id) {
     const auto base = baseline_.find(param);
     const auto user = overrides_.find(param);
     if (base == baseline_.end() || user == overrides_.end()) return;
-    const bool numericRange = nodes_.exports.rules(param).min.has_value();
+    const bool numericRange = rt_.exports.rules(param).min.has_value();
     const auto* range = numericRange ? recordedRange(user->second) : nullptr;
     if (range && !range->contains("value")) return;
     const auto* baselineRange = numericRange ? recordedRange(base->second.setting) : nullptr;
     const Value configured = copy(baselineRange ? baselineRange->at("value") : base->second.setting);
     std::optional<Value> remaining;
     if (range) remaining = Object{{"range", copy(range->at("range"))}};
-    const auto name = nodes_.exports.get(param)->name;
+    const std::string name(rt_.exports.name(param));
     if (const auto result = writeConfigured(param, configured); !result)
         throw Error("'{}' does not take its configured value: {}", name, result.rejection().message);
-    if (const auto* entry = nodes_.exports.get(param); !entry || entry->owner == InvalidNodeId) return;
+    if (rt_.exports.owner(param) == InvalidNodeId) return;
     if (remaining) {
         overrides_.insert_or_assign(param, std::move(*remaining));
         ++revision_;
     } else {
-        nodes_.exports.reset(param);
+        rt_.exports.reset(rt_.exports.resolveExport(param));
     }
 }
 
 void Serializer::revertRange(int64_t id) {
     checkRoot();
-    auto group = nodes_.mutations.group("revertRange", "param");
+    auto group = rt_.mutations.group("revertRange", "param");
     const auto param = ExportId(id);
     const auto base = baseline_.find(param);
     const auto user = overrides_.find(param);
-    if (base == baseline_.end() || user == overrides_.end() || !nodes_.exports.rules(param).min) return;
+    if (base == baseline_.end() || user == overrides_.end() || !rt_.exports.rules(param).min) return;
     const auto* range = recordedRange(user->second);
     if (!range) return;
     const auto* baselineRange = recordedRange(base->second.setting);
     if (!baselineRange || !base->second.bounds) return;
-    const auto name = nodes_.exports.get(param)->name;
+    const std::string name(rt_.exports.name(param));
     const auto bounds = *base->second.bounds;
     const Value defaultValue = copy(baselineRange->at("value"));
     Object configured{{"range", copy(baselineRange->at("range"))}};
@@ -1430,15 +1256,15 @@ void Serializer::revertRange(int64_t id) {
     if (range->contains("value")) remaining = copy(range->at("value"));
 
     auto result = writeConfigured(param, Value{configured});
-    if (!result && result.rejection().code == ParamError::Range && !ExportsView{nodes_}.link(param)) {
-        const auto current = nodes_.exports.value(param);
+    if (!result && result.rejection().code == ParamError::Range && !rt_.exports.link(param)) {
+        const auto current = *rt_.exports.value(param);
         if (const auto boundary = rangeBoundary(current, bounds, defaultValue)) {
             configured.emplace("value", *boundary);
             result = writeConfigured(param, Value{configured});
         }
     }
     if (!result) throw Error("'{}' does not take its configured range: {}", name, result.rejection().message);
-    if (const auto* entry = nodes_.exports.get(param); !entry || entry->owner == InvalidNodeId) return;
+    if (rt_.exports.owner(param) == InvalidNodeId) return;
     if (configured.contains("value")) remaining = saved(param);
     if (remaining)
         overrides_.insert_or_assign(param, std::move(*remaining));
@@ -1450,10 +1276,10 @@ void Serializer::revertRange(int64_t id) {
 void Serializer::revertRow(int64_t nodeId, int64_t row) {
     checkRoot();
     const auto target = NodeId(nodeId);
-    const auto* node = nodes_.registry.get(target);
-    if (!node || node->state != NodeState::Active) throw Error("Node #{} is not active", nodeId);
+    if (!rt_.tree.contains(target) || rt_.tree.info(target).state != NodeState::Active)
+        throw Error("Node #{} is not active", nodeId);
     const auto tableIt = tableOverrides_.find(target);
-    if (tableIt == tableOverrides_.end() || tableIt->second.generation != nodes_.registry.generation(target)) return;
+    if (tableIt == tableOverrides_.end() || tableIt->second.generation != rt_.tree.generation(target)) return;
     const auto rowIt = tableIt->second.rows.find(row);
     if (rowIt == tableIt->second.rows.end() || rowIt->second.cells.empty()) return;
 
@@ -1466,15 +1292,12 @@ void Serializer::revertRow(int64_t nodeId, int64_t row) {
     for (const auto& [col, cell] : rowIt->second.cells)
         if (keyCol.empty() || col != keyCol) restores.emplace_back(col, cloneValue(cell.baseline));
 
-    const bool hasSetAction = ownedAction(target, "set") != InvalidExportId;
-    auto group = nodes_.mutations.group("revertRow", "table");
+    auto group = rt_.mutations.group("revertRow", "table");
     for (const auto& [col, val] : restores) tableSetCell(target, row, col, val);
-    if (!hasSetAction) {
-        if (const auto afterIt = tableOverrides_.find(target); afterIt != tableOverrides_.end()) {
-            afterIt->second.rows.erase(row);
-            if (afterIt->second.empty()) tableOverrides_.erase(afterIt);
-            ++revision_;
-        }
+    if (const auto afterIt = tableOverrides_.find(target); afterIt != tableOverrides_.end()) {
+        afterIt->second.rows.erase(row);
+        if (afterIt->second.empty()) tableOverrides_.erase(afterIt);
+        ++revision_;
     }
 }
 
@@ -1494,13 +1317,13 @@ Document Serializer::captureResource(const std::string& path, bool requireToml) 
 void Serializer::reindexVariants() {
     std::map<std::string, std::string> kept;
     for (const auto& [where, known] : variants_.sections()) kept.emplace(where, known.chosen);
-    const auto previousExports = nodes_.exports.size();
+    const auto previousExports = rt_.exports.size();
     std::vector<std::string> warnings;
     indexVariants(warnings);
     for (const auto& [where, choice] : kept)
         if (auto* known = variants_.find(where); known && std::ranges::contains(variants_.options(where), choice))
             known->chosen = choice;
-    if (nodes_.exports.size() > previousExports) remember(previousExports);
+    if (rt_.exports.size() > previousExports) remember(previousExports);
     for (auto& warning : warnings) warn(std::move(warning));
 }
 
@@ -1513,7 +1336,7 @@ void Serializer::applySavedVariant(const std::string& path, const std::string& n
                 auto* fv = fileReceiver(chosenPath);
                 if (!fv) break;
                 if (fv->chosen() == name) {
-                    auto suppress = nodes_.mutations.suppress();
+                    auto suppress = rt_.mutations.suppress();
                     const auto result = fv->choose(name, true);
                     if (!result) throw Error("'{}' not chosen: {}", name, result.rejection().message);
                     clearTableOverridesUnder(chosenPath.node);
@@ -1531,7 +1354,7 @@ void Serializer::applySavedVariant(const std::string& path, const std::string& n
         }
     for (const auto id : mine) {
         if (overrides_.erase(id)) ++revision_;
-        if (nodes_.exports.get(id)) baseline_.insert_or_assign(id, captureBaseline(id));
+        if (rt_.exports.owner(id) != InvalidNodeId) baseline_.insert_or_assign(id, captureBaseline(id));
     }
     ++baselines_;
 }
@@ -1576,10 +1399,10 @@ void Serializer::saveVariant(std::string path, std::string name) {
 
 std::vector<std::string> Serializer::nodeKeys(NodeId target) const {
     std::vector<std::string> keys;
-    for (auto node = target; node != InvalidNodeId && node != root_; node = nodes_.registry.require(node).parent) {
-        const auto& entry = nodes_.registry.require(node);
+    for (auto node = target; node != InvalidNodeId && node != root_; node = rt_.tree.parent(node)) {
+        const auto entry = rt_.tree.info(node);
         if (entry.kind == NodeKind::Slot) {
-            if (entry.choice != InvalidBlueprintId) keys.push_back(typeName(entry.choice));
+            if (entry.choiceBlueprint != InvalidBlueprintId) keys.push_back(typeName(entry.choiceBlueprint));
             if (!entry.name.empty()) keys.push_back(entry.name);
             continue;
         }
@@ -1596,8 +1419,8 @@ void Serializer::saveConfig(int64_t nodeId, std::string path, std::optional<std:
     if (path.empty()) throw Error("Save path cannot be empty");
     const auto output = std::filesystem::absolute(std::filesystem::path(path)).lexically_normal();
     const auto target = NodeId(nodeId);
-    const auto* entry = nodes_.registry.get(target);
-    if (!entry || entry->state != NodeState::Active) throw Error("Node #{} is not active", nodeId);
+    if (!rt_.tree.contains(target) || rt_.tree.info(target).state != NodeState::Active)
+        throw Error("Node #{} is not active", nodeId);
 
     const auto userRoot = std::filesystem::absolute(userConfigDirectory_).lexically_normal();
     const auto writeOutput = [&](const Document& document) {
@@ -1666,29 +1489,28 @@ void Serializer::saveConfig(int64_t nodeId, std::string path, std::optional<std:
 
 Object Serializer::snapshot(NodeId owner, bool includeResourceChoices) const {
     Object result;
-    for (const auto id : nodes_.exports.owned(owner)) {
-        const auto* entry = nodes_.exports.get(id);
-        if (!entry || entry->kind != ExportKind::Param) continue;
+    for (const auto id : rt_.exports.owned(owner)) {
+        if (rt_.exports.kind(id) != ExportKind::Param) continue;
         const auto choiceEntry = choices_.find(id);
         if (choiceEntry != choices_.end()) {
             if (!includeResourceChoices || choiceEntry->second.receiver == InvalidNodeId) continue;
-        } else if (entry->accessor && nodes_.exports.rules(id).choices.empty()) {
+        } else if (rt_.exports.isAccessor(id) && rt_.exports.rules(id).choices.empty()) {
             continue;
         }
         try {
-            result.insert_or_assign(entry->name, captureBaseline(id).setting);
+            result.insert_or_assign(std::string(rt_.exports.name(id)), captureBaseline(id).setting);
         } catch (const std::exception&) {} // unreadable: not saved
     }
-    for (const auto child : nodes_.registry.children(owner)) {
-        const auto& node = nodes_.registry.require(child);
+    for (const auto child : rt_.tree.children(owner)) {
+        const auto node = rt_.tree.info(child);
         if (node.state != NodeState::Active) continue;
         auto inner = snapshot(child, includeResourceChoices);
         auto tablePatch = tableLayer(child);
         const auto written = tables_.find(child);
-        const bool filled = written != tables_.end() && written->second.first == nodes_.registry.generation(child);
+        const bool filled = written != tables_.end() && written->second.first == rt_.tree.generation(child);
         const auto instance = projectInstances_.find(child);
         const bool isProjectInstance = instance != projectInstances_.end() && !node.name.empty() &&
-                                       instance->second.generation == nodes_.registry.generation(child);
+                                       instance->second.generation == rt_.tree.generation(child);
         if (inner.empty() && !isProjectInstance && !declared(child) && !filled && tablePatch.empty()) continue;
         Value entry = [&]() -> Value {
             if (filled && inner.empty() && tablePatch.empty()) return copy(written->second.second);
@@ -1696,7 +1518,7 @@ Object Serializer::snapshot(NodeId owner, bool includeResourceChoices) const {
             return Value{std::move(inner)};
         }();
         if (node.kind == NodeKind::Slot) {
-            if (nodes_.exports.find(owner, node.name) != InvalidExportId) {
+            if (rt_.exports.find(owner, node.name) != InvalidExportId) {
                 const auto found = result.find(node.name);
                 if (found != result.end() && found->second.is<std::string>()) {
                     const auto implementation = found->second.require<std::string>();
@@ -1734,7 +1556,7 @@ void Serializer::warn(std::string text) {
 }
 
 void Serializer::checkRoot() const {
-    if (!isAlive(nodes_, root_, generation_)) throw Error("Configuration root has expired or is retiring");
+    if (!isAlive(rt_, root_, generation_)) throw Error("Configuration root has expired or is retiring");
 }
 
 std::filesystem::path Serializer::resolveProfilePath(const std::optional<std::string>& profile) {
@@ -1747,31 +1569,31 @@ std::filesystem::path Serializer::resolveProfilePath(const std::optional<std::st
 
 void Serializer::buildPackageBranches(std::string_view onlyPackage) {
     if (onlyPackage.empty()) return;
-    const auto* cand = nodes_.packages ? nodes_.packages->findCandidate(onlyPackage) : nullptr;
+    const auto cand = rt_.packages ? rt_.packages.info(onlyPackage) : std::nullopt;
     const BlueprintId bp = (cand && cand->compositionBlueprint != InvalidBlueprintId)
                                ? cand->compositionBlueprint
-                               : nodes_.blueprints.resolve(onlyPackage);
+                               : rt_.control.resolveBlueprint(onlyPackage);
     if (bp == InvalidBlueprintId) return;
-    const bool autoStart = cand ? cand->manifest.autoStart : true;
-    const std::string bpName = nodes_.blueprints.require(bp).name;
+    const bool autoStart = cand ? cand->autoStart : true;
+    const std::string bpName = rt_.control.blueprintName(bp).value_or(std::string{});
 
-    const Since since{nodes_.registry.lastGeneration(), nodes_.exports.size()};
+    const Since since{rt_.tree.lastGeneration(), rt_.exports.size()};
     std::vector<NodeId> addedNodes;
     {
         ScopedFlag guardApplying{applying_, true};
         if (autoStart) {
-            if (!hasActiveRoot(bp, "")) addedNodes.push_back(nodes_.builder.add(root_, bp, ""));
+            if (!hasActiveRoot(bp, "")) addedNodes.push_back(rt_.control.add(root_, bp, ""));
         } else {
             for (const auto& name : projectExplicitNames(onlyPackage))
-                if (!hasActiveRoot(bp, name)) addedNodes.push_back(nodes_.builder.add(root_, bp, name));
+                if (!hasActiveRoot(bp, name)) addedNodes.push_back(rt_.control.add(root_, bp, name));
             const auto checkUserNames = [&](const std::string& key) {
                 if (key.empty()) return;
                 const auto it = inactivePackages_.find(key);
                 if (it == inactivePackages_.end()) return;
                 for (const auto& name : collectExplicitNames(it->second)) {
                     if (hasActiveRoot(bp, name)) continue;
-                    const NodeId id = nodes_.builder.add(root_, bp, name);
-                    declarations_.insert_or_assign(id, nodes_.registry.generation(id));
+                    const NodeId id = rt_.control.add(root_, bp, name);
+                    declarations_.insert_or_assign(id, rt_.tree.generation(id));
                     addedNodes.push_back(id);
                 }
             };
@@ -1782,9 +1604,9 @@ void Serializer::buildPackageBranches(std::string_view onlyPackage) {
     if (addedNodes.empty()) return;
 
     for (const NodeId id : addedNodes) {
-        const auto& node = nodes_.registry.require(id);
-        if (node.state == NodeState::Active && packageRoot(node.bp))
-            startupBranches_.emplace(id, nodes_.registry.generation(id));
+        const auto node = rt_.tree.info(id);
+        if (node.state == NodeState::Active && packageRoot(node.blueprint))
+            startupBranches_.emplace(id, rt_.tree.generation(id));
     }
     bindNewFileVariants(since);
 
@@ -1808,13 +1630,8 @@ void Serializer::buildPackageBranches(std::string_view onlyPackage) {
     if (!projectSlice.tree.empty()) apply(projectSlice, {}, true);
     remember(since.exports);
     if (!userSlice.tree.empty()) apply(userSlice, {}, true);
-    seen_ = {nodes_.registry.lastGeneration(), nodes_.exports.size()};
-    for (const NodeId branchId : addedNodes) {
-        for (const NodeId svcNode : nodes_.ops.services(branchId)) {
-            auto* service = nodes_.ops.service(svcNode);
-            if (service && !service->running() && service->launch() == ServiceLaunch::Worker) service->start();
-        }
-    }
+    seen_ = {rt_.tree.lastGeneration(), rt_.exports.size()};
+    for (const NodeId branchId : addedNodes) rt_.control.startWorkerServices(branchId);
 }
 
 void Serializer::applyUserLayer(const std::filesystem::path& input, bool allowMissing) {
@@ -1822,7 +1639,7 @@ void Serializer::applyUserLayer(const std::filesystem::path& input, bool allowMi
         applyInitialFiles();
         path_ = input;
         document_.emplace();
-        seen_ = {nodes_.registry.lastGeneration(), nodes_.exports.size()};
+        seen_ = {rt_.tree.lastGeneration(), rt_.exports.size()};
         return;
     }
     Document document;
@@ -1841,7 +1658,7 @@ void Serializer::applyUserLayer(const std::filesystem::path& input, bool allowMi
         if (where.starts_with("Lattice.")) user_.origins.emplace(where.substr(8), input.string() + ":" + line);
     apply(user_, {});
     applyInitialFiles();
-    seen_ = {nodes_.registry.lastGeneration(), nodes_.exports.size()};
+    seen_ = {rt_.tree.lastGeneration(), rt_.exports.size()};
     path_ = input;
     document.root().erase("Lattice"); // Retain only unrelated sections; the layer owns explicit values.
     document_ = std::move(document);
@@ -1849,7 +1666,7 @@ void Serializer::applyUserLayer(const std::filesystem::path& input, bool allowMi
 
 void Serializer::boot(std::optional<std::string> profile) {
     checkRoot();
-    auto suppress = nodes_.mutations.suppress();
+    auto suppress = rt_.mutations.suppress();
     warnings_.clear();
     warned_.clear();
     waiting_.clear();
@@ -1890,27 +1707,27 @@ void Serializer::boot(std::optional<std::string> profile) {
         }
     }
 
-    if (nodes_.packages != nullptr) {
+    if (rt_.control.hasPackages()) {
         for (const auto& [pkgId, enabled] : packageOverrides) {
-            if (nodes_.packages->findCandidate(pkgId))
-                nodes_.packages->configureCandidate(pkgId, enabled);
+            if (rt_.packages.info(pkgId))
+                rt_.control.configurePackage(pkgId, enabled);
             else
                 warn(std::format("Unknown package '{}' in startup configuration", pkgId));
         }
-        nodes_.packages->checkCandidates();
-        nodes_.packages->loadCandidates();
-        nodes_.ops.maintain();
+        rt_.control.loadPackages();
+        rt_.control.maintain();
 
         // Phase 1: auto-start packages that do not depend on explicit packages before indexing project variants,
         // so Theme/Wgui/CLI/Actions register their FileVariants/FileSet receivers first.
-        auto batch = nodes_.builder.begin();
+        auto batch = rt_.control.batch();
         bool anyAdded = false;
-        for (const PackageCandidate* cand : nodes_.packages->queue()) {
-            if (!cand || cand->status != LoadStatus::Loaded || !cand->manifest.hasComposition ||
-                cand->compositionBlueprint == InvalidBlueprintId || !cand->manifest.autoStart)
+        for (const auto& pkgId : rt_.control.packageLoadOrder()) {
+            const auto cand = rt_.packages.info(pkgId);
+            if (!cand || cand->status != LoadStatus::Loaded || !cand->hasComposition ||
+                cand->compositionBlueprint == InvalidBlueprintId || !cand->autoStart)
                 continue;
             std::unordered_set<std::string> visiting;
-            if (dependsOnExplicit(*nodes_.packages, *cand, visiting)) continue;
+            if (dependsOnExplicit(rt_.packages, *cand, visiting)) continue;
             if (!hasActiveRoot(cand->compositionBlueprint, "")) {
                 batch.add(root_, cand->compositionBlueprint, "");
                 anyAdded = true;
@@ -1927,24 +1744,25 @@ void Serializer::boot(std::optional<std::string> profile) {
     project_.tree.erase("Packages");
 
     // Phase 3: build explicit package instances (and any autoStart packages depending on them) in load order.
-    if (nodes_.packages != nullptr) {
-        for (const PackageCandidate* cand : nodes_.packages->queue()) {
-            if (!cand || cand->status != LoadStatus::Loaded || !cand->manifest.hasComposition ||
+    if (rt_.control.hasPackages()) {
+        for (const auto& pkgId : rt_.control.packageLoadOrder()) {
+            const auto cand = rt_.packages.info(pkgId);
+            if (!cand || cand->status != LoadStatus::Loaded || !cand->hasComposition ||
                 cand->compositionBlueprint == InvalidBlueprintId)
                 continue;
             const BlueprintId bp = cand->compositionBlueprint;
-            if (cand->manifest.autoStart) {
-                if (!hasActiveRoot(bp, "")) nodes_.builder.add(root_, bp, "");
+            if (cand->autoStart) {
+                if (!hasActiveRoot(bp, "")) rt_.control.add(root_, bp, "");
                 continue;
             }
-            for (const auto& name : projectExplicitNames(cand->manifest.id))
-                if (!hasActiveRoot(bp, name)) nodes_.builder.add(root_, bp, name);
+            for (const auto& name : projectExplicitNames(cand->id))
+                if (!hasActiveRoot(bp, name)) rt_.control.add(root_, bp, name);
             if (profileLattice) {
-                if (const auto it = profileLattice->find(cand->manifest.id); it != profileLattice->end()) {
+                if (const auto it = profileLattice->find(cand->id); it != profileLattice->end()) {
                     for (const auto& name : collectExplicitNames(it->second)) {
                         if (hasActiveRoot(bp, name)) continue;
-                        const NodeId id = nodes_.builder.add(root_, bp, name);
-                        declarations_.insert_or_assign(id, nodes_.registry.generation(id));
+                        const NodeId id = rt_.control.add(root_, bp, name);
+                        declarations_.insert_or_assign(id, rt_.tree.generation(id));
                     }
                 }
             }
@@ -1952,10 +1770,10 @@ void Serializer::boot(std::optional<std::string> profile) {
     }
 
     startupBranches_.clear();
-    for (const auto id : nodes_.registry.children(root_)) {
-        const auto& node = nodes_.registry.require(id);
-        if (node.state == NodeState::Active && packageRoot(node.bp))
-            startupBranches_.emplace(id, nodes_.registry.generation(id));
+    for (const auto id : rt_.tree.children(root_)) {
+        const auto node = rt_.tree.info(id);
+        if (node.state == NodeState::Active && packageRoot(node.blueprint))
+            startupBranches_.emplace(id, rt_.tree.generation(id));
     }
 
     loaded_ = true;
@@ -1965,7 +1783,7 @@ void Serializer::boot(std::optional<std::string> profile) {
         const NodeId packagesNode = named(root_, "Packages");
         if (packagesNode != InvalidNodeId) {
             for (const auto& [pkgId, _] : packageOverrides) {
-                if (const ExportId enabledId = nodes_.exports.find(packagesNode, pkgId); enabledId != InvalidExportId) {
+                if (const ExportId enabledId = rt_.exports.find(packagesNode, pkgId); enabledId != InvalidExportId) {
                     const auto projIt = projectPackageOverrides.find(pkgId);
                     const bool projectDefault = projIt != projectPackageOverrides.end() ? projIt->second : false;
                     baseline_.insert_or_assign(enabledId, Baseline{Value{projectDefault}, {}});
@@ -1978,17 +1796,17 @@ void Serializer::boot(std::optional<std::string> profile) {
 
 void Serializer::load(std::optional<std::string> path) {
     checkRoot();
-    auto suppress = nodes_.mutations.suppress();
+    auto suppress = rt_.mutations.suppress();
     warnings_.clear();
     warned_.clear();
     waiting_.clear();
     added_ = false;
     if (!loaded_) {
         startupBranches_.clear();
-        for (const auto id : nodes_.registry.children(root_)) {
-            const auto& node = nodes_.registry.require(id);
-            if (node.state == NodeState::Active && packageRoot(node.bp))
-                startupBranches_.emplace(id, nodes_.registry.generation(id));
+        for (const auto id : rt_.tree.children(root_)) {
+            const auto node = rt_.tree.info(id);
+            if (node.state == NodeState::Active && packageRoot(node.blueprint))
+                startupBranches_.emplace(id, rt_.tree.generation(id));
         }
     }
     if (!path && !loaded_) {
@@ -2037,8 +1855,8 @@ void Serializer::save(std::optional<std::string> path) {
 
 NodeId Serializer::named(NodeId parent, std::string_view name) const {
     NodeId found = InvalidNodeId;
-    for (auto id : nodes_.registry.children(parent)) {
-        if (nodes_.registry.require(id).name != name) continue;
+    for (auto id : rt_.tree.children(parent)) {
+        if (rt_.tree.name(id) != name) continue;
         if (found != InvalidNodeId) throw Error("Two children are named '{}'", name);
         found = id;
     }
@@ -2047,31 +1865,31 @@ NodeId Serializer::named(NodeId parent, std::string_view name) const {
 
 BlueprintId Serializer::type(std::string_view name) const {
     // Profiles written by the first version of ParamSettings used the Editors package id.
-    if (name == "Editors" && nodes_.blueprints.find("ParamSettings") != InvalidBlueprintId) name = "ParamSettings";
-    if (name == "Editors::Editor" && nodes_.blueprints.find("ParamSettings::Editor") != InvalidBlueprintId)
+    if (name == "Editors" && rt_.control.findBlueprint("ParamSettings") != InvalidBlueprintId) name = "ParamSettings";
+    if (name == "Editors::Editor" && rt_.control.findBlueprint("ParamSettings::Editor") != InvalidBlueprintId)
         name = "ParamSettings::Editor";
-    const auto exact = nodes_.blueprints.find(name);
-    return exact != InvalidBlueprintId ? exact : nodes_.blueprints.resolve(name);
+    const auto exact = rt_.control.findBlueprint(name);
+    return exact != InvalidBlueprintId ? exact : rt_.control.resolveBlueprint(name);
 }
 
 bool Serializer::isType(NodeId node, BlueprintId type) const {
-    const auto& entry = nodes_.registry.require(node);
+    const auto entry = rt_.tree.info(node);
     // By the node or by its object: a child built from an implementation is the type it built.
-    return entry.bp == type || nodes_.blueprints.isA(entry.bp, type) || entry.choice == type ||
-           (entry.object.bp != InvalidBlueprintId &&
-            (entry.object.bp == type || nodes_.blueprints.isA(entry.object.bp, type)));
+    return entry.blueprint == type || rt_.control.isA(entry.blueprint, type) || entry.choiceBlueprint == type ||
+           (entry.implementationBlueprint != InvalidBlueprintId &&
+            (entry.implementationBlueprint == type || rt_.control.isA(entry.implementationBlueprint, type)));
 }
 
 BlueprintId Serializer::buildable(BlueprintId type, std::string_view key) const {
     const auto composes = [&](BlueprintId id) {
-        const auto* blueprint = nodes_.blueprints.get(id);
-        return blueprint && (blueprint->meta.compose || blueprint->meta.composeSlot);
+        const auto blueprint = rt_.control.blueprintInfo(id);
+        return blueprint && (blueprint->hasCompose || blueprint->hasComposeSlot);
     };
     if (composes(type)) return type;
     BlueprintId found = InvalidBlueprintId;
-    for (BlueprintId id = 0; id < nodes_.blueprints.size(); ++id) {
-        const auto* blueprint = nodes_.blueprints.get(id);
-        if (!blueprint || !blueprint->meta.composeSlot || (blueprint->name != key && blueprint->shortName() != key))
+    for (const BlueprintId id : rt_.control.blueprints()) {
+        const auto blueprint = rt_.control.blueprintInfo(id);
+        if (!blueprint || !blueprint->hasComposeSlot || (blueprint->name != key && blueprint->shortName != key))
             continue;
         if (found != InvalidBlueprintId) return InvalidBlueprintId;
         found = id;
@@ -2080,19 +1898,19 @@ BlueprintId Serializer::buildable(BlueprintId type, std::string_view key) const 
 }
 
 bool Serializer::branchOfPackage(BlueprintId id) const {
-    const auto* blueprint = nodes_.blueprints.get(id);
-    return blueprint && blueprint->meta.compose && !blueprint->meta.composeSlot;
+    const auto blueprint = rt_.control.blueprintInfo(id);
+    return blueprint && blueprint->hasCompose && !blueprint->hasComposeSlot;
 }
 
 bool Serializer::explicitPackage(BlueprintId id) const {
-    if (!nodes_.packages || id == InvalidBlueprintId) return false;
-    for (const auto& [_, cand] : nodes_.packages->candidates())
-        if (cand.compositionBlueprint == id && !cand.manifest.autoStart) return true;
+    if (!rt_.packages || id == InvalidBlueprintId) return false;
+    for (const auto& info : rt_.packages.list())
+        if (info.compositionBlueprint == id && !info.autoStart) return true;
     return false;
 }
 
 bool Serializer::packageRoot(BlueprintId id) const {
-    const auto* blueprint = nodes_.blueprints.get(id);
+    const auto blueprint = rt_.control.blueprintInfo(id);
     return blueprint && std::ranges::any_of(packageCatalogs(), [&](const auto& package) {
                return package.packageId == blueprint->name && std::ranges::contains(package.provided, id);
            });
@@ -2100,13 +1918,13 @@ bool Serializer::packageRoot(BlueprintId id) const {
 
 bool Serializer::startupBranch(NodeId id) const {
     const auto found = startupBranches_.find(id);
-    return found != startupBranches_.end() && found->second == nodes_.registry.generation(id);
+    return found != startupBranches_.end() && found->second == rt_.tree.generation(id);
 }
 
 bool Serializer::hasActiveRoot(BlueprintId bp, std::string_view name) const {
-    for (const auto child : nodes_.registry.children(root_)) {
-        const auto& node = nodes_.registry.require(child);
-        if (node.state != NodeState::Retiring && node.bp == bp && node.name == name) return true;
+    for (const auto child : rt_.tree.children(root_)) {
+        const auto node = rt_.tree.info(child);
+        if (node.state != NodeState::Retiring && node.blueprint == bp && node.name == name) return true;
     }
     return false;
 }
@@ -2124,14 +1942,14 @@ std::vector<std::string> Serializer::projectExplicitNames(std::string_view pkgId
 
 bool Serializer::member(const std::vector<NodeId>& instances, std::string_view key) const {
     for (auto instance : instances)
-        if (nodes_.exports.find(instance, key) != InvalidExportId || named(instance, key) != InvalidNodeId) return true;
+        if (rt_.exports.find(instance, key) != InvalidExportId || named(instance, key) != InvalidNodeId) return true;
     BlueprintId keyType = InvalidBlueprintId;
     try {
         keyType = type(key);
     } catch (const Exception<Blueprints>&) { return false; }
     if (keyType == InvalidBlueprintId) return false;
     for (auto instance : instances) {
-        for (auto child : nodes_.registry.children(instance))
+        for (auto child : rt_.tree.children(instance))
             if (isType(child, keyType)) return true;
         // A catalog type names children to build, even before the first of them exists.
         if (buildable(keyType, key) != InvalidBlueprintId) return true;
@@ -2139,16 +1957,13 @@ bool Serializer::member(const std::vector<NodeId>& instances, std::string_view k
     return false;
 }
 
-Table* Serializer::table(NodeId node) const {
-    const auto api = nodes_.blueprints.find<Table>();
-    return api == InvalidBlueprintId ? nullptr : static_cast<Table*>(nodes_.factory.resolve(node, api));
-}
+Table* Serializer::table(NodeId node) const { return rt_.exports.table(node); }
 
 bool Serializer::hasPendingFileVariant(NodeId node) const {
     for (const auto& [id, ch] : choices_) {
         if (ch.receiver == InvalidNodeId) continue;
         const auto* recv = fileReceiver(ch);
-        if (recv && recv->selected().empty() && nodes_.ops.isUnder(node, ch.node)) return true;
+        if (recv && recv->selected().empty() && rt_.tree.isUnder(node, ch.node)) return true;
     }
     return false;
 }
@@ -2156,7 +1971,7 @@ bool Serializer::hasPendingFileVariant(NodeId node) const {
 bool Serializer::clearTableOverridesUnder(NodeId owner) {
     bool cleared = false;
     for (auto it = tableOverrides_.begin(); it != tableOverrides_.end();) {
-        if (nodes_.registry.get(it->first) && nodes_.ops.isUnder(it->first, owner)) {
+        if (rt_.tree.contains(it->first) && rt_.tree.isUnder(it->first, owner)) {
             it = tableOverrides_.erase(it);
             cleared = true;
         } else {
@@ -2169,8 +1984,8 @@ bool Serializer::clearTableOverridesUnder(NodeId owner) {
 void Serializer::applyDeferredTablePatches(NodeId under) {
     std::vector<NodeId> ready;
     for (const auto& [nodeId, entry] : tableOverrides_) {
-        if (!entry.deferredPatch || !isAlive(nodes_, nodeId, entry.generation)) continue;
-        if (under != InvalidNodeId && !nodes_.ops.isUnder(nodeId, under)) continue;
+        if (!entry.deferredPatch || !isAlive(rt_, nodeId, entry.generation)) continue;
+        if (under != InvalidNodeId && !rt_.tree.isUnder(nodeId, under)) continue;
         ready.push_back(nodeId);
     }
     for (const auto nodeId : ready) {
@@ -2200,7 +2015,7 @@ void Serializer::applyTablePatch(NodeId node, const Object& patch, const std::st
     }
 
     auto& entry = tableOverrides_[node];
-    entry.generation = nodes_.registry.generation(node);
+    entry.generation = rt_.tree.generation(node);
     auto preserve = [&](const std::string& rowKey, const std::string& colName, const Value& val) {
         if (project) return;
         auto [it, inserted] = entry.unapplied.try_emplace(rowKey, Object{});
@@ -2319,7 +2134,7 @@ bool Serializer::value(NodeId node, const Value& supplied, const std::string& ke
                 if (!fresh(node, scope)) return true;
                 if (!scope.layer.project && hasPendingFileVariant(node)) {
                     auto& entry = tableOverrides_[node];
-                    entry.generation = nodes_.registry.generation(node);
+                    entry.generation = rt_.tree.generation(node);
                     entry.deferredPatch = cloneObject(*data);
                     entry.deferredKeys = keys;
                     entry.deferredWhere = where(scope, keys);
@@ -2349,25 +2164,18 @@ bool Serializer::value(NodeId node, const Value& supplied, const std::string& ke
                 data = root.size() == 1 && asObject(root.begin()->second) ? copy(root.begin()->second)
                                                                           : Value{copy(Value{root})};
             }
-            const auto rowsAction = ownedAction(node, "rows");
-            const auto addRowAction = ownedAction(node, "addRow");
-            const auto setAction = ownedAction(node, "set");
-            if (rowsAction != InvalidExportId && addRowAction != InvalidExportId && setAction != InvalidExportId)
-                fillViaActions(nodes_, node, rowsAction, addRowAction, setAction, tableColumnNames(node), data);
-            else
-                fill(*target, data);
+            fill(*target, data);
         } catch (const std::exception& error) {
             warn(std::format("'{}' not loaded{}: {}", keys, where(scope, keys), error.what()));
         }
     }
     // The user layer keeps what was written — the path, not the rows read from it.
-    if (!scope.layer.project)
-        tables_.insert_or_assign(node, std::pair{nodes_.registry.generation(node), copy(supplied)});
+    if (!scope.layer.project) tables_.insert_or_assign(node, std::pair{rt_.tree.generation(node), copy(supplied)});
     return true;
 }
 
 bool Serializer::fresh(NodeId node, const Scope& scope) const {
-    return nodes_.registry.generation(node) > scope.since.generation;
+    return rt_.tree.generation(node) > scope.since.generation;
 }
 
 std::string Serializer::where(const Scope& scope, const std::string& keys) const {
@@ -2379,7 +2187,7 @@ std::string Serializer::where(const Scope& scope, const std::string& keys) const
 
 void Serializer::applyAliasEntry(NodeId owner, const std::string& name, const Value& spec, const std::string& path,
                                  const Scope& scope) {
-    if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId) {
+    if (const auto id = rt_.exports.find(owner, name); id != InvalidExportId) {
         param(owner, id, name, spec, path.size() > name.size() ? path.substr(0, path.size() - name.size() - 1) : "",
               scope);
         return;
@@ -2387,13 +2195,13 @@ void Serializer::applyAliasEntry(NodeId owner, const std::string& name, const Va
     std::string target;
     std::vector<Value> boundArgs;
     if (parseAliasSpec(spec, target, boundArgs)) {
-        const auto result = ExportsView{nodes_}.addAlias(owner, name, target, boundArgs);
+        const auto result = rt_.exports.addAlias(owner, name, target, boundArgs);
         if (result) {
             if (!scope.layer.project)
-                if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId)
+                if (const auto id = rt_.exports.find(owner, name); id != InvalidExportId)
                     overrides_.insert_or_assign(id, saved(id));
         } else if (result.rejection().code == ParamError::Link) {
-            if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId)
+            if (const auto id = rt_.exports.find(owner, name); id != InvalidExportId)
                 scope.links.insert_or_assign(id, Waiting{id, copy(spec), path, where(scope, path)});
         } else {
             warn(std::format("'{}' not applied{}: {}", path, where(scope, path), result.rejection().message));
@@ -2432,12 +2240,12 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
     // A choice with no candidates yet looks like a plain param; refused as "not a
     // candidate", it waits too.
     for (const auto& [name, value] : config) {
-        if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId) {
+        if (const auto id = rt_.exports.find(owner, name); id != InvalidExportId) {
             // Restore the project section before applying user values to its children.
             const auto choice = choices_.find(id);
             if (!scope.layer.project && !asObject(value) && choice != choices_.end()) {
                 param(owner, id, name, value, keys, scope);
-            } else if (nodes_.exports.rules(id).choices.empty()) {
+            } else if (rt_.exports.rules(id).choices.empty()) {
                 deferChoice_ = true;
                 choiceDeferred_ = false;
                 param(owner, id, name, value, keys, scope);
@@ -2454,30 +2262,30 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
         const auto& item = config.at(name);
         const auto* branch = asObject(item);
         if (const auto child = named(owner, name); child != InvalidNodeId) {
-            if (owner == root_ && packageRoot(nodes_.registry.require(child).bp) && !startupBranch(child)) {
+            const auto childInfo = rt_.tree.info(child);
+            if (owner == root_ && packageRoot(childInfo.blueprint) && !startupBranch(child)) {
                 if (!scope.layer.project && scope.since.generation == 0 && branch)
                     inactivePackages_.insert_or_assign(name, copy(item));
                 continue;
             }
-            if (nodes_.registry.require(child).state == NodeState::Active && value(child, item, path, scope)) continue;
+            if (childInfo.state == NodeState::Active && value(child, item, path, scope)) continue;
             if (!branch) {
-                if (nodes_.registry.require(child).state == NodeState::Active && item.is<Array>() &&
-                    nodes_.exports.allowsAliases(child)) {
+                if (childInfo.state == NodeState::Active && item.is<Array>() && rt_.exports.allowsAliases(child)) {
                     applyAliases(child, item.require<Array>(), path, scope);
                     continue;
                 }
                 warn(std::format("'{}' is a branch, not a value{}: skipped", path, where(scope, path)));
                 continue;
             }
-            if (nodes_.registry.require(child).state != NodeState::Active) continue;
+            if (childInfo.state != NodeState::Active) continue;
             visit(child, *branch, path, scope);
             continue;
         }
         const auto childType = type(name);
         if (childType != InvalidBlueprintId && !branch) {
             bool taken = false;
-            for (auto id : nodes_.registry.children(owner))
-                if (nodes_.registry.require(id).state == NodeState::Active && isType(id, childType))
+            for (auto id : rt_.tree.children(owner))
+                if (rt_.tree.info(id).state == NodeState::Active && isType(id, childType))
                     taken = value(id, item, path, scope) || taken;
             if (taken) continue;
             if (item.is<Array>() && buildable(childType, name) != InvalidBlueprintId) {
@@ -2499,12 +2307,12 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
             }
         }
         if (childType == InvalidBlueprintId || !branch) {
-            if (owner == root_ && branch &&
-                (nodes_.packages && nodes_.packages->findCandidate(name) &&
-                 nodes_.packages->findCandidate(name)->status != LoadStatus::Loaded)) {
-                if (!scope.layer.project && scope.since.generation == 0)
-                    inactivePackages_.insert_or_assign(name, copy(item));
-                continue;
+            if (owner == root_ && branch && rt_.packages) {
+                if (const auto pkg = rt_.packages.info(name); pkg && pkg->status != LoadStatus::Loaded) {
+                    if (!scope.layer.project && scope.since.generation == 0)
+                        inactivePackages_.insert_or_assign(name, copy(item));
+                    continue;
+                }
             }
             late.push_back(name);
             continue;
@@ -2513,12 +2321,12 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
     }
     // A choice among children (cameras of a scene) appears with its second candidate, built just above.
     for (const auto& name : late) {
-        if (const auto id = nodes_.exports.find(owner, name); id != InvalidExportId) {
+        if (const auto id = rt_.exports.find(owner, name); id != InvalidExportId) {
             choices.emplace_back(name, id);
             continue;
         }
         const auto path = join(keys, name);
-        if (nodes_.exports.allowsAliases(owner)) {
+        if (rt_.exports.allowsAliases(owner)) {
             std::string target;
             std::vector<Value> boundArgs;
             if (parseAliasSpec(config.at(name), target, boundArgs)) {
@@ -2534,7 +2342,7 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
 void Serializer::param(NodeId owner, ExportId id, const std::string& name, const Value& supplied,
                        const std::string& keys, const Scope& scope) {
     const auto path = join(keys, name);
-    if (nodes_.exports.isAlias(id)) {
+    if (rt_.exports.isAlias(id)) {
         if (id >= scope.since.exports) {
             const auto result = write(id, supplied);
             if (!result && result.rejection().code == ParamError::Link)
@@ -2544,12 +2352,12 @@ void Serializer::param(NodeId owner, ExportId id, const std::string& name, const
         }
         return;
     }
-    if (nodes_.exports.get(id)->kind != ExportKind::Param) {
+    if (rt_.exports.kind(id) != ExportKind::Param) {
         warn(std::format("'{}' is an action, not a parameter{}: skipped", path, where(scope, path)));
         return;
     }
     const auto* branch = asObject(supplied);
-    if (branch && branch->contains("range") && nodes_.exports.rules(id).min) {
+    if (branch && branch->contains("range") && rt_.exports.rules(id).min) {
         if (id >= scope.since.exports) assign(id, supplied, path, scope);
         return;
     }
@@ -2557,11 +2365,11 @@ void Serializer::param(NodeId owner, ExportId id, const std::string& name, const
     // color `light` is no variant `light`).
     if (branch && choices_.contains(id)) {
         if (const auto child = named(owner, name);
-            child != InvalidNodeId && nodes_.registry.require(child).state == NodeState::Active)
+            child != InvalidNodeId && rt_.tree.info(child).state == NodeState::Active)
             visit(child, *branch, path, scope);
         return;
     }
-    const auto choices = branch ? nodes_.exports.rules(id).choices : std::vector<Value>{};
+    const auto choices = branch ? rt_.exports.rules(id).choices : std::vector<Value>{};
     if (!branch || choices.empty()) {
         if (id >= scope.since.exports) assign(id, supplied, path, scope);
         return;
@@ -2587,10 +2395,10 @@ void Serializer::param(NodeId owner, ExportId id, const std::string& name, const
     }
     if (!chosen.empty() && id >= scope.since.exports) assign(id, Value{chosen}, path, scope);
     const auto slot = named(owner, name);
-    if (slot == InvalidNodeId || nodes_.registry.require(slot).state != NodeState::Active) return;
+    if (slot == InvalidNodeId || rt_.tree.info(slot).state != NodeState::Active) return;
     if (!common.empty()) visit(slot, common, path, scope);
     // The chosen implementation is built at the next maintain; its params apply then.
-    if (!chosen.empty() && nodes_.exports.value(id).get<std::string>() == chosen)
+    if (!chosen.empty() && rt_.exports.value(id)->get<std::string>() == chosen)
         if (const auto* own = asObject(branch->at(chosen))) visit(slot, *own, join(path, chosen), scope);
 }
 
@@ -2598,7 +2406,7 @@ void Serializer::assign(ExportId id, const Value& value, const std::string& path
     // A value that does not fit is skipped: the param keeps its value, the launch goes on.
     Value converted;
     try {
-        const auto current = nodes_.exports.value(id);
+        const auto current = *rt_.exports.value(id);
         converted = rangeSettings(value, current) ? value : parameter(value, current, path);
     } catch (const Error& error) {
         warn(std::format("{}{}; not applied", error.what(), where(scope, path)));
@@ -2629,7 +2437,7 @@ void Serializer::assign(ExportId id, const Value& value, const std::string& path
 }
 
 void Serializer::retry(const Waiting& waiting) {
-    if (!nodes_.exports.get(waiting.id)) return;
+    if (rt_.exports.owner(waiting.id) == InvalidNodeId) return;
     if (const auto result = write(waiting.id, waiting.value); !result)
         warn(std::format("'{}' not applied{}: {}", waiting.path, waiting.where, result.rejection().message));
 }
@@ -2639,8 +2447,8 @@ void Serializer::retryWaiting() {
 }
 
 NodeId Serializer::addInstance(NodeId owner, BlueprintId type, std::string_view name, bool project) {
-    const auto since = nodes_.exports.size();
-    const auto instance = nodes_.builder.add(owner, type, name);
+    const auto since = rt_.exports.size();
+    const auto instance = rt_.control.add(owner, type, name);
     added_ = true;
     // During application the build observer is suspended. Capture defaults before the user layer writes them.
     if (!project) remember(since);
@@ -2652,9 +2460,8 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
     const bool startupPackage = owner == root_ && packageRoot(type) && !explicitPackage(type);
     const bool retainInactive = !scope.layer.project && scope.since.generation == 0;
     std::vector<NodeId> all;
-    for (auto id : nodes_.registry.children(owner))
-        if (nodes_.registry.require(id).state == NodeState::Active && isType(id, type) &&
-            (!startupPackage || startupBranch(id)))
+    for (auto id : rt_.tree.children(owner))
+        if (rt_.tree.info(id).state == NodeState::Active && isType(id, type) && (!startupPackage || startupBranch(id)))
             all.push_back(id);
     if (startupPackage && all.empty()) {
         if (retainInactive) inactivePackages_.insert_or_assign(std::string(key), copy(Value{config}));
@@ -2666,7 +2473,7 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
         if (scope.layer.project || build == InvalidBlueprintId || !fresh(owner, scope)) return false;
         try {
             const auto instance = addInstance(owner, build, "", false);
-            declarations_.insert_or_assign(instance, nodes_.registry.generation(instance));
+            declarations_.insert_or_assign(instance, rt_.tree.generation(instance));
         } catch (const std::exception& error) {
             warn(std::format("'{}' was not built{}: {}", keys, where(scope, keys), error.what()));
             return false;
@@ -2682,7 +2489,7 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
         const bool allTables =
             !all.empty() && std::ranges::all_of(all, [&](NodeId id) { return table(id) != nullptr; });
         for (const auto& [key, value] : config) {
-            const auto existing = [&](NodeId id) { return nodes_.registry.require(id).name == key; };
+            const auto existing = [&](NodeId id) { return rt_.tree.name(id) == key; };
             if ((asObject(value) || (!allTables && isSingleKeyObjectArray(value))) &&
                 (std::ranges::any_of(all, existing) || !member(all, key)))
                 names.push_back(key);
@@ -2702,9 +2509,8 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
     if (!all.empty() && order.empty() && std::ranges::all_of(all, [&](NodeId id) { return table(id) != nullptr; }) &&
         std::ranges::none_of(config,
                              [&](const auto& kv) {
-                                 return std::ranges::any_of(
-                                            all,
-                                            [&](NodeId id) { return nodes_.registry.require(id).name == kv.first; }) ||
+                                 return std::ranges::any_of(all,
+                                                            [&](NodeId id) { return rt_.tree.name(id) == kv.first; }) ||
                                         member(all, kv.first);
                              }) &&
         (isInlineTable(config) ||
@@ -2728,7 +2534,7 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
         }
         NodeId instance = InvalidNodeId;
         for (auto id : all)
-            if (nodes_.registry.require(id).name == name) instance = id;
+            if (rt_.tree.name(id) == name) instance = id;
         if (instance == InvalidNodeId) {
             if (startupPackage) {
                 if (retainInactive) {
@@ -2752,14 +2558,14 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
             }
             // The first instance built may show that its own name was a common key.
             if (order.empty() && all.empty() && created.empty() && member({instance}, name)) {
-                nodes_.ops.destroyBranch(instance);
+                rt_.control.destroyBranch(instance);
                 if (unnamed()) return;
                 warn(std::format("'{}' is a key of every {} and no instance exists to take it{}: skipped", path, key,
                                  where(scope, path)));
                 return;
             }
             created.push_back(instance);
-            const auto generation = nodes_.registry.generation(instance);
+            const auto generation = rt_.tree.generation(instance);
             if (scope.layer.project)
                 projectInstances_.insert_or_assign(instance, ProjectInstance{generation, path, std::string(key)});
             else
@@ -2768,19 +2574,19 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
         }
         if (const auto* own = asObject(value)) {
             if (!this->value(instance, value, path, scope)) visit(instance, *own, path, scope);
-        } else if (value.is<Array>() && nodes_.exports.allowsAliases(instance)) {
+        } else if (value.is<Array>() && rt_.exports.allowsAliases(instance)) {
             applyAliases(instance, value.require<Array>(), path, scope);
         }
     }
     if (!order.empty() && !scope.since.generation && !all.empty()) {
         auto before = InvalidNodeId;
         for (const auto& name : order | std::views::reverse) {
-            const auto matches = [&](NodeId id) { return nodes_.registry.require(id).name == name; };
+            const auto matches = [&](NodeId id) { return rt_.tree.name(id) == name; };
             const auto existing = std::ranges::find_if(all, matches);
             const auto added = std::ranges::find_if(created, matches);
             const auto id = existing != all.end() ? *existing : added != created.end() ? *added : InvalidNodeId;
             if (id == InvalidNodeId) continue;
-            if (before != InvalidNodeId) nodes_.builder.move(id, owner, before);
+            if (before != InvalidNodeId) rt_.control.move(id, owner, before);
             before = id;
         }
     }

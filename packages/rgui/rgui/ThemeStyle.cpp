@@ -209,7 +209,7 @@ std::string replaceTokens(std::string_view rcss, const ThemeTokens& tokens) {
     return out;
 }
 
-PaletteVec readPaletteNode(const ExportsView& exports, Lattice::NodeId node) {
+PaletteVec readPaletteNode(const Lattice::ExportsView& exports, Lattice::NodeId node) {
     PaletteVec palette;
     if (node == Lattice::InvalidNodeId) return palette;
     for (const auto id : exports.owned(node))
@@ -230,7 +230,7 @@ Rml::SharedPtr<Rml::StyleSheetContainer> appendSheet(Rml::SharedPtr<Rml::StyleSh
 }
 
 template<typename T>
-std::optional<T> getExport(const ExportsView& ex, Lattice::NodeId n, std::string_view k) {
+std::optional<T> getExport(const Lattice::ExportsView& ex, Lattice::NodeId n, std::string_view k) {
     const auto id = n == Lattice::InvalidNodeId ? Lattice::InvalidExportId : ex.find(n, k);
     const auto v = id == Lattice::InvalidExportId ? std::nullopt : ex.value(id);
     return (v && v->is<T>()) ? std::optional{v->get<T>()} : std::nullopt;
@@ -247,7 +247,7 @@ ThemeSync::ThemeSync() : lastSystemHash_(paletteHash()) {
 }
 ThemeSync::~ThemeSync() { unbind(); }
 
-void ThemeSync::bind(Lattice::TreeView tree, ExportsView exports, Lattice::NodeId root) {
+void ThemeSync::bind(Lattice::TreeView tree, Lattice::ExportsView exports, Lattice::NodeId root) {
     unbind();
     tree_ = tree;
     exports_ = exports;

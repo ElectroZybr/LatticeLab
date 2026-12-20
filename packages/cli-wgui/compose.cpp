@@ -7,11 +7,22 @@
 #include <string_view>
 #include <vector>
 
+extern "C" constinit const Lattice::Package lattice_package{
+    .id = "CLI-wgui",
+    .name = "CLI panel launchers",
+    .description = "Wgui quick-launch actions and panel header buttons for interactive CLI sessions",
+    .author = "ElectroZybr",
+    .license = "MIT",
+    .homepage = "https://latticelab.dev",
+    .version = {0, 1, 0},
+    .dependencies = {{.id = "CLI"}, {.id = "Wgui"}, {.id = "Terminal-wgui"}},
+};
+
 namespace {
 
 struct Launcher {};
 
-Lattice::ExportId findExport(const ExportsView& exports, Lattice::NodeId node, std::string_view name) {
+Lattice::ExportId findExport(const Lattice::ExportsView& exports, Lattice::NodeId node, std::string_view name) {
     for (const auto id : exports.owned(node))
         if (exports.name(id) == name) return id;
     return Lattice::InvalidExportId;
@@ -30,7 +41,7 @@ std::string joinPaths(const std::vector<std::string>& paths) {
     return out;
 }
 
-std::string findCliSocket(const Lattice::TreeView& tree, const ExportsView& exports, Lattice::NodeId root) {
+std::string findCliSocket(const Lattice::TreeView& tree, const Lattice::ExportsView& exports, Lattice::NodeId root) {
     std::vector<std::pair<std::string, std::string>> found;
     for (const auto child : tree.children(root)) {
         const auto info = tree.info(child);
@@ -50,7 +61,7 @@ std::string findCliSocket(const Lattice::TreeView& tree, const ExportsView& expo
     return found.front().second;
 }
 
-Lattice::ExportId findTerminalOpenAction(const Lattice::TreeView& tree, const ExportsView& exports,
+Lattice::ExportId findTerminalOpenAction(const Lattice::TreeView& tree, const Lattice::ExportsView& exports,
                                          Lattice::NodeId root) {
     std::vector<std::pair<std::string, Lattice::ExportId>> found;
     for (const auto child : tree.children(root)) {
@@ -80,7 +91,7 @@ Lattice::ExportId findTerminalOpenAction(const Lattice::TreeView& tree, const Ex
     return found.front().second;
 }
 
-void openCliTerminal(const Lattice::TreeView& tree, const ::ExportsView& exports, Lattice::NodeId selfId,
+void openCliTerminal(const Lattice::TreeView& tree, const Lattice::ExportsView& exports, Lattice::NodeId selfId,
                      Lattice::ActionContext& context, const std::string& path, const std::string& group,
                      const std::string& window) {
     const auto rootId = tree.root(selfId);
@@ -111,30 +122,18 @@ void openCliTerminal(const Lattice::TreeView& tree, const ::ExportsView& exports
     }
 }
 
-}
+} // namespace
 
-extern "C" constinit const Lattice::Package lattice_package{
-    .id = "CLI-wgui",
-    .name = "CLI panel launchers",
-    .description = "Wgui quick-launch actions and panel header buttons for interactive CLI sessions",
-    .author = "ElectroZybr",
-    .license = "MIT",
-    .homepage = "https://latticelab.dev",
-    .version = {0, 1, 0},
-    .dependencies = {{.id = "CLI"}, {.id = "Wgui"}, {.id = "Terminal-wgui"}},
-};
-
-extern "C" void compose(NodeBuild root) {
+extern "C" void compose(Lattice::NodeBuild root) {
     root.construct<Launcher>();
     const auto tree = root.tree();
     const auto exports = root.exports();
     const auto selfId = root.id();
 
-    root.action<std::string, std::string, std::string>(
-        "open",
-        [tree, exports, selfId](Lattice::ActionContext& context, const std::string& path, const std::string& group,
-                                const std::string& window) {
-            openCliTerminal(tree, exports, selfId, context, path, group, window);
-        },
-        {"path", "group", "window"});
+    root.action("open",
+                [tree, exports, selfId](Lattice::ActionContext& context, const std::string& path,
+                                        const std::string& group, const std::string& window) {
+                    openCliTerminal(tree, exports, selfId, context, path, group, window);
+                },
+                {"path", "group", "window"});
 }

@@ -24,9 +24,11 @@ TEST(Nodes_devicesServeTheirMemoryInMaintain, Lattice::Fixture) {
     REQUIRE((packages.loadCandidates() == 2), "StdIo and Nodes load");
     auto& nodes = runtime.nodes;
     const auto root = nodes.factory.folder(InvalidNodeId, "root");
-    NodeBuild{root, nodes}.emplaceShared<Nodes::Network>(
-        "network", "test", std::vector<Control::PackageVersion>{}, [](std::string_view) { return std::string{}; },
-        [] { return Control::Keys::generate(); });
+    NodeBuild{root, nodes}
+        .emplace<Nodes::Network>(
+            "network", "test", std::vector<Control::PackageVersion>{}, [](std::string_view) { return std::string{}; },
+            [] { return Control::Keys::generate(); })
+        .share();
     nodes.builder.add(root, runtime.blueprints.resolve("Nodes::Self"), "self");
     auto* cpu = NodeBuild{root, nodes}.focus<Machine::CpuDevice>().get();
     auto* gpu = NodeBuild{root, nodes}.focus<Machine::GpuDevice>().get();

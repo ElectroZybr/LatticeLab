@@ -37,7 +37,7 @@ public:
     ThemeSync(const ThemeSync&) = delete;
     ThemeSync& operator=(const ThemeSync&) = delete;
 
-    void bind(Lattice::TreeView tree, ExportsView exports, Lattice::NodeId root);
+    void bind(Lattice::TreeView tree, Lattice::ExportsView exports, Lattice::NodeId root);
     void unbind();
     bool sync(RmlSession& session);
     void reload();
@@ -56,7 +56,7 @@ private:
     void readBoundTheme();
 
     Lattice::TreeView tree_;
-    ExportsView exports_;
+    Lattice::ExportsView exports_;
     Lattice::NodeId root_{Lattice::InvalidNodeId}, themeNode_{Lattice::InvalidNodeId},
         paletteNode_{Lattice::InvalidNodeId}, styleNode_{Lattice::InvalidNodeId}, snippetsNode_{Lattice::InvalidNodeId};
     uint64_t buildObserver_ = 0, paramObserver_ = 0;

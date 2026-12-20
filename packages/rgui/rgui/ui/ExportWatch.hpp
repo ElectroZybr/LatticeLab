@@ -9,7 +9,7 @@
 namespace Rgui::Ui {
 class ExportWatch {
     struct Sub {
-        ExportsView ex;
+        Lattice::ExportsView ex;
         uint64_t tok = 0;
         bool dirty = false;
         ~Sub() {
@@ -21,7 +21,7 @@ class ExportWatch {
 public:
     void clear() noexcept { sub_.reset(); }
     bool consumeDirty() noexcept { return sub_ && std::exchange(sub_->dirty, false); }
-    void watch(ExportsView ex, Lattice::ExportId id, Lattice::ExportId sec = Lattice::InvalidExportId) {
+    void watch(Lattice::ExportsView ex, Lattice::ExportId id, Lattice::ExportId sec = Lattice::InvalidExportId) {
         sub_.reset();
         if (!ex.exists() || (id == Lattice::InvalidExportId && sec == Lattice::InvalidExportId)) return;
         sub_ = std::make_unique<Sub>(ex);
@@ -31,7 +31,7 @@ public:
     }
 };
 
-inline Lattice::ExportId findExportByPath(ExportsView ex, std::string_view path,
+inline Lattice::ExportId findExportByPath(Lattice::ExportsView ex, std::string_view path,
                                           Lattice::NodeId anchor = Lattice::InvalidNodeId) {
     if (!ex.exists() || path.empty()) return Lattice::InvalidExportId;
     for (Lattice::ExportId i = 0; anchor == Lattice::InvalidNodeId && i < ex.size(); ++i) anchor = ex.owner(i);

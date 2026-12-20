@@ -60,9 +60,13 @@ DecodedBinaryWindow decodeWindow(const std::vector<std::byte>& bytes) {
     };
     auto align = [&] { pos = (pos + 7u) & ~size_t{7u}; };
 
+    uint32_t totalCols = 0;
+    uint32_t firstCol = 0;
     read(&out.totalRows, 4);
     read(&out.firstRow, 4);
     read(&out.rowCount, 4);
+    read(&totalCols, 4);
+    read(&firstCol, 4);
     read(&out.colCount, 4);
     out.colTypes.resize(out.colCount);
     read(out.colTypes.data(), out.colCount);
@@ -248,14 +252,32 @@ TEST(Journal_FiltersNarrowBusAndSourceWildcards, Fixture,
     REQUIRE(journal.entry(3).systemNotified);
 }
 
-TEST(Journal_TableBinaryWindowReadOnlyAndActions, Fixture,
-     "JournalTable provides 9 read-only columns, binary window with stamp, and clear/markRead/dismissAll.") {
-    Journal::Manager journal;
+TEST(
+    Journal_TableBinaryWindowReadOnlyAndActions, JournalFixture,
+    "Journal table projection provides 9 read-only columns, binary window with stamp, and clear/markRead/dismissAll.") {
+    auto journal = NodeBuild{fixture.root, fixture.run_ctx.nodes}.emplace<Journal::Manager>("journal");
+    using Entry = Journal::Entry;
+    journal.table(&Journal::Manager::entries)
+        .stamp(&Journal::Manager::stamp)
+        .column("id", [](const Entry& e) { return static_cast<int64_t>(e.id); })
+        .column("time", &Entry::time)
+        .column("level", [](const Entry& e) { return Lattice::messageLevelName(e.level); })
+        .column("source", &Entry::source)
+        .column("text", &Entry::text)
+        .column("code", &Entry::code)
+        .column("location", &Entry::location)
+        .column("count", [](const Entry& e) { return static_cast<int64_t>(e.count); })
+        .column("state", [](const Entry& e) -> std::string_view {
+            return e.active ? "active" : (e.unread ? "unread" : "read");
+        });
+
     Message::info("App", "started");
     Message::warning("App", "slow io");
-    journal.maintain();
+    journal->maintain();
 
-    auto table = journal.table();
+    ExportsView view{fixture.run_ctx.nodes};
+    const Table* table = view.table(journal.id());
+    REQUIRE(table != nullptr);
     REQUIRE(table->rows() == 2);
     REQUIRE(table->columns() == 9);
     REQUIRE(table->column(0).name() == "id");
@@ -266,13 +288,13 @@ TEST(Journal_TableBinaryWindowReadOnlyAndActions, Fixture,
 
     bool threwWrite = false;
     try {
-        table->set(7, 0, Value{int64_t{99}});
+        const_cast<Table*>(table)->set(7, 0, Value{int64_t{99}});
     } catch (const std::exception&) { threwWrite = true; }
     REQUIRE(threwWrite);
 
     std::vector<std::byte> buf;
     uint64_t stamp = 0;
-    REQUIRE(table->readBinaryWindow(0, 10, buf, stamp));
+    REQUIRE(table->readBinaryWindow({.firstRow = 0, .rowCount = 10}, buf, stamp));
     REQUIRE(stamp != 0);
     const auto decoded = decodeWindow(buf);
     REQUIRE(decoded.totalRows == 2);
@@ -284,18 +306,18 @@ TEST(Journal_TableBinaryWindowReadOnlyAndActions, Fixture,
     REQUIRE(decoded.states[1] == "active");
 
     // Unchanged stamp returns empty buffer
-    REQUIRE(table->readBinaryWindow(0, 10, buf, stamp));
+    REQUIRE(table->readBinaryWindow({.firstRow = 0, .rowCount = 10}, buf, stamp));
     REQUIRE(buf.empty());
 
-    journal.markRead();
-    journal.dismissAll();
-    REQUIRE(journal.unreadCount() == 0);
-    REQUIRE(journal.activeCount() == 0);
+    journal->markRead();
+    journal->dismissAll();
+    REQUIRE(journal->unreadCount() == 0);
+    REQUIRE(journal->activeCount() == 0);
     REQUIRE(table->cell(8, 0).get<std::string>() == "read");
     REQUIRE(table->cell(8, 1).get<std::string>() == "read");
 
-    journal.clear();
-    REQUIRE(journal.totalCount() == 0);
+    journal->clear();
+    REQUIRE(journal->totalCount() == 0);
     REQUIRE(table->rows() == 0);
 }
 
@@ -337,10 +359,11 @@ TEST(Journal_PackageCompositionAndActions, JournalFixture,
     const ExportId activeAct = nodes.exports.find(journalNode, "active");
     const ExportId dismissAct = nodes.exports.find(journalNode, "dismiss");
     const ExportId clearAct = nodes.exports.find(journalNode, "clear");
-    const ExportId rowsAct = nodes.exports.find(journalNode, "rows");
     REQUIRE(notifyLevels != InvalidExportId && unreadErr != InvalidExportId && activeCount != InvalidExportId &&
             postAct != InvalidExportId && activeAct != InvalidExportId && dismissAct != InvalidExportId &&
-            clearAct != InvalidExportId && rowsAct != InvalidExportId);
+            clearAct != InvalidExportId);
+    REQUIRE(nodes.exports.find(journalNode, "rows") == InvalidExportId);
+    REQUIRE(ExportsView{nodes}.hasTable(journalNode));
     REQUIRE(nodes.exports.locked(unreadErr));
     REQUIRE(nodes.exports.rules(notifyLevels).choices.size() == Journal::LevelPresets.size());
     REQUIRE(static_cast<bool>(nodes.exports.set(notifyLevels, Value{"errors"})));
@@ -383,16 +406,9 @@ TEST(Journal_PackageCompositionAndActions, JournalFixture,
     REQUIRE(nodes.exports.value(activeCount).get<int64_t>() == 0);
     REQUIRE(nodes.exports.value(unreadErr).get<int64_t>() == 0);
 
-    // Table action rows(0, 10) exposes captured rows
-    Value tableWindow;
-    {
-        ActionContext ctx{journalNode};
-        const std::vector<Value> args{Value{int64_t{0}}, Value{int64_t{10}}};
-        nodes.exports.invoke(rowsAct, ctx, args);
-        REQUIRE(ctx.output().size() == 1);
-        tableWindow = std::get<Value>(ctx.output().front());
-    }
-    REQUIRE(tableWindow.require<Object>().at("rows").require<Array>().size() >= 1);
+    // ExportsView::readTableRows exposes captured rows
+    const auto tableWindow = ExportsView{nodes}.readTableRows(journalNode, {.firstRow = 0, .rowCount = 10});
+    REQUIRE(tableWindow.rows.size() >= 1);
 
     // clear() empties everything
     {

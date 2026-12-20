@@ -84,9 +84,9 @@ TEST(NodesCli_execAndSessionBetweenTwoNetworks, Lattice::Fixture) {
 
     Context runtime;
     const NodeId top = runtime.nodes.factory.folder(InvalidNodeId, "Root");
-    ::NodeBuild{top, runtime.nodes}.action("ping", [](ActionContext& ctx) { ctx.emit(Value{"pong"}); });
+    Lattice::NodeBuild{top, runtime.nodes}.action("ping", [](ActionContext& ctx) { ctx.emit(Value{"pong"}); });
     auto commands = std::make_shared<Console::CommandDispatcher>();
-    commands->setExports(ExportsView{runtime.nodes});
+    commands->setExports(Lattice::ExportsView{runtime.nodes});
     commands->setTree(TreeView{runtime.nodes});
 
     host.setRun([commands, &runtime, top](std::string_view line) {

@@ -171,7 +171,7 @@ TEST(TopologyTables_readOnlyAndBinaryWindow, Lattice::Fixture) {
         REQUIRE(table.replace(std::move(empty)));
         std::vector<std::byte> bytes;
         uint64_t stamp = 0;
-        REQUIRE(table.readBinaryWindow(0, 16, bytes, stamp));
+        REQUIRE(table.readBinaryWindow({.firstRow = 0, .rowCount = 16}, bytes, stamp));
         REQUIRE(!bytes.empty() && (bytes.size() % 8 == 0));
         CHECK(readScalar<uint32_t>(bytes, 8) == 0u, "rowCount is 0");
     }
@@ -196,19 +196,21 @@ TEST(TopologyTables_readOnlyAndBinaryWindow, Lattice::Fixture) {
 
     std::vector<std::byte> payload;
     uint64_t streamStamp = 0;
-    REQUIRE(table.readBinaryWindow(0, 10, payload, streamStamp));
+    REQUIRE(table.readBinaryWindow({.firstRow = 0, .rowCount = 10}, payload, streamStamp));
     REQUIRE(streamStamp == table.stamp());
-    REQUIRE(payload.size() >= 32 && payload.size() % 8 == 0);
+    REQUIRE(payload.size() >= 40 && payload.size() % 8 == 0);
     CHECK(readScalar<uint32_t>(payload, 0) == 1u, "totalRows");
     CHECK(readScalar<uint32_t>(payload, 4) == 0u, "firstRow");
     CHECK(readScalar<uint32_t>(payload, 8) == 1u, "rowCount");
-    CHECK(readScalar<uint32_t>(payload, 12) == uint32_t(table.columns()), "colCount");
-    CHECK(payload[16] == std::byte(Lattice::BinaryColumnType::Utf8));
-    CHECK(payload[21] == std::byte(Lattice::BinaryColumnType::F64));
-    CHECK(payload[25] == std::byte(Lattice::BinaryColumnType::Bool));
+    CHECK(readScalar<uint32_t>(payload, 12) == uint32_t(table.columns()), "totalCols");
+    CHECK(readScalar<uint32_t>(payload, 16) == 0u, "firstCol");
+    CHECK(readScalar<uint32_t>(payload, 20) == uint32_t(table.columns()), "colCount");
+    CHECK(payload[24] == std::byte(Lattice::BinaryColumnType::Utf8));
+    CHECK(payload[29] == std::byte(Lattice::BinaryColumnType::F64));
+    CHECK(payload[33] == std::byte(Lattice::BinaryColumnType::Bool));
 
     // Repeated poll with matching stamp clears payload.
-    REQUIRE(table.readBinaryWindow(0, 10, payload, streamStamp));
+    REQUIRE(table.readBinaryWindow({.firstRow = 0, .rowCount = 10}, payload, streamStamp));
     CHECK(payload.empty());
 
     // Changing graph advances stamp.

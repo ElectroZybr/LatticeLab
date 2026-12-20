@@ -11,7 +11,7 @@ extern "C" constinit const Lattice::Package lattice_package{
     .version = {1, 0, 0},
 };
 
-extern "C" void compose(NodeBuild root) {
+extern "C" void compose(Lattice::NodeBuild root) {
     auto runner = root.emplace<Runner>("run");
     runner.action("run", &Runner::run, {"name"});
     runner.action("list", &Runner::list);

@@ -41,7 +41,7 @@ namespace Console {
 class CLI final {
 public:
     /// @param context node whose runtime root becomes the initial terminal path.
-    CLI(ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId context);
+    CLI(Lattice::ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId context);
 
     /// Host: replace the terminal set. Removed sessions and their pending work are
     /// cancelled before returning; new terminals attach on the I/O thread.
@@ -148,7 +148,7 @@ private:
     Lattice::NodeId root_ = Lattice::InvalidNodeId;
     std::string rootPath_;
     Console::CommandDispatcher commands_;
-    ExportsView exports_;
+    Lattice::ExportsView exports_;
     Lattice::TreeView tree_;
     Lattice::StatusView statuses_;
     // The shared system theme: its exported styles recolor every output, not a copy.
