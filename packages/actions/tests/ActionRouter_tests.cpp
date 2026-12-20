@@ -61,9 +61,9 @@ TEST(Actions_contracts, Lattice::Fixture) {
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
     {
         ::NodeBuild root{rootId, runtime.nodes};
-        root.globalParam("enabled", settings.enabled);
-        root.globalParam("speed", settings.speed);
-        root.globalAction("fire", [&] { ++settings.fired; });
+        root.param("enabled", settings.enabled).global();
+        root.param("speed", settings.speed).global();
+        root.action("fire", [&] { ++settings.fired; }).global();
 
         TestInput input;
         ActionRouter router{root.exports(), rootId, {&input}};
@@ -102,7 +102,7 @@ TEST(Actions_bindCreatesUnknownTrigger, Lattice::Fixture) {
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
     {
         ::NodeBuild root{rootId, runtime.nodes};
-        root.globalAction("fire", [&] { ++fired; });
+        root.action("fire", [&] { ++fired; }).global();
         ActionRouter router{root.exports(), rootId};
         router.bind("fire", "Control+KeyQ");
         NamedInput input;
@@ -126,9 +126,9 @@ TEST(Actions_setSpecificityAndLists, Lattice::Fixture) {
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
     {
         ::NodeBuild root{rootId, runtime.nodes};
-        root.globalAction("fire", [&] { ++fired; });
-        root.globalAction("plain", [&] { ++suppressed; });
-        root.globalAction("chord", [&] { ++chord; });
+        root.action("fire", [&] { ++fired; }).global();
+        root.action("plain", [&] { ++suppressed; }).global();
+        root.action("chord", [&] { ++chord; }).global();
 
         NamedInput input;
         ActionRouter router{root.exports(), rootId, {&input}};
@@ -163,6 +163,24 @@ TEST(Actions_setSpecificityAndLists, Lattice::Fixture) {
     runtime.nodes.ops.destroyBranch(rootId);
 }
 
+void exportRouter(const ObjectBuild<ActionRouter>& router) {
+    router.table(&ActionRouter::bindings)
+        .stamp(&ActionRouter::revision)
+        .resize(&ActionRouter::resize)
+        .removeRow(&ActionRouter::removeRow)
+        .findRow(&ActionRouter::findRow)
+        .column("verb", &ActionRouter::BindEntry::verb)
+        .write(&ActionRouter::setRowVerb)
+        .column("triggers", &ActionRouter::BindEntry::triggers)
+        .write(&ActionRouter::setRowTriggers)
+        .column("mode", [](const ActionRouter::BindEntry& e) { return ActionRouter::modeName(e.mode); })
+        .write(&ActionRouter::setRowMode)
+        .column("op", [](const ActionRouter::BindEntry& e) { return ActionRouter::targetName(e.target); })
+        .write(&ActionRouter::setRowOp)
+        .column("delta", &ActionRouter::BindEntry::delta)
+        .write(&ActionRouter::setRowDelta);
+}
+
 TEST(Actions_tableContractAndExports, Lattice::Fixture) {
     int copied = 0;
     double speed = 1.0;
@@ -170,80 +188,70 @@ TEST(Actions_tableContractAndExports, Lattice::Fixture) {
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "root");
     {
         ::NodeBuild root{rootId, runtime.nodes};
-        root.globalAction("copy", [&] { ++copied; });
-        root.globalParam("speed", speed);
+        root.action("copy", [&] { ++copied; }).global();
+        root.param("speed", speed).global();
 
-        auto router = root.emplace<ActionRouter, Lattice::Table>("router", root.exports(), rootId);
-        Lattice::exportTable(router);
-        router.action("add", &ActionRouter::add, {"verb", "triggers", "mode", "op", "delta"});
-        router.action("edit", &ActionRouter::edit, {"verb", "triggers", "mode", "op", "delta"});
-        router.action("remove", &ActionRouter::remove, {"verb"});
+        auto router = root.emplace<ActionRouter>("router", root.exports(), rootId);
+        exportRouter(router);
 
-        const ExportId viewId = runtime.nodes.exports.find(router.id(), "view");
-        const ExportId addRowId = runtime.nodes.exports.find(router.id(), "addRow");
-        const ExportId addId = runtime.nodes.exports.find(router.id(), "add");
-        const ExportId editId = runtime.nodes.exports.find(router.id(), "edit");
-        const ExportId removeId = runtime.nodes.exports.find(router.id(), "remove");
-        REQUIRE((viewId != InvalidExportId && addRowId != InvalidExportId && addId != InvalidExportId &&
-                 editId != InvalidExportId && removeId != InvalidExportId),
-                "table and bind CRUD actions are exported on router node");
+        // No fake table/CRUD exports on the router node.
+        ExportsView view{runtime.nodes};
+        REQUIRE(runtime.nodes.exports.owned(router.id()).empty(), "router node has zero fake exports");
+        REQUIRE(view.hasTable(router.id()), "router node has first-class table");
 
-        ActionContext ctx{rootId};
-        const Value addArgs[] = {Value{std::string("copy")}, Value{std::string("Mod+KeyC")}};
-        runtime.nodes.exports.invoke(addId, ctx, addArgs);
-        REQUIRE((router->rows() == 1 && router->columns() == 5), "table exposes 1 row and 5 columns");
-        REQUIRE((router->column("verb").values<std::string>()[0] == "copy" &&
-                 router->column("triggers").values<std::string>()[0] == "Mod+KeyC" &&
-                 router->column("mode").values<std::string>()[0] == "press" &&
-                 router->column("op").values<std::string>()[0] == "action"),
-                "table column views reflect added bind");
+        Table* table = view.table(router.id());
+        REQUIRE((table != nullptr && table->canAddRow() && table->canRemoveRow()), "table supports add and remove");
+        REQUIRE(view.tableColumns(router.id()).size() == 5, "table exposes 5 columns");
 
-        // Typed addRow and Table::write safely update std::string columns and re-parse chains.
-        Table& table = *router.get();
-        const size_t speedRow =
-            table.addRow(std::string("speed"), std::string("KeyS"), std::string("press"), std::string("add"), 0.5);
-        REQUIRE((speedRow == 1 && router->column("delta").values<double>()[1] == 0.5), "addRow appends typed row");
+        const Value copyRow[] = {Value{std::string("copy")}, Value{std::string("Mod+KeyC")}};
+        REQUIRE(view.addTableRow(router.id(), copyRow) == 0, "prefix addTableRow appends row with defaults");
+        REQUIRE((table->rows() == 1 && table->columns() == 5), "table exposes 1 row and 5 columns");
+        REQUIRE((table->findRow("copy") == std::optional<size_t>{0}), "findRow resolves bind verb");
+        const auto win = view.readTableRows(router.id(), TableWindow{0, 1});
+        REQUIRE((win.totalRows == 1 && win.rows[0].get<Array>()[0].get<std::string>() == "copy" &&
+                 win.rows[0].get<Array>()[1].get<std::string>() == "Mod+KeyC" &&
+                 win.rows[0].get<Array>()[2].get<std::string>() == "press" &&
+                 win.rows[0].get<Array>()[3].get<std::string>() == "action"),
+                "table cells reflect added bind");
 
-        const std::string newTrigger = "Alt+KeyC";
-        table.write(1, 0, &newTrigger, tableType<std::string>());
-        const std::string holdMode = "hold";
-        table.write(2, 0, &holdMode, tableType<std::string>());
+        // Full typed addTableRow and setTableCell safely update std::string columns and re-parse chains.
+        const Value speedRowVals[] = {Value{std::string("speed")}, Value{std::string("KeyS")},
+                                      Value{std::string("press")}, Value{std::string("add")}, Value{0.5}};
+        const size_t speedRow = view.addTableRow(router.id(), speedRowVals);
+        REQUIRE((speedRow == 1 && table->cell(4, 1).get<double>() == 0.5), "addTableRow appends typed row");
+
+        view.setTableCell(router.id(), 0, "triggers", Value{std::string("Alt+KeyC")});
+        view.setTableCell(router.id(), 0, "mode", Value{std::string("hold")});
         REQUIRE(
             (router->findBind("copy")->triggers == "Alt+KeyC" && router->findBind("copy")->mode == ActionMode::OnHold),
-            "Table::write updates triggers and mode");
+            "setTableCell updates triggers and mode");
 
-        // Validation error rolls back std::string cell cleanly.
+        // Validation error leaves previous cell value intact.
         bool rejectedBadTrigger = false;
         try {
-            const std::string bad = "Alt+";
-            table.write(1, 0, &bad, tableType<std::string>());
+            view.setTableCell(router.id(), 0, "triggers", Value{std::string("Alt+")});
         } catch (const std::exception&) { rejectedBadTrigger = true; }
-        REQUIRE((rejectedBadTrigger && router->column("triggers").values<std::string>()[0] == "Alt+KeyC"),
-                "invalid Table::write rolls back cell value");
+        REQUIRE((rejectedBadTrigger && table->cell(1, 0).get<std::string>() == "Alt+KeyC"),
+                "invalid setTableCell preserves previous cell value");
 
         NamedInput input;
         router->registerInput(input);
         input.held = {"Alt", "KeyC"};
         router->tick();
         router->tick();
-        REQUIRE((copied == 2), "edited hold bind from Table::write fires each tick");
+        REQUIRE((copied == 2), "edited hold bind from setTableCell fires each tick");
         router->unregisterInput(input);
 
-        const Value editArgs[] = {Value{std::string("speed")}, Value{std::string("KeyF")},
-                                  Value{std::string("release")}, Value{std::string("add")}, Value{1.25}};
-        runtime.nodes.exports.invoke(editId, ctx, editArgs);
+        view.setTableCell(router.id(), 1, "triggers", Value{std::string("KeyF")});
+        view.setTableCell(router.id(), 1, "mode", Value{std::string("release")});
+        view.setTableCell(router.id(), 1, "delta", Value{1.25});
         REQUIRE((router->findBind("speed")->triggers == "KeyF" &&
                  router->findBind("speed")->mode == ActionMode::OnRelease && router->findBind("speed")->delta == 1.25),
-                "edit action updates bind");
+                "cell writes update bind");
 
-        const Value removeArgs[] = {Value{std::string("copy")}};
-        runtime.nodes.exports.invoke(removeId, ctx, removeArgs);
-        REQUIRE((router->rows() == 1 && !router->findBind("copy") && router->findBind("speed")),
-                "remove action erases row and reindexes table");
-
-        runtime.nodes.exports.invoke(viewId, ctx, {});
-        REQUIRE((ctx.output().size() == 1 && std::get<ActionView>(ctx.output()[0]).type() == "Table"),
-                "view action presents Table");
+        view.removeTableRow(router.id(), 0);
+        REQUIRE((table->rows() == 1 && !router->findBind("copy") && router->findBind("speed")),
+                "removeTableRow erases row and reindexes table");
     }
     runtime.nodes.ops.destroyBranch(rootId);
 }
@@ -257,10 +265,10 @@ TEST(Actions_tableTsvRowOrder, Lattice::Fixture) {
         int forwardCount = 0;
         glm::vec2 look{};
         double zoom = 0.0;
-        root.globalAction("quit", [&] { ++quitFired; });
-        root.globalAction("forward", [&] { ++forwardCount; });
-        root.globalParam("look", look);
-        root.globalParam("zoom", zoom);
+        root.action("quit", [&] { ++quitFired; }).global();
+        root.action("forward", [&] { ++forwardCount; }).global();
+        root.param("look", look).global();
+        root.param("zoom", zoom).global();
 
         struct AxisInput final : InputAPI {
             TriggerRegistry* triggers = nullptr;
@@ -285,16 +293,19 @@ TEST(Actions_tableTsvRowOrder, Lattice::Fixture) {
             }
         } input;
 
-        ActionRouter router{root.exports(), rootId, {&input}};
+        auto router = root.emplace<ActionRouter>("router", root.exports(), rootId, std::vector<InputAPI*>{&input});
+        exportRouter(router);
+
+        Table& table = *ExportsView{runtime.nodes}.table(router.id());
 
         // Simulate TSV table row writes left-to-right (verb -> triggers -> mode -> op -> delta).
-        router.resize(4);
+        table.resize(4);
         auto writeRow = [&](size_t r, std::string verb, std::string trig, std::string mode, std::string op, double d) {
-            router.set(0, r, Value{std::move(verb)});
-            router.set(1, r, Value{std::move(trig)});
-            router.set(2, r, Value{std::move(mode)});
-            router.set(3, r, Value{std::move(op)});
-            router.set(4, r, Value{d});
+            table.set(0, r, Value{std::move(verb)});
+            table.set(1, r, Value{std::move(trig)});
+            table.set(2, r, Value{std::move(mode)});
+            table.set(3, r, Value{std::move(op)});
+            table.set(4, r, Value{d});
         };
         writeRow(0, "quit", "Mod+BtnQ", "press", "action", 0.0);
         writeRow(1, "forward", "BtnW", "hold", "action", 0.0);
@@ -304,7 +315,7 @@ TEST(Actions_tableTsvRowOrder, Lattice::Fixture) {
         input.held = {"BtnW", "Mod", "BtnQ", "BtnL"};
         input.deltaVal = {4.f, 6.f};
         input.wheelVal = 2.0;
-        router.tick();
+        router->tick();
         REQUIRE((quitFired == 1 && forwardCount == 1 && look == glm::vec2(4, 6) && zoom == 2.0),
                 "TSV row order drives action, hold, axis2 and axis bindings");
     }

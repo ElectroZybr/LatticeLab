@@ -3,9 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <vector>
-
-#include <lattice-tools/TableAPI.hpp>
 
 namespace Telemetry {
 
@@ -44,8 +43,8 @@ public:
     Sample rawAt(size_t slot) const;
     void setRawX(size_t slot, double x);
     void setRawY(size_t slot, double y);
-    const double* rawX() const noexcept { return x_.data(); }
-    const double* rawY() const noexcept { return y_.data(); }
+    std::span<const double> rawX() const noexcept { return {x_.data(), size_}; }
+    std::span<const double> rawY() const noexcept { return {y_.data(), size_}; }
     const Stats& stats() const noexcept;
     Stats& mutableStats() noexcept { return stats_; }
 
@@ -66,28 +65,6 @@ private:
     double lastX_ = 0.0;
     mutable Stats stats_{};
     mutable bool statsDirty_ = false;
-};
-
-/// Lattice::Table view over a TimeSeries (columns `x` and `y` as f64) with 8-byte-aligned binary snapshots.
-class TimeSeriesTable final : public Lattice::Table {
-public:
-    explicit TimeSeriesTable(TimeSeries& series) noexcept : series_(series) {}
-
-    size_t rows() const noexcept override { return series_.size(); }
-    size_t columns() const noexcept override { return 2; }
-    Lattice::ColumnView column(size_t index) const override;
-    void resize(size_t rows) override;
-    bool columnReadable(size_t index) const override { return index < 2; }
-    bool columnEditable(size_t index) const override { return index < 2; }
-    Lattice::Value cell(size_t column, size_t row) const override;
-    bool readBinaryWindow(size_t first, size_t count, std::vector<std::byte>& out, uint64_t& stamp) const override;
-
-protected:
-    void* mutableElement(size_t column, size_t row) override;
-    void writeElement(size_t column, size_t row, const void* value) override;
-
-private:
-    TimeSeries& series_;
 };
 
 } // namespace Telemetry

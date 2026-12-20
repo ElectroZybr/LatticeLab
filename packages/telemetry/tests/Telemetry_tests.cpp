@@ -5,6 +5,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <span>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -100,46 +102,60 @@ TEST(Telemetry_TimeSeriesRingStatsAndDownsample, Fixture,
     REQUIRE(foundSpike);
 }
 
-TEST(Telemetry_TimeSeriesBinaryTable, Fixture,
-     "TimeSeriesTable отдаёт 8-байтно выровненное бинарное окно и пропускает неизменённый снимок.") {
-    Telemetry::TimeSeries series(8);
-    series.push(1.5, 10.25);
-    series.push(2.5, 20.5);
-    series.push(3.5, 30.75);
+TEST(Telemetry_TimeSeriesBinaryTable, RuntimeFixture,
+     "Декларативная проекция TimeSeries отдаёт read-only 2D бинарное окно и пропускает неизменённый снимок.") {
+    auto ch = fixture.build(fixture.root).emplace<Telemetry::Channel>("ch");
+    ch->series().setCapacity(8);
+    ch->series().push(1.5, 10.25);
+    ch->series().push(2.5, 20.5);
+    ch->series().push(3.5, 30.75);
 
-    Telemetry::TimeSeriesTable table(series);
-    REQUIRE(table.rows() == 3);
-    REQUIRE(table.columns() == 2);
-    REQUIRE(near(table.cell(0, 1).get<double>(), 2.5));
-    REQUIRE(near(table.cell(1, 2).get<double>(), 30.75));
+    ch.table(ch->series())
+        .stamp(&Telemetry::TimeSeries::stamp)
+        .span("x", &Telemetry::TimeSeries::rawX)
+        .span("y", &Telemetry::TimeSeries::rawY);
+
+    Lattice::ExportsView view{fixture.ctx.nodes};
+    REQUIRE(fixture.ctx.nodes.exports.owned(ch.id()).empty());
+    const Lattice::Table* table = view.table(ch.id());
+    REQUIRE(table != nullptr);
+    REQUIRE(table->rows() == 3);
+    REQUIRE(table->columns() == 2);
+    REQUIRE(!table->columnEditable(0));
+    REQUIRE(!table->columnEditable(1));
+    REQUIRE(near(table->cell(0, 1).get<double>(), 2.5));
+    REQUIRE(near(table->cell(1, 2).get<double>(), 30.75));
 
     std::vector<std::byte> buf;
     uint64_t stamp = 0;
-    REQUIRE(table.readBinaryWindow(1, 2, buf, stamp));
-    REQUIRE(stamp == series.stamp());
+    const Lattice::TableWindow win{.firstRow = 1, .rowCount = 2, .firstCol = 0, .colCount = 2};
+    REQUIRE(view.readTableBinary(ch.id(), win, buf, stamp));
+    REQUIRE(stamp == ch->series().stamp());
     REQUIRE(buf.size() % 8 == 0);
 
-    uint32_t header[4]{};
+    uint32_t header[6]{};
     std::memcpy(header, buf.data(), sizeof(header));
     REQUIRE(header[0] == 3u); // totalRows
     REQUIRE(header[1] == 1u); // firstRow
     REQUIRE(header[2] == 2u); // rowCount
-    REQUIRE(header[3] == 2u); // colCount
-    REQUIRE(static_cast<BinaryColumnType>(buf[16]) == BinaryColumnType::F64);
-    REQUIRE(static_cast<BinaryColumnType>(buf[17]) == BinaryColumnType::F64);
+    REQUIRE(header[3] == 2u); // totalCols
+    REQUIRE(header[4] == 0u); // firstCol
+    REQUIRE(header[5] == 2u); // colCount
+    REQUIRE(static_cast<BinaryColumnType>(buf[24]) == BinaryColumnType::F64);
+    REQUIRE(static_cast<BinaryColumnType>(buf[25]) == BinaryColumnType::F64);
 
-    // Header (16) + 2 type bytes padded to 24 bytes.
+    // Header (24) + 2 type bytes padded to 32 bytes.
     double xVals[2]{};
     double yVals[2]{};
-    std::memcpy(xVals, buf.data() + 24, sizeof(xVals));
-    std::memcpy(yVals, buf.data() + 24 + sizeof(xVals), sizeof(yVals));
+    std::memcpy(xVals, buf.data() + 32, sizeof(xVals));
+    std::memcpy(yVals, buf.data() + 32 + sizeof(xVals), sizeof(yVals));
     REQUIRE(near(xVals[0], 2.5));
     REQUIRE(near(xVals[1], 3.5));
     REQUIRE(near(yVals[0], 20.5));
     REQUIRE(near(yVals[1], 30.75));
 
     // Unchanged stamp yields empty payload and returns true.
-    REQUIRE(table.readBinaryWindow(1, 2, buf, stamp));
+    REQUIRE(table->readBinaryWindow(win, buf, stamp));
     REQUIRE(buf.empty());
 }
 

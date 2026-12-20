@@ -5,7 +5,7 @@
 #include <vector>
 
 #include <Lattice/kernel/Consts.hpp>
-#include <Lattice/kernel/NodeHandlers.hpp>
+#include <Lattice/kernel/NodeViews.hpp>
 
 #include "Channel.hpp"
 

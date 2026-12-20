@@ -11,10 +11,19 @@ extern "C" constinit const Lattice::Package lattice_package{
     .version = {1, 0, 0},
 };
 
-extern "C" void compose(NodeBuild root) {
-    auto router = root.emplaceShared<ActionRouter, Lattice::Table>("binds", root.exports(), root.id());
-    Lattice::exportTable(router);
-    router.action("add", &ActionRouter::add, {"verb", "triggers", "mode", "op", "delta"});
-    router.action("edit", &ActionRouter::edit, {"verb", "triggers", "mode", "op", "delta"});
-    router.action("remove", &ActionRouter::remove, {"verb"});
+extern "C" void compose(Lattice::NodeBuild root) {
+    using Bind = ActionRouter::BindEntry;
+    auto router = root.emplace<ActionRouter>("binds", root.exports(), root.id()).share();
+    router.table(&ActionRouter::bindings)
+        .stamp(&ActionRouter::revision)
+        .resize(&ActionRouter::resize)
+        .removeRow(&ActionRouter::removeRow)
+        .findRow(&ActionRouter::findRow)
+        .column("verb", &Bind::verb, &ActionRouter::setRowVerb)
+        .column("triggers", &Bind::triggers, &ActionRouter::setRowTriggers)
+        .column(
+            "mode", [](const Bind& e) { return ActionRouter::modeName(e.mode); }, &ActionRouter::setRowMode)
+        .column(
+            "op", [](const Bind& e) { return ActionRouter::targetName(e.target); }, &ActionRouter::setRowOp)
+        .column("delta", &Bind::delta, &ActionRouter::setRowDelta);
 }

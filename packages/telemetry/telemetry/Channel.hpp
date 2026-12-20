@@ -53,7 +53,8 @@ public:
     Channel(const Channel&) = delete;
     Channel& operator=(const Channel&) = delete;
 
-    void attach(::ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses, Lattice::NodeId root);
+    void attach(Lattice::ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses,
+                Lattice::NodeId root);
     void detach();
     void tick();
     void clear();
@@ -76,7 +77,6 @@ public:
     TimeSeries& series() noexcept { return series_; }
     StepQueue& stepQueue() noexcept { return stepQueue_; }
     const StepQueue& stepQueue() const noexcept { return stepQueue_; }
-    std::shared_ptr<Lattice::Table> table() const noexcept { return table_; }
 
 private:
     using Clock = std::chrono::steady_clock;
@@ -95,7 +95,7 @@ private:
     void onParamChange(Lattice::ExportId id, Lattice::ParamChange change);
     void onStatusChange(Lattice::NodeId id);
 
-    ::ExportsView exports_;
+    Lattice::ExportsView exports_;
     Lattice::TreeView tree_;
     Lattice::StatusView statuses_;
     Lattice::NodeId root_ = Lattice::InvalidNodeId;
@@ -111,7 +111,6 @@ private:
     uint16_t rateUnit_ = 0;
     TimeSeries series_;
     StepQueue stepQueue_;
-    std::shared_ptr<TimeSeriesTable> table_;
     std::vector<SinkAPI*> sinks_;
 
     Clock::time_point startTime_ = Clock::now();

@@ -55,7 +55,7 @@ std::optional<Target> ActionRouter::parseTarget(std::string_view name) noexcept 
     return std::nullopt;
 }
 
-ActionRouter::ActionRouter(ExportsView exports, Lattice::NodeId context, std::vector<InputAPI*> inputs)
+ActionRouter::ActionRouter(Lattice::ExportsView exports, Lattice::NodeId context, std::vector<InputAPI*> inputs)
     : exports(exports), context_(context), target_(context) {
     for (auto* input : inputs)
         if (input) registerInput(*input);
@@ -190,15 +190,6 @@ bool ActionRouter::any(Lattice::RoleId role, BindingFlags flag) const {
     return false;
 }
 
-void ActionRouter::syncRow(size_t row) {
-    const auto& entry = bindings_[row];
-    colVerb_[row] = entry.verb;
-    colTriggers_[row] = entry.triggers;
-    colMode_[row] = std::string(modeName(entry.mode));
-    colOp_[row] = std::string(targetName(entry.target));
-    colDelta_[row] = entry.delta;
-}
-
 void ActionRouter::rebuildIndex() {
     byVerb_.clear();
     for (size_t row = 0; row < bindings_.size(); ++row)
@@ -224,7 +215,6 @@ void ActionRouter::upsert(std::string_view verb, std::string_view expression, Ac
         entry.target = target;
         entry.delta = delta;
         entry.flags = 0;
-        syncRow(row);
         resolve(entry);
         ++revision_;
         return;
@@ -238,12 +228,6 @@ void ActionRouter::upsert(std::string_view verb, std::string_view expression, Ac
                                   .mode = mode,
                                   .target = target,
                                   .delta = delta});
-    colVerb_.emplace_back();
-    colTriggers_.emplace_back();
-    colMode_.emplace_back();
-    colOp_.emplace_back();
-    colDelta_.push_back(delta);
-    syncRow(row);
     byVerb_.emplace(key, row);
     resolve(bindings_[row]);
     ++revision_;
@@ -283,7 +267,6 @@ Lattice::ParamResult ActionRouter::setTriggers(std::string_view verb, std::strin
     entry.triggers = std::string(expression);
     entry.chains = std::move(chains);
     entry.flags = 0;
-    colTriggers_[row] = entry.triggers;
     ++revision_;
     ++changes_;
     return {};
@@ -308,12 +291,6 @@ Lattice::ParamResult ActionRouter::addBind(std::string_view verb, std::string_vi
                                   .mode = mode,
                                   .target = target,
                                   .delta = delta});
-    colVerb_.emplace_back();
-    colTriggers_.emplace_back();
-    colMode_.emplace_back();
-    colOp_.emplace_back();
-    colDelta_.push_back(delta);
-    syncRow(row);
     byVerb_.emplace(key, row);
     resolve(bindings_[row]);
     ++revision_;
@@ -344,7 +321,6 @@ Lattice::ParamResult ActionRouter::editBind(std::string_view verb, std::optional
     entry.target = nextTarget;
     entry.delta = nextDelta;
     entry.flags = 0;
-    syncRow(row);
     resolve(entry);
     ++revision_;
     ++changes_;
@@ -356,53 +332,12 @@ Lattice::ParamResult ActionRouter::removeBind(std::string_view verb) {
     if (found == byVerb_.end())
         return Lattice::reject(Lattice::ParamError::Invalid, std::format("unknown bind '{}'", verb));
 
-    const auto idx = static_cast<std::ptrdiff_t>(found->second);
-    bindings_.erase(bindings_.begin() + idx);
-    colVerb_.erase(colVerb_.begin() + idx);
-    colTriggers_.erase(colTriggers_.begin() + idx);
-    colMode_.erase(colMode_.begin() + idx);
-    colOp_.erase(colOp_.begin() + idx);
-    colDelta_.erase(colDelta_.begin() + idx);
+    bindings_.erase(bindings_.begin() + static_cast<std::ptrdiff_t>(found->second));
     rebuildIndex();
     ++revision_;
     ++changes_;
     return {};
 }
-
-void ActionRouter::add(std::string verb, std::string triggers, std::optional<std::string> mode,
-                       std::optional<std::string> op, std::optional<double> delta) {
-    ActionMode parsedMode = ActionMode::OnPress;
-    if (mode) {
-        const auto resolved = parseMode(*mode);
-        if (!resolved) throw Lattice::Exception<ActionRouter>("unknown bind mode '{}'", *mode);
-        parsedMode = *resolved;
-    }
-    Target parsedTarget = Target::Action;
-    if (op) {
-        const auto resolved = parseTarget(*op);
-        if (!resolved) throw Lattice::Exception<ActionRouter>("unknown bind op '{}'", *op);
-        parsedTarget = *resolved;
-    }
-    requireOk(addBind(verb, triggers, parsedMode, parsedTarget, delta.value_or(0.0)));
-}
-
-void ActionRouter::edit(std::string verb, std::optional<std::string> triggers, std::optional<std::string> mode,
-                        std::optional<std::string> op, std::optional<double> delta) {
-    std::optional<ActionMode> parsedMode;
-    if (mode) {
-        parsedMode = parseMode(*mode);
-        if (!parsedMode) throw Lattice::Exception<ActionRouter>("unknown bind mode '{}'", *mode);
-    }
-    std::optional<Target> parsedTarget;
-    if (op) {
-        parsedTarget = parseTarget(*op);
-        if (!parsedTarget) throw Lattice::Exception<ActionRouter>("unknown bind op '{}'", *op);
-    }
-    const std::optional<std::string_view> expr = triggers ? std::optional<std::string_view>(*triggers) : std::nullopt;
-    requireOk(editBind(verb, expr, parsedMode, parsedTarget, delta));
-}
-
-void ActionRouter::remove(std::string verb) { requireOk(removeBind(verb)); }
 
 const ActionRouter::BindEntry* ActionRouter::findBind(std::string_view verb) const {
     const auto found = byVerb_.find(std::string(verb));
@@ -412,114 +347,90 @@ const ActionRouter::BindEntry* ActionRouter::findBind(std::string_view verb) con
 void ActionRouter::clearBinds() {
     byVerb_.clear();
     bindings_.clear();
-    colVerb_.clear();
-    colTriggers_.clear();
-    colMode_.clear();
-    colOp_.clear();
-    colDelta_.clear();
     ++revision_;
 }
 
-Lattice::ColumnView ActionRouter::column(size_t index) const {
-    switch (index) {
-    case 0: return {"verb", Lattice::tableType<std::string>(), colVerb_.data(), colVerb_.size(), sizeof(std::string)};
-    case 1:
-        return {"triggers", Lattice::tableType<std::string>(), colTriggers_.data(), colTriggers_.size(),
-                sizeof(std::string)};
-    case 2: return {"mode", Lattice::tableType<std::string>(), colMode_.data(), colMode_.size(), sizeof(std::string)};
-    case 3: return {"op", Lattice::tableType<std::string>(), colOp_.data(), colOp_.size(), sizeof(std::string)};
-    case 4: return {"delta", Lattice::tableType<double>(), colDelta_.data(), colDelta_.size(), sizeof(double)};
-    default: throw Lattice::Exception<ActionRouter>("Column {} is out of range [0, 5)", index);
-    }
+std::optional<size_t> ActionRouter::findRow(std::string_view verb) const {
+    const auto found = byVerb_.find(std::string(verb));
+    return found == byVerb_.end() ? std::nullopt : std::optional<size_t>(found->second);
+}
+
+ActionRouter::BindEntry& ActionRouter::requireRow(size_t row) {
+    if (row >= bindings_.size())
+        throw Lattice::Exception<ActionRouter>("Row {} is out of range [0, {})", row, bindings_.size());
+    return bindings_[row];
 }
 
 void ActionRouter::resize(size_t rows) {
     const bool shrinking = rows < bindings_.size();
     bindings_.resize(rows);
-    colVerb_.resize(rows);
-    colTriggers_.resize(rows);
-    colMode_.resize(rows, "press");
-    colOp_.resize(rows, "action");
-    colDelta_.resize(rows, 0.0);
     if (shrinking) rebuildIndex();
     ++revision_;
     ++changes_;
 }
 
-void* ActionRouter::mutableElement(size_t column, size_t row) {
+void ActionRouter::removeRow(size_t row) {
     if (row >= bindings_.size())
         throw Lattice::Exception<ActionRouter>("Row {} is out of range [0, {})", row, bindings_.size());
-    switch (column) {
-    case 0: return &colVerb_[row];
-    case 1: return &colTriggers_[row];
-    case 2: return &colMode_[row];
-    case 3: return &colOp_[row];
-    case 4: return &colDelta_[row];
-    default: throw Lattice::Exception<ActionRouter>("Column {} is out of range [0, 5)", column);
-    }
+    bindings_.erase(bindings_.begin() + static_cast<std::ptrdiff_t>(row));
+    rebuildIndex();
+    ++revision_;
+    ++changes_;
 }
 
-void ActionRouter::writeElement(size_t column, size_t row, const void* value) {
-    void* target = mutableElement(column, row);
-    if (column == 4)
-        *static_cast<double*>(target) = *static_cast<const double*>(value);
-    else
-        *static_cast<std::string*>(target) = *static_cast<const std::string*>(value);
-    written(column, row);
+void ActionRouter::setRowVerb(size_t row, const std::string& verb) {
+    auto& entry = requireRow(row);
+    const auto [vBegin, vEnd] = trimSpan(verb, 0, verb.size());
+    const std::string nextVerb = verb.substr(vBegin, vEnd - vBegin);
+    if (nextVerb != entry.verb && !nextVerb.empty() && byVerb_.contains(nextVerb))
+        throw Lattice::Exception<ActionRouter>("bind '{}' already exists", nextVerb);
+    if (!entry.verb.empty()) byVerb_.erase(entry.verb);
+    entry.verb = nextVerb;
+    entry.role = nextVerb.empty() ? Lattice::InvalidRoleId : exports.role(nextVerb);
+    if (!nextVerb.empty()) byVerb_.emplace(nextVerb, row);
+    resolve(entry);
+    ++revision_;
+    ++changes_;
 }
 
-void ActionRouter::written(size_t column, size_t row) {
-    if (row >= bindings_.size()) return;
-    auto& entry = bindings_[row];
-    if (column == 0) {
-        const auto [vBegin, vEnd] = trimSpan(colVerb_[row], 0, colVerb_[row].size());
-        const std::string nextVerb = colVerb_[row].substr(vBegin, vEnd - vBegin);
-        if (nextVerb != entry.verb && !nextVerb.empty() && byVerb_.contains(nextVerb)) {
-            colVerb_[row] = entry.verb;
-            throw Lattice::Exception<ActionRouter>("bind '{}' already exists", nextVerb);
-        }
-        if (!entry.verb.empty()) byVerb_.erase(entry.verb);
-        entry.verb = nextVerb;
-        colVerb_[row] = nextVerb;
-        entry.role = nextVerb.empty() ? Lattice::InvalidRoleId : exports.role(nextVerb);
-        if (!nextVerb.empty()) byVerb_.emplace(nextVerb, row);
-        resolve(entry);
-    } else if (column == 1) {
-        std::vector<TriggerChain> chains;
-        if (auto result = parseTriggerList(colTriggers_[row], inputKindFor(entry.target), chains); !result) {
-            colTriggers_[row] = entry.triggers;
-            throw Lattice::Exception<ActionRouter>("{}", result.rejection().message);
-        }
-        entry.triggers = colTriggers_[row];
-        entry.chains = std::move(chains);
-        entry.flags = 0;
-    } else if (column == 2) {
-        const auto parsed = parseMode(colMode_[row]);
-        if (!parsed) {
-            const std::string bad = colMode_[row];
-            colMode_[row] = std::string(modeName(entry.mode));
-            throw Lattice::Exception<ActionRouter>("unknown bind mode '{}'", bad);
-        }
-        entry.mode = *parsed;
-    } else if (column == 3) {
-        const auto parsed = parseTarget(colOp_[row]);
-        if (!parsed) {
-            const std::string bad = colOp_[row];
-            colOp_[row] = std::string(targetName(entry.target));
-            throw Lattice::Exception<ActionRouter>("unknown bind op '{}'", bad);
-        }
-        std::vector<TriggerChain> chains;
-        if (auto result = parseTriggerList(entry.triggers, inputKindFor(*parsed), chains); !result) {
-            colOp_[row] = std::string(targetName(entry.target));
-            throw Lattice::Exception<ActionRouter>("{}", result.rejection().message);
-        }
-        entry.target = *parsed;
-        entry.chains = std::move(chains);
-        entry.flags = 0;
-        resolve(entry);
-    } else if (column == 4) {
-        entry.delta = colDelta_[row];
-    }
+void ActionRouter::setRowTriggers(size_t row, const std::string& expression) {
+    auto& entry = requireRow(row);
+    std::vector<TriggerChain> chains;
+    if (auto result = parseTriggerList(expression, inputKindFor(entry.target), chains); !result)
+        throw Lattice::Exception<ActionRouter>("{}", result.rejection().message);
+    entry.triggers = expression;
+    entry.chains = std::move(chains);
+    entry.flags = 0;
+    ++revision_;
+    ++changes_;
+}
+
+void ActionRouter::setRowMode(size_t row, const std::string& mode) {
+    auto& entry = requireRow(row);
+    const auto parsed = parseMode(mode);
+    if (!parsed) throw Lattice::Exception<ActionRouter>("unknown bind mode '{}'", mode);
+    entry.mode = *parsed;
+    ++revision_;
+    ++changes_;
+}
+
+void ActionRouter::setRowOp(size_t row, const std::string& op) {
+    auto& entry = requireRow(row);
+    const auto parsed = parseTarget(op);
+    if (!parsed) throw Lattice::Exception<ActionRouter>("unknown bind op '{}'", op);
+    std::vector<TriggerChain> chains;
+    if (auto result = parseTriggerList(entry.triggers, inputKindFor(*parsed), chains); !result)
+        throw Lattice::Exception<ActionRouter>("{}", result.rejection().message);
+    entry.target = *parsed;
+    entry.chains = std::move(chains);
+    entry.flags = 0;
+    resolve(entry);
+    ++revision_;
+    ++changes_;
+}
+
+void ActionRouter::setRowDelta(size_t row, double delta) {
+    requireRow(row).delta = delta;
     ++revision_;
     ++changes_;
 }

@@ -64,13 +64,13 @@ Lattice::NodeId resolveNodePath(const Lattice::TreeView& tree, Lattice::NodeId r
 
 } // namespace
 
-Channel::Channel() : series_(static_cast<size_t>(capacity)), table_(std::make_shared<TimeSeriesTable>(series_)) {
+Channel::Channel() : series_(static_cast<size_t>(capacity)) {
     status.set(Lattice::Status::State::Offline, "no source");
 }
 
 Channel::~Channel() { detach(); }
 
-void Channel::attach(::ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses,
+void Channel::attach(Lattice::ExportsView exports, Lattice::TreeView tree, Lattice::StatusView statuses,
                      Lattice::NodeId root) {
     detach();
     exports_ = exports;
