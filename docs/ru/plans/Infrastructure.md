@@ -150,6 +150,26 @@ LatticeLab и ядро собираются и работают на Linux, Wind
 [packages/telemetry/TODO.md](../../../packages/telemetry/TODO.md), визуализации и панельный
 SDK — в [packages/wgui/TODO.md](../../../packages/wgui/TODO.md).
 
+## Сигналы
+
+Инфраструктурный пакет `packages/signals` (зависит только от Lattice): источники изменяемых параметров
+как read-only экспорты с `Lattice::Revision`, к которым любые параметры дерева привязываются штатными
+ссылками `&/.../value` (`ParamChange::Follow`, без записей в `History` и с сохранением ссылки в `Serialization`).
+
+- [ ] **`Clock`** — транспорт (`play`/`pause`/`stop`/`reset`/`seek`, `speed`, `duration`, `loop`) с выходом `time` для синхронной работы группы сигналов
+- [ ] **Табличные и базовые сигналы** — интервальные дорожки/фазы (`Lattice::Table`: `track | start | duration | kind | ...`) и базовые генераторы (`Wave`, `Curve`, векторный `Vec3`/`Orbit`) с произвольным входом `x` (`Clock`, `sim_time`, `steps` или другой параметр) и опциональной стадией `PipelineAPI` для пошагового детерминизма
+
+## Профайлер
+
+Инфраструктурный пакет `packages/profiler` (зависит от Lattice, опционально `Nodes` для кластера):
+встроенная диагностика узлов, сервисов и загрузки ресурсов без дублирования внешних анализаторов
+(`perf`/`RenderDoc`/`Tracy`) и поверх общей [трассы операций](Execution.md#ресурсы-и-маршруты).
+
+- [ ] **Наблюдатель рантайма (дерево узлов × потоки/сервисы)** — опциональный zero-overhead хук в ядре (`NodeOps::maintain`, `configure`, `Exports`/`executeOn`), плюс проходы рендера и очереди `Tasks::Queue`; read-only `Lattice::Table` (`node_path | service | phase | calls | self_us | total_us | max_us | share_%`) и запись интервалов в общий буфер трассы с просмотром в [таймлайне](Interface.md#gui) и экспортом в Perfetto
+- [ ] **Загрузка ядер и ресурсов по кластеру** — периодические метрики CPU (включая по ядрам), RAM, VRAM, сети и `maintain_ms`/`step_ms` через `lattice-sysinfo`/`Machine` и канал `Control` [Nodes](../../../packages/nodes/README.md); сводная таблица нод для [телеметрии](#телеметрия)/`<ChartView>` и запрос детального дерева узлов выбранной ноды по требованию
+- [ ] **Адаптер `Profiler-wgui`** — панель кластера и дерева узлов/сервисов поверх `@lattice/sdk` (`<TableView>`, `<ChartView>`, общий `<TimelineView>`); синхронизация выбранной ноды с `Nodes-wgui::Topology` через `Wgui/selected`
+
 ## SDK для других языков
 
+- [ ] **Python (внешний RPC-порт и `.pyi`-стабы)** — внешний клиент без встраивания CPython поверх общего протокола примитивов (`tree`, `exports`, `actions`, `Lattice::Table`, подписки; переиспользование протокола из [Wgui](../../../packages/wgui/TODO.md) в headless-доступном RPC-пакете): прямое управление runtime, генерация/запись таблиц (включая `Signals`) и автогенерация типизированных `.pyi`-стабов из метаданных живого дерева
 - [ ] **Rust** — после стабилизации контрактов ядра
