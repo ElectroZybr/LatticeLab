@@ -11,6 +11,8 @@
 
 #include <topology/Graph.hpp>
 
+#include "TopologyTables.hpp"
+
 namespace Nodes {
 
 /**
@@ -80,6 +82,13 @@ public:
     const Topology::Graph& graph() const noexcept { return graph_; }
     Topology::Graph& graph() noexcept { return graph_; }
     const std::string& node() const noexcept { return graph_.self(); }
+
+    LinksTable& linksTable() noexcept { return linksTable_; }
+    DomainsTable& domainsTable() noexcept { return domainsTable_; }
+    const std::vector<LinkRow>& linkRows() const noexcept { return linksTable_.rows(); }
+    uint64_t linksStamp() const noexcept { return linksTable_.stamp(); }
+    const std::vector<DomainRow>& domainRows() const noexcept { return domainsTable_.rows(); }
+    uint64_t domainsStamp() const noexcept { return domainsTable_.stamp(); }
 
     std::optional<double> transferUs(std::string_view fromDevice, std::string_view toDevice,
                                      uint64_t bytes) const override {
@@ -240,6 +249,8 @@ private:
     }
 
     Topology::Graph graph_;
+    LinksTable linksTable_;
+    DomainsTable domainsTable_;
     Defaults defaults_;
     std::vector<Device> devices_;
     std::string hostName_;

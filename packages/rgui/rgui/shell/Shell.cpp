@@ -327,13 +327,14 @@ El* MenuRenderer::addItem(Popup& p, Doc&, std::string_view l, std::string_view i
 }
 std::string MenuRenderer::shortcut(NodeId sc, ExportId id) const {
     if (!sv_.tree || !sv_.exports) return {};
-    NodeId b = InvalidNodeId;
+    ExportId bindsId = InvalidExportId;
     for (auto c : sv_.tree.children(sv_.tree.root(sc))) {
-        if (sv_.tree.info(c).name != "Actions") continue;
-        for (auto a : sv_.tree.children(c))
-            if (sv_.tree.info(a).name == "binds") b = a;
+        if (sv_.tree.info(c).name == "Actions") {
+            bindsId = sv_.exports.find(c, "binds");
+            break;
+        }
     }
-    const auto* tbl = b != InvalidNodeId ? sv_.exports.table(b) : nullptr;
+    const auto* tbl = bindsId != InvalidExportId ? sv_.exports.table(bindsId) : nullptr;
     if (!tbl) return {};
     const auto vc = tbl->findColumn("verb"), tc = tbl->findColumn("triggers");
     if (!vc || !tc) return {};

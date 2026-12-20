@@ -4,11 +4,11 @@
 
 namespace {
 
-Data::ColumnType typeOf(Spheres::Value value) {
+ColumnType typeOf(Spheres::Value value) {
     switch (value) {
-    case Spheres::Value::Kind: return Data::ColumnType::U32;
-    case Spheres::Value::Color: return Data::ColumnType::Color;
-    default: return Data::ColumnType::F32;
+    case Spheres::Value::Kind: return ColumnType::U32;
+    case Spheres::Value::Color: return ColumnType::Color;
+    default: return ColumnType::F32;
     }
 }
 

@@ -56,7 +56,7 @@ auto composeStack(NodeBuild& node) {
     stack.param("redoCount", [](const History::Stack& self) { return static_cast<int64_t>(self.redoCount()); })
         .unit("count");
 
-    stack.table(&History::Stack::entries)
+    stack.table("entries", &History::Stack::entries)
         .stamp(&History::Stack::stamp)
         .column("id", [](const History::detail::Entry& e) { return static_cast<int64_t>(e.id); })
         .column("state",

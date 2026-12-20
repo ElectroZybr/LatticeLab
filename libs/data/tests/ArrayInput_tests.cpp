@@ -1,5 +1,6 @@
 #include <lattice-test/Tests.hpp>
-#include <data/ArrayInput.hpp>
+#include <data/Cpu.hpp>
+#include <data/Input.hpp>
 #include <transfercpu/Domain.hpp>
 
 #include <algorithm>
@@ -34,8 +35,6 @@ private:
     std::deque<std::function<void()>> tasks;
 };
 
-// Deterministic physical completion, independent of queued delivery. Production
-// supplies its domain/transport; ArrayInput does not know how either copies bytes.
 class Delayed final : public Transfer::TransportAPI {
 public:
     Transfer::TransportSupport inspect(const Transfer::TransferIntent& intent) const override {
@@ -93,153 +92,170 @@ public:
     Queued queue;
 };
 
-Transfer::Stamp publish(Array& array, Coordinate value, Async::Completion produced = {}) {
-    auto write = array.write();
+Transfer::Stamp publish(Array& array, Transfer::DomainAPI& domain, Coordinate value, Async::Completion produced = {}) {
+    auto write = array.write(domain);
     REQUIRE(write.has_value());
-    std::ranges::fill(write->values(), value);
-    return write->publish({}, std::move(produced)).stamp();
+    std::ranges::fill(Data::Cpu::write<Coordinate>(*write).values(), value);
+    return array.publish(std::move(*write), std::move(produced)).stamp();
 }
 
 TEST(Data_arrayInputCopiesBetweenCpuDomains, Lattice::Fixture) {
-    Transfer::Cpu::Provider host{Host};
     Queued queue;
+    Transfer::Cpu::Domain host{Host, queue, &queue};
     Transfer::Cpu::Domain consumer{Other, queue, &queue};
-    Array array{{53, 1}, host, 2};
+    Array array{{53, 1}, 2};
     Input input{array, consumer};
     REQUIRE(!input.read());
-    const auto first = publish(array, First);
+    const auto first = publish(array, host, First);
     REQUIRE(!input.read(), "publication alone does not run the consumer's queued delivery");
     consumer.serve();
     auto old = input.read();
-    REQUIRE(old && old->stamp() == first && old->domain() == Other);
-    REQUIRE(old->values().data() != array.read()->values().data(), "different CPU domains use separate storage");
-    REQUIRE(old->values()[1] == First);
+    REQUIRE(old && old->stamp() == first && old->storage().domain() == Other);
+    REQUIRE(Data::Cpu::read<Coordinate>(*old).values().data() !=
+                Data::Cpu::read<Coordinate>(*array.read()).values().data(),
+            "different CPU domains use separate storage");
+    REQUIRE(Data::Cpu::read<Coordinate>(*old).values()[1] == First);
 
     Async::CompletionSource produced;
-    const auto second = publish(array, Second, produced.completion());
+    const auto second = publish(array, host, Second, produced.completion());
     consumer.serve();
     REQUIRE(input.read()->stamp() == first, "the last delivered version survives a pending producer");
     produced.succeed();
     REQUIRE(input.read()->stamp() == first, "completion still waits for the consumer executor");
     consumer.serve();
     auto latest = input.read();
-    REQUIRE(latest && latest->stamp() == second && latest->values()[1] == Second);
-    REQUIRE(old->values()[1] == First, "a new delivery cannot overwrite an old reader");
+    REQUIRE(latest && latest->stamp() == second && Data::Cpu::read<Coordinate>(*latest).values()[1] == Second);
+    REQUIRE(Data::Cpu::read<Coordinate>(*old).values()[1] == First, "a new delivery cannot overwrite an old reader");
     REQUIRE(input.stats().copiedBytes == 2 * Array::layout(2).bytes);
     input.close();
     REQUIRE(!input.read() && !input.idle());
     latest.reset();
     old.reset();
     REQUIRE(input.idle());
+    array.close();
     consumer.close();
     consumer.drain().requireReady();
+    host.close();
+    host.drain().requireReady();
 }
 
 TEST(Data_arrayInputAliasesLocalStorage, Lattice::Fixture) {
     Queued queue;
     Transfer::Cpu::Domain host{Host, queue, &queue};
-    Array array{{53, 2}, host.provider(), 1};
+    Array array{{53, 2}, 1};
     Input input{array, host};
-    const auto stamp = publish(array, First);
+    const auto stamp = publish(array, host, First);
     host.serve();
     auto local = array.read();
     auto delivered = input.read();
-    REQUIRE(delivered && delivered->stamp() == stamp && delivered->domain() == Host);
-    REQUIRE(delivered->values().data() == local->values().data());
+    REQUIRE(delivered && delivered->stamp() == stamp && delivered->storage().domain() == Host);
+    REQUIRE(Data::Cpu::read<Coordinate>(*delivered).values().data() ==
+            Data::Cpu::read<Coordinate>(*local).values().data());
     REQUIRE(input.stats().copiedBytes == 0 && input.stats().logicalBytes == 0);
     input.close();
     REQUIRE(!input.idle());
     delivered.reset();
     REQUIRE(input.idle(), "a direct Array reader is independent of Input's readers");
+    array.close();
     host.close();
     host.drain().requireReady();
 }
 
 TEST(Data_arrayInputKeepsOldVersionDuringCopyAndBackpressure, Lattice::Fixture) {
-    Transfer::Cpu::Provider host{Host};
+    Queued queue;
+    Transfer::Cpu::Domain host{Host, queue, &queue};
     ControlledDomain consumer;
-    Array array{{53, 3}, host, 1};
+    Array array{{53, 3}, 1};
     Input input{array, consumer, {.destination = {.buffers = 2}}};
-    const auto first = publish(array, First);
+    const auto first = publish(array, host, First);
     consumer.serve();
     REQUIRE(consumer.copies.pending && !input.read());
     consumer.copies.finish();
     consumer.serve();
     auto old = input.read();
-    const auto second = publish(array, Second);
+    const auto second = publish(array, host, Second);
     consumer.serve();
     REQUIRE(consumer.copies.pending && input.read()->stamp() == first);
     consumer.copies.finish();
     consumer.serve();
-    REQUIRE(input.read()->stamp() == second && input.read()->values()[0] == Second);
-    const auto third = publish(array, Third);
+    REQUIRE(input.read()->stamp() == second && Data::Cpu::read<Coordinate>(*input.read()).values()[0] == Second);
+    const auto third = publish(array, host, Third);
     consumer.serve();
     REQUIRE(!consumer.copies.pending && consumer.copies.starts == 2, "both destination buffers are pinned");
-    REQUIRE(old->values()[0] == First && input.read()->stamp() == second);
+    REQUIRE(Data::Cpu::read<Coordinate>(*old).values()[0] == First && input.read()->stamp() == second);
     old.reset();
     consumer.serve();
     REQUIRE(consumer.copies.pending && consumer.copies.starts == 3);
     consumer.copies.finish();
     consumer.serve();
-    REQUIRE(input.read()->stamp() == third && input.read()->values()[0] == Third);
+    REQUIRE(input.read()->stamp() == third && Data::Cpu::read<Coordinate>(*input.read()).values()[0] == Third);
     input.close();
     REQUIRE(input.idle());
+    array.close();
     consumer.copies.close();
     consumer.copies.drain().requireReady();
+    host.close();
+    host.drain().requireReady();
 }
 
 TEST(Data_arrayInputCloseRetainsCopyAndConsumerUntilCompletion, Lattice::Fixture) {
-    Transfer::Cpu::Provider host{Host};
+    Queued queue;
+    Transfer::Cpu::Domain host{Host, queue, &queue};
     ControlledDomain consumer;
-    Array array{{53, 4}, host, 1, {.buffers = 1}};
+    Array array{{53, 4}, 1, {.buffers = 1}};
     Input input{array, consumer};
-    publish(array, First);
+    publish(array, host, First);
     consumer.serve();
     consumer.copies.finish();
     consumer.serve();
     auto read = input.read();
-    const auto span = read->values();
+    const auto span = Data::Cpu::read<Coordinate>(*read).values();
     Async::CompletionSource consumed;
     read->releaseAfter(consumed.completion());
     read.reset();
-    publish(array, Second);
+    publish(array, host, Second);
     consumer.serve();
     REQUIRE(consumer.copies.pending);
     input.close();
     REQUIRE(!input.read() && !input.idle());
-    REQUIRE(!array.write(), "closing Input cannot release the source of a physical copy");
+    REQUIRE(!array.write(host), "closing Input cannot release the source of a physical copy");
     consumer.copies.finish();
     REQUIRE(!input.idle(), "the copy drained but consumption of an older Input reader is still pending");
     REQUIRE(span[0] == First);
     consumed.succeed();
     REQUIRE(input.idle());
-    REQUIRE(array.write().has_value(), "physical copy completion releases the source pin");
+    REQUIRE(array.write(host).has_value(), "physical copy completion releases the source pin");
+    array.close();
     consumer.copies.close();
     consumer.copies.drain().requireReady();
+    host.close();
+    host.drain().requireReady();
 }
 
 TEST(Data_arrayInputReportsFailureAndChecksDeliveredSchema, Lattice::Fixture) {
-    Transfer::Cpu::Provider host{Host};
+    Queued queue;
+    Transfer::Cpu::Domain host{Host, queue, &queue};
     ControlledDomain consumer;
-    Array array{{53, 5}, host, 1};
+    Array array{{53, 5}, 1};
     Input input{array, consumer};
-    const auto first = publish(array, First);
+    const auto first = publish(array, host, First);
     consumer.serve();
     consumer.copies.finish();
     consumer.serve();
-    publish(array, Second);
+    publish(array, host, Second);
     consumer.serve();
     consumer.copies.finish(true);
     consumer.serve();
-    REQUIRE(input.error() && input.read()->stamp() == first && input.read()->values()[0] == First);
+    REQUIRE(input.error() && input.read()->stamp() == first &&
+            Data::Cpu::read<Coordinate>(*input.read()).values()[0] == First);
     input.close();
     REQUIRE(input.idle());
 
-    Data::Array<uint32_t> wrong{{53, 6}, host, 1};
+    Data::Array<uint32_t> wrong{{53, 6}, 1};
     Data::ArrayInput<Coordinate> checked{wrong.source(), consumer};
-    auto wrongWrite = wrong.write();
-    wrongWrite->values()[0] = 42;
-    wrongWrite->publish();
+    auto wrongWrite = wrong.write(host);
+    Data::Cpu::write<uint32_t>(*wrongWrite).values()[0] = 42;
+    wrong.publish(std::move(*wrongWrite));
     consumer.serve();
     consumer.copies.finish();
     consumer.serve();
@@ -250,8 +266,12 @@ TEST(Data_arrayInputReportsFailureAndChecksDeliveredSchema, Lattice::Fixture) {
     REQUIRE(rejected, "a ready transfer is not proof of a compatible typed layout");
     checked.close();
     REQUIRE(checked.idle());
+    wrong.close();
+    array.close();
     consumer.copies.close();
     consumer.copies.drain().requireReady();
+    host.close();
+    host.drain().requireReady();
 }
 
-}
+} // namespace

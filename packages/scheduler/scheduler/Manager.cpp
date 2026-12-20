@@ -172,8 +172,8 @@ void Manager::maintain() {
                                    .replans = 0});
         }
         lastMode_ = PolicyAPI::Mode::Manual;
-        programsTable_.update(std::move(programRows));
-        modelTable_.update({});
+        programsTable_->update(std::move(programRows));
+        modelTable_->update({});
         return;
     }
 
@@ -313,8 +313,8 @@ void Manager::maintain() {
                                  .samples = static_cast<int64_t>(st.samples)});
         }
     }
-    programsTable_.update(std::move(programRows));
-    modelTable_.update(std::move(modelRows));
+    programsTable_->update(std::move(programRows));
+    modelTable_->update(std::move(modelRows));
 }
 
 } // namespace Scheduler

@@ -26,7 +26,8 @@
 #include <graphics/Attribute.hpp>
 #include <data/FieldInput.hpp>
 #include <data/Publication.hpp>
-#include <data/Rows.hpp>
+#include <data/Table.hpp>
+#include <lattice-tools/Color.hpp>
 #include <data/Table.hpp>
 #include <graphics/RenderPipeline.hpp>
 #include <graphics/objects/Spheres.hpp>
@@ -209,22 +210,22 @@ TEST(Graphics_meshEdgesOfShapes, Lattice::Fixture) {
 }
 
 TEST(Graphics_attributesResolveColumnsByName, Lattice::Fixture) {
-    const std::vector<ColumnInfo> particles{{"x", Data::ColumnType::F32, 0}, {"kind", Data::ColumnType::U32, 1}};
-    const std::vector<ColumnInfo> kinds{{"Color", Data::ColumnType::Color, 0}, {"Radius", Data::ColumnType::F32, 1}};
+    const std::vector<ColumnInfo> particles{{"x", ColumnType::F32, 0}, {"kind", ColumnType::U32, 1}};
+    const std::vector<ColumnInfo> kinds{{"Color", ColumnType::Color, 0}, {"Radius", ColumnType::F32, 1}};
     const AttributeColumns columns{particles, kinds};
-    REQUIRE((resolveAttribute("", columns, Data::ColumnType::F32).source == Attribute::None), "none");
-    const auto x = resolveAttribute("x", columns, Data::ColumnType::F32);
+    REQUIRE((resolveAttribute("", columns, ColumnType::F32).source == Attribute::None), "none");
+    const auto x = resolveAttribute("x", columns, ColumnType::F32);
     REQUIRE((x.source == Attribute::Element && x.column == 0), "a column of the elements");
-    const auto radius = resolveAttribute("table.Radius", columns, Data::ColumnType::F32);
+    const auto radius = resolveAttribute("table.Radius", columns, ColumnType::F32);
     REQUIRE((radius.source == Attribute::Table && radius.column == 1), "a column of the table");
     std::string message;
     try {
-        resolveAttribute("Radius", columns, Data::ColumnType::F32);
+        resolveAttribute("Radius", columns, ColumnType::F32);
     } catch (const Lattice::ExceptionBase& error) { message = error.what(); }
     REQUIRE((message.find("x, table.Radius") != std::string::npos), "a miss names the columns of its type");
     bool refused = false;
     try {
-        resolveAttribute("kind", columns, Data::ColumnType::F32);
+        resolveAttribute("kind", columns, ColumnType::F32);
     } catch (const Lattice::ExceptionBase&) { refused = true; }
     REQUIRE(refused, "a column of another type is refused");
 }
@@ -520,17 +521,27 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
         Domains domains{device};
         // The particles as a simulation publishes them: two fields of a part — positions (with a
         // column the spheres do not draw) and kinds — published at the end of its step.
-        const auto f32 = Lattice::tableType<float>();
+        const auto f32 = Data::typeDesc<float>();
         Data::Table table{{.parts = 1, .capacity = 4}};
         const auto field = table.add("positions", {{"speed", f32}, {"x", f32}, {"y", f32}, {"z", f32}}, {.buffers = 4});
-        const auto kindField = table.add("kinds", {{"kind", Lattice::tableType<uint32_t>()}}, {.buffers = 4});
+        const auto kindField = table.add("kinds", {{"kind", Data::typeDesc<uint32_t>()}}, {.buffers = 4});
         Particles particles;
         particles.add({0, 0, 0}, 1);
-        // The kinds as AtomData has them: a table of rows, color and radius.
-        Data::Rows kinds{domains.host};
-        kinds.add("kinds", {{"Color", Lattice::tableType<Data::Color>()}, {"Radius", f32}});
-        static_cast<Lattice::Table&>(kinds).addRow(Data::Color{255, 0, 0, 255}, 0.8f);
-        static_cast<Lattice::Table&>(kinds).addRow(Data::Color{0, 255, 0, 255}, 0.8f);
+        // The kinds as AtomData has them: a 1-part Data::Table with color and radius.
+        Data::Table kinds{{.parts = 1, .capacity = 4}};
+        const auto kindsField = kinds.add("kinds", {{"Color", Data::typeDesc<Lattice::Rgba8>()}, {"Radius", f32}});
+        kinds.setRows(0, 2);
+        {
+            auto write = kinds.field(kindsField, 0).write(domains.host);
+            REQUIRE(bool(write));
+            const auto view = Data::Cpu::columns(*write, kinds.schema(kindsField));
+            view.setRows(2);
+            view.column<Lattice::Rgba8>(0)[0] = Lattice::Rgba8{255, 0, 0, 255};
+            view.column<Lattice::Rgba8>(0)[1] = Lattice::Rgba8{0, 255, 0, 255};
+            view.column<float>(1)[0] = 0.8f;
+            view.column<float>(1)[1] = 0.8f;
+            kinds.field(kindsField, 0).publish(std::move(*write));
+        }
         Data::Publication published{table, {field, kindField}, domains.host};
         Transfer::Stamp lastKinds{};
         const auto publishTable = [&] {
@@ -556,7 +567,7 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
         {
             Data::FieldInput particlesIn{published, field, 0, domains.gpu};
             Data::FieldInput kindsOf{published, kindField, 0, domains.gpu};
-            Data::FieldInput kindsIn{kinds.table(), 0, 0, domains.gpu};
+            Data::FieldInput kindsIn{kinds, 0, 0, domains.gpu};
             domains.serveUntil([&] { return particlesIn.latest() && kindsOf.latest() && kindsIn.latest(); });
             REQUIRE((particlesIn.latest()->lease()->storage().domain() == Transfer::DomainId{2}),
                     "the particles are on the GPU");

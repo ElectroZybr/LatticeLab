@@ -1,7 +1,10 @@
 #pragma once
 
+#include <type_traits>
+
 #include <data/ArrayView.hpp>
-#include <transferwgpu/Storage.hpp>
+#include <transfer/Types.hpp>
+#include <wgpu/Types.hpp>
 
 namespace Data::Wgpu {
 
@@ -25,4 +28,4 @@ private:
     size_t count_;
 };
 
-}
+} // namespace Data::Wgpu

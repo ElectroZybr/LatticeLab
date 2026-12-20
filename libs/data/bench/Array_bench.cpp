@@ -1,7 +1,8 @@
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
 #include <data/Array.hpp>
-#include <data/ArrayInput.hpp>
+#include <data/Cpu.hpp>
+#include <data/Input.hpp>
 #include <transfercpu/Domain.hpp>
 
 #include <algorithm>
@@ -26,38 +27,36 @@ public:
     }
 };
 
-/// Every variant reads the same layout/values. Acquisition is outside the traversal;
-/// there are no per-element calls through Transfer or ArrayView.
 struct Resident : Lattice::Fixture {
     using Input = ArrayInput;
     static constexpr bool Reuse = true;
 
-    explicit Resident(const Input& parameters) : array({52, 1}, host, parameters.count) {
-        auto write = array.write();
-        auto values = write->values();
+    explicit Resident(const Input& parameters) : array({52, 1}, parameters.count) {
+        auto write = array.write(host);
+        auto values = Data::Cpu::write<Coordinate>(*write).values();
         for (size_t i = 0; i < values.size(); ++i) values[i] = {float(i % 17), 2, 3};
-        snapshot.emplace(write->publish());
+        snapshot.emplace(array.publish(std::move(*write)));
         read.emplace(snapshot->read());
         typed = array.read();
         delivered = input.read();
-        raw = typed->values();
+        raw = Data::Cpu::read<Coordinate>(*typed).values();
     }
     ~Resident() {
         delivered.reset();
         input.close();
         if (!input.idle()) std::terminate();
-        consumer.close();
+        array.close();
+        host.close();
     }
 
-    ::Transfer::Cpu::Provider host{{1}};
-    Array array;
     Inline executor;
-    ::Transfer::Cpu::Domain consumer{{1}, executor};
-    Data::ArrayInput<Coordinate> input{array, consumer};
+    ::Transfer::Cpu::Domain host{{1}, executor};
+    Array array;
+    Data::ArrayInput<Coordinate> input{array, host};
     std::optional<::Transfer::Snapshot> snapshot;
     std::optional<::Transfer::ReadLease> read;
-    std::optional<Array::Read> typed;
-    std::optional<Array::Read> delivered;
+    std::optional<::Transfer::ReadLease> typed;
+    std::optional<::Transfer::ReadLease> delivered;
     std::span<const Coordinate> raw;
 };
 
@@ -69,37 +68,39 @@ double sum(std::span<const Coordinate> values) {
 
 struct Publisher : Lattice::Fixture {
     static constexpr bool Reuse = true;
-    explicit Publisher(size_t n) : array({52, 2}, host, n) {}
-    ::Transfer::Cpu::Provider host{{1}};
+    explicit Publisher(size_t n) : array({52, 2}, n) {}
+    ~Publisher() {
+        array.close();
+        host.close();
+    }
+    Inline executor;
+    ::Transfer::Cpu::Domain host{{1}, executor};
     Array array;
 };
 
 template<bool Typed>
 uint64_t publish(Publisher& data, Trace& trace) {
-    using Write = std::conditional_t<Typed, Array::Write, ::Transfer::Source::Write>;
-    std::optional<Write> write;
+    std::optional<::Transfer::WriteLease> write;
     {
         auto prepare = trace.span(Phase::Prepare);
-        if constexpr (Typed)
-            write = data.array.write();
-        else
-            write = data.array.source().write();
+        write = Typed ? data.array.write(data.host) : data.array.versions().write(data.host);
         if (!write) throw std::runtime_error("Unexpected backpressure in a single-writer benchmark");
         auto values = [&] {
             if constexpr (Typed)
-                return write->values();
+                return Data::Cpu::write<Coordinate>(*write).values();
             else
                 return Data::ArrayView<Coordinate>::fromBytes(::Transfer::Cpu::map(*write),
-                                                              write->lease().storage().layout().schema)
+                                                              write->storage().layout().schema)
                     .values();
         }();
         std::ranges::fill(values, Coordinate{1, 2, 3});
     }
     auto issue = trace.span(Phase::Issue);
-    return write->publish().stamp().version.revision;
+    return Typed ? data.array.publish(std::move(*write)).stamp().version.revision
+                 : data.array.versions().publish(std::move(*write)).stamp().version.revision;
 }
 
-}
+} // namespace
 
 BENCH_GROUP(ArrayAccess) {
     bench.config.sizes = {0, 1, 1'000, 100'000, 1'000'000};
@@ -122,11 +123,11 @@ BENCH_IMPLEMENTATION(ArrayAccess, Traverse, "view", Resident) {
 }
 
 BENCH_IMPLEMENTATION(ArrayAccess, Traverse, "array", Resident) {
-    impl.measure([](Resident& data) { return sum(data.typed->values()); });
+    impl.measure([](Resident& data) { return sum(Data::Cpu::read<Coordinate>(*data.typed).values()); });
 }
 
 BENCH_IMPLEMENTATION(ArrayAccess, Traverse, "input", Resident) {
-    impl.measure([](Resident& data) { return sum(data.delivered->values()); });
+    impl.measure([](Resident& data) { return sum(Data::Cpu::read<Coordinate>(*data.delivered).values()); });
 }
 
 BENCH_WORK(ArrayAccess, Acquire, ArrayInput, "acquire local access without traversing the array") {
@@ -150,14 +151,13 @@ BENCH_IMPLEMENTATION(ArrayAccess, Acquire, "lease", Resident) {
 }
 
 BENCH_IMPLEMENTATION(ArrayAccess, Acquire, "array", Resident) {
-    impl.measure([](Resident& data) { return data.typed->values(); });
+    impl.measure([](Resident& data) { return Data::Cpu::read<Coordinate>(*data.typed).values(); });
 }
 
 BENCH_IMPLEMENTATION(ArrayAccess, Acquire, "snapshot", Resident) {
     impl.measure([](Resident& data) {
-        Array::Read read{data.snapshot->read()};
-        // Return only identity/extent: the temporary lease is gone when this call returns.
-        const auto values = read.values();
+        auto read = data.snapshot->read();
+        const auto values = Data::Cpu::read<Coordinate>(read).values();
         return std::pair{reinterpret_cast<uintptr_t>(values.data()), values.size()};
     });
 }
@@ -165,7 +165,7 @@ BENCH_IMPLEMENTATION(ArrayAccess, Acquire, "snapshot", Resident) {
 BENCH_IMPLEMENTATION(ArrayAccess, Acquire, "input", Resident) {
     impl.measure([](Resident& data) {
         auto read = data.input.read();
-        const auto values = read->values();
+        const auto values = Data::Cpu::read<Coordinate>(*read).values();
         return std::pair{reinterpret_cast<uintptr_t>(values.data()), values.size()};
     });
 }
@@ -175,7 +175,7 @@ BENCH_GROUPED(ArrayAccess, Publish, Publisher, "prepare reusable CPU storage and
 }
 
 BENCH_GROUPED(ArrayAccess, PublishRaw, Publisher,
-              "same resource and fill through Source directly; publication control") {
+              "same resource and fill through Versions directly; publication control") {
     bench.measure<Publisher>([](Publisher& data, Trace& trace) { return publish<false>(data, trace); });
 }
 

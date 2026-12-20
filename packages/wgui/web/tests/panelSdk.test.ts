@@ -55,7 +55,7 @@ class MockSocket {
               { id: 101, name: "limit", kind: "param", type: "int", value: 50, rules: { min: 1, max: 500 } },
               { id: 102, name: "clear", kind: "action", arguments: [] },
             ],
-            table: { columns: [{ name: "level" }, { name: "ok" }], actions: {} },
+            tables: [{ id: 103, name: "entries", columns: [{ name: "level" }, { name: "ok" }] }],
           },
         });
       } else if (msg.op === "node" && msg.id === 6) {
@@ -164,7 +164,7 @@ test("useParam, useAction, useTable, and usePanel follow runtime updates and enf
     const journal = useNode({ type: "Journal" });
     param = useParam<number>(journal, "limit");
     action = useAction(journal, "clear");
-    table = useTable(journal, { first: 0, count: 10 });
+    table = useTable(journal, "entries", { first: 0, count: 10 });
   });
 
   assert.equal(action.ready, false);
@@ -247,7 +247,7 @@ test("useTable reconfigures live stream via channelSend without flashing rows an
 
   socket!.sent = [];
   scope.run(() => {
-    table = useTable(2, query);
+    table = useTable(2, "entries", query);
   });
   await flush();
 

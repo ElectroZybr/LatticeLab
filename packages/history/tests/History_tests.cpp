@@ -440,12 +440,12 @@ TEST(History_TableCellUndoRedoAndObserverSync, ParamsFixture,
     table->addRows(2);
     table->set(0, 0, Lattice::Value{"H"});
     table->set(1, 0, Lattice::Value{1.0});
-    table.table();
+    const ExportId tableId = table.table("data");
 
     ExportsView exports{nodes};
-    REQUIRE(exports.hasTable(table.id()));
+    REQUIRE(tableId != InvalidExportId && exports.kind(tableId) == ExportKind::Table);
     const auto setCell = [&](int64_t row, const std::string& col, Lattice::Value val) {
-        exports.setTableCell(table.id(), static_cast<size_t>(row), col, val);
+        exports.setTableCell(tableId, static_cast<size_t>(row), col, val);
     };
 
     std::vector<double> observedAfter;
@@ -494,18 +494,19 @@ TEST(History_StackTableAndBinaryWindow, ParamsFixture,
     auto histNode = fixture.build(nodes.factory.folder(fixture.root, "hist"));
     auto stackBuild = histNode.emplace<History::Stack>("default");
     stackBuild->attach(rt, fixture.root, "default");
-    stackBuild.table(&History::Stack::entries)
-        .stamp(&History::Stack::stamp)
-        .column("id", [](const History::detail::Entry& e) { return static_cast<int64_t>(e.id); })
-        .column("state",
-                [](const History::detail::Entry& e) -> std::string_view { return e.undone ? "undone" : "applied"; })
-        .column("category", &History::detail::Entry::category)
-        .column("target", &History::detail::Entry::target)
-        .column("label", &History::detail::Entry::label)
-        .column("steps", [](const History::detail::Entry& e) { return static_cast<int64_t>(e.steps.size()); });
+    const ExportId entriesId =
+        stackBuild.table("entries", &History::Stack::entries)
+            .stamp(&History::Stack::stamp)
+            .column("id", [](const History::detail::Entry& e) { return static_cast<int64_t>(e.id); })
+            .column("state",
+                    [](const History::detail::Entry& e) -> std::string_view { return e.undone ? "undone" : "applied"; })
+            .column("category", &History::detail::Entry::category)
+            .column("target", &History::detail::Entry::target)
+            .column("label", &History::detail::Entry::label)
+            .column("steps", [](const History::detail::Entry& e) { return static_cast<int64_t>(e.steps.size()); });
     history.setStacks({stackBuild.get()});
     ExportsView exports{nodes};
-    Lattice::Table* table = exports.table(stackBuild.id());
+    Lattice::Table* table = exports.table(entriesId);
     REQUIRE(table != nullptr);
     REQUIRE(table->columns() == 6);
     for (size_t c = 0; c < 6; ++c) {
@@ -641,7 +642,9 @@ TEST(History_DynamicPackageStacksAndActions, ParamsFixture,
     // Direct stack actions and table view on Stack:atoms
     const ExportId atomRedo = nodes.exports.find(atomsStackNode, "redo");
     const ExportId atomJump = nodes.exports.find(atomsStackNode, "jump");
-    REQUIRE(atomRedo != InvalidExportId && atomJump != InvalidExportId && view.hasTable(atomsStackNode));
+    const ExportId atomEntries = view.find(atomsStackNode, "entries");
+    REQUIRE(atomRedo != InvalidExportId && atomJump != InvalidExportId && atomEntries != InvalidExportId &&
+            view.kind(atomEntries) == ExportKind::Table);
 
     {
         ActionContext ctx{atomsStackNode};
@@ -655,7 +658,7 @@ TEST(History_DynamicPackageStacksAndActions, ParamsFixture,
         REQUIRE(atomCount == 0);
     }
     {
-        const auto window = view.readTableRows(atomsStackNode, {.firstRow = 0, .rowCount = 10});
+        const auto window = view.readTableRows(atomEntries, {.firstRow = 0, .rowCount = 10});
         REQUIRE(window.rows.size() == 1);
         REQUIRE(window.rows[0].require<Array>()[1].get<std::string>() == "undone");
         REQUIRE(window.rows[0].require<Array>()[2].get<std::string>() == "atoms");

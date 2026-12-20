@@ -54,12 +54,18 @@ public:
     /// Закрепляет внешне скопированную версию `sourceVersion` в буфере `dstWrite` для повторных чтений.
     Snapshot place(const Snapshot& sourceVersion, WriteLease dstWrite);
 
+    /// Готовность следующего буфера в домене писателя.
+    Completion whenWritable(DomainAPI& domain);
+    /// Статистика пула писателя в домене `domain`.
+    PoolStats poolStats(DomainAPI& domain) const;
+
     /// Новая раскладка следующих версий (ёмкость, колонки); прежние версии живут в своей.
     void relayout(Layout layout);
     const Layout& layout() const noexcept { return layout_; }
 
     /// Для читателей последней версии (Input).
     SourceAPI& source() noexcept { return source_; }
+    const SourceAPI& source() const noexcept { return source_; }
     /// Сколько перевезено в другие домены.
     TransferStats stats() const;
     void close();
@@ -70,6 +76,7 @@ private:
         DomainAPI* domain;
         std::unique_ptr<BufferPool> pool;
     };
+    Writer& writer(DomainAPI& domain);
     /// Версии из домена `from` в домен `to`: своя копия и Link только точных запросов.
     struct Reader {
         DomainId from, to;

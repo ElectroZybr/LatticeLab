@@ -8,6 +8,8 @@
 
 #include <lattice-tools/Exception.hpp>
 
+#include "ArrayView.hpp"
+
 namespace Data {
 
 /// Невладеющий N-мерный вид: форма и шаги в элементах; доступ к элементу без проверок, как у span.
@@ -35,6 +37,8 @@ public:
         }
         return total;
     }
+
+    static Transfer::Layout layout(const Shape& shape) { return ArrayView<T>::layout(count(shape)); }
 
     static Shape rowMajor(const Shape& shape) noexcept {
         Shape strides{};

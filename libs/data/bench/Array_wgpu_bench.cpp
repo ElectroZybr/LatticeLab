@@ -1,23 +1,33 @@
 #ifdef DATA_GPU
 #include <lbm-runner/Benchmarks.hpp>
-#include <datawgpu/Array.hpp>
-#include <transferwgpu/Transport.hpp>
+#include <data/Array.hpp>
+#include <data/Cpu.hpp>
+#include <datawgpu/Wgpu.hpp>
 #include <transfer/BufferPool.hpp>
+#include <transfercpu/Domain.hpp>
+#include <transferwgpu/Transport.hpp>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <optional>
 #include <iostream>
+#include <optional>
 #include <thread>
 
 namespace {
 namespace Gpu = Transfer::Wgpu;
 using Coordinate = std::array<float, 3>;
 using Array = Data::Array<Coordinate>;
-using GpuArray = Data::Wgpu::Array<Coordinate>;
 using Lattice::Benchmarks::Phase;
 using Lattice::Benchmarks::Trace;
+
+class Inline final : public ::Transfer::ExecutorAPI {
+public:
+    bool post(std::function<void()> work) override {
+        work();
+        return true;
+    }
+};
 
 ::Wgpu::Device& device() {
     struct Context {
@@ -51,13 +61,17 @@ Transfer::Operation copy(Gpu::Transport& transport, const Transfer::Snapshot& sn
 struct RoundTrip : Lattice::Fixture {
     static constexpr bool Reuse = true;
     explicit RoundTrip(size_t n)
-        : array(Transfer::uniqueDataset(), host, n), gpu({2}, device()), gpuPool(gpu, Array::layout(n)),
+        : host({1}, executor), array(Transfer::uniqueDataset(), n), gpu({2}, device()), gpuPool(gpu, Array::layout(n)),
           cpuPool(receiver, Array::layout(n)), transport(device()) {}
     ~RoundTrip() {
+        array.close();
+        host.close();
         transport.close();
         wait(transport, transport.drain());
     }
-    Transfer::Cpu::Provider host{{1}}, receiver{{3}};
+    Inline executor;
+    Transfer::Cpu::Domain host;
+    Transfer::Cpu::Provider receiver{{3}};
     Array array;
     Gpu::Provider gpu;
     Transfer::BufferPool gpuPool, cpuPool;
@@ -68,10 +82,10 @@ template<bool Typed>
 size_t roundtrip(RoundTrip& data, Trace& trace) {
     auto source = [&] {
         auto prepare = trace.span(Phase::Prepare);
-        auto write = data.array.write();
+        auto write = data.array.write(data.host);
         if (!write) throw std::runtime_error("Unexpected source backpressure");
-        std::ranges::fill(write->values(), Coordinate{1, 2, 3});
-        return write->publish();
+        std::ranges::fill(Data::Cpu::write<Coordinate>(*write).values(), Coordinate{1, 2, 3});
+        return data.array.publish(std::move(*write));
     }();
     auto upload = [&] {
         auto transfer = trace.span(Phase::TransferIn);
@@ -81,8 +95,9 @@ size_t roundtrip(RoundTrip& data, Trace& trace) {
     }();
     const auto resident = [&] {
         if constexpr (Typed) {
-            GpuArray::Read read{upload.result().read()};
-            if (read.view().size() != data.array.size()) throw std::runtime_error("Wrong GPU extent");
+            auto read = upload.result().read();
+            if (Data::Wgpu::read<Coordinate>(read).size() != data.array.size())
+                throw std::runtime_error("Wrong GPU extent");
             return read.snapshot();
         } else {
             return upload.result();
@@ -96,8 +111,8 @@ size_t roundtrip(RoundTrip& data, Trace& trace) {
     }();
     if (download.result().stamp() != source.stamp()) throw std::runtime_error("Roundtrip lost its version");
     if constexpr (Typed) {
-        Array::Read read{download.result().read()};
-        auto values = read.values();
+        auto read = download.result().read();
+        auto values = Data::Cpu::read<Coordinate>(read).values();
         if (values.front() != Coordinate{1, 2, 3} || values.back() != Coordinate{1, 2, 3})
             throw std::runtime_error("Wrong typed GPU roundtrip values");
         return values.size_bytes();
@@ -114,19 +129,19 @@ size_t roundtrip(RoundTrip& data, Trace& trace) {
 
 struct Resident : RoundTrip {
     explicit Resident(size_t n) : RoundTrip(n) {
-        auto write = array.write();
-        std::ranges::fill(write->values(), Coordinate{1, 2, 3});
-        auto operation = copy(transport, write->publish(), gpuPool);
+        auto write = array.write(host);
+        std::ranges::fill(Data::Cpu::write<Coordinate>(*write).values(), Coordinate{1, 2, 3});
+        auto operation = copy(transport, array.publish(std::move(*write)), gpuPool);
         wait(transport, operation.completion());
         snapshot.emplace(operation.result());
         read.emplace(snapshot->read());
-        native = &read->view().buffer();
+        native = &Data::Wgpu::read<Coordinate>(*read).buffer();
     }
     std::optional<Transfer::Snapshot> snapshot;
-    std::optional<GpuArray::Read> read;
+    std::optional<Transfer::ReadLease> read;
     const ::Wgpu::Buffer* native{};
 };
-}
+} // namespace
 
 BENCH_GROUP(ArrayGpu) {
     bench.config.sizes = {1, 1'000, 100'000, 1'000'000};
@@ -142,13 +157,13 @@ BENCH_GROUPED(ArrayGpu, RoundtripRaw, RoundTrip, "same pools and transfers witho
 BENCH_GROUPED(ArrayGpu, NativeRaw, Resident, "borrow an already resident native buffer; no transfer") {
     bench.measure<Resident>([](Resident& data) { return data.native->native(); });
 }
-BENCH_GROUPED(ArrayGpu, NativeTyped, Resident, "borrow the cached typed GPU view; no transfer") {
-    bench.measure<Resident>([](Resident& data) { return data.read->view().buffer().native(); });
+BENCH_GROUPED(ArrayGpu, NativeTyped, Resident, "borrow the typed GPU view from a lease; no transfer") {
+    bench.measure<Resident>([](Resident& data) { return Data::Wgpu::read<Coordinate>(*data.read).buffer().native(); });
 }
 BENCH_GROUPED(ArrayGpu, AcquireGpu, Resident, "validate and pin a typed GPU read from a snapshot; no transfer") {
     bench.measure<Resident>([](Resident& data) {
-        GpuArray::Read read{data.snapshot->read()};
-        return read.view().size();
+        auto read = data.snapshot->read();
+        return Data::Wgpu::read<Coordinate>(read).size();
     });
 }
 #endif

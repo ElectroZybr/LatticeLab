@@ -12,6 +12,7 @@
 #include <Lattice/Composition.hpp>
 #include <bench/EdgeBench.hpp>
 #include <lattice-logger/Logger.hpp>
+#include <lattice-tools/BasicTable.hpp>
 #include <lattice-tools/Document.hpp>
 #include <lattice-tools/TableFormatter.hpp>
 #include <lattice-tools/TreeFormatter.hpp>
@@ -495,10 +496,30 @@ extern "C" void compose(Lattice::NodeBuild root) {
     // This node's topology: its piece from its devices, the pieces other nodes tell, plus read-only tables.
     auto topologyBranch = root.branch("topology");
     auto topology = topologyBranch.construct<Nodes::Router, Topology::TopologyAPI>(name).share();
-    auto linksTable = topologyBranch.emplace<Nodes::TopologyTable>("links");
-    linksTable.table();
-    auto domainsTable = topologyBranch.emplace<Nodes::TopologyTable>("domains");
-    domainsTable.table();
+    topology.table("links", &Nodes::Router::linkRows)
+        .stamp(&Nodes::Router::linksStamp)
+        .column("from", &Nodes::LinkRow::from)
+        .column("to", &Nodes::LinkRow::to)
+        .column("transport", &Nodes::LinkRow::transport)
+        .column("duplex", &Nodes::LinkRow::duplex)
+        .column("observed", &Nodes::LinkRow::observed)
+        .column("spec_gbps", &Nodes::LinkRow::specGbps)
+        .column("spec_us", &Nodes::LinkRow::specUs)
+        .column("bench_gbps", &Nodes::LinkRow::benchGbps)
+        .column("bench_us", &Nodes::LinkRow::benchUs)
+        .column("usable", &Nodes::LinkRow::usable)
+        .column("resources", &Nodes::LinkRow::resources);
+    topology.table("domains", &Nodes::Router::domainRows)
+        .stamp(&Nodes::Router::domainsStamp)
+        .column("id", &Nodes::DomainRow::id)
+        .column("node", &Nodes::DomainRow::node)
+        .column("device", &Nodes::DomainRow::device)
+        .column("kind", &Nodes::DomainRow::kind)
+        .column("cluster", &Nodes::DomainRow::cluster)
+        .column("executors", &Nodes::DomainRow::executors)
+        .column("status", &Nodes::DomainRow::status)
+        .column("tree_path", &Nodes::DomainRow::treePath)
+        .column("virtual", &Nodes::DomainRow::isVirtual);
     // What `measure` found to each node, one way: outlives the edge when the node goes for a moment.
     const auto sent = std::make_shared<std::map<std::string, Topology::Measured>>();
 
@@ -555,8 +576,8 @@ extern "C" void compose(Lattice::NodeBuild root) {
     };
     const auto virtualState = std::make_shared<VirtualState>();
 
-    const auto syncTopologyTables = [control, tree, top, selfNode, others, router = topology.ref(),
-                                     links = linksTable.ref(), domains = domainsTable.ref(), virtualState, name]() {
+    const auto syncTopologyTables = [control, tree, top, selfNode, others, router = topology.ref(), virtualState,
+                                     name]() {
         std::vector<Nodes::DomainMeta> meta;
         if (const auto selfId = selfNode(); selfId != Lattice::InvalidNodeId) {
             for (const auto child : tree.children(selfId)) {
@@ -588,8 +609,8 @@ extern "C" void compose(Lattice::NodeBuild root) {
             meta.push_back({peerName, {}, {}, {}, statusLabel(node->status.read()), wguiPathOf(tree, top, id), false});
         }
         meta.insert(meta.end(), virtualState->meta.begin(), virtualState->meta.end());
-        Nodes::syncLinksTable(*links, router->graph(), virtualState->resources);
-        Nodes::syncDomainsTable(*domains, router->graph(), meta);
+        Nodes::syncLinksTable(router->linksTable(), router->graph(), virtualState->resources);
+        Nodes::syncDomainsTable(router->domainsTable(), router->graph(), meta);
     };
     topology.param("virtual", virtualState->path)
         .setter([virtualState, router = topology.ref(), io,

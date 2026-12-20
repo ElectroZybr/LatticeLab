@@ -24,23 +24,24 @@ export interface Table {
 
 const DefaultHz = 10;
 
-/** A window of the `Lattice::Table` of a node, streamed while the component lives. */
-export function useTable(node: NodeSource, query: MaybeRefOrGetter<TableQuery>): Table {
+/** A window of a named `Lattice::Table` export of a node, streamed while the component lives. */
+export function useTable(node: NodeSource, name: string, query: MaybeRefOrGetter<TableQuery>): Table {
   const description = useDescription(node);
-  const columns = computed(() => description.value?.table?.columns.map((column) => column.name) ?? []);
+  const descriptor = computed(() => description.value?.tables?.find((t) => t.name === name) ?? null);
+  const columns = computed(() => descriptor.value?.columns.map((column) => column.name) ?? []);
   const rows = shallowRef<LatticeValue[][]>([]);
   const total = ref(0);
   const error = ref<string | null>(null);
   let activeStream: DataStreamHandle | null = null;
 
-  watch([() => nodeIdOf(node), () => mirror.value.connected], ([id, connected], _, onCleanup) => {
+  watch([() => descriptor.value?.id ?? null, () => mirror.value.connected], ([tableId, connected], _, onCleanup) => {
     rows.value = [];
     total.value = 0;
     error.value = null;
-    if (id === null || !connected) return;
+    if (tableId === null || !connected) return;
     const { first, count, hz = DefaultHz } = toValue(query);
     const stream = client.sdk.dataStream({
-      node: id,
+      table: tableId,
       params: { first, count },
       hz,
       onData: (view) => {
@@ -53,7 +54,10 @@ export function useTable(node: NodeSource, query: MaybeRefOrGetter<TableQuery>):
           error.value = messageOf(failure);
         }
       },
-      onUnsupported: () => { error.value = `${client.sdk.pathOf(id)} does not stream table windows`; },
+      onUnsupported: () => {
+        const owner = nodeIdOf(node);
+        error.value = `${owner !== null ? client.sdk.pathOf(owner) : ""}/${name} does not stream table windows`;
+      },
     });
     activeStream = stream;
     onCleanup(() => {

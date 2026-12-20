@@ -41,9 +41,13 @@ class Manager {
 public:
     Lattice::Status status;
 
+    explicit Manager(DisplaySystem* system) noexcept;
     Manager(Lattice::BasicTable* prefixes, Lattice::BasicTable* units, DisplaySystem* system) noexcept
         : prefixes_(prefixes), units_(units), system_(system) {}
     ~Manager();
+
+    Lattice::BasicTable& prefixes() noexcept { return *prefixes_; }
+    Lattice::BasicTable& units() noexcept { return *units_; }
 
     void attach(Lattice::ExportsView exports, Lattice::TreeView tree);
     void detach();
@@ -65,6 +69,8 @@ private:
     Lattice::TreeView tree_;
     uint64_t buildObserver_ = 0;
 
+    Lattice::BasicTable ownedPrefixes_;
+    Lattice::BasicTable ownedUnits_;
     Lattice::BasicTable* prefixes_ = nullptr;
     Lattice::BasicTable* units_ = nullptr;
     DisplaySystem* system_ = nullptr;

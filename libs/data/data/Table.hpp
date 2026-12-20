@@ -1,9 +1,9 @@
 #pragma once
 
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <typeindex>
 #include <utility>
 #include <vector>
@@ -11,33 +11,9 @@
 #include <lattice-tools/Exception.hpp>
 #include <transfer/Versions.hpp>
 
-#include "Field.hpp"
+#include "Schema.hpp"
 
 namespace Data {
-
-/// Схемы, в которых поле записывало версии: читатель доставленной версии находит её схему по
-/// ключу раскладки. Общая с читателями других потоков.
-class Schemas {
-public:
-    void add(const FieldSchema& schema) {
-        std::lock_guard lock(mutex_);
-        if (!locked(schema.key())) known_.push_back(std::make_shared<const FieldSchema>(schema));
-    }
-    std::shared_ptr<const FieldSchema> find(uint64_t key) const {
-        std::lock_guard lock(mutex_);
-        return locked(key);
-    }
-
-private:
-    std::shared_ptr<const FieldSchema> locked(uint64_t key) const {
-        for (const auto& schema : known_)
-            if (schema->key() == key) return schema;
-        return nullptr;
-    }
-
-    mutable std::mutex mutex_;
-    std::vector<std::shared_ptr<const FieldSchema>> known_;
-};
 
 /// Таблица: строки, разрезанные на части, и поля — колонки, которые пишутся вместе. У каждого
 /// поля каждой части свои версии (`Transfer::Versions`) в доменах писателей; справочник — одна
@@ -60,7 +36,7 @@ public:
     Table& operator=(const Table&) = delete;
 
     size_t count() const noexcept { return parts_; }
-    /// Строк в части, кратно 16.
+    /// Строк в части, кратно 64.
     size_t capacity() const noexcept { return capacity_; }
     size_t rows(size_t part) const { return rows_.at(part); }
     void setRows(size_t part, size_t rows) {
@@ -121,31 +97,17 @@ public:
     }
     Transfer::Versions& field(FieldId field, size_t part) { return *at(field).parts.at(part); }
 
-    /// Новая ёмкость: последние версии всех полей переписываются в новую раскладку в памяти
-    /// `memory`, где они должны лежать.
-    void reserve(size_t capacity, Transfer::DomainAPI& memory) {
+    /// Новая ёмкость следующих версий: раскладка и реестр схем обновляются без копирования.
+    /// Перенос существующих строк выполняет доменный помощник (например, `Data::Cpu::grow`).
+    void relayout(size_t capacity) {
         capacity = FieldSchema::round(capacity);
         if (capacity <= capacity_) return;
         for (auto& entry : fields_) {
             if (entry.removed) continue;
-            FieldSchema next{entry.schema.columns, capacity};
-            for (size_t part = 0; part < parts_; ++part) {
-                auto& versions = *entry.parts[part];
-                const auto latest = versions.source().latest();
-                versions.relayout(next.layout());
-                if (!latest) continue;
-                const auto old = latest->read();
-                auto write = versions.write(memory);
-                if (!write) throw Error("no free buffer to grow field '{}'", entry.name);
-                const auto from = Cpu::columns(old, entry.schema);
-                const auto to = Cpu::columns(*write, next);
-                for (size_t c = 0; c < next.columns.size(); ++c)
-                    std::memcpy(to.element(c, 0), from.element(c, 0), from.rows() * next.columns[c].type.size);
-                to.setRows(from.rows());
-                versions.publish(std::move(*write));
-            }
-            entry.schema = std::move(next);
+            entry.schema = FieldSchema{entry.schema.columns, capacity};
             entry.schemas->add(entry.schema);
+            const auto layout = entry.schema.layout();
+            for (auto& versions : entry.parts) versions->relayout(layout);
         }
         capacity_ = capacity;
     }
@@ -196,13 +158,4 @@ private:
     std::vector<Entry> fields_;
 };
 
-namespace Cpu {
-/// Последняя версия поля части в памяти CPU; пусто, если версии ещё нет.
-inline std::optional<Transfer::ReadLease> latest(Transfer::Versions& versions) {
-    const auto version = versions.source().latest();
-    if (!version) return std::nullopt;
-    return version->read();
-}
-}
-
-}
+} // namespace Data

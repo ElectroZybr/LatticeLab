@@ -1,6 +1,6 @@
 #include <lbm-runner/Benchmarks.hpp>
+#include <data/Cpu.hpp>
 #include <data/Table.hpp>
-#include <data/TableAdapter.hpp>
 #include <transfercpu/Domain.hpp>
 
 #include <algorithm>
@@ -56,8 +56,7 @@ struct FourPartTable : Lattice::Fixture {
     using Input = WindowInput;
     static constexpr bool Reuse = true;
 
-    explicit FourPartTable(const Input& input)
-        : window(input.windowRows), table({.parts = 4, .capacity = 256}), adapter(table, host) {
+    explicit FourPartTable(const Input& input) : window(input.windowRows), table({.parts = 4, .capacity = 256}) {
         table.add<Pos>({.buffers = 4});
         table.add<Vel>({.buffers = 2});
         table.add<Force>({.buffers = 3});
@@ -136,7 +135,6 @@ struct FourPartTable : Lattice::Fixture {
     Inline executor;
     Transfer::Cpu::Domain host{{1}, executor};
     Data::Table table;
-    Data::TableAdapter adapter;
     std::vector<std::byte> binaryOut;
 };
 
@@ -152,12 +150,5 @@ BENCH_IMPLEMENTATION(TableWindow, Read, "raw_binary", FourPartTable) {
     impl.measure([](FourPartTable& s, Trace& trace) {
         auto span = trace.span(Phase::Execute);
         return s.readRawBinary(100, s.window);
-    });
-}
-
-BENCH_IMPLEMENTATION(TableWindow, Read, "adapter_values", FourPartTable) {
-    impl.measure([](FourPartTable& s, Trace& trace) {
-        auto span = trace.span(Phase::Execute);
-        return s.adapter.readRows({.firstRow = 100, .rowCount = s.window}).size();
     });
 }

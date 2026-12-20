@@ -257,26 +257,26 @@ TEST(
     "Journal table projection provides 9 read-only columns, binary window with stamp, and clear/markRead/dismissAll.") {
     auto journal = NodeBuild{fixture.root, fixture.run_ctx.nodes}.emplace<Journal::Manager>("journal");
     using Entry = Journal::Entry;
-    journal.table(&Journal::Manager::entries)
-        .stamp(&Journal::Manager::stamp)
-        .column("id", [](const Entry& e) { return static_cast<int64_t>(e.id); })
-        .column("time", &Entry::time)
-        .column("level", [](const Entry& e) { return Lattice::messageLevelName(e.level); })
-        .column("source", &Entry::source)
-        .column("text", &Entry::text)
-        .column("code", &Entry::code)
-        .column("location", &Entry::location)
-        .column("count", [](const Entry& e) { return static_cast<int64_t>(e.count); })
-        .column("state", [](const Entry& e) -> std::string_view {
-            return e.active ? "active" : (e.unread ? "unread" : "read");
-        });
+    const ExportId entriesId = journal.table("entries", &Journal::Manager::entries)
+                                   .stamp(&Journal::Manager::stamp)
+                                   .column("id", [](const Entry& e) { return static_cast<int64_t>(e.id); })
+                                   .column("time", &Entry::time)
+                                   .column("level", [](const Entry& e) { return Lattice::messageLevelName(e.level); })
+                                   .column("source", &Entry::source)
+                                   .column("text", &Entry::text)
+                                   .column("code", &Entry::code)
+                                   .column("location", &Entry::location)
+                                   .column("count", [](const Entry& e) { return static_cast<int64_t>(e.count); })
+                                   .column("state", [](const Entry& e) -> std::string_view {
+                                       return e.active ? "active" : (e.unread ? "unread" : "read");
+                                   });
 
     Message::info("App", "started");
     Message::warning("App", "slow io");
     journal->maintain();
 
     ExportsView view{fixture.run_ctx.nodes};
-    const Table* table = view.table(journal.id());
+    const Table* table = view.table(entriesId);
     REQUIRE(table != nullptr);
     REQUIRE(table->rows() == 2);
     REQUIRE(table->columns() == 9);
@@ -363,7 +363,8 @@ TEST(Journal_PackageCompositionAndActions, JournalFixture,
             postAct != InvalidExportId && activeAct != InvalidExportId && dismissAct != InvalidExportId &&
             clearAct != InvalidExportId);
     REQUIRE(nodes.exports.find(journalNode, "rows") == InvalidExportId);
-    REQUIRE(ExportsView{nodes}.hasTable(journalNode));
+    const ExportId entriesId = ExportsView{nodes}.find(journalNode, "entries");
+    REQUIRE(entriesId != InvalidExportId && ExportsView{nodes}.kind(entriesId) == ExportKind::Table);
     REQUIRE(nodes.exports.locked(unreadErr));
     REQUIRE(nodes.exports.rules(notifyLevels).choices.size() == Journal::LevelPresets.size());
     REQUIRE(static_cast<bool>(nodes.exports.set(notifyLevels, Value{"errors"})));
@@ -407,7 +408,7 @@ TEST(Journal_PackageCompositionAndActions, JournalFixture,
     REQUIRE(nodes.exports.value(unreadErr).get<int64_t>() == 0);
 
     // ExportsView::readTableRows exposes captured rows
-    const auto tableWindow = ExportsView{nodes}.readTableRows(journalNode, {.firstRow = 0, .rowCount = 10});
+    const auto tableWindow = ExportsView{nodes}.readTableRows(entriesId, {.firstRow = 0, .rowCount = 10});
     REQUIRE(tableWindow.rows.size() >= 1);
 
     // clear() empties everything

@@ -164,6 +164,12 @@ compose — описание дерева, а не программа: чита�
 4. Точки входа `extern "C"` в порядке жизненного цикла: `provide` → `compose` → `configure` с квалифицированными параметрами `Lattice::PackageBuild&`, `Lattice::NodeBuild`, `Lattice::NodeConfigure`.
 5. Внутри `compose` / `compose<Имя>` для каждого узла: создание и привязка потока (`emplace`/`mount`/`slot`/`child`, `executeOn`) → жизненный цикл и состояние (`service`, `onMaintain`, `onRetire`, `status`) → экспорты (`param` → `table` → `action`), сохраняя порядок зависимостей между узлами.
 
+**Граница таблиц:**
+
+- Доменные классы в `libs/` и `packages/*/core` не наследуют `Lattice::Table` и не используют `Lattice::BasicTable` как постоянное хранилище (исключение — таблицы с динамической схемой во время работы, как `Units`).
+- `libs/data` — чистые распределённые примитивы поверх `Transfer` без зависимостей от `Lattice::Table`, `TableAPI`, `Value` и типов рендера (`Color` → `Lattice::Rgba8` в `lattice-tools`, `ColumnType` — в `Graphics`).
+- На одном узле допускается сколько угодно именованных таблиц `ExportKind::Table`: `obj.table("name", ...)` (с `.lock()` для многопоточных данных) или локальный `Lattice::Table`-адаптер одной локальной части в `compose.cpp`. Удалённые части в этот интерфейс не склеиваются.
+
 ## Модуль
 
 ```text

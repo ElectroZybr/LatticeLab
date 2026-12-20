@@ -163,8 +163,8 @@ TEST(Actions_setSpecificityAndLists, Lattice::Fixture) {
     runtime.nodes.ops.destroyBranch(rootId);
 }
 
-void exportRouter(const ObjectBuild<ActionRouter>& router) {
-    router.table(&ActionRouter::bindings)
+ExportId exportRouter(const ObjectBuild<ActionRouter>& router) {
+    return router.table("binds", &ActionRouter::bindings)
         .stamp(&ActionRouter::revision)
         .resize(&ActionRouter::resize)
         .removeRow(&ActionRouter::removeRow)
@@ -192,22 +192,24 @@ TEST(Actions_tableContractAndExports, Lattice::Fixture) {
         root.param("speed", speed).global();
 
         auto router = root.emplace<ActionRouter>("router", root.exports(), rootId);
-        exportRouter(router);
+        const ExportId bindsId = exportRouter(router);
 
-        // No fake table/CRUD exports on the router node.
+        // Table is a first-class named export (`ExportKind::Table`), not fake CRUD exports.
         ExportsView view{runtime.nodes};
-        REQUIRE(runtime.nodes.exports.owned(router.id()).empty(), "router node has zero fake exports");
-        REQUIRE(view.hasTable(router.id()), "router node has first-class table");
+        REQUIRE(runtime.nodes.exports.owned(router.id()).size() == 1, "router node exposes only the binds table");
+        REQUIRE((bindsId != InvalidExportId && view.kind(bindsId) == ExportKind::Table &&
+                 view.find(router.id(), "binds") == bindsId),
+                "router node exports named binds table");
 
-        Table* table = view.table(router.id());
+        Table* table = view.table(bindsId);
         REQUIRE((table != nullptr && table->canAddRow() && table->canRemoveRow()), "table supports add and remove");
-        REQUIRE(view.tableColumns(router.id()).size() == 5, "table exposes 5 columns");
+        REQUIRE(view.tableColumns(bindsId).size() == 5, "table exposes 5 columns");
 
         const Value copyRow[] = {Value{std::string("copy")}, Value{std::string("Mod+KeyC")}};
-        REQUIRE(view.addTableRow(router.id(), copyRow) == 0, "prefix addTableRow appends row with defaults");
+        REQUIRE(view.addTableRow(bindsId, copyRow) == 0, "prefix addTableRow appends row with defaults");
         REQUIRE((table->rows() == 1 && table->columns() == 5), "table exposes 1 row and 5 columns");
         REQUIRE((table->findRow("copy") == std::optional<size_t>{0}), "findRow resolves bind verb");
-        const auto win = view.readTableRows(router.id(), TableWindow{0, 1});
+        const auto win = view.readTableRows(bindsId, TableWindow{0, 1});
         REQUIRE((win.totalRows == 1 && win.rows[0].get<Array>()[0].get<std::string>() == "copy" &&
                  win.rows[0].get<Array>()[1].get<std::string>() == "Mod+KeyC" &&
                  win.rows[0].get<Array>()[2].get<std::string>() == "press" &&
@@ -217,11 +219,11 @@ TEST(Actions_tableContractAndExports, Lattice::Fixture) {
         // Full typed addTableRow and setTableCell safely update std::string columns and re-parse chains.
         const Value speedRowVals[] = {Value{std::string("speed")}, Value{std::string("KeyS")},
                                       Value{std::string("press")}, Value{std::string("add")}, Value{0.5}};
-        const size_t speedRow = view.addTableRow(router.id(), speedRowVals);
+        const size_t speedRow = view.addTableRow(bindsId, speedRowVals);
         REQUIRE((speedRow == 1 && table->cell(4, 1).get<double>() == 0.5), "addTableRow appends typed row");
 
-        view.setTableCell(router.id(), 0, "triggers", Value{std::string("Alt+KeyC")});
-        view.setTableCell(router.id(), 0, "mode", Value{std::string("hold")});
+        view.setTableCell(bindsId, 0, "triggers", Value{std::string("Alt+KeyC")});
+        view.setTableCell(bindsId, 0, "mode", Value{std::string("hold")});
         REQUIRE(
             (router->findBind("copy")->triggers == "Alt+KeyC" && router->findBind("copy")->mode == ActionMode::OnHold),
             "setTableCell updates triggers and mode");
@@ -229,7 +231,7 @@ TEST(Actions_tableContractAndExports, Lattice::Fixture) {
         // Validation error leaves previous cell value intact.
         bool rejectedBadTrigger = false;
         try {
-            view.setTableCell(router.id(), 0, "triggers", Value{std::string("Alt+")});
+            view.setTableCell(bindsId, 0, "triggers", Value{std::string("Alt+")});
         } catch (const std::exception&) { rejectedBadTrigger = true; }
         REQUIRE((rejectedBadTrigger && table->cell(1, 0).get<std::string>() == "Alt+KeyC"),
                 "invalid setTableCell preserves previous cell value");
@@ -242,14 +244,14 @@ TEST(Actions_tableContractAndExports, Lattice::Fixture) {
         REQUIRE((copied == 2), "edited hold bind from setTableCell fires each tick");
         router->unregisterInput(input);
 
-        view.setTableCell(router.id(), 1, "triggers", Value{std::string("KeyF")});
-        view.setTableCell(router.id(), 1, "mode", Value{std::string("release")});
-        view.setTableCell(router.id(), 1, "delta", Value{1.25});
+        view.setTableCell(bindsId, 1, "triggers", Value{std::string("KeyF")});
+        view.setTableCell(bindsId, 1, "mode", Value{std::string("release")});
+        view.setTableCell(bindsId, 1, "delta", Value{1.25});
         REQUIRE((router->findBind("speed")->triggers == "KeyF" &&
                  router->findBind("speed")->mode == ActionMode::OnRelease && router->findBind("speed")->delta == 1.25),
                 "cell writes update bind");
 
-        view.removeTableRow(router.id(), 0);
+        view.removeTableRow(bindsId, 0);
         REQUIRE((table->rows() == 1 && !router->findBind("copy") && router->findBind("speed")),
                 "removeTableRow erases row and reindexes table");
     }
@@ -294,9 +296,9 @@ TEST(Actions_tableTsvRowOrder, Lattice::Fixture) {
         } input;
 
         auto router = root.emplace<ActionRouter>("router", root.exports(), rootId, std::vector<InputAPI*>{&input});
-        exportRouter(router);
+        const ExportId bindsId = exportRouter(router);
 
-        Table& table = *ExportsView{runtime.nodes}.table(router.id());
+        Table& table = *ExportsView{runtime.nodes}.table(bindsId);
 
         // Simulate TSV table row writes left-to-right (verb -> triggers -> mode -> op -> delta).
         table.resize(4);

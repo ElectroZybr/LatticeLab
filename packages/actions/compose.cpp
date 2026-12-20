@@ -13,8 +13,8 @@ extern "C" constinit const Lattice::Package lattice_package{
 
 extern "C" void compose(Lattice::NodeBuild root) {
     using Bind = ActionRouter::BindEntry;
-    auto router = root.emplace<ActionRouter>("binds", root.exports(), root.id()).share();
-    router.table(&ActionRouter::bindings)
+    auto router = root.construct<ActionRouter>(root.exports(), root.id()).share();
+    router.table("binds", &ActionRouter::bindings)
         .stamp(&ActionRouter::revision)
         .resize(&ActionRouter::resize)
         .removeRow(&ActionRouter::removeRow)

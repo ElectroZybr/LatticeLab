@@ -29,7 +29,7 @@ interface OverridesPayload {
 export interface ConfigOverridesState {
   params: Map<ExportId, LatticeValue>;
   ranges: Map<ExportId, [number, number]>;
-  tables: Map<NodeId, Map<number, Record<string, LatticeValue>>>;
+  tables: Map<ExportId, Map<number, Record<string, LatticeValue>>>;
   sections: Map<NodeId, { path: string; count: number }>;
   modified: Map<NodeId, number>;
   targets: Map<NodeId, SaveTarget[]>;
@@ -44,7 +44,7 @@ export interface ConfigStore {
   readonly tableOverrides: TableOverrides;
   revert(id: ExportId): Promise<void>;
   revertRange(id: ExportId): Promise<void>;
-  revertRow(node: NodeId, row: number): Promise<void>;
+  revertRow(table: ExportId, row: number): Promise<void>;
   saveVariant(path: string, name: string): Promise<void>;
   saveConfig(nodeId: NodeId, filePath: string, section?: string | null): Promise<void>;
 }
@@ -114,7 +114,7 @@ function createConfigStore(): ConfigStore {
 
   const revert = async (id: ExportId): Promise<void> => { await revertAction.invoke(id); await refresh(); };
   const revertRange = async (id: ExportId): Promise<void> => { await revertRangeAction.invoke(id); await refresh(); };
-  const revertRow = async (node: NodeId, row: number): Promise<void> => { await revertRowAction.invoke(node, row); await refresh(); };
+  const revertRow = async (table: ExportId, row: number): Promise<void> => { await revertRowAction.invoke(table, row); await refresh(); };
   const saveVariant = async (path: string, name: string): Promise<void> => {
     await saveVariantAction.invoke(path, name);
     ++overrides.saved;

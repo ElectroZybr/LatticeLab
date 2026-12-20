@@ -139,7 +139,7 @@ test("client.dataStream dispatches binary data frames, sends channelAck, reconfi
   const received = [];
   let closed = 0;
   const ds = client.dataStream({
-    node: 42,
+    table: 42,
     params: { first: 0, count: 4 },
     hz: 60,
     onData: (view, sequence) => received.push({ sequence, value: view.getFloat32(0, true) }),
@@ -147,7 +147,7 @@ test("client.dataStream dispatches binary data frames, sends channelAck, reconfi
   });
   await Promise.resolve();
   await Promise.resolve();
-  assert.ok(activePeer.sent.some((r) => r.op === "channelOpen" && r.kind === "data" && r.node === 42));
+  assert.ok(activePeer.sent.some((r) => r.op === "channelOpen" && r.kind === "data" && r.table === 42));
 
   const payload = new Uint8Array(4);
   new DataView(payload.buffer).setFloat32(0, 3.25, true);
@@ -169,7 +169,7 @@ test("client.dataStream dispatches binary data frames, sends channelAck, reconfi
     await activePeer.onopen();
     await Promise.resolve();
     await Promise.resolve();
-    assert.ok(activePeer.sent.some((r) => r.op === "channelOpen" && r.kind === "data" && r.node === 42));
+    assert.ok(activePeer.sent.some((r) => r.op === "channelOpen" && r.kind === "data" && r.table === 42));
   } finally {
     globalThis.setTimeout = oldSetTimeout;
   }

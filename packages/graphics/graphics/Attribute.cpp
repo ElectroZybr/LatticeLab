@@ -7,17 +7,17 @@
 
 namespace {
 
-std::string_view typeName(Data::ColumnType type) {
+std::string_view typeName(ColumnType type) {
     switch (type) {
-    case Data::ColumnType::F32: return "f32";
-    case Data::ColumnType::U32: return "u32";
-    case Data::ColumnType::I32: return "i32";
-    case Data::ColumnType::Color: return "color";
+    case ColumnType::F32: return "f32";
+    case ColumnType::U32: return "u32";
+    case ColumnType::I32: return "i32";
+    case ColumnType::Color: return "color";
     }
     return "?";
 }
 
-std::string names(std::span<const ColumnInfo> columns, Data::ColumnType type, std::string_view prefix) {
+std::string names(std::span<const ColumnInfo> columns, ColumnType type, std::string_view prefix) {
     std::string result;
     for (const auto& column : columns)
         if (column.type == type) result += (result.empty() ? "" : ", ") + std::string(prefix) + column.name;
@@ -29,12 +29,12 @@ std::string names(std::span<const ColumnInfo> columns, Data::ColumnType type, st
 std::vector<ColumnInfo> shaderColumns(const Data::FieldSchema& schema, uint32_t field) {
     std::vector<ColumnInfo> columns;
     for (size_t i = 0; i < schema.columns.size(); ++i)
-        if (const auto type = Data::columnType(schema.columns[i].type))
+        if (const auto type = columnType(schema.columns[i].type))
             columns.push_back({schema.columns[i].name, *type, i, field});
     return columns;
 }
 
-Attribute resolveAttribute(std::string_view spec, const AttributeColumns& columns, Data::ColumnType type) {
+Attribute resolveAttribute(std::string_view spec, const AttributeColumns& columns, ColumnType type) {
     using Error = Lattice::Exception<Attribute>;
     if (spec.empty()) return {};
     constexpr std::string_view tablePrefix = "table.";

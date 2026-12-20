@@ -17,9 +17,7 @@
 #include <serialization/Serializer.hpp>
 #include <stdio/IOSubsystem.hpp>
 #include <stdio/YamlParser.hpp>
-#include <data/Color.hpp>
-#include <data/Rows.hpp>
-#include <transfercpu/Domain.hpp>
+#include <lattice-tools/Color.hpp>
 #include <type_traits>
 
 using namespace Lattice;
@@ -1318,39 +1316,86 @@ TEST(Serialization_projectSlot, Lattice::Fixture) {
 }
 
 namespace {
-// clang-format off
-struct Element { using type = std::array<char, 8>; static constexpr std::string_view name = "Element"; };
-struct Mass { using type = float; };
-struct Valence { using type = int32_t; };
-// clang-format on
-/// A table of named rows, as ClassicMD keeps its elements.
-struct Tint {
-    using type = Data::Color;
-    static constexpr std::string_view name = "Tint";
-};
+struct Element {};
+struct Mass {};
+struct Valence {};
+struct Tint {};
 
-struct ElementRow { using Columns = std::tuple<Element, Mass, Valence, Tint>; };
+/// A plain C++ table of named rows, exported declaratively via `.table("...", ...)`.
+struct Elements final {
+    struct Entry {
+        std::string element;
+        float mass = 0.0f;
+        int32_t valence = 0;
+        Lattice::Rgba8 tint{};
+    };
 
-/// Host memory of the table, before the table.
-struct Memory {
-    struct Inline final : Transfer::ExecutorAPI {
-        bool post(std::function<void()> task) override {
-            task();
-            return true;
-        }
-    } executor;
-    Transfer::Cpu::Domain domain{{1}, executor};
-};
+    std::vector<Entry> entries;
+    uint64_t stamp = 1;
 
-struct Elements final : Memory, Data::Rows {
-    Elements() : Rows(domain) {
-        add<ElementRow>();
-        setKey<Element>();
+    size_t rows() const noexcept { return entries.size(); }
+    void resize(size_t n) {
+        entries.resize(n);
+        ++stamp;
     }
-    ~Elements() { table().close(); }
+    std::optional<size_t> findRow(std::string_view key) const noexcept {
+        for (size_t i = 0; i < entries.size(); ++i)
+            if (entries[i].element == key) return i;
+        return std::nullopt;
+    }
+    size_t requireRow(std::string_view key) const {
+        if (const auto row = findRow(key)) return *row;
+        throw Lattice::Exception<Elements>("unknown element '{}'", key);
+    }
+    void setElement(size_t r, const std::string& v) {
+        if (const auto found = findRow(v); found && *found != r)
+            throw Lattice::Exception<Elements>("element '{}' already exists", v);
+        entries.at(r).element = v;
+        ++stamp;
+    }
+    void setMass(size_t r, float v) {
+        entries.at(r).mass = v;
+        ++stamp;
+    }
+    void setValence(size_t r, int32_t v) {
+        entries.at(r).valence = v;
+        ++stamp;
+    }
+    void setTint(size_t r, Lattice::Rgba8 v) {
+        entries.at(r).tint = v;
+        ++stamp;
+    }
+
+    template<class Tag>
+    auto at(size_t r) const {
+        const auto& e = entries.at(r);
+        if constexpr (std::is_same_v<Tag, Element>)
+            return e.element;
+        else if constexpr (std::is_same_v<Tag, Mass>)
+            return e.mass;
+        else if constexpr (std::is_same_v<Tag, Valence>)
+            return e.valence;
+        else if constexpr (std::is_same_v<Tag, Tint>)
+            return e.tint;
+    }
 };
 
-void composeTableRun(NodeBuild root) { root.emplace<Elements, Data::Rows>("data").table(); }
+template<class Obj>
+void exportElements(const Obj& obj, std::string_view name) {
+    obj.table(name, &Elements::entries)
+        .stamp(&Elements::stamp)
+        .resize(&Elements::resize)
+        .findRow(&Elements::findRow)
+        .column("Element", &Elements::Entry::element, &Elements::setElement)
+        .column("Mass", &Elements::Entry::mass, &Elements::setMass)
+        .column("Valence", &Elements::Entry::valence, &Elements::setValence)
+        .column("Tint", &Elements::Entry::tint, &Elements::setTint);
+}
+
+void composeTableRun(NodeBuild root) {
+    auto data = root.construct<Elements>();
+    exportElements(data, "Elements");
+}
 }
 
 // `Elements = "file.tsv"`, a list of files, or the rows in place; the user layer keeps the path.
@@ -1361,7 +1406,7 @@ TEST(Serialization_tableValue, Lattice::Fixture) {
     nodes.blueprints.addComposition("TableRun", composeTableRun);
     const auto first = nodes.builder.add(f.root, nodes.blueprints.resolve("TableRun"), "first");
     const auto second = nodes.builder.add(f.root, nodes.blueprints.resolve("TableRun"), "second");
-    const auto data = [&](NodeId run) { return NodeBuild{run, nodes}.require<Elements>("data"); };
+    const auto data = [&](NodeId run) { return static_cast<Elements*>(nodes.registry.require(run).object.ptr); };
     writeFile(f.directory / "config/Data/a.tsv", "[Rows]\n#target\tElements\n\nElement\tMass\nH\t1.008\nHe\t4\n");
     writeFile(f.directory / "config/Data/b.tsv", "Element\tValence\nH\t1\nLi\t1\n");
     writeFile(f.directory / "config/Data/bad.tsv", "Element\tCharge\nH\t1\n");
@@ -1388,8 +1433,8 @@ rows = [["Li", 6.94, "#FF8000"], ["Na", 23.0, [0.0, 0.5, 1.0]]]
     REQUIRE((third != InvalidNodeId && data(third)->rows() == 4 &&
              data(third)->at<Mass>(data(third)->requireRow("Li")) == 6.94f),
             "Rows in place, after the type's file");
-    REQUIRE((data(third)->at<Tint>(data(third)->requireRow("Li")) == Data::Color{255, 128, 0, 255} &&
-             data(third)->at<Tint>(data(third)->requireRow("Na")) == Data::Color{0, 128, 255, 255}),
+    REQUIRE((data(third)->at<Tint>(data(third)->requireRow("Li")) == Lattice::Rgba8{255, 128, 0, 255} &&
+             data(third)->at<Tint>(data(third)->requireRow("Na")) == Lattice::Rgba8{0, 128, 255, 255}),
             "A color cell from #RRGGBB or channels in 0..1");
 
     // The user layer saves what it was given: the path.
@@ -1415,7 +1460,7 @@ rows = [["Li", 6.94, "#FF8000"], ["Na", 23.0, [0.0, 0.5, 1.0]]]
                  .require<Object>()
                  .at("first")
                  .require<Object>()
-                 .at("data")
+                 .at("Elements")
                  .get<std::string>() == "config/Data/b.tsv"),
             "The path was not kept as the table's value");
     inProject([&] { f.action("load", user.string()); });
@@ -1703,20 +1748,20 @@ TEST(Serialization_saveConfigMultipleFileVariantsAndAggregatedModified, Lattice:
 namespace {
 
 void composeExportedTableRun(NodeBuild root) {
-    auto data = root.emplace<Elements, Data::Rows>("data");
-    data.table();
+    auto data = root.construct<Elements>();
+    exportElements(data, "data");
 }
 
 void composePlainBasicTableRun(NodeBuild root) {
-    auto data = root.emplace<Lattice::BasicTable>("data");
-    data.ref()->addColumn<std::string>("tag");
-    data.ref()->addColumn<int32_t>("weight");
-    data.ref()->addRows(2);
-    data.ref()->set(0, 0, Value{"dup"});
-    data.ref()->set(1, 0, Value{int64_t{10}});
-    data.ref()->set(0, 1, Value{"dup"});
-    data.ref()->set(1, 1, Value{int64_t{20}});
-    data.table();
+    auto data = root.construct<Lattice::BasicTable>();
+    data->addColumn<std::string>("tag");
+    data->addColumn<int32_t>("weight");
+    data->addRows(2);
+    data->set(0, 0, Value{"dup"});
+    data->set(1, 0, Value{int64_t{10}});
+    data->set(0, 1, Value{"dup"});
+    data->set(1, 1, Value{int64_t{20}});
+    data.table("data");
 }
 
 } // namespace
@@ -1727,9 +1772,9 @@ TEST(Serialization_tableOverridesSaveReloadAndRevertRow, Lattice::Fixture) {
     auto& nodes = f.runtime.nodes;
     nodes.blueprints.addComposition("ExportedTableRun", composeExportedTableRun);
     const auto run = nodes.builder.add(f.root, nodes.blueprints.resolve("ExportedTableRun"), "first");
-    auto data = NodeBuild{run, nodes}.require<Elements>("data");
-    const auto dataId = data.id();
-    REQUIRE(dataId != InvalidNodeId);
+    auto* data = static_cast<Elements*>(nodes.registry.require(run).object.ptr);
+    const ExportId dataId = nodes.exports.find(run, "data");
+    REQUIRE(dataId != InvalidExportId && ExportsView{nodes}.kind(dataId) == ExportKind::Table);
 
     writeFile(f.directory / "config/Data/elements.tsv", "Element\tMass\tTint\nH\t1.008\t#ffffff\nHe\t4\t#d9ffff\n");
     writeFile(f.directory / "config/tables.toml", "[ExportedTableRun]\ndata = \"config/Data/elements.tsv\"\n");
@@ -1753,7 +1798,6 @@ TEST(Serialization_tableOverridesSaveReloadAndRevertRow, Lattice::Fixture) {
     CHECK(rows1.at("0").require<Object>().at("Mass").get<double>() == 1.008);
     CHECK(rows1.at("0").require<Object>().at("Tint").get<std::string>() == "#ffffff");
     CHECK(rows1.at("1").require<Object>().at("Element").get<std::string>() == "He");
-    CHECK(ov1.at("modified").require<Object>().at(std::to_string(dataId)).get<int64_t>() == 2);
     CHECK(ov1.at("modified").require<Object>().at(std::to_string(run)).get<int64_t>() == 2);
 
     const auto userYaml = f.directory / "user/runtime.yaml";
@@ -1780,8 +1824,8 @@ TEST(Serialization_tableOverridesSaveReloadAndRevertRow, Lattice::Fixture) {
         f2.runtime.nodes.blueprints.addComposition("ExportedTableRun", composeExportedTableRun);
         const auto run2 =
             f2.runtime.nodes.builder.add(f2.root, f2.runtime.blueprints.resolve("ExportedTableRun"), "first");
-        auto data2 = NodeBuild{run2, f2.runtime.nodes}.require<Elements>("data");
-        const auto dataId2 = data2.id();
+        auto* data2 = static_cast<Elements*>(f2.runtime.nodes.registry.require(run2).object.ptr);
+        const ExportId dataId2 = f2.runtime.nodes.exports.find(run2, "data");
         writeFile(f2.directory / "config/Data/elements.tsv",
                   "Element\tMass\tTint\nH\t1.008\t#ffffff\nHe\t4\t#d9ffff\n");
         writeFile(f2.directory / "config/tables.toml", "[ExportedTableRun]\ndata = \"config/Data/elements.tsv\"\n");
@@ -1789,8 +1833,8 @@ TEST(Serialization_tableOverridesSaveReloadAndRevertRow, Lattice::Fixture) {
         f2.action("load", userYaml.string());
         REQUIRE(f2.warnings().empty());
         CHECK(data2->at<Mass>(0) == 2.5f);
-        CHECK((data2->at<Tint>(0) == Data::Color{255, 128, 0, 255}));
-        CHECK(data2->cell(0, 1).get<std::string>() == "Hex");
+        CHECK((data2->at<Tint>(0) == Lattice::Rgba8{255, 128, 0, 255}));
+        CHECK(data2->at<Element>(1) == "Hex");
         auto& s2 =
             *static_cast<Serialization::Serializer*>(f2.runtime.nodes.registry.require(f2.serializer).object.ptr);
         const auto ov2 = s2.overrides();
@@ -1808,7 +1852,7 @@ TEST(Serialization_tableOverridesSaveReloadAndRevertRow, Lattice::Fixture) {
         f2.runtime.nodes.mutations.unobserve(tok);
         CHECK(std::ranges::contains(groupCategories, std::string("table")));
         CHECK(data2->at<Mass>(0) == 1.008f);
-        CHECK(data2->cell(0, 1).get<std::string>() == "He");
+        CHECK(data2->at<Element>(1) == "He");
         CHECK(s2.overrides().at("tables").require<Object>().empty());
         s2.save(userYaml.string());
         const auto afterRevert = f2.io->read(userYaml);
@@ -1824,8 +1868,8 @@ TEST(Serialization_tableUnappliedPreservedAndIndexKeyFallback, Lattice::Fixture)
     nodes.blueprints.addComposition("PlainTableRun", composePlainBasicTableRun);
     const auto run = nodes.builder.add(f.root, nodes.blueprints.resolve("ExportedTableRun"), "first");
     const auto plain = nodes.builder.add(f.root, nodes.blueprints.resolve("PlainTableRun"), "plain");
-    const auto plainDataId = NodeBuild{plain, nodes}.require<Lattice::BasicTable>("data").id();
-    auto data = NodeBuild{run, nodes}.require<Elements>("data");
+    const ExportId plainDataId = nodes.exports.find(plain, "data");
+    auto* data = static_cast<Elements*>(nodes.registry.require(run).object.ptr);
 
     writeFile(f.directory / "config/Data/elements.tsv", "Element\tMass\nH\t1.008\nHe\t4\n");
     writeFile(f.directory / "config/tables.toml", "[ExportedTableRun]\ndata = \"config/Data/elements.tsv\"\n");
@@ -1868,7 +1912,7 @@ TEST(Serialization_tableWithFileVariantsDefersAndClearsOnSwitch, Lattice::Fixtur
     auto panel = NodeBuild{f.root, nodes}.emplace<Lattice::BasicTable>("Panel");
     panel.ref()->addColumn<std::string>("verb");
     panel.ref()->addColumn<std::string>("triggers");
-    panel.table();
+    const ExportId tableId = panel.table("rows");
     const auto* io = f.io;
     auto bindsNode = NodeBuild{f.root, nodes}.emplace<FileVariants>(
         "binds", std::vector<std::string>{".toml"},
@@ -1896,7 +1940,8 @@ TEST(Serialization_tableWithFileVariantsDefersAndClearsOnSwitch, Lattice::Fixtur
     writeFile(f.directory / "packages/panel/config/binds/default.toml", "rows = [[\"save\", \"Ctrl+S\"]]\n");
     writeFile(f.directory / "packages/panel/config/binds/vim.toml", "rows = [[\"save\", \"F2\"]]\n");
     const auto userYaml =
-        f.write(tree(Object{{"Panel", Object{{"save", Object{{"triggers", "Ctrl+Shift+S"}}}}}}), "binds-user.yaml");
+        f.write(tree(Object{{"Panel", Object{{"rows", Object{{"save", Object{{"triggers", "Ctrl+Shift+S"}}}}}}}}),
+                "binds-user.yaml");
     loadProject(f, project);
     f.action("load", userYaml.string());
 
@@ -1905,7 +1950,7 @@ TEST(Serialization_tableWithFileVariantsDefersAndClearsOnSwitch, Lattice::Fixtur
     CHECK(panel->cell(1, 0).get<std::string>() == "Ctrl+Shift+S");
 
     auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
-    CHECK(serializer.overrides().at("tables").require<Object>().contains(std::to_string(panel.id())));
+    CHECK(serializer.overrides().at("tables").require<Object>().contains(std::to_string(tableId)));
     CHECK(serializer.overrides().at("modified").require<Object>().at(std::to_string(f.root)).get<int64_t>() == 1);
 
     const auto bindsExport = nodes.exports.find(bindsNode.id(), "selected");
@@ -2021,14 +2066,14 @@ TEST(Serialization_tracksBoundAdapterTable, Lattice::Fixture) {
     backing->addColumn<float>("x");
     backing->addRows(2);
     auto stateNode = NodeBuild{f.root, nodes}.emplace<StateOwner>("atoms");
-    stateNode.table(backing);
+    const ExportId part0Id = stateNode.table("part0", backing);
 
     loadProject(f, LAB_ROOT);
-    nodes.exports.setTableCell(stateNode.id(), 0, "x", Value{3.5});
+    nodes.exports.setTableCell(part0Id, 0, "x", Value{3.5});
 
     auto& serializer = *static_cast<Serialization::Serializer*>(nodes.registry.require(f.serializer).object.ptr);
     CHECK(backing->cell(0, 0).get<double>() == 3.5);
-    CHECK(serializer.overrides().at("tables").require<Object>().contains(std::to_string(stateNode.id())));
+    CHECK(serializer.overrides().at("tables").require<Object>().contains(std::to_string(part0Id)));
     CHECK(serializer.overrides().at("modified").require<Object>().contains(std::to_string(stateNode.id())));
 }
 

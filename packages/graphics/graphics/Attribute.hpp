@@ -1,12 +1,26 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include <data/Field.hpp>
+#include <lattice-tools/Color.hpp>
+
+/// Тип колонки для шейдера: каждый — одно 32-битное слово на строку.
+enum class ColumnType : uint32_t { F32 = 1, U32 = 2, I32 = 3, Color = 4 };
+
+/// Тип колонки для шейдера; пусто, если не помещается в слово (текст, 64 бита).
+inline std::optional<ColumnType> columnType(Data::TypeDesc type) noexcept {
+    if (type.is<float>()) return ColumnType::F32;
+    if (type.is<uint32_t>()) return ColumnType::U32;
+    if (type.is<int32_t>()) return ColumnType::I32;
+    if (type.is<Lattice::Rgba8>()) return ColumnType::Color;
+    return std::nullopt;
+}
 
 /// Where a value of an element comes from: nothing (the renderer's default), a column of
 /// the elements, or a column of the table the elements index. WGSL mirrors it as
@@ -27,7 +41,7 @@ static_assert(sizeof(Attribute) == 16);
 /// field among those of the elements.
 struct ColumnInfo {
     std::string name;
-    Data::ColumnType type;
+    ColumnType type;
     size_t index;
     uint32_t field = 0;
 };
@@ -43,4 +57,4 @@ struct AttributeColumns {
 
 /// `spec`: "" — none, "name" — a column of the elements, "table.name" — a column of the
 /// table. Throws a message naming what is there when the column is absent or of another type.
-Attribute resolveAttribute(std::string_view spec, const AttributeColumns& columns, Data::ColumnType type);
+Attribute resolveAttribute(std::string_view spec, const AttributeColumns& columns, ColumnType type);

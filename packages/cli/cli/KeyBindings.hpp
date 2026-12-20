@@ -12,7 +12,6 @@
 
 #include <lattice-tools/Document.hpp>
 #include <lattice-tools/Param.hpp>
-#include <lattice-tools/TableAPI.hpp>
 #include <lattice-tools/Value.hpp>
 
 namespace Console {
@@ -99,8 +98,8 @@ private:
     std::vector<std::string> keys_;
 };
 
-/// Keys of the intents of the input line: a Lattice::Table node (`CLI/keys`) and `[binds]` presets.
-class KeyBindings final : public Lattice::Table {
+/// Keys of the intents of the input line (`CLI/keys` and `[binds]` presets).
+class KeyBindings final {
 public:
     KeyBindings();
 
@@ -118,25 +117,17 @@ public:
     Lattice::ParamResult loadPreset(Lattice::DocumentIO& io, const std::filesystem::path& file);
     Lattice::Document capture() const;
 
-    // Lattice::Table contract
-    using Lattice::Table::column;
-    size_t rows() const noexcept override { return size_t(Intent::Count); }
-    size_t columns() const noexcept override { return 2; }
-    bool columnEditable(size_t index) const override { return index == 1; }
-    Lattice::ColumnView column(size_t index) const override;
-    void resize(size_t rows) override;
-
-protected:
-    void writeElement(size_t column, size_t row, const void* value) override;
-    void written(size_t column, size_t row) override;
+    size_t count() const noexcept { return size_t(Intent::Count); }
+    uint64_t stamp() const noexcept { return stamp_; }
+    std::string_view verb(size_t row) const;
+    std::string triggers(size_t row) const;
+    std::optional<size_t> findRow(std::string_view verb) const noexcept;
+    void setTriggers(size_t row, const std::string& expression);
 
 private:
     std::array<KeyList, size_t(Intent::Count)> keys_;
-    std::array<std::string, size_t(Intent::Count)> colVerb_;
-    std::array<std::string, size_t(Intent::Count)> colTriggers_;
     int64_t changes_ = 0;
-
-    void syncColumns();
+    uint64_t stamp_ = 1;
 };
 
 }

@@ -48,10 +48,10 @@ public:
     void setLocked(Lattice::ExportId id, bool locked) const;
     void reset(Lattice::ExportId id) const;
     Lattice::Value invoke(Lattice::ExportId id, const Lattice::Array& arguments) const;
-    /// A window of a table node (`obj.table()`): `{total, first, rows, types}`, cells as values.
-    Lattice::Value rows(Lattice::NodeId id, int64_t first, int64_t count) const;
-    /// One cell of a table node from a value in the form the cell has now.
-    void setCell(Lattice::NodeId id, int64_t row, const std::string& column, const Lattice::Value& value) const;
+    /// A window of a table export (`obj.table("name", ...)`): `{total, first, rows, types}`, cells as values.
+    Lattice::Value rows(Lattice::ExportId id, int64_t first, int64_t count) const;
+    /// One cell of a table export from a value in the form the cell has now.
+    void setCell(Lattice::ExportId id, int64_t row, const std::string& column, const Lattice::Value& value) const;
 
 private:
     Lattice::ExportsView exports_;
@@ -66,7 +66,7 @@ private:
     /// The first value an action emits (empty StringPtr when none): table actions run where the table's exports run.
     Lattice::Value call(Lattice::ExportId id, std::vector<Lattice::Value> arguments) const;
     /// `{columns, actions}` of a table node, or null (empty StringPtr).
-    Lattice::Value table(Lattice::NodeId id) const;
+    Lattice::Value describeTable(Lattice::ExportId id) const;
     /// Structured unit description from `/Units` by convention, or symbol fallback badge, or null (empty StringPtr).
     Lattice::Value describeUnit(uint16_t id) const;
 };

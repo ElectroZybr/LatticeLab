@@ -13,7 +13,7 @@ const MinRows = 500;
 const { t } = useLocale("journal-wgui", "journal");
 const journal = useNode({ type: "Journal" });
 const limit = useParam<number>(journal, "limit");
-const table = useTable(journal, () => ({ first: 0, count: Math.max(limit.value ?? MinRows, MinRows) }));
+const table = useTable(journal, "entries", () => ({ first: 0, count: Math.max(limit.value ?? MinRows, MinRows) }));
 // Newest first.
 const rows = computed(() => table.records.map(journalRow).reverse());
 const error = computed(() => journal.error ?? table.error);

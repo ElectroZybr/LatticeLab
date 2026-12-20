@@ -87,7 +87,7 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
         nodes.factory.resolve(placementNode, runtime.blueprints.id<Parallel::PlacementTable>()));
     auto* progTable = static_cast<Parallel::ProgramTable*>(
         nodes.factory.resolve(programTableNode, runtime.blueprints.id<Parallel::ProgramTable>()));
-    REQUIRE((placement->rows() == 1 && placement->cell(2, 0).get<std::string>() == "cpu0"));
+    REQUIRE((placement->size() == 1 && placement->rules()[0].device == "cpu0"));
     // Published versions reach their replica when the CPU device is served (maintain).
     const auto published = [&](size_t part = 0) {
         auto& publication = publisher->particles();
@@ -117,15 +117,18 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     const auto atomsNode = nodes.registry.find("atoms", branch, runtime.blueprints.id<ClassicMD::Atoms>());
     REQUIRE(atomsNode != InvalidNodeId);
     ExportsView exports{nodes};
-    const auto cols = exports.tableColumns(atomsNode);
+    REQUIRE((exports.find(branch, "AtomData") != InvalidExportId), "ClassicMD exports AtomData table on root");
+    const ExportId part0 = exports.find(atomsNode, "part0");
+    REQUIRE((part0 != InvalidExportId && exports.kind(part0) == ExportKind::Table), "atoms exports part0 table");
+    const auto cols = exports.tableColumns(part0);
     REQUIRE((cols.size() == 11 && cols.front().name == "x" && cols.back().name == "DataId"));
-    const auto window = exports.readTableRows(atomsNode, {.firstRow = 248, .rowCount = 5});
+    const auto window = exports.readTableRows(part0, {.firstRow = 248, .rowCount = 5});
     REQUIRE((window.totalRows == 1000 && window.rows.size() == 5));
     const auto beforeEdit = published(0);
-    exports.setTableCell(atomsNode, 251, "x", Value{1.25});
+    exports.setTableCell(part0, 251, "x", Value{1.25});
     nodes.ops.maintain();
     REQUIRE((published(0) && published(0) != beforeEdit), "editing an atom publishes immediately without stepping");
-    const auto edited = exports.readTableRows(atomsNode, {.firstRow = 251, .rowCount = 1});
+    const auto edited = exports.readTableRows(part0, {.firstRow = 251, .rowCount = 1});
     REQUIRE(edited.rows[0].get<Array>()[0].get<double>() == 1.25);
 
     // steps & sim_time counters + cross-type link propagation via maintain()
@@ -151,10 +154,12 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     }
 
     // Edit placement to place `lj` on gpu0 for part 1: dynamically rebalances atoms across parts 0..1.
-    REQUIRE((progTable->rows() == 7), "program table reflects all 7 pure-CPU BSP instructions");
-    exports.addTableRow(placementNode);
+    REQUIRE((progTable->size() == 7), "program table reflects all 7 pure-CPU BSP instructions");
+    const ExportId placementRules = exports.find(placementNode, "rules");
+    REQUIRE((placementRules != InvalidExportId && exports.kind(placementRules) == ExportKind::Table));
+    exports.addTableRow(placementRules);
     const auto setPlacement = [&](int64_t row, std::string_view col, std::string_view val) {
-        exports.setTableCell(placementNode, static_cast<size_t>(row), col, Value{std::string(val)});
+        exports.setTableCell(placementRules, static_cast<size_t>(row), col, Value{std::string(val)});
     };
     setPlacement(1, "stage", "lj");
     setPlacement(1, "parts", "1");
@@ -172,7 +177,7 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
         if (inst.kind == Parallel::InstructionKind::Run && inst.device == 1) sawGpuRun = true;
     }
     REQUIRE((sawCopy && sawGpuRun), "hybrid placement generated Copy and GPU Run instructions");
-    REQUIRE((progTable->rows() == program->program().instructions.size()));
+    REQUIRE((progTable->size() == program->program().instructions.size()));
 
     // Switching integrator Verlet -> KDK rebuilds the step while preserving `interactions` under `step`,
     // and collapsing placement back to all-CPU merges atoms back to 1 BSP part (7 instructions).
@@ -192,12 +197,10 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
         return InvalidNodeId;
     };
     REQUIRE((findChildByName(step, "planner") == InvalidNodeId), "ClassicMD/step no longer owns a local planner");
-    const auto schedulerProgramsId = findChildByName(schedulerBranch, "programs");
-    const auto schedulerModelId = findChildByName(schedulerBranch, "model");
-    auto* schedPrograms = static_cast<Lattice::Table*>(
-        nodes.factory.resolve(schedulerProgramsId, runtime.blueprints.id<Lattice::Table>()));
-    auto* schedModel =
-        static_cast<Lattice::Table*>(nodes.factory.resolve(schedulerModelId, runtime.blueprints.id<Lattice::Table>()));
+    const ExportId schedulerProgramsId = exports.find(schedulerBranch, "programs");
+    const ExportId schedulerModelId = exports.find(schedulerBranch, "model");
+    Lattice::Table* schedPrograms = exports.table(schedulerProgramsId);
+    Lattice::Table* schedModel = exports.table(schedulerModelId);
     REQUIRE((schedPrograms != nullptr && schedModel != nullptr), "Scheduler exposes programs and model tables");
 
     if (!gpu->device().has(::Wgpu::Feature::Timestamps)) {
@@ -211,7 +214,7 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
         REQUIRE((runSteps(1).completion().status() == Async::Completion::Status::Ready));
         nodes.ops.maintain();
     }
-    REQUIRE((placement->cell(2, 0).get<std::string>() == "gpu0"),
+    REQUIRE((placement->rules()[0].device == "gpu0"),
             "Scheduler HEFT automatically switches ClassicMD:Universe1/step placement from cpu0 to gpu0");
     REQUIRE((schedPrograms->rows() == 1 && schedPrograms->cell(1, 0).get<std::string>() == "active"),
             "Scheduler/programs shows active managed ClassicMD step");

@@ -203,10 +203,12 @@ json Protocol::describeReferences(Lattice::ExportId source) const {
 
 std::optional<Protocol::Channel> Protocol::openTableChannel(uint64_t clientId, uint32_t id, const json& request,
                                                             json& reply) {
-    const auto nodeId = request.at("node").get<Lattice::NodeId>();
-    if (!rt_.tree.contains(nodeId) || rt_.tree.info(nodeId).state != NodeState::Active)
-        throw Failure("NotFound", std::format("No node #{}", nodeId));
-    if (!rt_.exports.hasTable(nodeId)) {
+    const auto tableId = request.at("table").get<Lattice::ExportId>();
+    const auto ownerId = rt_.exports.owner(tableId);
+    if (ownerId == Lattice::InvalidNodeId || !rt_.tree.contains(ownerId) ||
+        rt_.tree.info(ownerId).state != NodeState::Active)
+        throw Failure("NotFound", std::format("No table #{}", tableId));
+    if (rt_.exports.kind(tableId) != Lattice::ExportKind::Table) {
         reply = json{{"channel", 0}, {"supported", false}};
         return std::nullopt;
     }
@@ -217,7 +219,8 @@ std::optional<Protocol::Channel> Protocol::openTableChannel(uint64_t clientId, u
         uint64_t sequence = 0;
         uint64_t stamp = 0;
         std::vector<std::byte> buffer;
-        Lattice::NodeId node = Lattice::InvalidNodeId;
+        Lattice::ExportId table = Lattice::InvalidExportId;
+        Lattice::NodeId owner = Lattice::InvalidNodeId;
         uint64_t generation = 0;
         size_t first = 0;
         size_t count = 32;
@@ -229,8 +232,9 @@ std::optional<Protocol::Channel> Protocol::openTableChannel(uint64_t clientId, u
     const double hz = std::clamp(request.value("hz", MaxHz), 1.0, MaxDataHz);
     st->period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / hz));
     const auto params = request.value("params", json::object());
-    st->node = nodeId;
-    st->generation = rt_.tree.generation(nodeId);
+    st->table = tableId;
+    st->owner = ownerId;
+    st->generation = rt_.tree.generation(ownerId);
     st->first = static_cast<size_t>(std::max<int64_t>(0, params.value("first", int64_t{0})));
     st->count = static_cast<size_t>(std::max<int64_t>(0, params.value("count", int64_t{32})));
     st->firstCol = static_cast<size_t>(std::max<int64_t>(0, params.value("firstCol", int64_t{0})));
@@ -243,7 +247,7 @@ std::optional<Protocol::Channel> Protocol::openTableChannel(uint64_t clientId, u
                                         .rowCount = std::min<size_t>(st->count, 1u),
                                         .firstCol = st->firstCol,
                                         .colCount = st->colCount};
-    if (!rt_.exports.readTableBinary(nodeId, probeWin, probe, probeStamp)) {
+    if (!rt_.exports.readTableBinary(tableId, probeWin, probe, probeStamp)) {
         reply = json{{"channel", 0}, {"supported", false}};
         return std::nullopt;
     }
@@ -271,12 +275,14 @@ std::optional<Protocol::Channel> Protocol::openTableChannel(uint64_t clientId, u
         st->next = {};
     };
     channel.poll = [this, clientId, id, st](Clock::time_point now, int& unshown) -> bool {
-        if (!rt_.control.isAlive(st->node, st->generation) || !rt_.exports.hasTable(st->node)) return false;
+        if (!rt_.control.isAlive(st->owner, st->generation) || rt_.exports.owner(st->table) != st->owner ||
+            rt_.exports.kind(st->table) != Lattice::ExportKind::Table)
+            return false;
         if (unshown < MaxUnshown && now >= st->next) {
             st->next = now + st->period;
             const Lattice::TableWindow win{
                 .firstRow = st->first, .rowCount = st->count, .firstCol = st->firstCol, .colCount = st->colCount};
-            if (!rt_.exports.readTableBinary(st->node, win, st->buffer, st->stamp)) return false;
+            if (!rt_.exports.readTableBinary(st->table, win, st->buffer, st->stamp)) return false;
         }
         if (!st->buffer.empty()) {
             ++st->sequence;
@@ -295,7 +301,7 @@ json Protocol::openChannel(uint64_t clientId, const json& request) {
     const uint32_t id = nextChannel_++;
     json reply{{"channel", id}};
     std::optional<Channel> channel;
-    if (kind == "data" && request.contains("node")) {
+    if (kind == "data" && request.contains("table")) {
         channel = openTableChannel(clientId, id, request, reply);
     } else if (const auto found = channelFactories_.find(kind); found != channelFactories_.end()) {
         channel = found->second(clientId, id, request, reply);
@@ -409,7 +415,7 @@ json Protocol::dispatchMutationOp(std::string_view op, const json& request, bool
             if (const auto gesture = gestureKey(request); !gesture.empty())
                 editScope.emplace(rt_.mutations.group(column, "table", gesture));
         }
-        inspector_.setCell(request.at("id").get<Lattice::NodeId>(), request.at("row").get<int64_t>(), column,
+        inspector_.setCell(request.at("id").get<Lattice::ExportId>(), request.at("row").get<int64_t>(), column,
                            converted.value_or(Lattice::Value{}));
         return nullptr;
     }
@@ -461,8 +467,8 @@ json Protocol::dispatch(uint64_t clientId, Client& client, const json& request) 
         return nullptr;
     }
     if (op == "rows")
-        return Json::toJson(inspector_.rows(request.at("id").get<Lattice::NodeId>(), request.value("first", int64_t{0}),
-                                            request.value("count", int64_t{32})));
+        return Json::toJson(inspector_.rows(request.at("id").get<Lattice::ExportId>(),
+                                            request.value("first", int64_t{0}), request.value("count", int64_t{32})));
     if (op == "channelOpen") return openChannel(clientId, request);
     if (op == "channelSend") {
         const auto channelId = request.at("channel").get<uint32_t>();

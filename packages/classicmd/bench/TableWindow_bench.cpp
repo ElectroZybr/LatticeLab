@@ -4,7 +4,6 @@
 #include <geometry/Shape.hpp>
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
-#include <data/TableAdapter.hpp>
 #include <forcefieldscpu/Stages.hpp>
 #include <integrators/Stages.hpp>
 #include <parallelcpu/Executor.hpp>
@@ -44,7 +43,7 @@ struct LiveWorld : Lattice::Fixture {
 
     explicit LiveWorld(size_t count, bool runLoop)
         : atoms({.parts = Parts, .capacity = (count + Parts - 1) / Parts}), team(Tasks::benchPool()),
-          adapter(atoms.parts(), memory), loop(step, commands, std::chrono::milliseconds(16)) {
+          loop(step, commands, std::chrono::milliseconds(16)) {
         ClassicMD::fillRegion(atoms, memory, domain, count, 0.05f, 1.0f, 0.2f);
         program.setStages({{&predict, &predictCpu},
                            {&wrap, &wrapCpu},
@@ -128,7 +127,6 @@ struct LiveWorld : Lattice::Fixture {
     Parallel::Cpu::Executor program{atoms.parts(), memory, team};
     ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms, memory};
     Lattice::Pipeline publish, step;
-    Data::TableAdapter adapter;
     Tasks::Queue commands;
     Tasks::Loop loop;
     std::vector<std::byte> binaryOut;
@@ -166,21 +164,6 @@ BENCH_IMPLEMENTATION(LiveTable, StepWithPairs, "cpu", IdleWorld) {
 BENCH_WORK(LiveTable, ReadWindow40, LiveInput,
            "read 40 rows x 11 cols under active ClassicMD loop vs direct snapshot") {
     work.input([](size_t n) { return LiveInput{n}; });
-}
-
-BENCH_IMPLEMENTATION(LiveTable, ReadWindow40, "idle_adapter", IdleWorld) {
-    impl.measure([](IdleWorld& w, Trace& trace) {
-        auto span = trace.span(Phase::Execute);
-        return w.adapter.readRows(LiveWorld::WindowFirst, LiveWorld::WindowRows).size();
-    });
-}
-
-BENCH_IMPLEMENTATION(LiveTable, ReadWindow40, "queue_call_under_loop", ActiveLoopWorld) {
-    impl.measure([](ActiveLoopWorld& w, Trace& trace) {
-        auto span = trace.span(Phase::Execute);
-        return w.commands.call(
-            [&] { return w.adapter.readRows(LiveWorld::WindowFirst, LiveWorld::WindowRows).size(); });
-    });
 }
 
 BENCH_IMPLEMENTATION(LiveTable, ReadWindow40, "snapshot_binary_under_loop", ActiveLoopWorld) {

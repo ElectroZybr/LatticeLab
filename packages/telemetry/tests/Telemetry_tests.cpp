@@ -110,14 +110,14 @@ TEST(Telemetry_TimeSeriesBinaryTable, RuntimeFixture,
     ch->series().push(2.5, 20.5);
     ch->series().push(3.5, 30.75);
 
-    ch.table(ch->series())
-        .stamp(&Telemetry::TimeSeries::stamp)
-        .span("x", &Telemetry::TimeSeries::rawX)
-        .span("y", &Telemetry::TimeSeries::rawY);
+    const Lattice::ExportId samplesId = ch.table("samples", ch->series())
+                                            .stamp(&Telemetry::TimeSeries::stamp)
+                                            .span("x", &Telemetry::TimeSeries::rawX)
+                                            .span("y", &Telemetry::TimeSeries::rawY);
 
     Lattice::ExportsView view{fixture.ctx.nodes};
-    REQUIRE(fixture.ctx.nodes.exports.owned(ch.id()).empty());
-    const Lattice::Table* table = view.table(ch.id());
+    REQUIRE(fixture.ctx.nodes.exports.owned(ch.id()).size() == 1);
+    const Lattice::Table* table = view.table(samplesId);
     REQUIRE(table != nullptr);
     REQUIRE(table->rows() == 3);
     REQUIRE(table->columns() == 2);
@@ -129,7 +129,7 @@ TEST(Telemetry_TimeSeriesBinaryTable, RuntimeFixture,
     std::vector<std::byte> buf;
     uint64_t stamp = 0;
     const Lattice::TableWindow win{.firstRow = 1, .rowCount = 2, .firstCol = 0, .colCount = 2};
-    REQUIRE(view.readTableBinary(ch.id(), win, buf, stamp));
+    REQUIRE(view.readTableBinary(samplesId, win, buf, stamp));
     REQUIRE(stamp == ch->series().stamp());
     REQUIRE(buf.size() % 8 == 0);
 

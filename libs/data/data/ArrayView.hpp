@@ -46,6 +46,10 @@ public:
         return count * sizeof(Value);
     }
 
+    static Transfer::Layout layout(size_t count) {
+        return {.bytes = bytes(count), .alignment = alignof(Value), .schema = schema()};
+    }
+
     /// Диапазон элементов → диапазон байтов, с проверкой границ.
     static Transfer::ByteRange byteRange(size_t extent, size_t offset, size_t count) {
         if (offset > extent || count > extent - offset) throw Error("array region exceeds its extent");

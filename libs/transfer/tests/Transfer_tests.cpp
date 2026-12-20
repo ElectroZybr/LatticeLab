@@ -1,4 +1,6 @@
 #include <lattice-test/Tests.hpp>
+#include <transfer/Gate.hpp>
+#include <transfer/Input.hpp>
 #include <transfer/Transfer.hpp>
 #include <transfercpu/Domain.hpp>
 #include <transfercpu/Storage.hpp>
@@ -385,5 +387,68 @@ TEST(Transfer_versions_placeAndResidentCache, Lattice::Fixture) {
     REQUIRE(!field.resident(v2, other), "relayout invalidates cached domain copies");
     field.close();
     REQUIRE(field.idle());
+}
+
+TEST(Transfer_gate_commits_without_copy, Lattice::Fixture) {
+    InlineExecutor executor;
+    Cpu::Domain host{Host, executor}, other{DomainId{9}, executor};
+    Versions versions{Dataset, {64}, {.buffers = 4}};
+    Gate gate{versions.source()};
+    Input input{gate, other};
+    size_t notified = 0;
+    auto sub = gate.subscribe([&] { ++notified; });
+
+    const auto v1 = versionOf(versions, host, std::byte{1});
+    REQUIRE(!gate.latest() && !input.read() && notified == 0, "uncommitted upstream version stays hidden");
+    const auto v1Ptr = Cpu::map(v1.read()).data();
+
+    gate.commit();
+    REQUIRE((notified == 1 && gate.latest() && gate.latest()->stamp() == v1.stamp()));
+    REQUIRE(Cpu::map(gate.latest()->read()).data() == v1Ptr, "gate exposes the upstream buffer without copying");
+    other.serve();
+    REQUIRE((input.read() && input.read()->stamp() == v1.stamp()));
+
+    gate.commit();
+    REQUIRE(notified == 1, "committing the same stamp does not re-notify");
+
+    const auto v2 = versionOf(versions, host, std::byte{2});
+    other.serve();
+    REQUIRE(input.read()->stamp() == v1.stamp(), "working version between commits stays hidden");
+
+    gate.commit();
+    other.serve();
+    REQUIRE((notified == 2 && input.read()->stamp() == v2.stamp()));
+    REQUIRE(std::ranges::all_of(Cpu::map(*input.read()), [](std::byte b) { return b == std::byte{2}; }));
+
+    input.close();
+    gate.close();
+    REQUIRE((gate.isClosed() && !gate.latest() && notified == 3 && input.idle()));
+    versions.close();
+    REQUIRE(versions.idle());
+}
+
+TEST(Transfer_versions_single_buffer_and_close, Lattice::Fixture) {
+    InlineExecutor executor;
+    Cpu::Domain host{Host, executor};
+    Versions values{Dataset, {64}, {.buffers = 1}};
+    REQUIRE(values.source().bufferCapacity() == 1);
+
+    auto read = versionOf(values, host, std::byte{7}).read();
+    Async::CompletionSource consumed;
+    read.releaseAfter(consumed.completion());
+    REQUIRE(!values.write(host).has_value(), "single buffer pinned by consumer");
+    auto writable = values.whenWritable(host);
+    REQUIRE(writable.status() == Completion::Status::Pending);
+
+    consumed.succeed();
+    REQUIRE(writable.status() == Completion::Status::Ready);
+    auto reused = values.write(host);
+    REQUIRE(reused.has_value(), "retireLatest releases the cached snapshot for a 1-buffer pool");
+    REQUIRE(values.poolStats(host).allocations == 1);
+    values.publish(std::move(*reused));
+
+    values.close();
+    REQUIRE(!values.write(host).has_value(), "closed versions reject new writes");
+    REQUIRE(values.idle());
 }
 }

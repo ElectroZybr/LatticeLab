@@ -32,7 +32,7 @@ bool sameParamTarget(const ParamStep& a, const ParamStep& b) {
 }
 
 bool sameTableCellTarget(const TableCellStep& a, const TableCellStep& b) {
-    if (a.m.row != b.m.row || a.m.column != b.m.column) return false;
+    if (a.m.row != b.m.row || a.m.column != b.m.column || a.m.tableName != b.m.tableName) return false;
     if (a.m.node == b.m.node && a.m.generation == b.m.generation) return true;
     return !a.fallbackPath.empty() && a.fallbackPath == b.fallbackPath;
 }
@@ -102,18 +102,26 @@ bool applyTreeMoveStep(const Runtime& rt, const Lattice::TreeMoveMutation& move,
 }
 
 bool applyTableCellStep(const Runtime& rt, Lattice::NodeId root, const TableCellStep& cell, bool undoMode) {
-    const Lattice::NodeId node = resolveNode(rt, root, cell.m.node, cell.m.generation, cell.fallbackPath);
-    if (node == Lattice::InvalidNodeId) {
-        Lattice::Message::warning("History", "Table node '{}' is no longer available", cell.fallbackPath);
-        return false;
+    Lattice::ExportId tableId = Lattice::InvalidExportId;
+    if (isAlive(rt, cell.m.node, cell.m.generation) && cell.m.table != Lattice::InvalidExportId &&
+        rt.exports.owner(cell.m.table) == cell.m.node && rt.exports.kind(cell.m.table) == Lattice::ExportKind::Table) {
+        tableId = cell.m.table;
+    } else {
+        const Lattice::NodeId node = resolveNode(rt, root, cell.m.node, cell.m.generation, cell.fallbackPath);
+        if (node == Lattice::InvalidNodeId) {
+            Lattice::Message::warning("History", "Table node '{}' is no longer available", cell.fallbackPath);
+            return false;
+        }
+        tableId = rt.exports.find(node, cell.m.tableName);
     }
-    if (!rt.exports.hasTable(node)) {
-        Lattice::Message::warning("History", "Table node '{}' has no bound table", cell.fallbackPath);
+    if (tableId == Lattice::InvalidExportId || rt.exports.kind(tableId) != Lattice::ExportKind::Table) {
+        Lattice::Message::warning("History", "Table '{}' on '{}' is no longer available", cell.m.tableName,
+                                  cell.fallbackPath);
         return false;
     }
     const auto& value = undoMode ? cell.m.before : cell.m.after;
     try {
-        rt.exports.setTableCell(node, static_cast<size_t>(cell.m.row), cell.m.column, cloneValue(value));
+        rt.exports.setTableCell(tableId, static_cast<size_t>(cell.m.row), cell.m.column, cloneValue(value));
         return true;
     } catch (const std::exception& error) {
         Lattice::Message::warning("History", "Failed to apply table cell {}[{}]: {}", cell.m.column, cell.m.row,
@@ -315,8 +323,9 @@ std::string describeStepTarget(const Runtime& rt, Lattice::NodeId root, const St
                           [](const ParamStep& p) { return joinNodeExport(p.fallbackPath, p.m.exportName); },
                           [&](const Lattice::TreeMoveMutation& m) { return captureNodePath(rt, root, m.node); },
                           [](const TableCellStep& c) {
-                              if (c.fallbackPath.empty()) return std::format("[{}].{}", c.m.row, c.m.column);
-                              return std::format("{}[{}].{}", c.fallbackPath, c.m.row, c.m.column);
+                              const std::string target = joinNodeExport(c.fallbackPath, c.m.tableName);
+                              if (target.empty()) return std::format("[{}].{}", c.m.row, c.m.column);
+                              return std::format("{}[{}].{}", target, c.m.row, c.m.column);
                           },
                           [&](const Lattice::CustomMutation& c) {
                               return c.owner == Lattice::InvalidNodeId ? std::string{}

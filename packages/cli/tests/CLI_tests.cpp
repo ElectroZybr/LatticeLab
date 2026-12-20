@@ -810,7 +810,7 @@ TEST(CLI_attachServerServesIndependentClients, Lattice::Fixture) {
     {
         Lattice::NodeBuild root{rootId, runtime.nodes};
         auto folder = root.branch("folder");
-        auto keys = root.emplace<Console::KeyBindings, Lattice::Table>("keys");
+        auto keys = root.emplace<Console::KeyBindings>("keys");
         auto t1 = root.emplace<Console::StreamTerminal, Console::Terminal>("s1", keys, std::move(accepted[0]));
         auto t2 = root.emplace<Console::StreamTerminal, Console::Terminal>("s2", keys, std::move(accepted[1]));
         auto cli = root.emplace<Console::CLI>("cli", root.exports(), root.tree(), root.statuses(), root.id());
@@ -904,7 +904,7 @@ TEST(CLI_VtTerminalEmitsOscTitleOnAttachAndPathChange, Lattice::Fixture) {
     const NodeId rootId = runtime.nodes.factory.folder(InvalidNodeId, "Root");
     {
         Lattice::NodeBuild root{rootId, runtime.nodes};
-        auto keys = root.emplace<Console::KeyBindings, Lattice::Table>("keys");
+        auto keys = root.emplace<Console::KeyBindings>("keys");
         auto channel = std::make_unique<FakeChannel>();
         auto* raw = channel.get();
         auto terminal = root.emplace<Console::VtTerminal, Console::Terminal>("vt", keys, std::move(channel));

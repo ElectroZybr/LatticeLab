@@ -100,8 +100,14 @@ extern "C" void provide(Lattice::PackageBuild& pkg) { pkg.impl<Console::Terminal
 
 extern "C" void compose(Lattice::NodeBuild root) {
     auto io = root.mount<Lattice::DocumentIO>();
-    auto keys = root.emplace<Console::KeyBindings, Lattice::Table>("keys");
-    keys.table();
+    auto keys = root.emplace<Console::KeyBindings>("keys");
+    keys.table("binds")
+        .rows(&Console::KeyBindings::count)
+        .stamp(&Console::KeyBindings::stamp)
+        .findRow(&Console::KeyBindings::findRow)
+        .column("verb", &Console::KeyBindings::verb)
+        .column("triggers", &Console::KeyBindings::triggers)
+        .write(&Console::KeyBindings::setTriggers);
     keys.action("edit", &Console::KeyBindings::edit, {"verb", "triggers"});
     auto bindsVariants = root.emplace<Lattice::FileVariants>(
         "binds", std::vector<std::string>{".toml", ".yaml", ".yml", ".json"},

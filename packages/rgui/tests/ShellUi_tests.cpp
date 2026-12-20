@@ -182,7 +182,6 @@ TEST(ShellUi_ExportGroupMenuRendererAndBrokenAliases, Lattice::Fixture) {
     Lattice::Context runtime;
     const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
     const auto actionsId = runtime.nodes.factory.folder(rootId, "Actions");
-    const auto bindsId = runtime.nodes.factory.folder(actionsId, "binds");
     const auto appId = runtime.nodes.factory.folder(rootId, "App");
     const auto barId = runtime.nodes.factory.folder(rootId, "bar");
     const auto leftId = runtime.nodes.factory.folder(barId, "left");
@@ -202,13 +201,13 @@ TEST(ShellUi_ExportGroupMenuRendererAndBrokenAliases, Lattice::Fixture) {
     Rgui::LocaleCatalog locales(&io, "en", {});
 
     {
-        Lattice::NodeBuild bindsBuild{bindsId, runtime.nodes};
-        auto bindsTbl = bindsBuild.construct<Lattice::BasicTable>();
+        Lattice::NodeBuild actionsBuild{actionsId, runtime.nodes};
+        auto bindsTbl = std::make_shared<Lattice::BasicTable>();
         bindsTbl->addColumn<std::string>("verb");
         bindsTbl->addColumn<std::string>("triggers");
         bindsTbl->addRow(std::string("save"), std::string("Mod+KeyS"));
         bindsTbl->addRow(std::string("quit"), std::string("Mod+KeyQ"));
-        bindsTbl.table();
+        actionsBuild.table("binds", bindsTbl);
 
         Lattice::NodeBuild appBuild{appId, runtime.nodes};
         appBuild.action("save", [&] { ++saveCount; });

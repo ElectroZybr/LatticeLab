@@ -91,6 +91,25 @@ export interface ExportDescriptor {
   [key: string]: unknown;
 }
 
+export interface TableColumnDescriptor {
+  name: string;
+  type?: string;
+  unit?: string;
+  readable?: boolean;
+  editable?: boolean;
+}
+
+export interface TableDescriptor {
+  id: ExportId;
+  name: string;
+  columns: TableColumnDescriptor[];
+  canAddRow?: boolean;
+  canRemoveRow?: boolean;
+  actions?: ExportId[] | Record<string, ExportId>;
+  locked?: boolean;
+  setExport?: ExportId;
+}
+
 export interface NodeDescription {
   id: NodeId;
   name: string;
@@ -99,12 +118,7 @@ export interface NodeDescription {
   implementation?: string;
   status?: string;
   exports: ExportDescriptor[];
-  table?: {
-    columns: Array<{ name: string; type?: string; unit?: string; readable?: boolean; editable?: boolean }>;
-    actions: ExportId[] | Record<string, ExportId>;
-    locked?: boolean;
-    setExport?: ExportId;
-  };
+  tables?: TableDescriptor[];
   [key: string]: unknown;
 }
 
@@ -127,7 +141,7 @@ export type BatchOp =
   | { op: "setLock"; id: ExportId; locked: boolean }
   | { op: "link"; id: ExportId; target: string; gesture?: string }
   | { op: "unlink"; id: ExportId }
-  | { op: "setCell"; id: NodeId; row: number; column: string; value: LatticeValue; gesture?: string }
+  | { op: "setCell"; id: ExportId; row: number; column: string; value: LatticeValue; gesture?: string }
   | { op: "invoke"; id: ExportId; args?: LatticeValue[] };
 
 export type WatchCallback = (
@@ -164,7 +178,7 @@ export interface ChannelHandle {
 }
 
 export interface DataStreamOptions {
-  node?: NodeId;
+  table?: ExportId;
   panel?: string;
   source?: string;
   params?: Record<string, LatticeValue>;

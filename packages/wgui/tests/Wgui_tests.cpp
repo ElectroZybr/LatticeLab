@@ -179,7 +179,8 @@ TEST(Wgui_ValueFollowsShape, Lattice::Fixture) {
 TEST(Wgui_InspectorReadsAndWritesTableCells, Lattice::Fixture) {
     Lattice::Context runtime;
     const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
-    Lattice::NodeId tableId = Lattice::InvalidNodeId;
+    Lattice::NodeId tableNodeId = Lattice::InvalidNodeId;
+    Lattice::ExportId tableId = Lattice::InvalidExportId;
     {
         Lattice::NodeBuild root{rootId, runtime.nodes};
         auto table = root.emplace<Lattice::BasicTable>("kinds");
@@ -187,17 +188,20 @@ TEST(Wgui_InspectorReadsAndWritesTableCells, Lattice::Fixture) {
         table.ref()->addColumn<float>("radius");
         table.ref()->addColumn<glm::vec3>("offset");
         table.ref()->addRows(2);
-        table.table();
-        tableId = table.id();
+        tableId = table.table("rows");
+        tableNodeId = table.id();
     }
     Wgui::Inspector inspector(Lattice::ExportsView(runtime.nodes), Lattice::TreeView(runtime.nodes),
                               Lattice::StatusView(runtime.nodes), rootId);
 
-    const auto node = Json::toJson(inspector.node(tableId));
-    REQUIRE(node.contains("table"));
-    CHECK(node.at("table").at("columns").size() == 3);
-    CHECK(node.at("table").at("columns")[0].at("editable").get<bool>());
-    CHECK(node.at("table").at("canAddRow").get<bool>());
+    const auto node = Json::toJson(inspector.node(tableNodeId));
+    REQUIRE(node.contains("tables") && node.at("tables").size() == 1);
+    const auto& tbl = node.at("tables")[0];
+    CHECK(tbl.at("id").get<Lattice::ExportId>() == tableId);
+    CHECK(tbl.at("name").get<std::string>() == "rows");
+    CHECK(tbl.at("columns").size() == 3);
+    CHECK(tbl.at("columns")[0].at("editable").get<bool>());
+    CHECK(tbl.at("canAddRow").get<bool>());
 
     inspector.setCell(tableId, 1, "radius", Lattice::Value{int64_t{2}});
     inspector.setCell(tableId, 1, "offset", Lattice::Value{Lattice::Array{int64_t{1}, int64_t{2}, int64_t{3}}});
@@ -242,17 +246,18 @@ TEST(Wgui_InspectorHidesAddRowAndLockForReadOnlyTable, Lattice::Fixture) {
     {
         Lattice::NodeBuild root{rootId, runtime.nodes};
         auto table = root.emplace<ReadOnlyTable>("readonly");
-        table.table();
+        table.table("rows");
         tableId = table.id();
     }
     Wgui::Inspector inspector(Lattice::ExportsView(runtime.nodes), Lattice::TreeView(runtime.nodes),
                               Lattice::StatusView(runtime.nodes), rootId);
 
     const auto node = Json::toJson(inspector.node(tableId));
-    REQUIRE(node.contains("table"));
-    CHECK(node.at("table").at("columns").size() == 1);
-    CHECK(!node.at("table").at("columns")[0].at("editable").get<bool>());
-    CHECK(!node.at("table").at("canAddRow").get<bool>());
+    REQUIRE(node.contains("tables") && node.at("tables").size() == 1);
+    const auto& tbl = node.at("tables")[0];
+    CHECK(tbl.at("columns").size() == 1);
+    CHECK(!tbl.at("columns")[0].at("editable").get<bool>());
+    CHECK(!tbl.at("canAddRow").get<bool>());
     runtime.nodes.ops.destroyBranch(rootId);
 }
 
@@ -506,14 +511,13 @@ TEST(Wgui_data_stream_binary_table, Lattice::Fixture) {
     runtime.nodes.blueprints.addImplementation(Lattice::implementation<Group, composeTestGroup>("Group"), "Wgui");
     runtime.nodes.blueprints.addImplementation(Lattice::implementation<Window, composeTestWindow>("Window"), "Wgui");
     const auto dataRoot = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Data");
-    Lattice::NodeId tableNode = Lattice::InvalidNodeId;
+    Lattice::ExportId tableId = Lattice::InvalidExportId;
     LiveTable* liveTable = nullptr;
     {
         Lattice::NodeBuild parent{dataRoot, runtime.nodes};
         auto node = parent.emplace<LiveTable>("live");
         liveTable = node.ref().get();
-        node.table();
-        tableNode = node.id();
+        tableId = node.table("samples");
     }
 
     const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Wgui");
@@ -551,7 +555,7 @@ TEST(Wgui_data_stream_binary_table, Lattice::Fixture) {
     sendReq({{"req", 2},
              {"op", "channelOpen"},
              {"kind", "data"},
-             {"node", tableNode},
+             {"table", tableId},
              {"params", {{"first", 1}, {"count", 2}}},
              {"hz", 60}});
     const auto openReply = waitReply(2);
@@ -974,8 +978,9 @@ args = ["$selectedPath"]
     Wgui::Bridge bridge(makeWguiRuntime(runtime.nodes, wguiId), wguiId, router, input);
     {
         Lattice::NodeBuild wguiBuild{wguiId, runtime.nodes};
-        wguiBuild.param("selected", [&] { return bridge.selectedNode(); })
-            .setter([&](int64_t id) { return bridge.setSelected(id); });
+        wguiBuild.param("selected", [&] { return bridge.selectedNode(); }).setter([&](int64_t id) {
+            return bridge.setSelected(id);
+        });
     }
     const auto selectedExport = runtime.nodes.exports.find(wguiId, "selected");
     REQUIRE(selectedExport != Lattice::InvalidExportId);

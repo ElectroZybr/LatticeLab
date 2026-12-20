@@ -10,7 +10,7 @@ namespace Transfer {
 // The bounded journal contains metadata only, never old allocations.
 class Source final : public SourceAPI {
 public:
-    explicit Source(DatasetId dataset, std::size_t journalLimit = 64);
+    explicit Source(DatasetId dataset, std::size_t journalLimit = 64, std::size_t bufferCapacity = 0);
     Source(DatasetId dataset, StorageProviderAPI& provider, Layout layout, PoolLimits limits = {},
            std::size_t journalLimit = 64);
     ~Source();
@@ -41,6 +41,8 @@ public:
     std::exception_ptr observerError() const;
     Snapshot publish(WriteLease write, Changes changes = Changes::full(), Completion produced = {});
     std::optional<Snapshot> latest() const override;
+    // Drops only the source-owned cached latest snapshot so a 1-buffer pool can reuse its slot.
+    bool retireLatest();
     ChangePlan changesSince(Stamp base, const Snapshot& target) const override;
 
 private:
@@ -56,6 +58,7 @@ private:
     std::optional<Head> head_;
     Detail::Journal journal_;
     std::unique_ptr<BufferPool> pool_;
+    std::size_t bufferCapacityHint_{};
     std::vector<std::weak_ptr<Async::Observer>> observers_;
     bool closed_{};
     std::exception_ptr observerError_;

@@ -83,7 +83,7 @@ extern "C" void compose(Lattice::NodeBuild root) {
         .watch(manager->revision);
 
     using Entry = Journal::Entry;
-    manager.table(&Journal::Manager::entries)
+    manager.table("entries", &Journal::Manager::entries)
         .stamp(&Journal::Manager::stamp)
         .column("id", [](const Entry& e) { return static_cast<int64_t>(e.id); })
         .column("time", &Entry::time)

@@ -139,10 +139,10 @@ export class LatticeClient {
     return this.request<null>("link", options?.gesture ? { id, target, gesture: options.gesture } : { id, target });
   }
   unlink(id: ExportId): Promise<null> { return this.request<null>("unlink", { id }); }
-  rows(id: NodeId, first: number, count: number): Promise<TableWindow> {
+  rows(id: ExportId, first: number, count: number): Promise<TableWindow> {
     return this.request<TableWindow>("rows", { id, first, count });
   }
-  setCell(id: NodeId, row: number, column: string, value: LatticeValue, options?: { gesture?: string }): Promise<null> {
+  setCell(id: ExportId, row: number, column: string, value: LatticeValue, options?: { gesture?: string }): Promise<null> {
     return this.request<null>("setCell", options?.gesture ? { id, row, column, value, gesture: options.gesture } : { id, row, column, value });
   }
   invoke(id: ExportId, args: LatticeValue[] = []): Promise<LatticeValue[]> {
@@ -211,14 +211,14 @@ export class LatticeClient {
     };
   }
 
-  dataStream({ node, panel, source, params = {}, hz = 60, onData, onUnsupported, onClosed }: DataStreamOptions = {}): DataStreamHandle {
+  dataStream({ table, panel, source, params = {}, hz = 60, onData, onUnsupported, onClosed }: DataStreamOptions = {}): DataStreamHandle {
     let curParams = params;
     let curHz = hz;
     let dirty = false;
     const handle = this.channel("data", {
       openParams: () => {
         dirty = false;
-        return node !== undefined ? { node, params: curParams, hz: curHz } : { panel, ...(source ? { source } : {}), params: curParams, hz: curHz };
+        return table !== undefined ? { table, params: curParams, hz: curHz } : { panel, ...(source ? { source } : {}), params: curParams, hz: curHz };
       },
       onOpen: () => {
         if (!dirty) return;

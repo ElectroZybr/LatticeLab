@@ -1,5 +1,7 @@
 #include <lattice-test/Tests.hpp>
 
+#include <Lattice/Composition.hpp>
+#include <Lattice/kernel/Context.hpp>
 #include <cmath>
 #include <cstring>
 #include <nodes/Router.hpp>
@@ -11,24 +13,20 @@ namespace {
 
 using Kind = Nodes::Router::Device::Kind;
 
-size_t rowOf(const Lattice::Table& table, std::string_view from, std::string_view to) {
-    const auto fromCol = *table.findColumn("from");
-    const auto toCol = *table.findColumn("to");
-    for (size_t r = 0; r < table.rows(); ++r) {
-        if (table.cell(fromCol, r).get<std::string>() == from && table.cell(toCol, r).get<std::string>() == to)
-            return r;
+const Nodes::LinkRow& rowOf(const Nodes::LinksTable& table, std::string_view from, std::string_view to) {
+    for (const auto& row : table.rows()) {
+        if (row.from == from && row.to == to) return row;
     }
     REQUIRE(false, "expected link row not found");
-    return 0;
+    return table.rows().front();
 }
 
-size_t domainRowOf(const Lattice::Table& table, std::string_view id) {
-    const auto idCol = *table.findColumn("id");
-    for (size_t r = 0; r < table.rows(); ++r) {
-        if (table.cell(idCol, r).get<std::string>() == id) return r;
+const Nodes::DomainRow& domainRowOf(const Nodes::DomainsTable& table, std::string_view id) {
+    for (const auto& row : table.rows()) {
+        if (row.id == id) return row;
     }
     REQUIRE(false, "expected domain row not found");
-    return 0;
+    return table.rows().front();
 }
 
 template<typename T>
@@ -67,44 +65,33 @@ TEST(TopologyTables_syncLinksTableCoversDuplexMeasuredContradictedAndResources, 
         graph.edge(cpu, orphan, {.latency = std::chrono::microseconds{50}, .bandwidth = 3.0e9, .transport = "nvlink"});
     graph.setUsable(oneWay, false);
 
-    Nodes::TopologyTable table;
+    Nodes::LinksTable table;
     REQUIRE(Nodes::syncLinksTable(table, graph), "initial sync updates table");
-    REQUIRE(table.rows() == 5, "one row per directed edge");
+    REQUIRE(table.size() == 5, "one row per directed edge");
 
-    const auto duplexCol = *table.findColumn("duplex");
-    const auto observedCol = *table.findColumn("observed");
-    const auto specBwCol = *table.findColumn("spec_gbps");
-    const auto specLatCol = *table.findColumn("spec_us");
-    const auto benchBwCol = *table.findColumn("bench_gbps");
-    const auto benchLatCol = *table.findColumn("bench_us");
-    const auto usableCol = *table.findColumn("usable");
-    const auto resCol = *table.findColumn("resources");
+    const auto& pcieUp = rowOf(table, "desk.cpu0", "desk.gpu0");
+    CHECK(pcieUp.duplex == "independent");
+    CHECK(pcieUp.observed == "dependent");
+    CHECK(std::abs(pcieUp.specGbps - 12.0) < 1e-9);
+    CHECK(std::abs(pcieUp.specUs - 10.0) < 1e-9);
+    CHECK(std::abs(pcieUp.benchGbps - 9.5) < 1e-9);
+    CHECK(std::abs(pcieUp.benchUs - 14.0) < 1e-9);
+    CHECK(pcieUp.usable);
 
-    const size_t pcieUp = rowOf(table, "desk.cpu0", "desk.gpu0");
-    CHECK(table.cell(duplexCol, pcieUp).get<std::string>() == "independent");
-    CHECK(table.cell(observedCol, pcieUp).get<std::string>() == "dependent");
-    CHECK(std::abs(table.cell(specBwCol, pcieUp).get<double>() - 12.0) < 1e-9);
-    CHECK(std::abs(table.cell(specLatCol, pcieUp).get<double>() - 10.0) < 1e-9);
-    CHECK(std::abs(table.cell(benchBwCol, pcieUp).get<double>() - 9.5) < 1e-9);
-    CHECK(std::abs(table.cell(benchLatCol, pcieUp).get<double>() - 14.0) < 1e-9);
-    CHECK(table.cell(usableCol, pcieUp).get<bool>());
+    const auto& pcieDown = rowOf(table, "desk.gpu0", "desk.cpu0");
+    CHECK(pcieDown.duplex == "independent");
+    CHECK(pcieDown.observed == "dependent");
+    CHECK(std::isfinite(pcieDown.benchGbps) && pcieDown.benchGbps == 0.0);
+    CHECK(std::isfinite(pcieDown.benchUs) && pcieDown.benchUs == 0.0);
 
-    const size_t pcieDown = rowOf(table, "desk.gpu0", "desk.cpu0");
-    CHECK(table.cell(duplexCol, pcieDown).get<std::string>() == "independent");
-    CHECK(table.cell(observedCol, pcieDown).get<std::string>() == "dependent");
-    CHECK(std::isfinite(table.cell(benchBwCol, pcieDown).get<double>()) &&
-          table.cell(benchBwCol, pcieDown).get<double>() == 0.0);
-    CHECK(std::isfinite(table.cell(benchLatCol, pcieDown).get<double>()) &&
-          table.cell(benchLatCol, pcieDown).get<double>() == 0.0);
+    const auto& wifiOut = rowOf(table, "desk.cpu0", "laptop.cpu0");
+    CHECK(wifiOut.duplex == "dependent");
+    CHECK(wifiOut.resources == "desk/net:rx");
 
-    const size_t wifiOut = rowOf(table, "desk.cpu0", "laptop.cpu0");
-    CHECK(table.cell(duplexCol, wifiOut).get<std::string>() == "dependent");
-    CHECK(table.cell(resCol, wifiOut).get<std::string>() == "desk/net:rx");
-
-    const size_t orphanRow = rowOf(table, "desk.cpu0", "storage.nvme0");
-    CHECK(table.cell(duplexCol, orphanRow).get<std::string>() == "one-way");
-    CHECK(table.cell(observedCol, orphanRow).get<std::string>().empty());
-    CHECK(!table.cell(usableCol, orphanRow).get<bool>());
+    const auto& orphanRow = rowOf(table, "desk.cpu0", "storage.nvme0");
+    CHECK(orphanRow.duplex == "one-way");
+    CHECK(orphanRow.observed.empty());
+    CHECK(!orphanRow.usable);
 }
 
 TEST(TopologyTables_syncDomainsTableMetadataAndFallback, Lattice::Fixture) {
@@ -121,38 +108,31 @@ TEST(TopologyTables_syncDomainsTableMetadataAndFallback, Lattice::Fixture) {
         {"simcluster", "acc0", "", "future", "planned", "", true},
     };
 
-    Nodes::TopologyTable table;
+    Nodes::DomainsTable table;
     REQUIRE(Nodes::syncDomainsTable(table, router.graph(), meta));
-    REQUIRE(table.rows() == 4);
+    REQUIRE(table.size() == 4);
 
-    const auto kindCol = *table.findColumn("kind");
-    const auto clusterCol = *table.findColumn("cluster");
-    const auto execCol = *table.findColumn("executors");
-    const auto statusCol = *table.findColumn("status");
-    const auto pathCol = *table.findColumn("tree_path");
-    const auto virtualCol = *table.findColumn("virtual");
+    const auto& cpuRow = domainRowOf(table, "desk.cpu0");
+    CHECK(cpuRow.kind == "cpu");
+    CHECK(cpuRow.cluster == "local");
+    CHECK(cpuRow.executors == "pool ×16 (cpu)");
+    CHECK(cpuRow.status == "host");
+    CHECK(cpuRow.treePath == "/Nodes:Nodes/Node:desk/CpuDevice:cpu0");
+    CHECK(!cpuRow.isVirtual);
 
-    const size_t cpuRow = domainRowOf(table, "desk.cpu0");
-    CHECK(table.cell(kindCol, cpuRow).get<std::string>() == "cpu");
-    CHECK(table.cell(clusterCol, cpuRow).get<std::string>() == "local");
-    CHECK(table.cell(execCol, cpuRow).get<std::string>() == "pool ×16 (cpu)");
-    CHECK(table.cell(statusCol, cpuRow).get<std::string>() == "host");
-    CHECK(table.cell(pathCol, cpuRow).get<std::string>() == "/Nodes:Nodes/Node:desk/CpuDevice:cpu0");
-    CHECK(!table.cell(virtualCol, cpuRow).get<bool>());
+    const auto& gpuRow = domainRowOf(table, "desk.gpu0");
+    CHECK(gpuRow.kind == "gpu");
+    CHECK(gpuRow.executors == "compute");
 
-    const size_t gpuRow = domainRowOf(table, "desk.gpu0");
-    CHECK(table.cell(kindCol, gpuRow).get<std::string>() == "gpu");
-    CHECK(table.cell(execCol, gpuRow).get<std::string>() == "compute");
+    const auto& laptopRow = domainRowOf(table, "laptop.cpu0");
+    CHECK(laptopRow.kind == "cpu", "kind inferred from device name");
+    CHECK(laptopRow.cluster == "remote-lan", "fallback meta by node");
+    CHECK(laptopRow.status == "ready");
+    CHECK(laptopRow.treePath == "/Nodes:Nodes/Node:laptop");
 
-    const size_t laptopRow = domainRowOf(table, "laptop.cpu0");
-    CHECK(table.cell(kindCol, laptopRow).get<std::string>() == "cpu", "kind inferred from device name");
-    CHECK(table.cell(clusterCol, laptopRow).get<std::string>() == "remote-lan", "fallback meta by node");
-    CHECK(table.cell(statusCol, laptopRow).get<std::string>() == "ready");
-    CHECK(table.cell(pathCol, laptopRow).get<std::string>() == "/Nodes:Nodes/Node:laptop");
-
-    const size_t virtualRow = domainRowOf(table, "simcluster.acc0");
-    CHECK(table.cell(kindCol, virtualRow).get<std::string>() == "gpu", "non-cpu name defaults to gpu");
-    CHECK(table.cell(virtualCol, virtualRow).get<bool>());
+    const auto& virtualRow = domainRowOf(table, "simcluster.acc0");
+    CHECK(virtualRow.kind == "gpu", "non-cpu name defaults to gpu");
+    CHECK(virtualRow.isVirtual);
 }
 
 TEST(TopologyTables_readOnlyAndBinaryWindow, Lattice::Fixture) {
@@ -161,62 +141,76 @@ TEST(TopologyTables_readOnlyAndBinaryWindow, Lattice::Fixture) {
     const auto gpu = graph.domain({"desk", "gpu0"});
     graph.edge(cpu, gpu, {.latency = std::chrono::microseconds{8}, .bandwidth = 16e9, .transport = "pcie"});
 
-    Nodes::TopologyTable table;
+    Lattice::Context runtime;
+    const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Topo");
+    auto links = Lattice::NodeBuild{rootId, runtime.nodes}.emplace<Nodes::LinksTable>("links");
+    const Lattice::ExportId linksId = links.table("links", &Nodes::LinksTable::rows)
+                                          .stamp(&Nodes::LinksTable::stamp)
+                                          .column("from", &Nodes::LinkRow::from)
+                                          .column("to", &Nodes::LinkRow::to)
+                                          .column("transport", &Nodes::LinkRow::transport)
+                                          .column("duplex", &Nodes::LinkRow::duplex)
+                                          .column("observed", &Nodes::LinkRow::observed)
+                                          .column("spec_gbps", &Nodes::LinkRow::specGbps)
+                                          .column("spec_us", &Nodes::LinkRow::specUs)
+                                          .column("bench_gbps", &Nodes::LinkRow::benchGbps)
+                                          .column("bench_us", &Nodes::LinkRow::benchUs)
+                                          .column("usable", &Nodes::LinkRow::usable)
+                                          .column("resources", &Nodes::LinkRow::resources);
+    Lattice::ExportsView view{runtime.nodes};
+    Lattice::Table& projected = *view.table(linksId);
+
     // Verify 0-row binary window produces valid 8-byte aligned output before first sync.
     {
-        Lattice::BasicTable empty;
-        empty.addColumn<std::string>("from");
-        empty.addColumn<double>("spec_gbps");
-        empty.addColumn<bool>("usable");
-        REQUIRE(table.replace(std::move(empty)));
         std::vector<std::byte> bytes;
         uint64_t stamp = 0;
-        REQUIRE(table.readBinaryWindow({.firstRow = 0, .rowCount = 16}, bytes, stamp));
+        REQUIRE(projected.readBinaryWindow({.firstRow = 0, .rowCount = 16}, bytes, stamp));
         REQUIRE(!bytes.empty() && (bytes.size() % 8 == 0));
         CHECK(readScalar<uint32_t>(bytes, 8) == 0u, "rowCount is 0");
     }
 
-    REQUIRE(Nodes::syncLinksTable(table, graph));
-    const uint64_t stampAfterFirst = table.stamp();
-    CHECK(!Nodes::syncLinksTable(table, graph), "identical table keeps stamp unchanged");
-    CHECK(table.stamp() == stampAfterFirst);
+    REQUIRE(Nodes::syncLinksTable(*links, graph));
+    const uint64_t stampAfterFirst = links->stamp();
+    CHECK(!Nodes::syncLinksTable(*links, graph), "identical table keeps stamp unchanged");
+    CHECK(links->stamp() == stampAfterFirst);
 
-    for (size_t c = 0; c < table.columns(); ++c) CHECK(!table.columnEditable(c), "read-only columns");
+    for (size_t c = 0; c < projected.columns(); ++c) CHECK(!projected.columnEditable(c), "read-only columns");
     bool threwSet = false;
     try {
-        table.set(0, 0, Lattice::Value{std::string{"other"}});
+        projected.set(0, 0, Lattice::Value{std::string{"other"}});
     } catch (const Lattice::ExceptionBase&) { threwSet = true; }
     CHECK(threwSet, "set rejects writes");
 
     bool threwResize = false;
     try {
-        table.resize(0);
+        projected.resize(0);
     } catch (const Lattice::ExceptionBase&) { threwResize = true; }
     CHECK(threwResize, "resize rejects writes");
 
     std::vector<std::byte> payload;
     uint64_t streamStamp = 0;
-    REQUIRE(table.readBinaryWindow({.firstRow = 0, .rowCount = 10}, payload, streamStamp));
-    REQUIRE(streamStamp == table.stamp());
+    REQUIRE(projected.readBinaryWindow({.firstRow = 0, .rowCount = 10}, payload, streamStamp));
+    REQUIRE(streamStamp == links->stamp());
     REQUIRE(payload.size() >= 40 && payload.size() % 8 == 0);
     CHECK(readScalar<uint32_t>(payload, 0) == 1u, "totalRows");
     CHECK(readScalar<uint32_t>(payload, 4) == 0u, "firstRow");
     CHECK(readScalar<uint32_t>(payload, 8) == 1u, "rowCount");
-    CHECK(readScalar<uint32_t>(payload, 12) == uint32_t(table.columns()), "totalCols");
+    CHECK(readScalar<uint32_t>(payload, 12) == uint32_t(projected.columns()), "totalCols");
     CHECK(readScalar<uint32_t>(payload, 16) == 0u, "firstCol");
-    CHECK(readScalar<uint32_t>(payload, 20) == uint32_t(table.columns()), "colCount");
+    CHECK(readScalar<uint32_t>(payload, 20) == uint32_t(projected.columns()), "colCount");
     CHECK(payload[24] == std::byte(Lattice::BinaryColumnType::Utf8));
     CHECK(payload[29] == std::byte(Lattice::BinaryColumnType::F64));
     CHECK(payload[33] == std::byte(Lattice::BinaryColumnType::Bool));
 
     // Repeated poll with matching stamp clears payload.
-    REQUIRE(table.readBinaryWindow({.firstRow = 0, .rowCount = 10}, payload, streamStamp));
+    REQUIRE(projected.readBinaryWindow({.firstRow = 0, .rowCount = 10}, payload, streamStamp));
     CHECK(payload.empty());
 
     // Changing graph advances stamp.
     graph.setMeasured(graph.edges().front(), {std::chrono::microseconds{12}, 10e9, std::nullopt});
-    REQUIRE(Nodes::syncLinksTable(table, graph));
-    CHECK(table.stamp() > stampAfterFirst);
+    REQUIRE(Nodes::syncLinksTable(*links, graph));
+    CHECK(links->stamp() > stampAfterFirst);
+    runtime.nodes.ops.destroyBranch(rootId);
 }
 
 TEST(TopologyTables_virtualTopologyAppliesRoutesAndForgetsCleanly, Lattice::Fixture) {
@@ -313,23 +307,23 @@ TEST(TopologyTables_virtualTopologyAppliesRoutesAndForgetsCleanly, Lattice::Fixt
     };
     meta.insert(meta.end(), parsed.meta.begin(), parsed.meta.end());
 
-    Nodes::TopologyTable domainsTable;
-    Nodes::TopologyTable linksTable;
+    Nodes::DomainsTable domainsTable;
+    Nodes::LinksTable linksTable;
     REQUIRE(Nodes::syncDomainsTable(domainsTable, router.graph(), meta));
     REQUIRE(Nodes::syncLinksTable(linksTable, router.graph(), extraResources));
-    CHECK(domainsTable.rows() == 10);
+    CHECK(domainsTable.size() == 10);
 
-    const size_t gpuRow = domainRowOf(domainsTable, "server-a.gpu0");
-    CHECK(domainsTable.cell(*domainsTable.findColumn("cluster"), gpuRow).get<std::string>() == "rack-a");
-    CHECK(domainsTable.cell(*domainsTable.findColumn("virtual"), gpuRow).get<bool>());
+    const auto& gpuRow = domainRowOf(domainsTable, "server-a.gpu0");
+    CHECK(gpuRow.cluster == "rack-a");
+    CHECK(gpuRow.isVirtual);
 
-    const size_t wifiRow = rowOf(linksTable, "server-a.cpu0", "edge-b.cpu0");
-    CHECK(linksTable.cell(*linksTable.findColumn("duplex"), wifiRow).get<std::string>() == "dependent");
-    CHECK(linksTable.cell(*linksTable.findColumn("resources"), wifiRow).get<std::string>() == "lab/wifi");
+    const auto& wifiRow = rowOf(linksTable, "server-a.cpu0", "edge-b.cpu0");
+    CHECK(wifiRow.duplex == "dependent");
+    CHECK(wifiRow.resources == "lab/wifi");
 
-    const size_t telemetryRow = rowOf(linksTable, "server-a.cpu1", "edge-b.cpu0");
-    CHECK(linksTable.cell(*linksTable.findColumn("duplex"), telemetryRow).get<std::string>() == "one-way");
-    CHECK(!linksTable.cell(*linksTable.findColumn("usable"), telemetryRow).get<bool>());
+    const auto& telemetryRow = rowOf(linksTable, "server-a.cpu1", "edge-b.cpu0");
+    CHECK(telemetryRow.duplex == "one-way");
+    CHECK(!telemetryRow.usable);
 
     const auto route = router.graph().route(*router.graph().find({"server-a", "gpu0"}),
                                             *router.graph().find({"edge-b", "gpu0"}), 64ull << 20);

@@ -40,15 +40,29 @@ extern "C" void provide(Lattice::PackageBuild& pkg) {
 extern "C" void compose(Lattice::NodeBuild root) {
     root.addSlot<Scheduler::PolicyAPI>("policy");
 
-    auto programsTable = root.emplace<Scheduler::ProgramsTable, Lattice::Table>("programs");
-    programsTable.table();
-
-    auto modelTable = root.emplace<Scheduler::ModelTable, Lattice::Table>("model");
-    modelTable.table();
-
-    auto manager = root.construct<Scheduler::Manager>(programsTable, modelTable);
+    auto manager = root.construct<Scheduler::Manager>();
     manager.onMaintain(&Scheduler::Manager::maintain);
     manager.onRetire(&Scheduler::Manager::close);
+
+    manager.table("programs", &Scheduler::Manager::programsEntriesUnlocked)
+        .lock(&Scheduler::Manager::programsLock)
+        .stamp(&Scheduler::Manager::programsStampUnlocked)
+        .column("program", &Scheduler::ProgramRow::program)
+        .column("phase", &Scheduler::ProgramRow::phase)
+        .column("placement", &Scheduler::ProgramRow::placement)
+        .column("predicted_us", &Scheduler::ProgramRow::predictedUs)
+        .column("actual_us", &Scheduler::ProgramRow::actualUs)
+        .column("replans", &Scheduler::ProgramRow::replans);
+
+    manager.table("model", &Scheduler::Manager::modelEntriesUnlocked)
+        .lock(&Scheduler::Manager::modelLock)
+        .stamp(&Scheduler::Manager::modelStampUnlocked)
+        .column("program", &Scheduler::ModelRow::program)
+        .column("stage", &Scheduler::ModelRow::stage)
+        .column("device", &Scheduler::ModelRow::device)
+        .column("rows", &Scheduler::ModelRow::rows)
+        .column("us", &Scheduler::ModelRow::us)
+        .column("samples", &Scheduler::ModelRow::samples);
 
     manager
         .param("programs_count",

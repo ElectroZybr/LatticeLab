@@ -335,15 +335,14 @@ TEST(Protocol_BatchMutationGroup, Lattice::Fixture) {
 TEST(Protocol_TableRowsAndSetCell, Lattice::Fixture) {
     Lattice::Context runtime;
     const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
-    Lattice::NodeId tableId = Lattice::InvalidNodeId;
+    Lattice::ExportId tableId = Lattice::InvalidExportId;
     {
         Lattice::NodeBuild root{rootId, runtime.nodes};
         auto table = root.emplace<Lattice::BasicTable>("atoms");
         table.ref()->addColumn<std::string>("name");
         table.ref()->addColumn<double>("mass");
         table.ref()->addRows(2);
-        table.table();
-        tableId = table.id();
+        tableId = table.table("rows");
     }
 
     Wgui::Protocol protocol(makeWguiRuntime(runtime.nodes, rootId), rootId);
@@ -410,14 +409,13 @@ TEST(Protocol_TableBinaryStream, Lattice::Fixture) {
 
     Lattice::Context runtime;
     const auto rootId = runtime.nodes.factory.folder(Lattice::InvalidNodeId, "Root");
-    Lattice::NodeId tableNode = Lattice::InvalidNodeId;
+    Lattice::ExportId tableId = Lattice::InvalidExportId;
     LiveTable* liveTable = nullptr;
     {
         Lattice::NodeBuild root{rootId, runtime.nodes};
         auto node = root.emplace<LiveTable>("live");
         liveTable = node.ref().get();
-        node.table();
-        tableNode = node.id();
+        tableId = node.table("samples");
     }
 
     Wgui::Protocol protocol(makeWguiRuntime(runtime.nodes, rootId), rootId);
@@ -428,7 +426,7 @@ TEST(Protocol_TableBinaryStream, Lattice::Fixture) {
     const auto openReply = sendReq(protocol, peer, 2,
                                    {{"op", "channelOpen"},
                                     {"kind", "data"},
-                                    {"node", tableNode},
+                                    {"table", tableId},
                                     {"params", {{"first", 1}, {"count", 2}}},
                                     {"hz", 60}});
     REQUIRE(openReply.at("ok").get<bool>());

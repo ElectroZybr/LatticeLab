@@ -1,10 +1,22 @@
 #include <lattice-test/Tests.hpp>
+#include <data/Cpu.hpp>
 #include <data/Tensor.hpp>
+#include <transfercpu/Domain.hpp>
+
 #include <array>
 #include <numeric>
 #include <vector>
 
 namespace {
+
+class Inline final : public Transfer::ExecutorAPI {
+public:
+    bool post(std::function<void()> task) override {
+        task();
+        return true;
+    }
+};
+
 template<class F>
 bool rejects(F&& action) {
     try {
@@ -33,16 +45,25 @@ TEST(Data_tensor_slices_keep_strides, Lattice::Fixture) {
 }
 
 TEST(Data_tensor_resource_and_delivered_shape, Lattice::Fixture) {
-    Transfer::Cpu::Provider host{{1}};
-    Data::Tensor<float, 2> tensor{{61, 1}, host, {3, 2}};
-    auto write = tensor.write();
-    auto view = write->view();
+    Inline executor;
+    Transfer::Cpu::Domain host{{1}, executor};
+    Data::Tensor<float, 2> tensor{Transfer::DatasetId{61, 1}, {3, 2}};
+    auto write = tensor.write(host);
+    auto view = Data::Cpu::write<float, 2>(*write, tensor.shape());
     for (size_t i = 0; i < 3; ++i)
         for (size_t j = 0; j < 2; ++j) view(i, j) = float(10 * i + j);
-    auto snapshot = write->publish();
-    REQUIRE(tensor.read()->view()(2, 1) == 21.f);
-    Data::Tensor<float, 2>::Read delivered{snapshot.read(), {2, 3}};
-    REQUIRE(delivered.view()(1, 0) == 11.f, "the reader's shape interprets the same elements");
-    REQUIRE(rejects([&] { Data::Tensor<float, 2>::Read{snapshot.read(), {4, 2}}; }), "a shape of another size");
+    auto snapshot = tensor.publish(std::move(*write));
+    REQUIRE((Data::Cpu::read<float, 2>(*tensor.read(), tensor.shape())(2, 1) == 21.f));
+    REQUIRE((Data::Cpu::read<float, 2>(snapshot.read(), {2, 3})(1, 0) == 11.f),
+            "the reader's shape interprets the same elements");
+    REQUIRE(rejects([&] { (void)Data::Cpu::read<float, 2>(snapshot.read(), {4, 2}); }), "a shape of another size");
+
+    tensor.relayout({4, 2});
+    REQUIRE((tensor.shape() == std::array<size_t, 2>{4, 2} && tensor.size() == 8));
+    auto resized = tensor.write(host);
+    REQUIRE((Data::Cpu::write<float, 2>(*resized, tensor.shape()).size() == 8));
+    tensor.publish(std::move(*resized));
+    tensor.close();
 }
-}
+
+} // namespace

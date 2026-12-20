@@ -11,17 +11,33 @@ Completion Delivery::completion() const { return resident_ ? resident_->produced
 ReadLease Delivery::read() const { return resident_ ? resident_->read() : moving_->read(); }
 
 Versions::Versions(DatasetId dataset, Layout layout, PoolLimits limits)
-    : layout_(layout), limits_(limits), source_(dataset) {}
+    : layout_(layout), limits_(limits), source_(dataset, 64, limits.buffers) {}
 
 Versions::~Versions() { close(); }
 
-std::optional<WriteLease> Versions::write(DomainAPI& domain) {
+Versions::Writer& Versions::writer(DomainAPI& domain) {
     const auto id = domain.provider().domain();
-    auto found = std::ranges::find_if(writers_, [id](const Writer& w) { return w.domain->provider().domain() == id; });
-    if (found == writers_.end())
-        found = writers_.insert(writers_.end(),
-                                {&domain, std::make_unique<BufferPool>(domain.provider(), layout_, limits_)});
-    return found->pool->acquire();
+    for (auto& entry : writers_)
+        if (entry.domain->provider().domain() == id) return entry;
+    return writers_.emplace_back(&domain, std::make_unique<BufferPool>(domain.provider(), layout_, limits_));
+}
+
+std::optional<WriteLease> Versions::write(DomainAPI& domain) {
+    if (source_.isClosed()) return {};
+    auto& pool = *writer(domain).pool;
+    if (auto lease = pool.acquire()) return lease;
+    if (source_.retireLatest())
+        if (auto lease = pool.acquire()) return lease;
+    return {};
+}
+
+Completion Versions::whenWritable(DomainAPI& domain) { return writer(domain).pool->available(); }
+
+PoolStats Versions::poolStats(DomainAPI& domain) const {
+    const auto id = domain.provider().domain();
+    for (const auto& entry : writers_)
+        if (entry.domain->provider().domain() == id) return entry.pool->stats();
+    return {};
 }
 
 Snapshot Versions::publish(WriteLease write, Completion produced) {
@@ -112,6 +128,7 @@ void Versions::close() {
         cached_.clear();
     }
     for (auto& reader : readers_) reader.link->close();
+    for (auto& entry : writers_) entry.pool->close();
     source_.close();
 }
 

@@ -194,14 +194,22 @@ Value Inspector::node(Lattice::NodeId id) const {
     if (!tree_.contains(id)) throw failure("NotFound", std::format("No node #{}", id));
     const auto info = tree_.info(id);
     Array exports;
-    for (const auto exportId : exports_.owned(id)) exports.push_back(describe(exportId));
+    Array tables;
+    for (const auto exportId : exports_.owned(id)) {
+        if (exports_.kind(exportId) == Lattice::ExportKind::Table) {
+            if (auto description = describeTable(exportId); !isNull(description))
+                tables.push_back(std::move(description));
+        } else {
+            exports.push_back(describe(exportId));
+        }
+    }
     Object result{{"id", Value{static_cast<int64_t>(id)}},
                   {"path", Value{tree_.path(id)}},
                   {"name", Value{info.name}},
                   {"type", Value{std::string(info.type)}},
                   {"implementation", Value{std::string(info.implementation)}},
                   {"exports", Value{std::move(exports)}}};
-    if (auto description = table(id); !isNull(description)) result.emplace("table", std::move(description));
+    if (!tables.empty()) result.emplace("tables", Value{std::move(tables)});
     return Value{std::move(result)};
 }
 
@@ -252,8 +260,8 @@ Value Inspector::describeUnit(uint16_t id) const {
                         {"prefixes", Value{Array{}}}}};
 }
 
-Value Inspector::table(Lattice::NodeId id) const {
-    if (!exports_.hasTable(id)) return {};
+Value Inspector::describeTable(Lattice::ExportId id) const {
+    if (exports_.owner(id) == Lattice::InvalidNodeId || exports_.kind(id) != Lattice::ExportKind::Table) return {};
     try {
         const auto info = exports_.tableColumns(id);
         Array described;
@@ -267,22 +275,22 @@ Value Inspector::table(Lattice::NodeId id) const {
             described.push_back(Value{std::move(obj)});
         }
         const auto* tbl = exports_.table(id);
-        return Value{Object{{"columns", Value{std::move(described)}},
+        return Value{Object{{"id", Value{static_cast<int64_t>(id)}},
+                            {"name", Value{std::string(exports_.name(id))}},
+                            {"columns", Value{std::move(described)}},
                             {"canAddRow", Value{tbl && tbl->canAddRow()}},
-                            {"canRemoveRow", Value{tbl && tbl->canRemoveRow()}},
-                            {"actions", Value{Array{}}}}};
+                            {"canRemoveRow", Value{tbl && tbl->canRemoveRow()}}}};
     } catch (const std::exception&) {
-        return {}; // a table that cannot describe itself now is shown by its exports alone
+        return {}; // a table that cannot describe itself now is omitted
     }
 }
 
-Value Inspector::rows(Lattice::NodeId id, int64_t first, int64_t count) const {
-    if (!tree_.contains(id)) throw failure("NotFound", std::format("No node #{}", id));
-    if (!exports_.hasTable(id)) throw failure("Type", "Not a table");
+Value Inspector::rows(Lattice::ExportId id, int64_t first, int64_t count) const {
+    if (exports_.owner(id) == Lattice::InvalidNodeId) throw failure("NotFound", std::format("No export #{}", id));
+    if (exports_.kind(id) != Lattice::ExportKind::Table) throw failure("Type", "Not a table");
     const size_t beginRow = static_cast<size_t>(std::max<int64_t>(0, first));
-    const auto window =
-        exports_.readTableRows(id, Lattice::TableWindow{.firstRow = beginRow,
-                                                        .rowCount = static_cast<size_t>(std::max<int64_t>(0, count))});
+    const auto window = exports_.readTableRows(
+        id, Lattice::TableWindow{.firstRow = beginRow, .rowCount = static_cast<size_t>(std::max<int64_t>(0, count))});
     Object result{{"total", Value{static_cast<int64_t>(window.totalRows)}},
                   {"first", Value{static_cast<int64_t>(std::min(beginRow, window.totalRows))}},
                   {"rows", Value{window.rows}}};
@@ -295,9 +303,9 @@ Value Inspector::rows(Lattice::NodeId id, int64_t first, int64_t count) const {
     return Value{std::move(result)};
 }
 
-void Inspector::setCell(Lattice::NodeId id, int64_t row, const std::string& column, const Value& value) const {
-    if (!tree_.contains(id)) throw failure("NotFound", std::format("No node #{}", id));
-    if (!exports_.hasTable(id)) throw failure("Type", "Not an editable table");
+void Inspector::setCell(Lattice::ExportId id, int64_t row, const std::string& column, const Value& value) const {
+    if (exports_.owner(id) == Lattice::InvalidNodeId) throw failure("NotFound", std::format("No export #{}", id));
+    if (exports_.kind(id) != Lattice::ExportKind::Table) throw failure("Type", "Not an editable table");
     if (row < 0) throw failure("Range", std::format("No row {}", row));
     // The cell's current value gives the form of the new one, as a param's value does.
     const auto cols = exports_.tableColumns(id);
@@ -319,7 +327,8 @@ void Inspector::setCell(Lattice::NodeId id, int64_t row, const std::string& colu
 std::optional<Value> Inspector::link(Lattice::ExportId id) const {
     const auto* found = exports_.link(id);
     if (!found) return std::nullopt;
-    return Value{Object{{"name", Value{found->name}}, {"broken", Value{found->target == Lattice::InvalidExportId}}}};
+    const bool broken = found->target == Lattice::InvalidExportId && found->table == Lattice::InvalidExportId;
+    return Value{Object{{"name", Value{found->name}}, {"broken", Value{broken}}}};
 }
 
 std::optional<Value> Inspector::value(Lattice::ExportId id) const { return exports_.value(id); }

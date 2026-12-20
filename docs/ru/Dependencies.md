@@ -52,7 +52,7 @@ flowchart TD
     Nodes --> Machine & Transfer & Control & Fabric & Topology & Lattice
     Nodes-cli --> Nodes & CLI
     Scheduler --> Parallel & Topology & Lattice
-    Serialization --> Data & Lattice
+    Serialization --> Lattice
     Serialization -. договорённость .-> StdIo
     WindowManager --> Actions & Lattice
     Actions --> Lattice

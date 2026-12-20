@@ -164,7 +164,8 @@ std::vector<ByteRange> Projection::placed(std::span<const ByteRange> source) con
     for (auto& range : ranges) range.offset = place(range);
     return ranges;
 }
-Source::Source(DatasetId dataset, std::size_t journalLimit) : dataset_(dataset), journal_(journalLimit) {
+Source::Source(DatasetId dataset, std::size_t journalLimit, std::size_t bufferCapacity)
+    : dataset_(dataset), journal_(journalLimit), bufferCapacityHint_(bufferCapacity) {
     if (dataset == DatasetId{}) throw Error("Zero dataset identity");
 }
 Source::Source(DatasetId dataset, StorageProviderAPI& provider, Layout layout, PoolLimits limits,
@@ -177,22 +178,25 @@ Snapshot Source::Write::publish(Changes changes, Completion produced) {
     if (lifetime_.expired()) throw Error("Write owner no longer exists");
     return source_->publish(std::move(lease_), std::move(changes), std::move(produced));
 }
-std::optional<Source::Write> Source::write() {
-    if (!pool_) throw Error("Source has no managed pool");
-    if (isClosed()) return {};
-    if (auto write = pool_->acquire()) return Write{*this, std::move(*write)};
+bool Source::retireLatest() {
     std::optional<Snapshot> retired;
     {
         std::lock_guard lock(mutex_);
         retired.swap(latest_);
     }
+    if (!retired) return false;
+    retired.reset();
+    notify();
+    return true;
+}
+std::optional<Source::Write> Source::write() {
+    if (!pool_) throw Error("Source has no managed pool");
+    if (isClosed()) return {};
+    if (auto write = pool_->acquire()) return Write{*this, std::move(*write)};
     // Withdraw source-owned caches, never externally pinned snapshots/readers.
     // The publication counter lives in head_, independently of this cache.
-    if (retired) {
-        retired.reset();
-        notify();
-    }
-    if (auto write = pool_->acquire()) return Write{*this, std::move(*write)};
+    if (retireLatest())
+        if (auto write = pool_->acquire()) return Write{*this, std::move(*write)};
     return {};
 }
 Completion Source::whenWritable() const {
@@ -203,7 +207,7 @@ PoolStats Source::poolStats() const {
     if (!pool_) throw Error("Source has no managed pool");
     return pool_->stats();
 }
-std::size_t Source::bufferCapacity() const { return pool_ ? pool_->capacity() : 0; }
+std::size_t Source::bufferCapacity() const { return pool_ ? pool_->capacity() : bufferCapacityHint_; }
 Subscription Source::subscribe(std::function<void()> changed) {
     if (!changed) throw Error("Empty source callback");
     auto observer = std::make_shared<Async::Observer>();

@@ -269,11 +269,12 @@ TEST(Parallel_placement_and_program_tables, Lattice::Fixture) {
 
     Parallel::PlacementTable placement{{"cpu0", "gpu0"}};
     const uint64_t v0 = placement.version();
-    REQUIRE((placement.rows() == 1 && placement.columns() == 3 && placement.cell(0, 0).get<std::string>() == "*" &&
-             placement.cell(1, 0).get<std::string>() == "*" && placement.cell(2, 0).get<std::string>() == "cpu0"));
+    const uint64_t s0 = placement.stamp();
+    const auto initial = placement.rules();
+    REQUIRE((initial.size() == 1 && initial[0].stage == "*" && initial[0].parts == "*" && initial[0].device == "cpu0"));
 
     placement.addRule({"lj", "0..1", "gpu0"});
-    REQUIRE((placement.version() > v0));
+    REQUIRE((placement.version() > v0 && placement.stamp() > s0));
     const auto rules = placement.rules();
     REQUIRE((Parallel::resolvePlacement(rules, "predict", 0) == "cpu0"));
     REQUIRE((Parallel::resolvePlacement(rules, "lj", 0) == "gpu0"));
@@ -282,20 +283,15 @@ TEST(Parallel_placement_and_program_tables, Lattice::Fixture) {
 
     bool rejectedRange = false;
     try {
-        placement.set(1, 1, Lattice::Value{std::string("3..1")});
+        placement.setParts(1, "3..1");
     } catch (const std::exception&) { rejectedRange = true; }
     REQUIRE((rejectedRange), "PlacementTable rejects inverted range");
 
     bool rejectedDevice = false;
     try {
-        placement.set(2, 1, Lattice::Value{std::string("tpu9")});
+        placement.setDevice(1, "tpu9");
     } catch (const std::exception&) { rejectedDevice = true; }
     REQUIRE((rejectedDevice), "PlacementTable rejects unknown device");
-
-    std::vector<std::byte> bin;
-    uint64_t pStamp = 0;
-    REQUIRE((placement.readBinaryWindow({.firstRow = 0, .rowCount = 10}, bin, pStamp) && !bin.empty() && pStamp != 0));
-    REQUIRE((placement.readBinaryWindow({.firstRow = 0, .rowCount = 10}, bin, pStamp) && bin.empty()));
 
     const std::vector<Parallel::StageBuildSpec> specs{
         {.name = "predict",
@@ -306,24 +302,15 @@ TEST(Parallel_placement_and_program_tables, Lattice::Fixture) {
     };
     const auto prog = Parallel::build(specs, 1);
     Parallel::ProgramTable progTable;
-    REQUIRE((progTable.columns() == 9 && !progTable.columnEditable(0)));
-    bool roThrew = false;
-    try {
-        progTable.resize(1);
-    } catch (const std::exception&) { roThrew = true; }
-    REQUIRE((roThrew), "ProgramTable refuses resize");
+    const uint64_t pt0 = progTable.stamp();
 
     const std::vector<std::string> stageNames{"predict", "lj", "publish"};
     const std::vector<std::string> devNames{"cpu0", "gpu0"};
     const std::vector<double> timings(prog.instructions.size(), 12.5);
     progTable.update(prog, stageNames, devNames, timings);
-    REQUIRE((progTable.rows() == prog.instructions.size()));
-    REQUIRE((progTable.cell(1, 1).get<std::string>() == "copy" &&
-             progTable.cell(4, 1).get<std::string>() == "cpu0 -> gpu0" && progTable.cell(8, 1).get<double>() == 12.5));
-
-    uint64_t tStamp = 0;
-    REQUIRE((progTable.readBinaryWindow({.firstRow = 0, .rowCount = 100}, bin, tStamp) && !bin.empty() && tStamp != 0));
-    REQUIRE((progTable.readBinaryWindow({.firstRow = 0, .rowCount = 100}, bin, tStamp) && bin.empty()));
+    const auto progRows = progTable.snapshot();
+    REQUIRE((progTable.stamp() > pt0 && progRows.size() == prog.instructions.size()));
+    REQUIRE((progRows[1].kind == "copy" && progRows[1].device == "cpu0 -> gpu0" && progRows[1].us == 12.5));
 
     // Contiguous ranges in `inputs` and `after` collapse to `A..B`; non-contiguous stay comma-separated.
     const std::vector<Parallel::StageBuildSpec> rangeSpecs{
@@ -340,10 +327,10 @@ TEST(Parallel_placement_and_program_tables, Lattice::Fixture) {
     const std::vector<std::string> rangeStages{"predict", "lj", "publish"};
     const std::vector<std::string> rangeDevs{"cpu0"};
     rangeTable.update(rangeProg, rangeStages, rangeDevs);
-    REQUIRE((rangeTable.cell(5, 4).get<std::string>() == "Pos(p0..3@0..3)" &&
-             rangeTable.cell(7, 4).get<std::string>() == "0..3"),
+    const auto rangeRows = rangeTable.snapshot();
+    REQUIRE((rangeRows[4].inputs == "Pos(p0..3@0..3)" && rangeRows[4].after == "0..3"),
             "contiguous Reach::All inputs and dependencies collapse into ranges");
-    REQUIRE((rangeTable.cell(7, 8).get<std::string>() == "0..7"), "barrier dependencies collapse into a single range");
+    REQUIRE((rangeRows[8].after == "0..7"), "barrier dependencies collapse into a single range");
 
     Parallel::Program gapProg;
     gapProg.parts = 4;
@@ -355,8 +342,8 @@ TEST(Parallel_placement_and_program_tables, Lattice::Fixture) {
                                     .after = {0, 1, 2, 5, 7, 8}});
     const std::vector<std::string> gapStages{"gap"};
     rangeTable.update(gapProg, gapStages, rangeDevs);
-    REQUIRE((rangeTable.cell(5, 0).get<std::string>() == "Pos(p0..1@0..1), Pos(p3@5)" &&
-             rangeTable.cell(7, 0).get<std::string>() == "0..2, 5, 7..8"),
+    const auto gapRows = rangeTable.snapshot();
+    REQUIRE((gapRows[0].inputs == "Pos(p0..1@0..1), Pos(p3@5)" && gapRows[0].after == "0..2, 5, 7..8"),
             "non-contiguous runs stay comma-separated");
 }
 
@@ -410,6 +397,7 @@ TEST(Parallel_build_supports_resident_sets_active_parts_and_publish_kind, Lattic
     Parallel::ProgramTable table;
     table.update(splitProg, stageNames, devNames);
     const auto rowIdx = static_cast<size_t>(std::distance(splitProg.instructions.begin(), pubIt));
-    REQUIRE(table.cell(1, rowIdx).get<std::string>() == "publish");
-    REQUIRE(table.cell(4, rowIdx).get<std::string>() == "any");
+    const auto rows = table.snapshot();
+    REQUIRE(rows[rowIdx].kind == "publish");
+    REQUIRE(rows[rowIdx].device == "any");
 }

@@ -1,10 +1,10 @@
 import { computed, nextTick, ref, watch, type ComputedRef, type Ref, type ShallowRef } from "vue";
-import type { LatticeValue, NodeId } from "../../../packages/lattice-sdk/src/index.ts";
+import type { ExportId, LatticeValue } from "../../../packages/lattice-sdk/src/index.ts";
 import { hitTestCell } from "./geometry.ts";
 import type { ActiveOverlay, CellCoord, ColumnLayout, TableColumn } from "./types.ts";
 
 export interface TableInteractionOptions {
-  nodeId: ComputedRef<NodeId | null>;
+  tableId: ComputedRef<ExportId | null>;
   body: Ref<HTMLElement | null>;
   columns: ComputedRef<TableColumn[]>;
   types: ShallowRef<Array<string | null>>;
@@ -91,7 +91,7 @@ export function useTableInteraction(opts: TableInteractionOptions) {
   }
 
   function startGesture(row: number, col: number): void {
-    if (!editGesture) editGesture = `g:table:${opts.nodeId.value ?? 0}:${++gestureSeq}`;
+    if (!editGesture) editGesture = `g:table:${opts.tableId.value ?? 0}:${++gestureSeq}`;
     gestureCell.value = { row, col };
   }
 

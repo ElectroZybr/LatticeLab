@@ -59,7 +59,7 @@ auto composeChannel(NodeBuild& node) {
     channel.param("avg", [](const Telemetry::Channel& self) { return self.series().stats().avg; });
     channel.param("rate", [](const Telemetry::Channel& self) { return self.series().stats().rate; });
 
-    channel.table(channel->series())
+    channel.table("samples", channel->series())
         .stamp(&Telemetry::TimeSeries::stamp)
         .span("x", &Telemetry::TimeSeries::rawX)
         .span("y", &Telemetry::TimeSeries::rawY);

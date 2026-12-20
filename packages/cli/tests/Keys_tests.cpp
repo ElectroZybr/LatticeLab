@@ -46,21 +46,20 @@ TEST(Keys_namesFromConfig, Lattice::Fixture) {
 TEST(Keys_bindIntentsAndTable, Lattice::Fixture) {
     KeyBindings keys;
     REQUIRE((keys.intents("Ctrl+C") == std::vector{Intent::Copy}), "Ctrl+C only copies");
-    REQUIRE((keys.rows() == IntentNames.size() && keys.columns() == 2), "fixed intent table");
+    REQUIRE((keys.count() == IntentNames.size()), "fixed intent table");
 
     const size_t deleteWordRow = size_t(Intent::DeleteWordBack);
-    REQUIRE((keys.column("verb").values<std::string>()[deleteWordRow] == "delete_word_back" &&
-             keys.column("triggers").values<std::string>()[deleteWordRow] == "Ctrl+Backspace, Ctrl+W, Alt+Backspace"),
+    REQUIRE((keys.verb(deleteWordRow) == "delete_word_back" &&
+             keys.triggers(deleteWordRow) == "Ctrl+Backspace, Ctrl+W, Alt+Backspace"),
             "columns match intent defaults");
 
     const size_t copyRow = size_t(Intent::Copy);
-    const std::string copyTriggers = "ctrl+shift+c, F5";
-    keys.write(1, copyRow, &copyTriggers, Lattice::tableType<std::string>());
+    const uint64_t s0 = keys.stamp();
+    keys.setTriggers(copyRow, "ctrl+shift+c, F5");
     REQUIRE((keys.intents("Ctrl+C").empty() && keys.intents("F5") == std::vector{Intent::Copy}),
-            "Table::write rebinds intent");
-    REQUIRE((keys.column("triggers").values<std::string>()[copyRow] == "Ctrl+Shift+C, F5"),
-            "Table::write canonicalizes triggers");
-    REQUIRE((keys.changes() == 1), "edit increments changes");
+            "setTriggers rebinds intent");
+    REQUIRE((keys.triggers(copyRow) == "Ctrl+Shift+C, F5"), "setTriggers canonicalizes triggers");
+    REQUIRE((keys.changes() == 1 && keys.stamp() > s0), "edit increments changes and stamp");
 
     keys.edit("paste", "Ctrl+P");
     keys.edit("clear", "");
@@ -69,19 +68,17 @@ TEST(Keys_bindIntentsAndTable, Lattice::Fixture) {
 
     bool refusedWrite = false;
     try {
-        const std::string bad = "Ctrl+X, Ctrl+Nope";
-        keys.write(1, size_t(Intent::Cut), &bad, Lattice::tableType<std::string>());
+        keys.setTriggers(size_t(Intent::Cut), "Ctrl+X, Ctrl+Nope");
     } catch (const std::exception&) { refusedWrite = true; }
     REQUIRE((refusedWrite && keys.intents("Ctrl+X") == std::vector{Intent::Cut} &&
-             keys.column("triggers").values<std::string>()[size_t(Intent::Cut)] == "Ctrl+X"),
-            "invalid Table::write rolls back cell and keeps binding");
+             keys.triggers(size_t(Intent::Cut)) == "Ctrl+X"),
+            "invalid setTriggers keeps existing binding");
 
-    bool refusedVerbWrite = false;
+    bool refusedVerbRow = false;
     try {
-        const std::string otherVerb = "other";
-        keys.write(0, copyRow, &otherVerb, Lattice::tableType<std::string>());
-    } catch (const std::exception&) { refusedVerbWrite = true; }
-    REQUIRE((refusedVerbWrite), "verb column is read-only");
+        keys.setTriggers(keys.count(), "F1");
+    } catch (const std::exception&) { refusedVerbRow = true; }
+    REQUIRE((refusedVerbRow), "out-of-range row is rejected");
 }
 
 TEST(Keys_presetRoundTrip, Lattice::Fixture) {

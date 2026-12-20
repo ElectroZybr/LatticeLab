@@ -1,7 +1,7 @@
 import { nextTick, ref, shallowRef, watch, type ComputedRef, type Ref } from "vue";
 import {
   decodeTableColumns, readTableCell,
-  type BinaryTableColumns, type DataStreamHandle, type LatticeValue, type NodeId,
+  type BinaryTableColumns, type DataStreamHandle, type ExportId, type LatticeValue,
 } from "../../../packages/lattice-sdk/src/index.ts";
 import { client } from "../../client.js";
 import { messageOf } from "../mirror.ts";
@@ -10,7 +10,7 @@ import { uiTypeForBinary, type TableColumn, type TableDescriptor, type TableErro
 const PollMs = 400;
 
 export interface TableStreamOptions {
-  nodeId: ComputedRef<NodeId | null>;
+  tableId: ComputedRef<ExportId | null>;
   columns: ComputedRef<TableColumn[]>;
   tableDesc: ComputedRef<TableDescriptor | null>;
   overrides: () => TableOverrides | undefined;
@@ -81,7 +81,7 @@ export function useTableStream(opts: TableStreamOptions) {
   }
 
   async function load(): Promise<void> {
-    const id = opts.nodeId.value;
+    const id = opts.tableId.value;
     if (id === null) return;
     updateRange();
     const request = ++latest;
@@ -164,27 +164,27 @@ export function useTableStream(opts: TableStreamOptions) {
     streamSupported = true;
     latestBinary = null;
     pendingBinary = null;
-    const targetNode = opts.nodeId.value;
-    if (targetNode === null) return;
+    const targetTable = opts.tableId.value;
+    if (targetTable === null) return;
     updateRange();
     configuredStart = start.value;
     configuredCount = Math.max(count.value, 1);
     stream = client.sdk.dataStream({
-      node: targetNode,
+      table: targetTable,
       params: { first: configuredStart, count: configuredCount },
       hz: opts.getHz(),
       onData: (view) => {
-        if (!alive || opts.nodeId.value !== targetNode) return;
+        if (!alive || opts.tableId.value !== targetTable) return;
         pendingBinary = view;
         if (!binaryRaf) binaryRaf = requestAnimationFrame(applyPendingBinary);
       },
-      onUnsupported: () => { if (alive && opts.nodeId.value === targetNode) startFallbackPolling(); },
-      onClosed: () => { if (alive && opts.nodeId.value === targetNode) startFallbackPolling(); },
+      onUnsupported: () => { if (alive && opts.tableId.value === targetTable) startFallbackPolling(); },
+      onClosed: () => { if (alive && opts.tableId.value === targetTable) startFallbackPolling(); },
     });
   }
 
   async function commit(row: number, column: number, value: LatticeValue, gesture?: string | null): Promise<void> {
-    const id = opts.nodeId.value;
+    const id = opts.tableId.value;
     const colName = opts.columns.value[column]?.name;
     if (id === null || !colName) return;
     try {
@@ -205,7 +205,7 @@ export function useTableStream(opts: TableStreamOptions) {
   }
 
   async function revert(row: number): Promise<void> {
-    const id = opts.nodeId.value;
+    const id = opts.tableId.value;
     const ov = opts.overrides();
     if (id === null || !ov) return;
     try {
@@ -218,7 +218,7 @@ export function useTableStream(opts: TableStreamOptions) {
     }
   }
 
-  watch(opts.nodeId, () => {
+  watch(opts.tableId, () => {
     ++latest; inFlight = false; pendingLoad = false;
     loadedStart = loadedCount = configuredStart = configuredCount = -1;
     latestBinary = null; pendingBinary = null;

@@ -1,9 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <lattice-tools/BasicTable.hpp>
-#include <lattice-tools/Exception.hpp>
-#include <lattice-tools/TableAPI.hpp>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -32,154 +29,38 @@ struct ModelRow {
     bool operator==(const ModelRow&) const = default;
 };
 
-/// Read-only таблица управляемых планировщиком программ шага и их текущего статуса/размещения.
-class ProgramsTable final : public Lattice::Table {
-    using Error = Lattice::Exception<ProgramsTable>;
-
+/// Потокобезопасное хранилище снимка строк без зависимостей от `Lattice::Table`.
+template<class Row>
+class TableStore {
 public:
-    ProgramsTable() {
-        table_.addColumn<std::string>("program");
-        table_.addColumn<std::string>("phase");
-        table_.addColumn<std::string>("placement");
-        table_.addColumn<double>("predicted_us");
-        table_.addColumn<double>("actual_us");
-        table_.addColumn<int64_t>("replans");
-    }
-
-    void update(std::vector<ProgramRow> rows) {
+    void update(std::vector<Row> rows) {
         std::lock_guard lock(mutex_);
-        if (rows == cached_) return;
-        cached_ = std::move(rows);
-        table_.resize(cached_.size());
-        auto colProg = table_.values<std::string>("program");
-        auto colPhase = table_.values<std::string>("phase");
-        auto colPlace = table_.values<std::string>("placement");
-        auto colPred = table_.values<double>("predicted_us");
-        auto colAct = table_.values<double>("actual_us");
-        auto colRepl = table_.values<int64_t>("replans");
-        for (size_t i = 0; i < cached_.size(); ++i) {
-            colProg[i] = cached_[i].program;
-            colPhase[i] = cached_[i].phase;
-            colPlace[i] = cached_[i].placement;
-            colPred[i] = cached_[i].predictedUs;
-            colAct[i] = cached_[i].actualUs;
-            colRepl[i] = cached_[i].replans;
-        }
+        if (rows == rows_) return;
+        rows_ = std::move(rows);
         ++stamp_;
     }
 
-    size_t rows() const noexcept override {
+    size_t size() const noexcept {
         std::lock_guard lock(mutex_);
-        return table_.rows();
+        return rows_.size();
     }
-    size_t columns() const noexcept override { return 6; }
-    Lattice::ColumnView column(size_t index) const override {
+
+    std::vector<Row> snapshot() const {
         std::lock_guard lock(mutex_);
-        return table_.column(index);
+        return rows_;
     }
-    bool columnReadable(size_t index) const override { return index < 6; }
-    bool columnEditable(size_t) const override { return false; }
-    Lattice::Value cell(size_t col, size_t row) const override {
-        std::lock_guard lock(mutex_);
-        return table_.cell(col, row);
-    }
-    Lattice::Array readRows(Lattice::TableWindow win) const override {
-        std::lock_guard lock(mutex_);
-        return table_.readRows(win);
-    }
-    bool readBinaryWindow(Lattice::TableWindow win, std::vector<std::byte>& out, uint64_t& stamp) const override {
-        std::lock_guard lock(mutex_);
-        if (stamp != 0 && stamp == stamp_) {
-            out.clear();
-            return true;
-        }
-        uint64_t localStamp = 0;
-        if (!table_.readBinaryWindow(win, out, localStamp)) return false;
-        stamp = stamp_;
-        return true;
-    }
-    void resize(size_t) override { throw Error("Scheduler::ProgramsTable is read-only"); }
+
+    std::unique_lock<std::mutex> lock() const { return std::unique_lock(mutex_); }
+    const std::vector<Row>& entriesUnlocked() const noexcept { return rows_; }
+    uint64_t stampUnlocked() const noexcept { return stamp_; }
 
 private:
     mutable std::mutex mutex_;
-    Lattice::BasicTable table_;
-    std::vector<ProgramRow> cached_;
+    std::vector<Row> rows_;
     uint64_t stamp_ = 1;
 };
 
-/// Read-only таблица накопленных замеров стоимости по стадиям и устройствам всех программ.
-class ModelTable final : public Lattice::Table {
-    using Error = Lattice::Exception<ModelTable>;
-
-public:
-    ModelTable() {
-        table_.addColumn<std::string>("program");
-        table_.addColumn<std::string>("stage");
-        table_.addColumn<std::string>("device");
-        table_.addColumn<int64_t>("rows");
-        table_.addColumn<double>("us");
-        table_.addColumn<int64_t>("samples");
-    }
-
-    void update(std::vector<ModelRow> rows) {
-        std::lock_guard lock(mutex_);
-        if (rows == cached_) return;
-        cached_ = std::move(rows);
-        table_.resize(cached_.size());
-        auto colProg = table_.values<std::string>("program");
-        auto colStage = table_.values<std::string>("stage");
-        auto colDev = table_.values<std::string>("device");
-        auto colRows = table_.values<int64_t>("rows");
-        auto colUs = table_.values<double>("us");
-        auto colSamp = table_.values<int64_t>("samples");
-        for (size_t i = 0; i < cached_.size(); ++i) {
-            colProg[i] = cached_[i].program;
-            colStage[i] = cached_[i].stage;
-            colDev[i] = cached_[i].device;
-            colRows[i] = cached_[i].rows;
-            colUs[i] = cached_[i].us;
-            colSamp[i] = cached_[i].samples;
-        }
-        ++stamp_;
-    }
-
-    size_t rows() const noexcept override {
-        std::lock_guard lock(mutex_);
-        return table_.rows();
-    }
-    size_t columns() const noexcept override { return 6; }
-    Lattice::ColumnView column(size_t index) const override {
-        std::lock_guard lock(mutex_);
-        return table_.column(index);
-    }
-    bool columnReadable(size_t index) const override { return index < 6; }
-    bool columnEditable(size_t) const override { return false; }
-    Lattice::Value cell(size_t col, size_t row) const override {
-        std::lock_guard lock(mutex_);
-        return table_.cell(col, row);
-    }
-    Lattice::Array readRows(Lattice::TableWindow win) const override {
-        std::lock_guard lock(mutex_);
-        return table_.readRows(win);
-    }
-    bool readBinaryWindow(Lattice::TableWindow win, std::vector<std::byte>& out, uint64_t& stamp) const override {
-        std::lock_guard lock(mutex_);
-        if (stamp != 0 && stamp == stamp_) {
-            out.clear();
-            return true;
-        }
-        uint64_t localStamp = 0;
-        if (!table_.readBinaryWindow(win, out, localStamp)) return false;
-        stamp = stamp_;
-        return true;
-    }
-    void resize(size_t) override { throw Error("Scheduler::ModelTable is read-only"); }
-
-private:
-    mutable std::mutex mutex_;
-    Lattice::BasicTable table_;
-    std::vector<ModelRow> cached_;
-    uint64_t stamp_ = 1;
-};
+using ProgramsTable = TableStore<ProgramRow>;
+using ModelTable = TableStore<ModelRow>;
 
 } // namespace Scheduler

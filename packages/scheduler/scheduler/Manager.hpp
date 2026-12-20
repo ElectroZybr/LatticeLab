@@ -53,8 +53,22 @@ public:
         Parallel::SchedulableAPI* program = nullptr;
     };
 
-    Manager(ProgramsTable& programsTable, ModelTable& modelTable)
-        : programsTable_(programsTable), modelTable_(modelTable) {}
+    Manager() noexcept = default;
+    Manager(ProgramsTable& programsTable, ModelTable& modelTable) noexcept
+        : programsTable_(&programsTable), modelTable_(&modelTable) {}
+
+    ProgramsTable& programsTable() noexcept { return *programsTable_; }
+    ModelTable& modelTable() noexcept { return *modelTable_; }
+
+    std::unique_lock<std::mutex> programsLock() const { return programsTable_->lock(); }
+    const std::vector<ProgramRow>& programsEntriesUnlocked() const noexcept {
+        return programsTable_->entriesUnlocked();
+    }
+    uint64_t programsStampUnlocked() const noexcept { return programsTable_->stampUnlocked(); }
+
+    std::unique_lock<std::mutex> modelLock() const { return modelTable_->lock(); }
+    const std::vector<ModelRow>& modelEntriesUnlocked() const noexcept { return modelTable_->entriesUnlocked(); }
+    uint64_t modelStampUnlocked() const noexcept { return modelTable_->stampUnlocked(); }
 
     void setPrograms(std::vector<ProgramRef> programs);
     void setTopology(const Topology::TopologyAPI* topology) noexcept { topology_ = topology; }
@@ -79,8 +93,10 @@ private:
         std::vector<double> lastExternalLoad;
     };
 
-    ProgramsTable& programsTable_;
-    ModelTable& modelTable_;
+    ProgramsTable ownedProgramsTable_;
+    ModelTable ownedModelTable_;
+    ProgramsTable* programsTable_ = &ownedProgramsTable_;
+    ModelTable* modelTable_ = &ownedModelTable_;
     std::vector<ProgramRef> programs_;
     const Topology::TopologyAPI* topology_ = nullptr;
     PolicyAPI* policy_ = nullptr;

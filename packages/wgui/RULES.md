@@ -12,7 +12,7 @@
 2. **`wgui` Panel SDK** (`packages/wgui/web/src/panel/`, импорт `from "wgui"`), строгий TypeScript. Возвращают реактивные объекты, подписки живут с компонентом:
    - `useNode(filter)`, `useChild(parent, filter)` — единственный подходящий узел зеркала дерева; несколько кандидатов — `error` с их путями; `useNodes(filter, parent?)` — список подходящих узлов; `useTree()` — зеркало дерева (`nodes`, `pending`, `pathOf`, `choose`);
    - `useParam<T>(node, name)` — `id`, `value`, `rules`, `error`, `set()`; `useAction(node, name)` — `ready`, `invoke()`; `useNodeExports(node, reloadKey?)` — описание и живые экспорты узла; `useChildExports(parent, filter, kind, name)` — экспорты дочерних узлов;
-   - `useTable(node, { first, count, hz })` — окно таблицы узла: `columns`, `rows`, `records`, `total`, `error`;
+   - `useTable(node, name, { first, count, hz })` — окно именованной таблицы узла: `columns`, `rows`, `records`, `total`, `error`;
    - `usePanel()` — `id`, узел `Panel`, `title` и `status` вкладки; `useSelection()` — выбранный узел;
    - `useCssTheme(root, read)` — чтение CSS-переменных темы с троттлингом и проверкой видимости; `useTerminalStream(options)` — байтовый поток терминала; `useDataStream(options)` — бинарный поток `DataStreamAPI` панели;
    - компоненты `<FrameView>`, `<ParamField>`, `<ActionButton>`, `<TableView>`, `<ChartView>` (`uPlot`), `<GraphView>` (`cytoscape`), `<NodePicker>`, `<Select>`, `<FloatingPanel>`, `<Icon>`.

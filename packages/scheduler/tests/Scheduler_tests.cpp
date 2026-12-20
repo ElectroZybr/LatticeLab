@@ -144,23 +144,24 @@ TEST(Scheduler_multiProgramLoadBalancing, Lattice::Fixture) {
         "light", devices, stages, bytes, std::vector<std::pair<double, double>>{{60.0, 40.0}});
 
     auto schedNode = nodes.factory.folder(root, "Scheduler");
-    auto programsTable = Lattice::NodeBuild{schedNode, nodes}.emplace<Scheduler::ProgramsTable>("programs");
-    auto modelTable = Lattice::NodeBuild{schedNode, nodes}.emplace<Scheduler::ModelTable>("model");
-    auto manager = Lattice::NodeBuild{schedNode, nodes}.construct<Scheduler::Manager>(programsTable, modelTable);
+    auto manager = Lattice::NodeBuild{schedNode, nodes}.construct<Scheduler::Manager>();
+    auto& programsTable = manager->programsTable();
+    auto& modelTable = manager->modelTable();
     manager->setPrograms({{heavyBuild.id(), "heavy", heavyBuild.get()}, {lightBuild.id(), "light", lightBuild.get()}});
     manager.onMaintain(&Scheduler::Manager::maintain);
     manager.onRetire(&Scheduler::Manager::close);
 
-    auto manualNode = Lattice::NodeBuild{schedNode, nodes}.emplace<Scheduler::ManualPolicy, Scheduler::PolicyAPI>("policy");
+    auto manualNode =
+        Lattice::NodeBuild{schedNode, nodes}.emplace<Scheduler::ManualPolicy, Scheduler::PolicyAPI>("policy");
     const Lattice::NodeId manualId = manualNode.id();
     manager->setPolicy(manualNode.get());
 
     heavyBuild->step();
     lightBuild->step();
     nodes.ops.maintain();
-    REQUIRE(programsTable->rows() == 2 && programsTable->cell(1, 0).get<std::string>() == "manual",
+    REQUIRE(programsTable.size() == 2 && programsTable.snapshot()[0].phase == "manual",
             "Manual mode lists both SchedulableAPI programs without detaching manual control");
-    REQUIRE(modelTable->rows() == 0);
+    REQUIRE(modelTable.size() == 0);
 
     nodes.ops.destroyBranch(manualId);
     auto heftNode = Lattice::NodeBuild{schedNode, nodes}.emplace<Scheduler::HeftPolicy, Scheduler::PolicyAPI>("policy");
@@ -180,10 +181,10 @@ TEST(Scheduler_multiProgramLoadBalancing, Lattice::Fixture) {
             "Heavier program gets gpu0");
     REQUIRE(Parallel::resolvePlacement(lightBuild->placementTable()->rules(), "compute", 0, "cpu0") == "cpu0",
             "Lighter program is offloaded to cpu0 when gpu0 is loaded by heavier program");
-    REQUIRE(programsTable->rows() == 2);
-    REQUIRE(programsTable->cell(1, 0).get<std::string>() == "active" &&
-            programsTable->cell(1, 1).get<std::string>() == "active");
-    REQUIRE(modelTable->rows() == 4, "ModelTable captures cpu0 and gpu0 cost entries for both programs");
+    const auto progSnap = programsTable.snapshot();
+    REQUIRE(progSnap.size() == 2);
+    REQUIRE(progSnap[0].phase == "active" && progSnap[1].phase == "active");
+    REQUIRE(modelTable.size() == 4, "ModelTable captures cpu0 and gpu0 cost entries for both programs");
 
     // Switching back to Manual clears observers and model table cleanly.
     nodes.ops.destroyBranch(heftId);
@@ -192,7 +193,7 @@ TEST(Scheduler_multiProgramLoadBalancing, Lattice::Fixture) {
     manager->setPolicy(manualAgain.get());
     nodes.ops.maintain();
     REQUIRE(!heavyBuild->hasObserver() && !lightBuild->hasObserver());
-    REQUIRE(modelTable->rows() == 0);
+    REQUIRE(modelTable.size() == 0);
 
     nodes.ops.destroyBranch(root);
 }
@@ -221,9 +222,8 @@ TEST(Scheduler_usesTopologyTransferCosts, Lattice::Fixture) {
         "prog", devices, stages, bytes, std::vector<std::pair<double, double>>{{10.0, 10.0}, {20.0, 15.0}});
 
     auto schedNode = nodes.factory.folder(root, "Scheduler");
-    auto programsTable = Lattice::NodeBuild{schedNode, nodes}.emplace<Scheduler::ProgramsTable>("programs");
-    auto modelTable = Lattice::NodeBuild{schedNode, nodes}.emplace<Scheduler::ModelTable>("model");
-    auto manager = Lattice::NodeBuild{schedNode, nodes}.construct<Scheduler::Manager>(programsTable, modelTable);
+    auto manager = Lattice::NodeBuild{schedNode, nodes}.construct<Scheduler::Manager>();
+    auto& programsTable = manager->programsTable();
     manager->setPrograms({{progBuild.id(), "prog", progBuild.get()}});
     manager->setTopology(topoBuild.get());
     manager.onMaintain(&Scheduler::Manager::maintain);
@@ -240,7 +240,7 @@ TEST(Scheduler_usesTopologyTransferCosts, Lattice::Fixture) {
         nodes.ops.maintain();
     }
 
-    REQUIRE(programsTable->rows() == 1 && programsTable->cell(1, 0).get<std::string>() == "active");
+    REQUIRE(programsTable.size() == 1 && programsTable.snapshot()[0].phase == "active");
     REQUIRE(Parallel::resolvePlacement(progBuild->placementTable()->rules(), "compute", 0, "cpu0") == "cpu0",
             "Scheduler reads TopologyAPI link cost and avoids expensive copy to gpu0");
 

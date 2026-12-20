@@ -1,4 +1,4 @@
-import { BinaryColumn, type ExportId, type LatticeValue, type NodeId } from "../../../packages/lattice-sdk/src/index.ts";
+import { BinaryColumn, type ExportId, type LatticeValue } from "../../../packages/lattice-sdk/src/index.ts";
 
 export interface TableColumn {
   name: string;
@@ -9,7 +9,11 @@ export interface TableColumn {
 }
 
 export interface TableDescriptor {
+  id: ExportId;
+  name: string;
   columns: TableColumn[];
+  canAddRow?: boolean;
+  canRemoveRow?: boolean;
   actions?: ExportId[] | Record<string, ExportId>;
   locked?: boolean;
   setExport?: ExportId;
@@ -17,8 +21,8 @@ export interface TableDescriptor {
 
 export interface TableOverrides {
   readonly available: boolean;
-  readonly tables: ReadonlyMap<NodeId, ReadonlyMap<number, Record<string, LatticeValue>>>;
-  revertRow(node: NodeId, row: number): Promise<void>;
+  readonly tables: ReadonlyMap<ExportId, ReadonlyMap<number, Record<string, LatticeValue>>>;
+  revertRow(table: ExportId, row: number): Promise<void>;
 }
 
 export interface ColumnLayout {

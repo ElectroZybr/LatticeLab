@@ -5,8 +5,6 @@ import { BinaryColumn, type LatticeValue, type ParamRules } from "../../../packa
 import { formatValue, hexColor } from "../../controls/format.js";
 import { useLocale } from "../../locale.js";
 import { themeVersion } from "../../theme.js";
-import { useDescription } from "../exports.ts";
-import { nodeIdOf, type NodeSource } from "../nodes.ts";
 import ParamEditor from "../param/ParamEditor.vue";
 import { computeColumnLayout, readTableTheme } from "./geometry.ts";
 import { useTableInteraction } from "./interaction.ts";
@@ -20,7 +18,7 @@ const RowHeight = 30, CanvasOverscan = 2, ColumnGap = 3;
 const EmptyRules: ParamRules = Object.freeze({});
 
 const props = withDefaults(defineProps<{
-  node: NodeSource; table?: TableDescriptor; overrides?: TableOverrides;
+  table: TableDescriptor; overrides?: TableOverrides;
   focused?: number | null; tabStop?: number | null; showHeader?: boolean;
 }>(), { showHeader: true });
 
@@ -38,12 +36,11 @@ let alive = true, drawRaf = 0;
 let renderer: TableCanvasRenderer | null = null;
 let cachedTheme: TableTheme | null = null;
 
-const nodeId = computed(() => nodeIdOf(props.node));
-const description = useDescription(() => (props.table ? null : nodeId.value));
-const tableDesc = computed<TableDescriptor | null>(() => props.table ?? description.value?.table ?? null);
-const columns = computed<TableColumn[]>(() => tableDesc.value?.columns ?? []);
-const tableLocked = computed(() => Boolean(tableDesc.value?.locked));
-const canToggleLock = computed(() => tableDesc.value?.setExport !== undefined);
+const tableDesc = computed<TableDescriptor>(() => props.table);
+const tableId = computed(() => props.table.id);
+const columns = computed<TableColumn[]>(() => tableDesc.value.columns ?? []);
+const tableLocked = computed(() => Boolean(tableDesc.value.locked));
+const canToggleLock = computed(() => tableDesc.value.setExport !== undefined);
 const cellEditable = (column: TableColumn | undefined): boolean => Boolean(column?.editable && !tableLocked.value);
 const editableFlags = computed(() => columns.value.map((col) => cellEditable(col)));
 const measurer = createTextMeasurer(probe, probeLabel);
@@ -61,7 +58,7 @@ const viewport = useTableViewport({
 });
 
 const stream = useTableStream({
-  nodeId, columns, tableDesc, overrides: () => props.overrides, body,
+  tableId, columns, tableDesc, overrides: () => props.overrides, body,
   measureRange: viewport.measureRange, invalidateOffset: viewport.invalidateOffset, getHz: viewport.getHz,
   growRows: (rows) => {
     const next = measurer.computeGrownWidths(columns.value, widths.value, stream.types.value, stream.colKinds.value, rows);
@@ -80,7 +77,7 @@ const stream = useTableStream({
   },
 });
 
-const rowOverrides = (row: number) => (row >= 0 && nodeId.value !== null ? props.overrides?.tables.get(nodeId.value)?.get(row) ?? null : null);
+const rowOverrides = (row: number) => (row >= 0 ? props.overrides?.tables.get(tableId.value)?.get(row) ?? null : null);
 const isPreview = (row: number, col: number): boolean => {
   if (row < 0 || previewRow.value !== row) return false;
   const map = rowOverrides(row), name = columns.value[col]?.name;
@@ -117,14 +114,14 @@ const columnLayout = computed(() => computeColumnLayout(
 ));
 
 const ui = useTableInteraction({
-  nodeId, body, columns, types: stream.types, total: stream.total, columnLayout, rowHeight: RowHeight,
+  tableId, body, columns, types: stream.types, total: stream.total, columnLayout, rowHeight: RowHeight,
   focused: () => props.focused, tabStop: () => props.tabStop, cellEditable, hasRowData: stream.hasRowData,
   cellValue, isColorColumn, commit: stream.commit, scheduleDraw,
 });
 
 const visibleOverriddenRows = computed(() => {
-  if (!props.overrides?.available || stream.total.value <= 0 || nodeId.value === null) return [];
-  const tableMap = props.overrides.tables.get(nodeId.value);
+  if (!props.overrides?.available || stream.total.value <= 0) return [];
+  const tableMap = props.overrides.tables.get(tableId.value);
   if (!tableMap?.size) return [];
   const from = stream.start.value, to = Math.min(stream.total.value - 1, from + stream.count.value);
   return [...tableMap.keys()].filter((row) => row >= from && row <= to);
@@ -170,7 +167,7 @@ onBeforeUnmount(() => { alive = false; if (drawRaf) cancelAnimationFrame(drawRaf
 <template>
   <section class="wgui-panel-section wgui-table inspector-table">
     <div v-if="showHeader" class="table-section-head">
-      <h4>{{ t("section.table", { count: stream.total.value }) }}</h4>
+      <h4>{{ tableDesc.name ? `${tableDesc.name} (${stream.total.value})` : t("section.table", { count: stream.total.value }) }}</h4>
       <button v-if="canToggleLock" type="button" class="table-lock wgui-ghost-btn" :class="{ active: tableLocked }"
         :title="t(tableLocked ? 'table.unlock' : 'table.lock')" :aria-label="t(tableLocked ? 'table.unlock' : 'table.lock')"
         :aria-pressed="tableLocked" @click="stream.toggleLock">

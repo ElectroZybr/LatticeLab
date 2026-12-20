@@ -482,11 +482,9 @@ TEST(ClassicMD_gpuSwitchPreservesHeadersAndMatchesCpu, Lattice::Fixture) {
                 if (device->has(::Wgpu::Feature::Timestamps)) {
                     double predictUs = -1.0;
                     double ljUs = -1.0;
-                    for (size_t row = 0; row < programTable.rows(); ++row) {
-                        const auto st = programTable.cell(2, row).get<std::string>();
-                        const double us = programTable.cell(8, row).get<double>();
-                        if (st == "predict" && predictUs < 0.0) predictUs = us;
-                        if (st == "lj" && ljUs < 0.0) ljUs = us;
+                    for (const auto& row : programTable.snapshot()) {
+                        if (row.stage == "predict" && predictUs < 0.0) predictUs = row.us;
+                        if (row.stage == "lj" && ljUs < 0.0) ljUs = row.us;
                     }
                     REQUIRE((predictUs >= 0.0 && ljUs > 0.0 && ljUs > predictUs),
                             "Wgpu::Timer records distinct per-stage GPU timings in ProgramTable (lj > predict)");
@@ -787,7 +785,8 @@ TEST(ClassicMD_heftPlannerAutoSelectsGpu, Lattice::Fixture) {
 
         REQUIRE(planner.phase() == "active", "HeftPlanner probes cpu0 & gpu0 and activates plan");
         REQUIRE(planner.predictedUs() > 0.0 && planner.replans() >= 1);
-        REQUIRE(placement.rows() == 1 && placement.cell(2, 0).get<std::string>() == "gpu0",
+        const auto finalRules = placement.rules();
+        REQUIRE(finalRules.size() == 1 && finalRules[0].device == "gpu0",
                 "HeftPlanner chooses 1-part all-GPU BSP on 1000 atoms");
         REQUIRE(exec.program().instructions.size() == 7, "chosen all-GPU BSP has 7 instructions");
 

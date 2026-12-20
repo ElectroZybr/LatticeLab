@@ -1,6 +1,5 @@
 #include <Lattice/Composition.hpp>
 
-#include <cstdint>
 #include <string>
 
 #include "units/Manager.hpp"
@@ -15,38 +14,16 @@ extern "C" constinit const Lattice::Package lattice_package{
     .version = {0, 1, 0},
 };
 
-namespace {
-
-using namespace Lattice;
-
-auto makeTable(NodeBuild& parent, std::string_view name, std::initializer_list<std::string_view> cols, int dblIdx = -1,
-               std::string_view dblCol = {}, int intIdx = -1, std::string_view intCol = {}) {
-    auto table = parent.emplace<Lattice::BasicTable, Lattice::Table>(name);
-    const int total = static_cast<int>(cols.size()) + (dblIdx >= 0 ? 1 : 0) + (intIdx >= 0 ? 1 : 0);
-    auto it = cols.begin();
-    for (int i = 0; i < total; ++i) {
-        if (i == dblIdx)
-            table->addColumn<double>(std::string(dblCol));
-        else if (i == intIdx)
-            table->addColumn<int64_t>(std::string(intCol));
-        else
-            table->addColumn<std::string>(std::string(*it++));
-    }
-    table.table();
-    return table;
-}
-
-} // namespace
-
 extern "C" void compose(Lattice::NodeBuild root) {
-    auto prefixes = makeTable(root, "prefixes", {"Symbol", "Family", "Name", "Display"}, 2, "Scale", 4, "Auto");
-    auto units = makeTable(root, "units", {"Symbol", "Def", "Name", "Prefixes", "Display"}, 2, "Offset");
     auto system = root.emplace<Units::DisplaySystem>("system");
 
-    auto manager = root.construct<Units::Manager>(prefixes.get(), units.get(), system.get());
+    auto manager = root.construct<Units::Manager>(system.get());
     manager->attach(root.exports(), root.tree());
     manager.onMaintain(&Units::Manager::maintain);
     manager.status(manager->status);
+
+    root.table("prefixes", manager->prefixes());
+    root.table("units", manager->units());
 
     for (const auto& entry : Units::DisplaySystem::fields()) {
         system.param(entry.name, system.get()->*(entry.field))

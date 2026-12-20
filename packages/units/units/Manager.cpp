@@ -35,6 +35,22 @@ Lattice::ParamResult DisplaySystem::assign(std::string DisplaySystem::* field, c
     return {};
 }
 
+Manager::Manager(DisplaySystem* system) noexcept : prefixes_(&ownedPrefixes_), units_(&ownedUnits_), system_(system) {
+    ownedPrefixes_.addColumn<std::string>("Symbol");
+    ownedPrefixes_.addColumn<std::string>("Family");
+    ownedPrefixes_.addColumn<double>("Scale");
+    ownedPrefixes_.addColumn<std::string>("Name");
+    ownedPrefixes_.addColumn<int64_t>("Auto");
+    ownedPrefixes_.addColumn<std::string>("Display");
+
+    ownedUnits_.addColumn<std::string>("Symbol");
+    ownedUnits_.addColumn<std::string>("Def");
+    ownedUnits_.addColumn<double>("Offset");
+    ownedUnits_.addColumn<std::string>("Name");
+    ownedUnits_.addColumn<std::string>("Prefixes");
+    ownedUnits_.addColumn<std::string>("Display");
+}
+
 Manager::~Manager() { detach(); }
 
 void Manager::attach(Lattice::ExportsView exports, Lattice::TreeView tree) {

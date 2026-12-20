@@ -180,7 +180,7 @@ test("LatticeClient handles binary data streams, dataAck, and server rejections"
   const frames: Array<{ sequence: number; value: number }> = [];
   let closed = 0;
   const ds = client.dataStream({
-    node: 42,
+    table: 42,
     params: { first: 0, count: 4 },
     hz: 60,
     onData: (view, sequence) => frames.push({ sequence, value: view.getFloat32(0, true) }),

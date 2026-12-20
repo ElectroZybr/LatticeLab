@@ -24,7 +24,7 @@ const { t } = useLocale("lattice-wgui", "inspector");
 const inspected = useNodeExports(() => selection.selected, () => [overrides.saved, unitsRevision.value ?? 0]);
 
 const inspector = ref<HTMLElement | null>(null);
-const tableRows = ref(0);
+const tableRows = ref<Record<ExportId, number>>({});
 const saving = ref(false);
 const saveError = ref<string | null>(null);
 const rowSelector = "[data-export-id], [data-table-row]";
@@ -50,11 +50,9 @@ const params = computed(() => {
     : filtered;
 });
 
-const table = computed<TableDescriptor | null>(() => node.value?.table ?? null);
-const tableActions = computed(() => {
-  const raw = table.value?.actions;
-  return new Set<ExportId>(Array.isArray(raw) ? raw : Object.values(raw ?? {}));
-});
+const tables = computed<TableDescriptor[]>(() => node.value?.tables ?? []);
+const tableActions = computed(() => new Set<ExportId>(tables.value.flatMap((tbl) =>
+  Array.isArray(tbl.actions) ? tbl.actions : Object.values(tbl.actions ?? {}))));
 const actions = computed(() => entries.value.filter((e) => e.kind === "action" && !tableActions.value.has(e.id)));
 
 const paramIds = computed((prev?: ExportId[]) => {
@@ -66,9 +64,13 @@ const actionIds = computed((prev?: ExportId[]) => {
   return prev && prev.length === next.length && next.every((id, i) => id === prev[i]) ? prev : next;
 });
 const allExportIds = computed<Array<ExportId | string>>(() => [
-  ...paramIds.value, ...actionIds.value, ...Array.from({ length: table.value ? tableRows.value : 0 }, (_, row) => `row:${row}`),
+  ...paramIds.value, ...actionIds.value,
+  ...tables.value.flatMap((tbl) => Array.from({ length: tableRows.value[tbl.id] ?? 0 }, (_, row) => `row:${tbl.id}:${row}`)),
 ]);
-const tableRowOf = (id: unknown): number | null => (typeof id === "string" && id.startsWith("row:") ? Number(id.slice(4)) : null);
+const tableRowOf = (tableId: ExportId, id: unknown): number | null => {
+  const prefix = `row:${tableId}:`;
+  return typeof id === "string" && id.startsWith(prefix) ? Number(id.slice(prefix.length)) : null;
+};
 
 function focusSaveButton(): boolean {
   const btn = inspector.value?.querySelector<HTMLElement>(".inspector-save:not(:disabled)");
@@ -79,12 +81,12 @@ function focusSaveButton(): boolean {
 
 const nav = useRowNavigation({
   panelRoot: inspector, container: inspector, rowSelector, ids: allExportIds,
-  idOf: (el: HTMLElement) => (el.dataset.tableRow !== undefined ? `row:${el.dataset.tableRow}` : Number(el.dataset.exportId)),
+  idOf: (el: HTMLElement) => (el.dataset.tableRow !== undefined ? `row:${el.closest<HTMLElement>("[data-table-id]")?.dataset.tableId ?? 0}:${el.dataset.tableRow}` : Number(el.dataset.exportId)),
   revealRow: () => nextTick(), onExitTop: focusSaveButton, fallbackFocus: focusSaveButton,
 });
 
 watch(() => selection.selected, () => { saveError.value = null; nav.focusedId.value = null; nav.resetSlot(); });
-watch(() => node.value?.id, () => { tableRows.value = 0; });
+watch(() => node.value?.id, () => { tableRows.value = {}; });
 watch([focusedExport, targetExport, inspector], ([, id, element]) => {
   if (id === undefined) return;
   const row = element?.querySelector<HTMLElement>(`[data-export-id="${id}"]`);
@@ -179,8 +181,9 @@ function onSaveClick(event: MouseEvent): void {
       <h4>{{ t("section.actions") }}</h4>
       <ActionButton v-for="entry in actions" :key="entry.id" :entry="entry" :tab-stop="entry.id === nav.tabStop.value" />
     </section>
-    <TableView v-if="table" :node="node.id" :table="table" :overrides="tableOverrides" :focused="tableRowOf(nav.focusedId.value)"
-      :tab-stop="tableRowOf(nav.tabStop.value)" @rows="tableRows = $event" />
-    <p v-if="!params.length && !actions.length && !table" class="hint">{{ t("empty_exports") }}</p>
+    <TableView v-for="tbl in tables" :key="tbl.id" :data-table-id="tbl.id" :table="tbl" :overrides="tableOverrides"
+      :focused="tableRowOf(tbl.id, nav.focusedId.value)" :tab-stop="tableRowOf(tbl.id, nav.tabStop.value)"
+      @rows="tableRows = { ...tableRows, [tbl.id]: $event }" />
+    <p v-if="!params.length && !actions.length && !tables.length" class="hint">{{ t("empty_exports") }}</p>
   </div>
 </template>

@@ -2,7 +2,7 @@
 #include <Lattice/kernel/Blueprints.hpp>
 #include <Lattice/kernel/Requirements.hpp>
 #include <lattice-messages/Messages.hpp>
-#include <data/Color.hpp>
+#include <lattice-tools/Color.hpp>
 #include <lattice-tools/FileSet.hpp>
 #include <lattice-tools/FileVariants.hpp>
 #include <algorithm>
@@ -365,33 +365,33 @@ void Serializer::changed(ExportId id, ParamChange change) {
         buildPackageBranches(name);
 }
 
-std::vector<std::string> Serializer::tableColumnNames(NodeId node) const {
+std::vector<std::string> Serializer::tableColumnNames(ExportId tableId) const {
     std::vector<std::string> names;
-    if (!rt_.exports.hasTable(node)) return names;
-    const auto cols = rt_.exports.tableColumns(node);
+    if (rt_.exports.kind(tableId) != ExportKind::Table) return names;
+    const auto cols = rt_.exports.tableColumns(tableId);
     names.reserve(cols.size());
     for (const auto& col : cols) names.push_back(col.name);
     return names;
 }
 
-std::optional<Value> Serializer::tableReadCell(NodeId node, int64_t row, size_t colIndex) const {
-    if (row < 0 || !rt_.exports.hasTable(node)) return std::nullopt;
+std::optional<Value> Serializer::tableReadCell(ExportId tableId, int64_t row, size_t colIndex) const {
+    if (row < 0 || rt_.exports.kind(tableId) != ExportKind::Table) return std::nullopt;
     const auto win = rt_.exports.readTableRows(
-        node, TableWindow{.firstRow = size_t(row), .rowCount = 1, .firstCol = colIndex, .colCount = 1});
+        tableId, TableWindow{.firstRow = size_t(row), .rowCount = 1, .firstCol = colIndex, .colCount = 1});
     if (win.rows.empty() || !win.rows.front().is<Array>()) return std::nullopt;
     const auto& cells = win.rows.front().require<Array>();
     if (cells.empty() || isNullValue(cells.front())) return std::nullopt;
     return cloneValue(cells.front());
 }
 
-std::optional<std::vector<std::string>> Serializer::tableRowKeys(NodeId node) const {
-    if (!rt_.exports.hasTable(node)) return std::nullopt;
+std::optional<std::vector<std::string>> Serializer::tableRowKeys(ExportId tableId) const {
+    if (rt_.exports.kind(tableId) != ExportKind::Table) return std::nullopt;
     std::vector<std::string> keys;
     size_t first = 0;
     constexpr size_t Chunk = 1024;
     while (true) {
         const auto win = rt_.exports.readTableRows(
-            node, TableWindow{.firstRow = first, .rowCount = Chunk, .firstCol = 0, .colCount = 1});
+            tableId, TableWindow{.firstRow = first, .rowCount = Chunk, .firstCol = 0, .colCount = 1});
         if (win.totalCols == 0) return keys;
         if (keys.empty() && win.totalRows > 0) keys.reserve(win.totalRows);
         if (win.rows.empty()) break;
@@ -409,10 +409,15 @@ std::optional<std::vector<std::string>> Serializer::tableRowKeys(NodeId node) co
     return keys;
 }
 
-void Serializer::tableSetCell(NodeId node, int64_t row, const std::string& column, const Value& value) {
-    if (!rt_.exports.hasTable(node)) throw Error("Node #{} is not a table", node);
+void Serializer::tableSetCell(ExportId tableId, int64_t row, const std::string& column, const Value& value) {
+    if (rt_.exports.kind(tableId) != ExportKind::Table) throw Error("Export #{} is not a table", tableId);
     if (row < 0) throw Error("Row {} is out of range", row);
-    rt_.exports.setTableCell(node, size_t(row), column, value);
+    rt_.exports.setTableCell(tableId, size_t(row), column, value);
+}
+
+bool Serializer::tableAlive(ExportId tableId, const TableOverride& entry) const {
+    return tableId != InvalidExportId && entry.owner != InvalidNodeId && rt_.exports.owner(tableId) == entry.owner &&
+           rt_.exports.kind(tableId) == ExportKind::Table && isAlive(rt_, entry.owner, entry.generation);
 }
 
 void Serializer::onMutation(const MutationEvent& event) {
@@ -420,11 +425,12 @@ void Serializer::onMutation(const MutationEvent& event) {
     if (!cell || applyingProject_ || !isAlive(rt_, root_, generation_) || !isAlive(rt_, cell->node, cell->generation))
         return;
     if (!rt_.tree.isUnder(cell->node, root_)) return;
-    if (!table(cell->node)) return;
+    if (!table(cell->table)) return;
     if (isNullValue(cell->before) || isNullValue(cell->after)) return;
 
-    auto& entry = tableOverrides_[cell->node];
-    if (entry.generation != cell->generation) {
+    auto& entry = tableOverrides_[cell->table];
+    if (entry.owner != cell->node || entry.generation != cell->generation) {
+        entry.owner = cell->node;
         entry.generation = cell->generation;
         entry.rows.clear();
         entry.unapplied.clear();
@@ -433,16 +439,16 @@ void Serializer::onMutation(const MutationEvent& event) {
     auto rowIt = entry.rows.find(cell->row);
     if (rowIt == entry.rows.end()) {
         if (valuesEqual(cell->before, cell->after)) {
-            if (entry.empty()) tableOverrides_.erase(cell->node);
+            if (entry.empty()) tableOverrides_.erase(cell->table);
             return;
         }
         RowOverride rowOverride;
-        const auto cols = tableColumnNames(cell->node);
+        const auto cols = tableColumnNames(cell->table);
         if (!cols.empty() && cell->column == cols.front()) {
             rowOverride.configuredKey = cell->before.toString();
             rowOverride.hasKey = true;
         } else if (!cols.empty()) {
-            if (const auto keyVal = tableReadCell(cell->node, cell->row, 0)) {
+            if (const auto keyVal = tableReadCell(cell->table, cell->row, 0)) {
                 rowOverride.configuredKey = keyVal->toString();
                 rowOverride.hasKey = true;
             }
@@ -455,7 +461,7 @@ void Serializer::onMutation(const MutationEvent& event) {
             if (valuesEqual(cellIt->second.baseline, cell->after)) {
                 cells.erase(cellIt);
                 if (cells.empty()) entry.rows.erase(rowIt);
-                if (entry.empty()) tableOverrides_.erase(cell->node);
+                if (entry.empty()) tableOverrides_.erase(cell->table);
             } else {
                 cellIt->second.current = cloneValue(cell->after);
             }
@@ -802,16 +808,16 @@ ParamResult Serializer::choose(const std::string& path, const std::string& name)
         if (!choices_.contains(id) && below(id, owners)) mine.emplace_back(id, value);
     ScopedFlag guardApplying{applying_, true};
     for (const auto& [id, value] : mine) (void)write(id, value);
-    for (const auto& [nodeId, entry] : tableOverrides_) {
-        if (!isAlive(rt_, nodeId, entry.generation)) continue;
+    for (const auto& [tableId, entry] : tableOverrides_) {
+        if (!tableAlive(tableId, entry)) continue;
         bool underOwners = false;
         for (const auto owner : owners)
-            if (rt_.tree.isUnder(nodeId, owner)) underOwners = true;
+            if (rt_.tree.isUnder(entry.owner, owner)) underOwners = true;
         if (!underOwners) continue;
         for (const auto& [rowIdx, rowEntry] : entry.rows)
             for (const auto& [col, cell] : rowEntry.cells) {
                 try {
-                    tableSetCell(nodeId, rowIdx, col, cell.current);
+                    tableSetCell(tableId, rowIdx, col, cell.current);
                 } catch (const std::exception&) {}
             }
     }
@@ -932,11 +938,11 @@ std::pair<std::string, std::string> Serializer::key(NodeId owner) const {
     return {label, node.name};
 }
 
-Object Serializer::tableLayer(NodeId id) const {
-    const auto found = tableOverrides_.find(id);
+Object Serializer::tableLayer(ExportId tableId) const {
+    const auto found = tableOverrides_.find(tableId);
     if (found == tableOverrides_.end()) return {};
     const auto& entry = found->second;
-    if (entry.generation != rt_.tree.generation(id)) return {};
+    if (!tableAlive(tableId, entry)) return {};
     Object result = entry.unapplied.empty() ? Object{} : cloneObject(entry.unapplied);
     if (entry.deferredPatch) {
         for (const auto& [k, v] : *entry.deferredPatch) result.insert_or_assign(k, cloneValue(v));
@@ -944,7 +950,7 @@ Object Serializer::tableLayer(NodeId id) const {
     if (entry.rows.empty()) return result;
 
     std::unordered_map<std::string, size_t> keyCounts;
-    if (const auto rowKeys = tableRowKeys(id)) {
+    if (const auto rowKeys = tableRowKeys(tableId)) {
         for (size_t idx = 0; idx < rowKeys->size(); ++idx) {
             const auto rowIt = entry.rows.find(int64_t(idx));
             const std::string& key =
@@ -955,7 +961,7 @@ Object Serializer::tableLayer(NodeId id) const {
     for (const auto& [rowIdx, rowEntry] : entry.rows) {
         if (rowEntry.cells.empty()) continue;
         const bool useKey = rowEntry.hasKey && !rowEntry.configuredKey.empty() && !isIndexKey(rowEntry.configuredKey) &&
-                            keyCounts[rowEntry.configuredKey] == 1 && !member({id}, rowEntry.configuredKey);
+                            keyCounts[rowEntry.configuredKey] == 1;
         const std::string rowKey = useKey ? rowEntry.configuredKey : ("#" + std::to_string(rowIdx));
         auto [it, inserted] = result.try_emplace(rowKey, Object{});
         if (asObject(it->second)) {
@@ -977,21 +983,23 @@ Object Serializer::layer(NodeId owner) {
     for (const auto& [id, value] : overrides_) {
         if (rt_.exports.owner(id) == owner) result.emplace(rt_.exports.name(id), copy(value));
     }
+    for (const auto tableId : rt_.exports.tables(owner)) {
+        auto tablePatch = tableLayer(tableId);
+        const auto written = tables_.find(tableId);
+        const bool filled = written != tables_.end() && written->second.first == rt_.tree.generation(owner);
+        if (!filled && tablePatch.empty()) continue;
+        if (filled && tablePatch.empty())
+            result.insert_or_assign(std::string(rt_.exports.name(tableId)), copy(written->second.second));
+        else
+            result.insert_or_assign(std::string(rt_.exports.name(tableId)), Value{std::move(tablePatch)});
+    }
     for (auto id : rt_.tree.children(owner)) {
         const auto node = rt_.tree.info(id);
         if (node.state != NodeState::Active) continue;
         auto config = layer(id);
-        auto tablePatch = tableLayer(id);
-        // A table the user layer filled is written as it was given: `data = "file.tsv"`.
-        const auto written = tables_.find(id);
-        const bool filled = written != tables_.end() && written->second.first == rt_.tree.generation(id);
-        if (config.empty() && !declared(id) && !filled && tablePatch.empty()) continue;
+        if (config.empty() && !declared(id)) continue;
         Value entry = [&]() -> Value {
-            if (filled && config.empty() && tablePatch.empty()) return copy(written->second.second);
-            for (auto& [k, v] : tablePatch)
-                if (!config.emplace(k, std::move(v)).second)
-                    throw Error("Table row key '{}' collides with a child or parameter", k);
-            if (rt_.exports.allowsAliases(id) && config.size() >= 2 && tablePatch.empty() && !filled) {
+            if (rt_.exports.allowsAliases(id) && config.size() >= 2) {
                 Array orderedAliases;
                 for (const auto eid : rt_.exports.owned(id)) {
                     if (!rt_.exports.isAlias(eid)) continue;
@@ -1104,8 +1112,8 @@ Object Serializer::overrides() const {
 
     Object tables;
     std::unordered_map<NodeId, int64_t> tableRowCounts;
-    for (const auto& [nodeId, entry] : tableOverrides_) {
-        if (!isAlive(rt_, nodeId, entry.generation)) continue;
+    for (const auto& [tableId, entry] : tableOverrides_) {
+        if (!tableAlive(tableId, entry)) continue;
         Object rows;
         int64_t rowCount = 0;
         for (const auto& [rowIdx, rowEntry] : entry.rows) {
@@ -1116,9 +1124,9 @@ Object Serializer::overrides() const {
             ++rowCount;
         }
         if (rows.empty()) continue;
-        tables.emplace(std::to_string(nodeId), std::move(rows));
-        addAncestors(nodeId, rowCount);
-        for (auto owner = nodeId; owner != InvalidNodeId; owner = rt_.tree.parent(owner))
+        tables.emplace(std::to_string(tableId), std::move(rows));
+        addAncestors(entry.owner, rowCount);
+        for (auto owner = entry.owner; owner != InvalidNodeId; owner = rt_.tree.parent(owner))
             tableRowCounts[owner] += rowCount;
     }
 
@@ -1273,13 +1281,12 @@ void Serializer::revertRange(int64_t id) {
     ++revision_;
 }
 
-void Serializer::revertRow(int64_t nodeId, int64_t row) {
+void Serializer::revertRow(int64_t tableExportId, int64_t row) {
     checkRoot();
-    const auto target = NodeId(nodeId);
-    if (!rt_.tree.contains(target) || rt_.tree.info(target).state != NodeState::Active)
-        throw Error("Node #{} is not active", nodeId);
+    const auto target = ExportId(tableExportId);
+    if (rt_.exports.kind(target) != ExportKind::Table) throw Error("Export #{} is not a table", tableExportId);
     const auto tableIt = tableOverrides_.find(target);
-    if (tableIt == tableOverrides_.end() || tableIt->second.generation != rt_.tree.generation(target)) return;
+    if (tableIt == tableOverrides_.end() || !tableAlive(target, tableIt->second)) return;
     const auto rowIt = tableIt->second.rows.find(row);
     if (rowIt == tableIt->second.rows.end() || rowIt->second.cells.empty()) return;
 
@@ -1501,22 +1508,25 @@ Object Serializer::snapshot(NodeId owner, bool includeResourceChoices) const {
             result.insert_or_assign(std::string(rt_.exports.name(id)), captureBaseline(id).setting);
         } catch (const std::exception&) {} // unreadable: not saved
     }
+    for (const auto tableId : rt_.exports.tables(owner)) {
+        auto tablePatch = tableLayer(tableId);
+        const auto written = tables_.find(tableId);
+        const bool filled = written != tables_.end() && written->second.first == rt_.tree.generation(owner);
+        if (!filled && tablePatch.empty()) continue;
+        if (filled && tablePatch.empty())
+            result.insert_or_assign(std::string(rt_.exports.name(tableId)), copy(written->second.second));
+        else
+            result.insert_or_assign(std::string(rt_.exports.name(tableId)), Value{std::move(tablePatch)});
+    }
     for (const auto child : rt_.tree.children(owner)) {
         const auto node = rt_.tree.info(child);
         if (node.state != NodeState::Active) continue;
         auto inner = snapshot(child, includeResourceChoices);
-        auto tablePatch = tableLayer(child);
-        const auto written = tables_.find(child);
-        const bool filled = written != tables_.end() && written->second.first == rt_.tree.generation(child);
         const auto instance = projectInstances_.find(child);
         const bool isProjectInstance = instance != projectInstances_.end() && !node.name.empty() &&
                                        instance->second.generation == rt_.tree.generation(child);
-        if (inner.empty() && !isProjectInstance && !declared(child) && !filled && tablePatch.empty()) continue;
-        Value entry = [&]() -> Value {
-            if (filled && inner.empty() && tablePatch.empty()) return copy(written->second.second);
-            for (auto& [k, v] : tablePatch) inner.insert_or_assign(k, std::move(v));
-            return Value{std::move(inner)};
-        }();
+        if (inner.empty() && !isProjectInstance && !declared(child)) continue;
+        Value entry{std::move(inner)};
         if (node.kind == NodeKind::Slot) {
             if (rt_.exports.find(owner, node.name) != InvalidExportId) {
                 const auto found = result.find(node.name);
@@ -1957,7 +1967,9 @@ bool Serializer::member(const std::vector<NodeId>& instances, std::string_view k
     return false;
 }
 
-Table* Serializer::table(NodeId node) const { return rt_.exports.table(node); }
+Table* Serializer::table(ExportId tableId) const {
+    return rt_.exports.kind(tableId) == ExportKind::Table ? rt_.exports.table(tableId) : nullptr;
+}
 
 bool Serializer::hasPendingFileVariant(NodeId node) const {
     for (const auto& [id, ch] : choices_) {
@@ -1971,7 +1983,9 @@ bool Serializer::hasPendingFileVariant(NodeId node) const {
 bool Serializer::clearTableOverridesUnder(NodeId owner) {
     bool cleared = false;
     for (auto it = tableOverrides_.begin(); it != tableOverrides_.end();) {
-        if (rt_.tree.contains(it->first) && rt_.tree.isUnder(it->first, owner)) {
+        const NodeId tableOwner = rt_.exports.owner(it->first);
+        const NodeId check = tableOwner != InvalidNodeId ? tableOwner : it->second.owner;
+        if (check != InvalidNodeId && rt_.tree.contains(check) && rt_.tree.isUnder(check, owner)) {
             it = tableOverrides_.erase(it);
             cleared = true;
         } else {
@@ -1982,29 +1996,29 @@ bool Serializer::clearTableOverridesUnder(NodeId owner) {
 }
 
 void Serializer::applyDeferredTablePatches(NodeId under) {
-    std::vector<NodeId> ready;
-    for (const auto& [nodeId, entry] : tableOverrides_) {
-        if (!entry.deferredPatch || !isAlive(rt_, nodeId, entry.generation)) continue;
-        if (under != InvalidNodeId && !rt_.tree.isUnder(nodeId, under)) continue;
-        ready.push_back(nodeId);
+    std::vector<ExportId> ready;
+    for (const auto& [tableId, entry] : tableOverrides_) {
+        if (!entry.deferredPatch || !tableAlive(tableId, entry)) continue;
+        if (under != InvalidNodeId && !rt_.tree.isUnder(entry.owner, under)) continue;
+        ready.push_back(tableId);
     }
-    for (const auto nodeId : ready) {
-        auto it = tableOverrides_.find(nodeId);
+    for (const auto tableId : ready) {
+        auto it = tableOverrides_.find(tableId);
         if (it == tableOverrides_.end() || !it->second.deferredPatch) continue;
         auto patch = std::move(*it->second.deferredPatch);
         it->second.deferredPatch.reset();
         auto keys = std::move(it->second.deferredKeys);
         auto loc = std::move(it->second.deferredWhere);
-        applyTablePatch(nodeId, patch, keys, loc, false);
-        if (auto after = tableOverrides_.find(nodeId); after != tableOverrides_.end() && after->second.empty())
+        applyTablePatch(tableId, patch, keys, loc, false);
+        if (auto after = tableOverrides_.find(tableId); after != tableOverrides_.end() && after->second.empty())
             tableOverrides_.erase(after);
     }
 }
 
-void Serializer::applyTablePatch(NodeId node, const Object& patch, const std::string& keys, const std::string& loc,
+void Serializer::applyTablePatch(ExportId tableId, const Object& patch, const std::string& keys, const std::string& loc,
                                  bool project) {
-    const auto colNames = tableColumnNames(node);
-    const auto rowKeysOpt = tableRowKeys(node);
+    const auto colNames = tableColumnNames(tableId);
+    const auto rowKeysOpt = tableRowKeys(tableId);
     const std::string keyCol = colNames.empty() ? std::string{} : colNames.front();
     const size_t total = rowKeysOpt ? rowKeysOpt->size() : 0;
 
@@ -2014,8 +2028,9 @@ void Serializer::applyTablePatch(NodeId node, const Object& patch, const std::st
             if (!(*rowKeysOpt)[i].empty()) byKey[(*rowKeysOpt)[i]].push_back(i);
     }
 
-    auto& entry = tableOverrides_[node];
-    entry.generation = rt_.tree.generation(node);
+    auto& entry = tableOverrides_[tableId];
+    entry.owner = rt_.exports.owner(tableId);
+    entry.generation = entry.owner != InvalidNodeId ? rt_.tree.generation(entry.owner) : 0;
     auto preserve = [&](const std::string& rowKey, const std::string& colName, const Value& val) {
         if (project) return;
         auto [it, inserted] = entry.unapplied.try_emplace(rowKey, Object{});
@@ -2091,16 +2106,16 @@ void Serializer::applyTablePatch(NodeId node, const Object& patch, const std::st
 
         for (const auto& [colName, colIdx] : orderedCols) {
             const auto& val = rowObj->at(colName);
-            const auto baseline = tableReadCell(node, int64_t(*rowIdx), colIdx);
+            const auto baseline = tableReadCell(tableId, int64_t(*rowIdx), colIdx);
             try {
-                tableSetCell(node, int64_t(*rowIdx), colNames[colIdx], val);
+                tableSetCell(tableId, int64_t(*rowIdx), colNames[colIdx], val);
             } catch (const std::exception& error) {
                 warn(std::format("'{}' row '{}' column '{}' not applied{}: {}", keys, rowKey, colName, loc,
                                  error.what()));
                 preserve(rowKey, colName, val);
                 continue;
             }
-            const auto after = tableReadCell(node, int64_t(*rowIdx), colIdx);
+            const auto after = tableReadCell(tableId, int64_t(*rowIdx), colIdx);
             if (!project && baseline && after && !valuesEqual(*baseline, *after)) {
                 auto& rowOverride = entry.rows[int64_t(*rowIdx)];
                 if (!rowOverride.hasKey && !colNames.empty()) {
@@ -2112,43 +2127,32 @@ void Serializer::applyTablePatch(NodeId node, const Object& patch, const std::st
             }
         }
     }
-    if (entry.empty()) tableOverrides_.erase(node);
+    if (entry.empty()) tableOverrides_.erase(tableId);
 }
 
-bool Serializer::value(NodeId node, const Value& supplied, const std::string& keys, const Scope& scope) {
-    auto* target = table(node);
+bool Serializer::applyTableValue(ExportId tableId, const Value& supplied, const std::string& keys, const Scope& scope) {
+    auto* target = table(tableId);
     if (!target) return false;
+    const NodeId owner = rt_.exports.owner(tableId);
+    if (owner == InvalidNodeId) return false;
     if (const auto* data = asObject(supplied)) {
-        if (!isInlineTable(*data) && !data->empty()) {
-            const auto rowKeys = tableRowKeys(node);
-            for (const auto& [key, item] : *data) {
-                if (member({node}, key)) {
-                    if (asObject(item) && rowKeys && std::ranges::contains(*rowKeys, key)) {
-                        warn(std::format("'{}' is ambiguous{}: matches both member '{}' and table row '{}'",
-                                         join(keys, key), where(scope, join(keys, key)), key, key));
-                    }
-                    return false;
-                }
-            }
-            if (std::ranges::all_of(*data, [](const auto& kv) { return asObject(kv.second) != nullptr; })) {
-                if (!fresh(node, scope)) return true;
-                if (!scope.layer.project && hasPendingFileVariant(node)) {
-                    auto& entry = tableOverrides_[node];
-                    entry.generation = rt_.tree.generation(node);
-                    entry.deferredPatch = cloneObject(*data);
-                    entry.deferredKeys = keys;
-                    entry.deferredWhere = where(scope, keys);
-                    return true;
-                }
-                applyTablePatch(node, *data, keys, where(scope, keys), scope.layer.project);
+        if (!isInlineTable(*data) && !data->empty() &&
+            std::ranges::all_of(*data, [](const auto& kv) { return asObject(kv.second) != nullptr; })) {
+            if (!fresh(owner, scope)) return true;
+            if (!scope.layer.project && hasPendingFileVariant(owner)) {
+                auto& entry = tableOverrides_[tableId];
+                entry.owner = owner;
+                entry.generation = rt_.tree.generation(owner);
+                entry.deferredPatch = cloneObject(*data);
+                entry.deferredKeys = keys;
+                entry.deferredWhere = where(scope, keys);
                 return true;
             }
-            return false;
+            applyTablePatch(tableId, *data, keys, where(scope, keys), scope.layer.project);
+            return true;
         }
-        for (const auto& [key, item] : *data)
-            if (member({node}, key)) return false;
     }
-    if (!fresh(node, scope)) return true;
+    if (!fresh(owner, scope)) return true;
     std::vector<Value> sources;
     if (supplied.is<Array>())
         for (const auto& item : supplied.require<Array>()) sources.push_back(item);
@@ -2170,7 +2174,7 @@ bool Serializer::value(NodeId node, const Value& supplied, const std::string& ke
         }
     }
     // The user layer keeps what was written — the path, not the rows read from it.
-    if (!scope.layer.project) tables_.insert_or_assign(node, std::pair{rt_.tree.generation(node), copy(supplied)});
+    if (!scope.layer.project) tables_.insert_or_assign(tableId, std::pair{rt_.tree.generation(owner), copy(supplied)});
     return true;
 }
 
@@ -2241,6 +2245,10 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
     // candidate", it waits too.
     for (const auto& [name, value] : config) {
         if (const auto id = rt_.exports.find(owner, name); id != InvalidExportId) {
+            if (rt_.exports.kind(id) == ExportKind::Table) {
+                applyTableValue(id, value, join(keys, name), scope);
+                continue;
+            }
             // Restore the project section before applying user values to its children.
             const auto choice = choices_.find(id);
             if (!scope.layer.project && !asObject(value) && choice != choices_.end()) {
@@ -2268,7 +2276,6 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
                     inactivePackages_.insert_or_assign(name, copy(item));
                 continue;
             }
-            if (childInfo.state == NodeState::Active && value(child, item, path, scope)) continue;
             if (!branch) {
                 if (childInfo.state == NodeState::Active && item.is<Array>() && rt_.exports.allowsAliases(child)) {
                     applyAliases(child, item.require<Array>(), path, scope);
@@ -2283,11 +2290,6 @@ void Serializer::visit(NodeId owner, const Object& config, const std::string& ke
         }
         const auto childType = type(name);
         if (childType != InvalidBlueprintId && !branch) {
-            bool taken = false;
-            for (auto id : rt_.tree.children(owner))
-                if (rt_.tree.info(id).state == NodeState::Active && isType(id, childType))
-                    taken = value(id, item, path, scope) || taken;
-            if (taken) continue;
             if (item.is<Array>() && buildable(childType, name) != InvalidBlueprintId) {
                 Object children;
                 std::vector<std::string> order;
@@ -2350,6 +2352,10 @@ void Serializer::param(NodeId owner, ExportId id, const std::string& name, const
             else if (!result)
                 warn(std::format("'{}' not applied{}: {}", path, where(scope, path), result.rejection().message));
         }
+        return;
+    }
+    if (rt_.exports.kind(id) == ExportKind::Table) {
+        applyTableValue(id, supplied, path, scope);
         return;
     }
     if (rt_.exports.kind(id) != ExportKind::Param) {
@@ -2486,11 +2492,9 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
     Object common;
     std::vector<std::string> names(order.begin(), order.end());
     if (order.empty()) {
-        const bool allTables =
-            !all.empty() && std::ranges::all_of(all, [&](NodeId id) { return table(id) != nullptr; });
         for (const auto& [key, value] : config) {
             const auto existing = [&](NodeId id) { return rt_.tree.name(id) == key; };
-            if ((asObject(value) || (!allTables && isSingleKeyObjectArray(value))) &&
+            if ((asObject(value) || isSingleKeyObjectArray(value)) &&
                 (std::ranges::any_of(all, existing) || !member(all, key)))
                 names.push_back(key);
             else
@@ -2506,21 +2510,9 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
                              join(keys, names.front()), key, where(scope, join(keys, names.front()))));
         return;
     }
-    if (!all.empty() && order.empty() && std::ranges::all_of(all, [&](NodeId id) { return table(id) != nullptr; }) &&
-        std::ranges::none_of(config,
-                             [&](const auto& kv) {
-                                 return std::ranges::any_of(all,
-                                                            [&](NodeId id) { return rt_.tree.name(id) == kv.first; }) ||
-                                        member(all, kv.first);
-                             }) &&
-        (isInlineTable(config) ||
-         std::ranges::all_of(config, [](const auto& kv) { return asObject(kv.second) != nullptr; }))) {
-        for (auto instance : all) value(instance, Value{config}, keys, scope);
-        return;
-    }
     if (all.empty() && names.empty() && !common.empty() && unnamed()) return;
     for (auto instance : all)
-        if (!common.empty() && !value(instance, Value{config}, keys, scope)) visit(instance, common, keys, scope);
+        if (!common.empty()) visit(instance, common, keys, scope);
     std::vector<NodeId> created;
     for (const auto& name : names) {
         const auto path = join(keys, name);
@@ -2573,7 +2565,7 @@ void Serializer::instances(NodeId owner, BlueprintId type, std::string_view key,
             if (!common.empty()) visit(instance, common, keys, scope);
         }
         if (const auto* own = asObject(value)) {
-            if (!this->value(instance, value, path, scope)) visit(instance, *own, path, scope);
+            visit(instance, *own, path, scope);
         } else if (value.is<Array>() && rt_.exports.allowsAliases(instance)) {
             applyAliases(instance, value.require<Array>(), path, scope);
         }

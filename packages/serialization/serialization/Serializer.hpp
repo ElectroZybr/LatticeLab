@@ -67,7 +67,7 @@ public:
     const std::vector<std::string>& warnings() const { return warnings_; }
 
     /// Configured values of modified params in `params`, configured ranges in `ranges`, each by export id.
-    /// `tables` maps each modified table node to `row -> column -> configuredValue`;
+    /// `tables` maps each modified table export id to `row -> column -> configuredValue`;
     /// `sections` maps the node of a section with variants to its `{path, count}` of modified params;
     /// `modified` maps each node with modified descendants to its total count;
     /// `targets` maps each node with variant/resource save targets to an array of `{section, name, resource, count,
@@ -77,8 +77,8 @@ public:
     void revert(int64_t id);
     /// Restore the configured range, keeping the current value or link.
     void revertRange(int64_t id);
-    /// Restore the configured values of every modified cell in `row` of table `node`.
-    void revertRow(int64_t node, int64_t row);
+    /// Restore the configured values of every modified cell in `row` of table export `table`.
+    void revertRow(int64_t table, int64_t row);
     /// The user's values of a section and its chosen variant as a new variant in `user/config/`, chosen: the values
     /// are the configuration's now, no longer the user's. The same name again rewrites that variant.
     void saveVariant(std::string path, std::string name);
@@ -147,6 +147,7 @@ private:
         std::unordered_map<std::string, CellOverride> cells;
     };
     struct TableOverride {
+        Lattice::NodeId owner = Lattice::InvalidNodeId;
         uint64_t generation = 0;
         std::unordered_map<int64_t, RowOverride> rows;
         Lattice::Object unapplied;
@@ -156,7 +157,7 @@ private:
 
         bool empty() const noexcept { return rows.empty() && unapplied.empty() && !deferredPatch; }
     };
-    std::unordered_map<Lattice::NodeId, TableOverride> tableOverrides_;
+    std::unordered_map<Lattice::ExportId, TableOverride> tableOverrides_;
     struct Baseline {
         Lattice::Value setting;
         std::optional<Lattice::ParamRange> bounds;
@@ -171,8 +172,8 @@ private:
     };
     // Only instances built by the project layer. The registry still owns the tree.
     std::unordered_map<Lattice::NodeId, ProjectInstance> projectInstances_;
-    /// What the user layer wrote to a table — a path, not the rows read from it — by node.
-    std::unordered_map<Lattice::NodeId, std::pair<uint64_t, Lattice::Value>> tables_;
+    /// What the user layer wrote to a table — a path, not the rows read from it — by table export id.
+    std::unordered_map<Lattice::ExportId, std::pair<uint64_t, Lattice::Value>> tables_;
     std::vector<std::string> warnings_;
     // A choice that names a node this application has only just added: the node is built
     // later, and the choice is tried again then (built()).
@@ -188,13 +189,13 @@ private:
 
     void changed(Lattice::ExportId id, Lattice::ParamChange change);
     void onMutation(const Lattice::MutationEvent& event);
-    std::vector<std::string> tableColumnNames(Lattice::NodeId node) const;
-    std::optional<Lattice::Value> tableReadCell(Lattice::NodeId node, int64_t row, size_t colIndex) const;
-    std::optional<std::vector<std::string>> tableRowKeys(Lattice::NodeId node) const;
-    void tableSetCell(Lattice::NodeId node, int64_t row, const std::string& column, const Lattice::Value& value);
-    Lattice::Object tableLayer(Lattice::NodeId id) const;
+    std::vector<std::string> tableColumnNames(Lattice::ExportId tableId) const;
+    std::optional<Lattice::Value> tableReadCell(Lattice::ExportId tableId, int64_t row, size_t colIndex) const;
+    std::optional<std::vector<std::string>> tableRowKeys(Lattice::ExportId tableId) const;
+    void tableSetCell(Lattice::ExportId tableId, int64_t row, const std::string& column, const Lattice::Value& value);
+    Lattice::Object tableLayer(Lattice::ExportId tableId) const;
     bool hasPendingFileVariant(Lattice::NodeId node) const;
-    void applyTablePatch(Lattice::NodeId node, const Lattice::Object& patch, const std::string& keys,
+    void applyTablePatch(Lattice::ExportId tableId, const Lattice::Object& patch, const std::string& keys,
                          const std::string& loc, bool project);
     void applyDeferredTablePatches(Lattice::NodeId under = Lattice::InvalidNodeId);
     bool clearTableOverridesUnder(Lattice::NodeId owner);
@@ -284,10 +285,11 @@ private:
     /// A key of every instance of a type: its param, its child, or a type among its children.
     bool member(const std::vector<Lattice::NodeId>& instances, std::string_view key) const;
     bool fresh(Lattice::NodeId node, const Scope& scope) const;
-    /// A table node takes rows: a file, a list of files (read by IO) or `{columns, rows}` in
-    /// place. False when the node is not a table or the value is its configuration.
-    bool value(Lattice::NodeId node, const Lattice::Value& value, const std::string& keys, const Scope& scope);
-    Lattice::Table* table(Lattice::NodeId node) const;
+    /// A table export takes rows: a file, a list of files (read by IO), `{columns, rows}`, or a row patch object.
+    bool applyTableValue(Lattice::ExportId tableId, const Lattice::Value& value, const std::string& keys,
+                         const Scope& scope);
+    Lattice::Table* table(Lattice::ExportId tableId) const;
+    bool tableAlive(Lattice::ExportId tableId, const TableOverride& entry) const;
     std::string where(const Scope& scope, const std::string& keys) const;
 };
 }

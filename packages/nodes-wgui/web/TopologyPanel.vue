@@ -24,10 +24,8 @@ const { t } = useLocale("nodes-wgui", "nodes-topology");
 
 const nodesBranch = useNode({ type: "Nodes" });
 const topologyNode = useChild(nodesBranch, { name: "topology" });
-const domainsNode = useChild(topologyNode, { name: "domains" });
-const linksNode = useChild(topologyNode, { name: "links" });
-const domainsTable = useTable(domainsNode, { first: 0, count: 4096, hz: 10 });
-const linksTable = useTable(linksNode, { first: 0, count: 4096, hz: 10 });
+const domainsTable = useTable(topologyNode, "domains", { first: 0, count: 4096, hz: 10 });
+const linksTable = useTable(topologyNode, "links", { first: 0, count: 4096, hz: 10 });
 
 const rootEl = ref<HTMLElement | null>(null);
 const graphRef = ref<InstanceType<typeof GraphView> | null>(null);

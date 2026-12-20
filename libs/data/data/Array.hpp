@@ -1,136 +1,67 @@
 #pragma once
 
+#include <cstddef>
 #include <optional>
+#include <type_traits>
 #include <utility>
 
-#include <transfercpu/Storage.hpp>
+#include <transfer/Versions.hpp>
+
 #include "ArrayView.hpp"
 
 namespace Data {
 
-namespace Cpu {
+/// Владеющий массив без привязки к домену: версии ведёт `Transfer::Versions`, память выбирает
+/// писатель при `write(domain)`. Доступ к байтам версии — через `Data::Cpu` или `Data::Wgpu`.
 template<class T>
-struct ArrayAccess {
-    using ReadView = ArrayView<const T>;
-    using WriteView = ArrayView<T>;
-
-    static ReadView read(const ::Transfer::ReadLease& lease) {
-        return ReadView::fromBytes(::Transfer::Cpu::map(lease), lease.storage().layout().schema);
-    }
-    static WriteView write(::Transfer::WriteLease& lease) {
-        return WriteView::fromBytes(::Transfer::Cpu::map(lease), lease.storage().layout().schema);
-    }
-};
-}
-
-/// Владеющий массив: версии в пуле Transfer, чтение и запись — типизированный доступ к одной версии.
-template<class T, class Access = Cpu::ArrayAccess<T>>
 class Array {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T>);
 
 public:
-    using ReadView = typename Access::ReadView;
-    using WriteView = typename Access::WriteView;
+    explicit Array(size_t count, Transfer::PoolLimits limits = {.buffers = 2})
+        : Array(Transfer::uniqueDataset(), count, limits) {}
+    Array(Transfer::DatasetId dataset, size_t count, Transfer::PoolLimits limits = {.buffers = 2})
+        : size_(count), versions_(dataset, layout(count), limits) {}
+    Array(const Array&) = delete;
+    Array& operator=(const Array&) = delete;
 
-    class Read {
-    public:
-        /// Версия, доставленная Transfer, — и без владельца.
-        explicit Read(::Transfer::ReadLease lease) : lease_(std::move(lease)), view_(Access::read(lease_)) {}
-        Read(Read&&) noexcept = default;
-        Read& operator=(Read&&) noexcept = default;
+    static Transfer::Layout layout(size_t count) { return ArrayView<T>::layout(count); }
+    size_t size() const noexcept { return size_; }
+    const Transfer::Layout& layout() const noexcept { return versions_.layout(); }
 
-        auto values() const&
-            requires requires(ReadView v) { v.values(); }
-        {
-            lease_.storage(); // отказ для перемещённой или отпущенной версии
-            return view_.values();
-        }
-        auto values() const&&
-            requires requires(ReadView v) { v.values(); }
-        = delete;
-        ReadView view() const& {
-            lease_.storage();
-            return view_;
-        }
-        ReadView view() const&& = delete;
-        /// Число элементов версии.
-        size_t size() const {
-            lease_.storage();
-            return view_.size();
-        }
-        ::Transfer::Stamp stamp() const { return lease_.stamp(); }
-        ::Transfer::Snapshot snapshot() const { return lease_.snapshot(); }
-        ::Transfer::DomainId domain() const { return lease_.storage().domain(); }
-        void releaseAfter(const ::Async::Completion& consumed) { lease_.releaseAfter(consumed); }
-
-    private:
-        ::Transfer::ReadLease lease_;
-        ReadView view_;
-    };
-
-    class Write {
-    public:
-        Write(Write&&) noexcept = default;
-        Write& operator=(Write&&) noexcept = default;
-
-        /// Заполнить целиком: старое содержимое не определено.
-        auto values() &
-            requires requires(WriteView v) { v.values(); }
-        {
-            write_.lease().storage(); // после публикации или перемещения версии нет
-            return view_.values();
-        }
-        auto values() &&
-            requires requires(WriteView v) { v.values(); }
-        = delete;
-        WriteView view() & {
-            write_.lease().storage();
-            return view_;
-        }
-        WriteView view() && = delete;
-        ::Transfer::Snapshot publish(::Transfer::Changes changes = ::Transfer::Changes::full(),
-                                     ::Async::Completion produced = {}) {
-            return write_.publish(std::move(changes), std::move(produced));
-        }
-
-    private:
-        explicit Write(::Transfer::Source::Write write)
-            : write_(std::move(write)), view_(Access::write(write_.lease())) {}
-        ::Transfer::Source::Write write_;
-        WriteView view_;
-        friend class Array;
-    };
-
-    Array(::Transfer::DatasetId dataset, ::Transfer::StorageProviderAPI& provider, size_t count,
-          ::Transfer::PoolLimits limits = {})
-        : layout_(layout(count)), source_(dataset, provider, layout_, limits) {}
-
-    static ::Transfer::Layout layout(size_t count) {
-        return {.bytes = ArrayView<T>::bytes(count), .alignment = alignof(T), .schema = ArrayView<T>::schema()};
+    std::optional<Transfer::WriteLease> write(Transfer::DomainAPI& domain) { return versions_.write(domain); }
+    Transfer::Snapshot publish(Transfer::WriteLease lease, Async::Completion produced = {}) {
+        return versions_.publish(std::move(lease), std::move(produced));
     }
-    ::Transfer::Layout layout() const noexcept { return layout_; }
-    size_t size() const noexcept { return layout_.bytes / sizeof(T); }
-
-    std::optional<Write> write() {
-        if (auto write = source_.write()) return Write{std::move(*write)};
-        return {};
+    Transfer::Delivery read(const Transfer::Snapshot& version, Transfer::DomainAPI& domain) {
+        return versions_.read(version, domain);
+    }
+    /// Последняя готовая версия; пусто до первой публикации и пока производитель Pending.
+    std::optional<Transfer::ReadLease> read() const {
+        const auto snapshot = versions_.source().latest();
+        if (!snapshot || snapshot->produced().status() == Async::Completion::Status::Pending) return std::nullopt;
+        return snapshot->read();
+    }
+    /// Новая длина следующих версий; прежние версии сохраняют свой размер.
+    void relayout(size_t count) {
+        const auto next = layout(count);
+        size_ = count;
+        versions_.relayout(next);
     }
 
-    /// Пусто до первой публикации и пока последняя версия не готова; отказ производителя — исключение.
-    std::optional<Read> read() const {
-        auto snapshot = source_.latest();
-        if (!snapshot || snapshot->produced().status() == ::Async::Completion::Status::Pending) return {};
-        return Read{snapshot->read()};
-    }
+    Async::Completion whenWritable(Transfer::DomainAPI& domain) { return versions_.whenWritable(domain); }
+    Transfer::PoolStats poolStats(Transfer::DomainAPI& domain) const { return versions_.poolStats(domain); }
+    void close() { versions_.close(); }
+    bool idle() const { return versions_.idle(); }
 
-    ::Async::Completion whenWritable() const { return source_.whenWritable(); }
-    void close() { source_.close(); }
-    ::Transfer::Source& source() noexcept { return source_; }
-    const ::Transfer::Source& source() const noexcept { return source_; }
+    Transfer::Versions& versions() noexcept { return versions_; }
+    const Transfer::Versions& versions() const noexcept { return versions_; }
+    Transfer::SourceAPI& source() noexcept { return versions_.source(); }
+    const Transfer::SourceAPI& source() const noexcept { return versions_.source(); }
 
 private:
-    const ::Transfer::Layout layout_;
-    ::Transfer::Source source_;
+    size_t size_;
+    Transfer::Versions versions_;
 };
 
-}
+} // namespace Data

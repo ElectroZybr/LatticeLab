@@ -48,14 +48,7 @@ std::array<KeyList, size_t(Intent::Count)> defaultKeys() {
 
 }
 
-KeyBindings::KeyBindings() : keys_(defaultKeys()) {
-    for (size_t i = 0; i < IntentNames.size(); ++i) colVerb_[i] = std::string(IntentNames[i]);
-    syncColumns();
-}
-
-void KeyBindings::syncColumns() {
-    for (size_t i = 0; i < keys_.size(); ++i) colTriggers_[i] = keys_[i].toString();
-}
+KeyBindings::KeyBindings() : keys_(defaultKeys()) {}
 
 std::optional<Intent> KeyBindings::findIntent(std::string_view name) noexcept {
     for (size_t i = 0; i < IntentNames.size(); ++i)
@@ -73,11 +66,7 @@ std::vector<Intent> KeyBindings::intents(std::string_view key) const {
 void KeyBindings::edit(std::string verb, std::string triggers) {
     const auto intent = findIntent(verb);
     if (!intent) throw Lattice::Exception<KeyBindings>("unknown CLI bind '{}'", verb);
-    auto parsed = KeyList::parse(Lattice::Value{triggers});
-    const size_t row = size_t(*intent);
-    keys_[row] = std::move(parsed);
-    colTriggers_[row] = keys_[row].toString();
-    ++changes_;
+    setTriggers(size_t(*intent), triggers);
 }
 
 Lattice::ParamResult KeyBindings::loadPreset(Lattice::DocumentIO& io, const std::filesystem::path& file) {
@@ -94,7 +83,7 @@ Lattice::ParamResult KeyBindings::loadPreset(Lattice::DocumentIO& io, const std:
             next[size_t(*intent)] = KeyList::parse(value);
         }
         keys_ = std::move(next);
-        syncColumns();
+        ++stamp_;
         markClean();
         return {};
     } catch (const std::exception& error) {
@@ -106,50 +95,34 @@ Lattice::ParamResult KeyBindings::loadPreset(Lattice::DocumentIO& io, const std:
 Lattice::Document KeyBindings::capture() const {
     Lattice::Object binds;
     for (size_t i = 0; i < IntentNames.size(); ++i)
-        binds.emplace(std::string(IntentNames[i]), Lattice::Value{colTriggers_[i]});
+        binds.emplace(std::string(IntentNames[i]), Lattice::Value{keys_[i].toString()});
     return Lattice::Document{Lattice::Object{{"binds", Lattice::Value{std::move(binds)}}}};
 }
 
-Lattice::ColumnView KeyBindings::column(size_t index) const {
-    switch (index) {
-    case 0: return {"verb", Lattice::tableType<std::string>(), colVerb_.data(), colVerb_.size(), sizeof(std::string)};
-    case 1:
-        return {"triggers", Lattice::tableType<std::string>(), colTriggers_.data(), colTriggers_.size(),
-                sizeof(std::string)};
-    default: throw Lattice::Exception<KeyBindings>("Column {} is out of range [0, 2)", index);
-    }
-}
-
-void KeyBindings::resize(size_t rows) {
-    if (rows != size_t(Intent::Count))
-        throw Lattice::Exception<KeyBindings>("CLI keybindings have a fixed set of {} intents", IntentNames.size());
-}
-
-void KeyBindings::writeElement(size_t column, size_t row, const void* value) {
+std::string_view KeyBindings::verb(size_t row) const {
     if (row >= size_t(Intent::Count))
         throw Lattice::Exception<KeyBindings>("Row {} is out of range [0, {})", row, IntentNames.size());
-    if (column == 0) throw Lattice::Exception<KeyBindings>("Column 'verb' is read-only");
-    if (column != 1) throw Lattice::Exception<KeyBindings>("Column {} is out of range [0, 2)", column);
-    colTriggers_[row] = *static_cast<const std::string*>(value);
-    written(1, row);
+    return IntentNames[row];
 }
 
-void KeyBindings::written(size_t column, size_t row) {
-    if (row >= size_t(Intent::Count)) return;
-    if (column == 0) {
-        colVerb_[row] = std::string(IntentNames[row]);
-        throw Lattice::Exception<KeyBindings>("Column 'verb' is read-only");
-    }
-    if (column != 1) return;
-    try {
-        auto parsed = KeyList::parse(Lattice::Value{colTriggers_[row]});
-        keys_[row] = std::move(parsed);
-        colTriggers_[row] = keys_[row].toString();
-        ++changes_;
-    } catch (...) {
-        colTriggers_[row] = keys_[row].toString();
-        throw;
-    }
+std::string KeyBindings::triggers(size_t row) const {
+    if (row >= size_t(Intent::Count))
+        throw Lattice::Exception<KeyBindings>("Row {} is out of range [0, {})", row, IntentNames.size());
+    return keys_[row].toString();
+}
+
+std::optional<size_t> KeyBindings::findRow(std::string_view verb) const noexcept {
+    if (const auto intent = findIntent(verb)) return size_t(*intent);
+    return std::nullopt;
+}
+
+void KeyBindings::setTriggers(size_t row, const std::string& expression) {
+    if (row >= size_t(Intent::Count))
+        throw Lattice::Exception<KeyBindings>("Row {} is out of range [0, {})", row, IntentNames.size());
+    auto parsed = KeyList::parse(Lattice::Value{expression});
+    keys_[row] = std::move(parsed);
+    ++changes_;
+    ++stamp_;
 }
 
 KeyList::KeyList(const KeyList& other) {
