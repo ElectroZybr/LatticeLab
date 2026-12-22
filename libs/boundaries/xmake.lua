@@ -1,42 +1,36 @@
--- Simulation boundaries: the model and its executors side by side.
---   Boundaries      model: space, geometry program and builder, materials and laws, layout
---   Boundaries.cpu  executors on the CPU over columns of rows and fields of parts
---   Boundaries.wgpu executors on the GPU over fields of parts
--- Plain C++: no Lattice runtime, no domain (atoms) and no rendering.
+-- Simulation boundaries: pure models and mirrored CPU/WGPU backends over Compute.
+--   Boundaries       header-only model: Laws, Materials, Checks, Domain, SpaceBox, WallLaws, Signature
+--   Boundaries.cpu   CPU backend: header-only Wrap, Walls (no Lattice::PipelineAPI)
+--   Boundaries.wgpu  header-only WGPU backend: Wrap, Walls, ShaderSpecs (no dependency on Boundaries.cpu)
 target("Boundaries")
     set_kind("headeronly")
     add_headerfiles("(boundaries/*.hpp)")
     add_includedirs(".", {public = true})
-    -- Re-exports Geometry CSG/SDF primitives and ShapeSourceAPI + lattice/Transfer contracts.
-    add_deps("Geometry", "Transfer", {public = true})
+    add_deps("Geometry", "ParticleDynamics", "Compute", {public = true})
 
 target("Boundaries.cpu")
     set_kind("static")
-    add_files("boundariescpu/*.cpp")
-    add_headerfiles("(boundariescpu/*.hpp)")
-    -- ParticleDynamics: stages that act on particle columns and declare them.
-    add_deps("Boundaries", "Data.cpu", "ParticleDynamics", "Parallel.cpu", "Tasks", {public = true})
+    add_files("boundaries-cpu/*.cpp")
+    add_headerfiles("(boundaries-cpu/*.hpp)")
+    add_deps("Boundaries", "Compute.cpu", {public = true})
 
--- Executors on the GPU over fields of parts: the same program, materials and laws in WGSL.
 target("Boundaries.wgpu")
-    set_kind("static")
-    -- WGSL sources are files in shaders/, read when an executor is created.
-    add_files("boundarieswgpu/*.cpp")
-    add_defines("BOUNDARIES_SHADERS=\"" .. path.join(os.scriptdir(), "shaders"):gsub("\\", "/") .. "\"")
-    add_headerfiles("(boundarieswgpu/*.hpp)")
-    -- Стадии над полями частей: модели и закон стенок — из Boundaries.cpu; геометрия — из Geometry.wgpu.
-    add_deps("Boundaries", "Boundaries.cpu", "Geometry.wgpu", "Parallel.wgpu", "Wgpu", {public = true})
+    set_kind("headeronly")
+    add_headerfiles("(boundaries-wgpu/*.hpp)")
+    add_defines('BOUNDARIES_SHADERS="' .. path.join(os.scriptdir(), "shaders"):gsub("\\", "/") .. '"', {public = true})
+    add_deps("Boundaries", "Compute.wgpu", "Geometry.wgpu", {public = true})
+    after_build(function (target)
+        import("lab.layout")
+        layout.place(path.join(target:scriptdir(), "shaders"))
+    end)
 
--- The model, every backend and their equivalence on the same data (GPU skipped without an adapter).
 target("Boundaries.tests")
     add_rules("lab.test")
     add_files("tests/*.cpp")
-    add_deps("Boundaries.cpu", "Boundaries.wgpu", "Tasks")
-    -- Shaders only the tests use: distances of points by the geometry machine.
-    add_defines("BOUNDARIES_TESTS_SHADERS=\"" .. path.join(os.scriptdir(), "tests/shaders"):gsub("\\", "/") .. "\"")
+    add_deps("Boundaries.cpu", "Boundaries.wgpu")
+    add_defines('BOUNDARIES_TESTS_SHADERS="' .. path.join(os.scriptdir(), "tests/shaders"):gsub("\\", "/") .. '"')
 
--- Benchmarks of the hot paths (BmRunner, no runtime): xmake run Boundaries.bench [name]
 target("Boundaries.bench")
     add_rules("lab.bench")
     add_files("bench/*.cpp")
-    add_deps("Boundaries.cpu", "Boundaries.wgpu", "Tasks")
+    add_deps("Boundaries.cpu", "Boundaries.wgpu")

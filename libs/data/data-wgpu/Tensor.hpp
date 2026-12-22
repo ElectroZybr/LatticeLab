@@ -17,6 +17,8 @@ class Tensor {
     using Error = Lattice::Exception<Tensor>;
 
 public:
+    using Resource = Data::Tensor<std::remove_const_t<T>, Rank>;
+    using ReduceValue = std::remove_const_t<T>;
     Tensor(const ::Wgpu::Buffer& buffer, std::array<uint32_t, Rank> dims)
         : buffer_(&buffer), dims_(dims), elements_(1) {
         uint64_t n = 1;

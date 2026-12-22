@@ -10,6 +10,8 @@ namespace Data::Wgpu {
 template<class T>
 class Uniform {
 public:
+    using Resource = T;
+    using ReduceValue = T;
     Uniform(const ::Wgpu::Buffer& buffer, uint64_t size) : buffer_(&buffer), size_(size) {}
     const ::Wgpu::Buffer& buffer() const noexcept { return *buffer_; }
     uint64_t size() const noexcept { return size_; }

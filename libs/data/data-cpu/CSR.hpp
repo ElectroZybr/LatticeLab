@@ -21,6 +21,7 @@ class CSR {
     using Header = typename Data::CSR<Index, RawValue>::Header;
 
 public:
+    using Resource = Data::CSR<Index, RawValue>;
     CSR() = default;
     CSR(Byte* data, size_t bytes, uint32_t maxRows, uint32_t maxNnz)
         : data_(data), bytes_(bytes), maxRows_(maxRows), maxNnz_(maxNnz),

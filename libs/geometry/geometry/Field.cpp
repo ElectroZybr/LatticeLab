@@ -143,15 +143,27 @@ void evaluatePrimitive(const Instruction& instruction, Primitive primitive, size
     }
 }
 
-}
-
-Field::Field(Program program) : program_(std::move(program)) {
-    if (program_.code.empty() || program_.depth == 0) throw Error("geometry program is empty");
+uint32_t programDepth(std::span<const Instruction> code) {
+    uint32_t stack = 0, maxDepth = 0;
+    for (const auto& inst : code) {
+        if (isPrimitive(inst.op)) {
+            ++stack;
+        } else if (isBinary(inst.op)) {
+            if (stack < 2) throw Error("geometry program underflow");
+            --stack;
+        } else if (stack < 1) {
+            throw Error("geometry program underflow");
+        }
+        maxDepth = std::max(maxDepth, stack);
+    }
+    if (stack != 1) throw Error("geometry program must leave one distance on stack");
+    return maxDepth;
 }
 
 template<bool Gradient>
-void Field::run(std::span<const float> x, std::span<const float> y, std::span<const float> z, std::span<float> distance,
-                std::span<uint32_t> primitive, std::span<float> nx, std::span<float> ny, std::span<float> nz) const {
+void runProgram(std::span<const Instruction> code, uint32_t depth, std::span<const float> x, std::span<const float> y,
+                std::span<const float> z, std::span<float> distance, std::span<uint32_t> primitive, std::span<float> nx,
+                std::span<float> ny, std::span<float> nz) {
     const size_t count = x.size();
     if (y.size() != count || z.size() != count || distance.size() != count)
         throw Error("evaluate: columns differ in length");
@@ -166,9 +178,9 @@ void Field::run(std::span<const float> x, std::span<const float> y, std::span<co
     std::vector<uint32_t> heapOwners;
     std::span<float> values(fixedValues);
     std::span<uint32_t> owners(fixedOwners);
-    if (program_.depth > FixedDepth) {
-        heapValues.resize(program_.depth * Block * Fields);
-        heapOwners.resize(program_.depth * Block);
+    if (depth > FixedDepth) {
+        heapValues.resize(depth * Block * Fields);
+        heapOwners.resize(depth * Block);
         values = heapValues;
         owners = heapOwners;
     }
@@ -182,8 +194,8 @@ void Field::run(std::span<const float> x, std::span<const float> y, std::span<co
         const size_t n = std::min(Block, count - begin);
         const float *px = x.data() + begin, *py = y.data() + begin, *pz = z.data() + begin;
         size_t top = 0;
-        for (uint32_t index = 0; index < program_.code.size(); ++index) {
-            const auto& instruction = program_.code[index];
+        for (uint32_t index = 0; index < code.size(); ++index) {
+            const auto& instruction = code[index];
             if (isPrimitive(instruction.op)) {
                 const Level out = level(top);
                 if constexpr (Gradient) {
@@ -298,24 +310,18 @@ void Field::run(std::span<const float> x, std::span<const float> y, std::span<co
     }
 }
 
-void Field::evaluate(std::span<const float> x, std::span<const float> y, std::span<const float> z,
-                     std::span<float> distance, std::span<uint32_t> material) const {
+void evaluateProgram(std::span<const Instruction> code, uint32_t depth, std::span<const float> x,
+                     std::span<const float> y, std::span<const float> z, std::span<float> distance,
+                     std::span<uint32_t> material) {
     if (!material.empty() && material.size() != distance.size())
         throw Error("evaluate: material column differs in length");
-    run<false>(x, y, z, distance, material, {}, {}, {});
-    for (uint32_t& value : material) value = program_.code[value].material;
+    runProgram<false>(code, depth, x, y, z, distance, material, {}, {}, {});
+    for (uint32_t& value : material) value = code[value].material;
 }
 
-Sample Field::sample(glm::vec3 point) const {
-    float distance = 0.0f;
-    uint32_t owner = 0;
-    run<false>({&point.x, 1}, {&point.y, 1}, {&point.z, 1}, {&distance, 1}, {&owner, 1}, {}, {}, {});
-    const auto& primitive = program_.code[owner];
-    return {distance, primitive.material, primitive.motion};
-}
-
-void Field::normals(std::span<const float> x, std::span<const float> y, std::span<const float> z, std::span<float> nx,
-                    std::span<float> ny, std::span<float> nz) const {
+void normalsProgram(std::span<const Instruction> code, uint32_t depth, std::span<const float> x,
+                    std::span<const float> y, std::span<const float> z, std::span<float> nx, std::span<float> ny,
+                    std::span<float> nz) {
     const size_t count = x.size();
     if (nx.size() != count || ny.size() != count || nz.size() != count)
         throw Error("normals: columns differ in length");
@@ -329,13 +335,51 @@ void Field::normals(std::span<const float> x, std::span<const float> y, std::spa
         heap.resize(count);
         distance = heap;
     }
-    run<true>(x, y, z, distance, {}, nx, ny, nz);
+    runProgram<true>(code, depth, x, y, z, distance, {}, nx, ny, nz);
+}
+
+} // namespace
+
+Field::Field(Program program) : program_(std::move(program)) {
+    if (program_.code.empty() || program_.depth == 0) throw Error("geometry program is empty");
+}
+
+void Field::evaluate(std::span<const Instruction> code, std::span<const float> x, std::span<const float> y,
+                     std::span<const float> z, std::span<float> distance, std::span<uint32_t> material) {
+    if (code.empty()) throw Error("geometry program is empty");
+    evaluateProgram(code, programDepth(code), x, y, z, distance, material);
+}
+
+void Field::normals(std::span<const Instruction> code, std::span<const float> x, std::span<const float> y,
+                    std::span<const float> z, std::span<float> nx, std::span<float> ny, std::span<float> nz) {
+    if (code.empty()) throw Error("geometry program is empty");
+    normalsProgram(code, programDepth(code), x, y, z, nx, ny, nz);
+}
+
+void Field::evaluate(std::span<const float> x, std::span<const float> y, std::span<const float> z,
+                     std::span<float> distance, std::span<uint32_t> material) const {
+    evaluateProgram(program_.code, program_.depth, x, y, z, distance, material);
+}
+
+Sample Field::sample(glm::vec3 point) const {
+    float distance = 0.0f;
+    uint32_t owner = 0;
+    runProgram<false>(program_.code, program_.depth, {&point.x, 1}, {&point.y, 1}, {&point.z, 1}, {&distance, 1},
+                      {&owner, 1}, {}, {}, {});
+    const auto& primitive = program_.code[owner];
+    return {distance, primitive.material, primitive.motion};
+}
+
+void Field::normals(std::span<const float> x, std::span<const float> y, std::span<const float> z, std::span<float> nx,
+                    std::span<float> ny, std::span<float> nz) const {
+    normalsProgram(program_.code, program_.depth, x, y, z, nx, ny, nz);
 }
 
 glm::vec3 Field::normal(glm::vec3 point) const {
     float distance = 0.0f;
     glm::vec3 n;
-    run<true>({&point.x, 1}, {&point.y, 1}, {&point.z, 1}, {&distance, 1}, {}, {&n.x, 1}, {&n.y, 1}, {&n.z, 1});
+    runProgram<true>(program_.code, program_.depth, {&point.x, 1}, {&point.y, 1}, {&point.z, 1}, {&distance, 1}, {},
+                     {&n.x, 1}, {&n.y, 1}, {&n.z, 1});
     return n;
 }
 

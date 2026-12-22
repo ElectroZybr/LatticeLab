@@ -155,11 +155,10 @@ COMPUTE_TARGET_AVX2 void correctAvx2(Compute::CpuPass& pass, CpuViews::Vel& vel,
 }
 #endif
 
-constexpr std::array<::Wgpu::ShaderConstantCheck, 1> kWorkgroup64{{{"WORKGROUP", 64}}};
 inline const ::Wgpu::ShaderSpec kPredictShader{
-    .moduleDir = COMPUTE_BENCH_SHADERS, .file = "VerletPredict.wgsl", .workgroupSize = 64, .constants = kWorkgroup64};
+    .moduleDir = COMPUTE_BENCH_SHADERS, .file = "VerletPredict.wgsl", .workgroupSize = 64};
 inline const ::Wgpu::ShaderSpec kCorrectShader{
-    .moduleDir = COMPUTE_BENCH_SHADERS, .file = "VerletCorrect.wgsl", .workgroupSize = 64, .constants = kWorkgroup64};
+    .moduleDir = COMPUTE_BENCH_SHADERS, .file = "VerletCorrect.wgsl", .workgroupSize = 64};
 
 void predictWgpu(Compute::WgpuPass& pass, const WgpuViews::Pos& prevPos, Compute::Write<WgpuViews::Pos> pos,
                  const WgpuViews::Vel& vel, const WgpuViews::PrevForce& prevForce, const WgpuViews::InvMass& invMass,

@@ -83,7 +83,7 @@ flowchart TD
     Integrators --> ParticleDynamics & Compute
     ForceFields --> Boundaries
     ParticleDynamics --> Parallel
-    Boundaries --> ParticleDynamics & Geometry
+    Boundaries --> ParticleDynamics & Geometry & Compute
 
     Algorithms --> Tasks
     Compute --> Data & Machine & Topology

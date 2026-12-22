@@ -492,8 +492,11 @@ struct Compiled::State {
             execArg.outMeta =
                 (a.table || (a.buffer && !a.isUniform)) && a.desc.access != AccessMode::Read ? &outMetas[i] : nullptr;
             execArg.uniformBytes = a.uniformBytes;
-            execArg.dataBytes = a.table ? a.table->schema(a.tableField).header()
-                                        : (a.isUniform ? a.uniformBytes : (a.buffer ? a.buffer->bytes() : 0));
+            execArg.dataBytes =
+                a.table
+                    ? a.table->schema(a.tableField).header()
+                    : (a.isUniform ? a.uniformBytes
+                                   : (a.buffer ? a.buffer->bytes() : (a.versions ? a.versions->layout().bytes : 0)));
             if (a.table && a.desc.access != AccessMode::Read) {
                 execArg.writeTableHeader = true;
                 execArg.tableHeader = makeTableHeader(a.table->schema(a.tableField), execArg.meta.total);

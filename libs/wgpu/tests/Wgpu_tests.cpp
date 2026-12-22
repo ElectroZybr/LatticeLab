@@ -260,8 +260,6 @@ TEST(Wgpu_largeWritesThroughStagingKeepEveryByte, Lattice::Fixture) {
 }
 
 TEST(Wgpu_shaderSpecAndDynamicUniformOffset, Lattice::Fixture) {
-    static constexpr std::array<Wgpu::ShaderConstantCheck, 1> goodCheck{{{"SCALE", 2}}};
-    static constexpr std::array<Wgpu::ShaderConstantCheck, 1> badCheck{{{"SCALE", 3}}};
     const auto gen = []() -> std::string {
         return R"(
 const SCALE: u32 = 2u;
@@ -274,10 +272,10 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 })";
     };
     const Wgpu::ShaderSpec validSpec{
-        .workgroupSize = 64, .constants = goodCheck, .sourceGenerator = gen, .customKey = "dyn-scale"};
+        .workgroupSize = 64, .constants = {{"SCALE", 2}}, .sourceGenerator = gen, .customKey = "dyn-scale"};
     REQUIRE((validSpec.cacheKey() == "dyn-scale" && !validSpec.load().source.empty()));
     const Wgpu::ShaderSpec badConst{
-        .workgroupSize = 64, .constants = badCheck, .sourceGenerator = gen, .customKey = "dyn-scale-bad"};
+        .workgroupSize = 64, .constants = {{"SCALE", 3}}, .sourceGenerator = gen, .customKey = "dyn-scale-bad"};
     REQUIRE(throws([&] { (void)badConst.load(); }), "mismatched shader constant throws");
     const Wgpu::ShaderSpec badWg{.workgroupSize = 32, .sourceGenerator = gen, .customKey = "dyn-scale-wg"};
     REQUIRE(throws([&] { (void)badWg.load(); }), "mismatched workgroup size throws");

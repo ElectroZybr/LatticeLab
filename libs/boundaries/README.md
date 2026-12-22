@@ -1,61 +1,51 @@
 # Boundaries
 
-Границы симуляции: пространство (коробка и периодические оси), SDF-форма сосуда как программа,
-материалы поверхностей и законы стенок. Модель и исполнители лежат рядом, но в разных целях.
-Обычный C++, без runtime.
+Границы симуляции: пространство (`SpaceBox`), SDF-форма сосуда (`Domain`), материалы и законы стенок (`WallLaws`) и стадии поверх автономного движка `Compute` (`Wrap`, `WallConstraint`, `WallForce`) над стандартными `Data::Array<Geometry::Instruction>` и `Data::Array<Material>`.
 
 ## Граница
 
-- **Слой:** библиотеки симуляции.
-- **Зависит от:** Transfer (`Published` как данные для читателей); `.cpu` — Data,
-  ParticleDynamics и Parallel (стадии над полями частиц), Tasks; `.wgpu` — Wgpu.
-- **Подключение:** `add_deps("Boundaries")` / `"Boundaries.cpu"` / `"Boundaries.wgpu"`,
-  `#include <boundaries/Laws.hpp>`, `<boundariescpu/Walls.hpp>`, `<boundarieswgpu/Stages.hpp>` (плюс `<geometry/...>` из `Geometry`).
-- **Не делает:** не знает атомов и MD. `Walls` и `wrapPositions` работают над колонками строк,
-  откуда бы они ни пришли; от частиц зависят только стадии (`Wrap`, `WallConstraint`,
-  `WallForce`). Ничего не рисует.
+- **Слой:** библиотеки симуляции (`libs/`), без runtime Lattice и без `Parallel`.
+- **Зависит от:** `Boundaries` → `Geometry`, `ParticleDynamics`, `Compute`; `Boundaries.cpu` → `Boundaries`, `Compute.cpu`; `Boundaries.wgpu` → `Boundaries`, `Compute.wgpu`, `Geometry.wgpu` (без зависимости от `Boundaries.cpu`).
+- **Подключение:** `<boundaries/{Laws,Materials,Checks,Domain,SpaceBox,WallLaws,Signature}.hpp>`, `<boundaries-cpu/{Wrap,Walls}.hpp>`, `<boundaries-wgpu/{Wrap,Walls}.hpp>`.
+- **Не делает:** не знает о `particles_.mobile`, не владеет `Wgpu::Device&`, не объявляет пользовательских `ViewTraits`/`Surfaces`-обёрток, не зависит от `Lattice::PipelineAPI`, ничего не рисует.
 
 ```cpp
-namespace Boundaries {
-// Модель — Boundaries.
-class Space;                    // коробка: origin, size, периодические оси; minimumImage, wrap, contains
-class Shape;                    // SDF-форма: примитивы и операции; compile() → Program; bounds() → Bounds
-struct Bounds;                  // коробка формы: min, max; неограниченная сторона — ±inf; empty(), bounded()
-struct Program;                 // постфиксные инструкции — один буфер для CPU и GPU
-std::expected<Shape, ShapeError> parseShape(std::string_view text); // "cube(10)", "periodic(tube(5), 0, 10, 0)"…
-struct Material;                // закон поверхности и его параметры: Laws::Open, Hard, Soft
-struct Published;               // блок для читателей: коробка и программа; encode / decode
-struct BoundarySourceAPI {      // границы симуляции как данные: новая версия при смене коробки или формы
-    virtual Transfer::Source& boundaries() = 0;
-};
+// Модель (boundaries/)
+struct SpaceBox;   // 64B WgslUniformCompatible: origin, size, inverse, periodic; from(), wrapDelta()
+class Domain;      // SDF-форма с текстом и версией, spaceOf(), checkPeriodicSeams()
+class WallLaws;    // hard / soft / open; sync(Data::Array<Instruction>&, Data::Array<Material>&, rt)
 
-namespace Cpu {                 // Boundaries.cpu
-class Geometry;                 // вычисление программы: distance, sample, normals, face
-class Walls;                    // стенки по материалам: addForces (Soft), constrain (Hard) над колонками строк
-void wrapPositions(const Space&, std::span<float> x, std::span<float> y, std::span<float> z);
-class Domain;                   // форма с текстом и версией, коробка из неё (spaceOf); setShapeText отказывает через std::expected
-class WallLaws;                 // закон стенок: setLaw, setRestitution, setStiffness, setRange, setExponent; walls() следует версии домена
-class BoundaryPublisher;        // стадия публикации (BoundarySourceAPI): Published при смене версии домена
-}
+struct Wrap           { using Signature = void(Pos&, const SpaceBox&); };
+struct WallConstraint { using Signature = void(Pos&, Vel&, const Data::Array<Geometry::Instruction>&,
+                                               const Data::Array<Material>&); };
+struct WallForce      { using Signature = void(const Pos&, Compute::Sum<Force>,
+                                               const Data::Array<Geometry::Instruction>&,
+                                               const Data::Array<Material>&); };
 
-// Стадии над полями частей (boundariescpu/Stages.hpp): модель и ядро CPU рядом.
-struct Wrap;                    // Pos → Pos: заворот по периодическим осям
-struct WallConstraint;          // Pos, Vel → Pos, Vel: жёсткие стенки; prepare() — стенки до ядер
-struct WallForce;               // Pos, Force → Force: мягкий слой
-namespace Cpu { class Wrap; class WallConstraint; class WallForce; } // ядра; Walls::constrain(Columns), addForces(spans)
-namespace Wgpu { class Wrap; class WallConstraint; class WallForce; } // те же на GPU (boundarieswgpu/Stages.hpp, шейдеры Field*.wgsl);
-                                                                      // Surfaces — геометрия и материал на устройстве, следуют домену
+// Привязка реализаций напрямую к Compute::fn<Desc>()
+auto wrap = Compute::fn<Boundaries::Wrap>("wrap");
+wrap.impl("scalar", Boundaries::Cpu::wrapScalar);
+wrap.impl("wgpu",   Boundaries::Wgpu::wrap, &Boundaries::Wgpu::kWrapShader);
 
-namespace Wgpu {                // Boundaries.wgpu
-class GpuGeometry;              // программа на устройстве
-std::string generateDistance(const Program&, std::string_view name); // WGSL расстояния без интерпретатора
-}
-}
+auto walls = Compute::fn<Boundaries::WallConstraint>("walls");
+walls.impl("scalar", Boundaries::Cpu::wallConstraintScalar);
+walls.impl("wgpu",   Boundaries::Wgpu::wallConstraint, &Boundaries::Wgpu::kWallConstraintShader);
 ```
 
-Шейдеры — в `shaders/` и читаются при создании объекта.
+## Устройство
+
+| Цель | Каталог | Содержимое |
+| --- | --- | --- |
+| `Boundaries` | `boundaries/` | `Laws.hpp`, `Materials.hpp`, `Checks.hpp`, `Domain.hpp`, `SpaceBox.hpp`, `WallLaws.hpp`, `Signature.hpp` |
+| `Boundaries.cpu` | `boundaries-cpu/` | `Wrap.hpp` (header-only), `Walls.{hpp,cpp}` (`Cpu::Walls` + `Compute`-ядра) |
+| `Boundaries.wgpu` | `boundaries-wgpu/` | header-only: `Wrap.hpp`, `Walls.hpp` (`Wgpu::ShaderSpec`, in-place `Field*.wgsl`) |
+
+Шейдеры `shaders/Field{Wrap,Constrain,Forces}.wgsl` читаются при компиляции программы (`sourceGenerator` для стенок с `Geometry.wgsl`, проверки `WORKGROUP = 64`, `LAW_HARD = 1`, `LAW_SOFT = 2`) и раскладываются рядом с артефактами через `lab.layout`.
+
+## Проверка
 
 ```sh
-xmake build Boundaries.tests && xmake run Boundaries.tests
-xmake run Boundaries.bench
+xmake build -y Boundaries.tests Boundaries.bench
+./build/tests/Boundaries.tests
+./build/bench/Boundaries.bench Walls -v
 ```

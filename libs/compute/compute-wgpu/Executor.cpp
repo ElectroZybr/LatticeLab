@@ -38,16 +38,11 @@ constexpr uint32_t kOpSum = 1;
 constexpr uint32_t kOpMin = 2;
 constexpr uint32_t kOpMax = 3;
 
-constexpr std::array<::Wgpu::ShaderConstantCheck, 1> kFillConstants{{{"WORKGROUP", 64}}};
-constexpr std::array<::Wgpu::ShaderConstantCheck, 4> kReduceConstants{
-    {{"WORKGROUP", 64}, {"OP_SUM", kOpSum}, {"OP_MIN", kOpMin}, {"OP_MAX", kOpMax}}};
-
 const ::Wgpu::ShaderSpec kFillF32Shader{
     .moduleDir = COMPUTE_SHADERS,
     .file = "FillF32.wgsl",
     .entry = "main",
     .workgroupSize = 64,
-    .constants = kFillConstants,
 };
 
 const ::Wgpu::ShaderSpec kReduceF32Shader{
@@ -55,7 +50,7 @@ const ::Wgpu::ShaderSpec kReduceF32Shader{
     .file = "ReduceF32.wgsl",
     .entry = "main",
     .workgroupSize = 64,
-    .constants = kReduceConstants,
+    .constants = {{"OP_SUM", kOpSum}, {"OP_MIN", kOpMin}, {"OP_MAX", kOpMax}},
 };
 
 bool sameBindings(std::span<const ::Wgpu::Binding> a, std::span<const WGPUBuffer> natives,

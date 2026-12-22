@@ -15,6 +15,7 @@ class CSR {
     using RawValue = std::remove_const_t<Value>;
 
 public:
+    using Resource = Data::CSR<Index, RawValue>;
     CSR(const ::Wgpu::Buffer& buffer, uint32_t maxRows, uint32_t maxNnz)
         : buffer_(&buffer), maxRows_(maxRows), maxNnz_(maxNnz),
           valuesOffset_(Data::CSR<Index, RawValue>::valuesOffset(maxRows)) {

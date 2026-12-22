@@ -32,6 +32,8 @@ class Tensor {
     }
 
 public:
+    using Resource = Data::Tensor<Value, Rank>;
+    using ReduceValue = Value;
     Tensor() = default;
     Tensor(T* data, std::array<uint32_t, Rank> dims) : data_(data), dims_(dims) {
         const uint64_t n = computeElements(dims_);

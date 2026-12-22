@@ -44,16 +44,32 @@ void populateTable(Data::Table& atoms, Transfer::DomainAPI& host, size_t n) {
 }
 
 Compute::Flow verletFlow() {
+    auto predict = Compute::fn<Integrators::VerletPredict>("predict");
+    predict.impl("scalar", Integrators::Cpu::verletPredictScalar);
+    predict.impl("avx2", Integrators::Cpu::verletPredictAvx2, Compute::CpuCaps::AVX2 | Compute::CpuCaps::FMA);
+    predict.impl("wgpu", Integrators::Wgpu::verletPredict, &Integrators::Wgpu::kVerletPredictShader);
+    auto correct = Compute::fn<Integrators::VerletCorrect>("correct");
+    correct.impl("scalar", Integrators::Cpu::verletCorrectScalar);
+    correct.impl("avx2", Integrators::Cpu::verletCorrectAvx2, Compute::CpuCaps::AVX2 | Compute::CpuCaps::FMA);
+    correct.impl("wgpu", Integrators::Wgpu::verletCorrect, &Integrators::Wgpu::kVerletCorrectShader);
     Compute::Flow flow("verlet");
-    flow.add(Compute::fn<Integrators::VerletPredict>("predict"));
-    flow.add(Compute::fn<Integrators::VerletCorrect>("correct"));
+    flow.add(predict);
+    flow.add(correct);
     return flow;
 }
 
 Compute::Flow kdkFlow() {
+    auto kickDrift = Compute::fn<Integrators::KdkKickDrift>("kick_drift");
+    kickDrift.impl("scalar", Integrators::Cpu::kdkKickDriftScalar);
+    kickDrift.impl("avx2", Integrators::Cpu::kdkKickDriftAvx2, Compute::CpuCaps::AVX2 | Compute::CpuCaps::FMA);
+    kickDrift.impl("wgpu", Integrators::Wgpu::kdkKickDrift, &Integrators::Wgpu::kKdkKickDriftShader);
+    auto kick = Compute::fn<Integrators::KdkKick>("kick");
+    kick.impl("scalar", Integrators::Cpu::kdkKickScalar);
+    kick.impl("avx2", Integrators::Cpu::kdkKickAvx2, Compute::CpuCaps::AVX2 | Compute::CpuCaps::FMA);
+    kick.impl("wgpu", Integrators::Wgpu::kdkKick, &Integrators::Wgpu::kKdkKickShader);
     Compute::Flow flow("kdk");
-    flow.add(Compute::fn<Integrators::KdkKickDrift>("kick_drift"));
-    flow.add(Compute::fn<Integrators::KdkKick>("kick"));
+    flow.add(kickDrift);
+    flow.add(kick);
     return flow;
 }
 
@@ -65,18 +81,10 @@ struct SchemeFixture : Lattice::Fixture {
         : events(std::make_shared<Machine::Events>()), cpu({}, Transfer::DomainId{1}, events, true),
           team(Tasks::benchPool()), atoms({.parts = 1, .capacity = input.n}) {
         Compute::Cpu::addDevice(rt, "cpu0", cpu, team);
-        if constexpr (IsKdk)
-            Integrators::Cpu::registerKdk(rt);
-        else
-            Integrators::Cpu::registerVerlet(rt);
         if (std::string_view(DeviceId) == "gpu0") {
             gpuInstance = std::make_shared<Wgpu::Instance>();
             gpu = std::make_unique<Machine::GpuDevice>(gpuInstance, Transfer::DomainId{2}, events);
             Compute::Wgpu::addDevice(rt, "gpu0", *gpu);
-            if constexpr (IsKdk)
-                Integrators::Wgpu::registerKdk(rt);
-            else
-                Integrators::Wgpu::registerVerlet(rt);
         }
         atoms.add<Pos>({.buffers = 3});
         atoms.add<Vel>({.buffers = 2});

@@ -1,12 +1,15 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <type_traits>
 #include <utility>
 
 #include <transfer/Versions.hpp>
 
+#include "Buffer.hpp"
 #include "Schema.hpp"
 
 namespace Data {
@@ -21,9 +24,17 @@ public:
     explicit Array(size_t count, Transfer::PoolLimits limits = {.buffers = 2})
         : Array(Transfer::uniqueDataset(), count, limits) {}
     Array(Transfer::DatasetId dataset, size_t count, Transfer::PoolLimits limits = {.buffers = 2})
-        : size_(count), versions_(dataset, layout(count), limits) {}
+        : id_(Detail::nextResourceId()), alive_(std::make_shared<std::atomic<bool>>(true)), size_(count),
+          versions_(dataset, layout(count), limits) {}
+    ~Array() {
+        alive_->store(false, std::memory_order_release);
+        close();
+    }
     Array(const Array&) = delete;
     Array& operator=(const Array&) = delete;
+
+    uint64_t id() const noexcept { return id_; }
+    std::shared_ptr<const std::atomic<bool>> aliveToken() const noexcept { return alive_; }
 
     static Transfer::Layout layout(size_t count) { return ArraySchema<T>::layout(count); }
     size_t size() const noexcept { return size_; }
@@ -60,6 +71,8 @@ public:
     const Transfer::SourceAPI& source() const noexcept { return versions_.source(); }
 
 private:
+    uint64_t id_;
+    std::shared_ptr<std::atomic<bool>> alive_;
     size_t size_;
     Transfer::Versions versions_;
 };

@@ -15,6 +15,7 @@
 #include <compute/Access.hpp>
 #include <compute/Function.hpp>
 #include <compute/Traits.hpp>
+#include <data-wgpu/Array.hpp>
 #include <data-wgpu/CSR.hpp>
 #include <data-wgpu/Field.hpp>
 #include <data-wgpu/Halo.hpp>
@@ -29,53 +30,6 @@ namespace Compute {
 
 /// Тег WGPU-бэкенда.
 struct WgpuBackend { static constexpr std::string_view name = "wgpu"; };
-
-template<class Tag>
-struct UnwrapView<Data::Wgpu::Field<Tag>> {
-    using type = std::remove_const_t<Tag>;
-    static constexpr bool isField = true;
-    static constexpr bool isUniform = false;
-    static constexpr ReduceType reduceType =
-        (Data::Field<type>::uniform && std::is_same_v<typename Data::Field<type>::ValueType, float>)
-            ? ReduceType::Float32
-            : ReduceType::Unsupported;
-};
-template<class T>
-struct UnwrapView<Data::Wgpu::Uniform<T>> {
-    using type = T;
-    static constexpr bool isField = false;
-    static constexpr bool isUniform = true;
-    static constexpr ReduceType reduceType = UnwrapView<T>::reduceType;
-};
-template<>
-struct UnwrapView<Data::Wgpu::SendLists> {
-    using type = Data::SendLists;
-    static constexpr bool isField = false;
-    static constexpr bool isUniform = false;
-    static constexpr ReduceType reduceType = ReduceType::Unsupported;
-};
-template<class Tag>
-struct UnwrapView<Data::Wgpu::FieldPacket<Tag>> {
-    using type = Data::FieldPacket<Tag>;
-    static constexpr bool isField = false;
-    static constexpr bool isUniform = false;
-    static constexpr ReduceType reduceType = ReduceType::Unsupported;
-};
-template<class T, size_t Rank>
-struct UnwrapView<Data::Wgpu::Tensor<T, Rank>> {
-    using type = Data::Tensor<std::remove_const_t<T>, Rank>;
-    static constexpr bool isField = false;
-    static constexpr bool isUniform = false;
-    static constexpr ReduceType reduceType =
-        std::is_same_v<std::remove_const_t<T>, float> ? ReduceType::Float32 : ReduceType::Unsupported;
-};
-template<class Index, class Value>
-struct UnwrapView<Data::Wgpu::CSR<Index, Value>> {
-    using type = Data::CSR<Index, std::remove_const_t<Value>>;
-    static constexpr bool isField = false;
-    static constexpr bool isUniform = false;
-    static constexpr ReduceType reduceType = ReduceType::Unsupported;
-};
 
 /// Описание одной привязки внутри `WgpuPass::dispatch`.
 struct WgpuDispatchArg {
@@ -109,6 +63,12 @@ public:
     size_t ownedRows() const noexcept { return meta_.owned; }
     size_t totalRows() const noexcept { return meta_.total; }
     Data::PartMeta meta() const noexcept { return meta_; }
+
+    struct PartInfo { uint32_t rows, capacity; };
+    template<class Field>
+    PartInfo partInfo(const Field& field) const noexcept {
+        return {uint32_t(rows()), uint32_t(field.capacity())};
+    }
 
     void clearBuffer(const ::Wgpu::Buffer& buffer, uint64_t offset, uint64_t size) {
         wgpuCommandEncoderClearBuffer(commands_.encoder(), buffer.native(), offset, size);
@@ -194,6 +154,15 @@ struct WgpuArgBinding {
     std::span<const WgpuEdgeBinding> edgeBindings;
 };
 
+template<class T>
+struct ViewTraits<Data::Wgpu::Array<T>, WgpuBackend> {
+    static Data::Wgpu::Array<T> make(const WgpuArgBinding& b, size_t /*part*/, void* /*userObj*/) {
+        if constexpr (std::is_const_v<T>)
+            return {*b.buffer, b.layout};
+        else
+            return {const_cast<::Wgpu::Buffer&>(*b.buffer), b.layout};
+    }
+};
 template<>
 struct ViewTraits<Data::Wgpu::SendLists, WgpuBackend> {
     static Data::Wgpu::SendLists make(const WgpuArgBinding& b, size_t /*part*/, void* userObj) {
@@ -251,7 +220,9 @@ template<class Arg>
 auto makeWgpuArg(const WgpuArgBinding& b, size_t part) {
     using P = ParseArg<Arg>;
     using ViewType = typename P::ViewType;
-    if constexpr (IsOutgoing<typename P::Inner>::value) {
+    if constexpr (IsOutgoing<typename P::Inner>::value || IsIncoming<typename P::Inner>::value) {
+        using Channel =
+            std::conditional_t<IsOutgoing<typename P::Inner>::value, Outgoing<ViewType>, Incoming<ViewType>>;
         std::vector<ViewType> packets;
         std::vector<EdgeMeta> edges;
         packets.reserve(b.edgeBindings.size());
@@ -260,17 +231,7 @@ auto makeWgpuArg(const WgpuArgBinding& b, size_t part) {
             packets.push_back(ViewTraits<ViewType, WgpuBackend>::make(eb));
             edges.push_back({eb.edgeId, eb.from, eb.to, eb.tag});
         }
-        return Outgoing<ViewType>{std::move(packets), std::move(edges)};
-    } else if constexpr (IsIncoming<typename P::Inner>::value) {
-        std::vector<ViewType> packets;
-        std::vector<EdgeMeta> edges;
-        packets.reserve(b.edgeBindings.size());
-        edges.reserve(b.edgeBindings.size());
-        for (const auto& eb : b.edgeBindings) {
-            packets.push_back(ViewTraits<ViewType, WgpuBackend>::make(eb));
-            edges.push_back({eb.edgeId, eb.from, eb.to, eb.tag});
-        }
-        return Incoming<ViewType>{std::move(packets), std::move(edges)};
+        return Channel{std::move(packets), std::move(edges)};
     } else if constexpr (IsAll<typename P::Inner>::value) {
         std::vector<ViewType> views;
         views.reserve(b.allParts.size());

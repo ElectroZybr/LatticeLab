@@ -85,27 +85,59 @@ void populateRandom(Data::Table& atoms, Transfer::DomainAPI& host, size_t rows) 
     }
 }
 
+auto verletPredictFn() {
+    auto fn = Compute::fn<Integrators::VerletPredict>("predict");
+    fn.impl("scalar", Integrators::Cpu::verletPredictScalar);
+    fn.impl("avx2", Integrators::Cpu::verletPredictAvx2, Compute::CpuCaps::AVX2 | Compute::CpuCaps::FMA);
+    fn.impl("wgpu", Integrators::Wgpu::verletPredict, &Integrators::Wgpu::kVerletPredictShader);
+    return fn;
+}
+
+auto verletCorrectFn() {
+    auto fn = Compute::fn<Integrators::VerletCorrect>("correct");
+    fn.impl("scalar", Integrators::Cpu::verletCorrectScalar);
+    fn.impl("avx2", Integrators::Cpu::verletCorrectAvx2, Compute::CpuCaps::AVX2 | Compute::CpuCaps::FMA);
+    fn.impl("wgpu", Integrators::Wgpu::verletCorrect, &Integrators::Wgpu::kVerletCorrectShader);
+    return fn;
+}
+
+auto kdkKickDriftFn() {
+    auto fn = Compute::fn<Integrators::KdkKickDrift>("kick_drift");
+    fn.impl("scalar", Integrators::Cpu::kdkKickDriftScalar);
+    fn.impl("avx2", Integrators::Cpu::kdkKickDriftAvx2, Compute::CpuCaps::AVX2 | Compute::CpuCaps::FMA);
+    fn.impl("wgpu", Integrators::Wgpu::kdkKickDrift, &Integrators::Wgpu::kKdkKickDriftShader);
+    return fn;
+}
+
+auto kdkKickFn() {
+    auto fn = Compute::fn<Integrators::KdkKick>("kick");
+    fn.impl("scalar", Integrators::Cpu::kdkKickScalar);
+    fn.impl("avx2", Integrators::Cpu::kdkKickAvx2, Compute::CpuCaps::AVX2 | Compute::CpuCaps::FMA);
+    fn.impl("wgpu", Integrators::Wgpu::kdkKick, &Integrators::Wgpu::kKdkKickShader);
+    return fn;
+}
+
 Compute::Flow makeVerletFlow(bool withForces = false) {
     Compute::Flow flow("verlet");
-    flow.add(Compute::fn<Integrators::VerletPredict>("predict"));
+    flow.add(verletPredictFn());
     if (withForces) {
         auto forces = Compute::fn<TestForces>("forces");
         forces.impl("scalar", testForcesCpu);
         flow.add(forces);
     }
-    flow.add(Compute::fn<Integrators::VerletCorrect>("correct"));
+    flow.add(verletCorrectFn());
     return flow;
 }
 
 Compute::Flow makeKdkFlow(bool withForces = false) {
     Compute::Flow flow("kdk");
-    flow.add(Compute::fn<Integrators::KdkKickDrift>("kick_drift"));
+    flow.add(kdkKickDriftFn());
     if (withForces) {
         auto forces = Compute::fn<TestForces>("forces");
         forces.impl("scalar", testForcesCpu);
         flow.add(forces);
     }
-    flow.add(Compute::fn<Integrators::KdkKick>("kick"));
+    flow.add(kdkKickFn());
     return flow;
 }
 
@@ -122,8 +154,6 @@ struct CpuWorld {
     CpuWorld(std::vector<glm::vec3> pos, std::vector<glm::vec3> vel, float invMass, ForceLaw forceLaw, float dt)
         : atoms({.parts = 1, .capacity = pos.size()}), stepParams({.dt = dt}), law(forceLaw) {
         Compute::Cpu::addDevice(rt, "cpu0", cpu, team);
-        Integrators::Cpu::registerVerlet(rt);
-        Integrators::Cpu::registerKdk(rt);
         atoms.add<Pos>({.buffers = 3});
         atoms.add<Vel>({.buffers = 3});
         atoms.add<Force>({.buffers = 3});
@@ -223,8 +253,6 @@ TEST(Integrators_threadsMatchSingleThread, Lattice::Fixture) {
     Tasks::Team team{pool, 1, 1};
     Compute::Runtime rt;
     Compute::Cpu::addDevice(rt, "cpu0", cpu, team);
-    Integrators::Cpu::registerVerlet(rt);
-    Integrators::Cpu::registerKdk(rt);
 
     Data::Table atoms{{.parts = 2, .capacity = 256}};
     atoms.add<Pos>({.buffers = 3});
@@ -235,12 +263,9 @@ TEST(Integrators_threadsMatchSingleThread, Lattice::Fixture) {
     Data::Uniform<Integrators::StepParams> params{{.dt = 0.005f}};
     const auto initial = Compute::Detail::readFloatSnapshot(atoms, rt);
 
-    const std::vector<const char*> variants = {
-        "scalar",
-#if defined(__x86_64__) || defined(_M_X64)
-        "avx2",
-#endif
-    };
+    std::vector<const char*> variants = {"scalar"};
+    constexpr uint64_t kAvx2Mask = uint64_t(Compute::CpuCaps::AVX2 | Compute::CpuCaps::FMA);
+    if ((rt.device("cpu0").capsMask() & kAvx2Mask) == kAvx2Mask) variants.push_back("avx2");
     for (const auto& flow : {makeVerletFlow(), makeKdkFlow()}) {
         for (const char* variant : variants) {
             Compute::Detail::restoreFloatSnapshot(atoms, initial, rt);
@@ -281,13 +306,7 @@ TEST(Integrators_backendParityAndHybrid, Lattice::Fixture) {
 
     Compute::Runtime rt;
     Compute::Cpu::addDevice(rt, "cpu0", cpu, team);
-    Integrators::Cpu::registerVerlet(rt);
-    Integrators::Cpu::registerKdk(rt);
-    if (hasGpu) {
-        Compute::Wgpu::addDevice(rt, "gpu0", *gpu);
-        Integrators::Wgpu::registerVerlet(rt);
-        Integrators::Wgpu::registerKdk(rt);
-    }
+    if (hasGpu) Compute::Wgpu::addDevice(rt, "gpu0", *gpu);
 
     const uint64_t gpuErrorsBefore = hasGpu ? Wgpu::errorCount() : 0;
     {
@@ -300,14 +319,14 @@ TEST(Integrators_backendParityAndHybrid, Lattice::Fixture) {
         Data::Uniform<Integrators::StepParams> params{{.dt = 0.005f}};
 
         const Compute::ParityOptions parityOpts{.absTol = 1e-5f, .relTol = 1e-5f};
-        const auto check = [&]<class Desc>(const char* name) {
-            const auto report = Compute::verifyBackendParity(rt, Compute::fn<Desc>(name), atoms, parityOpts, params);
+        const auto check = [&](const auto& fn, const char* name) {
+            const auto report = Compute::verifyBackendParity(rt, fn, atoms, parityOpts, params);
             REQUIRE((!report.entries.empty() && report.allPassed()), name);
         };
-        check.operator()<Integrators::VerletPredict>("predict");
-        check.operator()<Integrators::VerletCorrect>("correct");
-        check.operator()<Integrators::KdkKickDrift>("kick_drift");
-        check.operator()<Integrators::KdkKick>("kick");
+        check(verletPredictFn(), "predict");
+        check(verletCorrectFn(), "correct");
+        check(kdkKickDriftFn(), "kick_drift");
+        check(kdkKickFn(), "kick");
 
         if (hasGpu) {
             checkHybridFlow(rt, atoms, params, makeVerletFlow(), "predict", "correct", atoms.count());

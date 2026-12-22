@@ -1,9 +1,9 @@
 #include "Verlet.hpp"
 
-#include <compute/Runtime.hpp>
-
 #if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
+#else
+#include <lattice-tools/Exception.hpp>
 #endif
 
 namespace Integrators::Cpu {
@@ -80,16 +80,18 @@ COMPUTE_TARGET_AVX2 void verletCorrectAvx2(Compute::CpuPass& pass, Data::Cpu::Fi
         for (; i < end; ++i) v[i] += (pf[i] + f[i]) * (halfDt * invM[i]);
     }
 }
-#endif
-
-void registerVerlet(Compute::Runtime& rt) {
-    rt.registerImpl<VerletPredict>("scalar", verletPredictScalar);
-    rt.registerImpl<VerletCorrect>("scalar", verletCorrectScalar);
-#if defined(__x86_64__) || defined(_M_X64)
-    constexpr auto kAvx2Caps = Compute::CpuCaps::AVX2 | Compute::CpuCaps::FMA;
-    rt.registerImpl<VerletPredict>("avx2", verletPredictAvx2, kAvx2Caps);
-    rt.registerImpl<VerletCorrect>("avx2", verletCorrectAvx2, kAvx2Caps);
-#endif
+#else
+void verletPredictAvx2(Compute::CpuPass&, const Data::Cpu::Field<Pos>&, Compute::Write<Data::Cpu::Field<Pos>>,
+                       const Data::Cpu::Field<Vel>&, const Compute::Initial<Data::Cpu::Field<Force>>&,
+                       const Data::Cpu::Field<InvMass>&, const StepParams&) {
+    throw Lattice::Exception<VerletPredict>("AVX2 implementation is unavailable on this architecture");
 }
+
+void verletCorrectAvx2(Compute::CpuPass&, Data::Cpu::Field<Vel>&, const Data::Cpu::Field<Force>&,
+                       const Compute::Initial<Data::Cpu::Field<Force>>&, const Data::Cpu::Field<InvMass>&,
+                       const StepParams&) {
+    throw Lattice::Exception<VerletCorrect>("AVX2 implementation is unavailable on this architecture");
+}
+#endif
 
 } // namespace Integrators::Cpu

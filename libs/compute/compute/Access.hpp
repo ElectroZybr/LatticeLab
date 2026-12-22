@@ -16,25 +16,6 @@ enum class Scope : uint8_t { Local, Initial, All, Outgoing, Incoming };
 enum class ReduceOp : uint8_t { None, Sum, Min, Max };
 enum class ReduceType : uint8_t { Unsupported, Float32 };
 
-/// Точка расширения: снимает бэкенд-обёртку вида (`Data::Cpu::Field<Tag>`, `Data::Wgpu::Field<Tag>`,
-/// `Data::Wgpu::Uniform<T>`) до логического типа ресурса.
-template<class T>
-struct UnwrapView {
-    using type = T;
-    static constexpr bool isField = false;
-    static constexpr bool isUniform = false;
-    static constexpr ReduceType reduceType =
-        std::is_same_v<std::remove_cvref_t<T>, float>
-            ? ReduceType::Float32
-            : (std::is_arithmetic_v<std::remove_cvref_t<T>>
-                   ? ReduceType::Unsupported
-                   : (std::is_trivially_copyable_v<std::remove_cvref_t<T>> &&
-                              std::is_standard_layout_v<std::remove_cvref_t<T>> &&
-                              sizeof(std::remove_cvref_t<T>) >= 4 && sizeof(std::remove_cvref_t<T>) % 4 == 0
-                          ? ReduceType::Float32
-                          : ReduceType::Unsupported));
-};
-
 /// Область чтения: версия на входе в `Function` (прежний `Parallel::StepStart`).
 template<class T>
 struct Initial {
@@ -390,6 +371,42 @@ struct UnwrapScope<Incoming<T>> {
     static constexpr Scope scope = Scope::Incoming;
 };
 
+template<class T>
+consteval ReduceType podReduceType() {
+    using Raw = std::remove_cvref_t<T>;
+    if constexpr (std::is_void_v<Raw>)
+        return ReduceType::Unsupported;
+    else if constexpr (std::is_same_v<Raw, float>)
+        return ReduceType::Float32;
+    else if constexpr (std::is_arithmetic_v<Raw>)
+        return ReduceType::Unsupported;
+    else if constexpr (std::is_trivially_copyable_v<Raw> && std::is_standard_layout_v<Raw> && sizeof(Raw) >= 4 &&
+                       sizeof(Raw) % 4 == 0)
+        return ReduceType::Float32;
+    else
+        return ReduceType::Unsupported;
+}
+
+template<class View>
+struct ResolveResource {
+    using type = View;
+};
+template<class View>
+    requires requires { typename View::Resource; }
+struct ResolveResource<View> {
+    using type = typename View::Resource;
+};
+
+template<class View>
+consteval ReduceType inferReduceType() {
+    if constexpr (requires { typename View::ReduceValue; })
+        return podReduceType<typename View::ReduceValue>();
+    else if constexpr (requires { typename View::Resource; })
+        return ReduceType::Unsupported;
+    else
+        return podReduceType<View>();
+}
+
 template<class Arg>
 struct ParseArg {
     using Raw = std::remove_cvref_t<Arg>;
@@ -443,17 +460,10 @@ struct ParseArg {
     static_assert(!(IsOutgoing<Inner>::value && access != AccessMode::Write),
                   "Outgoing<T> is write-only; use Write<Outgoing<T>>");
 
-    using Unwrapped = UnwrapView<std::remove_cvref_t<ViewType>>;
-    using LogicalType = typename Unwrapped::type;
+    using LogicalType = typename ResolveResource<std::remove_cvref_t<ViewType>>::type;
     static constexpr Scope scope = Scoped::scope;
     static constexpr ReduceOp reduce = computeReduce();
-    static consteval ReduceType extractReduceType() {
-        if constexpr (requires { Unwrapped::reduceType; })
-            return Unwrapped::reduceType;
-        else
-            return ReduceType::Unsupported;
-    }
-    static constexpr ReduceType reduceType = extractReduceType();
+    static constexpr ReduceType reduceType = inferReduceType<std::remove_cvref_t<ViewType>>();
 
     static ArgDesc desc() {
         return {.access = access,

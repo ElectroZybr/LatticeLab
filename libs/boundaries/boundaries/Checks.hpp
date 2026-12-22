@@ -6,7 +6,7 @@
 #include <geometry/Space.hpp>
 #include <lattice-tools/Exception.hpp>
 
-namespace Boundaries::Cpu {
+namespace Boundaries {
 
 struct PeriodicSeam;
 
@@ -36,4 +36,4 @@ inline void checkPeriodicSeams(const Geometry::Space& space, const Geometry::Fie
     }
 }
 
-}
+} // namespace Boundaries

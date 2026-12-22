@@ -21,6 +21,7 @@ namespace Data::Cpu {
 /// Невладеющий CPU-вид списков отправки `Data::SendLists` одной части.
 class SendLists {
 public:
+    using Resource = Data::SendLists;
     SendLists() = default;
     SendLists(const uint32_t* data, size_t maxIndices, std::span<const SendEdgeSlice> slices)
         : data_(data), maxIndices_(maxIndices), slices_(slices) {}
@@ -78,6 +79,7 @@ public:
     static constexpr size_t ColumnCount = Data::Field<Tag>::columns;
 
     FieldPacket() = default;
+    using Resource = Data::FieldPacket<Tag>;
     FieldPacket(std::byte* data, size_t capacityBytes, uint64_t* actualBytes = nullptr)
         : data_(data), capacityBytes_(capacityBytes), maxRows_(Data::FieldPacket<Tag>::maxRowsIn(capacityBytes)),
           actualBytes_(actualBytes) {}

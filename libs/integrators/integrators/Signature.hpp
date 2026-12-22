@@ -1,11 +1,14 @@
 #pragma once
 
 #include <compute/Access.hpp>
+#include <data/Uniform.hpp>
 #include <particledynamics/Fields.hpp>
 
-#include "StepParams.hpp"
-
 namespace Integrators {
+
+/// Параметры шага интегратора.
+struct StepParams { float dt = 0.01f; };
+static_assert(Data::WgslUniformCompatible<StepParams>);
 
 /// Силы, с которыми начался шаг: версия поля `Force` на входе в функцию.
 using PrevForce = Compute::Initial<Force>;
@@ -20,5 +23,13 @@ struct VerletPredict {
 struct VerletCorrect {
     using Signature = void(Vel&, const Force&, const PrevForce&, const InvMass&, const StepParams&);
 };
+
+/// KDK, первая половина: полтолчка in-place и дрейф в новые позиции (2 прохода без CoW).
+struct KdkKickDrift {
+    using Signature = void(const Pos&, Compute::Write<Pos>, Vel&, const Force&, const InvMass&, const StepParams&);
+};
+
+/// KDK, вторая половина: полтолчка in-place по новым силам.
+struct KdkKick { using Signature = void(Vel&, const Force&, const InvMass&, const StepParams&); };
 
 } // namespace Integrators

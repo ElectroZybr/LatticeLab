@@ -43,15 +43,15 @@ public:
     void evaluate(std::span<const float> x, std::span<const float> y, std::span<const float> z,
                   std::span<float> distance, std::span<uint32_t> material = {}) const;
 
+    /// Stateless evaluation directly over a program instruction span.
+    static void evaluate(std::span<const Instruction> code, std::span<const float> x, std::span<const float> y,
+                         std::span<const float> z, std::span<float> distance, std::span<uint32_t> material = {});
+    static void normals(std::span<const Instruction> code, std::span<const float> x, std::span<const float> y,
+                        std::span<const float> z, std::span<float> nx, std::span<float> ny, std::span<float> nz);
+
     const Program& program() const noexcept { return program_; }
 
 private:
-    /// Distances, the index of the primitive owning the nearest surface and, with
-    /// Gradient, unit normals.
-    template<bool Gradient>
-    void run(std::span<const float> x, std::span<const float> y, std::span<const float> z, std::span<float> distance,
-             std::span<uint32_t> primitive, std::span<float> nx, std::span<float> ny, std::span<float> nz) const;
-
     Program program_;
 };
 

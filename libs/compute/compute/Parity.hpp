@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -60,6 +61,14 @@ inline std::vector<std::vector<float>> readFloatSnapshot(Data::Table& table, Run
             const size_t dataBytes = schema.header();
             std::vector<float> floats(dataBytes / sizeof(float));
             hostExec.readBytes(d.read(), std::as_writable_bytes(std::span{floats}));
+            // Обнуляем неинициализированный хвост `[total, capacity)`, чтобы случайные NaN не ломали сравнение.
+            const size_t cap = schema.capacity;
+            const size_t cols = schema.columns.size();
+            const size_t total = std::min<size_t>(table.fieldMeta(fid, p).total, cap);
+            if (cols * cap == floats.size() && total < cap) {
+                for (size_t c = 0; c < cols; ++c)
+                    std::fill(floats.begin() + c * cap + total, floats.begin() + (c + 1) * cap, 0.0f);
+            }
             result.push_back(std::move(floats));
         }
     }

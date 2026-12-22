@@ -1,9 +1,9 @@
 #include "Kdk.hpp"
 
-#include <compute/Runtime.hpp>
-
 #if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
+#else
+#include <lattice-tools/Exception.hpp>
 #endif
 
 namespace Integrators::Cpu {
@@ -85,16 +85,17 @@ COMPUTE_TARGET_AVX2 void kdkKickAvx2(Compute::CpuPass& pass, Data::Cpu::Field<Ve
         for (; i < end; ++i) v[i] += f[i] * invM[i] * halfDt;
     }
 }
-#endif
-
-void registerKdk(Compute::Runtime& rt) {
-    rt.registerImpl<KdkKickDrift>("scalar", kdkKickDriftScalar);
-    rt.registerImpl<KdkKick>("scalar", kdkKickScalar);
-#if defined(__x86_64__) || defined(_M_X64)
-    constexpr auto kAvx2Caps = Compute::CpuCaps::AVX2 | Compute::CpuCaps::FMA;
-    rt.registerImpl<KdkKickDrift>("avx2", kdkKickDriftAvx2, kAvx2Caps);
-    rt.registerImpl<KdkKick>("avx2", kdkKickAvx2, kAvx2Caps);
-#endif
+#else
+void kdkKickDriftAvx2(Compute::CpuPass&, const Data::Cpu::Field<Pos>&, Compute::Write<Data::Cpu::Field<Pos>>,
+                      Data::Cpu::Field<Vel>&, const Data::Cpu::Field<Force>&, const Data::Cpu::Field<InvMass>&,
+                      const StepParams&) {
+    throw Lattice::Exception<KdkKickDrift>("AVX2 implementation is unavailable on this architecture");
 }
+
+void kdkKickAvx2(Compute::CpuPass&, Data::Cpu::Field<Vel>&, const Data::Cpu::Field<Force>&,
+                 const Data::Cpu::Field<InvMass>&, const StepParams&) {
+    throw Lattice::Exception<KdkKick>("AVX2 implementation is unavailable on this architecture");
+}
+#endif
 
 } // namespace Integrators::Cpu

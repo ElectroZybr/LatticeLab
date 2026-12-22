@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <cstdint>
 #include <span>
 
@@ -12,14 +11,12 @@
 
 namespace Data::Wgpu {
 
-inline constexpr std::array<::Wgpu::ShaderConstantCheck, 2> kHaloConstants{{{"WORKGROUP", 64}, {"HEADER_WORDS", 4}}};
-
 inline const ::Wgpu::ShaderSpec kGatherRowsShader{
     .moduleDir = DATA_SHADERS,
     .file = "GatherRows.wgsl",
     .entry = "main",
     .workgroupSize = 64,
-    .constants = kHaloConstants,
+    .constants = {{"HEADER_WORDS", 4}},
 };
 
 inline const ::Wgpu::ShaderSpec kAppendRowsShader{
@@ -27,12 +24,13 @@ inline const ::Wgpu::ShaderSpec kAppendRowsShader{
     .file = "AppendRows.wgsl",
     .entry = "main",
     .workgroupSize = 64,
-    .constants = kHaloConstants,
+    .constants = {{"HEADER_WORDS", 4}},
 };
 
 /// Невладеющий GPU-вид списков отправки `Data::SendLists` одной части.
 class SendLists {
 public:
+    using Resource = Data::SendLists;
     SendLists(const ::Wgpu::Buffer& buffer, std::span<const SendEdgeSlice> slices)
         : buffer_(&buffer), slices_(slices) {}
 
@@ -59,6 +57,7 @@ private:
 template<class Tag>
 class FieldPacket {
 public:
+    using Resource = Data::FieldPacket<Tag>;
     using FieldTag = Tag;
 
     FieldPacket(const ::Wgpu::Buffer& buffer, uint64_t capacityBytes, uint64_t* actualBytes = nullptr)

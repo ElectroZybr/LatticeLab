@@ -70,6 +70,8 @@ class Field {
     using Schema = Data::Field<RawTag>;
 
 public:
+    using Resource = RawTag;
+    using ReduceValue = std::conditional_t<Schema::uniform, typename Schema::ValueType, void>;
     static constexpr size_t ColumnCount = Schema::columns;
 
     Field(Byte* data, size_t byteSize, PartMeta meta) : data_(data), capacity_(0), meta_(meta) {

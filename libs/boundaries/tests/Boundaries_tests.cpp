@@ -8,9 +8,9 @@
 #include <vector>
 
 #include <glm/gtc/quaternion.hpp>
-#include <boundariescpu/Checks.hpp>
-#include <boundariescpu/Walls.hpp>
-#include <boundariescpu/Wrap.hpp>
+#include <boundaries/Checks.hpp>
+#include <boundaries-cpu/Walls.hpp>
+#include <boundaries-cpu/Wrap.hpp>
 #include <geometry/Field.hpp>
 #include <geometry/Space.hpp>
 #include <tasks/Pool.hpp>

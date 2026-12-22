@@ -9,6 +9,7 @@
 #include <type_traits>
 #include <vector>
 
+#include <data/Array.hpp>
 #include <data/Buffer.hpp>
 #include <data/Exchange.hpp>
 #include <data/Table.hpp>
@@ -86,6 +87,20 @@ struct ResourceTraits<Data::Table> {
                                .parts = table.count(),
                                .ownerTable = &table});
         return bound;
+    }
+};
+
+/// Специализация для `Data::Array<T>` (1-частный типизированный массив с `relayout`).
+template<class T>
+struct ResourceTraits<Data::Array<T>> {
+    static BoundResource bind(Data::Array<T>& array) {
+        ResourceSlot slot{.typeKey = Lattice::typeKey<Data::Array<T>>(),
+                          .name = Lattice::typeName<Data::Array<T>>(),
+                          .role = Data::ResourceRole::State,
+                          .parts = 1,
+                          .versions = {&array.versions()},
+                          .ownerObject = &array};
+        return {.id = array.id(), .alive = array.aliveToken(), .slots = {std::move(slot)}};
     }
 };
 

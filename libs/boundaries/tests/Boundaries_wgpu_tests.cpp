@@ -13,9 +13,9 @@
 #include <vector>
 
 #include <glm/gtc/quaternion.hpp>
-#include <boundarieswgpu/GeometrySource.hpp>
 #include <geometry/Field.hpp>
 #include <geometrywgpu/Codegen.hpp>
+#include <geometrywgpu/GeometrySource.hpp>
 #include <geometrywgpu/GpuGeometry.hpp>
 #include <lattice-tools/Exception.hpp>
 #include <wgpu/CommandList.hpp>

@@ -1,7 +1,7 @@
 -- Plain integrators over Compute: pure models and mirrored CPU/WGPU backends.
---   Integrators       header-only model: StepParams, VerletPredict/Correct, KdkKickDrift/Kick
---   Integrators.cpu   CPU kernels (scalar, avx2), registerVerlet / registerKdk
---   Integrators.wgpu  WGPU kernels, ShaderSpecs (shaders/*.wgsl), registerVerlet / registerKdk
+--   Integrators       header-only model: Signature (StepParams, VerletPredict/Correct, KdkKickDrift/Kick)
+--   Integrators.cpu   CPU kernels (scalar, avx2)
+--   Integrators.wgpu  header-only WGPU kernels, ShaderSpecs (shaders/*.wgsl)
 target("Integrators")
     set_kind("headeronly")
     add_headerfiles("(integrators/*.hpp)")
@@ -15,10 +15,9 @@ target("Integrators.cpu")
     add_deps("Integrators", "Compute.cpu", {public = true})
 
 target("Integrators.wgpu")
-    set_kind("static")
-    add_files("integrators-wgpu/*.cpp")
+    set_kind("headeronly")
     add_headerfiles("(integrators-wgpu/*.hpp)")
-    add_defines('INTEGRATORS_SHADERS="' .. path.join(os.scriptdir(), "shaders"):gsub("\\", "/") .. '"')
+    add_defines('INTEGRATORS_SHADERS="' .. path.join(os.scriptdir(), "shaders"):gsub("\\", "/") .. '"', {public = true})
     add_deps("Integrators", "Compute.wgpu", {public = true})
     after_build(function (target)
         import("lab.layout")

@@ -3,9 +3,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <lattice-tools/Exception.hpp>
 
@@ -28,7 +28,7 @@ struct ShaderSpec {
     std::string_view file;
     std::string_view entry = "main";
     uint32_t workgroupSize = 0;
-    std::span<const ShaderConstantCheck> constants{};
+    std::vector<ShaderConstantCheck> constants{};
     std::function<std::string()> sourceGenerator{};
     std::string_view customKey{};
 

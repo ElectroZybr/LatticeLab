@@ -9,6 +9,11 @@
 #include <lattice-tools/Exception.hpp>
 #include <transfer/Types.hpp>
 
+namespace Data {
+template<class T>
+class Array;
+}
+
 namespace Data::Cpu {
 
 /// Невладеющий CPU-доступ к непрерывному массиву; байты проверяются один раз, на границе.
@@ -19,6 +24,8 @@ class Array {
     using Error = Lattice::Exception<Array>;
 
 public:
+    using Resource = Data::Array<Value>;
+    using ReduceValue = Value;
     explicit constexpr Array(std::span<T> values) noexcept : values_(values) {}
 
     constexpr std::span<T> values() noexcept

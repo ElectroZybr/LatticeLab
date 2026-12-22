@@ -168,13 +168,11 @@ COMPUTE_TARGET_AVX2 void verletCorrectAvx2(Compute::CpuPass& pass, CpuViews::Vel
 }
 #endif
 
-inline constexpr std::array<::Wgpu::ShaderConstantCheck, 1> kWorkgroup64{{{"WORKGROUP", 64}}};
-
 inline const ::Wgpu::ShaderSpec kPredictShader{
-    .moduleDir = COMPUTE_TESTS_SHADERS, .file = "VerletPredict.wgsl", .workgroupSize = 64, .constants = kWorkgroup64};
+    .moduleDir = COMPUTE_TESTS_SHADERS, .file = "VerletPredict.wgsl", .workgroupSize = 64};
 
 inline const ::Wgpu::ShaderSpec kCorrectShader{
-    .moduleDir = COMPUTE_TESTS_SHADERS, .file = "VerletCorrect.wgsl", .workgroupSize = 64, .constants = kWorkgroup64};
+    .moduleDir = COMPUTE_TESTS_SHADERS, .file = "VerletCorrect.wgsl", .workgroupSize = 64};
 
 void verletPredictWgpu(Compute::WgpuPass& pass, const WgpuViews::Pos& prevPos, Compute::Write<WgpuViews::Pos> pos,
                        const WgpuViews::Vel& vel, const WgpuViews::PrevForce& prevForce,
@@ -239,11 +237,15 @@ public:
     Data::Buffer& buffer() noexcept { return cells_; }
 
     struct CpuView {
+        using Resource = Grid2D;
         float* data = nullptr;
         uint32_t w = 0, h = 0;
         float& at(uint32_t x, uint32_t y) noexcept { return data[y * w + x]; }
         const float& at(uint32_t x, uint32_t y) const noexcept { return data[y * w + x]; }
     };
+    CpuView view(std::span<std::byte> raw, size_t /*part*/) const noexcept {
+        return {reinterpret_cast<float*>(raw.data()), w_, h_};
+    }
 
 private:
     uint32_t w_, h_;
@@ -252,22 +254,7 @@ private:
 
 } // namespace
 
-// Grid2D намеренно БЕЗ ручного Compute::ResourceTraits — проверяется авто-специализация по `buffer()`.
-template<>
-struct Compute::UnwrapView<Grid2D::CpuView> {
-    using type = Grid2D;
-    static constexpr bool isField = false;
-    static constexpr bool isUniform = false;
-};
-
-template<>
-struct Compute::ViewTraits<Grid2D::CpuView, Compute::CpuBackend> {
-    static Grid2D::CpuView make(const Compute::CpuArgBinding& b, size_t /*part*/, void* /*userObj*/) {
-        // Размер стороны квадратного тайла выводится из байтов буфера.
-        const uint32_t side = uint32_t(std::lround(std::sqrt(double(b.bytes / sizeof(float)))));
-        return {reinterpret_cast<float*>(b.data), side, side};
-    }
-};
+// Grid2D намеренно БЕЗ ручного Compute::ResourceTraits и ViewTraits — авто-связывание по `buffer()` и `view()`.
 
 namespace {
 struct FillGrid { using Signature = void(Compute::Write<Grid2D>); };
@@ -572,13 +559,11 @@ inline const ::Wgpu::ShaderSpec kPairForceShader{
     .moduleDir = COMPUTE_TESTS_SHADERS,
     .file = "PairForce.wgsl",
     .workgroupSize = 64,
-    .constants = kWorkgroup64,
 };
 inline const ::Wgpu::ShaderSpec kWallPullShader{
     .moduleDir = COMPUTE_TESTS_SHADERS,
     .file = "WallPull.wgsl",
     .workgroupSize = 64,
-    .constants = kWorkgroup64,
 };
 
 void pairForceWgpu(Compute::WgpuPass& pass, const Compute::All<WgpuViews::Pos>& allPos,
@@ -709,7 +694,6 @@ inline const ::Wgpu::ShaderSpec kCalcKeShader{
     .moduleDir = COMPUTE_TESTS_SHADERS,
     .file = "CalcKe.wgsl",
     .workgroupSize = 64,
-    .constants = kWorkgroup64,
 };
 
 void calcKeWgpu(Compute::WgpuPass& pass, const WgpuViews::Vel& vel, const WgpuViews::InvMass& invMass,
@@ -954,31 +938,18 @@ using GraphCSR = Data::CSR<uint32_t, uint32_t>;
 
 } // namespace
 
-template<>
-struct Compute::UnwrapView<GridSlicePacket> {
-    using type = GridSlicePacket;
-    static constexpr bool isField = false;
-    static constexpr bool isUniform = false;
-};
-
 namespace {
 struct GridSliceView {
+    using Resource = GridSlicePacket;
     std::byte* data = nullptr;
     size_t bytes = 0;
     uint64_t* actualBytes = nullptr;
+
+    static GridSliceView view(std::span<std::byte> raw, uint64_t* actual) noexcept {
+        return {raw.data(), raw.size(), actual};
+    }
 };
 } // namespace
-
-template<>
-struct Compute::UnwrapView<GridSliceView> {
-    using type = GridSlicePacket;
-    static constexpr bool isField = false;
-    static constexpr bool isUniform = false;
-};
-template<>
-struct Compute::ViewTraits<GridSliceView, Compute::CpuBackend> {
-    static GridSliceView make(const Compute::CpuEdgeBinding& eb) { return {eb.data, eb.bytes, eb.actualBytes}; }
-};
 
 namespace {
 struct PackTensorHalo {
@@ -1102,7 +1073,7 @@ void writeMassConstCpu(Compute::CpuPass& pass, Compute::Write<Data::Cpu::Field<F
 void badU32MaxCpu(Compute::CpuPass&, Compute::Max<uint32_t> dst) { *dst = 42u; }
 
 inline const ::Wgpu::ShaderSpec kReduceElemShader{
-    .moduleDir = COMPUTE_TESTS_SHADERS, .file = "ReduceElem.wgsl", .workgroupSize = 64, .constants = kWorkgroup64};
+    .moduleDir = COMPUTE_TESTS_SHADERS, .file = "ReduceElem.wgsl", .workgroupSize = 64};
 
 void reduceMinWgpu(Compute::WgpuPass& pass, const Data::Wgpu::Field<Fields::InvMass>& src,
                    Compute::Min<Data::Wgpu::Field<Fields::Mass>> dst) {
@@ -1242,7 +1213,7 @@ TEST(Compute_minmax_reduction_and_type_rejection, Lattice::Fixture) {
 struct ScaleTensorDesc { using Signature = void(const Compute::All<GridTensor>&, Compute::Write<Fields::Mass>); };
 
 inline const ::Wgpu::ShaderSpec kTensorScaleShader{
-    .moduleDir = COMPUTE_TESTS_SHADERS, .file = "TensorScale.wgsl", .workgroupSize = 64, .constants = kWorkgroup64};
+    .moduleDir = COMPUTE_TESTS_SHADERS, .file = "TensorScale.wgsl", .workgroupSize = 64};
 
 void scaleTensorWgpu(Compute::WgpuPass& pass, const Compute::All<Data::Wgpu::Tensor<float, 2>>& allSrc,
                      Compute::Write<Data::Wgpu::Field<Fields::Mass>> dst) {

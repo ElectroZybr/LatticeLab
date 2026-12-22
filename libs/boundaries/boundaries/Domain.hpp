@@ -15,7 +15,7 @@
 
 #include "Checks.hpp"
 
-namespace Boundaries::Cpu {
+namespace Boundaries {
 
 /// The region of a simulation: the SDF shape of its vessel, with the text it was written as (Geometry::parseShape),
 /// and the box it lives in — not set apart, but the bounds of the shape with a margin, one period along an axis it
@@ -77,4 +77,4 @@ private:
     uint64_t version_ = 1;
 };
 
-}
+} // namespace Boundaries
