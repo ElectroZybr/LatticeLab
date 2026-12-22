@@ -9,50 +9,51 @@
 #include <lattice-tools/Exception.hpp>
 #include <transfer-cpu/Storage.hpp>
 
-#include "ArrayView.hpp"
+#include "Array.hpp"
+#include "CSR.hpp"
 #include "Field.hpp"
+#include "Halo.hpp"
+#include "Tensor.hpp"
 #include "Uniform.hpp"
 
 namespace Data::Cpu {
 
 template<class T>
-ArrayView<const T> read(const Transfer::ReadLease& lease) {
-    return ArrayView<const T>::fromBytes(Transfer::Cpu::map(lease), lease.storage().layout().schema);
+Array<const T> read(const Transfer::ReadLease& lease) {
+    return Array<const T>::fromBytes(Transfer::Cpu::map(lease), lease.storage().layout().schema);
 }
 
 template<class T>
-ArrayView<T> write(Transfer::WriteLease& lease) {
-    return ArrayView<T>::fromBytes(Transfer::Cpu::map(lease), lease.storage().layout().schema);
+Array<T> write(Transfer::WriteLease& lease) {
+    return Array<T>::fromBytes(Transfer::Cpu::map(lease), lease.storage().layout().schema);
 }
 
 template<class Tag>
-FieldView<Tag, const std::byte> read(const Transfer::ReadLease& lease, size_t rows) {
+Field<const Tag> read(const Transfer::ReadLease& lease, size_t rows) {
     const auto bytes = Transfer::Cpu::map(lease);
-    const FieldView<Tag, const std::byte> view{bytes, rows};
+    const Field<const Tag> view{bytes, rows};
     if (lease.storage().layout().schema != Data::Field<Tag>::schema(view.capacity()).key())
-        throw Lattice::Exception<FieldView<Tag, const std::byte>>("field schema does not match '{}'",
-                                                                  Lattice::typeName<Tag>());
+        throw Lattice::Exception<Field<const Tag>>("field schema does not match '{}'", Lattice::typeName<Tag>());
     return view;
 }
 
 /// Новая версия поля из `rows` строк; заголовок для читателей пишется сразу.
 template<class Tag>
-FieldView<Tag, std::byte> write(Transfer::WriteLease& lease, size_t rows) {
+Field<Tag> write(Transfer::WriteLease& lease, size_t rows) {
     const auto bytes = Transfer::Cpu::map(lease);
-    const FieldView<Tag, std::byte> view{bytes, rows};
+    const Field<Tag> view{bytes, rows};
     const auto schema = Data::Field<Tag>::schema(view.capacity());
     if (lease.storage().layout().schema != schema.key())
-        throw Lattice::Exception<FieldView<Tag, std::byte>>("field schema does not match '{}'",
-                                                            Lattice::typeName<Tag>());
-    ColumnsView<std::byte>{bytes, schema}.setRows(rows);
+        throw Lattice::Exception<Field<Tag>>("field schema does not match '{}'", Lattice::typeName<Tag>());
+    Columns<std::byte>{bytes, schema}.setRows(rows);
     return view;
 }
 
-inline ColumnsView<const std::byte> columns(const Transfer::ReadLease& lease, const FieldSchema& schema) {
+inline Columns<const std::byte> columns(const Transfer::ReadLease& lease, const FieldSchema& schema) {
     return {Transfer::Cpu::map(lease), schema};
 }
 
-inline ColumnsView<std::byte> columns(Transfer::WriteLease& lease, const FieldSchema& schema) {
+inline Columns<std::byte> columns(Transfer::WriteLease& lease, const FieldSchema& schema) {
     return {Transfer::Cpu::map(lease), schema};
 }
 

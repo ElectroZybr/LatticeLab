@@ -33,6 +33,8 @@ public:
     void wait() override;
     void writeBytes(Transfer::WriteLease& dst, std::span<const std::byte> src) override;
     void readBytes(const Transfer::ReadLease& src, std::span<std::byte> dst) override;
+    Transfer::Completion reduceBuffer(ReduceOp op, const Transfer::ReadLease& src, Transfer::WriteLease& dst,
+                                      uint64_t dataBytes) override;
     void warmup(const ImplEntry& impl, std::string_view opPath) override;
     Transfer::Completion execute(const ImplEntry& impl, std::string_view opPath, size_t part, Data::PartMeta meta,
                                  std::span<const ExecArg> args) override;
@@ -45,7 +47,7 @@ public:
         uint32_t offset = 0;
         uint32_t slotSize = 0;
     };
-    RingSlice writeRingUniform(std::span<const std::byte> data);
+    RingSlice writeRingUniform(::Wgpu::CommandList& commands, std::span<const std::byte> data);
 
     struct CachedPipeline;
     CachedPipeline& getOrCreatePipeline(const ::Wgpu::ShaderSpec& spec);

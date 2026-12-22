@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -49,6 +50,7 @@ struct Function {
     struct Step {
         std::shared_ptr<Function> fn;
         uint32_t repeat = 1;
+        uint64_t every = 1;
     };
 
     std::string name;
@@ -85,6 +87,7 @@ public:
     }
 
     template<class FnPtr, class... Opts>
+        requires(std::is_pointer_v<FnPtr> && std::is_function_v<std::remove_pointer_t<FnPtr>>)
     Fn& impl(std::string variant, FnPtr func, Opts&&... opts) {
         using Pass = typename KernelTraits<FnPtr>::PassType;
         ImplEntry entry = BackendImplFactory<Pass>::make(std::move(variant), func, std::forward<Opts>(opts)...);
@@ -93,13 +96,27 @@ public:
         return *this;
     }
 
+    /// Явная подсказка сигнатуры для перегруженных или шаблонных функций.
+    template<class FnSig, class... Opts>
+        requires std::is_function_v<FnSig>
+    Fn& impl(std::string variant, std::type_identity_t<FnSig>* func, Opts&&... opts) {
+        return impl<FnSig*>(std::move(variant), func, std::forward<Opts>(opts)...);
+    }
+
     template<class FnPtr, class... Opts>
+        requires(std::is_pointer_v<FnPtr> && std::is_function_v<std::remove_pointer_t<FnPtr>>)
     Fn& implPart(std::string variant, FnPtr func, Opts&&... opts) {
         using Pass = typename KernelTraits<FnPtr>::PassType;
         ImplEntry entry = BackendImplFactory<Pass>::makePart(std::move(variant), func, std::forward<Opts>(opts)...);
         fn_->checkSignature(entry.args, entry.variant);
         fn_->impls.push_back(std::move(entry));
         return *this;
+    }
+
+    template<class FnSig, class... Opts>
+        requires std::is_function_v<FnSig>
+    Fn& implPart(std::string variant, std::type_identity_t<FnSig>* func, Opts&&... opts) {
+        return implPart<FnSig*>(std::move(variant), func, std::forward<Opts>(opts)...);
     }
 
     template<class Resource>
@@ -148,24 +165,45 @@ public:
     explicit Flow(std::string name = {}) : fn_(std::make_shared<Function>()) { fn_->name = std::move(name); }
 
     Flow& add(const Function& child) {
-        fn_->steps.push_back({std::make_shared<Function>(child), 1});
+        fn_->steps.push_back({std::make_shared<Function>(child), 1, 1});
         return *this;
     }
     template<class Desc>
     Flow& add(const Fn<Desc>& child) {
-        fn_->steps.push_back({child.ptr(), 1});
+        fn_->steps.push_back({child.ptr(), 1, 1});
         return *this;
     }
     Flow& add(const Flow& child) {
-        fn_->steps.push_back({child.ptr(), 1});
+        fn_->steps.push_back({child.ptr(), 1, 1});
         return *this;
     }
     Flow& repeat(uint32_t count, const Function& child) {
-        fn_->steps.push_back({std::make_shared<Function>(child), count});
+        fn_->steps.push_back({std::make_shared<Function>(child), count, 1});
+        return *this;
+    }
+    template<class Desc>
+    Flow& repeat(uint32_t count, const Fn<Desc>& child) {
+        fn_->steps.push_back({child.ptr(), count, 1});
         return *this;
     }
     Flow& repeat(uint32_t count, const Flow& child) {
-        fn_->steps.push_back({child.ptr(), count});
+        fn_->steps.push_back({child.ptr(), count, 1});
+        return *this;
+    }
+    Flow& every(uint64_t period, const Function& child) {
+        requirePeriod(period);
+        fn_->steps.push_back({std::make_shared<Function>(child), 1, period});
+        return *this;
+    }
+    template<class Desc>
+    Flow& every(uint64_t period, const Fn<Desc>& child) {
+        requirePeriod(period);
+        fn_->steps.push_back({child.ptr(), 1, period});
+        return *this;
+    }
+    Flow& every(uint64_t period, const Flow& child) {
+        requirePeriod(period);
+        fn_->steps.push_back({child.ptr(), 1, period});
         return *this;
     }
     template<class Resource>
@@ -179,6 +217,9 @@ public:
     operator Function() const { return *fn_; }
 
 private:
+    static void requirePeriod(uint64_t period) {
+        if (period == 0) throw Lattice::Exception<Flow>("Flow::every period must be >= 1");
+    }
     std::shared_ptr<Function> fn_;
 };
 

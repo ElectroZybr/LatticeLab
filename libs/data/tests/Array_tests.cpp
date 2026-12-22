@@ -1,6 +1,6 @@
 #include <lattice-test/Tests.hpp>
 #include <data/Array.hpp>
-#include <data-cpu/ArrayView.hpp>
+#include <data-cpu/Array.hpp>
 #include <data-cpu/Cpu.hpp>
 #include <transfer-cpu/Domain.hpp>
 
@@ -33,13 +33,13 @@ void rejects(F&& action) {
     REQUIRE(failed, "invalid array access is refused");
 }
 
-using View = Data::ArrayView<Coordinate>;
-using ConstView = Data::ArrayView<const Coordinate>;
+using View = Data::Cpu::Array<Coordinate>;
+using ConstView = Data::Cpu::Array<const Coordinate>;
 using Array = Data::Array<Coordinate>;
 static_assert(sizeof(View) == sizeof(std::span<Coordinate>));
 static_assert(std::is_trivially_copyable_v<View>);
 static_assert(View::schema() == ConstView::schema());
-static_assert(View::schema() != Data::ArrayView<std::array<float, 3>>::schema());
+static_assert(View::schema() != Data::Cpu::Array<std::array<float, 3>>::schema());
 
 TEST(Data_arrayLocalAccessIsBorrowed, Lattice::Fixture) {
     std::array<Coordinate, 2> owner{{{1, 2, 3}, {4, 5, 6}}};
@@ -59,7 +59,7 @@ TEST(Data_arrayLocalAccessIsBorrowed, Lattice::Fixture) {
 TEST(Data_arrayChecksSchemaExtentAndAlignment, Lattice::Fixture) {
     std::array<Coordinate, 2> owner{};
     auto bytes = std::as_writable_bytes(std::span{owner});
-    rejects([&] { View::fromBytes(bytes, Data::ArrayView<float>::schema()); });
+    rejects([&] { View::fromBytes(bytes, Data::Cpu::Array<float>::schema()); });
     rejects([&] { View::fromBytes(bytes.first(bytes.size() - 1), View::schema()); });
     alignas(Coordinate) std::array<std::byte, sizeof(Coordinate) + 1> unaligned{};
     rejects([&] { View::fromBytes(std::span{unaligned}.subspan(1), View::schema()); });

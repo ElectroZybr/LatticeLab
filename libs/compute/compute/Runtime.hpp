@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -8,12 +9,13 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include <data/Uniform.hpp>
 #include <lattice-tools/Exception.hpp>
-#include <topology/Graph.hpp>
 #include <transfer/Domain.hpp>
 #include <transfer/Versions.hpp>
 
@@ -33,6 +35,7 @@ struct OpInfo {
     std::string backend;
     std::string variant;
     size_t part = 0;
+    uint64_t every = 1;
     bool inPlaceEligible = false;
 };
 
@@ -40,7 +43,7 @@ struct OpInfo {
 struct EdgeInfo {
     uint32_t fromOp = 0; // UINT32_MAX — вход из состояния до начала шага
     uint32_t toOp = 0;
-    std::string_view resourceName;
+    std::string resourceName;
     size_t part = 0;
     bool crossDomain = false;
 };
@@ -69,10 +72,14 @@ public:
     Compiled(const Compiled&) = delete;
     Compiled& operator=(const Compiled&) = delete;
 
-    /// Синхронный запуск одного шага.
+    /// Синхронный запуск одного шага (автоматически пересобирается при смене топологии `Runtime`).
     void operator()();
     /// Запуск `steps` шагов подряд.
     void run(uint64_t steps);
+    /// true, если состав устройств `Runtime` изменился после последней компиляции.
+    bool stale() const noexcept;
+    /// Явная пересборка плана на текущих устройствах с сохранением счётчика шагов и статистики.
+    void recompile();
     /// Освобождает внутренние ссылки на версии и кэш исполнителей до разрушения устройств/ресурсов.
     void close();
 
@@ -82,6 +89,7 @@ public:
     uint64_t inPlaceReuses() const noexcept;
     uint64_t cowFallbacks() const noexcept;
     uint64_t crossDomainCopies() const noexcept;
+    uint64_t stepCount() const noexcept;
 
 private:
     explicit Compiled(std::unique_ptr<State> state);
@@ -101,16 +109,39 @@ public:
     void addDevice(std::string id, std::unique_ptr<BackendExecutorAPI> executor);
     void removeDevice(std::string_view id);
     bool hasDevice(std::string_view id) const noexcept;
+    bool hasDomain(Transfer::DomainId id) const noexcept;
     std::vector<std::string> deviceIds() const;
     BackendExecutorAPI& device(std::string_view id);
     BackendExecutorAPI& hostExecutor();
     Transfer::DomainAPI& hostDomain();
     void serveAll();
+    uint64_t topologyRevision() const noexcept { return topologyRevision_; }
+
+    /// Доставляет последнюю опубликованную версию `Data::Uniform<T>` на host-исполнитель и возвращает значение.
+    template<Data::WgslUniformCompatible T>
+    T read(Data::Uniform<T>& uniform) {
+        auto& host = hostExecutor();
+        auto& mem = host.memory();
+        const auto latest = uniform.buffer().part(0).source().latest();
+        if (!latest) return uniform.value();
+        auto delivery = uniform.buffer().part(0).read(*latest, mem);
+        while (delivery.completion().status() == Transfer::Completion::Status::Pending) {
+            serveAll();
+            mem.serve();
+        }
+        delivery.completion().requireReady();
+        std::array<std::byte, sizeof(T)> raw{};
+        host.readBytes(delivery.read(), raw);
+        uniform.loadBytes(raw);
+        uniform.markSynced();
+        return uniform.value();
+    }
 
     /// Единый каталог реализаций (используется и сторонними плагинами, и удалёнными воркерами).
     void registerImpl(std::string opKey, ImplEntry entry);
 
     template<class Desc, class FnPtr, class... Opts>
+        requires(std::is_pointer_v<FnPtr> && std::is_function_v<std::remove_pointer_t<FnPtr>>)
     void registerImpl(std::string variant, FnPtr func, Opts&&... opts) {
         using Pass = typename KernelTraits<FnPtr>::PassType;
         ImplEntry entry = BackendImplFactory<Pass>::make(std::move(variant), func, std::forward<Opts>(opts)...);
@@ -119,6 +150,12 @@ public:
             throw Lattice::Exception<Runtime>("registerImpl<{}>('{}'): signature mismatch", Lattice::typeName<Desc>(),
                                               entry.variant);
         registerImpl(std::string(Lattice::typeKey<Desc>()), std::move(entry));
+    }
+
+    template<class Desc, class FnSig, class... Opts>
+        requires std::is_function_v<FnSig>
+    void registerImpl(std::string variant, std::type_identity_t<FnSig>* func, Opts&&... opts) {
+        registerImpl<Desc, FnSig*>(std::move(variant), func, std::forward<Opts>(opts)...);
     }
 
     template<class... Ts>
@@ -169,9 +206,13 @@ private:
 
     Compiled compileImpl(std::string name, const Function& fn, const CompileOptions& opts,
                          std::vector<BoundResource> resources);
+    void rebuildState(Compiled::State& state);
 
+    std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
     std::vector<DeviceEntry> devices_;
     std::unordered_map<std::string, std::vector<ImplEntry>> catalog_;
+    uint64_t topologyRevision_ = 1;
+    friend class Compiled;
 };
 
 } // namespace Compute

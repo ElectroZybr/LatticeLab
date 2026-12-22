@@ -53,13 +53,13 @@ TEST(Data_parts_field_on_the_gpu, Lattice::Fixture) {
 
         auto& vel = atoms.field<Vel>(0);
         auto write = vel.write(host);
-        const auto columns = Data::Cpu::write<Vel>(*write, 64);
+        auto columns = Data::Cpu::write<Vel>(*write, 64);
         std::ranges::fill(columns.column<Vel::Z>(), 1.0f);
         const auto delivery = vel.read(vel.publish(std::move(*write)), gpu);
 
         auto& mixed = atoms.field<Mixed>(0);
         auto mixedWrite = mixed.write(host);
-        const auto mixedCols = Data::Cpu::write<Mixed>(*mixedWrite, 64);
+        auto mixedCols = Data::Cpu::write<Mixed>(*mixedWrite, 64);
         mixedCols.column<Vel::X>()[0] = 2.0f;
         mixedCols.column<Kind>()[0] = 5;
         const auto mixedDelivery = mixed.read(mixed.publish(std::move(*mixedWrite)), gpu);

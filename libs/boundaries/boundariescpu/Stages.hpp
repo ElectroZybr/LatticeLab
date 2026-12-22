@@ -52,8 +52,8 @@ public:
     Wrap(const Boundaries::Wrap& model, const ParticleDynamics::Particles& particles)
         : model_(model), particles_(particles) {}
     void run(const Parallel::Cpu::PartIo& io, size_t begin, size_t end) override {
-        const auto next = io.write<Pos>();
-        Data::carry(next, io.read<Pos>(), begin, end);
+        auto next = io.write<Pos>();
+        Data::Cpu::carry(next, io.read<Pos>(), begin, end);
         const size_t mobile = std::clamp(particles_.mobile(io.part()), begin, end);
         wrapPositions(model_.space, next.column<Pos::X>().subspan(begin, mobile - begin),
                       next.column<Pos::Y>().subspan(begin, mobile - begin),
@@ -70,10 +70,10 @@ public:
     WallConstraint(const Boundaries::WallConstraint& model, const ParticleDynamics::Particles& particles)
         : model_(model), particles_(particles) {}
     void run(const Parallel::Cpu::PartIo& io, size_t begin, size_t end) override {
-        const auto pos = io.write<Pos>();
-        const auto vel = io.write<Vel>();
-        Data::carry(pos, io.read<Pos>(), begin, end);
-        Data::carry(vel, io.read<Vel>(), begin, end);
+        auto pos = io.write<Pos>();
+        auto vel = io.write<Vel>();
+        Data::Cpu::carry(pos, io.read<Pos>(), begin, end);
+        Data::Cpu::carry(vel, io.read<Vel>(), begin, end);
         const size_t mobile = std::clamp(particles_.mobile(io.part()), begin, end);
         const auto rows = [&](std::span<float> column) { return column.subspan(begin, mobile - begin); };
         model_.walls->constrain({.x = rows(pos.column<Pos::X>()),
@@ -95,8 +95,8 @@ public:
         : model_(model), particles_(particles) {}
     void run(const Parallel::Cpu::PartIo& io, size_t begin, size_t end) override {
         const auto pos = io.read<Pos>();
-        const auto force = io.write<Force>();
-        Data::carry(force, io.read<Force>(), begin, end);
+        auto force = io.write<Force>();
+        Data::Cpu::carry(force, io.read<Force>(), begin, end);
         const size_t mobile = std::clamp(particles_.mobile(io.part()), begin, end);
         const auto rows = [&](auto column) { return column.subspan(begin, mobile - begin); };
         model_.walls->addForces(rows(pos.column<Pos::X>()), rows(pos.column<Pos::Y>()), rows(pos.column<Pos::Z>()),

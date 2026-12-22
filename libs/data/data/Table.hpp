@@ -47,13 +47,33 @@ public:
     /// Строк в части, кратно 64.
     size_t capacity() const noexcept { return capacity_; }
     size_t rows(size_t part) const { return meta_.at(part).owned; }
-    void setRows(size_t part, size_t rows) { setMeta(part, {uint32_t(rows), uint32_t(rows)}); }
+    void setRows(size_t part, size_t rows) {
+        if (rows > capacity_) throw Error("part {}: {} rows in capacity {}", part, rows, capacity_);
+        setMeta(part, {uint32_t(rows), uint32_t(rows)});
+    }
     PartMeta meta(size_t part) const { return meta_.at(part); }
     void setMeta(size_t part, PartMeta meta) {
         if (meta.total > capacity_) throw Error("part {}: {} total rows in capacity {}", part, meta.total, capacity_);
         if (meta.owned > meta.total)
             throw Error("part {}: {} owned rows exceed {} total rows", part, meta.owned, meta.total);
         meta_.at(part) = meta;
+        for (auto& entry : fields_)
+            if (!entry.removed) entry.meta[part] = meta;
+    }
+    PartMeta fieldMeta(FieldId field, size_t part) const { return at(field).meta.at(part); }
+    template<class Tag>
+    PartMeta fieldMeta(size_t part) const {
+        return fieldMeta(id<Tag>(), part);
+    }
+    void setFieldMeta(FieldId field, size_t part, PartMeta meta) {
+        if (meta.total > capacity_) throw Error("part {}: {} total rows in capacity {}", part, meta.total, capacity_);
+        if (meta.owned > meta.total)
+            throw Error("part {}: {} owned rows exceed {} total rows", part, meta.owned, meta.total);
+        at(field).meta.at(part) = meta;
+    }
+    template<class Tag>
+    void setFieldMeta(size_t part, PartMeta meta) {
+        setFieldMeta(id<Tag>(), part, meta);
     }
 
     template<class Tag>
@@ -152,6 +172,7 @@ private:
         FieldSchema schema;
         std::shared_ptr<Schemas> schemas;
         std::vector<std::unique_ptr<Transfer::Versions>> parts;
+        std::vector<PartMeta> meta;
         ResourceRole role = ResourceRole::State;
         bool removed = false;
     };
@@ -164,6 +185,7 @@ private:
                                                  .typeKey = typeKey,
                                                  .schema = {std::move(columns), capacity_},
                                                  .schemas = std::make_shared<Schemas>(),
+                                                 .meta = meta_,
                                                  .role = role});
         entry.schemas->add(entry.schema);
         for (size_t part = 0; part < parts_; ++part)

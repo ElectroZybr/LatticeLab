@@ -58,9 +58,9 @@ TEST(ForceFields_pairs_on_the_gpu_match_the_cpu, Lattice::Fixture) {
         std::optional<Transfer::Snapshot> pos[2], force[2];
         for (size_t part = 0, row = 0; part < 2; ++part) {
             auto write = particles.parts().field<Pos>(part).write(host);
-            const auto p = Data::Cpu::write<Pos>(*write, particles.rows(part));
+            auto p = Data::Cpu::write<Pos>(*write, particles.rows(part));
             auto forceWrite = particles.parts().field<Force>(part).write(host);
-            const auto f = Data::Cpu::write<Force>(*forceWrite, particles.rows(part));
+            auto f = Data::Cpu::write<Force>(*forceWrite, particles.rows(part));
             for (size_t i = 0; i < p.rows(); ++i, ++row) {
                 p.column<Pos::X>()[i] = 0.25f * float(row % 5) + 0.01f * std::sin(float(row));
                 p.column<Pos::Y>()[i] = 0.25f * float(row / 5 % 5) + 0.01f * std::cos(float(row));
@@ -104,7 +104,7 @@ TEST(ForceFields_pairs_on_the_gpu_match_the_cpu, Lattice::Fixture) {
                 particles.parts().field<Force>(part).publish(std::move(*gpuOut), produced->completion());
             const auto back = Data::Cpu::read<Force>(on.operator()<Force>(part, version, host), rows);
             const auto expected = Data::Cpu::write<Force>(*cpuOut, rows);
-            const auto close = [](std::span<const float> a, std::span<float> b) {
+            const auto close = [](std::span<const float> a, std::span<const float> b) {
                 return std::ranges::equal(
                     a, b, [](float x, float y) { return std::abs(x - y) <= 1e-3f + 1e-4f * std::abs(y); });
             };

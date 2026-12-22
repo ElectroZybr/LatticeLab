@@ -267,7 +267,7 @@ struct GpuTubeFields : TubeParticles {
     std::optional<Transfer::ReadLease> upload() {
         auto& versions = particles.parts().field<Field>(0);
         auto write = versions.write(host);
-        const auto view = Data::Cpu::write<Field>(*write, table.size());
+        auto view = Data::Cpu::write<Field>(*write, table.size());
         std::ranges::copy(table.span<X>(), view.template column<typename Field::X>().begin());
         std::ranges::copy(table.span<Y>(), view.template column<typename Field::Y>().begin());
         std::ranges::copy(table.span<Z>(), view.template column<typename Field::Z>().begin());

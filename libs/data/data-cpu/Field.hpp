@@ -14,16 +14,16 @@
 
 #include <data/Schema.hpp>
 
-namespace Data {
+namespace Data::Cpu {
 
 /// Колонки поля одной версии по номеру, строки — из заголовка; ничем не владеет, живёт не
 /// дольше аренды. Для колонок, известных только во время работы (загрузка, CLI, рендер).
 template<class Byte>
-class ColumnsView {
+class Columns {
 public:
-    ColumnsView(std::span<Byte> bytes, const FieldSchema& schema) : bytes_(bytes), schema_(&schema) {
+    Columns(std::span<Byte> bytes, const FieldSchema& schema) : bytes_(bytes), schema_(&schema) {
         if (bytes.size() < schema.bytes())
-            throw Lattice::Exception<ColumnsView>("{} bytes for a field of {}", bytes.size(), schema.bytes());
+            throw Lattice::Exception<Columns>("{} bytes for a field of {}", bytes.size(), schema.bytes());
     }
     const FieldSchema& schema() const noexcept { return *schema_; }
     size_t rows() const { return header().rows; }
@@ -33,8 +33,8 @@ public:
     template<class T>
     std::span<std::conditional_t<std::is_const_v<Byte>, const T, T>> column(size_t index) const {
         if (!schema_->columns.at(index).type.template is<T>())
-            throw Lattice::Exception<ColumnsView>("column '{}' is not '{}'", schema_->columns[index].name,
-                                                  Lattice::typeKey<T>());
+            throw Lattice::Exception<Columns>("column '{}' is not '{}'", schema_->columns[index].name,
+                                              Lattice::typeKey<T>());
         return {reinterpret_cast<std::conditional_t<std::is_const_v<Byte>, const T, T>*>(bytes_.data() +
                                                                                          schema_->offset(index)),
                 rows()};
@@ -44,7 +44,7 @@ public:
         requires(!std::is_const_v<Byte>)
     {
         if (rows > schema_->capacity)
-            throw Lattice::Exception<ColumnsView>("{} rows in a field of capacity {}", rows, schema_->capacity);
+            throw Lattice::Exception<Columns>("{} rows in a field of capacity {}", rows, schema_->capacity);
         const FieldSchema::Header header{
             uint32_t(rows), uint32_t(schema_->capacity), uint32_t(schema_->columns.size()), 0, schema_->key(), 0};
         std::memcpy(bytes_.data() + schema_->header(), &header, sizeof(header));
@@ -60,90 +60,23 @@ private:
     const FieldSchema* schema_;
 };
 
-/// Колонки поля одной версии по тегам; ничем не владеет, живёт не дольше аренды.
-template<class Tag, class Byte>
-class FieldView {
-public:
-    FieldView(std::span<Byte> bytes, size_t rows) : bytes_(bytes), rows_(rows) {
-        if (bytes.size() < FieldSchema::HeaderBytes)
-            throw Lattice::Exception<FieldView>("{} bytes too small for a field header", bytes.size());
-        const size_t dataBytes = bytes.size() - FieldSchema::HeaderBytes;
-        constexpr size_t rowSize = Field<Tag>::rowBytes();
-        if (dataBytes % rowSize != 0)
-            throw Lattice::Exception<FieldView>("{} data bytes not divisible by row size {}", dataBytes, rowSize);
-        const size_t cap = dataBytes / rowSize;
-        if (cap == 0 || cap % 64 != 0)
-            throw Lattice::Exception<FieldView>("field capacity {} must be a nonzero multiple of 64", cap);
-        if (rows > cap) throw Lattice::Exception<FieldView>("{} rows in a part of capacity {}", rows, cap);
-    }
-    static constexpr size_t ColumnCount = Field<Tag>::columns;
-    size_t rows() const noexcept { return rows_; }
-    size_t capacity() const noexcept { return (bytes_.size() - FieldSchema::HeaderBytes) / Field<Tag>::rowBytes(); }
-    template<class Column>
-    auto column() const {
-        constexpr auto at = Field<Tag>::template index<Column>();
-        static_assert(at < Field<Tag>::columns, "the column is not in this field");
-        using T = std::conditional_t<std::is_const_v<Byte>, const typename Column::type, typename Column::type>;
-        return std::span<T>{reinterpret_cast<T*>(bytes_.data() + Field<Tag>::template rowOffset<at>() * capacity()),
-                            rows_};
-    }
-    /// Compile-time индекс колонки для любых полей (включая разнородные).
-    template<size_t I>
-    auto column() const {
-        static_assert(I < Field<Tag>::columns, "column index out of range");
-        using Col = std::tuple_element_t<I, typename Field<Tag>::Columns>;
-        using T = std::conditional_t<std::is_const_v<Byte>, const typename Col::type, typename Col::type>;
-        return std::span<T>{reinterpret_cast<T*>(bytes_.data() + Field<Tag>::template rowOffset<I>() * capacity()),
-                            rows_};
-    }
-    /// Скалярное поле из одной колонки.
-    auto column() const
-        requires(Field<Tag>::columns == 1)
-    {
-        return column<0>();
-    }
-    /// Индексный доступ по осям/компонентам для однородных полей.
-    auto column(size_t index) const
-        requires Field<Tag>::uniform
-    {
-        if (index >= Field<Tag>::columns)
-            throw Lattice::Exception<FieldView>("column index {} out of range ({})", index, Field<Tag>::columns);
-        using T = std::conditional_t<std::is_const_v<Byte>, const typename Field<Tag>::ValueType,
-                                     typename Field<Tag>::ValueType>;
-        return std::span<T>{reinterpret_cast<T*>(bytes_.data()) + index * capacity(), rows_};
-    }
-    /// Все колонки сразу: `std::array` для однородных полей, `std::tuple` для разнородных.
-    auto columns() const {
-        if constexpr (Field<Tag>::uniform) {
-            return [this]<size_t... I>(std::index_sequence<I...>) {
-                return std::array{column<I>()...};
-            }(std::make_index_sequence<Field<Tag>::columns>{});
-        } else {
-            return [this]<size_t... I>(std::index_sequence<I...>) {
-                return std::tuple{column<I>()...};
-            }(std::make_index_sequence<Field<Tag>::columns>{});
-        }
-    }
-
-private:
-    std::span<Byte> bytes_;
-    size_t rows_;
-};
-
-namespace Cpu {
-
-/// CPU-представление поля части для ядер `Compute`: честная `const`-корректность (`const Field<Tag>&`
-/// отдаёт `std::span<const T>`, не-`const` `Field<Tag>&` / `Write<Field<Tag>>` — `std::span<T>`).
+/// CPU-представление поля части с честной `const`-корректностью: `Field<const Tag>` и
+/// `const Field<Tag>&` отдают `std::span<const T>`, не-`const` `Field<Tag>&` — `std::span<T>`.
 template<class Tag>
 class Field {
-public:
-    static constexpr size_t ColumnCount = Data::Field<Tag>::columns;
+    using RawTag = std::remove_const_t<Tag>;
+    static constexpr bool ReadOnly = std::is_const_v<Tag>;
+    using Byte = std::conditional_t<ReadOnly, const std::byte, std::byte>;
+    using Schema = Data::Field<RawTag>;
 
-    Field(std::byte* data, size_t byteSize, PartMeta meta) : data_(data), capacity_(0), meta_(meta) {
+public:
+    static constexpr size_t ColumnCount = Schema::columns;
+
+    Field(Byte* data, size_t byteSize, PartMeta meta) : data_(data), capacity_(0), meta_(meta) {
         if (byteSize < FieldSchema::HeaderBytes)
             throw Lattice::Exception<Field>("{} bytes too small for a field header", byteSize);
         const size_t dataBytes = byteSize - FieldSchema::HeaderBytes;
-        constexpr size_t rowSize = Data::Field<Tag>::rowBytes();
+        constexpr size_t rowSize = Schema::rowBytes();
         if (dataBytes % rowSize != 0)
             throw Lattice::Exception<Field>("{} data bytes not divisible by row size {}", dataBytes, rowSize);
         capacity_ = dataBytes / rowSize;
@@ -155,20 +88,39 @@ public:
             throw Lattice::Exception<Field>("{} owned rows exceed {} total rows", meta_.owned, meta_.total);
     }
 
+    Field(std::span<Byte> bytes, PartMeta meta) : Field(bytes.data(), bytes.size(), meta) {}
+
+    Field(std::span<Byte> bytes, size_t rows) : Field(bytes.data(), bytes.size(), PartMeta{0, 0}) {
+        if (rows > capacity_) throw Lattice::Exception<Field>("{} rows in a part of capacity {}", rows, capacity_);
+        meta_ = {uint32_t(rows), uint32_t(rows)};
+    }
+
     size_t rows() const noexcept { return meta_.owned; }
     size_t ownedRows() const noexcept { return meta_.owned; }
     size_t totalRows() const noexcept { return meta_.total; }
     size_t capacity() const noexcept { return capacity_; }
     PartMeta meta() const noexcept { return meta_; }
-    void setMeta(PartMeta meta) {
+
+    void setMeta(PartMeta meta)
+        requires(!ReadOnly)
+    {
         if (meta.total > capacity_ || meta.owned > meta.total)
             throw Lattice::Exception<Field>("invalid part meta ({}/{}) for capacity {}", meta.owned, meta.total,
                                             capacity_);
         meta_ = meta;
     }
+    void setTotalRows(size_t total)
+        requires(!ReadOnly)
+    {
+        if (total > capacity_)
+            throw Lattice::Exception<Field>("invalid total rows {} for capacity {}", total, capacity_);
+        setMeta({meta_.owned, uint32_t(total)});
+    }
 
     template<class Column>
-    auto column() {
+    auto column()
+        requires(!ReadOnly)
+    {
         return makeColumn<Column, false>();
     }
     template<class Column>
@@ -176,7 +128,9 @@ public:
         return makeColumn<Column, true>();
     }
     template<size_t I>
-    auto column() {
+    auto column()
+        requires(!ReadOnly)
+    {
         return makeIndexColumn<I, false>();
     }
     template<size_t I>
@@ -184,82 +138,88 @@ public:
         return makeIndexColumn<I, true>();
     }
     auto column()
-        requires(Data::Field<Tag>::columns == 1)
+        requires(!ReadOnly && Schema::columns == 1)
     {
         return column<0>();
     }
     auto column() const
-        requires(Data::Field<Tag>::columns == 1)
+        requires(Schema::columns == 1)
     {
         return column<0>();
     }
     auto column(size_t index)
-        requires Data::Field<Tag>::uniform
+        requires(!ReadOnly && Schema::uniform)
     {
         return makeUniformColumn<false>(index);
     }
     auto column(size_t index) const
-        requires Data::Field<Tag>::uniform
+        requires Schema::uniform
     {
         return makeUniformColumn<true>(index);
     }
-    auto columns() { return makeColumns<false>(); }
+    auto columns()
+        requires(!ReadOnly)
+    {
+        return makeColumns<false>();
+    }
     auto columns() const { return makeColumns<true>(); }
 
 private:
     template<class Column, bool IsConst>
     auto makeColumn() const {
-        constexpr auto at = Data::Field<Tag>::template index<Column>();
-        static_assert(at < Data::Field<Tag>::columns, "the column is not in this field");
+        constexpr auto at = Schema::template index<Column>();
+        static_assert(at < Schema::columns, "the column is not in this field");
         using T = std::conditional_t<IsConst, const typename Column::type, typename Column::type>;
-        return std::span<T>{reinterpret_cast<T*>(data_ + Data::Field<Tag>::template rowOffset<at>() * capacity_),
-                            meta_.total};
+        using OutByte = std::conditional_t<IsConst, const std::byte, std::byte>;
+        return std::span<T>{
+            reinterpret_cast<T*>(static_cast<OutByte*>(data_) + Schema::template rowOffset<at>() * capacity_),
+            meta_.total};
     }
     template<size_t I, bool IsConst>
     auto makeIndexColumn() const {
-        static_assert(I < Data::Field<Tag>::columns, "column index out of range");
-        using Col = std::tuple_element_t<I, typename Data::Field<Tag>::Columns>;
+        static_assert(I < Schema::columns, "column index out of range");
+        using Col = std::tuple_element_t<I, typename Schema::Columns>;
         using T = std::conditional_t<IsConst, const typename Col::type, typename Col::type>;
-        return std::span<T>{reinterpret_cast<T*>(data_ + Data::Field<Tag>::template rowOffset<I>() * capacity_),
-                            meta_.total};
+        using OutByte = std::conditional_t<IsConst, const std::byte, std::byte>;
+        return std::span<T>{
+            reinterpret_cast<T*>(static_cast<OutByte*>(data_) + Schema::template rowOffset<I>() * capacity_),
+            meta_.total};
     }
     template<bool IsConst>
     auto makeUniformColumn(size_t index) const {
-        if (index >= Data::Field<Tag>::columns)
-            throw Lattice::Exception<Field>("column index {} out of range ({})", index, Data::Field<Tag>::columns);
-        using T = std::conditional_t<IsConst, const typename Data::Field<Tag>::ValueType,
-                                     typename Data::Field<Tag>::ValueType>;
-        return std::span<T>{reinterpret_cast<T*>(data_) + index * capacity_, meta_.total};
+        if (index >= Schema::columns)
+            throw Lattice::Exception<Field>("column index {} out of range ({})", index, Schema::columns);
+        using T = std::conditional_t<IsConst, const typename Schema::ValueType, typename Schema::ValueType>;
+        using OutByte = std::conditional_t<IsConst, const std::byte, std::byte>;
+        return std::span<T>{reinterpret_cast<T*>(static_cast<OutByte*>(data_)) + index * capacity_, meta_.total};
     }
     template<bool IsConst>
     auto makeColumns() const {
-        if constexpr (Data::Field<Tag>::uniform) {
+        if constexpr (Schema::uniform) {
             return [this]<size_t... I>(std::index_sequence<I...>) {
                 return std::array{makeIndexColumn<I, IsConst>()...};
-            }(std::make_index_sequence<Data::Field<Tag>::columns>{});
+            }(std::make_index_sequence<Schema::columns>{});
         } else {
             return [this]<size_t... I>(std::index_sequence<I...>) {
                 return std::tuple{makeIndexColumn<I, IsConst>()...};
-            }(std::make_index_sequence<Data::Field<Tag>::columns>{});
+            }(std::make_index_sequence<Schema::columns>{});
         }
     }
 
-    std::byte* data_;
+    Byte* data_;
     size_t capacity_;
     PartMeta meta_;
 };
 
-} // namespace Cpu
-
 /// Строки [begin, end) прежней версии поля — в новую, все колонки.
-template<class Tag>
-void carry(const FieldView<Tag, std::byte>& next, const FieldView<Tag, const std::byte>& old, size_t begin,
-           size_t end) {
+template<class Tag, class OldTag>
+    requires(!std::is_const_v<Tag> && std::is_same_v<std::remove_const_t<OldTag>, Tag>)
+void carry(Field<Tag>& next, const Field<OldTag>& old, size_t begin, size_t end) {
     [&]<class... C>(std::tuple<C...>*) {
         (std::copy(old.template column<C>().begin() + begin, old.template column<C>().begin() + end,
                    next.template column<C>().begin() + begin),
          ...);
-    }(static_cast<typename Field<Tag>::Columns*>(nullptr));
+    }(static_cast<typename Data::Field<Tag>::Columns*>(nullptr));
 }
 
-} // namespace Data
+} // namespace Data::Cpu

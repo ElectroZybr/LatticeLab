@@ -16,16 +16,41 @@ namespace Compute {
 
 struct ImplEntry;
 
+/// Одна часть для аргументов `All<T>`.
+struct PartBinding {
+    const Transfer::ReadLease* readLease = nullptr;
+    Data::PartMeta meta{};
+};
+
+/// Одно направленное ребро обмена для аргументов `Outgoing<T>` / `Incoming<T>`.
+struct EdgeBinding {
+    uint32_t edgeId = 0;
+    uint32_t from = 0;
+    uint32_t to = 0;
+    uint32_t tag = 0;
+    uint64_t* actualBytes = nullptr;
+    const Transfer::ReadLease* readLease = nullptr;
+    Transfer::WriteLease* writeLease = nullptr;
+};
+
 /// Входной аргумент для `BackendExecutorAPI::execute`.
 struct ExecArg {
     ArgDesc desc;
     Transfer::Versions* versions = nullptr;
+    size_t resourcePart = 0;
     Data::PartMeta meta{};
+    Data::PartMeta* outMeta = nullptr; // обратная запись обновлённого `PartMeta` после ядра
+    bool writeTableHeader = false;
+    Data::FieldSchema::Header tableHeader{};
     uint64_t uniformBytes = 0;
+    uint64_t dataBytes = 0;
+    ReduceOp initReduce = ReduceOp::None;
     void* userObj = nullptr;
     // Заполняется исполнителем при подготовке запуска:
     const Transfer::ReadLease* readLease = nullptr;
     Transfer::WriteLease* writeLease = nullptr;
+    std::span<const PartBinding> allParts;
+    std::span<const EdgeBinding> edgeBindings;
 };
 
 /// Открытый интерфейс исполнителя одного устройства (CPU, WGPU, CUDA, HIP, удалённая нода).
@@ -41,6 +66,9 @@ public:
     virtual void wait() {}
     virtual void writeBytes(Transfer::WriteLease& dst, std::span<const std::byte> src) = 0;
     virtual void readBytes(const Transfer::ReadLease& src, std::span<std::byte> dst) = 0;
+    /// Поэлементная редукция `dst[i] = op(dst[i], src[i])` на `dataBytes` байтах (кросс-устройственное сведение).
+    virtual Transfer::Completion reduceBuffer(ReduceOp op, const Transfer::ReadLease& src, Transfer::WriteLease& dst,
+                                              uint64_t dataBytes) = 0;
     /// Прогрев шейдеров / пайплайнов во время `rt.compile(...)`.
     virtual void warmup(const ImplEntry&, std::string_view /*opPath*/) {}
     /// Исполнение одной операции над частью `part`. Возвращает `Completion` готовности выходов.

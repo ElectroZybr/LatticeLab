@@ -42,7 +42,7 @@ struct VerletParts : Lattice::Fixture {
         const auto fill = [&]<class Field>(float (*value)(std::mt19937&, std::uniform_real_distribution<float>&)) {
             auto write = parts.field<Field>(0).write(host);
             for (auto& byte : Transfer::Cpu::map(*write)) byte = std::byte{0};
-            const auto view = Data::Cpu::write<Field>(*write, input.n);
+            auto view = Data::Cpu::write<Field>(*write, input.n);
             [&]<class... C>(std::tuple<C...>*) {
                 (std::ranges::generate(view.template column<C>(), [&] { return value(random, unit); }), ...);
             }(static_cast<typename Data::Field<Field>::Columns*>(nullptr));

@@ -42,7 +42,7 @@ struct Fields {
         auto& versions = particles.parts().field<Field>(part);
         auto write = versions.write(host);
         REQUIRE((write.has_value()), "a free buffer for the version");
-        const auto view = Data::Cpu::write<Field>(*write, particles.rows(part));
+        auto view = Data::Cpu::write<Field>(*write, particles.rows(part));
         for (size_t i = 0; i < particles.rows(part); ++i) {
             if constexpr (Data::Field<Field>::columns == 3) {
                 view.template column<typename Field::X>()[i] = get(first[part] + i, 0);

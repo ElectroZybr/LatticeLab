@@ -119,7 +119,7 @@ size_t roundtrip(RoundTrip& data, Trace& trace) {
     } else {
         auto read = download.result().read();
         const auto values =
-            Data::ArrayView<const Coordinate>::fromBytes(Transfer::Cpu::map(read), read.storage().layout().schema)
+            Data::Cpu::Array<const Coordinate>::fromBytes(Transfer::Cpu::map(read), read.storage().layout().schema)
                 .values();
         if (values.front() != Coordinate{1, 2, 3} || values.back() != Coordinate{1, 2, 3})
             throw std::runtime_error("Wrong raw GPU roundtrip values");

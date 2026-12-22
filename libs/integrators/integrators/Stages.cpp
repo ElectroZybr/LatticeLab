@@ -8,8 +8,8 @@ void VerletPredict::run(const Parallel::Cpu::PartIo& io, size_t begin, size_t en
     const auto vel = io.read<Vel>();
     const auto force = io.read<Force>();
     const auto invMass = io.read<InvMass>().column<InvMass>();
-    const auto next = io.write<Pos>();
-    const auto cleared = io.write<Force>();
+    auto next = io.write<Pos>();
+    auto cleared = io.write<Force>();
     const size_t mobile = std::clamp(particles_.mobile(io.part()), begin, end);
     const float dt = model_.dt;
     const auto move = [&]<class P, class V, class F>() {
@@ -20,7 +20,7 @@ void VerletPredict::run(const Parallel::Cpu::PartIo& io, size_t begin, size_t en
     move.operator()<Pos::X, Vel::X, Force::X>();
     move.operator()<Pos::Y, Vel::Y, Force::Y>();
     move.operator()<Pos::Z, Vel::Z, Force::Z>();
-    Data::carry(next, pos, mobile, end);
+    Data::Cpu::carry(next, pos, mobile, end);
     for (const auto column : {cleared.column<Force::X>(), cleared.column<Force::Y>(), cleared.column<Force::Z>()})
         std::fill(column.begin() + begin, column.begin() + end, 0.0f);
 }
@@ -30,7 +30,7 @@ void VerletCorrect::run(const Parallel::Cpu::PartIo& io, size_t begin, size_t en
     const auto force = io.read<Force>();
     const auto prev = io.read<PrevForce>();
     const auto invMass = io.read<InvMass>().column<InvMass>();
-    const auto next = io.write<Vel>();
+    auto next = io.write<Vel>();
     const size_t mobile = std::clamp(particles_.mobile(io.part()), begin, end);
     const float dt = model_.dt;
     const auto kick = [&]<class V, class F>() {
@@ -41,7 +41,7 @@ void VerletCorrect::run(const Parallel::Cpu::PartIo& io, size_t begin, size_t en
     kick.operator()<Vel::X, Force::X>();
     kick.operator()<Vel::Y, Force::Y>();
     kick.operator()<Vel::Z, Force::Z>();
-    Data::carry(next, vel, mobile, end);
+    Data::Cpu::carry(next, vel, mobile, end);
 }
 
 void KdkKickDrift::run(const Parallel::Cpu::PartIo& io, size_t begin, size_t end) {
@@ -49,9 +49,9 @@ void KdkKickDrift::run(const Parallel::Cpu::PartIo& io, size_t begin, size_t end
     const auto vel = io.read<Vel>();
     const auto force = io.read<Force>();
     const auto invMass = io.read<InvMass>().column<InvMass>();
-    const auto nextPos = io.write<Pos>();
-    const auto nextVel = io.write<Vel>();
-    const auto cleared = io.write<Force>();
+    auto nextPos = io.write<Pos>();
+    auto nextVel = io.write<Vel>();
+    auto cleared = io.write<Force>();
     const size_t mobile = std::clamp(particles_.mobile(io.part()), begin, end);
     const float dt = model_.dt;
     const auto drift = [&]<class P, class V, class F>() {
@@ -65,8 +65,8 @@ void KdkKickDrift::run(const Parallel::Cpu::PartIo& io, size_t begin, size_t end
     drift.operator()<Pos::X, Vel::X, Force::X>();
     drift.operator()<Pos::Y, Vel::Y, Force::Y>();
     drift.operator()<Pos::Z, Vel::Z, Force::Z>();
-    Data::carry(nextPos, pos, mobile, end);
-    Data::carry(nextVel, vel, mobile, end);
+    Data::Cpu::carry(nextPos, pos, mobile, end);
+    Data::Cpu::carry(nextVel, vel, mobile, end);
     for (const auto column : {cleared.column<Force::X>(), cleared.column<Force::Y>(), cleared.column<Force::Z>()})
         std::fill(column.begin() + begin, column.begin() + end, 0.0f);
 }
@@ -75,7 +75,7 @@ void KdkKick::run(const Parallel::Cpu::PartIo& io, size_t begin, size_t end) {
     const auto vel = io.read<Vel>();
     const auto force = io.read<Force>();
     const auto invMass = io.read<InvMass>().column<InvMass>();
-    const auto next = io.write<Vel>();
+    auto next = io.write<Vel>();
     const size_t mobile = std::clamp(particles_.mobile(io.part()), begin, end);
     const float dt = model_.dt;
     const auto kick = [&]<class V, class F>() {
@@ -86,7 +86,7 @@ void KdkKick::run(const Parallel::Cpu::PartIo& io, size_t begin, size_t end) {
     kick.operator()<Vel::X, Force::X>();
     kick.operator()<Vel::Y, Force::Y>();
     kick.operator()<Vel::Z, Force::Z>();
-    Data::carry(next, vel, mobile, end);
+    Data::Cpu::carry(next, vel, mobile, end);
 }
 
 }

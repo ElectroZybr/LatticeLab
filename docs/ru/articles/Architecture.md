@@ -88,7 +88,7 @@ Root
 
 | Библиотека | Роль |
 | --- | --- |
-| [Data](../../../libs/data/README.md) | Типизированные ресурсы поверх Transfer: владеющий CPU-массив `Array`, локальный `ArrayView`, чтение в домене через `ArrayInput`; таблица частей и полей `Table`, справочники `Rows`, `CSR`, N-мерные `TensorView` и `Tensor`; целевой базовый примитив также Graph. Предметные представления — в доменных библиотеках |
+| [Data](../../../libs/data/README.md) | Типизированные ресурсы поверх Transfer: владеющий CPU-массив `Array`, локальный `Data::Cpu::Array`, чтение в домене через `ArrayInput`; таблица частей и полей `Table`, справочники `Rows`, `CSR`, N-мерные `Data::Tensor` и представления `Data::Cpu::Tensor` / `Data::Wgpu::Tensor`; целевой базовый примитив также Graph. Предметные представления — в доменных библиотеках |
 | [Geometry](../../../libs/geometry/README.md) | Предметная геометрия: Mesh/MeshView/MeshInput, вершины, индексы и топология одного снимка Transfer |
 | [Parallel](../../../libs/parallel/README.md) | Region/Access и точные зависимости версий; явный CPU-исполнитель через Tasks, без планировщика размещения |
 | [Algorithms](../../../libs/algorithms/README.md) | Параллельные примитивы над `span` и `Team`: reduce, scan, copy; результат не зависит от числа потоков |
@@ -120,7 +120,7 @@ libs/<name>/
 ```
 
 Файлы внутри `<name>-cpu/` и `<name>-wgpu/` зеркалят друг друга по именам (без префиксов
-`Cpu`/`Wgpu` в имени файла): `Pass.hpp`, `Executor.{hpp,cpp}` в `Compute`; `ArrayView.hpp`,
+`Cpu`/`Wgpu` в имени файла): `Pass.hpp`, `Executor.{hpp,cpp}` в `Compute`; `Array.hpp`,
 `Field.hpp`, `Uniform.hpp` в `Data`. Модель не знает ни об устройстве, ни о потоках; бэкенд
 только исполняет модель. Кто подключает `<Name>.cpu`, не тянет GPU. Подробности — в
 [правилах](../Rules.md#модель-и-бэкенды).

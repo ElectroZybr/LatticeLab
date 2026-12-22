@@ -54,7 +54,7 @@ Transfer::Operation copy(Gpu::Transport& transport, const Transfer::Snapshot& sn
 }
 
 template<class T>
-Transfer::ReadLease download(Gpu::Transport& transport, const Data::Wgpu::ArrayView<const T>&,
+Transfer::ReadLease download(Gpu::Transport& transport, const Data::Wgpu::Array<const T>&,
                              const Transfer::Snapshot& snapshot, Transfer::Cpu::Provider& destination) {
     auto operation = copy(transport, snapshot, destination);
     until(transport, [&] { return operation.completion().status() != Async::Completion::Status::Pending; });

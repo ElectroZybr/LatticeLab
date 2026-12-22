@@ -34,7 +34,7 @@ struct CpuDrift final : Parallel::Cpu::KernelAPI {
     void run(const Parallel::Cpu::PartIo& io, size_t begin, size_t end) override {
         const auto pos = io.read<Pos>();
         const auto vel = io.read<Vel>();
-        const auto next = io.write<Pos>();
+        auto next = io.write<Pos>();
         for (size_t i = begin; i < end; ++i) {
             next.column<Pos::X>()[i] = pos.column<Pos::X>()[i] + model.dt * vel.column<Vel::X>()[i];
             next.column<Pos::Y>()[i] = pos.column<Pos::Y>()[i] + model.dt * vel.column<Vel::Y>()[i];
@@ -54,7 +54,7 @@ public:
 template<class Tag>
 Transfer::Snapshot fill(Data::Table& parts, size_t part, Transfer::DomainAPI& domain, float value) {
     auto write = parts.field<Tag>(part).write(domain);
-    const auto view = Data::Cpu::write<Tag>(*write, parts.rows(part));
+    auto view = Data::Cpu::write<Tag>(*write, parts.rows(part));
     [&]<class... C>(std::tuple<C...>*) {
         (std::ranges::fill(view.template column<C>(), value), ...);
     }(static_cast<typename Tag::Columns*>(nullptr));

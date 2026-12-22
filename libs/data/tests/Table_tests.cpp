@@ -1,5 +1,6 @@
 #include <lattice-test/Tests.hpp>
 #include <data/Buffer.hpp>
+#include <data/Exchange.hpp>
 #include <data-cpu/Cpu.hpp>
 #include <data/Input.hpp>
 #include <data/Publication.hpp>
@@ -62,7 +63,7 @@ TEST(Data_table_fields_keep_their_own_versions, Lattice::Fixture) {
     REQUIRE((atoms.rows(1) == 10 && atoms.rows(0) == 0));
     auto& pos = atoms.field<Pos>(1);
     auto write = pos.write(host);
-    const auto columns = Data::Cpu::write<Pos>(*write, atoms.rows(1));
+    auto columns = Data::Cpu::write<Pos>(*write, atoms.rows(1));
     REQUIRE((columns.capacity() == 128 && columns.column<Pos::Y>().size() == 10),
             "capacity in whole blocks of 64 rows");
     for (size_t i = 0; i < 10; ++i) {
@@ -97,7 +98,7 @@ TEST(Data_table_fields_of_any_columns_grow_with_their_rows, Lattice::Fixture) {
     REQUIRE((table.find("extra") == runtime && table.name(element) == "Element"));
     table.setRows(0, 2);
     auto write = table.field<Element>(0).write(host);
-    const auto view = Data::Cpu::write<Element>(*write, 2);
+    auto view = Data::Cpu::write<Element>(*write, 2);
     view.column<Mass>()[1] = 7.5f;
     view.column<Kind>()[1] = 3;
     const auto old = table.field<Element>(0).publish(std::move(*write)).read();
@@ -114,7 +115,7 @@ TEST(Data_table_fields_of_any_columns_grow_with_their_rows, Lattice::Fixture) {
     REQUIRE((throws([&] { (void)columns.column<int>(1); })), "a column of another type");
     REQUIRE((throws([&] { (void)Data::Cpu::read<Pos>(old, 1); })), "a field lease of another tag");
     std::array<std::byte, 8> tiny{};
-    REQUIRE((throws([&] { (void)Data::FieldView<Pos, const std::byte>{tiny, 0}; })), "undersized buffer rejected");
+    REQUIRE((throws([&] { (void)Data::Cpu::Field<const Pos>{tiny, 0}; })), "undersized buffer rejected");
     table.close();
 }
 
@@ -218,7 +219,7 @@ TEST(Data_uniform_and_heterogeneous_field_access, Lattice::Fixture) {
     REQUIRE((table.rows(0) == 4 && table.meta(0).total == 6));
     REQUIRE((table.findByTypeKey(Lattice::typeKey<Pos>()) == posId));
 
-    // Uniform FieldView accessors
+    // Uniform Field accessors
     auto posWrite = table.field<Pos>(0).write(host);
     auto posView = Data::Cpu::write<Pos>(*posWrite, 6);
     for (size_t a = 0; a < posView.ColumnCount; ++a)
@@ -227,13 +228,13 @@ TEST(Data_uniform_and_heterogeneous_field_access, Lattice::Fixture) {
     REQUIRE((px[2] == 2.0f && py[3] == 13.0f && pz[5] == 25.0f));
     REQUIRE(throws([&] { (void)posView.column(3); }), "out-of-range axis rejected");
 
-    // Scalar FieldView::column()
+    // Scalar Field::column()
     auto massWrite = table.field<Mass>(0).write(host);
     auto massView = Data::Cpu::write<Mass>(*massWrite, 4);
     massView.column()[2] = 3.5f;
     REQUIRE(massView.column()[2] == 3.5f);
 
-    // Heterogeneous FieldView::columns() returns tuple; column<I>() preserves types
+    // Heterogeneous Field::columns() returns tuple; column<I>() preserves types
     auto elemWrite = table.field<Element>(0).write(host);
     auto elemView = Data::Cpu::write<Element>(*elemWrite, 2);
     auto [names, masses, kinds, colors] = elemView.columns();
@@ -266,5 +267,180 @@ TEST(Data_uniform_and_heterogeneous_field_access, Lattice::Fixture) {
     Data::Cpu::sync(params, host);
     REQUIRE((Data::Cpu::read(params, host).dt == 0.002f && params.value().steps == 20));
     params.buffer().close();
+    table.close();
+}
+
+TEST(Data_tensor_csr_and_slice_pack_unpack, Lattice::Fixture) {
+    Inline executor;
+    Transfer::Cpu::Domain host{{1}, executor};
+
+    Data::Tensor<float, 2> grid{2, {4, 6}};
+    auto w0 = grid.buffer().part(0).write(host);
+    auto b0 = Transfer::Cpu::map(*w0);
+    Data::Cpu::Tensor<float, 2> v0{b0.data(), b0.size(), grid.dims()};
+    for (uint32_t y = 0; y < 4; ++y)
+        for (uint32_t x = 0; x < 6; ++x) v0(y, x) = float(y * 10 + x);
+
+    std::vector<std::byte> packet(Data::SlicePacket<float>::packetBytes(2 * 3));
+    const Data::SliceBox srcBox{.offset = {1, 2, 0}, .extent = {2, 3, 1}};
+    const Data::Cpu::Tensor<const float, 2> cv0{v0.data(), v0.dims()};
+    const uint64_t packedBytes = Data::Cpu::packSlice(cv0, srcBox, packet);
+    REQUIRE(packedBytes == Data::SlicePacket<float>::packetBytes(6));
+
+    auto w1 = grid.buffer().part(1).write(host);
+    auto b1 = Transfer::Cpu::map(*w1);
+    Data::Cpu::Tensor<float, 2> v1{b1.data(), b1.size(), grid.dims()};
+    std::ranges::fill(v1.span(), -1.0f);
+    const Data::SliceBox dstBox{.offset = {0, 1, 0}, .extent = {2, 3, 1}};
+    Data::Cpu::unpackSlice(packet, dstBox, v1);
+    REQUIRE((v1(0, 1) == 12.0f && v1(0, 3) == 14.0f && v1(1, 1) == 22.0f && v1(1, 3) == 24.0f && v1(0, 0) == -1.0f));
+    REQUIRE(throws(
+        [&] { (void)Data::Cpu::packSlice(cv0, Data::SliceBox{.offset = {3, 2, 0}, .extent = {2, 3, 1}}, packet); }));
+    auto badPacket = packet;
+    Data::SlicePacketHeader badHdr{.count = 5, .ext0 = 2, .ext1 = 3, .ext2 = 1};
+    std::memcpy(badPacket.data(), &badHdr, sizeof(badHdr));
+    REQUIRE(throws([&] { Data::Cpu::unpackSlice(badPacket, dstBox, v1); }));
+    grid.close();
+
+    Data::CSR<uint32_t, uint32_t> csr{1, 4, 8};
+    auto cw = csr.buffer().part(0).write(host);
+    auto cb = Transfer::Cpu::map(*cw);
+    Data::Cpu::CSR<uint32_t, uint32_t> view{cb.data(), cb.size(), csr.maxRows(), csr.maxNnz()};
+    const std::array<uint32_t, 4> offsets{0, 2, 2, 5};
+    const std::array<uint32_t, 5> values{10, 20, 30, 40, 50};
+    view.build(offsets, values);
+    REQUIRE((view.rows() == 3 && view.nnz() == 5));
+    REQUIRE((view.row(0).size() == 2 && view.row(0)[1] == 20));
+    REQUIRE(view.row(1).empty());
+    REQUIRE((view.row(2).size() == 3 && view.row(2)[2] == 50));
+    const std::array<uint32_t, 4> badOffsets{0, 3, 2, 5};
+    REQUIRE(throws([&] { view.build(badOffsets, values); }));
+    csr.close();
+}
+
+namespace {
+struct FlagByte { using type = uint8_t; };
+struct WeightD { using type = double; };
+struct MixedAlign { using Columns = std::tuple<FlagByte, WeightD>; };
+} // namespace
+
+TEST(Data_field_packet_alignment_and_bounds, Lattice::Fixture) {
+    Inline executor;
+    Transfer::Cpu::Domain host{{1}, executor};
+
+    Data::Table table{{.parts = 1, .capacity = 64}};
+    table.add<MixedAlign>();
+    table.setMeta(0, {.owned = 5, .total = 5});
+    {
+        auto w = table.field<MixedAlign>(0).write(host);
+        auto v = Data::Cpu::write<MixedAlign>(*w, 5);
+        for (size_t i = 0; i < 5; ++i) {
+            v.column<FlagByte>()[i] = uint8_t(i + 1);
+            v.column<WeightD>()[i] = double(i) * 1.5;
+        }
+        table.field<MixedAlign>(0).publish(std::move(*w));
+    }
+    auto srcLease = table.field<MixedAlign>(0).source().latest()->read();
+    Data::Cpu::Field<const MixedAlign> src{Transfer::Cpu::map(srcLease), table.meta(0)};
+    std::vector<std::byte> pktBuf(Data::FieldPacket<MixedAlign>::packetBytes(3));
+    uint64_t actual = 0;
+    Data::Cpu::FieldPacket<MixedAlign> pkt{pktBuf.data(), pktBuf.size(), &actual};
+    const std::array<uint32_t, 3> idx{0, 2, 4};
+    Data::Cpu::gatherRows(src, idx, pkt);
+    REQUIRE(pkt.rows() == 3);
+    REQUIRE(reinterpret_cast<uintptr_t>(pkt.column<1>().data()) % alignof(double) == 0);
+    REQUIRE((pkt.column<0>()[2] == 5 && pkt.column<1>()[1] == 3.0 && pkt.column<1>()[2] == 6.0));
+
+    const std::array<uint32_t, 1> oob{5};
+    REQUIRE(throws([&] { Data::Cpu::gatherRows(src, oob, pkt); }));
+    table.close();
+}
+
+TEST(Data_exchange_sendlists_and_field_gather_append, Lattice::Fixture) {
+    Inline executor;
+    Transfer::Cpu::Domain host{{1}, executor};
+
+    Data::Table table{{.parts = 2, .capacity = 64}};
+    table.add<Pos>();
+    table.add<Element>();
+    table.setMeta(0, {.owned = 6, .total = 6});
+    table.setMeta(1, {.owned = 4, .total = 4});
+
+    {
+        auto wp = table.field<Pos>(0).write(host);
+        auto vp = Data::Cpu::write<Pos>(*wp, 6);
+        for (size_t i = 0; i < 6; ++i) {
+            vp.column(0)[i] = float(i);
+            vp.column(1)[i] = float(i * 10);
+            vp.column(2)[i] = float(i * 100);
+        }
+        table.field<Pos>(0).publish(std::move(*wp));
+
+        auto wp1 = table.field<Pos>(1).write(host);
+        (void)Data::Cpu::write<Pos>(*wp1, 4);
+        table.field<Pos>(1).publish(std::move(*wp1));
+
+        auto we = table.field<Element>(0).write(host);
+        auto ve = Data::Cpu::write<Element>(*we, 6);
+        for (size_t i = 0; i < 6; ++i) {
+            ve.column<Mass>()[i] = float(i + 1);
+            ve.column<Kind>()[i] = uint8_t(i + 7);
+        }
+        table.field<Element>(0).publish(std::move(*we));
+
+        auto we1 = table.field<Element>(1).write(host);
+        (void)Data::Cpu::write<Element>(*we1, 4);
+        table.field<Element>(1).publish(std::move(*we1));
+    }
+
+    Data::SendLists lists{2, 16};
+    const std::vector<std::vector<uint32_t>> out0{{1, 4, 5}};
+    Data::Cpu::writeSendLists(lists, 0, host, out0);
+    auto slRead = lists.buffer().part(0).source().latest()->read();
+    auto slBytes = Transfer::Cpu::map(slRead);
+    Data::Cpu::SendLists slView{reinterpret_cast<const uint32_t*>(slBytes.data()), lists.maxIndices(), lists.slices(0)};
+    REQUIRE((slView.edges() == 1 && slView.indices(0).size() == 3 && slView.indices(0)[1] == 4));
+
+    // Однородное поле Pos
+    Data::Exchange<Data::FieldPacket<Pos>> exPos{{{0, 0, 1, 0}}, Data::FieldPacket<Pos>::packetBytes(8)};
+    {
+        auto srcLease = table.field<Pos>(0).source().latest()->read();
+        auto srcBytes = Transfer::Cpu::map(srcLease);
+        Data::Cpu::Field<const Pos> src{srcBytes, table.meta(0)};
+        auto pktWrite = exPos.version(0).write(host);
+        auto pktBytes = Transfer::Cpu::map(*pktWrite);
+        Data::Cpu::FieldPacket<Pos> pkt{pktBytes.data(), pktBytes.size(), exPos.actualBytesPtr(0)};
+        Data::Cpu::gatherRows(src, slView.indices(0), pkt);
+        REQUIRE((pkt.rows() == 3 && exPos.actualBytes(0) == Data::FieldPacket<Pos>::packetBytes(3)));
+
+        auto dstWrite = table.field<Pos>(1).write(host);
+        auto dstBytes = Transfer::Cpu::map(*dstWrite);
+        Data::Cpu::Field<Pos> dst{dstBytes.data(), dstBytes.size(), table.meta(1)};
+        Data::Cpu::appendRows(pkt, dst, dst.ownedRows());
+        REQUIRE((dst.totalRows() == 7 && dst.column(0)[4] == 1.0f && dst.column(1)[5] == 40.0f &&
+                 dst.column(2)[6] == 500.0f));
+    }
+
+    // Разнородное поле Element
+    Data::Exchange<Data::FieldPacket<Element>> exElem{{{0, 0, 1, 0}}, Data::FieldPacket<Element>::packetBytes(8)};
+    {
+        auto srcLease = table.field<Element>(0).source().latest()->read();
+        auto srcBytes = Transfer::Cpu::map(srcLease);
+        Data::Cpu::Field<const Element> src{srcBytes, table.meta(0)};
+        auto pktWrite = exElem.version(0).write(host);
+        auto pktBytes = Transfer::Cpu::map(*pktWrite);
+        Data::Cpu::FieldPacket<Element> pkt{pktBytes.data(), pktBytes.size(), exElem.actualBytesPtr(0)};
+        Data::Cpu::gatherRows(src, slView.indices(0), pkt);
+
+        auto dstWrite = table.field<Element>(1).write(host);
+        auto dstBytes = Transfer::Cpu::map(*dstWrite);
+        Data::Cpu::Field<Element> dst{dstBytes.data(), dstBytes.size(), table.meta(1)};
+        Data::Cpu::appendRows(pkt, dst, dst.ownedRows());
+        REQUIRE((dst.totalRows() == 7 && dst.column<Mass>()[4] == 2.0f && dst.column<Kind>()[6] == 12));
+    }
+
+    exElem.close();
+    exPos.close();
+    lists.close();
     table.close();
 }

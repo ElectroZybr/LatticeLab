@@ -10,13 +10,13 @@ namespace Data::Wgpu {
 
 /// Участок буфера GPU одной версии; версия должна жить, пока её использует GPU.
 template<class T>
-class ArrayView {
+class Array {
     using Buffer = std::conditional_t<std::is_const_v<T>, const ::Wgpu::Buffer, ::Wgpu::Buffer>;
 
 public:
-    ArrayView(Buffer& buffer, ::Transfer::Layout layout)
-        : buffer_(&buffer), count_(::Data::ArraySchema<T>::count(layout.bytes, layout.schema)) {
-        if (layout.bytes > buffer.size()) throw Lattice::Exception<ArrayView>("array exceeds its GPU allocation");
+    Array(Buffer& buffer, ::Transfer::Layout layout)
+        : buffer_(&buffer), count_(Data::ArraySchema<T>::count(layout.bytes, layout.schema)) {
+        if (layout.bytes > buffer.size()) throw Lattice::Exception<Array>("array exceeds its GPU allocation");
     }
     Buffer& buffer() const noexcept { return *buffer_; }
     size_t size() const noexcept { return count_; }

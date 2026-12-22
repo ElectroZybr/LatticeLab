@@ -34,7 +34,7 @@ struct Drift final : Parallel::StageModelAPI, Parallel::Cpu::KernelAPI {
     }
     void run(const Parallel::Cpu::PartIo& io, size_t begin, size_t end) override {
         const auto pos = io.read<Pos>();
-        const auto next = io.write<Pos>();
+        auto next = io.write<Pos>();
         const auto vel = io.read<Vel>();
         for (size_t i = begin; i < end; ++i)
             next.column<Pos::X>()[i] = pos.column<Pos::X>()[i] + vel.column<Vel::X>()[i];
@@ -53,7 +53,7 @@ struct Measure final : Parallel::StageModelAPI, Parallel::Cpu::KernelAPI {
             for (float x : io.read<Pos>(part).column<Pos::X>()) total += x;
         const auto start = io.read<StartPos>();
         const auto pos = io.read<Pos>();
-        const auto vel = io.write<Vel>();
+        auto vel = io.write<Vel>();
         for (size_t i = begin; i < end; ++i)
             vel.column<Vel::X>()[i] = pos.column<Pos::X>()[i] - start.column<Pos::X>()[i] + total;
     }

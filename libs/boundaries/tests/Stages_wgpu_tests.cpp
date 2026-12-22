@@ -140,7 +140,7 @@ TEST(Boundaries_stages_on_the_gpu_match_the_cpu, Lattice::Fixture) {
     const auto errors = ::Wgpu::errorCount();
     auto& positions = bench.particles.parts().field<Pos>(0);
     auto write = positions.write(*bench.host);
-    const auto view = Data::Cpu::write<Pos>(*write, 100);
+    auto view = Data::Cpu::write<Pos>(*write, 100);
     for (size_t i = 0; i < 100; ++i) {
         const float t = float(i) * 0.37f;
         view.column<Pos::X>()[i] = 1.7f * std::cos(t) + (i % 5 == 0 ? 2.6f : 0.0f);

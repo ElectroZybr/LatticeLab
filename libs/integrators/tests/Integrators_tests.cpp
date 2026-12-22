@@ -28,7 +28,7 @@ struct Forces final : Parallel::StageModelAPI, Parallel::Cpu::KernelAPI {
     void run(const Parallel::Cpu::PartIo& io, size_t begin, size_t end) override {
         const auto pos = io.read<Pos>();
         const auto force = io.read<Force>();
-        const auto next = io.write<Force>();
+        auto next = io.write<Force>();
         for (size_t i = begin; i < end; ++i) {
             const glm::vec3 f = at({pos.column<Pos::X>()[i], pos.column<Pos::Y>()[i], pos.column<Pos::Z>()[i]});
             next.column<Force::X>()[i] = force.column<Force::X>()[i] + f.x;
@@ -67,7 +67,7 @@ struct World {
     void publish(const std::vector<glm::vec3>& rows) {
         auto& versions = particles.parts().template field<Field>(0);
         auto write = versions.write(memory);
-        const auto view = Data::Cpu::write<Field>(*write, rows.size());
+        auto view = Data::Cpu::write<Field>(*write, rows.size());
         for (size_t i = 0; i < rows.size(); ++i) {
             view.template column<typename Field::X>()[i] = rows[i].x;
             view.template column<typename Field::Y>()[i] = rows[i].y;

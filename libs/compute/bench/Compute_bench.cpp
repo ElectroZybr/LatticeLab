@@ -155,10 +155,11 @@ COMPUTE_TARGET_AVX2 void correctAvx2(Compute::CpuPass& pass, CpuViews::Vel& vel,
 }
 #endif
 
+constexpr std::array<::Wgpu::ShaderConstantCheck, 1> kWorkgroup64{{{"WORKGROUP", 64}}};
 inline const ::Wgpu::ShaderSpec kPredictShader{
-    .moduleDir = COMPUTE_BENCH_SHADERS, .file = "VerletPredict.wgsl", .workgroupSize = 64};
+    .moduleDir = COMPUTE_BENCH_SHADERS, .file = "VerletPredict.wgsl", .workgroupSize = 64, .constants = kWorkgroup64};
 inline const ::Wgpu::ShaderSpec kCorrectShader{
-    .moduleDir = COMPUTE_BENCH_SHADERS, .file = "VerletCorrect.wgsl", .workgroupSize = 64};
+    .moduleDir = COMPUTE_BENCH_SHADERS, .file = "VerletCorrect.wgsl", .workgroupSize = 64, .constants = kWorkgroup64};
 
 void predictWgpu(Compute::WgpuPass& pass, const WgpuViews::Pos& prevPos, Compute::Write<WgpuViews::Pos> pos,
                  const WgpuViews::Vel& vel, const WgpuViews::PrevForce& prevForce, const WgpuViews::InvMass& invMass,
@@ -226,12 +227,12 @@ struct CarryBaseline : Lattice::Fixture {
         const auto v0 = Data::Cpu::read<Fields::Vel>(*vel, n);
         const auto f0 = Data::Cpu::read<Fields::Force>(*force, n);
         const auto invM = Data::Cpu::read<Fields::InvMass>(*invMass, n);
-        const auto p1 = Data::Cpu::write<Fields::Pos>(*nextPos, n);
-        const auto fc = Data::Cpu::write<Fields::Force>(*cleared, n);
-        const auto v1 = Data::Cpu::write<Fields::Vel>(*nextVel, n);
+        auto p1 = Data::Cpu::write<Fields::Pos>(*nextPos, n);
+        auto fc = Data::Cpu::write<Fields::Force>(*cleared, n);
+        auto v1 = Data::Cpu::write<Fields::Vel>(*nextVel, n);
         team.forRows(n, [&](size_t begin, size_t end) {
-            Data::carry(p1, p0, begin, end);
-            Data::carry(fc, f0, begin, end);
+            Data::Cpu::carry(p1, p0, begin, end);
+            Data::Cpu::carry(fc, f0, begin, end);
             for (size_t a = 0; a < 3; ++a) {
                 const auto x = p0.column(a), v = v0.column(a), f = f0.column(a), im = invM.column();
                 auto xo = p1.column(a), fo = fc.column(a);
@@ -242,7 +243,7 @@ struct CarryBaseline : Lattice::Fixture {
             }
         });
         team.forRows(n, [&](size_t begin, size_t end) {
-            Data::carry(v1, v0, begin, end);
+            Data::Cpu::carry(v1, v0, begin, end);
             for (size_t a = 0; a < 3; ++a) {
                 const auto v = v0.column(a), f = f0.column(a), im = invM.column();
                 auto vo = v1.column(a);
@@ -283,14 +284,14 @@ struct ComputeVerletFixture : Lattice::Fixture {
 #if defined(__x86_64__)
         predict.impl("avx2", predictAvx2, Compute::CpuCaps::AVX2);
 #endif
-        predict.impl("wgpu", predictWgpu);
+        predict.impl("wgpu", predictWgpu, &kPredictShader);
 
         auto correct = Compute::fn<VerletCorrect>("correct");
         correct.impl("scalar", correctScalar);
 #if defined(__x86_64__)
         correct.impl("avx2", correctAvx2, Compute::CpuCaps::AVX2);
 #endif
-        correct.impl("wgpu", correctWgpu);
+        correct.impl("wgpu", correctWgpu, &kCorrectShader);
 
         Compute::Flow flow("step");
         flow.add(predict);

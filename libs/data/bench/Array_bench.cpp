@@ -89,8 +89,8 @@ uint64_t publish(Publisher& data, Trace& trace) {
             if constexpr (Typed)
                 return Data::Cpu::write<Coordinate>(*write).values();
             else
-                return Data::ArrayView<Coordinate>::fromBytes(::Transfer::Cpu::map(*write),
-                                                              write->storage().layout().schema)
+                return Data::Cpu::Array<Coordinate>::fromBytes(::Transfer::Cpu::map(*write),
+                                                               write->storage().layout().schema)
                     .values();
         }();
         std::ranges::fill(values, Coordinate{1, 2, 3});
@@ -117,7 +117,7 @@ BENCH_IMPLEMENTATION(ArrayAccess, Traverse, "span", Resident) {
 
 BENCH_IMPLEMENTATION(ArrayAccess, Traverse, "view", Resident) {
     impl.measure([](Resident& data) {
-        const Data::ArrayView<const Coordinate> view{data.raw};
+        const Data::Cpu::Array<const Coordinate> view{data.raw};
         return sum(view.values());
     });
 }
@@ -139,13 +139,13 @@ BENCH_IMPLEMENTATION(ArrayAccess, Acquire, "span", Resident) {
 }
 
 BENCH_IMPLEMENTATION(ArrayAccess, Acquire, "view", Resident) {
-    impl.measure([](Resident& data) { return Data::ArrayView<const Coordinate>{data.raw}.values(); });
+    impl.measure([](Resident& data) { return Data::Cpu::Array<const Coordinate>{data.raw}.values(); });
 }
 
 BENCH_IMPLEMENTATION(ArrayAccess, Acquire, "lease", Resident) {
     impl.measure([](Resident& data) {
-        return Data::ArrayView<const Coordinate>::fromBytes(::Transfer::Cpu::map(*data.read),
-                                                            data.read->storage().layout().schema)
+        return Data::Cpu::Array<const Coordinate>::fromBytes(::Transfer::Cpu::map(*data.read),
+                                                             data.read->storage().layout().schema)
             .values();
     });
 }

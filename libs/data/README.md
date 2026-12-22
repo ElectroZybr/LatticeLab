@@ -14,20 +14,20 @@
 
 Типы данных разложены по симметричным ролям, каждая роль — свой файл:
 
-| Роль | Что это | Массив | Таблица | Буфер / Uniform |
-|---|---|---|---|---|
-| Схема | чистая математика раскладки, без `Transfer` storage | `data/Schema.hpp` (`ArraySchema`) | `data/Schema.hpp` | — |
-| Владелец | доменно-независимые версии (`Transfer::Versions`) | `data/Array.hpp` | `data/Table.hpp` | `data/Buffer.hpp`, `data/Uniform.hpp` |
-| Input | последняя версия чужих данных (`Transfer::Input`) | `data/Input.hpp` | `data/Input.hpp` | — |
-| Публикация | группа `Transfer::Gate` для согласованного среза | — | `data/Publication.hpp` | — |
-| Доступ CPU | `Data.cpu`: views, `ReadLease`/`WriteLease`, `sync`/`read`, `grow` | `data-cpu/ArrayView.hpp`, `data-cpu/Cpu.hpp` | `data-cpu/Field.hpp`, `data-cpu/Cpu.hpp` | `data-cpu/Uniform.hpp` |
-| Доступ GPU | `Data.wgpu`: views, `ReadLease`/`WriteLease`, `binding` | `data-wgpu/ArrayView.hpp`, `data-wgpu/Wgpu.hpp` | `data-wgpu/Field.hpp`, `data-wgpu/Wgpu.hpp` | `data-wgpu/Uniform.hpp` |
+| Роль | Что это | Массив | Таблица | Буфер / Uniform | Сетка / Граф / Обмен |
+|---|---|---|---|---|---|
+| Схема | чистая математика раскладки, без `Transfer` storage | `data/Schema.hpp` (`ArraySchema`) | `data/Schema.hpp` | — | `data/Halo.hpp` (`FieldPacket`, `SlicePacket`) |
+| Владелец | доменно-независимые версии (`Transfer::Versions`) | `data/Array.hpp` | `data/Table.hpp` | `data/Buffer.hpp`, `data/Uniform.hpp` | `data/Tensor.hpp`, `data/CSR.hpp`, `data/Exchange.hpp`, `data/SendLists.hpp` |
+| Input | последняя версия чужих данных (`Transfer::Input`) | `data/Input.hpp` | `data/Input.hpp` | — | — |
+| Публикация | группа `Transfer::Gate` для согласованного среза | — | `data/Publication.hpp` | — | — |
+| Доступ CPU | `Data.cpu`: views, `ReadLease`/`WriteLease`, `sync`/`read`, `grow` | `data-cpu/Array.hpp`, `data-cpu/Cpu.hpp` | `data-cpu/Field.hpp`, `data-cpu/Cpu.hpp` | `data-cpu/Uniform.hpp` | `data-cpu/{Tensor,CSR,Halo}.hpp` |
+| Доступ GPU | `Data.wgpu` (`Wgpu`): views, `ReadLease`/`WriteLease`, `binding` | `data-wgpu/Array.hpp`, `data-wgpu/Wgpu.hpp` | `data-wgpu/Field.hpp`, `data-wgpu/Wgpu.hpp` | `data-wgpu/Uniform.hpp` | `data-wgpu/{Tensor,CSR,Halo}.hpp` |
 
 | Цель / каталог | Заголовки |
 |---|---|
-| `Data` (`data/`) | `Schema.hpp` (`PartMeta`, `ResourceRole`, `TypeDesc`, `FieldSchema`, `Field<Tag>`, `ArraySchema<T>`), `Buffer.hpp`, `Uniform.hpp` (`WgslUniformCompatible<T>`, `Uniform<T>`), `Array.hpp`, `Table.hpp`, `Publication.hpp`, `Input.hpp` |
-| `Data.cpu` (`data-cpu/`) | `ArrayView.hpp`, `Field.hpp` (`ColumnsView`, `FieldView`, `Cpu::Field`, `carry`), `Uniform.hpp` (`Cpu::sync`, `Cpu::read`), `Cpu.hpp` (`Cpu::read/write/columns/latest/grow`) |
-| `Data.wgpu` (`data-wgpu/`) | `ArrayView.hpp`, `Field.hpp` (`Wgpu::FieldView` / `Wgpu::Field`), `Uniform.hpp` (`Wgpu::Uniform`), `Wgpu.hpp` (`Wgpu::read/write/binding`) |
+| `Data` (`data/`) | `Schema.hpp` (`PartMeta`, `ResourceRole`, `TypeDesc`, `FieldSchema`, `Field<Tag>`, `ArraySchema<T>`), `Buffer.hpp`, `Uniform.hpp`, `Array.hpp`, `Table.hpp`, `Tensor.hpp`, `CSR.hpp`, `Exchange.hpp`, `SendLists.hpp`, `Halo.hpp` (`FieldPacket`, `SlicePacket`), `Publication.hpp`, `Input.hpp` |
+| `Data.cpu` (`data-cpu/`) | `Array.hpp` (`Array`), `Field.hpp` (`Columns`, `Field`, `carry`), `Tensor.hpp` (`Tensor`, `packSlice`, `unpackSlice`), `CSR.hpp` (`CSR`), `Halo.hpp` (`SendLists`, `writeSendLists`, `FieldPacket`, `gatherRows`, `appendRows`), `Uniform.hpp`, `Cpu.hpp` |
+| `Data.wgpu` (`data-wgpu/`) | `Array.hpp` (`Array`), `Field.hpp` (`Field`), `Tensor.hpp` (`Tensor`), `CSR.hpp` (`CSR`), `Halo.hpp` (`SendLists`, `FieldPacket`, `kGatherRowsShader`, `kAppendRowsShader`), `Uniform.hpp`, `Wgpu.hpp`, `shaders/{GatherRows,AppendRows}.wgsl` |
 
 Библиотека `Data` не зависит от `Lattice::Table`, `TableAPI`, `Value`, типов рендера (`Color`, `ColumnType`) и `PublishedSource`.
 

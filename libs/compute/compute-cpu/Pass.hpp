@@ -3,16 +3,21 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <compute/Access.hpp>
 #include <compute/Function.hpp>
 #include <compute/Traits.hpp>
+#include <data-cpu/CSR.hpp>
 #include <data-cpu/Field.hpp>
+#include <data-cpu/Halo.hpp>
+#include <data-cpu/Tensor.hpp>
 #include <tasks/Team.hpp>
 
 #include "platform/Platform.hpp"
@@ -30,9 +35,42 @@ enum class CpuExecMode : uint8_t {
 
 template<class Tag>
 struct UnwrapView<Data::Cpu::Field<Tag>> {
-    using type = Tag;
+    using type = std::remove_const_t<Tag>;
     static constexpr bool isField = true;
     static constexpr bool isUniform = false;
+    static constexpr ReduceType reduceType =
+        (Data::Field<type>::uniform && std::is_same_v<typename Data::Field<type>::ValueType, float>)
+            ? ReduceType::Float32
+            : ReduceType::Unsupported;
+};
+template<>
+struct UnwrapView<Data::Cpu::SendLists> {
+    using type = Data::SendLists;
+    static constexpr bool isField = false;
+    static constexpr bool isUniform = false;
+    static constexpr ReduceType reduceType = ReduceType::Unsupported;
+};
+template<class Tag>
+struct UnwrapView<Data::Cpu::FieldPacket<Tag>> {
+    using type = Data::FieldPacket<Tag>;
+    static constexpr bool isField = false;
+    static constexpr bool isUniform = false;
+    static constexpr ReduceType reduceType = ReduceType::Unsupported;
+};
+template<class T, size_t Rank>
+struct UnwrapView<Data::Cpu::Tensor<T, Rank>> {
+    using type = Data::Tensor<std::remove_const_t<T>, Rank>;
+    static constexpr bool isField = false;
+    static constexpr bool isUniform = false;
+    static constexpr ReduceType reduceType =
+        std::is_same_v<std::remove_const_t<T>, float> ? ReduceType::Float32 : ReduceType::Unsupported;
+};
+template<class Index, class Value>
+struct UnwrapView<Data::Cpu::CSR<Index, Value>> {
+    using type = Data::CSR<Index, std::remove_const_t<Value>>;
+    static constexpr bool isField = false;
+    static constexpr bool isUniform = false;
+    static constexpr ReduceType reduceType = ReduceType::Unsupported;
 };
 
 /// Контекст исполнения CPU-реализации. Поддерживает построчный (`begin()`/`end()`) и почастный
@@ -61,11 +99,60 @@ private:
     const Tasks::Team* team_;
 };
 
+/// Одна часть для CPU-аргументов `All<T>`.
+struct CpuPartBinding {
+    std::byte* data = nullptr;
+    size_t bytes = 0;
+    Data::PartMeta meta{};
+};
+
+/// Одно направленное ребро обмена для CPU-аргументов `Outgoing<T>` / `Incoming<T>`.
+struct CpuEdgeBinding {
+    uint32_t edgeId = 0;
+    uint32_t from = 0;
+    uint32_t to = 0;
+    uint32_t tag = 0;
+    std::byte* data = nullptr;
+    size_t bytes = 0;
+    uint64_t* actualBytes = nullptr;
+};
+
 /// Внутренняя привязка одного аргумента во время вызова CPU-реализации.
 struct CpuArgBinding {
     std::byte* data = nullptr;
     size_t bytes = 0;
+    size_t resourcePart = 0;
     Data::PartMeta meta{};
+    Data::PartMeta* outMeta = nullptr;
+    std::span<const CpuPartBinding> allParts;
+    std::span<const CpuEdgeBinding> edgeBindings;
+};
+
+// Встроенные специализации `ViewTraits` для видов `libs/data`.
+template<>
+struct ViewTraits<Data::Cpu::SendLists, CpuBackend> {
+    static Data::Cpu::SendLists make(const CpuArgBinding& b, size_t /*part*/, void* userObj) {
+        auto* lists = static_cast<Data::SendLists*>(userObj);
+        return {reinterpret_cast<const uint32_t*>(b.data), lists->maxIndices(), lists->slices(b.resourcePart)};
+    }
+};
+template<class Tag>
+struct ViewTraits<Data::Cpu::FieldPacket<Tag>, CpuBackend> {
+    static Data::Cpu::FieldPacket<Tag> make(const CpuEdgeBinding& eb) { return {eb.data, eb.bytes, eb.actualBytes}; }
+};
+template<class T, size_t Rank>
+struct ViewTraits<Data::Cpu::Tensor<T, Rank>, CpuBackend> {
+    static Data::Cpu::Tensor<T, Rank> make(const CpuArgBinding& b, size_t /*part*/, void* userObj) {
+        auto* tensor = static_cast<Data::Tensor<std::remove_const_t<T>, Rank>*>(userObj);
+        return {b.data, b.bytes, tensor->dims()};
+    }
+};
+template<class Index, class Value>
+struct ViewTraits<Data::Cpu::CSR<Index, Value>, CpuBackend> {
+    static Data::Cpu::CSR<Index, Value> make(const CpuArgBinding& b, size_t /*part*/, void* userObj) {
+        auto* csr = static_cast<Data::CSR<Index, std::remove_const_t<Value>>*>(userObj);
+        return {b.data, b.bytes, csr->maxRows(), csr->maxNnz()};
+    }
 };
 
 namespace Detail {
@@ -82,27 +169,72 @@ decltype(auto) makeCpuArgValue(const CpuArgBinding& b, size_t part, void* userOb
     } else if constexpr (requires { ViewTraits<ViewType, CpuBackend>::make(b, part, userObj); }) {
         return ViewTraits<ViewType, CpuBackend>::make(b, part, userObj);
     } else if constexpr (std::is_trivially_copyable_v<ViewType> && std::is_standard_layout_v<ViewType>) {
-        // Uniform<T>: прямая ссылка на байты версии в CPU-домене
-        return *reinterpret_cast<const ViewType*>(b.data);
+        return *reinterpret_cast<ViewType*>(b.data);
     } else {
         static_assert(sizeof(ViewType) == 0, "No ViewTraits<T, CpuBackend> specialization for this type");
     }
 }
 
+template<class ViewType>
+constexpr bool isCpuPodUniform() noexcept {
+    return !IsCpuField<ViewType>::value && !requires(const CpuArgBinding& b, size_t p, void* u) {
+        ViewTraits<ViewType, CpuBackend>::make(b, p, u);
+    } && std::is_trivially_copyable_v<ViewType> && std::is_standard_layout_v<ViewType>;
+}
+
+// Возвращает сам целевой объект (или `T*` для POD-uniform) — обёртки `Write`/`Reduce`
+// создаются с `target = &unpacked`, чтобы `syncBackCpuMeta` читал обновлённый `PartMeta`.
 template<class Arg>
 decltype(auto) makeCpuArg(const CpuArgBinding& b, size_t part, void* userObj) {
     using P = ParseArg<Arg>;
-    if constexpr (IsWrite<typename P::Raw>::value) {
-        return Write<typename P::ViewType>{makeCpuArgValue<typename P::ViewType, typename P::Inner>(b, part, userObj)};
-    } else if constexpr (IsReduce<typename P::Raw>::value) {
-        return Reduce<typename P::ViewType, P::reduce>{
-            makeCpuArgValue<typename P::ViewType, typename P::Inner>(b, part, userObj)};
+    using ViewType = typename P::ViewType;
+    if constexpr (IsOutgoing<typename P::Inner>::value) {
+        std::vector<ViewType> packets;
+        std::vector<EdgeMeta> edges;
+        packets.reserve(b.edgeBindings.size());
+        edges.reserve(b.edgeBindings.size());
+        for (const auto& eb : b.edgeBindings) {
+            packets.push_back(ViewTraits<ViewType, CpuBackend>::make(eb));
+            edges.push_back({eb.edgeId, eb.from, eb.to, eb.tag});
+        }
+        return Outgoing<ViewType>{std::move(packets), std::move(edges)};
+    } else if constexpr (IsIncoming<typename P::Inner>::value) {
+        std::vector<ViewType> packets;
+        std::vector<EdgeMeta> edges;
+        packets.reserve(b.edgeBindings.size());
+        edges.reserve(b.edgeBindings.size());
+        for (const auto& eb : b.edgeBindings) {
+            packets.push_back(ViewTraits<ViewType, CpuBackend>::make(eb));
+            edges.push_back({eb.edgeId, eb.from, eb.to, eb.tag});
+        }
+        return Incoming<ViewType>{std::move(packets), std::move(edges)};
+    } else if constexpr (IsAll<typename P::Inner>::value) {
+        std::vector<ViewType> views;
+        views.reserve(b.allParts.size());
+        for (size_t p = 0; p < b.allParts.size(); ++p) {
+            const auto& pb = b.allParts[p];
+            CpuArgBinding partBinding{.data = pb.data, .bytes = pb.bytes, .resourcePart = p, .meta = pb.meta};
+            views.push_back(makeCpuArgValue<ViewType, ViewType>(partBinding, p, userObj));
+        }
+        return All<ViewType>{std::move(views)};
+    } else if constexpr (IsWrite<typename P::Raw>::value || IsReduce<typename P::Raw>::value) {
+        if constexpr (isCpuPodUniform<ViewType>())
+            return reinterpret_cast<ViewType*>(b.data);
+        else
+            return makeCpuArgValue<ViewType, typename P::Inner>(b, part, userObj);
     } else if constexpr (IsInitial<typename P::Inner>::value) {
-        return Initial<typename P::ViewType>{
-            makeCpuArgValue<typename P::ViewType, typename P::Inner>(b, part, userObj)};
+        return Initial<ViewType>{makeCpuArgValue<ViewType, typename P::Inner>(b, part, userObj)};
+    } else if constexpr (P::access == AccessMode::ReadWrite && isCpuPodUniform<ViewType>()) {
+        return *reinterpret_cast<ViewType*>(b.data);
     } else {
-        return makeCpuArgValue<typename P::ViewType, typename P::Inner>(b, part, userObj);
+        return makeCpuArgValue<ViewType, typename P::Inner>(b, part, userObj);
     }
+}
+
+template<class T>
+void syncBackCpuMeta(const T& arg, Data::PartMeta* outMeta) {
+    if (!outMeta) return;
+    if constexpr (IsCpuField<std::remove_cvref_t<T>>::value) { *outMeta = arg.meta(); }
 }
 
 template<class Pass, class... Args, size_t... I>
@@ -113,13 +245,23 @@ void callCpuKernel(void (*fn)(Pass&, Args...), CpuPass& pass, const CpuArgBindin
     std::apply(
         [&](auto&... unpacked) {
             fn(pass, [&]() -> decltype(auto) {
-                using Raw = typename ParseArg<Args>::Raw;
-                if constexpr (IsWrite<Raw>::value || IsReduce<Raw>::value) {
-                    return std::move(unpacked);
+                using P = ParseArg<Args>;
+                using Raw = typename P::Raw;
+                if constexpr (IsWrite<Raw>::value) {
+                    if constexpr (!IsOutgoing<typename P::Inner>::value && isCpuPodUniform<typename P::ViewType>())
+                        return Write<typename P::ViewType>{unpacked};
+                    else
+                        return Write<typename P::Inner>{&unpacked};
+                } else if constexpr (IsReduce<Raw>::value) {
+                    if constexpr (!IsOutgoing<typename P::Inner>::value && isCpuPodUniform<typename P::ViewType>())
+                        return Reduce<typename P::ViewType, P::reduce>{unpacked};
+                    else
+                        return Reduce<typename P::Inner, P::reduce>{&unpacked};
                 } else {
                     return (unpacked);
                 }
             }()...);
+            (syncBackCpuMeta(unpacked, bindings[I].outMeta), ...);
         },
         tuple);
 }
@@ -161,6 +303,15 @@ template<class FnPtr>
 ImplEntry makeCpuImplEntry(std::string variant, FnPtr fn, CpuCaps requiredCaps, CpuExecMode mode) {
     using Traits = KernelTraits<FnPtr>;
     static_assert(std::is_same_v<typename Traits::PassType, CpuPass>, "CPU implementation must take Compute::CpuPass&");
+    auto args = Traits::args();
+    if (mode == CpuExecMode::Rows) {
+        for (const auto& a : args) {
+            if (a.scope == Scope::Outgoing || a.scope == Scope::Incoming) {
+                mode = CpuExecMode::Part;
+                break;
+            }
+        }
+    }
     auto payload = std::make_shared<CpuPayload>();
     payload->rawFn = reinterpret_cast<void*>(fn);
     payload->invoker = &invokeCpuTrampoline<FnPtr>;
@@ -170,7 +321,7 @@ ImplEntry makeCpuImplEntry(std::string variant, FnPtr fn, CpuCaps requiredCaps, 
             .variant = std::move(variant),
             .requiredCaps = static_cast<uint64_t>(requiredCaps),
             .priority = prio,
-            .args = Traits::args(),
+            .args = std::move(args),
             .backendPayload = std::move(payload)};
 }
 

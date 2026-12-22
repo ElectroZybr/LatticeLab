@@ -34,8 +34,8 @@ public:
     Pairs(const ForceFields::Pairs& model, const ParticleDynamics::Particles& particles)
         : model_(model), particles_(particles) {}
     void run(const Parallel::Cpu::PartIo& io, size_t begin, size_t end) override {
-        const auto force = io.write<Force>();
-        Data::carry(force, io.read<Force>(), begin, end);
+        auto force = io.write<Force>();
+        Data::Cpu::carry(force, io.read<Force>(), begin, end);
         std::vector<Positions> parts;
         for (size_t part = 0; part < particles_.parts().count(); ++part) {
             if (particles_.rows(part) == 0) {

@@ -66,7 +66,7 @@ struct Twins {
     const Transfer::ReadLease& snapshot(size_t part) {
         auto& versions = particles.parts().field<Field>(part);
         auto write = versions.write(host);
-        const auto view = Data::Cpu::write<Field>(*write, particles.rows(part));
+        auto view = Data::Cpu::write<Field>(*write, particles.rows(part));
         for (size_t i = 0; i < view.rows(); ++i) {
             const auto value = storage.get<Field>(first[part] + i);
             view.template column<typename Field::X>()[i] = value.x;

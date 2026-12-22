@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <concepts>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -9,6 +10,7 @@
 #include <vector>
 
 #include <data/Buffer.hpp>
+#include <data/Exchange.hpp>
 #include <data/Table.hpp>
 #include <data/Uniform.hpp>
 #include <lattice-tools/Exception.hpp>
@@ -20,21 +22,27 @@
 
 namespace Compute {
 
-/// Один версионный ресурс (например, поле таблицы, буфер `Uniform<T>` или пользовательского `Grid2D`).
+/// Один версионный ресурс (поле таблицы, буфер `Uniform<T>`, `Exchange<Packet>` или пользовательский `Grid2D`).
 struct ResourceSlot {
     std::string_view typeKey;
     std::string_view name;
     Data::ResourceRole role = Data::ResourceRole::State;
     size_t parts = 0;
-    std::vector<Transfer::Versions*> versions; // размер == parts
-    std::vector<Data::PartMeta>* partMeta = nullptr;
+    std::vector<Transfer::Versions*> versions; // размер == parts (или edgeCount для Exchange)
     Data::Table* ownerTable = nullptr;
     Data::Table::FieldId tableField = 0;
     Data::Buffer* ownerBuffer = nullptr;
+    void* ownerObject = nullptr;
     bool isUniform = false;
     uint64_t uniformBytes = 0;
     void (*syncUniform)(void*, BackendExecutorAPI&) = nullptr;
-    void* uniformObject = nullptr;
+    void (*markUniformSynced)(void*) = nullptr;
+    // Поля для `Data::Exchange<Packet>`:
+    bool isExchange = false;
+    std::vector<Data::ExchangeEdge> exchangeEdges;
+    std::vector<uint64_t*> exchangeActualBytes;
+    std::vector<std::vector<uint32_t>> outgoingByPart;
+    std::vector<std::vector<uint32_t>> incomingByPart;
 };
 
 /// Привязанный ресурс на стороне `Compiled`: хранит токен живости владельца.
@@ -45,6 +53,18 @@ struct BoundResource {
 
     bool isAlive() const noexcept { return alive && alive->load(std::memory_order_acquire); }
 };
+
+namespace Detail {
+template<class T>
+struct IsDataUniform : std::false_type {};
+template<class U>
+struct IsDataUniform<Data::Uniform<U>> : std::true_type {};
+
+template<class T>
+struct IsDataExchange : std::false_type {};
+template<class P>
+struct IsDataExchange<Data::Exchange<P>> : std::true_type {};
+} // namespace Detail
 
 /// Открытый неинтрузивный контракт данных: какие `Transfer::Versions` лежат внутри ресурса `T`.
 template<class T>
@@ -69,7 +89,7 @@ struct ResourceTraits<Data::Table> {
     }
 };
 
-/// Специализация для `Data::Buffer` (пользовательские примитивы вроде `Grid2D` делегируют сюда).
+/// Специализация для `Data::Buffer`.
 template<>
 struct ResourceTraits<Data::Buffer> {
     static BoundResource bind(Data::Buffer& buffer) {
@@ -77,7 +97,8 @@ struct ResourceTraits<Data::Buffer> {
                           .name = "Data::Buffer",
                           .role = buffer.role(),
                           .parts = buffer.parts(),
-                          .ownerBuffer = &buffer};
+                          .ownerBuffer = &buffer,
+                          .ownerObject = &buffer};
         slot.versions.reserve(buffer.parts());
         for (size_t p = 0; p < buffer.parts(); ++p) slot.versions.push_back(&buffer.part(p));
         return {.id = buffer.id(), .alive = buffer.aliveToken(), .slots = {std::move(slot)}};
@@ -99,6 +120,8 @@ struct ResourceTraits<Data::Uniform<T>> {
         uniform.markSynced();
     }
 
+    static void markSynced(void* ptr) noexcept { static_cast<Data::Uniform<T>*>(ptr)->markSynced(); }
+
     static BoundResource bind(Data::Uniform<T>& uniform) {
         ResourceSlot slot{.typeKey = Lattice::typeKey<T>(),
                           .name = Lattice::typeName<T>(),
@@ -106,11 +129,59 @@ struct ResourceTraits<Data::Uniform<T>> {
                           .parts = 1,
                           .versions = {&uniform.buffer().part(0)},
                           .ownerBuffer = &uniform.buffer(),
+                          .ownerObject = &uniform,
                           .isUniform = true,
                           .uniformBytes = sizeof(T),
                           .syncUniform = &sync,
-                          .uniformObject = &uniform};
+                          .markUniformSynced = &markSynced};
         return {.id = uniform.id(), .alive = uniform.aliveToken(), .slots = {std::move(slot)}};
+    }
+};
+
+/// Специализация для `Data::Exchange<Packet>`.
+template<class Packet>
+struct ResourceTraits<Data::Exchange<Packet>> {
+    static BoundResource bind(Data::Exchange<Packet>& ex) {
+        ResourceSlot slot{.typeKey = Lattice::typeKey<Packet>(),
+                          .name = Lattice::typeName<Packet>(),
+                          .role = Data::ResourceRole::Transient,
+                          .parts = ex.partCount(),
+                          .ownerObject = &ex,
+                          .isExchange = true,
+                          .exchangeEdges = ex.edges()};
+        slot.versions.reserve(ex.edgeCount());
+        slot.exchangeActualBytes.reserve(ex.edgeCount());
+        for (size_t e = 0; e < ex.edgeCount(); ++e) {
+            slot.versions.push_back(&ex.version(e));
+            slot.exchangeActualBytes.push_back(ex.actualBytesPtr(e));
+        }
+        slot.outgoingByPart.resize(ex.partCount());
+        slot.incomingByPart.resize(ex.partCount());
+        for (size_t p = 0; p < ex.partCount(); ++p) {
+            const auto out = ex.outgoingEdges(p);
+            slot.outgoingByPart[p].assign(out.begin(), out.end());
+            const auto in = ex.incomingEdges(p);
+            slot.incomingByPart[p].assign(in.begin(), in.end());
+        }
+        return {.id = ex.id(), .alive = ex.aliveToken(), .slots = {std::move(slot)}};
+    }
+};
+
+/// Автоматическая специализация для любого однобуферного типа с `Data::Buffer& buffer()`
+/// (`Data::Tensor`, `Data::CSR`, `Data::SendLists`, пользовательский `Grid2D` и др.).
+template<class T>
+    requires(!std::is_same_v<T, Data::Buffer> && !std::is_same_v<T, Data::Table> && !Detail::IsDataUniform<T>::value &&
+             !Detail::IsDataExchange<T>::value &&
+             requires(T& obj) {
+                 { obj.buffer() } -> std::same_as<Data::Buffer&>;
+             })
+struct ResourceTraits<T> {
+    static BoundResource bind(T& obj) {
+        auto b = ResourceTraits<Data::Buffer>::bind(obj.buffer());
+        b.slots[0].typeKey = Lattice::typeKey<T>();
+        b.slots[0].name = Lattice::typeName<T>();
+        b.slots[0].ownerObject = &obj;
+        return b;
     }
 };
 

@@ -20,6 +20,7 @@ target("Compute.wgpu")
     set_kind("static")
     add_files("compute-wgpu/*.cpp")
     add_headerfiles("(compute-wgpu/*.hpp)")
+    add_defines('COMPUTE_SHADERS="' .. path.join(os.scriptdir(), "shaders"):gsub("\\", "/") .. '"')
     add_deps("Compute", "Data.wgpu", "Machine.wgpu", "Wgpu", {public = true})
 
 target("Compute.tests")
