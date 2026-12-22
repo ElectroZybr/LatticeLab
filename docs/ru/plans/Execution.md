@@ -129,3 +129,51 @@
 - [ ] **Калибровочные микробенчмарки устройства** — короткий замер с кэшем по ID устройства и версии драйвера: реальные `GFLOPS` по точностям (`FP64`, `FP32`, `double-single`, `FP16`, `INT32`) на CPU (скаляр/SIMD) и GPU, полоса памяти по уровням (`L1/L2/L3/RAM`, `VRAM`), скорость `CPU ↔ GPU` и латентность `dispatch`
 - [ ] **Декларативный профиль блоков стадии** — каждая вычислительная и рендер-стадия объявляет используемые аппаратные блоки, точность (`AVX2`/`NEON`, `FP32`/`FP64`, `Shared`, `Atomics`, `Raster`) и оценку операций/байт на элемент; планировщик размещения по профилю и калибровке выбирает устройство и реализацию алгоритма
 - [ ] **Живые графики загрузки блоков** — расчётная Roofline-телеметрия (`GPU FP32`, `FP64`, `VRAM`, `Render`, `Transfer`, `CPU SIMD` и загрузка физических CPU-ядер) публикуется в `Table` [телеметрии](Infrastructure.md#телеметрия) и отображается графиками и бейджами на стадиях в [GUI](Interface.md#gui); опциональный плагин аппаратных счётчиков (`perf` / CUPTI / GPA)
+
+## Новый API вычислений и миграция
+
+Переход с текущего `StageModelAPI`/`Hybrid::Program` на автономную библиотеку `Compute` (`Runtime`,
+`Buffer`, рекурсивная `Function`), строго однонаправленный граф (`Compute → Data & Machine & Topology & Transfer`),
+открытые контракты данных (`ViewTraits<Data, Backend>`) и бэкендов (`Pass`, `fn`/`impl`), и плоские
+таблицы графов без зависимости от `Lattice::Pipeline` ([проект](../articles/ComputeAPI.md)).
+Прежние пункты блока [Исполнение шага](#исполнение-шага-на-устройствах-и-нодах) про `Hybrid::Program`
+и `Parallel::Part`/`Body`/`Sequence` считаются заменяемыми этим планом по мере выполнения этапов.
+
+- [ ] **Автономный эталонный стенд** — проверка границы руками до начала миграции: минимальная задача на 2 стадии над частицами поверх `Data` + `Transfer` + `Parallel` без `Lattice` и `ClassicMD`.
+  - [ ] Собрать standalone-пример (CPU и WGPU) без пакетов и `compose.cpp`
+  - [ ] Зафиксировать в [ComputeAPI](../articles/ComputeAPI.md) все шероховатости, всплывшие при ручной сборке
+- [ ] **Данные без цикла (`Transfer` / `Data`)** — односторонняя зависимость без `Compute::Runtime&` в конструкторах данных и сохранение нешаблонного `Data::Table`.
+  - [ ] Нешаблонный `Data::Table`, `Data::Uniform<T>` (с проверкой раскладки `WgslUniformCompatible<T>`) и `Data::Buffer` в `libs/data` поверх `Transfer::Versions` без зависимости от `Compute::Runtime&` (без цикла `Data ⇄ Compute`)
+  - [ ] `Transfer::Versions::acquireInPlace(Snapshot)` (отделение рабочего слота шага от `Gate`/`Source::latest_`) и политика пулов `1 / 2 / 3` (плюс `Data::TableAdapter` для оконного чтения GUI)
+  - [ ] Версионные метаданные `PartMeta` (`{owned, total}` для хвоста гало без дублей в рендере; 64-байтный `FieldSchema::Header` остаётся внутри `Data::Table`/`FieldView`), однородный и разнородный доступ `FieldView` (`Field<Tag>::uniform`, `column()`, `column(index)`, `column<I>()`, `columns()` → `std::array`/`std::tuple`), `ViewTraits<Data, Backend>` (`Data::Cpu::Field<Tag>`, `Data::Wgpu::Field<Tag>`, задел под `Cuda`/`Hip`) и пользовательский тип (например, `Grid2D`); явная метаинформация `State`/`Transient` для состояния и временного кэша (`Force`, `NL`, `k1..k4`)
+  - [ ] Временно убрать `particles_.mobile` из контрактов ядер; тест компиляции `Data` без `Compute` и `Lattice`
+- [ ] **Минимальное ядро `Compute` и инфраструктура `libs/wgpu`** — лёгкий дескриптор `Function` без владения буферами и устранение узких мест WebGPU.
+  - [ ] Парсер `using Signature = void(...)` с каноническим порядком обёрток (`const Initial<Pos>&`, `const All<Pos>&`, `Write<Outgoing<T>>`, `const Incoming<T>&`, `Write<Pos>`, `Sum<Force>`), `static_assert` на передачу по значению без `&`, стабильный ключ `Lattice::typeKey<T>()` для границы `.so` и явная подсказка сигнатуры для перегруженных функций
+  - [ ] Свободные функции `fn.impl(variant, func, requiredCaps)`, два режима `CpuPass` (построчный `begin/end` и почастный `pass.team()`), stateless `WallConstraint` через ресурсы `Data::Buffer`, стирание типов в нешаблонный дескриптор, привязка внешних ресурсов через `.bind(...)` / `rt.compile(...)` с проверкой времени жизни (без скрытых `shared_ptr` на GPU-буферы) и единый каталог реализаций `(opKey, backend, variant)` в `Runtime`
+  - [ ] В `libs/wgpu`: `Wgpu::ShaderSpec` (путь от `<MODULE>_SHADERS` или генератор с `geometrySource()` + `workgroupSize` + `requireShaderConstant` + ключ кэша) с кэшем пайплайнов в `WgpuPass` и прогревом/валидацией при `rt.compile(...)`, явный размер сетки в `WgpuPass::dispatch` (с `pass.rows()` для 1D-ядер), `minUniformBufferOffsetAlignment` (256 байт) и dynamic uniform offsets в `Wgpu::BindingLayout` / `ComputePass::setBindings`
+  - [ ] Минимальный `Compute::Flow` (`add`, `repeat`, `every`, `publish`) и локальный `Compute::Runtime` (`addDevice`/`removeDevice`, пересборка плана при смене топологии); снять зависимость `libs/parallel` от `Lattice::PipelineAPI`
+- [ ] **Вертикальный срез на `Verlet` и паритет** — сквозная проверка нового API до миграции пакетов.
+  ```cpp
+  // ориентировочно
+  auto predict = Compute::fn<VerletPredict>();
+  predict.impl("scalar", verletPredictScalar);
+  predict.impl("avx2",   verletPredictAvx2, CpuCaps::AVX2);
+  predict.impl("wgpu",   verletPredictWgpu);
+  ```
+  - [ ] `VerletPredict` (`const Pos&` + `Write<Pos>` = 2 прохода без CoW-регрессии при живом рендере, без `Write<Force>` и без дублирования X/Y/Z через `column(a)`) и `VerletCorrect` на CPU Scalar / AVX2 / WGPU (2D `dispatchCovering`) без скрытых `particles_`/`dt_`
+  - [ ] Общие драйверы `Compute::verifyBackendParity` и `Compute::benchBackends` для `lbm`
+  - [ ] Подтверждён возврат ~22 % производительности Verlet против старого пути с `Data::carry`
+- [ ] **Централизованные таблицы графа (`Nodes` + `Scheduler`/`Compute`)** — разделение ответственности без дублирования `links`/`programs`.
+  - [ ] `Nodes/topology` — единственный владелец `devices` и `links`; `Scheduler` / `Compute` владеет `Compute::Runtime`, слотом `policy: Manual | HEFT` и таблицами `functions`, `placement`, `ops` (`fn_id`, `impl`), `edges` (`fn_id`, `resource`), `model`
+  - [ ] Удалить строковое форматирование графа (`formatIdRanges`, `formatInputs`) из `ProgramTables.hpp`; обновить CLI/инспекцию и тесты
+- [ ] **Инкрементальная миграция `LatticeLab`** — перевод модулей по одному без «большого взрыва» и отказ от `Lattice::Pipeline`.
+  - [ ] Перевести `libs/boundaries` (включая `Surfaces`/`withGeometry` через `Wgpu::ShaderSpec`) и проверить тесты/паритет
+  - [ ] Перевести `libs/forcefields` (`LennardJones` с `SpaceBox` и циклом по частям `All<Pos>` в `ljWgpu`, укладываясь в `maxStorageBuffersPerShaderStage = 8`) и проверить тесты/паритет
+  - [ ] Перевести с `Lattice::PipelineAPI`: `Tasks::Loop` (на `std::function<void()>`), `Telemetry::StepSampler`, `Boundaries::Cpu::BoundaryPublisher`, `ParticleDynamics::ParticleSource`
+  - [ ] Перевести `packages/classicmd/compose.cpp` на плоские слоты (`integrator`, `boundaries`, `forces`, `controls`, `diagnostics`), `ComputeSlotNode<Desc, SlotAPI>`, регистрацию сторонних бэкендов напрямую в каталоге `Compute::Runtime`, `Lattice::Ref<Compute::Runtime>`, `executeOn(commands)` для `Data::Uniform<Params>` и `dt` на уровне симуляции; обновить `packages/scheduler/compose.cpp`
+  - [ ] Удалить `Parallel::Part`, `Parallel::Body`, `Parallel::Sequence`, `StageModelAPI`, `StageAPI`, `Cpu::KernelAPI`, `Wgpu::KernelAPI`, `Hybrid::Program` и обновить `libs/parallel/TODO.md`; тесты зелёные, паритет бенчей `ClassicMD` подтверждён
+- [ ] **Продвинутые механизмы и кластер** — после стабилизации локального `Runtime` и `ClassicMD`.
+  - [ ] Редукторы бэкендов `(Buffer, Buffer) -> Buffer` и `op(Reduce)` с единым контрактом `Sum<T>` (инициализация нейтральным элементом + строгое `+=` без флага `first`, безопасный откат при `Force&`) + внутристадийная свёртка `N → 1` для `Sum<KineticEnergy>` (без `atomicAdd(f32)` в WGSL)
+  - [ ] `eliminate_dead_code` и ленивый GPU→CPU readback для `Data::Uniform<KineticEnergy>` при подписке из `Lattice`
+  - [ ] Несколько функций на одном `Runtime`, неблокирующий `submit()`/`run(N)` для перекрытия шагов, согласованный снимок `published()`, контракт единственного писателя и сигнал `deviceQueue.requestPreempt()` для `Graphics` на границе `batchBudgetUs` (прерывание выдачи `ops` при закрытии на долгом шаге без обещания отката `Vel` при `1` буфере)
+  - [ ] Обмен гало и миграция через `Data::Exchange` + `Outgoing<T>`/`Incoming<T>` (пересылка `actualBytes`, поддержка 3-проходного `X → Y → Z`), предметно-независимые `Data::Halo::packField`/`unpackField` (один `GatherRows.wgsl`) и `packSlice`/`unpackSlice` в `libs/data`, триггерная пересборка `rebuild` (миграция, `SendLists`, опциональные сетка/NL) и `Boundaries::shiftGhostPos` по хвосту `[owned .. total)`; кластерный каталог ядер внутри `Runtime`/`Worker` по стабильному ключу `(opKey, backend, variant)` и упаковка `Geometry::Program` / `Materials` в `Data::Buffer` для удалённых нод
