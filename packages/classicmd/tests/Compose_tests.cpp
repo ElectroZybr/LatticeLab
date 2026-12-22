@@ -118,18 +118,7 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     REQUIRE(atomsNode != InvalidNodeId);
     ExportsView exports{nodes};
     REQUIRE((exports.find(branch, "AtomData") != InvalidExportId), "ClassicMD exports AtomData table on root");
-    const ExportId part0 = exports.find(atomsNode, "part0");
-    REQUIRE((part0 != InvalidExportId && exports.kind(part0) == ExportKind::Table), "atoms exports part0 table");
-    const auto cols = exports.tableColumns(part0);
-    REQUIRE((cols.size() == 11 && cols.front().name == "x" && cols.back().name == "DataId"));
-    const auto window = exports.readTableRows(part0, {.firstRow = 248, .rowCount = 5});
-    REQUIRE((window.totalRows == 1000 && window.rows.size() == 5));
-    const auto beforeEdit = published(0);
-    exports.setTableCell(part0, 251, "x", Value{1.25});
-    nodes.ops.maintain();
-    REQUIRE((published(0) && published(0) != beforeEdit), "editing an atom publishes immediately without stepping");
-    const auto edited = exports.readTableRows(part0, {.firstRow = 251, .rowCount = 1});
-    REQUIRE(edited.rows[0].get<Array>()[0].get<double>() == 1.25);
+    REQUIRE((exports.find(atomsNode, "part0") == InvalidExportId), "temporary LocalPartTable removed from atoms");
 
     // steps & sim_time counters + cross-type link propagation via maintain()
     CHECK(nodes.exports.value<int64_t>(stepsId) == 3);

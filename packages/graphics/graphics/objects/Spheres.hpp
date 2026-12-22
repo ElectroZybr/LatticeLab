@@ -7,7 +7,7 @@
 
 #include <array>
 
-#include <data/FieldInput.hpp>
+#include <data/Input.hpp>
 
 #include <graphics/Material.hpp>
 #include <graphics/SceneObject.hpp>

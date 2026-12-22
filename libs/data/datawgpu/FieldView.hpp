@@ -16,7 +16,19 @@ template<class Tag>
 class FieldView {
 public:
     FieldView(const ::Wgpu::Buffer& buffer, const ::Transfer::Layout& layout, size_t rows)
-        : buffer_(&buffer), capacity_((layout.bytes - FieldSchema::HeaderBytes) / Field<Tag>::rowBytes()), rows_(rows) {
+        : buffer_(&buffer), capacity_(0), rows_(rows) {
+        if (layout.bytes < FieldSchema::HeaderBytes)
+            throw Lattice::Exception<FieldView>("{} bytes too small for a field header", layout.bytes);
+        if (layout.bytes > buffer.size()) throw Lattice::Exception<FieldView>("field exceeds its GPU allocation");
+        const uint64_t data = layout.bytes - FieldSchema::HeaderBytes;
+        constexpr uint64_t rowSize = Field<Tag>::rowBytes();
+        if (data % rowSize != 0)
+            throw Lattice::Exception<FieldView>("{} data bytes not divisible by row size {}", data, rowSize);
+        capacity_ = size_t(data / rowSize);
+        if (capacity_ == 0 || capacity_ % 64 != 0)
+            throw Lattice::Exception<FieldView>("field capacity {} must be a nonzero multiple of 64", capacity_);
+        if (layout.schema != Field<Tag>::schema(capacity_).key())
+            throw Lattice::Exception<FieldView>("field schema does not match '{}'", Lattice::typeName<Tag>());
         if (rows > capacity_) throw Lattice::Exception<FieldView>("{} rows in a part of capacity {}", rows, capacity_);
     }
     const ::Wgpu::Buffer& buffer() const noexcept { return *buffer_; }
@@ -35,7 +47,11 @@ public:
     /// Начало колонки в элементах её типа: `field[offset + row]` в шейдере.
     template<class Column>
     uint64_t offset() const {
-        return byteOffset<Column>() / sizeof(typename Column::type);
+        const uint64_t bytes = byteOffset<Column>();
+        constexpr uint64_t elemSize = sizeof(typename Column::type);
+        if (bytes % elemSize != 0)
+            throw Lattice::Exception<FieldView>("column offset {} is not aligned to {} bytes", bytes, elemSize);
+        return bytes / elemSize;
     }
 
 private:

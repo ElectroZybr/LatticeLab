@@ -1,5 +1,6 @@
 #pragma once
 
+#include <data/Cpu.hpp>
 #include <data/Table.hpp>
 #include <parallel/PartIo.hpp>
 #include <tasks/Team.hpp>

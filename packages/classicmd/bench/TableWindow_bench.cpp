@@ -2,6 +2,7 @@
 #include <Lattice/kernel/PipelineAPI.hpp>
 #include <boundariescpu/Stages.hpp>
 #include <geometry/Shape.hpp>
+#include <data/Cpu.hpp>
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
 #include <forcefieldscpu/Stages.hpp>
@@ -125,7 +126,7 @@ struct LiveWorld : Lattice::Fixture {
     Integrators::VerletCorrect correct{dt};
     Integrators::Cpu::VerletCorrect correctCpu{correct, atoms};
     Parallel::Cpu::Executor program{atoms.parts(), memory, team};
-    ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms, memory};
+    ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms};
     Lattice::Pipeline publish, step;
     Tasks::Queue commands;
     Tasks::Loop loop;

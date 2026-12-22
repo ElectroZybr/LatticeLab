@@ -3,7 +3,8 @@
 #include <Lattice/kernel/Context.hpp>
 #include <Lattice/kernel/PackageManager.hpp>
 #include <data/Array.hpp>
-#include <datawgpu/ArrayInput.hpp>
+#include <data/Cpu.hpp>
+#include <data/Input.hpp>
 #include <filesystem>
 #include <machine/CpuDevice.hpp>
 #include <machinewgpu/GpuDevice.hpp>
@@ -37,16 +38,17 @@ TEST(Nodes_devicesServeTheirMemoryInMaintain, Lattice::Fixture) {
         SKIP("no GPU device");
     }
     {
-        Data::Array<float> values{Transfer::uniqueDataset(), cpu->memory().provider(), 64};
-        Data::Wgpu::ArrayInput<float> input{values, gpu->memory()};
-        auto write = values.write();
-        std::ranges::fill(write->values(), 2.0f);
-        write->publish();
+        Data::Array<float> values{64};
+        Data::ArrayInput<float> input{values, gpu->memory()};
+        auto write = values.write(cpu->memory());
+        std::ranges::fill(Data::Cpu::write<float>(*write).values(), 2.0f);
+        values.publish(std::move(*write));
         for (int i = 0; i < 1000 && !input.read(); ++i) nodes.ops.maintain();
         REQUIRE((input.read().has_value()), "the copy to the GPU arrives through maintain alone");
         input.close();
         for (int i = 0; i < 1000 && !input.idle(); ++i) nodes.ops.maintain();
         REQUIRE((input.idle()));
+        values.close();
     }
     nodes.ops.destroyBranch(root);
 }

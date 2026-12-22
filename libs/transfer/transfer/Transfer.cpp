@@ -178,13 +178,13 @@ Snapshot Source::Write::publish(Changes changes, Completion produced) {
     if (lifetime_.expired()) throw Error("Write owner no longer exists");
     return source_->publish(std::move(lease_), std::move(changes), std::move(produced));
 }
-bool Source::retireLatest() {
+bool Source::retireLatest(std::optional<DomainId> domain) {
     std::optional<Snapshot> retired;
     {
         std::lock_guard lock(mutex_);
+        if (!latest_ || (domain && latest_->domain() != *domain)) return false;
         retired.swap(latest_);
     }
-    if (!retired) return false;
     retired.reset();
     notify();
     return true;

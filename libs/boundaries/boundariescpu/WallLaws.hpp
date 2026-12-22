@@ -36,18 +36,15 @@ public:
         if (std::ranges::find(LawNames, value) == std::end(LawNames))
             return std::unexpected("unknown law '" + value + "'");
         law = value;
-        walls_.reset();
         return {};
     }
-    void setRestitution(float value) { set(restitution, value); }
-    void setStiffness(float value) { set(stiffness, value); }
-    void setRange(float value) { set(range, value); }
-    void setExponent(float value) { set(exponent, value); }
 
     const Walls& walls() {
-        if (!walls_ || built_ != domain_.version()) {
-            walls_.emplace(domain_.geometry(), std::vector<Material>{material()});
+        const Material mat = material();
+        if (!walls_ || built_ != domain_.version() || builtMaterial_ != mat) {
+            walls_.emplace(domain_.geometry(), std::vector<Material>{mat});
             built_ = domain_.version();
+            builtMaterial_ = mat;
         }
         return *walls_;
     }
@@ -61,15 +58,10 @@ public:
     }
 
 private:
-    /// Новый закон — стенки строятся заново при следующем walls().
-    void set(float& field, float value) {
-        field = value;
-        walls_.reset();
-    }
-
     const Domain& domain_;
     std::optional<Walls> walls_;
     uint64_t built_ = 0;
+    Material builtMaterial_{};
 };
 
 }

@@ -37,7 +37,12 @@ TensorView<T, Rank> write(Transfer::WriteLease& lease, const typename TensorView
 
 template<class Tag>
 FieldView<Tag, const std::byte> read(const Transfer::ReadLease& lease, size_t rows) {
-    return {Transfer::Cpu::map(lease), rows};
+    const auto bytes = Transfer::Cpu::map(lease);
+    const FieldView<Tag, const std::byte> view{bytes, rows};
+    if (lease.storage().layout().schema != Field<Tag>::schema(view.capacity()).key())
+        throw Lattice::Exception<FieldView<Tag, const std::byte>>("field schema does not match '{}'",
+                                                                  Lattice::typeName<Tag>());
+    return view;
 }
 
 /// Новая версия поля из `rows` строк; заголовок для читателей пишется сразу.
@@ -46,6 +51,9 @@ FieldView<Tag, std::byte> write(Transfer::WriteLease& lease, size_t rows) {
     const auto bytes = Transfer::Cpu::map(lease);
     const FieldView<Tag, std::byte> view{bytes, rows};
     const auto schema = Field<Tag>::schema(view.capacity());
+    if (lease.storage().layout().schema != schema.key())
+        throw Lattice::Exception<FieldView<Tag, std::byte>>("field schema does not match '{}'",
+                                                            Lattice::typeName<Tag>());
     ColumnsView<std::byte>{bytes, schema}.setRows(rows);
     return view;
 }

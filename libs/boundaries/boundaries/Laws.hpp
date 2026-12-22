@@ -12,6 +12,7 @@ namespace Boundaries {
 struct Material {
     uint32_t law = 0;
     float params[7] = {};
+    friend bool operator==(const Material&, const Material&) = default;
 };
 
 static_assert(sizeof(Material) == 32, "Material is a GPU record: keep it 32 bytes");

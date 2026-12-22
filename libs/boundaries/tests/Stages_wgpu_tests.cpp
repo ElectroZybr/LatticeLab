@@ -160,7 +160,7 @@ TEST(Boundaries_stages_on_the_gpu_match_the_cpu, Lattice::Fixture) {
             c.input<Pos>(0, bench.on<Pos>(host, pos), 100), g.input<Pos>(0, bench.on<Pos>(gpu, pos), 100);
         });
     REQUIRE((laws.setLaw("hard").has_value()));
-    laws.setRestitution(0.5f);
+    laws.restitution = 0.5f;
     Boundaries::WallConstraint constraint{laws};
     compare<Boundaries::WallConstraint, Boundaries::Cpu::WallConstraint, Boundaries::Wgpu::WallConstraint, Pos, Vel>(
         bench, constraint, [&](Parallel::Cpu::PartIo& c, Parallel::Wgpu::PartIo& g) {

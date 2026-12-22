@@ -61,8 +61,16 @@ template<class Tag, class Byte>
 class FieldView {
 public:
     FieldView(std::span<Byte> bytes, size_t rows) : bytes_(bytes), rows_(rows) {
-        if (rows > capacity())
-            throw Lattice::Exception<FieldView>("{} rows in a part of capacity {}", rows, capacity());
+        if (bytes.size() < FieldSchema::HeaderBytes)
+            throw Lattice::Exception<FieldView>("{} bytes too small for a field header", bytes.size());
+        const size_t dataBytes = bytes.size() - FieldSchema::HeaderBytes;
+        constexpr size_t rowSize = Field<Tag>::rowBytes();
+        if (dataBytes % rowSize != 0)
+            throw Lattice::Exception<FieldView>("{} data bytes not divisible by row size {}", dataBytes, rowSize);
+        const size_t cap = dataBytes / rowSize;
+        if (cap == 0 || cap % 64 != 0)
+            throw Lattice::Exception<FieldView>("field capacity {} must be a nonzero multiple of 64", cap);
+        if (rows > cap) throw Lattice::Exception<FieldView>("{} rows in a part of capacity {}", rows, cap);
     }
     size_t rows() const noexcept { return rows_; }
     size_t capacity() const noexcept { return (bytes_.size() - FieldSchema::HeaderBytes) / Field<Tag>::rowBytes(); }

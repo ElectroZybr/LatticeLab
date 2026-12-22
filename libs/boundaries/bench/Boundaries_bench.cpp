@@ -324,7 +324,7 @@ struct GpuTubeForce : GpuTubeFields {
         : GpuTubeFields(input), model(soft(tube.laws)), kernel(model, particles, device()) {}
     static Boundaries::Cpu::WallLaws& soft(Boundaries::Cpu::WallLaws& laws) {
         (void)laws.setLaw("soft");
-        laws.setStiffness(10), laws.setRange(0.5f), laws.setExponent(6);
+        laws.stiffness = 10, laws.range = 0.5f, laws.exponent = 6;
         return laws;
     }
     TubeLaws tube;

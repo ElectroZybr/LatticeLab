@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 
@@ -17,8 +18,9 @@ namespace Tasks {
 /// период, а во время прогона `runSteps` — подряд. Без `run` шаги идут сразу у вызывающего.
 class Loop final {
 public:
-    Loop(Lattice::PipelineAPI& step, Queue& commands, std::chrono::milliseconds period = std::chrono::milliseconds(16))
-        : step_(step), commands_(commands), period_(period) {}
+    Loop(Lattice::PipelineAPI& step, Queue& commands, std::chrono::milliseconds period = std::chrono::milliseconds(16),
+         std::function<void()> onStep = {})
+        : step_(step), commands_(commands), period_(period), onStep_(std::move(onStep)) {}
 
     /// Незаконченный прогон кончается отказом: сохранённая работа не ждёт вечно.
     ~Loop() { finish("loop destroyed"); }
@@ -32,6 +34,7 @@ public:
             throw;
         }
         ++steps_;
+        if (onStep_) onStep_();
         if (running() && ++run_->done == run_->total) finish();
     }
 
@@ -121,6 +124,7 @@ private:
     Lattice::PipelineAPI& step_;
     Queue& commands_;
     std::chrono::milliseconds period_;
+    std::function<void()> onStep_;
     std::atomic<bool> stop_{false};
     std::atomic<uint64_t> steps_{0};
     std::shared_ptr<Run> run_;

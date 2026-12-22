@@ -23,7 +23,7 @@
 #include <machine/CpuDevice.hpp>
 #include <machinewgpu/GpuDevice.hpp>
 #include <window-manager/WindowAPI.hpp>
-#include <data/FieldInput.hpp>
+#include <data/Input.hpp>
 #include <format>
 #include <transfer/Input.hpp>
 

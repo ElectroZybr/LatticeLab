@@ -27,6 +27,7 @@ struct WallConstraint final : Parallel::StageModelAPI {
     Parallel::StageAccess access() const override {
         return {.reads = Parallel::fields<Pos, Vel>(), .writes = Parallel::fields<Pos, Vel>()};
     }
+    std::string_view stageName() const override { return "boundary/walls"; }
     void prepare() override { walls = &laws.walls(); }
     Cpu::WallLaws& laws;
     const Cpu::Walls* walls = nullptr;
@@ -38,6 +39,7 @@ struct WallForce final : Parallel::StageModelAPI {
     Parallel::StageAccess access() const override {
         return {.reads = Parallel::fields<Pos, Force>(), .writes = Parallel::fields<Force>()};
     }
+    std::string_view stageName() const override { return "forces/walls"; }
     void prepare() override { walls = &laws.walls(); }
     Cpu::WallLaws& laws;
     const Cpu::Walls* walls = nullptr;

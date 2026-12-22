@@ -1,6 +1,6 @@
 #pragma once
 
-#include <datawgpu/FieldView.hpp>
+#include <datawgpu/Wgpu.hpp>
 #include <memory>
 #include <span>
 #include <string>

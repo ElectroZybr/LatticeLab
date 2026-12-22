@@ -11,7 +11,8 @@
 #include <classicmd/AtomData.hpp>
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
-#include <data/FieldInput.hpp>
+#include <data/Cpu.hpp>
+#include <data/Input.hpp>
 #include <forcefieldscpu/Stages.hpp>
 #include <forcefieldswgpu/Stages.hpp>
 #include <integrators/Stages.hpp>
@@ -103,7 +104,7 @@ struct World {
     Integrators::Cpu::VerletCorrect correctCpu{correct, atoms};
     Parallel::Cpu::Executor program{atoms.parts(), memory, team};
     Lattice::Pipeline publish, step;
-    ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms, memory};
+    ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms};
     Boundaries::Cpu::BoundaryPublisher boundaries{domain, memory.provider()};
 };
 
@@ -156,7 +157,7 @@ TEST(ClassicMD_wallsFollowTheDomainAndTheirLaws, Lattice::Fixture) {
     world.step.run();
     REQUIRE((world.boundaries.boundaries().latest()->stamp().version > version),
             "a new shape is a new version for readers");
-    world.laws.setRestitution(0.5f);
+    world.laws.restitution = 0.5f;
     const float before = world.kineticEnergy();
     for (int i = 0; i < 2000; ++i) world.step.run();
     REQUIRE((world.deepest() > -1e-3f), "atoms are pushed into the smaller vessel");
@@ -169,7 +170,7 @@ TEST(ClassicMD_hardWallReflectsWithRestitution, Lattice::Fixture) {
     World world;
     world.place({0, 0, 0}, {1, 0, 0});
     world.dt = 0.01f;
-    world.laws.setRestitution(0.5f);
+    world.laws.restitution = 0.5f;
     for (int i = 0; i < 200; ++i) world.step.run();
     const auto position = world.all<Pos>()[0];
     const auto velocity = world.all<Vel>()[0];
@@ -183,8 +184,8 @@ TEST(ClassicMD_softWallTurnsTheAtomBeforeTheSurface, Lattice::Fixture) {
     world.place({0, 0, 0}, {1, 0, 0});
     world.dt = 0.005f;
     REQUIRE((world.laws.setLaw("soft").has_value()));
-    world.laws.setRange(0.3f);
-    world.laws.setStiffness(200.0f);
+    world.laws.range = 0.3f;
+    world.laws.stiffness = 200.0f;
     // Out at t = 1.2, in the layer, back at x = 0 well before t = 3.
     float closest = 1.0f;
     for (int i = 0; i < 500; ++i) {
@@ -298,7 +299,7 @@ TEST(ClassicMD_hybridAndGpuStepMatchCpu, Lattice::Fixture) {
             Integrators::Cpu::VerletCorrect correctCpu{correct, atoms};
             Integrators::Wgpu::VerletCorrect correctGpu{correct, atoms, *device};
 
-            ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms, host};
+            ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms};
             Boundaries::Cpu::BoundaryPublisher boundaries{domain, host.provider()};
             Lattice::Pipeline publish;
             publish.setStages({&particles, &boundaries});
@@ -417,7 +418,7 @@ TEST(ClassicMD_gpuSwitchPreservesHeadersAndMatchesCpu, Lattice::Fixture) {
             Integrators::Cpu::VerletCorrect correctCpu{correct, atoms};
             Integrators::Wgpu::VerletCorrect correctGpu{correct, atoms, *device};
 
-            ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms, host};
+            ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms};
             Boundaries::Cpu::BoundaryPublisher boundaries{domain, host.provider()};
             Lattice::Pipeline publish;
             publish.setStages({&particles, &boundaries});
@@ -472,9 +473,9 @@ TEST(ClassicMD_gpuSwitchPreservesHeadersAndMatchesCpu, Lattice::Fixture) {
                             "GPU Pos buffer carries valid FieldSchema::Header rows for Graphics/Spheres");
 
                     Data::FieldInput gpuReader{particles.particles(), posId, part, gpu};
-                    for (int t = 0; t < 4 && !gpuReader.latest(); ++t) gpu.serve();
-                    REQUIRE((gpuReader.latest().has_value()), "FieldInput sees GPU-published Pos");
-                    REQUIRE((Transfer::Wgpu::buffer(*gpuReader.latest()->lease()).native() == posBuf.native()),
+                    for (int t = 0; t < 4 && !gpuReader.read(); ++t) gpu.serve();
+                    REQUIRE((gpuReader.read().has_value()), "FieldInput sees GPU-published Pos");
+                    REQUIRE((Transfer::Wgpu::buffer(*gpuReader.read()->lease()).native() == posBuf.native()),
                             "FieldInput aliases the GPU Pos buffer with zero copy");
                     gpuReader.close();
                     while (!gpuReader.idle()) gpu.serve();
@@ -586,7 +587,7 @@ TEST(ClassicMD_bspSinglePartAndLiveRebalance, Lattice::Fixture) {
             Integrators::Cpu::VerletCorrect correctCpu{correct, atoms};
             Integrators::Wgpu::VerletCorrect correctGpu{correct, atoms, *device};
 
-            ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms, host};
+            ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms};
             Boundaries::Cpu::BoundaryPublisher boundaries{domain, host.provider()};
             Lattice::Pipeline publish;
             publish.setStages({&particles, &boundaries});
@@ -596,28 +597,8 @@ TEST(ClassicMD_bspSinglePartAndLiveRebalance, Lattice::Fixture) {
             Parallel::Hybrid::Program exec{atoms.parts(), host,         team, Parallel::Hybrid::GpuTarget{*device, gpu},
                                            &placement,    &programTable};
             exec.setRebalancer([&](std::span<const Parallel::PlacementRule> rules, std::span<const std::string> names) {
-                std::vector<uint32_t> target{0u};
-                auto sig = [&](size_t part) {
-                    std::vector<std::string> s;
-                    for (const auto& st : names)
-                        if (st != "publish") s.push_back(Parallel::resolvePlacement(rules, st, part, "cpu0"));
-                    return s;
-                };
-                if (sig(1) != sig(0)) target.push_back(1u);
-                ClassicMD::rebalanceParts(
-                    atoms, host, target,
-                    [&](const Data::FieldSchema&, const Transfer::Snapshot& snap, std::span<std::byte> dst) {
-                        const auto lease = snap.read();
-                        auto& buf = const_cast<::Wgpu::Buffer&>(Transfer::Wgpu::buffer(lease));
-                        const uint64_t padded = Transfer::Wgpu::paddedBytes(dst.size());
-                        if (dst.size() == padded) {
-                            device->readBuffer(buf, 0, dst);
-                        } else {
-                            std::vector<std::byte> tmp(padded);
-                            device->readBuffer(buf, 0, tmp);
-                            std::memcpy(dst.data(), tmp.data(), dst.size());
-                        }
-                    });
+                ClassicMD::rebalanceParts(atoms, host, Parallel::activeParts(rules, names, atoms.parts().count()),
+                                          [&] { gpu.serve(); });
             });
             ClassicMD::fillRegion(atoms, host, domain, N, 0.05f, 1.0f, pairs.potential.sigma, 1, /*activeParts=*/1);
             REQUIRE(atoms.rows(0) == N && atoms.rows(1) == 0);
@@ -754,7 +735,7 @@ TEST(ClassicMD_heftPlannerAutoSelectsGpu, Lattice::Fixture) {
         Integrators::Cpu::VerletCorrect correctCpu{correct, atoms};
         Integrators::Wgpu::VerletCorrect correctGpu{correct, atoms, *device};
 
-        ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms, host};
+        ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms};
         Boundaries::Cpu::BoundaryPublisher boundaries{domain, host.provider()};
         Lattice::Pipeline publish;
         publish.setStages({&particles, &boundaries});

@@ -140,13 +140,14 @@ TEST(Data_gpuOwnedArrayComputeAndLocalAliasRetainLeases, Lattice::Fixture) {
                                            std::move(*write), std::move(*old))
                                .stamp();
         REQUIRE(!output.read(), "GPU publication remains pending until native completion");
+        REQUIRE(device.pendingCallbacks() >= 2, "GPU keepAlive pin and completion callbacks are registered");
 
         Data::ArrayInput<Coordinate> alias{output, domain};
         auto newer = source.write(host);
         std::ranges::fill(Data::Cpu::write<Coordinate>(*newer).values(), Coordinate{7, 8, 9});
         const auto newStamp = source.publish(std::move(*newer)).stamp();
         input.close();
-        REQUIRE(!input.idle(), "the GPU work still holds the input it was given");
+        REQUIRE((!input.idle() || output.read().has_value()), "input stays pinned until the GPU work completes");
         until(transport, [&] { return bool(alias.read()); });
         auto resident = alias.read();
         const auto residentView = Data::Wgpu::read<Coordinate>(*resident);

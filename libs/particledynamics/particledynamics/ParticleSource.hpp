@@ -28,9 +28,8 @@ struct ParticleSourceAPI : Data::PublishedSource {
 template<class Kind>
 class ParticleSource final : public ParticleSourceAPI, public Parallel::StageAPI {
 public:
-    ParticleSource(Particles& particles, Transfer::DomainAPI& memory, Data::Table* kinds = nullptr)
-        : published_(particles.parts(), {particles.parts().id<Pos>(), particles.parts().id<Kind>()}, memory),
-          kinds_(kinds) {
+    explicit ParticleSource(Particles& particles, Data::Table* kinds = nullptr)
+        : published_(particles.parts(), {particles.parts().id<Pos>(), particles.parts().id<Kind>()}), kinds_(kinds) {
         run();
     }
 

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <boundariescpu/Domain.hpp>
+#include <data/Cpu.hpp>
 #include <lattice-tools/Exception.hpp>
 
 #include "Atoms.hpp"
@@ -62,13 +63,10 @@ inline void place(Atoms& atoms, Transfer::DomainAPI& memory, std::span<const glm
     }
 }
 
-using RemoteFieldReader =
-    std::function<void(const Data::FieldSchema& schema, const Transfer::Snapshot& snap, std::span<std::byte> dst)>;
-
 /// Redistributes all atoms (Pos, Vel, Force, InvMass, DataId, preserving mobile-first order) evenly
 /// across `targetParts` and clears inactive parts to 0 rows. Returns true if parts changed.
 inline bool rebalanceParts(Atoms& atoms, Transfer::DomainAPI& hostMemory, std::span<const uint32_t> targetParts,
-                           const RemoteFieldReader& readRemote = {}) {
+                           const std::function<void()>& serve = {}) {
     auto& parts = atoms.parts();
     const size_t totalParts = parts.count();
     std::vector<uint32_t> target;
@@ -106,23 +104,17 @@ inline bool rebalanceParts(Atoms& atoms, Transfer::DomainAPI& hostMemory, std::s
     mobileAtoms.reserve(totalAtoms);
     immobileAtoms.reserve(totalAtoms);
 
-    const Transfer::DomainId hostDomain = hostMemory.provider().domain();
-    const auto openColumns = [&](Data::Table::FieldId fieldId, size_t part, const Transfer::Snapshot& snap,
-                                 std::optional<Transfer::ReadLease>& lease,
-                                 std::vector<std::byte>& scratch) -> Data::ColumnsView<const std::byte> {
-        const auto& schema = parts.schema(fieldId);
-        if (snap.domain() == hostDomain) {
-            lease.emplace(snap.read());
-            return Data::Cpu::columns(*lease, schema);
+    const auto fetchLatest = [&](Data::Table::FieldId fid, size_t part) {
+        auto& versions = parts.field(fid, part);
+        auto snap = versions.source().latest();
+        if (!snap) throw Lattice::Exception<Atoms>("missing snapshot during rebalance");
+        auto delivery = versions.read(*snap, hostMemory);
+        while (delivery.completion().status() == Async::Completion::Status::Pending) {
+            if (serve) serve();
+            hostMemory.serve();
         }
-        if (!readRemote)
-            throw Lattice::Exception<Atoms>("cannot rebalance remote field '{}' from domain {}", parts.name(fieldId),
-                                            snap.domain().value);
-        scratch.resize(schema.bytes());
-        readRemote(schema, snap, std::span(scratch.data(), schema.header()));
-        Data::ColumnsView<std::byte> view(scratch, schema);
-        view.setRows(atoms.rows(part));
-        return Data::ColumnsView<const std::byte>(scratch, schema);
+        delivery.completion().requireReady();
+        return delivery.read();
     };
 
     const auto posId = parts.id<Pos>();
@@ -135,25 +127,23 @@ inline bool rebalanceParts(Atoms& atoms, Transfer::DomainAPI& hostMemory, std::s
         const size_t n = atoms.rows(p);
         const size_t mob = atoms.mobile(p);
 
-        auto readLatest = [&](Data::Table::FieldId fid) {
-            auto snap = parts.field(fid, p).source().latest();
-            if (!snap) throw Lattice::Exception<Atoms>("missing snapshot during rebalance");
-            return *snap;
-        };
+        const auto pLease = fetchLatest(posId, p);
+        const auto vLease = fetchLatest(velId, p);
+        const auto fLease = fetchLatest(forceId, p);
+        const auto mLease = fetchLatest(invMassId, p);
+        const auto dLease = fetchLatest(dataIdField, p);
 
-        std::optional<Transfer::ReadLease> pLease, vLease, fLease, mLease, dLease;
-        std::vector<std::byte> pScratch, vScratch, fScratch, mScratch, dScratch;
-        const auto pv = openColumns(posId, p, readLatest(posId), pLease, pScratch);
-        const auto vv = openColumns(velId, p, readLatest(velId), vLease, vScratch);
-        const auto fv = openColumns(forceId, p, readLatest(forceId), fLease, fScratch);
-        const auto mv = openColumns(invMassId, p, readLatest(invMassId), mLease, mScratch);
-        const auto dv = openColumns(dataIdField, p, readLatest(dataIdField), dLease, dScratch);
+        const auto pv = Data::Cpu::read<Pos>(pLease, n);
+        const auto vv = Data::Cpu::read<Vel>(vLease, n);
+        const auto fv = Data::Cpu::read<Force>(fLease, n);
+        const auto mv = Data::Cpu::read<InvMass>(mLease, n);
+        const auto dv = Data::Cpu::read<DataId>(dLease, n);
 
-        const auto px = pv.column<float>(0), py = pv.column<float>(1), pz = pv.column<float>(2);
-        const auto vx = vv.column<float>(0), vy = vv.column<float>(1), vz = vv.column<float>(2);
-        const auto fx = fv.column<float>(0), fy = fv.column<float>(1), fz = fv.column<float>(2);
-        const auto mass = mv.column<float>(0);
-        const auto did = dv.column<uint32_t>(0);
+        const auto px = pv.column<Pos::X>(), py = pv.column<Pos::Y>(), pz = pv.column<Pos::Z>();
+        const auto vx = vv.column<Vel::X>(), vy = vv.column<Vel::Y>(), vz = vv.column<Vel::Z>();
+        const auto fx = fv.column<Force::X>(), fy = fv.column<Force::Y>(), fz = fv.column<Force::Z>();
+        const auto mass = mv.column<InvMass>();
+        const auto did = dv.column<DataId>();
 
         auto appendRow = [&](SavedAtoms& dst, size_t r) {
             dst.pos.emplace_back(px[r], py[r], pz[r]);

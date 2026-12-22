@@ -46,20 +46,18 @@ class FieldInput {
 public:
     class Version {
     public:
-        const Transfer::ReadLease& lease() const noexcept { return lease_; }
-        Transfer::ReadLease& lease() noexcept { return lease_; }
+        const std::shared_ptr<const Transfer::ReadLease>& lease() const noexcept { return lease_; }
         const FieldSchema& schema() const noexcept { return *schema_; }
         uint64_t offset(size_t column) const { return schema_->offset(column); }
         uint64_t header() const { return schema_->header(); }
         size_t capacity() const noexcept { return schema_->capacity; }
-        Transfer::Stamp stamp() const { return lease_.stamp(); }
-        Transfer::DomainId domain() const { return lease_.storage().domain(); }
-        void releaseAfter(const Async::Completion& consumed) { lease_.releaseAfter(consumed); }
+        Transfer::Stamp stamp() const { return lease_->stamp(); }
+        Transfer::DomainId domain() const { return lease_->storage().domain(); }
 
     private:
-        Version(Transfer::ReadLease lease, std::shared_ptr<const FieldSchema> schema)
+        Version(std::shared_ptr<const Transfer::ReadLease> lease, std::shared_ptr<const FieldSchema> schema)
             : lease_(std::move(lease)), schema_(std::move(schema)) {}
-        Transfer::ReadLease lease_;
+        std::shared_ptr<const Transfer::ReadLease> lease_;
         std::shared_ptr<const FieldSchema> schema_;
         friend class FieldInput;
     };
@@ -79,11 +77,11 @@ public:
 
     /// Последняя доставленная версия; пусто до первой доставки и после close().
     std::optional<Version> read() const {
-        auto lease = input_.read();
+        auto lease = input_.latest();
         if (!lease) return std::nullopt;
         auto schema = schemas_->find(lease->storage().layout().schema);
         if (!schema) throw Lattice::Exception<FieldInput>("a version of an unknown layout");
-        return Version{std::move(*lease), std::move(schema)};
+        return Version{std::move(lease), std::move(schema)};
     }
 
     Transfer::TransferStats stats() const { return input_.stats(); }

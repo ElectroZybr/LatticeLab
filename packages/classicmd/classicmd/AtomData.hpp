@@ -4,7 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
-#include <data/Field.hpp>
+#include <data/Cpu.hpp>
 #include <data/Table.hpp>
 #include <lattice-tools/Color.hpp>
 #include <lattice-tools/Exception.hpp>
@@ -70,6 +70,8 @@ public:
         ++stamp_;
         publish();
     }
+
+    const std::string& elementText(size_t row) const { return entries_.at(row).element; }
 
     std::optional<size_t> findRow(std::string_view key) const noexcept {
         for (size_t i = 0; i < entries_.size(); ++i)
@@ -163,7 +165,7 @@ public:
 private:
     void publish() {
         if (entries_.size() > table_.capacity())
-            table_.reserve(std::max(entries_.size(), table_.capacity() * 2), memory_);
+            Data::Cpu::grow(table_, std::max(entries_.size(), table_.capacity() * 2), memory_);
         table_.setRows(0, entries_.size());
         auto& versions = table_.field<ElementRow>(0);
         auto write = versions.write(memory_);

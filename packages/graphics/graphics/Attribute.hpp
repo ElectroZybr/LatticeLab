@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-#include <data/Field.hpp>
+#include <data/Schema.hpp>
 #include <lattice-tools/Color.hpp>
 
 /// Тип колонки для шейдера: каждый — одно 32-битное слово на строку.

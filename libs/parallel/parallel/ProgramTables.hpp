@@ -154,6 +154,25 @@ inline std::string resolvePlacement(std::span<const PlacementRule> rules, std::s
     return resolved;
 }
 
+/// Активные части (всегда 0, плюс части, чья сигнатура устройств по стадиям отличается от 0).
+inline std::vector<uint32_t> activeParts(std::span<const PlacementRule> rules, std::span<const std::string> stageNames,
+                                         size_t slots) {
+    std::vector<uint32_t> result;
+    if (slots == 0) return result;
+    result.push_back(0u);
+    const auto signatureOf = [&](size_t part) {
+        std::vector<std::string> sig;
+        sig.reserve(stageNames.size());
+        for (const auto& st : stageNames)
+            if (st != "publish") sig.push_back(resolvePlacement(rules, st, part, "cpu0"));
+        return sig;
+    };
+    const auto base = signatureOf(0);
+    for (size_t part = 1; part < slots; ++part)
+        if (signatureOf(part) != base) result.push_back(uint32_t(part));
+    return result;
+}
+
 /// Потокобезопасная таблица правил размещения стадий/частей по устройствам (чистый C++, без `Lattice::Table`).
 /// Каждая правка проверяет диапазон и устройство и увеличивает version()/stamp().
 class PlacementTable final {

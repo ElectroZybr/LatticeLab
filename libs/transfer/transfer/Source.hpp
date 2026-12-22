@@ -41,8 +41,9 @@ public:
     std::exception_ptr observerError() const;
     Snapshot publish(WriteLease write, Changes changes = Changes::full(), Completion produced = {});
     std::optional<Snapshot> latest() const override;
-    // Drops only the source-owned cached latest snapshot so a 1-buffer pool can reuse its slot.
-    bool retireLatest();
+    // Drops only the source-owned cached latest snapshot (optionally only if it resides in `domain`)
+    // so a 1-buffer pool can reuse its slot.
+    bool retireLatest(std::optional<DomainId> domain = std::nullopt);
     ChangePlan changesSince(Stamp base, const Snapshot& target) const override;
 
 private:

@@ -110,6 +110,9 @@ TEST(Data_table_fields_of_any_columns_grow_with_their_rows, Lattice::Fixture) {
     REQUIRE((table.schemas(element)->find(first.key()) && table.schemas(element)->find(table.schema(element).key())),
             "readers find the schema of either layout");
     REQUIRE((throws([&] { (void)columns.column<int>(1); })), "a column of another type");
+    REQUIRE((throws([&] { (void)Data::Cpu::read<Pos>(old, 1); })), "a field lease of another tag");
+    std::array<std::byte, 8> tiny{};
+    REQUIRE((throws([&] { (void)Data::FieldView<Pos, const std::byte>{tiny, 0}; })), "undersized buffer rejected");
     table.close();
 }
 
@@ -130,7 +133,7 @@ TEST(Data_field_input_reads_the_latest_version_elsewhere, Lattice::Fixture) {
     for (int i = 0; i < 10 && !input.read(); ++i) other.serve();
     auto version = input.read();
     REQUIRE((version.has_value() && input.schema().columns.size() == 4), "delivered");
-    const auto bytes = Transfer::Cpu::map(version->lease());
+    const auto bytes = Transfer::Cpu::map(*version->lease());
     uint32_t rows = 0;
     float delivered = 0;
     std::memcpy(&rows, bytes.data() + version->header(), 4);
@@ -164,7 +167,7 @@ TEST(Data_publication_gives_readers_the_published_versions, Lattice::Fixture) {
     REQUIRE((input.read() && input.read()->stamp() == first), "only the published version");
     const auto x = [&] {
         float value = 0;
-        std::memcpy(&value, Transfer::Cpu::map(input.read()->lease()).data(), 4);
+        std::memcpy(&value, Transfer::Cpu::map(*input.read()->lease()).data(), 4);
         return value;
     };
     REQUIRE((x() == 1.0f));

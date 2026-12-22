@@ -26,7 +26,7 @@ std::optional<WriteLease> Versions::write(DomainAPI& domain) {
     if (source_.isClosed()) return {};
     auto& pool = *writer(domain).pool;
     if (auto lease = pool.acquire()) return lease;
-    if (source_.retireLatest())
+    if (source_.retireLatest(domain.provider().domain()))
         if (auto lease = pool.acquire()) return lease;
     return {};
 }

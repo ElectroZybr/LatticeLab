@@ -24,7 +24,8 @@
 #include <graphics/LightingModel.hpp>
 #include <graphics/RenderLayout.hpp>
 #include <graphics/Attribute.hpp>
-#include <data/FieldInput.hpp>
+#include <data/Cpu.hpp>
+#include <data/Input.hpp>
 #include <data/Publication.hpp>
 #include <data/Table.hpp>
 #include <lattice-tools/Color.hpp>
@@ -542,7 +543,7 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             view.column<float>(1)[1] = 0.8f;
             kinds.field(kindsField, 0).publish(std::move(*write));
         }
-        Data::Publication published{table, {field, kindField}, domains.host};
+        Data::Publication published{table, {field, kindField}};
         Transfer::Stamp lastKinds{};
         const auto publishTable = [&] {
             auto write = table.field(field, 0).write(domains.host);
@@ -568,8 +569,8 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             Data::FieldInput particlesIn{published, field, 0, domains.gpu};
             Data::FieldInput kindsOf{published, kindField, 0, domains.gpu};
             Data::FieldInput kindsIn{kinds, 0, 0, domains.gpu};
-            domains.serveUntil([&] { return particlesIn.latest() && kindsOf.latest() && kindsIn.latest(); });
-            REQUIRE((particlesIn.latest()->lease()->storage().domain() == Transfer::DomainId{2}),
+            domains.serveUntil([&] { return particlesIn.read() && kindsOf.read() && kindsIn.read(); });
+            REQUIRE((particlesIn.read()->lease()->storage().domain() == Transfer::DomainId{2}),
                     "the particles are on the GPU");
 
             Scene scene{device, Wgpu::TextureFormat::RGBA8Unorm};
@@ -619,17 +620,16 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
             layout.setLighting(&lighting);
 
             // Five particles in a grown table: its columns move, the input follows them.
-            const auto before = particlesIn.latest()->capacity();
+            const auto before = particlesIn.read()->capacity();
             particles.add({5, 5, 0}, 0);
             particles.add({-5, 5, 0}, 0);
             particles.add({5, -5, 0}, 0);
             particles.add({-5, -5, 0}, 0);
             particles.kinds[0] = 0;
-            table.reserve(2 * before, domains.host);
+            Data::Cpu::grow(table, 2 * before, domains.host);
             const auto five = publishTable();
             domains.serveUntil([&] {
-                return particlesIn.latest()->lease()->stamp() == five &&
-                       kindsOf.latest()->lease()->stamp() == lastKinds;
+                return particlesIn.read()->lease()->stamp() == five && kindsOf.read()->lease()->stamp() == lastKinds;
             });
             REQUIRE((!particlesIn.error()), "the input follows a new layout");
             pixels = drawFrame(device, viewport);

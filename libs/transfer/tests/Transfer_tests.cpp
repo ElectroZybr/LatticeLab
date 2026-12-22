@@ -451,4 +451,23 @@ TEST(Transfer_versions_single_buffer_and_close, Lattice::Fixture) {
     REQUIRE(!values.write(host).has_value(), "closed versions reject new writes");
     REQUIRE(values.idle());
 }
+
+TEST(Transfer_versions_retire_only_matching_domain, Lattice::Fixture) {
+    InlineExecutor executor;
+    Cpu::Domain host{Host, executor}, other{DomainId{9}, executor};
+    Versions values{Dataset, {64}, {.buffers = 1}};
+
+    auto pinned = values.write(other);
+    REQUIRE(pinned.has_value(), "other domain acquires its single buffer");
+    const auto v1 = versionOf(values, host, std::byte{5});
+    REQUIRE((values.source().latest() && values.source().latest()->stamp() == v1.stamp()));
+
+    REQUIRE(!values.write(other).has_value(), "other domain pool is still full");
+    REQUIRE((values.source().latest() && values.source().latest()->stamp() == v1.stamp()),
+            "backpressure on other domain must not retire host's latest snapshot");
+
+    pinned.reset();
+    values.close();
+    REQUIRE(values.idle());
+}
 }

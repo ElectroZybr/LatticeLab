@@ -46,4 +46,12 @@ private:
     std::vector<std::unique_ptr<Transfer::Gate>> gates_;
 };
 
+/// Опубликованные табличные данные для читателей (рендер): группа полей частей и опциональный
+/// справочник по ключевой колонке.
+struct PublishedSource {
+    virtual ~PublishedSource() = default;
+    virtual Publication& publication() = 0;
+    virtual Table* lookup() { return nullptr; }
+};
+
 } // namespace Data

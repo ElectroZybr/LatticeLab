@@ -49,12 +49,12 @@ void Spheres::setRenderer(SphereRenderer* renderer) {
 
 void Spheres::render(RenderPass& pass, const ViewState& view) {
     count_ = 0;
-    const auto table = table_ ? table_->latest() : std::nullopt;
+    const auto table = table_ ? table_->read() : std::nullopt;
     if ((table_ && !table) || !renderer_) return;
     for (size_t part = 0; part < parts_.size(); ++part) {
         std::vector<Data::FieldInput::Version> fields;
         for (auto* input : parts_[part])
-            if (auto version = input->latest()) fields.push_back(std::move(*version));
+            if (auto version = input->read()) fields.push_back(std::move(*version));
         if (fields.size() != parts_[part].size()) continue;
         // Columns lie where the layout of each version puts them, the rows in its header.
         auto& look = looks_[part];
