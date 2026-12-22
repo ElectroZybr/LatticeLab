@@ -1,28 +1,36 @@
--- Plain integrators: the scheme of a step around the rest of it (a Lattice::PipelineAPI).
+-- Plain integrators over Compute: pure models and mirrored CPU/WGPU backends.
+--   Integrators       header-only model: StepParams, VerletPredict/Correct, KdkKickDrift/Kick
+--   Integrators.cpu   CPU kernels (scalar, avx2), registerVerlet / registerKdk
+--   Integrators.wgpu  WGPU kernels, ShaderSpecs (shaders/*.wgsl), registerVerlet / registerKdk
 target("Integrators")
-    set_kind("static")
-    add_files("integrators/*.cpp")
+    set_kind("headeronly")
     add_headerfiles("(integrators/*.hpp)")
     add_includedirs(".", {public = true})
-    -- Parallel.cpu: половины схем — ядра над полями частей.
-    add_deps("ParticleDynamics", "Parallel.cpu", {public = true})
-    -- Header-only Lattice::PipelineAPI; no runtime linkage.
-    add_packages("lattice", {links = {}, syslinks = {}, public = true})
+    add_deps("ParticleDynamics", "Compute", {public = true})
 
--- Половины схем на GPU: шейдеры — файлы в shaders/, читаются при создании ядра.
+target("Integrators.cpu")
+    set_kind("static")
+    add_files("integrators-cpu/*.cpp")
+    add_headerfiles("(integrators-cpu/*.hpp)")
+    add_deps("Integrators", "Compute.cpu", {public = true})
+
 target("Integrators.wgpu")
     set_kind("static")
-    add_files("integratorswgpu/*.cpp")
-    add_headerfiles("(integratorswgpu/*.hpp)")
-    add_defines("INTEGRATORS_SHADERS=\"" .. path.join(os.scriptdir(), "shaders"):gsub("\\", "/") .. "\"")
-    add_deps("Integrators", "Parallel.wgpu", {public = true})
+    add_files("integrators-wgpu/*.cpp")
+    add_headerfiles("(integrators-wgpu/*.hpp)")
+    add_defines('INTEGRATORS_SHADERS="' .. path.join(os.scriptdir(), "shaders"):gsub("\\", "/") .. '"')
+    add_deps("Integrators", "Compute.wgpu", {public = true})
+    after_build(function (target)
+        import("lab.layout")
+        layout.place(path.join(target:scriptdir(), "shaders"))
+    end)
 
 target("Integrators.tests")
     add_rules("lab.test")
     add_files("tests/*.cpp")
-    add_deps("Integrators", "Integrators.wgpu")
+    add_deps("Integrators.cpu", "Integrators.wgpu")
 
 target("Integrators.bench")
     add_rules("lab.bench")
     add_files("bench/*.cpp")
-    add_deps("Integrators")
+    add_deps("Integrators.cpu", "Integrators.wgpu")

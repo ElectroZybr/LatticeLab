@@ -89,7 +89,7 @@
   - [x] `Team` по умолчанию — поток на физическое ядро (второй поток ядра потоковым ядрам почти ничего не даёт), `grain` 16 тыс. строк на поток; `CpuDevice` знает ядра своего узла (2026-10-29)
   - [ ] Слить стадии шага в меньше проходов по памяти: на 1 млн атомов шаг упирается в полосу памяти (≈2,5× на 8–16 потоках)
   - [ ] Пул с параллельными задачами на разных долях потоков — для планировщика
-  - [ ] Перевести `Integrators` на раскладку «модель + `cpu`» при переносе соответствующих пунктов
+  - [x] Перевести `Integrators` на раскладку «модель + `cpu`» (`integrators/`, `integrators-cpu/`, `integrators-wgpu/` поверх `Compute`, 2026-12-22)
 - [ ] **CUDA/HIP** — `libs/cuda` и бэкенды `<Name>.cuda`: один исходник с заголовком-псевдонимами, HIP — сборкой того же кода
 
 ## Ресурсы и маршруты
@@ -147,7 +147,7 @@
   - [x] `Transfer::Versions::acquireInPlace(std::optional<Snapshot>&, DomainAPI&)` (отделение рабочего слота шага от `Source::latest_`, `Transfer.tests` и `Compute.tests`) (2026-12-22)
   - [ ] Автоматическая политика пулов `1 / 2 / 3` при подписке/отписке внешних читателей (плюс `Data::TableAdapter` для оконного чтения GUI)
   - [x] Версионные метаданные `PartMeta` (`{owned, total}` для хвоста гало без дублей в рендере; 64-байтный `FieldSchema::Header` остаётся внутри `Data::Table`/`FieldView`), однородный и разнородный доступ `FieldView` (`Field<Tag>::uniform`, `column()`, `column(index)`, `column<I>()`, `columns()` → `std::array`/`std::tuple`), `ViewTraits<Data, Backend>` (`Data::Cpu::Field<Tag>`, `Data::Wgpu::Field<Tag>`, задел под `Cuda`/`Hip`) и пользовательский тип (`Grid2D` в `Compute.tests`); явная метаинформация `State`/`Transient` для состояния и временного кэша (`Force`, `NL`, `k1..k4`) (2026-12-22)
-  - [ ] Временно убрать `particles_.mobile` из контрактов старых ядер `libs/integrators`/`boundaries` (`Data.tests` уже компилируется без `Compute`/`Lattice`, новые ядра `Compute` — без `mobile`)
+  - [ ] Временно убрать `particles_.mobile` из контрактов старых ядер `libs/boundaries` (`libs/integrators` уже переведён без `mobile`; `Data.tests` компилируется без `Compute`/`Lattice`, новые ядра `Compute` — без `mobile`)
 - [ ] **Минимальное ядро `Compute` и инфраструктура `libs/wgpu`** — лёгкий дескриптор `Function` без владения буферами и устранение узких мест WebGPU.
   - [x] Парсер `using Signature = void(...)` с каноническим порядком обёрток (`const Initial<Pos>&`, `const All<Pos>&`, `Write<Outgoing<T>>`, `const Incoming<T>&`, `Write<Pos>`, `Sum<Force>`), `static_assert` на передачу по значению без `&`, стабильный ключ `Lattice::typeKey<T>()` для границы `.so` и явная подсказка `fn.impl<Signature>(variant, func)` для перегруженных функций (2026-12-22)
   - [x] Свободные функции `fn.impl(variant, func, requiredCaps)`, два режима `CpuPass` (построчный `begin/end` и почастный `pass.team()`), стирание типов в нешаблонный дескриптор, привязка внешних ресурсов через `.bind(...)` / `rt.compile(...)` с проверкой времени жизни (без скрытых `shared_ptr` на GPU-буферы) и единый каталог реализаций `(opKey, backend, variant)` в `Runtime` (2026-12-22; перенос `WallConstraint` в stateless-вид относится к этапу миграции `libs/boundaries`)
@@ -168,6 +168,7 @@
   - [ ] `Nodes/topology` — единственный владелец `devices` и `links`; `Scheduler` / `Compute` владеет `Compute::Runtime`, слотом `policy: Manual | HEFT` и таблицами `functions`, `placement`, `ops` (`fn_id`, `impl`), `edges` (`fn_id`, `resource`), `model`
   - [ ] Удалить строковое форматирование графа (`formatIdRanges`, `formatInputs`) из `ProgramTables.hpp`; обновить CLI/инспекцию и тесты
 - [ ] **Инкрементальная миграция `LatticeLab`** — перевод модулей по одному без «большого взрыва» и отказ от `Lattice::Pipeline`.
+  - [x] Перевести `libs/integrators` (`Integrators` / `Integrators.cpu` / `Integrators.wgpu` поверх `Compute`, без `Parallel` и `mobile`, паритет `scalar`/`avx2`/`wgpu`/гибрид и физика Verlet/KDK) (2026-12-22)
   - [ ] Перевести `libs/boundaries` (включая `Surfaces`/`withGeometry` через `Wgpu::ShaderSpec`) и проверить тесты/паритет
   - [ ] Перевести `libs/forcefields` (`LennardJones` с `SpaceBox` и циклом по частям `All<Pos>` в `ljWgpu`, укладываясь в `maxStorageBuffersPerShaderStage = 8`) и проверить тесты/паритет
   - [ ] Перевести с `Lattice::PipelineAPI`: `Tasks::Loop` (на `std::function<void()>`), `Telemetry::StepSampler`, `Boundaries::Cpu::BoundaryPublisher`, `ParticleDynamics::ParticleSource`

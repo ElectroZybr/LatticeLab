@@ -1,102 +1,133 @@
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
 #include <lbm-runner/Metrics/MemoryTraffic.hpp>
-#include <integrators/Stages.hpp>
-#include <transfer-cpu/Domain.hpp>
+
+#include <compute-cpu/Executor.hpp>
+#include <compute-wgpu/Executor.hpp>
+#include <compute/Runtime.hpp>
+#include <data-cpu/Cpu.hpp>
+#include <data/Table.hpp>
+#include <integrators-cpu/Kdk.hpp>
+#include <integrators-cpu/Verlet.hpp>
+#include <integrators-wgpu/Kdk.hpp>
+#include <integrators-wgpu/Verlet.hpp>
+#include <machine/CpuDevice.hpp>
+#include <machinewgpu/GpuDevice.hpp>
 #include <tasks/Team.hpp>
 #include <tasks/Workers.hpp>
-#include <random>
 
-// The integrators alone: the halves of one step of N mobile particles over fields of a part,
-// on the threads of a pool that polls 50 µs for the next job (as a CPU device's does).
-// MemoryTraffic gives the DRAM bytes of a step: integrators only stream columns. The former
-// Verlet and KDK over one table are runs r0020 and earlier of lbm.
+#include <memory>
+#include <random>
+#include <string_view>
+
 namespace {
 using Lattice::Benchmarks::Phase;
 using Lattice::Benchmarks::Run;
-using namespace ParticleDynamics;
+
 struct Atoms { size_t n; };
 
-class Inline final : public Transfer::ExecutorAPI {
-public:
-    bool post(std::function<void()> task) override {
-        task();
-        return true;
-    }
-};
+void populateTable(Data::Table& atoms, Transfer::DomainAPI& host, size_t n) {
+    atoms.setRows(0, n);
+    std::mt19937 rng(1);
+    std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
+    auto fill = [&]<class Tag>(bool unit) {
+        auto w = atoms.field<Tag>(0).write(host);
+        auto v = Data::Cpu::write<Tag>(*w, n);
+        for (size_t a = 0; a < Data::Field<Tag>::columns; ++a)
+            for (size_t i = 0; i < n; ++i) v.column(a)[i] = unit ? 1.0f : dist(rng);
+        atoms.field<Tag>(0).publish(std::move(*w));
+    };
+    fill.operator()<Pos>(false);
+    fill.operator()<Vel>(false);
+    fill.operator()<Force>(false);
+    fill.operator()<InvMass>(true);
+}
 
-/// The halves of Verlet over one part of fields: new versions are written into buffers of their
-/// own instead of in place; the buffers are taken once, the kernels alone are measured.
-struct VerletParts : Lattice::Fixture {
+Compute::Flow verletFlow() {
+    Compute::Flow flow("verlet");
+    flow.add(Compute::fn<Integrators::VerletPredict>("predict"));
+    flow.add(Compute::fn<Integrators::VerletCorrect>("correct"));
+    return flow;
+}
+
+Compute::Flow kdkFlow() {
+    Compute::Flow flow("kdk");
+    flow.add(Compute::fn<Integrators::KdkKickDrift>("kick_drift"));
+    flow.add(Compute::fn<Integrators::KdkKick>("kick"));
+    return flow;
+}
+
+template<bool IsKdk, const char* DeviceId, const char* Variant>
+struct SchemeFixture : Lattice::Fixture {
     using Input = Atoms;
     static constexpr bool Reuse = true;
-    explicit VerletParts(const Input& input) : team(Tasks::benchPool()), particles({.parts = 1, .capacity = input.n}) {
-        particles.setRows(0, input.n, input.n);
-        auto& parts = particles.parts();
-        parts.add<Pos>({.buffers = 4});
-        parts.add<Vel>({.buffers = 4});
-        parts.add<Force>({.buffers = 4});
-        parts.add<InvMass>({.buffers = 4});
-        std::mt19937 random(1);
-        std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
-        const auto fill = [&]<class Field>(float (*value)(std::mt19937&, std::uniform_real_distribution<float>&)) {
-            auto write = parts.field<Field>(0).write(host);
-            for (auto& byte : Transfer::Cpu::map(*write)) byte = std::byte{0};
-            auto view = Data::Cpu::write<Field>(*write, input.n);
-            [&]<class... C>(std::tuple<C...>*) {
-                (std::ranges::generate(view.template column<C>(), [&] { return value(random, unit); }), ...);
-            }(static_cast<typename Data::Field<Field>::Columns*>(nullptr));
-            const auto version = parts.field<Field>(0).publish(std::move(*write));
-            return parts.field<Field>(0).read(version, host).read();
-        };
-        const auto any = [](std::mt19937& r, std::uniform_real_distribution<float>& u) { return u(r); };
-        const auto one = [](std::mt19937&, std::uniform_real_distribution<float>&) { return 1.0f; };
-        pos.emplace(fill.operator()<Pos>(any));
-        vel.emplace(fill.operator()<Vel>(any));
-        force.emplace(fill.operator()<Force>(any));
-        invMass.emplace(fill.operator()<InvMass>(one));
-        nextPos = parts.field<Pos>(0).write(host);
-        cleared = parts.field<Force>(0).write(host);
-        nextVel = parts.field<Vel>(0).write(host);
-        first = Parallel::Cpu::PartIo{0, input.n};
-        second = Parallel::Cpu::PartIo{0, input.n};
-        first.input<Pos>(0, *pos, input.n);
-        first.input<Vel>(0, *vel, input.n);
-        first.input<Force>(0, *force, input.n);
-        first.input<InvMass>(0, *invMass, input.n);
-        first.output<Pos>(*nextPos);
-        first.output<Force>(*cleared);
-        second.input<Vel>(0, *vel, input.n);
-        second.input<Force>(0, *force, input.n);
-        second.input<Integrators::PrevForce>(0, *force, input.n);
-        second.input<InvMass>(0, *invMass, input.n);
-        second.output<Vel>(*nextVel);
+    explicit SchemeFixture(const Input& input)
+        : events(std::make_shared<Machine::Events>()), cpu({}, Transfer::DomainId{1}, events, true),
+          team(Tasks::benchPool()), atoms({.parts = 1, .capacity = input.n}) {
+        Compute::Cpu::addDevice(rt, "cpu0", cpu, team);
+        if constexpr (IsKdk)
+            Integrators::Cpu::registerKdk(rt);
+        else
+            Integrators::Cpu::registerVerlet(rt);
+        if (std::string_view(DeviceId) == "gpu0") {
+            gpuInstance = std::make_shared<Wgpu::Instance>();
+            gpu = std::make_unique<Machine::GpuDevice>(gpuInstance, Transfer::DomainId{2}, events);
+            Compute::Wgpu::addDevice(rt, "gpu0", *gpu);
+            if constexpr (IsKdk)
+                Integrators::Wgpu::registerKdk(rt);
+            else
+                Integrators::Wgpu::registerVerlet(rt);
+        }
+        atoms.add<Pos>({.buffers = 3});
+        atoms.add<Vel>({.buffers = 2});
+        atoms.add<Force>({.buffers = 2});
+        atoms.add<InvMass>({.buffers = 2});
+        populateTable(atoms, cpu.memory(), input.n);
+
+        Compute::CompileOptions opts{.defaultDevice = DeviceId, .defaultVariant = Variant};
+        step = rt.compile(IsKdk ? "bench.kdk" : "bench.verlet", IsKdk ? kdkFlow() : verletFlow(), opts, atoms, params);
+        // Прогрев до замера (особенно важно для резидентности данных на GPU).
+        step();
     }
-    ~VerletParts() override {
-        pos.reset(), vel.reset(), force.reset(), invMass.reset();
-        nextPos.reset(), cleared.reset(), nextVel.reset();
-        particles.parts().close();
+    ~SchemeFixture() override {
+        step.close();
+        params.buffer().close();
+        atoms.close();
+        if (gpu) rt.removeDevice("gpu0");
     }
     void run(Run& run) {
-        team.workers = uint32_t(run.value<Tasks::Workers>());
+        if (!gpu)
+            static_cast<Compute::CpuExecutor&>(rt.device("cpu0")).team().workers =
+                uint32_t(run.value<Tasks::Workers>());
         auto execute = run.trace().span(Phase::Execute);
-        Parallel::Cpu::run(team, predict, first);
-        Parallel::Cpu::run(team, correct, second);
+        step();
     }
+    std::shared_ptr<Machine::Events> events;
+    Machine::CpuDevice cpu;
     Tasks::Team team;
-    Inline executor;
-    Transfer::Cpu::Domain host{{1}, executor};
-    ParticleDynamics::Particles particles;
-    float dt = 0.01f;
-    Integrators::VerletPredict predictModel{dt};
-    Integrators::VerletCorrect correctModel{dt};
-    Integrators::Cpu::VerletPredict predict{predictModel, particles};
-    Integrators::Cpu::VerletCorrect correct{correctModel, particles};
-    std::optional<Transfer::ReadLease> pos, vel, force, invMass;
-    std::optional<Transfer::WriteLease> nextPos, cleared, nextVel;
-    Parallel::Cpu::PartIo first{0, 0}, second{0, 0};
+    std::shared_ptr<Wgpu::Instance> gpuInstance;
+    std::unique_ptr<Machine::GpuDevice> gpu;
+    Compute::Runtime rt;
+    Data::Table atoms;
+    Data::Uniform<Integrators::StepParams> params{{.dt = 0.005f}};
+    Compute::Compiled step;
 };
-}
+
+constexpr char kCpu0[] = "cpu0";
+constexpr char kGpu0[] = "gpu0";
+constexpr char kScalar[] = "scalar";
+constexpr char kAvx2[] = "avx2";
+constexpr char kWgpu[] = "wgpu";
+
+using VerletScalar = SchemeFixture<false, kCpu0, kScalar>;
+using VerletAvx2 = SchemeFixture<false, kCpu0, kAvx2>;
+using VerletWgpu = SchemeFixture<false, kGpu0, kWgpu>;
+using KdkScalar = SchemeFixture<true, kCpu0, kScalar>;
+using KdkAvx2 = SchemeFixture<true, kCpu0, kAvx2>;
+using KdkWgpu = SchemeFixture<true, kGpu0, kWgpu>;
+
+} // namespace
+
 BENCH_GROUP(Integrators) {
     bench.config.sizes = {1'000, 100'000, 1'000'000, 4'000'000};
     bench.stages.add<Lattice::Benchmarks::MemoryTraffic>().samples(10);
@@ -105,10 +136,35 @@ BENCH_GROUP(Integrators) {
 BENCH_WORK(Integrators, Verlet, Atoms, "velocity Verlet: predict and correct of N particles") {
     work.input([](size_t n) { return Atoms{n}; });
 }
-// The same halves over fields of a part: a new version per field instead of in place.
-BENCH_IMPLEMENTATION(Integrators, Verlet, "parts", VerletParts) {
+BENCH_IMPLEMENTATION(Integrators, Verlet, "scalar", VerletScalar) {
     impl.axis<Tasks::Workers>();
-    impl.measure([](VerletParts& step, Run& run) { step.run(run); });
+    impl.measure([](VerletScalar& step, Run& run) { step.run(run); });
+}
+#if defined(__x86_64__) || defined(_M_X64)
+BENCH_IMPLEMENTATION(Integrators, Verlet, "avx2", VerletAvx2) {
+    impl.axis<Tasks::Workers>();
+    impl.measure([](VerletAvx2& step, Run& run) { step.run(run); });
+}
+#endif
+BENCH_IMPLEMENTATION(Integrators, Verlet, "wgpu", VerletWgpu) {
+    impl.measure([](VerletWgpu& step, Run& run) { step.run(run); });
+}
+
+BENCH_WORK(Integrators, Kdk, Atoms, "KDK: kick-drift and kick of N particles") {
+    work.input([](size_t n) { return Atoms{n}; });
+}
+BENCH_IMPLEMENTATION(Integrators, Kdk, "scalar", KdkScalar) {
+    impl.axis<Tasks::Workers>();
+    impl.measure([](KdkScalar& step, Run& run) { step.run(run); });
+}
+#if defined(__x86_64__) || defined(_M_X64)
+BENCH_IMPLEMENTATION(Integrators, Kdk, "avx2", KdkAvx2) {
+    impl.axis<Tasks::Workers>();
+    impl.measure([](KdkAvx2& step, Run& run) { step.run(run); });
+}
+#endif
+BENCH_IMPLEMENTATION(Integrators, Kdk, "wgpu", KdkWgpu) {
+    impl.measure([](KdkWgpu& step, Run& run) { step.run(run); });
 }
 
 int main(int argc, char** argv) { return Lattice::Benchmarks::main(argc, argv); }

@@ -1,38 +1,51 @@
 # Integrators
 
-Статическая библиотека (`libs/`, цель `Integrators`): схемы шага. `Scheme` — реализация
-`ParticleDynamics::IntegratorAPI`: шаг по времени и половины-стадии вокруг остальных стадий
-шага. Подключение: `#include <integrators/Stages.hpp>`, в xmake — `add_deps("Integrators")`.
+Схемы интегрирования шага по времени (velocity Verlet и KDK) поверх автономного движка `Compute`.
 
-Половины схем над полями частей (`<integrators/Stages.hpp>`) — модели стадий и ядра CPU для
-исполнителя шага ([проект](../../docs/ru/articles/StepRuntime.md#стадии-и-ядра)):
+## Граница
 
-| Модель | Читает → пишет | Ядро |
-|---|---|---|
-| `VerletPredict` | Pos, Vel, Force, InvMass → Pos, Force (с нуля) | `Cpu::VerletPredict` |
-| `VerletCorrect` | Vel, Force, `PrevForce`, InvMass → Vel | `Cpu::VerletCorrect` |
-| `KdkKickDrift` | Pos, Vel, Force, InvMass → Pos, Vel, Force (с нуля) | `Cpu::KdkKickDrift` |
-| `KdkKick` | Vel, Force, InvMass → Vel | `Cpu::KdkKick` |
-
-`PrevForce` — `Parallel::StepStart<Force>`: не хранилище, а версия поля Force, с которой
-начался шаг; исполнитель держит её до конца шага. Версии неизменяемы, обмена колонок и копии нет. Подвижные строки части (`ParticleDynamics::Particles`)
-считаются, неподвижные переписываются в новую версию как есть. Прежние `Verlet` и `KDK` над
-одной таблицей удалены; их замеры — прогон `r0020` в `lbm`.
-
-Те же половины на GPU — `Integrators::Wgpu::VerletPredict` и другие (цель `Integrators.wgpu`,
-шейдеры в `shaders/`): часть — один запуск; совпадают с CPU с точностью округления.
-
-Пакет ставит схему реализацией слота, половины — её дети с ядром `cpu`, например ClassicMD:
+- **Слой:** библиотеки симуляции (`libs/`), без runtime Lattice и без `Parallel`.
+- **Зависит от:** `Integrators` → `ParticleDynamics`, `Compute`; `Integrators.cpu` → `Integrators`, `Compute.cpu`; `Integrators.wgpu` → `Integrators`, `Compute.wgpu`.
+- **Подключение:** `<integrators/{StepParams,Verlet,Kdk}.hpp>`, `<integrators-cpu/{Verlet,Kdk}.hpp>`, `<integrators-wgpu/{Verlet,Kdk}.hpp>`.
+- **Чего не делает:** не обнуляет `Force` (за это отвечает контракт `Compute::Sum<Force>`), не знает о `particles_.mobile`, не владеет буферами и не зависит от `Lattice::PipelineAPI`.
 
 ```cpp
-constinit const Lattice::Implementation implementations[] = {
-    Lattice::implementation<ParticleDynamics::IntegratorAPI,
-                            composeIntegrator<Integrators::VerletPredict, Integrators::VerletCorrect>>("Verlet"),
-    Lattice::implementation<ParticleDynamics::IntegratorAPI,
-                            composeIntegrator<Integrators::KdkKickDrift, Integrators::KdkKick>>("KDK"),
-};
+// Общие параметры (integrators/StepParams.hpp)
+struct StepParams { float dt = 0.01f; };                  // WgslUniformCompatible
+
+// Verlet (integrators/Verlet.hpp)
+using PrevForce = Compute::Initial<Force>;                // версия Force на входе в функцию
+struct VerletPredict { using Signature = void(const Pos&, Compute::Write<Pos>, const Vel&,
+                                              const PrevForce&, const InvMass&, const StepParams&); };
+struct VerletCorrect { using Signature = void(Vel&, const Force&, const PrevForce&,
+                                              const InvMass&, const StepParams&); };
+
+// KDK (integrators/Kdk.hpp)
+struct KdkKickDrift  { using Signature = void(const Pos&, Compute::Write<Pos>, Vel&,
+                                              const Force&, const InvMass&, const StepParams&); };
+struct KdkKick       { using Signature = void(Vel&, const Force&, const InvMass&, const StepParams&); };
+
+// Регистрация бэкендов в каталоге Compute::Runtime
+Integrators::Cpu::registerVerlet(rt);   // "scalar", на x86_64 также "avx2" (AVX2 | FMA)
+Integrators::Cpu::registerKdk(rt);
+Integrators::Wgpu::registerVerlet(rt);  // "wgpu" с прогревом шейдеров из shaders/
+Integrators::Wgpu::registerKdk(rt);
 ```
 
+## Устройство
+
+| Цель | Каталог | Файлы |
+| --- | --- | --- |
+| `Integrators` | `integrators/` | `StepParams.hpp`, `Verlet.hpp`, `Kdk.hpp` |
+| `Integrators.cpu` | `integrators-cpu/` | `Verlet.{hpp,cpp}`, `Kdk.{hpp,cpp}` (`scalar` / `avx2`, `registerVerlet` / `registerKdk`) |
+| `Integrators.wgpu` | `integrators-wgpu/` | `Verlet.{hpp,cpp}`, `Kdk.{hpp,cpp}` (`Wgpu::ShaderSpec`, `registerVerlet` / `registerKdk`) |
+
+Шейдеры `shaders/{VerletPredict,VerletCorrect,KdkKickDrift,KdkKick}.wgsl` читаются при компиляции программы и раскладываются рядом с артефактами через `lab.layout`.
+
+## Проверка
+
 ```sh
-xmake build Integrators.tests && xmake run Integrators.tests
+xmake build -y Integrators.tests Integrators.bench
+./build/tests/Integrators.tests
+./build/bench/Integrators.bench -v
 ```

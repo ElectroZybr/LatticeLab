@@ -80,7 +80,7 @@ flowchart TD
     ClassicMD ~~~ Graphics & Nodes
     StdIo & Actions & CLI & Checks & Theme & Wgui ~~~ Integrators & ForceFields & Algorithms & Geometry
 
-    Integrators --> ParticleDynamics
+    Integrators --> ParticleDynamics & Compute
     ForceFields --> Boundaries
     ParticleDynamics --> Parallel
     Boundaries --> ParticleDynamics & Geometry
