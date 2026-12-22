@@ -1,8 +1,8 @@
 #ifdef TRANSFER_GPU
 #include <transfer/Transfer.hpp>
-#include <transfercpu/Storage.hpp>
-#include <transferwgpu/Storage.hpp>
-#include <transferwgpu/Transport.hpp>
+#include <transfer-cpu/Storage.hpp>
+#include <transfer-wgpu/Storage.hpp>
+#include <transfer-wgpu/Transport.hpp>
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
 #include <chrono>

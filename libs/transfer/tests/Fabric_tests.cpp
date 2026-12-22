@@ -4,8 +4,8 @@
 #include <chrono>
 #include <optional>
 #include <transfer/Transfer.hpp>
-#include <transfercpu/Storage.hpp>
-#include <transferfabric/Fabric.hpp>
+#include <transfer-cpu/Storage.hpp>
+#include <transfer/adapters/Fabric.hpp>
 
 namespace {
 using namespace Transfer;

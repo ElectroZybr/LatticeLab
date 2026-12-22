@@ -5,7 +5,7 @@
 #include <control/Channel.hpp>
 #include <topology/Graph.hpp>
 #include <transfer/Domain.hpp>
-#include <transferwgpu/Domain.hpp>
+#include <transfer-wgpu/Domain.hpp>
 
 namespace Nodes {
 class Network;

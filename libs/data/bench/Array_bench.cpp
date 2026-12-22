@@ -1,9 +1,9 @@
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
 #include <data/Array.hpp>
-#include <data/Cpu.hpp>
+#include <data-cpu/Cpu.hpp>
 #include <data/Input.hpp>
-#include <transfercpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
 
 #include <algorithm>
 #include <array>

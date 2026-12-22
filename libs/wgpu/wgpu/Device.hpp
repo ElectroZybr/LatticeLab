@@ -87,6 +87,7 @@ struct DeviceLimits {
     uint64_t maxBufferSize = 0;
     uint64_t maxStorageBinding = 0;
     uint32_t storageBindingOffsetAlignment = 0;
+    uint32_t minUniformBufferOffsetAlignment = 256;
     uint32_t maxWorkgroupsPerDimension = 0;
 };
 

@@ -138,6 +138,7 @@ BindingLayout::BindingLayout(Device& device, std::span<const LayoutEntry> entrie
         native[i].binding = entries[i].binding;
         native[i].visibility = static_cast<WGPUShaderStage>(entries[i].visibility);
         native[i].buffer.type = nativeBindingType(entries[i].type);
+        native[i].buffer.hasDynamicOffset = entries[i].dynamicOffset;
     }
     WGPUBindGroupLayoutDescriptor desc{};
     desc.label = nativeString(label);

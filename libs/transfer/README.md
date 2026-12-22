@@ -12,9 +12,9 @@ WGPU и фоновые потоки не подключаются. Проект 
 
 ```cpp
 #include <transfer/Transfer.hpp>
-#include <transfercpu/Storage.hpp>
-#include <transfercpu/Transport.hpp>
-#include <transfertasks/Executor.hpp>
+#include <transfer-cpu/Storage.hpp>
+#include <transfer-cpu/Transport.hpp>
+#include <transfer/adapters/Tasks.hpp>
 #include <algorithm>
 
 Tasks::Queue queue;                         // очередь владельца; приложение её обслуживает
@@ -233,7 +233,7 @@ compose.cpp.
 
 ```cpp
 #include <transfer/Transfer.hpp>
-#include <transfercpu/Storage.hpp>
+#include <transfer-cpu/Storage.hpp>
 #include <algorithm>
 
 const Transfer::DatasetId dataset{1, 42};
@@ -313,8 +313,8 @@ xmake run -y Transfer.bench --tsv /tmp/transfer-core.tsv
 
 ## WGPU: CPU↔GPU и GPU↔GPU
 
-Цель `Transfer.wgpu` добавляет `<transferwgpu/Storage.hpp>` и
-`<transferwgpu/Transport.hpp>`. Базовые Transfer/Transfer.cpu/Transfer.tasks не зависят
+Цель `Transfer.wgpu` добавляет `<transfer-wgpu/Storage.hpp>` и
+`<transfer-wgpu/Transport.hpp>`. Базовые Transfer/Transfer.cpu/Transfer.tasks не зависят
 от неё. GPU-проверки и бенчмарки в общем наборе включаются отдельно:
 
 ```sh
@@ -331,8 +331,8 @@ xmake run Transfer.bench --filter 'TransferGpu/*' --tsv /tmp/transfer-gpu.tsv
 Настройка такая же, как для CPU; меняются provider и транспорт:
 
 ```cpp
-#include <transferwgpu/Storage.hpp>
-#include <transferwgpu/Transport.hpp>
+#include <transfer-wgpu/Storage.hpp>
+#include <transfer-wgpu/Transport.hpp>
 
 Transfer::Cpu::Provider cpu{{1}};
 Transfer::Wgpu::Provider gpu{{2}, device};
@@ -393,7 +393,7 @@ drain разрешается после окончания принятых. У�
 явная: библиотека не наблюдает за контейнером и не сравнивает его содержимое на кадре.
 
 ```cpp
-#include <transfercpu/Storage.hpp>
+#include <transfer-cpu/Storage.hpp>
 #include <array>
 #include <cstring>
 
@@ -452,7 +452,7 @@ Snapshot, версии, пулы и leases используются напрям
 `Transfer.fabric` (`add_deps("Transfer.fabric")`, зависит от Fabric): тот же Link, другой транспорт. CPU-память с обеих сторон; GPU другой ноды — цепочка Link.
 
 ```cpp
-#include <transferfabric/Fabric.hpp>
+#include <transfer/adapters/Fabric.hpp>
 
 // нода-владелец
 Transfer::Fabric::Publisher publisher{positions, peer, channel};

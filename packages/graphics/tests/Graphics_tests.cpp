@@ -24,7 +24,7 @@
 #include <graphics/LightingModel.hpp>
 #include <graphics/RenderLayout.hpp>
 #include <graphics/Attribute.hpp>
-#include <data/Cpu.hpp>
+#include <data-cpu/Cpu.hpp>
 #include <data/Input.hpp>
 #include <data/Publication.hpp>
 #include <data/Table.hpp>
@@ -36,11 +36,11 @@
 #include <graphics/renderers/ShadedMesh.hpp>
 #include <tasks/Queue.hpp>
 #include <transfer/Input.hpp>
-#include <transfercpu/Domain.hpp>
-#include <transfercpu/Storage.hpp>
-#include <transfertasks/Executor.hpp>
-#include <transferwgpu/Domain.hpp>
-#include <transferwgpu/Storage.hpp>
+#include <transfer-cpu/Domain.hpp>
+#include <transfer-cpu/Storage.hpp>
+#include <transfer/adapters/Tasks.hpp>
+#include <transfer-wgpu/Domain.hpp>
+#include <transfer-wgpu/Storage.hpp>
 #include <wgpu/ShaderFile.hpp>
 #include "TestObject.hpp"
 #include <graphics/Scene.hpp>

@@ -139,20 +139,21 @@
 Прежние пункты блока [Исполнение шага](#исполнение-шага-на-устройствах-и-нодах) про `Hybrid::Program`
 и `Parallel::Part`/`Body`/`Sequence` считаются заменяемыми этим планом по мере выполнения этапов.
 
-- [ ] **Автономный эталонный стенд** — проверка границы руками до начала миграции: минимальная задача на 2 стадии над частицами поверх `Data` + `Transfer` + `Parallel` без `Lattice` и `ClassicMD`.
-  - [ ] Собрать standalone-пример (CPU и WGPU) без пакетов и `compose.cpp`
-  - [ ] Зафиксировать в [ComputeAPI](../articles/ComputeAPI.md) все шероховатости, всплывшие при ручной сборке
+- [x] **Автономный эталонный стенд** — проверка границы руками до начала миграции: минимальная задача на 2 стадии над частицами поверх `Data` + `Transfer` + `Compute` без `Lattice` и `ClassicMD` (2026-12-22).
+  - [x] Собрать standalone-пример (CPU и WGPU) без пакетов и `compose.cpp` — выполнено сразу в независимой библиотеке `libs/compute` (`Compute.tests`, `Compute.bench`) (2026-12-22)
+  - [x] Зафиксировать в [ComputeAPI](../articles/ComputeAPI.md) все шероховатости, всплывшие при ручной сборке (2026-12-22)
 - [ ] **Данные без цикла (`Transfer` / `Data`)** — односторонняя зависимость без `Compute::Runtime&` в конструкторах данных и сохранение нешаблонного `Data::Table`.
-  - [ ] Нешаблонный `Data::Table`, `Data::Uniform<T>` (с проверкой раскладки `WgslUniformCompatible<T>`) и `Data::Buffer` в `libs/data` поверх `Transfer::Versions` без зависимости от `Compute::Runtime&` (без цикла `Data ⇄ Compute`)
-  - [ ] `Transfer::Versions::acquireInPlace(Snapshot)` (отделение рабочего слота шага от `Gate`/`Source::latest_`) и политика пулов `1 / 2 / 3` (плюс `Data::TableAdapter` для оконного чтения GUI)
-  - [ ] Версионные метаданные `PartMeta` (`{owned, total}` для хвоста гало без дублей в рендере; 64-байтный `FieldSchema::Header` остаётся внутри `Data::Table`/`FieldView`), однородный и разнородный доступ `FieldView` (`Field<Tag>::uniform`, `column()`, `column(index)`, `column<I>()`, `columns()` → `std::array`/`std::tuple`), `ViewTraits<Data, Backend>` (`Data::Cpu::Field<Tag>`, `Data::Wgpu::Field<Tag>`, задел под `Cuda`/`Hip`) и пользовательский тип (например, `Grid2D`); явная метаинформация `State`/`Transient` для состояния и временного кэша (`Force`, `NL`, `k1..k4`)
-  - [ ] Временно убрать `particles_.mobile` из контрактов ядер; тест компиляции `Data` без `Compute` и `Lattice`
+  - [x] Нешаблонный `Data::Table`, `Data::Uniform<T>` (с проверкой раскладки `WgslUniformCompatible<T>`) и `Data::Buffer` в `libs/data` поверх `Transfer::Versions` без зависимости от `Compute::Runtime&` (без цикла `Data ⇄ Compute`) (2026-12-22)
+  - [x] `Transfer::Versions::acquireInPlace(std::optional<Snapshot>&, DomainAPI&)` (отделение рабочего слота шага от `Source::latest_`, `Transfer.tests` и `Compute.tests`) (2026-12-22)
+  - [ ] Автоматическая политика пулов `1 / 2 / 3` при подписке/отписке внешних читателей (плюс `Data::TableAdapter` для оконного чтения GUI)
+  - [x] Версионные метаданные `PartMeta` (`{owned, total}` для хвоста гало без дублей в рендере; 64-байтный `FieldSchema::Header` остаётся внутри `Data::Table`/`FieldView`), однородный и разнородный доступ `FieldView` (`Field<Tag>::uniform`, `column()`, `column(index)`, `column<I>()`, `columns()` → `std::array`/`std::tuple`), `ViewTraits<Data, Backend>` (`Data::Cpu::Field<Tag>`, `Data::Wgpu::Field<Tag>`, задел под `Cuda`/`Hip`) и пользовательский тип (`Grid2D` в `Compute.tests`); явная метаинформация `State`/`Transient` для состояния и временного кэша (`Force`, `NL`, `k1..k4`) (2026-12-22)
+  - [ ] Временно убрать `particles_.mobile` из контрактов старых ядер `libs/integrators`/`boundaries` (`Data.tests` уже компилируется без `Compute`/`Lattice`, новые ядра `Compute` — без `mobile`)
 - [ ] **Минимальное ядро `Compute` и инфраструктура `libs/wgpu`** — лёгкий дескриптор `Function` без владения буферами и устранение узких мест WebGPU.
-  - [ ] Парсер `using Signature = void(...)` с каноническим порядком обёрток (`const Initial<Pos>&`, `const All<Pos>&`, `Write<Outgoing<T>>`, `const Incoming<T>&`, `Write<Pos>`, `Sum<Force>`), `static_assert` на передачу по значению без `&`, стабильный ключ `Lattice::typeKey<T>()` для границы `.so` и явная подсказка сигнатуры для перегруженных функций
-  - [ ] Свободные функции `fn.impl(variant, func, requiredCaps)`, два режима `CpuPass` (построчный `begin/end` и почастный `pass.team()`), stateless `WallConstraint` через ресурсы `Data::Buffer`, стирание типов в нешаблонный дескриптор, привязка внешних ресурсов через `.bind(...)` / `rt.compile(...)` с проверкой времени жизни (без скрытых `shared_ptr` на GPU-буферы) и единый каталог реализаций `(opKey, backend, variant)` в `Runtime`
-  - [ ] В `libs/wgpu`: `Wgpu::ShaderSpec` (путь от `<MODULE>_SHADERS` или генератор с `geometrySource()` + `workgroupSize` + `requireShaderConstant` + ключ кэша) с кэшем пайплайнов в `WgpuPass` и прогревом/валидацией при `rt.compile(...)`, явный размер сетки в `WgpuPass::dispatch` (с `pass.rows()` для 1D-ядер), `minUniformBufferOffsetAlignment` (256 байт) и dynamic uniform offsets в `Wgpu::BindingLayout` / `ComputePass::setBindings`
-  - [ ] Минимальный `Compute::Flow` (`add`, `repeat`, `every`, `publish`) и локальный `Compute::Runtime` (`addDevice`/`removeDevice`, пересборка плана при смене топологии); снять зависимость `libs/parallel` от `Lattice::PipelineAPI`
-- [ ] **Вертикальный срез на `Verlet` и паритет** — сквозная проверка нового API до миграции пакетов.
+  - [ ] Парсер `using Signature = void(...)` с каноническим порядком обёрток (`const Initial<Pos>&`, `const All<Pos>&`, `Write<Outgoing<T>>`, `const Incoming<T>&`, `Write<Pos>`, `Sum<Force>`), `static_assert` на передачу по значению без `&`, стабильный ключ `Lattice::typeKey<T>()` для границы `.so` (готово); осталась явная подсказка `fn.impl<Signature>(variant, func)` для перегруженных функций
+  - [x] Свободные функции `fn.impl(variant, func, requiredCaps)`, два режима `CpuPass` (построчный `begin/end` и почастный `pass.team()`), стирание типов в нешаблонный дескриптор, привязка внешних ресурсов через `.bind(...)` / `rt.compile(...)` с проверкой времени жизни (без скрытых `shared_ptr` на GPU-буферы) и единый каталог реализаций `(opKey, backend, variant)` в `Runtime` (2026-12-22; перенос `WallConstraint` в stateless-вид относится к этапу миграции `libs/boundaries`)
+  - [x] В `libs/wgpu`: `Wgpu::ShaderSpec` (путь от `<MODULE>_SHADERS` или генератор с `geometrySource()` + `workgroupSize` + `requireShaderConstant` + ключ кэша) с кэшем пайплайнов в `WgpuPass` и прогревом/валидацией при `rt.compile(...)`, явный размер сетки в `WgpuPass::dispatch` (с `pass.rows()` для 1D-ядер), `minUniformBufferOffsetAlignment` (256 байт) и dynamic uniform offsets в `Wgpu::BindingLayout` / `ComputePass::setBindings` (2026-12-22)
+  - [ ] Минимальный `Compute::Flow` (`add`, `repeat`, `publish` готовы) и локальный `Compute::Runtime` (`addDevice`/`removeDevice` готовы); остались `every`, пересборка плана при смене топологии и снятие зависимости `libs/parallel` от `Lattice::PipelineAPI`
+- [x] **Вертикальный срез на `Verlet` и паритет** — сквозная проверка нового API до миграции пакетов (2026-12-22).
   ```cpp
   // ориентировочно
   auto predict = Compute::fn<VerletPredict>();
@@ -160,9 +161,9 @@
   predict.impl("avx2",   verletPredictAvx2, CpuCaps::AVX2);
   predict.impl("wgpu",   verletPredictWgpu);
   ```
-  - [ ] `VerletPredict` (`const Pos&` + `Write<Pos>` = 2 прохода без CoW-регрессии при живом рендере, без `Write<Force>` и без дублирования X/Y/Z через `column(a)`) и `VerletCorrect` на CPU Scalar / AVX2 / WGPU (2D `dispatchCovering`) без скрытых `particles_`/`dt_`
-  - [ ] Общие драйверы `Compute::verifyBackendParity` и `Compute::benchBackends` для `lbm`
-  - [ ] Подтверждён возврат ~22 % производительности Verlet против старого пути с `Data::carry`
+  - [x] `VerletPredict` (`const Pos&` + `Write<Pos>` = 2 прохода без CoW-регрессии при живом рендере, без `Write<Force>` и без дублирования X/Y/Z через `column(a)`) и `VerletCorrect` (`Vel&` in-place) на CPU Scalar / AVX2 / WGPU (2D `dispatchCovering`) без скрытых `particles_`/`dt_` (2026-12-22)
+  - [x] Общие драйверы `Compute::verifyBackendParity` и `Compute::benchBackends` для `lbm` — паритет `scalar`/`avx2`/`wgpu` и гибридный `cpu0+gpu0` (`Compute.tests`: 4/4, 0 ошибок и утечек WGPU) (2026-12-22)
+  - [x] Подтверждено ускорение Verlet против старого пути с `Data::carry`: `Compute.bench Verlet` (Ryzen 7 5700X, release) — `N = 100k`: `221.65 → 110.15 µs` (1 поток, `2.01×`), `86.15 → 65.99 µs` (16 потоков, `1.31×`); `N = 1M`: `7.37 → 2.44 / 2.27 ms` (1 поток, `3.02–3.25×`), `5.21 → 1.43 / 1.31 ms` (16 потоков, `3.64–3.98×`, трафик DRAM `−69..−81 %`) (2026-12-22)
 - [ ] **Централизованные таблицы графа (`Nodes` + `Scheduler`/`Compute`)** — разделение ответственности без дублирования `links`/`programs`.
   - [ ] `Nodes/topology` — единственный владелец `devices` и `links`; `Scheduler` / `Compute` владеет `Compute::Runtime`, слотом `policy: Manual | HEFT` и таблицами `functions`, `placement`, `ops` (`fn_id`, `impl`), `edges` (`fn_id`, `resource`), `model`
   - [ ] Удалить строковое форматирование графа (`formatIdRanges`, `formatInputs`) из `ProgramTables.hpp`; обновить CLI/инспекцию и тесты

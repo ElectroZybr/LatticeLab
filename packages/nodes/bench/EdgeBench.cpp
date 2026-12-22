@@ -9,9 +9,9 @@
 
 #include <lbm-runner/Benchmarks.hpp>
 #include <transfer/Transfer.hpp>
-#include <transfercpu/Storage.hpp>
-#include <transferfabric/Fabric.hpp>
-#include <transferwgpu/Transport.hpp>
+#include <transfer-cpu/Storage.hpp>
+#include <transfer/adapters/Fabric.hpp>
+#include <transfer-wgpu/Transport.hpp>
 
 #include "../nodes/Network.hpp"
 #include "../nodes/PullSink.hpp"

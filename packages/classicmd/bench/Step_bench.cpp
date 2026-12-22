@@ -10,7 +10,7 @@
 #include <parallelcpu/Executor.hpp>
 #include <tasks/Team.hpp>
 #include <tasks/Workers.hpp>
-#include <transfercpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
 
 // One integrator step of N atoms in a sphere: predict, wrap, hard walls, soft walls, correct —
 // by the program over fields of parts. The former pipeline over one table (cpu, kdk) is run

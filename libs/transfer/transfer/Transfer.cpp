@@ -92,6 +92,13 @@ ReadLease Snapshot::read() const {
     state_->produced.requireReady();
     return ReadLease{state_};
 }
+std::shared_ptr<StorageAPI> Snapshot::takeStorageIfUnique() {
+    if (!state_ || state_.use_count() != 1 || state_->storage.use_count() != 1) return {};
+    auto& mutableState = const_cast<Detail::SnapshotState&>(*state_);
+    auto storage = std::const_pointer_cast<StorageAPI>(std::move(mutableState.storage));
+    state_.reset();
+    return storage;
+}
 Candidate::Candidate(const Snapshot& target, WriteLease destination)
     : stamp_(target.stamp()), destination_(std::move(destination)) {
     if (destination_.storage().layout() != target.layout())
@@ -183,6 +190,18 @@ bool Source::retireLatest(std::optional<DomainId> domain) {
     {
         std::lock_guard lock(mutex_);
         if (!latest_ || (domain && latest_->domain() != *domain)) return false;
+        retired.swap(latest_);
+    }
+    retired.reset();
+    notify();
+    return true;
+}
+bool Source::releaseLatestIfUnique(const Snapshot& target) {
+    std::optional<Snapshot> retired;
+    {
+        std::lock_guard lock(mutex_);
+        if (!latest_ || latest_->stamp() != target.stamp()) return true;
+        if (target.state_.use_count() != 2) return false;
         retired.swap(latest_);
     }
     retired.reset();

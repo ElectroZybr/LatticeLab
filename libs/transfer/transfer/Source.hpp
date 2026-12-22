@@ -44,6 +44,8 @@ public:
     // Drops only the source-owned cached latest snapshot (optionally only if it resides in `domain`)
     // so a 1-buffer pool can reuse its slot.
     bool retireLatest(std::optional<DomainId> domain = std::nullopt);
+    // Releases source-owned latest snapshot only when `target` and `latest_` are the sole references.
+    bool releaseLatestIfUnique(const Snapshot& target);
     ChangePlan changesSince(Stamp base, const Snapshot& target) const override;
 
 private:

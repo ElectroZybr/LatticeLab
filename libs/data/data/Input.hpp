@@ -27,7 +27,7 @@ public:
         auto lease = input_.read();
         if (!lease) return std::nullopt;
         const auto& layout = lease->storage().layout();
-        (void)ArrayView<T>::count(layout.bytes, layout.schema);
+        (void)ArraySchema<T>::count(layout.bytes, layout.schema);
         return lease;
     }
 

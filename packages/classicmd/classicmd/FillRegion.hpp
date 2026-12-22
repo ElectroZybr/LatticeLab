@@ -9,7 +9,7 @@
 #include <vector>
 
 #include <boundariescpu/Domain.hpp>
-#include <data/Cpu.hpp>
+#include <data-cpu/Cpu.hpp>
 #include <lattice-tools/Exception.hpp>
 
 #include "Atoms.hpp"

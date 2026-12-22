@@ -14,7 +14,7 @@
 | Симуляция | оранжевый | ClassicMD |
 | Инфраструктурные пакеты | фиолетовый | Graphics, Capture, Nodes, Nodes-cli, Nodes-wgui, Scheduler, WindowManager, Serialization, StdIo, Actions, CLI, Checks, History, Journal, Telemetry, Theme, ParamSettings, Units, Wgui, Rgui, Rgui-dock, Lattice-wgui, Graphics-wgui, Journal-wgui, Terminal-wgui, CLI-wgui, Telemetry-wgui |
 | Библиотеки симуляции | зелёный | Integrators, ForceFields, ParticleDynamics, Boundaries |
-| Инфраструктура | голубой | Algorithms, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async, Json |
+| Инфраструктура | голубой | Algorithms, Compute, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async, Json |
 | Ядро Lattice | серый пунктир | Lattice — внешний, runtime |
 
 ## Граф
@@ -86,6 +86,7 @@ flowchart TD
     Boundaries --> ParticleDynamics & Geometry
 
     Algorithms --> Tasks
+    Compute --> Data & Machine & Topology
     Geometry --> Data & Wgpu
     Parallel --> Data
     Machine --> Transfer
@@ -102,7 +103,7 @@ flowchart TD
     class ClassicMD simulation
     class Graphics,Capture,Nodes,Nodes-cli,Nodes-wgui,Scheduler,WindowManager,Serialization,StdIo,Actions,CLI,Checks,History,Journal,Telemetry,Theme,ParamSettings,Units,Wgui,Rgui,Rgui-dock,Lattice-wgui,Graphics-wgui,Journal-wgui,Terminal-wgui,CLI-wgui,Telemetry-wgui infrapackage
     class Integrators,ForceFields,ParticleDynamics,Boundaries simlib
-    class Algorithms,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async,Json infra
+    class Algorithms,Compute,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async,Json infra
     class Lattice core
 ```
 

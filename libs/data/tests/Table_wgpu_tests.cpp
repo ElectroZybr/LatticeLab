@@ -2,12 +2,12 @@
 #include <lattice-test/Tests.hpp>
 #include <chrono>
 #include <cstring>
-#include <data/Cpu.hpp>
+#include <data-cpu/Cpu.hpp>
 #include <data/Table.hpp>
-#include <datawgpu/Wgpu.hpp>
+#include <data-wgpu/Wgpu.hpp>
 #include <thread>
-#include <transfercpu/Domain.hpp>
-#include <transferwgpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
+#include <transfer-wgpu/Domain.hpp>
 
 namespace {
 

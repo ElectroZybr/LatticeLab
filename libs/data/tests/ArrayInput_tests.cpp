@@ -1,7 +1,7 @@
 #include <lattice-test/Tests.hpp>
-#include <data/Cpu.hpp>
+#include <data-cpu/Cpu.hpp>
 #include <data/Input.hpp>
-#include <transfercpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
 
 #include <algorithm>
 #include <array>

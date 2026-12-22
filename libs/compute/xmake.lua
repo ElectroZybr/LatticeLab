@@ -1,0 +1,35 @@
+-- Standalone compute engine and mirrored CPU/WGPU backends. No Lattice runtime dependency.
+--   Compute       device-independent core: Access, Traits, Function, ExecutorAPI, Runtime, Parity
+--   Compute.cpu   CPU backend: Pass, Executor, platform SIMD caps (Machine, Tasks, Data.cpu)
+--   Compute.wgpu  WGPU backend: Pass, Executor, shader/pipeline cache (Machine.wgpu, Wgpu, Data.wgpu)
+target("Compute")
+    set_kind("static")
+    add_files("compute/*.cpp")
+    add_headerfiles("(compute/*.hpp)")
+    add_includedirs(".", {public = true})
+    add_deps("Data", "Topology", {public = true})
+    add_packages("lattice", {links = {}, syslinks = {}, public = true})
+
+target("Compute.cpu")
+    set_kind("static")
+    add_files("compute-cpu/*.cpp")
+    add_headerfiles("(compute-cpu/*.hpp)", "(compute-cpu/platform/*.hpp)")
+    add_deps("Compute", "Data.cpu", "Machine", "Tasks", {public = true})
+
+target("Compute.wgpu")
+    set_kind("static")
+    add_files("compute-wgpu/*.cpp")
+    add_headerfiles("(compute-wgpu/*.hpp)")
+    add_deps("Compute", "Data.wgpu", "Machine.wgpu", "Wgpu", {public = true})
+
+target("Compute.tests")
+    add_rules("lab.test")
+    add_files("tests/*.cpp")
+    add_deps("Compute.cpu", "Compute.wgpu")
+    add_defines('COMPUTE_TESTS_SHADERS="' .. path.join(os.scriptdir(), "tests/shaders"):gsub("\\", "/") .. '"')
+
+target("Compute.bench")
+    add_rules("lab.bench")
+    add_files("bench/*.cpp")
+    add_deps("Compute.cpu", "Compute.wgpu")
+    add_defines('COMPUTE_BENCH_SHADERS="' .. path.join(os.scriptdir(), "bench/shaders"):gsub("\\", "/") .. '"')

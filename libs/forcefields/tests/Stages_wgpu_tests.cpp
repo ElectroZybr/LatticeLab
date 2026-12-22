@@ -4,8 +4,8 @@
 #include <deque>
 #include <forcefieldswgpu/Stages.hpp>
 #include <thread>
-#include <transfercpu/Domain.hpp>
-#include <transferwgpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
+#include <transfer-wgpu/Domain.hpp>
 
 using namespace ParticleDynamics;
 

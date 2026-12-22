@@ -449,6 +449,7 @@ DeviceLimits Device::limits() const noexcept {
     return {.maxBufferSize = limits.maxBufferSize,
             .maxStorageBinding = limits.maxStorageBufferBindingSize,
             .storageBindingOffsetAlignment = limits.minStorageBufferOffsetAlignment,
+            .minUniformBufferOffsetAlignment = limits.minUniformBufferOffsetAlignment,
             .maxWorkgroupsPerDimension = limits.maxComputeWorkgroupsPerDimension};
 }
 

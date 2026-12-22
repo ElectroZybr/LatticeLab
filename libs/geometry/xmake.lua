@@ -11,7 +11,7 @@ target("Geometry")
     add_includedirs(".", {public = true})
     add_packages("glm", {public = true})
     add_packages("lattice", {links = {}, syslinks = {}, public = true})
-    add_deps("Data", "Transfer", {public = true})
+    add_deps("Data", "Transfer.cpu", {public = true})
 
 target("Geometry.wgpu")
     set_kind("static")

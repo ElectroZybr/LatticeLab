@@ -37,10 +37,12 @@ public:
     ReadLease read() const; // nonblocking: pending/failed producer is an error
 private:
     explicit Snapshot(std::shared_ptr<const Detail::SnapshotState> state);
+    std::shared_ptr<StorageAPI> takeStorageIfUnique();
     std::shared_ptr<const Detail::SnapshotState> state_;
     friend class Source;
     friend class Candidate;
     friend class ReadLease;
+    friend class Versions;
 };
 
 class Candidate {

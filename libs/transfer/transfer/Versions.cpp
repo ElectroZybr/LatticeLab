@@ -31,6 +31,40 @@ std::optional<WriteLease> Versions::write(DomainAPI& domain) {
     return {};
 }
 
+std::optional<WriteLease> Versions::acquireInPlace(std::optional<Snapshot>& version, DomainAPI& domain) {
+    const DomainId target = domain.provider().domain();
+    if (source_.isClosed() || !version || version->domain() != target || version->layout() != layout_ ||
+        version->produced().status() != Completion::Status::Ready)
+        return {};
+    std::optional<std::pair<DomainId, Snapshot>> cachedEntry;
+    {
+        std::lock_guard lock(cacheMutex_);
+        const auto it = std::ranges::find_if(cached_, [&](const auto& entry) {
+            return entry.first == target && entry.second.stamp() == version->stamp();
+        });
+        if (it != cached_.end()) {
+            cachedEntry.emplace(std::move(*it));
+            cached_.erase(it);
+        }
+    }
+    const auto restoreCached = [&] {
+        if (!cachedEntry) return;
+        std::lock_guard lock(cacheMutex_);
+        cached_.push_back(std::move(*cachedEntry));
+    };
+    if (!source_.releaseLatestIfUnique(*version)) {
+        restoreCached();
+        return {};
+    }
+    auto mutableStorage = version->takeStorageIfUnique();
+    if (!mutableStorage) {
+        restoreCached();
+        return {};
+    }
+    version.reset();
+    return WriteLease{std::move(mutableStorage), WriteLease::Pooled{}, nullptr};
+}
+
 Completion Versions::whenWritable(DomainAPI& domain) { return writer(domain).pool->available(); }
 
 PoolStats Versions::poolStats(DomainAPI& domain) const {

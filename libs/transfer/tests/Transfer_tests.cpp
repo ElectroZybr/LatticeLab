@@ -2,9 +2,9 @@
 #include <transfer/Gate.hpp>
 #include <transfer/Input.hpp>
 #include <transfer/Transfer.hpp>
-#include <transfercpu/Domain.hpp>
-#include <transfercpu/Storage.hpp>
-#include <transfercpu/Transport.hpp>
+#include <transfer-cpu/Domain.hpp>
+#include <transfer-cpu/Storage.hpp>
+#include <transfer-cpu/Transport.hpp>
 #include <lattice-tools/Exception.hpp>
 #include <algorithm>
 #include <atomic>
@@ -467,6 +467,47 @@ TEST(Transfer_versions_retire_only_matching_domain, Lattice::Fixture) {
             "backpressure on other domain must not retire host's latest snapshot");
 
     pinned.reset();
+    values.close();
+    REQUIRE(values.idle());
+}
+
+TEST(Transfer_versions_acquire_in_place, Lattice::Fixture) {
+    InlineExecutor executor;
+    Cpu::Domain host{Host, executor}, other{DomainId{9}, executor};
+    Versions values{Dataset, {64}, {.buffers = 1}};
+
+    std::optional<Snapshot> v1 = versionOf(values, host, std::byte{7});
+    const auto* origStorage = &v1->storage();
+
+    // (a) External ReadLease prevents in-place reuse and leaves version/latest intact.
+    {
+        auto reader = v1->read();
+        REQUIRE(!values.acquireInPlace(v1, host).has_value(), "pinned by ReadLease");
+        REQUIRE(v1.has_value());
+        REQUIRE((values.source().latest() && values.source().latest()->stamp() == reader.stamp()));
+    }
+
+    // (b) Wrong domain and pending snapshot are rejected.
+    REQUIRE(!values.acquireInPlace(v1, other).has_value(), "wrong domain");
+    {
+        Async::CompletionSource pending;
+        auto write = values.acquireInPlace(v1, host);
+        REQUIRE(write.has_value(), "exclusive ready snapshot acquired in place");
+        REQUIRE(&write->storage() == origStorage, "same underlying storage reused");
+        REQUIRE(Cpu::map(*write)[0] == std::byte{7}, "existing contents preserved");
+        Cpu::map(*write)[0] = std::byte{9};
+        v1 = values.publish(std::move(*write), pending.completion());
+        REQUIRE(!values.acquireInPlace(v1, host).has_value(), "pending snapshot rejected");
+        pending.succeed();
+    }
+
+    // (c) After pending completes, in-place reuse works again with updated contents.
+    auto write2 = values.acquireInPlace(v1, host);
+    REQUIRE(write2.has_value(), "completed snapshot acquired in place");
+    REQUIRE((&write2->storage() == origStorage && Cpu::map(*write2)[0] == std::byte{9}));
+    REQUIRE(values.poolStats(host).allocations == 1);
+    values.publish(std::move(*write2));
+
     values.close();
     REQUIRE(values.idle());
 }

@@ -1,8 +1,8 @@
 #include <lattice-test/Tests.hpp>
 #include <data/Array.hpp>
-#include <data/ArrayView.hpp>
-#include <data/Cpu.hpp>
-#include <transfercpu/Domain.hpp>
+#include <data-cpu/ArrayView.hpp>
+#include <data-cpu/Cpu.hpp>
+#include <transfer-cpu/Domain.hpp>
 
 #include <array>
 #include <limits>

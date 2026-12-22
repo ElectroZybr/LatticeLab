@@ -5,7 +5,7 @@
 #include <optional>
 #include <span>
 
-#include <transferwgpu/Storage.hpp>
+#include <transfer-wgpu/Storage.hpp>
 #include <wgpu/ShaderFile.hpp>
 
 namespace {

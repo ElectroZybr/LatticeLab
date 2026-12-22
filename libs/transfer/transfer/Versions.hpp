@@ -43,6 +43,9 @@ public:
 
     /// Буфер следующей версии в домене писателя; пусто, пока все его буферы заняты.
     std::optional<WriteLease> write(DomainAPI& domain);
+    /// Забирает буфер `version` для записи на месте без копии, если им никто больше не владеет.
+    /// При успехе сбрасывает `version` и возвращает WriteLease; иначе не меняет `version` и возвращает пусто.
+    std::optional<WriteLease> acquireInPlace(std::optional<Snapshot>& version, DomainAPI& domain);
     /// Новая версия там, где записана; produced — когда писатель закончит.
     Snapshot publish(WriteLease write, Completion produced = {});
     /// Версия `version` в домене читателя; без копии, если она там записана.

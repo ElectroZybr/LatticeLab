@@ -1,7 +1,7 @@
 #include <lattice-test/Tests.hpp>
 #include <parallel/Stage.hpp>
 #include <parallelcpu/Kernel.hpp>
-#include <transfercpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
 
 namespace {
 

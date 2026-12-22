@@ -2,7 +2,7 @@
 #include <Lattice/kernel/PipelineAPI.hpp>
 #include <boundariescpu/Stages.hpp>
 #include <geometry/Shape.hpp>
-#include <data/Cpu.hpp>
+#include <data-cpu/Cpu.hpp>
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
 #include <forcefieldscpu/Stages.hpp>
@@ -13,7 +13,7 @@
 #include <tasks/Queue.hpp>
 #include <tasks/Team.hpp>
 #include <tasks/Workers.hpp>
-#include <transfercpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
 
 #include <algorithm>
 #include <chrono>

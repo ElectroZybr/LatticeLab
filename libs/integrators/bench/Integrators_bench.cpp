@@ -2,7 +2,7 @@
 #include <lbm-runner/Main.hpp>
 #include <lbm-runner/Metrics/MemoryTraffic.hpp>
 #include <integrators/Stages.hpp>
-#include <transfercpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
 #include <tasks/Team.hpp>
 #include <tasks/Workers.hpp>
 #include <random>

@@ -7,7 +7,7 @@
 
 #include <transfer/Versions.hpp>
 
-#include "ArrayView.hpp"
+#include "Schema.hpp"
 
 namespace Data {
 
@@ -25,7 +25,7 @@ public:
     Array(const Array&) = delete;
     Array& operator=(const Array&) = delete;
 
-    static Transfer::Layout layout(size_t count) { return ArrayView<T>::layout(count); }
+    static Transfer::Layout layout(size_t count) { return ArraySchema<T>::layout(count); }
     size_t size() const noexcept { return size_; }
     const Transfer::Layout& layout() const noexcept { return versions_.layout(); }
 

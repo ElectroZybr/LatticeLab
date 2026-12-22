@@ -1,10 +1,12 @@
 #include <lattice-test/Tests.hpp>
-#include <data/Cpu.hpp>
+#include <data/Buffer.hpp>
+#include <data-cpu/Cpu.hpp>
 #include <data/Input.hpp>
 #include <data/Publication.hpp>
 #include <data/Table.hpp>
+#include <data/Uniform.hpp>
 #include <lattice-tools/Color.hpp>
-#include <transfercpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -181,4 +183,88 @@ TEST(Data_publication_gives_readers_the_published_versions, Lattice::Fixture) {
     published.close();
     REQUIRE((input.idle() && published.idle()));
     atoms.close();
+}
+
+namespace {
+struct Quat {
+    // clang-format off
+    struct X { using type = float; static constexpr std::string_view name = "qx"; };
+    struct Y { using type = float; static constexpr std::string_view name = "qy"; };
+    struct Z { using type = float; static constexpr std::string_view name = "qz"; };
+    struct W { using type = float; static constexpr std::string_view name = "qw"; };
+    // clang-format on
+    using Columns = std::tuple<X, Y, Z, W>;
+};
+struct TestUniformParams {
+    float dt = 0.01f;
+    uint32_t steps = 1;
+};
+static_assert(Data::Field<Pos>::uniform && Data::Field<Mass>::uniform && Data::Field<Quat>::uniform);
+static_assert(!Data::Field<Element>::uniform);
+static_assert(std::is_same_v<Data::Field<Pos>::ValueType, float>);
+static_assert(Data::WgslUniformCompatible<TestUniformParams>);
+} // namespace
+
+TEST(Data_uniform_and_heterogeneous_field_access, Lattice::Fixture) {
+    Inline executor;
+    Transfer::Cpu::Domain host{{1}, executor};
+    Data::Table table{{.parts = 1, .capacity = 16}};
+    const auto posId = table.add<Pos>({.buffers = 2}, Data::ResourceRole::State);
+    const auto qId = table.add<Quat>({.buffers = 2}, Data::ResourceRole::Transient);
+    table.add<Mass>();
+    table.add<Element>();
+    table.setMeta(0, {.owned = 4, .total = 6});
+    REQUIRE((table.role(posId) == Data::ResourceRole::State && table.role(qId) == Data::ResourceRole::Transient));
+    REQUIRE((table.rows(0) == 4 && table.meta(0).total == 6));
+    REQUIRE((table.findByTypeKey(Lattice::typeKey<Pos>()) == posId));
+
+    // Uniform FieldView accessors
+    auto posWrite = table.field<Pos>(0).write(host);
+    auto posView = Data::Cpu::write<Pos>(*posWrite, 6);
+    for (size_t a = 0; a < posView.ColumnCount; ++a)
+        for (size_t i = 0; i < 6; ++i) posView.column(a)[i] = float(a * 10 + i);
+    const auto [px, py, pz] = posView.columns();
+    REQUIRE((px[2] == 2.0f && py[3] == 13.0f && pz[5] == 25.0f));
+    REQUIRE(throws([&] { (void)posView.column(3); }), "out-of-range axis rejected");
+
+    // Scalar FieldView::column()
+    auto massWrite = table.field<Mass>(0).write(host);
+    auto massView = Data::Cpu::write<Mass>(*massWrite, 4);
+    massView.column()[2] = 3.5f;
+    REQUIRE(massView.column()[2] == 3.5f);
+
+    // Heterogeneous FieldView::columns() returns tuple; column<I>() preserves types
+    auto elemWrite = table.field<Element>(0).write(host);
+    auto elemView = Data::Cpu::write<Element>(*elemWrite, 2);
+    auto [names, masses, kinds, colors] = elemView.columns();
+    masses[1] = 9.0f;
+    kinds[1] = 7;
+    REQUIRE((elemView.column<1>()[1] == 9.0f && elemView.column<2>()[1] == 7));
+    (void)names;
+    (void)colors;
+
+    // Data::Cpu::Field const-correctness
+    auto rawBytes = Transfer::Cpu::map(*posWrite);
+    Data::Cpu::Field<Pos> mutField{rawBytes.data(), rawBytes.size(), table.meta(0)};
+    mutField.column(1)[0] = 42.0f;
+    const auto& constField = mutField;
+    static_assert(std::is_same_v<decltype(constField.column(0)), std::span<const float>>);
+    static_assert(std::is_same_v<decltype(mutField.column(0)), std::span<float>>);
+    REQUIRE((constField.ownedRows() == 4 && constField.totalRows() == 6 && constField.column(1)[0] == 42.0f));
+
+    // Data::Buffer and Data::Uniform<T> without Runtime&
+    Data::Buffer buf{{.parts = 2, .bytes = 64, .alignment = 64, .schema = 1}};
+    buf.setMeta(1, {.owned = 3, .total = 5});
+    REQUIRE((buf.parts() == 2 && buf.meta(1).total == 5 && buf.aliveToken()->load()));
+    buf.close();
+
+    Data::Uniform<TestUniformParams> params{{.dt = 0.005f, .steps = 10}};
+    REQUIRE((params.value().dt == 0.005f && params.buffer().bytes() == 16));
+    Data::Cpu::sync(params, host);
+    REQUIRE(params.syncedRevision() == params.hostRevision());
+    params.set({.dt = 0.002f, .steps = 20});
+    Data::Cpu::sync(params, host);
+    REQUIRE((Data::Cpu::read(params, host).dt == 0.002f && params.value().steps == 20));
+    params.buffer().close();
+    table.close();
 }

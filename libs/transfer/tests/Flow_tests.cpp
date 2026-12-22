@@ -1,9 +1,9 @@
 #include <lattice-test/Tests.hpp>
 #include <transfer/Transfer.hpp>
-#include <transfercpu/Domain.hpp>
-#include <transfercpu/Storage.hpp>
-#include <transfercpu/Transport.hpp>
-#include <transfertasks/Executor.hpp>
+#include <transfer-cpu/Domain.hpp>
+#include <transfer-cpu/Storage.hpp>
+#include <transfer-cpu/Transport.hpp>
+#include <transfer/adapters/Tasks.hpp>
 #include <lattice-tools/Exception.hpp>
 #include <algorithm>
 #include <array>

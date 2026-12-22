@@ -6,7 +6,7 @@
 #include <Lattice/kernel/Status.hpp>
 #include <machine/DeviceAPI.hpp>
 #include <machine/Events.hpp>
-#include <transferwgpu/Domain.hpp>
+#include <transfer-wgpu/Domain.hpp>
 #include <wgpu/Device.hpp>
 
 namespace Machine {

@@ -34,6 +34,7 @@ private:
     friend class Source;
     friend class Candidate;
     friend class BufferPool;
+    friend class Versions;
 };
 
 // Native requirements are backend-defined, type-safe extensions. An unrecognized

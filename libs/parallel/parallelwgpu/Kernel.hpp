@@ -1,6 +1,6 @@
 #pragma once
 
-#include <datawgpu/Wgpu.hpp>
+#include <data-wgpu/Wgpu.hpp>
 #include <memory>
 #include <span>
 #include <string>

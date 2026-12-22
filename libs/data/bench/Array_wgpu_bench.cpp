@@ -1,11 +1,11 @@
 #ifdef DATA_GPU
 #include <lbm-runner/Benchmarks.hpp>
 #include <data/Array.hpp>
-#include <data/Cpu.hpp>
-#include <datawgpu/Wgpu.hpp>
+#include <data-cpu/Cpu.hpp>
+#include <data-wgpu/Wgpu.hpp>
 #include <transfer/BufferPool.hpp>
-#include <transfercpu/Domain.hpp>
-#include <transferwgpu/Transport.hpp>
+#include <transfer-cpu/Domain.hpp>
+#include <transfer-wgpu/Transport.hpp>
 
 #include <algorithm>
 #include <array>

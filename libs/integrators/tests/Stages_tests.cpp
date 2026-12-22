@@ -3,7 +3,7 @@
 #include <functional>
 #include <integrators/Stages.hpp>
 #include <tasks/Team.hpp>
-#include <transfercpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
 
 using namespace ParticleDynamics;
 

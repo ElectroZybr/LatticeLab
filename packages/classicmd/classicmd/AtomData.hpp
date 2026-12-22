@@ -4,7 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
-#include <data/Cpu.hpp>
+#include <data-cpu/Cpu.hpp>
 #include <data/Table.hpp>
 #include <lattice-tools/Color.hpp>
 #include <lattice-tools/Exception.hpp>

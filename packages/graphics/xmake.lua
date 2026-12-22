@@ -23,7 +23,7 @@ target("Graphics")
 target("Graphics.tests")
     add_rules("lab.test")
     add_files("tests/*.cpp")
-    add_deps("Graphics.core", "Transfer.tasks")
+    add_deps("Graphics.core", "Data.cpu", "Transfer.tasks")
     add_defines("TEST_SHADERS=\"" .. path.join(os.scriptdir(), "tests/shaders"):gsub("\\", "/") .. "\"")
 
 -- Frame costs of scene objects on the GPU (BmRunner, no runtime): xmake run Graphics.bench [name]

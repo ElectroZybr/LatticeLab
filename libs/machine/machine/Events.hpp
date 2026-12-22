@@ -4,7 +4,7 @@
 
 #include <tasks/Queue.hpp>
 #include <transfer/Executor.hpp>
-#include <transfertasks/Executor.hpp>
+#include <transfer/adapters/Tasks.hpp>
 
 namespace Machine {
 

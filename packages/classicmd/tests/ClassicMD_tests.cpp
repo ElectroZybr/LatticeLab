@@ -11,7 +11,7 @@
 #include <classicmd/AtomData.hpp>
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
-#include <data/Cpu.hpp>
+#include <data-cpu/Cpu.hpp>
 #include <data/Input.hpp>
 #include <forcefieldscpu/Stages.hpp>
 #include <forcefieldswgpu/Stages.hpp>
@@ -22,9 +22,9 @@
 #include <parallelwgpu/Program.hpp>
 #include <particledynamics/ParticleSource.hpp>
 #include <tasks/Team.hpp>
-#include <transfercpu/Domain.hpp>
-#include <transferwgpu/Domain.hpp>
-#include <transferwgpu/Storage.hpp>
+#include <transfer-cpu/Domain.hpp>
+#include <transfer-wgpu/Domain.hpp>
+#include <transfer-wgpu/Storage.hpp>
 
 namespace {
 

@@ -5,7 +5,7 @@
 #include <glm/vec3.hpp>
 #include <integrators/Stages.hpp>
 #include <parallelcpu/Executor.hpp>
-#include <transfercpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
 
 using namespace ParticleDynamics;
 

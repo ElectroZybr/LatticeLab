@@ -10,8 +10,8 @@
 #include <map>
 #include <set>
 #include <transfer/Transfer.hpp>
-#include <transfercpu/Storage.hpp>
-#include <transferwgpu/Storage.hpp>
+#include <transfer-cpu/Storage.hpp>
+#include <transfer-wgpu/Storage.hpp>
 
 namespace Parallel::Hybrid {
 

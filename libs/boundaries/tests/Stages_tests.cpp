@@ -5,7 +5,7 @@
 #include <array>
 #include <cstring>
 #include <deque>
-#include <transfercpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
 
 namespace {
 

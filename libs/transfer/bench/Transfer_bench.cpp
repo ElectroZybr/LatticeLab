@@ -1,6 +1,6 @@
 #include <transfer/Transfer.hpp>
-#include <transfercpu/Storage.hpp>
-#include <transfercpu/Transport.hpp>
+#include <transfer-cpu/Storage.hpp>
+#include <transfer-cpu/Transport.hpp>
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
 #include <algorithm>

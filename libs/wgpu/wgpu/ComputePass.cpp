@@ -31,9 +31,10 @@ void ComputePass::setPipeline(ComputePipeline& pipeline) {
     pipeline_ = true;
 }
 
-void ComputePass::setBindings(uint32_t group, BindingSet& bindings) {
+void ComputePass::setBindings(uint32_t group, BindingSet& bindings, std::span<const uint32_t> dynamicOffsets) {
     requireActive();
-    wgpuComputePassEncoderSetBindGroup(pass_, group, bindings.native(), 0, nullptr);
+    wgpuComputePassEncoderSetBindGroup(pass_, group, bindings.native(), uint32_t(dynamicOffsets.size()),
+                                       dynamicOffsets.empty() ? nullptr : dynamicOffsets.data());
 }
 
 void ComputePass::dispatch(uint32_t x, uint32_t y, uint32_t z) {

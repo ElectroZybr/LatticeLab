@@ -15,6 +15,7 @@
 #include <wgpu/Device.hpp>
 #include <wgpu/Kernel.hpp>
 #include <wgpu/Resources.hpp>
+#include <wgpu/ShaderSpec.hpp>
 #include <wgpu/Timer.hpp>
 
 namespace {
@@ -256,4 +257,83 @@ TEST(Wgpu_largeWritesThroughStagingKeepEveryByte, Lattice::Fixture) {
     }
     REQUIRE((Wgpu::errorCount() == errors), "staged writes are valid");
     REQUIRE((device->resources().size() == 0), "staging buffers are the device's own, not registered resources");
+}
+
+TEST(Wgpu_shaderSpecAndDynamicUniformOffset, Lattice::Fixture) {
+    static constexpr std::array<Wgpu::ShaderConstantCheck, 1> goodCheck{{{"SCALE", 2}}};
+    static constexpr std::array<Wgpu::ShaderConstantCheck, 1> badCheck{{{"SCALE", 3}}};
+    const auto gen = []() -> std::string {
+        return R"(
+const SCALE: u32 = 2u;
+struct Params { factor: f32 };
+@group(0) @binding(0) var<storage, read_write> data: array<f32>;
+@group(0) @binding(1) var<uniform> params: Params;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x < arrayLength(&data)) { data[id.x] = data[id.x] * params.factor; }
+})";
+    };
+    const Wgpu::ShaderSpec validSpec{
+        .workgroupSize = 64, .constants = goodCheck, .sourceGenerator = gen, .customKey = "dyn-scale"};
+    REQUIRE((validSpec.cacheKey() == "dyn-scale" && !validSpec.load().source.empty()));
+    const Wgpu::ShaderSpec badConst{
+        .workgroupSize = 64, .constants = badCheck, .sourceGenerator = gen, .customKey = "dyn-scale-bad"};
+    REQUIRE(throws([&] { (void)badConst.load(); }), "mismatched shader constant throws");
+    const Wgpu::ShaderSpec badWg{.workgroupSize = 32, .sourceGenerator = gen, .customKey = "dyn-scale-wg"};
+    REQUIRE(throws([&] { (void)badWg.load(); }), "mismatched workgroup size throws");
+
+    Wgpu::Instance instance;
+    std::unique_ptr<Wgpu::Device> device;
+    try {
+        device = std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& error) { SKIP(error.what()); }
+    const auto errors = Wgpu::errorCount();
+    {
+        const uint32_t align = std::max<uint32_t>(256, device->limits().minUniformBufferOffsetAlignment);
+        Wgpu::Buffer data{
+            *device,
+            {.size = 16,
+             .usage = Wgpu::BufferUsage::Storage | Wgpu::BufferUsage::CopyDestination | Wgpu::BufferUsage::CopySource,
+             .label = "dyn-data"}};
+        Wgpu::Buffer ring{*device,
+                          {.size = size_t(align) * 2,
+                           .usage = Wgpu::BufferUsage::Uniform | Wgpu::BufferUsage::CopyDestination,
+                           .label = "dyn-ring"}};
+        const std::array<float, 4> init{1.0f, 2.0f, 3.0f, 4.0f};
+        device->writeBuffer(data, 0, std::as_bytes(std::span(init)));
+        const float f0 = 2.0f, f1 = 5.0f;
+        device->writeBuffer(ring, 0, std::as_bytes(std::span(&f0, 1)));
+        device->writeBuffer(ring, align, std::as_bytes(std::span(&f1, 1)));
+
+        const std::array<Wgpu::LayoutEntry, 2> entries{
+            {{.binding = 0, .type = Wgpu::BindingType::Storage, .visibility = Wgpu::ShaderStage::Compute},
+             {.binding = 1,
+              .type = Wgpu::BindingType::Uniform,
+              .visibility = Wgpu::ShaderStage::Compute,
+              .dynamicOffset = true}}};
+        Wgpu::BindingLayout layout{*device, entries, "dyn-layout"};
+        const std::array bindings{Wgpu::Binding{.binding = 0, .buffer = &data},
+                                  Wgpu::Binding{.binding = 1, .buffer = &ring, .offset = 0, .size = align}};
+        Wgpu::BindingSet set{*device, layout, bindings};
+        Wgpu::Shader shader{*device, validSpec.load()};
+        Wgpu::ComputePipeline pipeline{*device, shader, {.layouts = {&layout}, .label = "dyn-pipe"}};
+
+        Wgpu::CommandList commands{*device};
+        {
+            Wgpu::ComputePass pass{commands};
+            pass.setPipeline(pipeline);
+            const uint32_t off0 = 0, off1 = align;
+            pass.setBindings(0, set, std::span(&off0, 1));
+            pass.dispatch(1);
+            pass.setBindings(0, set, std::span(&off1, 1));
+            pass.dispatch(1);
+        }
+        commands.submit();
+        std::array<float, 4> out{};
+        device->readBuffer(data, 0, std::as_writable_bytes(std::span(out)));
+        REQUIRE((out[0] == 10.0f && out[1] == 20.0f && out[2] == 30.0f && out[3] == 40.0f),
+                "both dynamic uniform offsets applied without rebuilding bind group");
+    }
+    REQUIRE((Wgpu::errorCount() == errors), "dynamic uniform offsets are valid");
+    REQUIRE((device->resources().size() == 0), "no GPU leaks");
 }

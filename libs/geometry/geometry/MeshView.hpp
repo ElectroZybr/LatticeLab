@@ -4,7 +4,7 @@
 #include <cstring>
 #include <transfer/Types.hpp>
 
-#include <data/ArrayView.hpp>
+#include <data/Schema.hpp>
 
 namespace Geometry {
 
@@ -26,7 +26,7 @@ struct MeshFormat {
     static constexpr size_t Alignment = std::max({alignof(Header), alignof(Vertex), alignof(Index)});
 
     static constexpr uint64_t schema() {
-        return (Data::ArrayView<Vertex>::schema() ^ (Data::ArrayView<Index>::schema() * 0x100000001b3ull)) ^ Magic;
+        return (Data::ArraySchema<Vertex>::schema() ^ (Data::ArraySchema<Index>::schema() * 0x100000001b3ull)) ^ Magic;
     }
     static size_t add(size_t a, size_t b) {
         if (b > std::numeric_limits<size_t>::max() - a) throw Error("mesh extent overflows address space");
@@ -43,11 +43,11 @@ struct MeshFormat {
         if (arity < 1 || arity > 3 || indices % arity) throw Error("indices do not form complete mesh primitives");
         const auto vertexOffset = align(sizeof(Header), alignof(Vertex));
         const auto indexOffset =
-            align(add(vertexOffset, Data::ArrayView<Vertex>::bytes(vertexCapacity)), alignof(Index));
+            align(add(vertexOffset, Data::ArraySchema<Vertex>::bytes(vertexCapacity)), alignof(Index));
         return {Magic, vertices, indices, vertexCapacity, indexCapacity, vertexOffset, indexOffset, arity, 1};
     }
     static size_t bytes(const Header& header) {
-        return add(size_t(header.indexOffset), Data::ArrayView<Index>::bytes(size_t(header.indexCapacity)));
+        return add(size_t(header.indexOffset), Data::ArraySchema<Index>::bytes(size_t(header.indexCapacity)));
     }
     static Transfer::Layout layout(size_t vertices, size_t indices) {
         return {.bytes = bytes(header(0, 0, vertices, indices, MeshTopology::Triangles)),

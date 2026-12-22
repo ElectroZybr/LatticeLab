@@ -16,8 +16,8 @@
 #include <geometry/Field.hpp>
 #include <geometry/Space.hpp>
 #include <geometrywgpu/GpuGeometry.hpp>
-#include <transfercpu/Domain.hpp>
-#include <transferwgpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
+#include <transfer-wgpu/Domain.hpp>
 #include <wgpu/CommandList.hpp>
 #include <wgpu/Device.hpp>
 #include <wgpu/Timer.hpp>

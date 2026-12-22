@@ -4,7 +4,7 @@
 #include <cstring>
 #include <deque>
 #include <forcefieldscpu/Stages.hpp>
-#include <transfercpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
 
 namespace {
 

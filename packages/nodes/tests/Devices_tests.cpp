@@ -3,7 +3,7 @@
 #include <Lattice/kernel/Context.hpp>
 #include <Lattice/kernel/PackageManager.hpp>
 #include <data/Array.hpp>
-#include <data/Cpu.hpp>
+#include <data-cpu/Cpu.hpp>
 #include <data/Input.hpp>
 #include <filesystem>
 #include <machine/CpuDevice.hpp>

@@ -1,15 +1,12 @@
 #ifdef DATA_GPU
 #include <lattice-test/Tests.hpp>
 #include <data/Array.hpp>
-#include <data/Cpu.hpp>
+#include <data-cpu/Cpu.hpp>
 #include <data/Input.hpp>
-#include <datawgpu/Run.hpp>
-#include <datawgpu/Wgpu.hpp>
-#include <filesystem>
-#include <transfercpu/Domain.hpp>
-#include <transferwgpu/Domain.hpp>
+#include <data-wgpu/Wgpu.hpp>
+#include <transfer-cpu/Domain.hpp>
+#include <transfer-wgpu/Domain.hpp>
 #include <wgpu/ComputePass.hpp>
-#include <wgpu/ShaderFile.hpp>
 
 #include <algorithm>
 #include <array>
@@ -20,7 +17,6 @@ namespace {
 namespace Gpu = Transfer::Wgpu;
 using Coordinate = std::array<float, 3>;
 using Array = Data::Array<Coordinate>;
-constexpr uint32_t Workgroup = 64;
 
 class Inline final : public Transfer::ExecutorAPI {
 public:
@@ -108,66 +104,6 @@ TEST(Data_gpuArrayRoundtripPreservesTypedValuesAndVersion, Lattice::Fixture) {
         domain.close();
         until(transport, [&] { return domain.drain().status() != Async::Completion::Status::Pending; });
         domain.drain().requireReady();
-    }
-    REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0 && ::Wgpu::errorCount() == errors);
-}
-
-TEST(Data_gpuOwnedArrayComputeAndLocalAliasRetainLeases, Lattice::Fixture) {
-    Environment environment;
-    auto& device = *environment.device;
-    const auto errors = ::Wgpu::errorCount();
-    {
-        Inline executor;
-        Transfer::Cpu::Domain host{{1}, executor};
-        Transfer::Cpu::Provider receiver{{3}};
-        Gpu::Domain domain{{2}, device, executor};
-        auto& transport = static_cast<Gpu::Transport&>(domain.transport());
-        constexpr size_t count = 65;
-        Array source{Transfer::uniqueDataset(), count};
-        auto initial = source.write(host);
-        std::ranges::fill(Data::Cpu::write<Coordinate>(*initial).values(), Coordinate{1, 2, 3});
-        source.publish(std::move(*initial));
-        Data::ArrayInput<Coordinate> input{source, domain};
-        until(transport, [&] { return bool(input.read()); });
-        auto old = input.read();
-
-        Array output{Transfer::uniqueDataset(), count, {.buffers = 1}};
-        auto write = output.write(domain);
-        const auto outputView = Data::Wgpu::write<Coordinate>(*write);
-        ::Wgpu::Kernel scale{device, std::filesystem::path(DATA_TESTS_SHADERS) / "ArrayScale.wgsl"};
-        REQUIRE(scale.workgroupSize() == Workgroup, "the workgroup size comes from the shader");
-        const auto stamp = Data::Wgpu::run(scale, Data::Wgpu::read<Coordinate>(*old).size() * 3, output.versions(),
-                                           std::move(*write), std::move(*old))
-                               .stamp();
-        REQUIRE(!output.read(), "GPU publication remains pending until native completion");
-        REQUIRE(device.pendingCallbacks() >= 2, "GPU keepAlive pin and completion callbacks are registered");
-
-        Data::ArrayInput<Coordinate> alias{output, domain};
-        auto newer = source.write(host);
-        std::ranges::fill(Data::Cpu::write<Coordinate>(*newer).values(), Coordinate{7, 8, 9});
-        const auto newStamp = source.publish(std::move(*newer)).stamp();
-        input.close();
-        REQUIRE((!input.idle() || output.read().has_value()), "input stays pinned until the GPU work completes");
-        until(transport, [&] { return bool(alias.read()); });
-        auto resident = alias.read();
-        const auto residentView = Data::Wgpu::read<Coordinate>(*resident);
-        REQUIRE(resident->stamp() == stamp && &residentView.buffer() == &outputView.buffer());
-        REQUIRE(alias.stats().copiedBytes == 0 && newStamp != stamp);
-        auto returned = download<Coordinate>(transport, residentView, resident->snapshot(), receiver);
-        for (const auto& value : Data::Cpu::read<Coordinate>(returned).values())
-            REQUIRE((value == Coordinate{2, 4, 6}));
-        REQUIRE(input.idle());
-        Async::CompletionSource consumed;
-        resident->releaseAfter(consumed.completion());
-        resident.reset();
-        alias.close();
-        REQUIRE(!alias.idle() && !output.write(domain), "one GPU allocation remains pinned by the consumer");
-        consumed.succeed();
-        REQUIRE(alias.idle() && output.write(domain).has_value());
-        output.close();
-        source.close();
-        domain.close();
-        until(transport, [&] { return domain.drain().status() != Async::Completion::Status::Pending; });
     }
     REQUIRE(device.resources().size() == 0 && device.pendingCallbacks() == 0 && ::Wgpu::errorCount() == errors);
 }

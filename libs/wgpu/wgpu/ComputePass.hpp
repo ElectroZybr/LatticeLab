@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 #include <webgpu/webgpu.h>
@@ -23,7 +24,7 @@ public:
     ComputePass& operator=(const ComputePass&) = delete;
 
     void setPipeline(ComputePipeline& pipeline);
-    void setBindings(uint32_t group, BindingSet& bindings);
+    void setBindings(uint32_t group, BindingSet& bindings, std::span<const uint32_t> dynamicOffsets = {});
     /// Workgroup counts per dimension (not invocations).
     void dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1);
     /// Workgroups covering `count` invocations of groups of `size`, folded into a 2D grid

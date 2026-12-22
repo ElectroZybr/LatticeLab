@@ -4,7 +4,7 @@
 
 #include <Lattice/kernel/PipelineAPI.hpp>
 #include <boundaries/BoundarySource.hpp>
-#include <transfercpu/Storage.hpp>
+#include <transfer-cpu/Storage.hpp>
 
 #include "Domain.hpp"
 

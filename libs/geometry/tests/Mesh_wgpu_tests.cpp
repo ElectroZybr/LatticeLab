@@ -1,8 +1,8 @@
 #ifdef GEOMETRY_GPU
 #include <lattice-test/Tests.hpp>
 #include <geometry/Mesh.hpp>
-#include <transferwgpu/Storage.hpp>
-#include <transferwgpu/Transport.hpp>
+#include <transfer-wgpu/Storage.hpp>
+#include <transfer-wgpu/Transport.hpp>
 #include <array>
 #include <chrono>
 #include <thread>

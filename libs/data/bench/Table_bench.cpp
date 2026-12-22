@@ -1,7 +1,7 @@
 #include <lbm-runner/Benchmarks.hpp>
-#include <data/Cpu.hpp>
+#include <data-cpu/Cpu.hpp>
 #include <data/Table.hpp>
-#include <transfercpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
 
 #include <algorithm>
 #include <cstring>

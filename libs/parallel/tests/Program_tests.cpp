@@ -3,7 +3,7 @@
 #include <parallel/ProgramTables.hpp>
 #include <parallelcpu/Executor.hpp>
 #include <parallelwgpu/Program.hpp>
-#include <transfercpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
 #include <algorithm>
 
 namespace {

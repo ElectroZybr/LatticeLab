@@ -5,7 +5,7 @@
 #include <Lattice/kernel/Status.hpp>
 #include <lattice-sysinfo/SystemInfo.hpp>
 #include <tasks/Pool.hpp>
-#include <transfercpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
 
 #include "DeviceAPI.hpp"
 #include "Events.hpp"

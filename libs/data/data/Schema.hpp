@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -17,6 +19,18 @@
 #include <transfer/Types.hpp>
 
 namespace Data {
+
+/// Версионные метаданные части: число своих строк (`owned`) и общее с призраками гало (`total`).
+struct PartMeta {
+    uint32_t owned = 0;
+    uint32_t total = 0;
+
+    constexpr uint32_t rows() const noexcept { return owned; }
+    friend bool operator==(const PartMeta&, const PartMeta&) = default;
+};
+
+/// Роль ресурса в прикладной модели: состояние (идёт в контрольные точки) или производный кэш.
+enum class ResourceRole : uint8_t { State, Transient };
 
 /// Описание типа колонки поля: имя, размер и выравнивание (без зависимости от TableAPI).
 struct TypeDesc {
@@ -134,6 +148,11 @@ template<class Tag>
 struct Field {
     using Columns = typename FieldColumns<Tag>::type;
     static constexpr size_t columns = std::tuple_size_v<Columns>;
+    using ValueType = typename std::tuple_element_t<0, Columns>::type;
+    /// Все колонки поля имеют один и тот же тип элементов (скаляр, вектор, кватернион, тензор, D3Q19...).
+    static constexpr bool uniform = []<class... C>(std::tuple<C...>*) {
+        return (std::is_same_v<typename C::type, ValueType> && ...);
+    }(static_cast<Columns*>(nullptr));
 
     /// Номер колонки в поле.
     template<class Column>
@@ -163,6 +182,49 @@ struct Field {
             (schema.columns.push_back({std::string(columnName<C>()), typeDesc<typename C::type>()}), ...);
         }(static_cast<Columns*>(nullptr));
         return schema;
+    }
+};
+
+/// Устройство-независимая математика раскладки непрерывного массива `T`.
+template<class T>
+struct ArraySchema {
+    using Value = std::remove_const_t<T>;
+    static_assert(std::is_trivially_copyable_v<Value> && std::is_standard_layout_v<Value>);
+    static_assert(!std::is_volatile_v<T> && !std::is_pointer_v<Value> && !std::is_member_pointer_v<Value>);
+    using Error = Lattice::Exception<ArraySchema>;
+
+    /// Схема этой сборки (тип, размер, выравнивание), а не формат для сети.
+    static constexpr uint64_t schema() noexcept {
+        uint64_t hash = 0xcbf29ce484222325;
+        for (char c : std::string_view{"Data.Array/v1:"}) hash = (hash ^ uint8_t(c)) * 0x100000001b3;
+        for (char c : Lattice::typeKey<Value>()) hash = (hash ^ uint8_t(c)) * 0x100000001b3;
+        for (uint64_t value : {uint64_t(sizeof(Value)), uint64_t(alignof(Value))})
+            for (unsigned shift = 0; shift < 64; shift += 8) hash = (hash ^ uint8_t(value >> shift)) * 0x100000001b3;
+        return hash;
+    }
+
+    static size_t bytes(size_t count) {
+        if (count > std::numeric_limits<size_t>::max() / sizeof(Value))
+            throw Error("array of {} elements exceeds the address space", count);
+        return count * sizeof(Value);
+    }
+
+    static Transfer::Layout layout(size_t count) {
+        return {.bytes = bytes(count), .alignment = alignof(Value), .schema = schema()};
+    }
+
+    /// Диапазон элементов → диапазон байтов, с проверкой границ.
+    static Transfer::ByteRange byteRange(size_t extent, size_t offset, size_t count) {
+        if (offset > extent || count > extent - offset) throw Error("array region exceeds its extent");
+        bytes(extent); // проверить и весь массив, не только диапазон
+        return {bytes(offset), bytes(count)};
+    }
+
+    static size_t count(uint64_t bytes, uint64_t storedSchema) {
+        if (storedSchema != schema()) throw Error("array schema does not match '{}'", Lattice::typeKey<Value>());
+        if (bytes > std::numeric_limits<size_t>::max() || bytes % sizeof(Value))
+            throw Error("{} bytes do not contain whole addressable '{}' elements", bytes, Lattice::typeKey<Value>());
+        return size_t(bytes / sizeof(Value));
     }
 };
 

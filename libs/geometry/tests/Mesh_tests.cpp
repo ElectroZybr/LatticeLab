@@ -1,6 +1,6 @@
 #include <lattice-test/Tests.hpp>
 #include <geometry/MeshInput.hpp>
-#include <transfercpu/Domain.hpp>
+#include <transfer-cpu/Domain.hpp>
 
 #include <array>
 #include <deque>
@@ -110,7 +110,7 @@ TEST(Geometry_meshPackedLayoutRejectsCorruption, Lattice::Fixture) {
     using View = Geometry::MeshView<const Vertex, const uint32_t>;
     auto view = View::fromBytes(bytes, Format::schema());
     REQUIRE(view.vertices().data() == reinterpret_cast<const Vertex*>(bytes.data() + sizeof(Format::Header)));
-    rejects([&] { View::fromBytes(bytes, Data::ArrayView<Vertex>::schema()); });
+    rejects([&] { View::fromBytes(bytes, Data::ArraySchema<Vertex>::schema()); });
     rejects([&] { View::fromBytes(bytes.first(bytes.size() - 1), Format::schema()); });
     Format::Header header;
     std::memcpy(&header, bytes.data(), sizeof(header));

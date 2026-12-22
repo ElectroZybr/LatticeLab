@@ -97,6 +97,7 @@ struct LayoutEntry {
     uint32_t binding = 0;
     BindingType type = BindingType::Uniform;
     ShaderStage visibility = ShaderStage::Vertex | ShaderStage::Fragment;
+    bool dynamicOffset = false;
 };
 
 struct ComputePipelineDesc {

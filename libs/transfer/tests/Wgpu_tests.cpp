@@ -1,11 +1,11 @@
 #ifdef TRANSFER_GPU
 #include <lattice-test/Tests.hpp>
 #include <transfer/Transfer.hpp>
-#include <transfercpu/Domain.hpp>
-#include <transfercpu/Storage.hpp>
-#include <transferwgpu/Domain.hpp>
-#include <transferwgpu/Storage.hpp>
-#include <transferwgpu/Transport.hpp>
+#include <transfer-cpu/Domain.hpp>
+#include <transfer-cpu/Storage.hpp>
+#include <transfer-wgpu/Domain.hpp>
+#include <transfer-wgpu/Storage.hpp>
+#include <transfer-wgpu/Transport.hpp>
 #include <wgpu/CommandList.hpp>
 #include <lattice-tools/Exception.hpp>
 #include <algorithm>
