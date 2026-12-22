@@ -4,7 +4,7 @@
 #include <random>
 #include <vector>
 
-#include <forcefieldscpu/Pairs.hpp>
+#include <forcefields-cpu/Pairs.hpp>
 
 namespace {
 

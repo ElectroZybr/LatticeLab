@@ -5,7 +5,7 @@
 
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
-#include <forcefieldscpu/Pairs.hpp>
+#include <forcefields-cpu/Pairs.hpp>
 #include <tasks/Team.hpp>
 #include <tasks/Workers.hpp>
 

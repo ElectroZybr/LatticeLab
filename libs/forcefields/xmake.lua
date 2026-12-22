@@ -1,36 +1,36 @@
--- Forces between particles: the model and its executors side by side, as in boundaries.
---   ForceFields      model: potentials as plain values, the force and energy of a pair
---   ForceFields.cpu  executors on the CPU over position and force columns
--- Plain C++: no Lattice runtime, no domain (atoms) and no rendering.
+-- Forces between particles: pure models and mirrored CPU/WGPU backends over Compute.
+--   ForceFields       header-only model: LennardJones, Signature (Pairs)
+--   ForceFields.cpu   CPU backend: addPairForces, pairsScalar, registerPairs
+--   ForceFields.wgpu  header-only WGPU backend: pairs, kPairsShader, registerPairs (shaders/*.wgsl)
 target("ForceFields")
     set_kind("headeronly")
     add_headerfiles("(forcefields/*.hpp)")
     add_includedirs(".", {public = true})
-    add_packages("glm", {public = true})
+    add_deps("Boundaries", "Compute", {public = true})
 
 target("ForceFields.cpu")
     set_kind("static")
-    add_files("forcefieldscpu/*.cpp")
-    add_headerfiles("(forcefieldscpu/*.hpp)")
-    -- Geometry::Space: separations take the minimum image along periodic axes.
-    -- ParticleDynamics: the stages act on particle columns and declare them.
-    add_deps("ForceFields", "Boundaries", "ParticleDynamics", "Parallel.cpu", "Tasks", {public = true})
+    add_files("forcefields-cpu/*.cpp")
+    add_headerfiles("(forcefields-cpu/*.hpp)")
+    add_deps("ForceFields", "Compute.cpu", {public = true})
 
--- Силы на GPU над полями частей: шейдеры — файлы в shaders/.
 target("ForceFields.wgpu")
-    set_kind("static")
-    add_files("forcefieldswgpu/*.cpp")
-    add_headerfiles("(forcefieldswgpu/*.hpp)")
-    add_defines("FORCEFIELDS_SHADERS=\"" .. path.join(os.scriptdir(), "shaders"):gsub("\\", "/") .. "\"")
-    add_deps("ForceFields.cpu", "Parallel.wgpu", {public = true})
+    set_kind("headeronly")
+    add_headerfiles("(forcefields-wgpu/*.hpp)")
+    add_defines('FORCEFIELDS_SHADERS="' .. path.join(os.scriptdir(), "shaders"):gsub("\\", "/") .. '"', {public = true})
+    add_deps("ForceFields", "Compute.wgpu", {public = true})
+    after_build(function (target)
+        import("lab.layout")
+        layout.place(path.join(target:scriptdir(), "shaders"))
+    end)
 
 target("ForceFields.tests")
     add_rules("lab.test")
     add_files("tests/*.cpp")
-    add_deps("ForceFields.cpu", "ForceFields.wgpu")
+    add_deps("ForceFields.cpu", "ForceFields.wgpu", "Boundaries.cpu", "Boundaries.wgpu")
 
 -- xmake run ForceFields.bench [name]
 target("ForceFields.bench")
     add_rules("lab.bench")
     add_files("bench/*.cpp")
-    add_deps("ForceFields.cpu", "Tasks")
+    add_deps("ForceFields.cpu", "ForceFields.wgpu")

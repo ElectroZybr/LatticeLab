@@ -3,7 +3,9 @@
 #include <cstddef>
 #include <span>
 
-#include <forcefields/LennardJones.hpp>
+#include <compute-cpu/Pass.hpp>
+#include <compute/Runtime.hpp>
+#include <forcefields/Signature.hpp>
 #include <geometry/Space.hpp>
 
 namespace ForceFields::Cpu {
@@ -27,4 +29,12 @@ double addPairForces(const LennardJones& potential, const Geometry::Space& space
 double addPairForces(const LennardJones& potential, const Geometry::Space& space, std::span<const Positions> parts,
                      size_t own, Forces forces, size_t begin, size_t end);
 
-}
+/// Compute-ядро полного перебора Леннарда-Джонса: строки `[pass.begin(), pass.end())` текущей части
+/// прибавляют силы от всех частей `allPos` в `force` (`Sum<Force>`).
+void pairsScalar(Compute::CpuPass& pass, const Compute::All<Data::Cpu::Field<Pos>>& allPos,
+                 Compute::Sum<Data::Cpu::Field<Force>> force, const Boundaries::SpaceBox& box,
+                 const LennardJones& potential);
+
+inline void registerPairs(Compute::Runtime& rt) { rt.registerImpl<Pairs>("scalar", pairsScalar); }
+
+} // namespace ForceFields::Cpu

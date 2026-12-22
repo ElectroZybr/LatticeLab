@@ -11,6 +11,7 @@ struct LennardJones {
     float sigma = 1.0f;
     /// Pairs farther apart do not feel each other.
     float cutoff = 2.5f;
+    float _pad = 0.0f;
 
     struct Pair {
         /// F = forceOverR · r⃗ — along the separation, positive pushes apart.
