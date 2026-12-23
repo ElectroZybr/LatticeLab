@@ -70,7 +70,9 @@ private:
 void Manager::registerImpl(std::string opKey, ImplEntry entry) {
     commands_.call([this, key = std::move(opKey), entry = std::move(entry)]() mutable {
         runtime_.registerImpl(std::move(key), std::move(entry));
+        tickPolicyAndPublish();
     });
+    if (!commands_.serving()) snapshots_.pullOnHost();
 }
 
 ProgramHandle Manager::createProgram(std::string name, Flow flow) {
@@ -202,11 +204,32 @@ void Manager::detachPolicy(PolicyAPI* policy) {
     });
 }
 
+void Manager::setTimings(bool enabled) {
+    timings = enabled;
+    timings_.store(enabled, std::memory_order_release);
+    commands_.call([this] { tickPolicyAndPublish(); });
+    if (!commands_.serving()) snapshots_.pullOnHost();
+}
+
 void Manager::editPlacement(std::function<void(PlacementTable&)> fn) {
     if (!fn) return;
     commands_.call([this, fn = std::move(fn)] {
         fn(runtime_.placement());
         tickPolicyAndPublish();
+    });
+    snapshots_.pullOnHost();
+}
+
+void Manager::setProgramDataMaxBuffers(std::string_view nodeName, size_t row, int64_t maxBuffers) {
+    if (maxBuffers < 1) throw Error("max_buffers must be >= 1, got {}", maxBuffers);
+    commands_.call([this, key = std::string(nodeName), row, limit = static_cast<size_t>(maxBuffers)] {
+        for (auto& [_, slot] : slots_) {
+            if (sanitizeProgramNodeName(slot.name) != key) continue;
+            slot.compiled.setResourceMaxBuffers(row, limit);
+            tickPolicyAndPublish();
+            return;
+        }
+        throw Error("unknown compute program '{}'", key);
     });
     snapshots_.pullOnHost();
 }
@@ -230,14 +253,17 @@ void Manager::close() {
 
 void Manager::tickPolicyAndPublish() {
     const auto progs = runtime_.programs();
-    const auto devices = runtime_.deviceIds();
+    const auto deviceIds = runtime_.deviceIds();
     PolicyAPI& active = policy_ ? *policy_ : fallbackPolicy_;
     PolicyOutput out;
-    active.tick({.programs = progs, .devices = devices, .transferCost = hasTopology_ ? &transferCost_ : nullptr},
+    active.tick({.programs = progs, .devices = deviceIds, .transferCost = hasTopology_ ? &transferCost_ : nullptr},
                 runtime_.placement(), out);
-    runtime_.setDetailedTimings(out.wantDetailedTimings);
-    snapshots_.publishOnOwner(std::move(out.functions), std::move(out.model), runtime_.placement(),
-                              runtime_.planTables(), runtime_.programCount());
+    runtime_.setDetailedTimings(out.wantDetailedTimings || timings_.load(std::memory_order_acquire));
+    std::vector<std::string> slotNames;
+    slotNames.reserve(slots_.size());
+    for (const auto& [_, slot] : slots_) slotNames.push_back(slot.name);
+    snapshots_.publishOnOwner(runtime_.devices(), runtime_.kernels(), out.programs, runtime_.placement(), progs,
+                              slotNames);
 }
 
 void Manager::maintain() {

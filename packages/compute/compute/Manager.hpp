@@ -52,10 +52,16 @@ public:
     void close();
 
     // Host-side доступ к последнему опубликованному снимку таблиц (0 мьютексов)
+    bool timings = false;
+    void setTimings(bool enabled);
     const TableSnapshot& tables() const noexcept { return snapshots_.current(); }
+    const ProgramViewSnapshot* program(std::string_view nodeName) const noexcept {
+        return snapshots_.findProgram(nodeName);
+    }
     size_t programCount() const noexcept { return snapshots_.current().programCount; }
     Lattice::Revision& programsRevision() noexcept { return snapshots_.programsRevision; }
     void editPlacement(std::function<void(PlacementTable&)> fn);
+    void setProgramDataMaxBuffers(std::string_view nodeName, size_t row, int64_t maxBuffers);
 
 private:
     struct ProgramSlot {
@@ -75,6 +81,7 @@ private:
     Tasks::Queue commands_;
     std::shared_ptr<int> alive_ = std::make_shared<int>(0);
     std::atomic<bool> stop_{false};
+    std::atomic<bool> timings_{false};
     std::atomic<uint64_t> nextProgramId_{1};
     SnapshotPublisher snapshots_;
 

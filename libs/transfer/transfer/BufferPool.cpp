@@ -44,7 +44,7 @@ std::optional<WriteLease> BufferPool::acquire() {
             state->free.pop_back();
             ++state->stats.reuses;
         } else {
-            if (state->stats.allocated == state->limits.buffers ||
+            if (state->stats.allocated >= state->limits.buffers || state->stats.bytes > state->limits.bytes ||
                 state->charge > state->limits.bytes - state->stats.bytes)
                 return {};
             // Provider allocation is synchronous, serialized with pool accounting.
@@ -60,31 +60,38 @@ std::optional<WriteLease> BufferPool::acquire() {
         state->stats.free = state->free.size();
     }
     auto* pointer = allocation.get();
-    return WriteLease{
-        std::shared_ptr<StorageAPI>{pointer,
-                                    [state, allocation = std::move(allocation)](StorageAPI*) mutable noexcept {
-                                        std::shared_ptr<CompletionSource> changed;
-                                        {
-                                            std::lock_guard lock(state->mutex);
-                                            if (!state->closed) {
-                                                state->free.push_back(std::move(allocation));
-                                                state->stats.free = state->free.size();
-                                                changed = state->changed;
-                                            } else {
-                                                --state->stats.allocated;
-                                                state->stats.bytes -= state->charge;
-                                            }
-                                        }
-                                        allocation.reset();
-                                        if (changed) changed->succeed();
-                                    }},
-        WriteLease::Pooled{}, state.get()};
+    return WriteLease{std::shared_ptr<StorageAPI>{
+                          pointer,
+                          [state, allocation = std::move(allocation)](StorageAPI*) mutable noexcept {
+                              std::shared_ptr<CompletionSource> changed;
+                              {
+                                  std::lock_guard lock(state->mutex);
+                                  const bool keep = !state->closed && state->stats.allocated <= state->limits.buffers &&
+                                                    state->stats.bytes <= state->limits.bytes;
+                                  if (keep) {
+                                      state->free.push_back(std::move(allocation));
+                                      state->stats.free = state->free.size();
+                                      changed = state->changed;
+                                  } else {
+                                      --state->stats.allocated;
+                                      state->stats.bytes -= state->charge;
+                                      if (!state->closed && state->stats.allocated < state->limits.buffers &&
+                                          state->stats.bytes <= state->limits.bytes &&
+                                          state->charge <= state->limits.bytes - state->stats.bytes)
+                                          changed = state->changed;
+                                  }
+                              }
+                              allocation.reset();
+                              if (changed) changed->succeed();
+                          }},
+                      WriteLease::Pooled{}, state.get()};
 }
 Completion BufferPool::available() const {
     std::lock_guard lock(state_->mutex);
     if (state_->closed) return state_->stopped.completion();
-    if (!state_->free.empty() || (state_->stats.allocated < state_->limits.buffers &&
-                                  state_->charge <= state_->limits.bytes - state_->stats.bytes))
+    if (!state_->free.empty() ||
+        (state_->stats.allocated < state_->limits.buffers && state_->stats.bytes <= state_->limits.bytes &&
+         state_->charge <= state_->limits.bytes - state_->stats.bytes))
         return {};
     if (state_->changed->completion().status() != Completion::Status::Pending)
         state_->changed = std::make_shared<CompletionSource>();
@@ -93,6 +100,35 @@ Completion BufferPool::available() const {
 PoolStats BufferPool::stats() const {
     std::lock_guard lock(state_->mutex);
     return state_->stats;
+}
+PoolLimits BufferPool::limits() const {
+    std::lock_guard lock(state_->mutex);
+    return state_->limits;
+}
+void BufferPool::setLimits(PoolLimits limits) {
+    if (!limits.buffers || state_->charge > limits.bytes)
+        throw Error("Pool cannot hold even one buffer with the requested limits");
+    std::vector<std::shared_ptr<StorageAPI>> freed;
+    std::shared_ptr<CompletionSource> changed;
+    {
+        std::lock_guard lock(state_->mutex);
+        state_->limits = limits;
+        while (!state_->free.empty() &&
+               (state_->stats.allocated > state_->limits.buffers || state_->stats.bytes > state_->limits.bytes)) {
+            freed.push_back(std::move(state_->free.back()));
+            state_->free.pop_back();
+            --state_->stats.allocated;
+            state_->stats.bytes -= state_->charge;
+        }
+        state_->stats.free = state_->free.size();
+        if (!state_->closed &&
+            (!state_->free.empty() ||
+             (state_->stats.allocated < state_->limits.buffers && state_->stats.bytes <= state_->limits.bytes &&
+              state_->charge <= state_->limits.bytes - state_->stats.bytes)))
+            changed = state_->changed;
+    }
+    freed.clear();
+    if (changed) changed->succeed();
 }
 void BufferPool::close() {
     std::vector<std::shared_ptr<StorageAPI>> freed;
@@ -114,6 +150,7 @@ void BufferPool::close() {
 Layout BufferPool::layout() const { return state_->layout; }
 bool BufferPool::owns(const WriteLease& write) const { return write.poolIdentity_ == state_.get(); }
 std::size_t BufferPool::capacity() const {
+    std::lock_guard lock(state_->mutex);
     return state_->charge ? static_cast<std::size_t>(
                                 std::min<std::uint64_t>(state_->limits.buffers, state_->limits.bytes / state_->charge))
                           : state_->limits.buffers;

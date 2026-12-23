@@ -28,9 +28,20 @@
 
 namespace Compute {
 
-/// Информация об одной операции в скомпилированном плане (для таблиц `ops` и тестов).
+enum class OpKind : uint8_t { Run, Copy };
+
+/// Диапазон исполнения одной операции внутри шага (мкс от начала шага).
+struct OpTiming {
+    double startUs = 0.0;
+    double endUs = 0.0;
+    double durUs = 0.0;
+    bool operator==(const OpTiming&) const = default;
+};
+
+/// Информация об одной операции в скомпилированном плане (для таблиц `functions` и тестов).
 struct OpInfo {
     uint32_t id = 0;
+    OpKind kind = OpKind::Run;
     std::string path;
     std::string stageName;
     std::string opKey;
@@ -52,10 +63,45 @@ struct EdgeInfo {
     bool crossDomain = false;
 };
 
+/// Снимок слота данных скомпилированной программы (для таблицы `data`).
+struct DataInfo {
+    std::string name;
+    std::string kind;
+    std::string type;
+    size_t part = 0;
+    std::string access;
+    uint64_t bytes = 0;
+    std::string device;
+    std::string resident;
+    size_t buffers = 0;
+    size_t inUse = 0;
+    size_t maxBuffers = 0;
+    uint64_t memBytes = 0;
+    bool operator==(const DataInfo&) const = default;
+};
+
 /// Какие зарегистрированные устройства поддерживают стадию программы.
 struct StageDeviceSupport {
     std::string name;
     std::vector<std::string> devices;
+};
+
+/// Информация о зарегистрированном устройстве `Runtime`.
+struct DeviceInfo {
+    std::string id;
+    std::string backend;
+    bool host = false;
+    bool operator==(const DeviceInfo&) const = default;
+};
+
+/// Запись каталога реализаций `KernelRegistry`.
+struct KernelInfo {
+    std::string opKey;
+    std::string backend;
+    std::string variant;
+    int64_t priority = 0;
+    uint64_t requiredCaps = 0;
+    bool operator==(const KernelInfo&) const = default;
 };
 
 /// Снимок зарегистрированной в `Runtime` скомпилированной программы (для таблиц и планировщика).
@@ -67,11 +113,16 @@ struct ProgramSnapshot {
     uint64_t stepCount = 0;
     double lastStepUs = 0.0;
     double hz = 0.0;
+    uint64_t inPlaceReuses = 0;
+    uint64_t cowFallbacks = 0;
+    uint64_t crossDomainCopies = 0;
     std::vector<StageDeviceSupport> stages;
     std::vector<OpInfo> ops;
     std::vector<EdgeInfo> edges;
-    std::vector<double> opTimingsUs;
+    std::vector<OpTiming> opTimings;
+    uint64_t opTimingsStep = 0;
     std::vector<size_t> partRows;
+    std::vector<DataInfo> data;
 };
 
 /// Опции компиляции `Flow`/`Function` в `Runtime`.
@@ -117,6 +168,7 @@ public:
     uint64_t cowFallbacks() const noexcept;
     uint64_t crossDomainCopies() const noexcept;
     uint64_t stepCount() const noexcept;
+    void setResourceMaxBuffers(size_t slotIndex, size_t maxBuffers);
 
 private:
     explicit Compiled(std::unique_ptr<State> state);
@@ -139,7 +191,10 @@ public:
     void clearDevices();
     bool hasDevice(std::string_view id) const noexcept;
     bool hasDomain(Transfer::DomainId id) const noexcept;
+    BackendExecutorAPI* executorForDomain(Transfer::DomainId id) const noexcept;
     std::vector<std::string> deviceIds() const;
+    std::vector<DeviceInfo> devices() const;
+    std::vector<KernelInfo> kernels() const;
     BackendExecutorAPI& device(std::string_view id);
     BackendExecutorAPI& hostExecutor();
     void serveAll();
@@ -159,18 +214,23 @@ public:
     /// Доставляет последнюю опубликованную версию `Data::Uniform<T>` на host-исполнитель и возвращает значение.
     template<Data::WgslUniformCompatible T>
     T read(Data::Uniform<T>& uniform) {
-        auto& host = hostExecutor();
-        auto& mem = host.memory();
         const auto latest = uniform.buffer().part(0).source().latest();
         if (!latest) return uniform.value();
-        auto delivery = uniform.buffer().part(0).read(*latest, mem);
-        while (delivery.completion().status() == Transfer::Completion::Status::Pending) {
-            serveAll();
-            mem.serve();
-        }
-        delivery.completion().requireReady();
         std::array<std::byte, sizeof(T)> raw{};
-        host.readBytes(delivery.read(), raw);
+        if (auto* src = executorForDomain(latest->domain())) {
+            src->wait();
+            src->readBytes(latest->read(), raw);
+        } else {
+            auto& host = hostExecutor();
+            auto& mem = host.memory();
+            auto delivery = uniform.buffer().part(0).read(*latest, mem);
+            while (delivery.completion().status() == Transfer::Completion::Status::Pending) {
+                serveAll();
+                mem.serve();
+            }
+            delivery.completion().requireReady();
+            host.readBytes(delivery.read(), raw);
+        }
         uniform.loadBytes(raw);
         uniform.markSynced();
         return uniform.value();
@@ -237,9 +297,12 @@ private:
                          std::vector<BoundResource> resources);
     void rebuildState(Compiled::State& state);
     void publishProgramSnapshot(ProgramSnapshot snapshot);
-    void recordStepMetrics(uint64_t programId, uint64_t stepCount, double stepUs, std::span<const double> opTimingsUs,
-                           std::vector<size_t> partRows);
+    void recordStepMetrics(uint64_t programId, uint64_t stepCount, double stepUs, std::span<const OpTiming> opTimings,
+                           std::vector<size_t> partRows, std::vector<DataInfo> data, uint64_t inPlaceReuses,
+                           uint64_t cowFallbacks, uint64_t crossDomainCopies);
+    void updateProgramData(uint64_t programId, std::vector<DataInfo> data);
     void unregisterProgram(uint64_t programId);
+    std::string deviceIdForDomain(Transfer::DomainId id) const;
     void syncPlanTables();
 
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);

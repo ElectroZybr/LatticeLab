@@ -156,6 +156,8 @@ void timerMeasuresPasses(Wgpu::Device& device) {
         REQUIRE((intervals.size() == 2 && intervals[0].name == "double"), "intervals by name");
         REQUIRE((intervals[0].count == 2 && intervals[0].skipped == 1), "a full timer skips and counts");
         REQUIRE((intervals[0].nanoseconds > 0 && intervals[0].nanoseconds < wall), "GPU time within the wall");
+        REQUIRE((intervals[0].startNs == 0.0 && intervals[0].endNs > intervals[0].startNs && intervals[0].endNs < wall),
+                "relative pass range [startNs, endNs] spans the timed GPU work");
         REQUIRE((intervals[1].count == 0 && intervals[1].skipped == 1), "no room for the copy interval");
         REQUIRE((timer.read()[0].count == 0), "read starts over");
     }

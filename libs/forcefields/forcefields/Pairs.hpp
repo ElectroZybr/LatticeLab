@@ -36,7 +36,7 @@ public:
     Data::Uniform<LennardJones>& params() noexcept { return params_; }
 
     Compute::Flow flow() override {
-        Compute::Flow f("lj");
+        Compute::Flow f;
         f.add(Compute::fn<Pairs>("lj"));
         f.bind(params_);
         return f;

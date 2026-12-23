@@ -32,6 +32,7 @@ public:
     std::optional<WriteLease> acquire(Layout layout);
     Completion available() const;
     PoolStats poolStats() const;
+    void setLimits(PoolLimits limits);
 
     DatasetId dataset() const override { return dataset_; }
     std::optional<Snapshot> latest() const override;

@@ -511,4 +511,37 @@ TEST(Transfer_versions_acquire_in_place, Lattice::Fixture) {
     values.close();
     REQUIRE(values.idle());
 }
+
+TEST(Transfer_versions_set_limits, Lattice::Fixture) {
+    InlineExecutor executor;
+    Cpu::Domain host{Host, executor};
+    Versions values{Dataset, {64}, {.buffers = 3}};
+
+    auto w1 = values.write(host);
+    auto w2 = values.write(host);
+    auto w3 = values.write(host);
+    REQUIRE((w1 && w2 && w3 && !values.write(host)));
+    REQUIRE(values.totalPoolStats().allocated == 3);
+
+    // Raising limit wakes waiters and allows additional allocation.
+    auto avail = values.whenWritable(host);
+    REQUIRE(avail.status() == Completion::Status::Pending);
+    values.setLimits({.buffers = 4});
+    REQUIRE((avail.status() == Completion::Status::Ready && values.limits().buffers == 4));
+    auto w4 = values.write(host);
+    REQUIRE((w4 && values.totalPoolStats().allocated == 4));
+
+    // Lowering limit frees surplus buffers as leases return (and immediately for idle buffers).
+    w4.reset();
+    values.setLimits({.buffers = 2});
+    REQUIRE(values.totalPoolStats().allocated == 3);
+    w3.reset();
+    REQUIRE((values.totalPoolStats().allocated == 2 && values.totalPoolStats().free == 0));
+    w2.reset();
+    w1.reset();
+    REQUIRE((values.totalPoolStats().allocated == 2 && values.totalPoolStats().free == 2));
+
+    values.close();
+    REQUIRE(values.idle());
+}
 }

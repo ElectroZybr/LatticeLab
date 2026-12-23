@@ -26,7 +26,7 @@
 | Цель / каталог | Заголовки |
 |---|---|
 | `Data` (`data/`) | `Schema.hpp` (`PartMeta`, `ResourceRole`, `TypeDesc`, `FieldSchema`, `Field<Tag>`, `ArraySchema<T>`), `Buffer.hpp`, `Uniform.hpp`, `Array.hpp`, `Table.hpp`, `Tensor.hpp`, `CSR.hpp`, `Exchange.hpp`, `SendLists.hpp`, `Halo.hpp` (`FieldPacket`, `SlicePacket`), `Publication.hpp`, `Input.hpp` |
-| `Data.cpu` (`data-cpu/`) | `Array.hpp` (`Array`), `Field.hpp` (`Columns`, `Field`, `carry`), `Tensor.hpp` (`Tensor`, `packSlice`, `unpackSlice`), `CSR.hpp` (`CSR`), `Halo.hpp` (`SendLists`, `writeSendLists`, `FieldPacket`, `gatherRows`, `appendRows`), `Uniform.hpp`, `Cpu.hpp` |
+| `Data.cpu` (`data-cpu/`) | `Array.hpp` (`Array`), `Field.hpp` (`Columns`, `Field`, `carry`), `Tensor.hpp` (`Tensor`, `packSlice`, `unpackSlice`), `CSR.hpp` (`CSR`), `Halo.hpp` (`SendLists`, `writeSendLists`, `FieldPacket`, `gatherRows`, `appendRows`), `Uniform.hpp`, `Cpu.hpp`, `TableView.hpp` (read-only проекция многочастной `Data::Table` в `Lattice::Table` с ленивой доставкой не-CPU частей) |
 | `Data.wgpu` (`data-wgpu/`) | `Array.hpp` (`Array`), `Field.hpp` (`Field`), `Tensor.hpp` (`Tensor`), `CSR.hpp` (`CSR`), `Halo.hpp` (`SendLists`, `FieldPacket`, `kGatherRowsShader`, `kAppendRowsShader`), `Uniform.hpp`, `Wgpu.hpp`, `shaders/{GatherRows,AppendRows}.wgsl` |
 
 Библиотека `Data` не зависит от `Lattice::Table`, `TableAPI`, `Value`, типов рендера (`Color`, `ColumnType`) и `PublishedSource`.

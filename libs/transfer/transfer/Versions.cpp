@@ -74,6 +74,28 @@ PoolStats Versions::poolStats(DomainAPI& domain) const {
     return {};
 }
 
+PoolStats Versions::totalPoolStats() const {
+    PoolStats total;
+    const auto add = [&](const PoolStats& s) {
+        total.allocated += s.allocated;
+        total.free += s.free;
+        total.bytes += s.bytes;
+        total.allocations += s.allocations;
+        total.reuses += s.reuses;
+    };
+    for (const auto& entry : writers_) add(entry.pool->stats());
+    for (const auto& reader : readers_) add(reader.replica->poolStats());
+    return total;
+}
+
+void Versions::setLimits(PoolLimits limits) {
+    if (!limits.buffers) throw Lattice::Exception<Versions>("Versions requires a nonzero buffer limit");
+    limits_ = limits;
+    source_.setBufferCapacityHint(limits.buffers);
+    for (auto& entry : writers_) entry.pool->setLimits(limits);
+    for (auto& reader : readers_) reader.replica->setLimits(limits);
+}
+
 Snapshot Versions::publish(WriteLease write, Completion produced) {
     return source_.publish(std::move(write), Changes::full(), std::move(produced));
 }

@@ -226,7 +226,15 @@ PoolStats Source::poolStats() const {
     if (!pool_) throw Error("Source has no managed pool");
     return pool_->stats();
 }
-std::size_t Source::bufferCapacity() const { return pool_ ? pool_->capacity() : bufferCapacityHint_; }
+std::size_t Source::bufferCapacity() const {
+    if (pool_) return pool_->capacity();
+    std::lock_guard lock(mutex_);
+    return bufferCapacityHint_;
+}
+void Source::setBufferCapacityHint(std::size_t buffers) {
+    std::lock_guard lock(mutex_);
+    bufferCapacityHint_ = buffers;
+}
 Subscription Source::subscribe(std::function<void()> changed) {
     if (!changed) throw Error("Empty source callback");
     auto observer = std::make_shared<Async::Observer>();
@@ -481,5 +489,15 @@ std::size_t Replica::bufferCapacity() const {
 PoolStats Replica::poolStats() const {
     std::lock_guard lock(mutex_);
     return pool_ ? pool_->stats() : PoolStats{};
+}
+void Replica::setLimits(PoolLimits limits) {
+    if (!limits.buffers) throw Error("Replica requires a nonzero buffer limit");
+    std::shared_ptr<BufferPool> pool;
+    {
+        std::lock_guard lock(mutex_);
+        limits_ = limits;
+        pool = pool_;
+    }
+    if (pool) pool->setLimits(limits);
 }
 }

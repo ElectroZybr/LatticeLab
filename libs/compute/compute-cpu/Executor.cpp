@@ -43,6 +43,12 @@ void writeFieldHeaders(std::span<const ExecArg> args) {
 CpuExecutor::CpuExecutor(Machine::CpuDevice& device, Tasks::Team team)
     : device_(device), team_(team), caps_(Platform::supportedCaps()) {}
 
+std::span<const std::byte> CpuExecutor::mapRead(const Transfer::ReadLease& src) const {
+    return Transfer::Cpu::map(src);
+}
+
+std::span<std::byte> CpuExecutor::mapWrite(Transfer::WriteLease& dst) const { return Transfer::Cpu::map(dst); }
+
 void CpuExecutor::writeBytes(Transfer::WriteLease& dst, std::span<const std::byte> src) {
     auto out = Transfer::Cpu::map(dst);
     std::memset(out.data(), 0, out.size());

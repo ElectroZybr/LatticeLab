@@ -25,6 +25,8 @@ public:
     Transfer::DomainAPI& memory() noexcept override { return device_.memory(); }
     bool isHost() const noexcept override { return true; }
     uint64_t capsMask() const noexcept override { return static_cast<uint64_t>(caps_); }
+    std::span<const std::byte> mapRead(const Transfer::ReadLease& src) const override;
+    std::span<std::byte> mapWrite(Transfer::WriteLease& dst) const override;
     void writeBytes(Transfer::WriteLease& dst, std::span<const std::byte> src) override;
     void readBytes(const Transfer::ReadLease& src, std::span<std::byte> dst) override;
     Transfer::Completion reduceBuffer(ReduceOp op, const Transfer::ReadLease& src, Transfer::WriteLease& dst,

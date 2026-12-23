@@ -197,10 +197,14 @@ private:
 struct OpRow {
     std::string program;
     int64_t id = 0;
+    std::string kind; // "run" | "copy"
     std::string path;
     int64_t part = 0;
+    int64_t rows = 0;
     std::string device, backend, variant;
-    bool inPlace = false;
+    double startUs = 0.0;
+    double endUs = 0.0;
+    double durUs = 0.0;
     bool operator==(const OpRow&) const = default;
 };
 

@@ -68,10 +68,11 @@ public:
 
     Compute::Flow flow() override {
         Compute::Flow f("boundaries");
-        f.add(Compute::fn<Wrap>("wrap"));
-        f.add(Compute::fn<WallConstraint>("walls"));
-        f.add(Compute::fn<WallForce>("wall_force"));
-        f.bind(domain_.spaceBox()).bind(domain_.code()).bind(materials_);
+        f.bind(domain_.spaceBox());
+        const auto p = domain_.space().periodic();
+        if (p.x || p.y || p.z) f.add(Compute::fn<Wrap>("wrap"));
+        if (law == "hard") f.add(Compute::fn<WallConstraint>("walls")).bind(domain_.code()).bind(materials_);
+        if (law == "soft") f.add(Compute::fn<WallForce>("wall_force")).bind(domain_.code()).bind(materials_);
         return f;
     }
 

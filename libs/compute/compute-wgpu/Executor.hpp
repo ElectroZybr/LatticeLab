@@ -14,6 +14,7 @@
 #include <wgpu/Device.hpp>
 #include <wgpu/Resources.hpp>
 #include <wgpu/ShaderSpec.hpp>
+#include <wgpu/Timer.hpp>
 
 #include "Pass.hpp"
 
@@ -31,6 +32,10 @@ public:
     Transfer::DomainAPI& memory() noexcept override { return memory_; }
     void serve() override;
     void wait() override;
+    bool supportsHardwareTimings() const noexcept override;
+    void beginTimingBatch() override;
+    void setNextOpTiming(uint32_t opId, bool enabled) override;
+    std::vector<OpTimingSpan> readTimingBatch() override;
     void writeBytes(Transfer::WriteLease& dst, std::span<const std::byte> src) override;
     void readBytes(const Transfer::ReadLease& src, std::span<std::byte> dst) override;
     Transfer::Completion reduceBuffer(ReduceOp op, const Transfer::ReadLease& src, Transfer::WriteLease& dst,

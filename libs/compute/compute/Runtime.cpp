@@ -6,6 +6,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <set>
 
 #include <transfer/Snapshot.hpp>
@@ -56,24 +57,74 @@ struct CompiledOp {
     ImplEntry impl;
     BackendExecutorAPI* executor = nullptr;
     std::vector<ResolvedArg> args;
+    size_t copySlot = 0;
+    bool copyFromInitial = false;
 };
 
 struct SlotState {
     SlotKey key;
     std::string name;
+    std::string kind;
+    std::string type;
     Transfer::Versions* versions = nullptr;
     Data::Table* table = nullptr;
     Data::Buffer* buffer = nullptr;
     bool isUniform = false;
+    bool hasRead = false;
+    bool hasWrite = false;
+    bool hasReduce = false;
     bool needsInitial = false;
     bool readBeforeWrite = false;
     ReduceOp activeReduce = ReduceOp::None;
     void (*syncHost)(void*, BackendExecutorAPI&) = nullptr;
     void (*markSynced)(void*) = nullptr;
     void* ownerObject = nullptr;
+    BackendExecutorAPI* pendingExecutor = nullptr;
     std::optional<Transfer::Snapshot> initial;
     std::optional<Transfer::Snapshot> current;
 };
+
+inline double elapsedUs(std::chrono::steady_clock::time_point from, std::chrono::steady_clock::time_point to) noexcept {
+    return std::chrono::duration<double, std::micro>(to - from).count();
+}
+
+inline std::string_view kindName(OpKind k) noexcept { return k == OpKind::Copy ? "copy" : "run"; }
+
+std::string shortTypeName(std::string_view raw) {
+    if (raw == "float") return "f32";
+    if (raw == "double") return "f64";
+    if (raw == "unsigned int" || raw == "uint32_t") return "u32";
+    if (raw == "int" || raw == "int32_t") return "i32";
+    if (raw == "unsigned long" || raw == "unsigned long long" || raw == "uint64_t") return "u64";
+    if (raw == "long" || raw == "long long" || raw == "int64_t") return "i64";
+    if (raw == "unsigned char" || raw == "uint8_t") return "u8";
+    if (raw == "signed char" || raw == "char" || raw == "int8_t") return "i8";
+    if (const auto pos = raw.rfind("::"); pos != std::string_view::npos) raw.remove_prefix(pos + 2);
+    return std::string(raw);
+}
+
+std::string formatSlotType(const Data::Table* table, Data::Table::FieldId field, std::string_view fallback) {
+    if (!table) return shortTypeName(fallback);
+    const auto& cols = table->schema(field).columns;
+    if (cols.empty()) return "bytes";
+    const std::string first = shortTypeName(cols.front().type.name);
+    const bool uniform =
+        std::ranges::all_of(cols, [&](const Data::ColumnSchema& c) { return c.type.name == cols.front().type.name; });
+    if (uniform) return cols.size() == 1 ? first : (first + "x" + std::to_string(cols.size()));
+    std::string out;
+    for (size_t i = 0; i < cols.size(); ++i) {
+        if (i > 0) out += ',';
+        out += shortTypeName(cols[i].type.name);
+    }
+    return out;
+}
+
+std::string slotAccessLabel(const SlotState& slot) {
+    if (slot.hasReduce) return "reduce";
+    if (slot.hasRead && slot.hasWrite) return "rw";
+    if (slot.hasWrite) return "wo";
+    return "ro";
+}
 
 struct FlatLeaf {
     std::string path;
@@ -116,7 +167,8 @@ void flattenFunction(const std::string& prefix, const Function& fn, uint64_t par
         for (const auto& step : fn.steps) {
             const uint64_t stepEvery = combineEvery(parentEvery, step.every);
             for (uint32_t r = 0; r < step.repeat; ++r) {
-                std::string childPath = prefix.empty() ? step.fn->name : (prefix + "/" + step.fn->name);
+                std::string childPath =
+                    step.fn->name.empty() ? prefix : (prefix.empty() ? step.fn->name : (prefix + "/" + step.fn->name));
                 if (step.repeat > 1) childPath += "[" + std::to_string(r) + "]";
                 flattenFunction(childPath, *step.fn, stepEvery, out, boundOut, pubsOut);
             }
@@ -170,7 +222,9 @@ Data::FieldSchema::Header makeTableHeader(const Data::FieldSchema& schema, uint3
 
 void rebalanceTableField(Data::Table& table, Data::Table::FieldId fid, std::span<const uint32_t> current,
                          std::span<const size_t> targetRows, std::span<const size_t> targetStart, size_t totalRows,
-                         BackendExecutorAPI& hostExec, const std::function<void()>& serveAll,
+                         BackendExecutorAPI& hostExec, const std::function<void()>& waitAll,
+                         const std::function<void()>& serveAll,
+                         const std::function<BackendExecutorAPI*(Transfer::DomainId)>& findExec,
                          std::string_view programName) {
     const auto& schema = table.schema(fid);
     std::vector<std::vector<std::byte>> cols(schema.columns.size());
@@ -183,13 +237,18 @@ void rebalanceTableField(Data::Table& table, Data::Table::FieldId fid, std::span
         auto& versions = table.field(fid, p);
         const auto snap = versions.source().latest();
         if (!snap) return;
-        auto delivery = versions.read(*snap, hostMem);
-        while (delivery.completion().status() == Transfer::Completion::Status::Pending) {
-            serveAll();
-            hostMem.serve();
+        if (auto* srcExec = findExec(snap->domain())) {
+            if (snap->produced().status() == Transfer::Completion::Status::Pending) srcExec->wait();
+            srcExec->readBytes(snap->read(), buf);
+        } else {
+            auto delivery = versions.read(*snap, hostMem);
+            while (delivery.completion().status() == Transfer::Completion::Status::Pending) {
+                serveAll();
+                hostMem.serve();
+            }
+            delivery.completion().requireReady();
+            hostExec.readBytes(delivery.read(), buf);
         }
-        delivery.completion().requireReady();
-        hostExec.readBytes(delivery.read(), buf);
         const size_t n = table.rows(p);
         for (size_t c = 0; c < schema.columns.size(); ++c) {
             const size_t elem = schema.columns[c].type.size;
@@ -211,8 +270,7 @@ void rebalanceTableField(Data::Table& table, Data::Table::FieldId fid, std::span
         auto& versions = table.field(fid, p);
         auto lease = versions.write(hostMem);
         if (!lease) {
-            serveAll();
-            hostMem.serve();
+            waitAll();
             lease = versions.write(hostMem);
         }
         if (!lease) throw Error("rebalance '{}': no free buffer for field '{}'", programName, table.name(fid));
@@ -223,7 +281,8 @@ void rebalanceTableField(Data::Table& table, Data::Table::FieldId fid, std::span
 
 void rebalanceTable(Data::Table& table, std::span<const PlacementRule> rules, std::span<const std::string> stageNames,
                     std::string_view programName, BackendExecutorAPI& hostExec, const std::function<void()>& waitAll,
-                    const std::function<void()>& serveAll) {
+                    const std::function<void()>& serveAll,
+                    const std::function<BackendExecutorAPI*(Transfer::DomainId)>& findExec) {
     const size_t totalParts = table.count();
     std::vector<uint32_t> target = Compute::activeParts(rules, stageNames, totalParts, programName);
     std::ranges::sort(target);
@@ -239,7 +298,6 @@ void rebalanceTable(Data::Table& table, std::span<const PlacementRule> rules, st
     if (target.empty() || current == target || totalRows == 0) return;
 
     waitAll();
-    serveAll();
 
     const size_t k = target.size();
     const size_t base = totalRows / k, rem = totalRows % k;
@@ -255,7 +313,8 @@ void rebalanceTable(Data::Table& table, std::span<const PlacementRule> rules, st
                         table.capacity());
     }
     for (const auto fid : table.fields())
-        rebalanceTableField(table, fid, current, targetRows, targetStart, totalRows, hostExec, serveAll, programName);
+        rebalanceTableField(table, fid, current, targetRows, targetStart, totalRows, hostExec, waitAll, serveAll,
+                            findExec, programName);
     for (uint32_t p = 0; p < totalParts; ++p) table.setRows(p, targetRows[p]);
 }
 
@@ -280,9 +339,23 @@ struct Compiled::State {
     std::vector<CompiledOp> ops;
     std::vector<OpInfo> opInfos;
     std::vector<EdgeInfo> edges;
+    std::vector<std::vector<uint32_t>> schedDeps;
+    std::vector<bool> feedsGpu;
     std::vector<StageDeviceSupport> stageSupport;
-    std::vector<double> opTimings;
+    std::vector<OpTiming> opTimings;
     std::set<BackendExecutorAPI*> touchedExecutors;
+    size_t totalParts = 1;
+    bool allHost = true;
+    bool needInitialTimings = true;
+    std::chrono::steady_clock::time_point lastGpuTimingAt{};
+
+    struct DeviceFlight {
+        std::vector<uint32_t> opIds;
+        std::vector<Transfer::ReadLease> pins;
+        double batchSubmitStartUs = 0.0;
+        bool timed = false;
+    };
+    std::map<BackendExecutorAPI*, DeviceFlight> flights;
 
     // Статистика исполнения
     uint64_t inPlaceReuses = 0;
@@ -345,7 +418,54 @@ struct Compiled::State {
         }
     }
 
+    void flushExecutor(BackendExecutorAPI* ex, std::chrono::steady_clock::time_point stepStart, bool collectTimings) {
+        const auto it = flights.find(ex);
+        if (it == flights.end()) return;
+        auto& flight = it->second;
+        if (flight.opIds.empty() && flight.pins.empty()) return;
+        ex->wait();
+        const double batchEndUs = elapsedUs(stepStart, std::chrono::steady_clock::now());
+        if (flight.timed) {
+            if (ex->supportsHardwareTimings()) {
+                const auto spans = ex->readTimingBatch();
+                if (collectTimings && !spans.empty()) {
+                    double maxEnd = 0.0;
+                    for (const auto& s : spans) maxEnd = std::max(maxEnd, s.endUs);
+                    const double anchor = std::max(0.0, std::min(flight.batchSubmitStartUs, batchEndUs - maxEnd));
+                    for (const auto& s : spans) {
+                        if (s.opId < opTimings.size())
+                            opTimings[s.opId] = {anchor + s.startUs, anchor + s.endUs, s.durUs};
+                    }
+                }
+            } else if (collectTimings && !flight.opIds.empty()) {
+                const double span = std::max(0.0, batchEndUs - flight.batchSubmitStartUs);
+                const double slice = span / static_cast<double>(flight.opIds.size());
+                for (size_t k = 0; k < flight.opIds.size(); ++k) {
+                    const double s = flight.batchSubmitStartUs + slice * static_cast<double>(k);
+                    if (flight.opIds[k] < opTimings.size()) opTimings[flight.opIds[k]] = {s, s + slice, slice};
+                }
+            }
+            flight.timed = false;
+        }
+        flight.pins.clear();
+        flight.opIds.clear();
+        for (auto& slot : slots)
+            if (slot.pendingExecutor == ex) slot.pendingExecutor = nullptr;
+    }
+
+    void flushAllFlights(std::chrono::steady_clock::time_point stepStart, bool collectTimings) {
+        for (auto& [ex, _] : flights) flushExecutor(ex, stepStart, collectTimings);
+    }
+
     void releaseTransient() {
+        for (auto& [ex, flight] : flights) {
+            if (flight.opIds.empty() && flight.pins.empty()) continue;
+            ex->wait();
+            if (flight.timed && ex->supportsHardwareTimings()) (void)ex->readTimingBatch();
+            flight.pins.clear();
+            flight.opIds.clear();
+            flight.timed = false;
+        }
         readLeases.clear();
         writeLeases.clear();
         allReadLeases.clear();
@@ -359,6 +479,7 @@ struct Compiled::State {
         pendingMerges.clear();
         pendingWrites.clear();
         for (auto& slot : slots) {
+            slot.pendingExecutor = nullptr;
             slot.initial.reset();
             slot.current.reset();
             slot.activeReduce = ReduceOp::None;
@@ -367,7 +488,10 @@ struct Compiled::State {
 
     void close() {
         releaseTransient();
+        flights.clear();
         ops.clear();
+        schedDeps.clear();
+        feedsGpu.clear();
         touchedExecutors.clear();
     }
 
@@ -394,15 +518,52 @@ struct Compiled::State {
         return rows;
     }
 
-    size_t compiledParts() const noexcept {
-        size_t p = 1;
-        for (const auto& op : opInfos) p = std::max(p, op.part + 1);
-        return p;
+    size_t compiledParts() const noexcept { return totalParts; }
+
+    std::vector<DataInfo> collectDataInfo() const {
+        std::vector<DataInfo> out;
+        out.reserve(slots.size());
+        for (const auto& slot : slots) {
+            const auto* ver = slot.versions;
+            const uint64_t bytes = ver ? ver->layout().bytes : 0;
+            std::string device;
+            std::string resident;
+            if (ver && isRuntimeAlive()) {
+                if (const auto latest = ver->source().latest()) {
+                    device = runtime->deviceIdForDomain(latest->domain());
+                    for (const auto& d : runtime->devices_) {
+                        if (!ver->resident(*latest, d.executor->memory())) continue;
+                        if (!resident.empty()) resident += ", ";
+                        resident += d.id;
+                    }
+                }
+            }
+            const auto stats = ver ? ver->totalPoolStats() : Transfer::PoolStats{};
+            const size_t inUse = stats.allocated >= stats.free ? (stats.allocated - stats.free) : 0;
+            const size_t maxBuf = ver ? ver->limits().buffers : 0;
+            out.push_back({.name = slot.name,
+                           .kind = slot.kind,
+                           .type = slot.type,
+                           .part = slot.key.part,
+                           .access = slotAccessLabel(slot),
+                           .bytes = bytes,
+                           .device = std::move(device),
+                           .resident = std::move(resident),
+                           .buffers = stats.allocated,
+                           .inUse = inUse,
+                           .maxBuffers = maxBuf,
+                           .memBytes = stats.bytes});
+        }
+        return out;
     }
 
     void waitCompletion(const Transfer::Completion& completion, Transfer::DomainId sourceDomain,
                         Transfer::DomainAPI& targetMem) {
         if (completion.status() != Transfer::Completion::Status::Pending) return;
+        if (auto* srcExec = runtime->executorForDomain(sourceDomain)) {
+            srcExec->wait();
+            if (completion.status() != Transfer::Completion::Status::Pending) return;
+        }
         const bool sameDomain = sourceDomain == targetMem.provider().domain();
         if (!sameDomain && !runtime->hasDomain(sourceDomain)) {
             runtime->serveAll();
@@ -418,25 +579,50 @@ struct Compiled::State {
         }
     }
 
-    Transfer::ReadLease waitReadSnap(Transfer::Versions& versions, const Transfer::Snapshot& snap,
-                                     Transfer::DomainAPI& targetMem) {
-        if (!versions.resident(snap, targetMem)) ++crossDomainCopies;
-        auto delivery = versions.read(snap, targetMem);
-        waitCompletion(delivery.completion(), snap.domain(), targetMem);
-        delivery.completion().requireReady();
-        return delivery.read();
-    }
-
     std::optional<Transfer::WriteLease> acquireWrite(Transfer::Versions& versions, Transfer::DomainAPI& targetMem,
-                                                     std::string_view resName) {
+                                                     std::string_view resName,
+                                                     std::chrono::steady_clock::time_point stepStart,
+                                                     bool collectTimings) {
         auto leased = versions.write(targetMem);
         if (!leased) {
+            flushAllFlights(stepStart, collectTimings);
             for (auto* ex : touchedExecutors) ex->wait();
-            runtime->serveAll();
             leased = versions.write(targetMem);
         }
         if (!leased) throw Error("compiled '{}': no free buffer to write '{}'", name, resName);
         return leased;
+    }
+
+    Transfer::ReadLease waitReadSnap(Transfer::Versions& versions, const Transfer::Snapshot& snap,
+                                     Transfer::DomainAPI& targetMem, std::chrono::steady_clock::time_point stepStart,
+                                     bool collectTimings) {
+        if (auto local = versions.find(snap, targetMem)) {
+            waitCompletion(local->produced(), local->domain(), targetMem);
+            return local->read();
+        }
+        ++crossDomainCopies;
+        auto* srcExec = runtime->executorForDomain(snap.domain());
+        auto* dstExec = runtime->executorForDomain(targetMem.provider().domain());
+        if (srcExec && dstExec) {
+            flushExecutor(srcExec, stepStart, collectTimings);
+            if (snap.produced().status() == Transfer::Completion::Status::Pending) srcExec->wait();
+            const auto srcRead = snap.read();
+            auto dstWrite = acquireWrite(versions, targetMem, "cross-domain", stepStart, collectTimings);
+            if (const auto srcBytes = srcExec->mapRead(srcRead); !srcBytes.empty()) {
+                dstExec->writeBytes(*dstWrite, srcBytes);
+            } else if (const auto dstBytes = dstExec->mapWrite(*dstWrite); !dstBytes.empty()) {
+                srcExec->readBytes(srcRead, dstBytes);
+            } else {
+                std::vector<std::byte> tmp(srcRead.storage().layout().bytes);
+                srcExec->readBytes(srcRead, tmp);
+                dstExec->writeBytes(*dstWrite, tmp);
+            }
+            return versions.place(snap, std::move(*dstWrite)).read();
+        }
+        auto delivery = versions.read(snap, targetMem);
+        waitCompletion(delivery.completion(), snap.domain(), targetMem);
+        delivery.completion().requireReady();
+        return delivery.read();
     }
 
     std::optional<Transfer::WriteLease> tryAcquireInPlace(SlotState& slot, Transfer::DomainAPI& targetMem) {
@@ -473,7 +659,8 @@ struct Compiled::State {
         pendingMerges.clear();
     }
 
-    void prepareReadArg(const CompiledOp& op, size_t i, Transfer::DomainAPI& targetMem) {
+    void prepareReadArg(const CompiledOp& op, size_t i, Transfer::DomainAPI& targetMem,
+                        std::chrono::steady_clock::time_point stepStart, bool collectTimings) {
         const auto& a = op.args[i];
         auto& execArg = execArgs[i];
         if (a.desc.scope == Scope::Incoming) {
@@ -487,7 +674,8 @@ struct Compiled::State {
                 if (!eSlot.current)
                     throw Error("compiled '{}': op '{}' reads uninitialized incoming edge {} of '{}'", name,
                                 op.info.path, a.edges[k].id, a.resourceName);
-                edgeReadLeases.push_back(waitReadSnap(*eSlot.versions, *eSlot.current, targetMem));
+                edgeReadLeases.push_back(
+                    waitReadSnap(*eSlot.versions, *eSlot.current, targetMem, stepStart, collectTimings));
                 const auto& ed = a.edges[k];
                 edgeBindings.push_back({.edgeId = ed.id,
                                         .from = ed.from,
@@ -512,7 +700,8 @@ struct Compiled::State {
                 if (!pSlot.current)
                     throw Error("compiled '{}': op '{}' reads uninitialized part {} of '{}'", name, op.info.path, p,
                                 a.resourceName);
-                allReadLeases.push_back(waitReadSnap(*pSlot.versions, *pSlot.current, targetMem));
+                allReadLeases.push_back(
+                    waitReadSnap(*pSlot.versions, *pSlot.current, targetMem, stepStart, collectTimings));
                 const Data::PartMeta pm =
                     a.table ? a.table->fieldMeta(a.tableField, p) : (a.buffer ? a.buffer->meta(p) : Data::PartMeta{});
                 allPartBindings.push_back({.readLease = nullptr, .meta = pm});
@@ -534,11 +723,12 @@ struct Compiled::State {
         }
         if (!snap)
             throw Error("compiled '{}': op '{}' reads uninitialized resource '{}'", name, op.info.path, a.resourceName);
-        readLeases[i].emplace(waitReadSnap(*slot.versions, *snap, targetMem));
+        readLeases[i].emplace(waitReadSnap(*slot.versions, *snap, targetMem, stepStart, collectTimings));
         execArg.readLease = &(*readLeases[i]);
     }
 
-    void prepareWriteArg(const CompiledOp& op, size_t i, Transfer::DomainAPI& targetMem) {
+    void prepareWriteArg(const CompiledOp& op, size_t i, Transfer::DomainAPI& targetMem,
+                         std::chrono::steady_clock::time_point stepStart, bool collectTimings) {
         const auto& a = op.args[i];
         auto& execArg = execArgs[i];
         if (a.desc.scope == Scope::Outgoing) {
@@ -549,7 +739,7 @@ struct Compiled::State {
             for (size_t k = 0; k < count; ++k) {
                 const size_t es = a.edgeSlotIndices[k];
                 auto& eSlot = slots[es];
-                auto leased = acquireWrite(*eSlot.versions, targetMem, a.resourceName);
+                auto leased = acquireWrite(*eSlot.versions, targetMem, a.resourceName, stepStart, collectTimings);
                 const size_t leaseIdx = edgeWriteLeases.size();
                 edgeWriteLeases.push_back(std::move(*leased));
                 pendingEdgeWrites.push_back({.edgeSlot = es, .leaseIndex = leaseIdx});
@@ -576,8 +766,8 @@ struct Compiled::State {
             if (a.inPlaceEligible) leased = tryAcquireInPlace(slot, targetMem);
             if (!leased) {
                 ++cowFallbacks;
-                auto srcLease = waitReadSnap(*slot.versions, *slot.current, targetMem);
-                leased = acquireWrite(*slot.versions, targetMem, a.resourceName);
+                auto srcLease = waitReadSnap(*slot.versions, *slot.current, targetMem, stepStart, collectTimings);
+                leased = acquireWrite(*slot.versions, targetMem, a.resourceName, stepStart, collectTimings);
                 readLeases[i].emplace(std::move(srcLease));
                 execArg.readLease = &(*readLeases[i]);
             }
@@ -593,19 +783,19 @@ struct Compiled::State {
                 throw Error("compiled '{}': op '{}' mixes incompatible ReduceOps on '{}'", name, op.info.path,
                             a.resourceName);
             if (slot.activeReduce == ReduceOp::None || !slot.current) {
-                leased = acquireWrite(*slot.versions, targetMem, a.resourceName);
+                leased = acquireWrite(*slot.versions, targetMem, a.resourceName, stepStart, collectTimings);
                 execArg.initReduce = a.desc.reduce;
             } else if (slot.current->domain() == targetMem.provider().domain()) {
                 leased = tryAcquireInPlace(slot, targetMem);
                 if (!leased) {
                     ++cowFallbacks;
-                    auto srcLease = waitReadSnap(*slot.versions, *slot.current, targetMem);
-                    leased = acquireWrite(*slot.versions, targetMem, a.resourceName);
+                    auto srcLease = waitReadSnap(*slot.versions, *slot.current, targetMem, stepStart, collectTimings);
+                    leased = acquireWrite(*slot.versions, targetMem, a.resourceName, stepStart, collectTimings);
                     readLeases[i].emplace(std::move(srcLease));
                     execArg.readLease = &(*readLeases[i]);
                 }
             } else {
-                leased = acquireWrite(*slot.versions, targetMem, a.resourceName);
+                leased = acquireWrite(*slot.versions, targetMem, a.resourceName, stepStart, collectTimings);
                 execArg.initReduce = a.desc.reduce;
                 pendingMerges.push_back(
                     {.argIndex = i, .op = a.desc.reduce, .prevSnap = *slot.current, .dataBytes = execArg.dataBytes});
@@ -616,13 +806,32 @@ struct Compiled::State {
             return;
         }
         if (slot.needsInitial && !slot.initial) slot.initial = slot.versions->source().latest();
-        auto leased = acquireWrite(*slot.versions, targetMem, a.resourceName);
+        auto leased = acquireWrite(*slot.versions, targetMem, a.resourceName, stepStart, collectTimings);
         writeLeases[i].emplace(std::move(*leased));
         execArg.writeLease = &(*writeLeases[i]);
         pendingWrites.push_back({.versions = a.versions, .slotIndex = a.slotIndex, .reduceOp = ReduceOp::None});
     }
 
-    void executeOp(CompiledOp& op) {
+    void executeCopyOp(const CompiledOp& op, std::chrono::steady_clock::time_point stepStart, bool collectTimings) {
+        auto& slot = slots[op.copySlot];
+        if (slot.pendingExecutor) flushExecutor(slot.pendingExecutor, stepStart, collectTimings);
+        std::optional<Transfer::Snapshot> snap;
+        if (op.copyFromInitial) {
+            if (!slot.initial) slot.initial = slot.versions->source().latest();
+            snap = slot.initial;
+        } else {
+            if (!slot.current) {
+                if (slot.needsInitial && !slot.initial) slot.initial = slot.versions->source().latest();
+                slot.current = slot.needsInitial ? slot.initial : slot.versions->source().latest();
+            }
+            snap = slot.current;
+        }
+        if (!snap) return;
+        (void)waitReadSnap(*slot.versions, *snap, op.executor->memory(), stepStart, collectTimings);
+    }
+
+    void executeOp(CompiledOp& op, std::chrono::steady_clock::time_point stepStart, bool measureGpu,
+                   bool collectTimings) {
         const size_t nArgs = op.args.size();
         prepareOpBuffers(nArgs);
         const Data::PartMeta opMeta = computeOpMeta(op);
@@ -655,10 +864,11 @@ struct Compiled::State {
 
         // Двухпроходная подготовка: сначала все `Read`/`All`/`Incoming`, затем `ReadWrite`/`Reduce`/`Write`/`Outgoing`.
         for (size_t i = 0; i < nArgs; ++i) {
-            if (op.args[i].desc.access == AccessMode::Read) prepareReadArg(op, i, targetMem);
+            if (op.args[i].desc.access == AccessMode::Read) prepareReadArg(op, i, targetMem, stepStart, collectTimings);
         }
         for (size_t i = 0; i < nArgs; ++i) {
-            if (op.args[i].desc.access != AccessMode::Read) prepareWriteArg(op, i, targetMem);
+            if (op.args[i].desc.access != AccessMode::Read)
+                prepareWriteArg(op, i, targetMem, stepStart, collectTimings);
         }
 
         for (const auto& range : allRanges) {
@@ -679,6 +889,17 @@ struct Compiled::State {
             execArgs[range.argIndex].edgeBindings = {edgeBindings.data() + range.offset, range.count};
         }
 
+        const bool asyncDevice = !op.executor->isHost();
+        if (asyncDevice) {
+            auto& fl = flights[op.executor];
+            if (fl.opIds.empty()) fl.batchSubmitStartUs = elapsedUs(stepStart, std::chrono::steady_clock::now());
+            if (measureGpu && !fl.timed) {
+                if (op.executor->supportsHardwareTimings()) op.executor->beginTimingBatch();
+                fl.timed = true;
+            }
+            op.executor->setNextOpTiming(op.info.id, measureGpu);
+        }
+
         auto completion = op.executor->execute(op.impl, op.info.path, op.info.part, opMeta, execArgs);
 
         for (size_t i = 0; i < nArgs; ++i) {
@@ -690,33 +911,36 @@ struct Compiled::State {
                 a.buffer->setMeta(a.resourcePart, outMetas[i]);
         }
 
+        auto pinRead = [&](Transfer::ReadLease&& rl) {
+            if (asyncDevice)
+                flights[op.executor].pins.push_back(std::move(rl));
+            else if (completion.status() == Transfer::Completion::Status::Pending)
+                rl.releaseAfter(completion);
+        };
         for (auto& rl : readLeases) {
-            if (rl && completion.status() == Transfer::Completion::Status::Pending) rl->releaseAfter(completion);
+            if (rl) pinRead(std::move(*rl));
             rl.reset();
         }
-        for (auto& rl : allReadLeases) {
-            if (completion.status() == Transfer::Completion::Status::Pending) rl.releaseAfter(completion);
-        }
+        for (auto& rl : allReadLeases) pinRead(std::move(rl));
         allReadLeases.clear();
-        for (auto& rl : edgeReadLeases) {
-            if (completion.status() == Transfer::Completion::Status::Pending) rl.releaseAfter(completion);
-        }
+        for (auto& rl : edgeReadLeases) pinRead(std::move(rl));
         edgeReadLeases.clear();
 
         for (const auto& merge : pendingMerges) {
             auto& slot = slots[op.args[merge.argIndex].slotIndex];
-            auto prevLease = waitReadSnap(*slot.versions, merge.prevSnap, targetMem);
+            auto prevLease = waitReadSnap(*slot.versions, merge.prevSnap, targetMem, stepStart, collectTimings);
             auto mergeDone =
                 op.executor->reduceBuffer(merge.op, prevLease, *writeLeases[merge.argIndex], merge.dataBytes);
-            if (mergeDone.status() == Transfer::Completion::Status::Pending) {
-                prevLease.releaseAfter(mergeDone);
-                completion = mergeDone;
-            }
+            pinRead(std::move(prevLease));
+            if (mergeDone.status() == Transfer::Completion::Status::Pending) completion = mergeDone;
         }
+
+        if (asyncDevice) flights[op.executor].opIds.push_back(op.info.id);
 
         for (const auto& ew : pendingEdgeWrites) {
             auto& eSlot = slots[ew.edgeSlot];
             eSlot.current = eSlot.versions->publish(std::move(edgeWriteLeases[ew.leaseIndex]), completion);
+            eSlot.pendingExecutor = asyncDevice ? op.executor : nullptr;
         }
         edgeWriteLeases.clear();
 
@@ -728,8 +952,131 @@ struct Compiled::State {
             auto& outSlot = slots[pw.slotIndex];
             outSlot.current = std::move(snap);
             outSlot.activeReduce = pw.reduceOp;
+            outSlot.pendingExecutor = asyncDevice ? op.executor : nullptr;
             if (outSlot.markSynced && outSlot.ownerObject) outSlot.markSynced(outSlot.ownerObject);
             writeLeases[i].reset();
+        }
+    }
+
+    bool opNeedsFlush(const CompiledOp& op) const noexcept {
+        if (op.info.kind == OpKind::Copy) return slots[op.copySlot].pendingExecutor != nullptr;
+        for (const auto& a : op.args) {
+            if (a.desc.scope == Scope::Incoming || a.desc.scope == Scope::Outgoing) {
+                for (size_t es : a.edgeSlotIndices)
+                    if (slots[es].pendingExecutor && slots[es].pendingExecutor != op.executor) return true;
+            } else if (a.desc.scope == Scope::All) {
+                for (size_t ps : a.allSlotIndices)
+                    if (slots[ps].pendingExecutor && slots[ps].pendingExecutor != op.executor) return true;
+            } else if (slots[a.slotIndex].pendingExecutor && slots[a.slotIndex].pendingExecutor != op.executor) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void flushOpDeps(const CompiledOp& op, std::chrono::steady_clock::time_point stepStart, bool collectTimings) {
+        if (op.info.kind == OpKind::Copy) {
+            if (slots[op.copySlot].pendingExecutor)
+                flushExecutor(slots[op.copySlot].pendingExecutor, stepStart, collectTimings);
+            return;
+        }
+        for (const auto& a : op.args) {
+            if (a.desc.scope == Scope::Incoming || a.desc.scope == Scope::Outgoing) {
+                for (size_t es : a.edgeSlotIndices)
+                    if (slots[es].pendingExecutor && slots[es].pendingExecutor != op.executor)
+                        flushExecutor(slots[es].pendingExecutor, stepStart, collectTimings);
+            } else if (a.desc.scope == Scope::All) {
+                for (size_t ps : a.allSlotIndices)
+                    if (slots[ps].pendingExecutor && slots[ps].pendingExecutor != op.executor)
+                        flushExecutor(slots[ps].pendingExecutor, stepStart, collectTimings);
+            } else if (slots[a.slotIndex].pendingExecutor && slots[a.slotIndex].pendingExecutor != op.executor) {
+                flushExecutor(slots[a.slotIndex].pendingExecutor, stepStart, collectTimings);
+            }
+        }
+    }
+
+    void runHostStepOp(size_t idx, std::chrono::steady_clock::time_point stepStart, bool measureGpu,
+                       bool collectTimings) {
+        auto& op = ops[idx];
+        flushOpDeps(op, stepStart, collectTimings);
+        const double t0 = collectTimings ? elapsedUs(stepStart, std::chrono::steady_clock::now()) : 0.0;
+        if (op.info.kind == OpKind::Copy)
+            executeCopyOp(op, stepStart, collectTimings);
+        else
+            executeOp(op, stepStart, measureGpu, collectTimings);
+        if (collectTimings) {
+            const double t1 = elapsedUs(stepStart, std::chrono::steady_clock::now());
+            opTimings[idx] = {t0, t1, std::max(0.0, t1 - t0)};
+        }
+    }
+
+    void runOverlappedDag(std::chrono::steady_clock::time_point stepStart, bool measureGpu, bool collectTimings) {
+        const size_t n = ops.size();
+        std::vector<uint8_t> done(n, 0);
+        size_t doneCount = 0;
+        for (size_t i = 0; i < n; ++i) {
+            if (ops[i].info.every > 1 && (stepCount % ops[i].info.every != 0)) {
+                done[i] = 1;
+                ++doneCount;
+            }
+        }
+        const auto ready = [&](size_t idx) {
+            if (done[idx]) return false;
+            for (const uint32_t dep : schedDeps[idx])
+                if (!done[dep]) return false;
+            return true;
+        };
+        const auto isHostOp = [&](const CompiledOp& op) {
+            return op.info.kind == OpKind::Copy || op.executor->isHost();
+        };
+
+        while (doneCount < n) {
+            bool progress = false;
+            // 1. Приоритет: CPU-шаги и CPU→GPU копии, питающие GPU (запускаем GPU как можно раньше).
+            bool fed = true;
+            while (fed) {
+                fed = false;
+                for (size_t i = 0; i < n; ++i) {
+                    if (!ready(i) || !isHostOp(ops[i]) || !feedsGpu[i] || opNeedsFlush(ops[i])) continue;
+                    runHostStepOp(i, stepStart, measureGpu, collectTimings);
+                    done[i] = 1;
+                    ++doneCount;
+                    progress = fed = true;
+                }
+            }
+            // 2. Отправляем все готовые GPU-функции пачкой без блокировки.
+            bool submitted = true;
+            while (submitted) {
+                submitted = false;
+                for (size_t i = 0; i < n; ++i) {
+                    if (!ready(i) || isHostOp(ops[i]) || opNeedsFlush(ops[i])) continue;
+                    executeOp(ops[i], stepStart, measureGpu, collectTimings);
+                    done[i] = 1;
+                    ++doneCount;
+                    progress = submitted = true;
+                }
+            }
+            // 3. Пока GPU работает, выполняем независимые CPU-функции и копии параллельно.
+            for (size_t i = 0; i < n; ++i) {
+                if (!ready(i) || !isHostOp(ops[i]) || opNeedsFlush(ops[i])) continue;
+                runHostStepOp(i, stepStart, measureGpu, collectTimings);
+                done[i] = 1;
+                ++doneCount;
+                progress = true;
+            }
+            if (progress) continue;
+            // 4. Независимой работы нет — ждём нужный GPU-поток и исполняем следующий готовый шаг.
+            flushAllFlights(stepStart, collectTimings);
+            for (size_t i = 0; i < n; ++i) {
+                if (!ready(i)) continue;
+                if (isHostOp(ops[i]))
+                    runHostStepOp(i, stepStart, measureGpu, collectTimings);
+                else
+                    executeOp(ops[i], stepStart, measureGpu, collectTimings);
+                done[i] = 1;
+                ++doneCount;
+                break;
+            }
         }
     }
 
@@ -753,45 +1100,50 @@ struct Compiled::State {
         for (auto& slot : slots) {
             if (slot.readBeforeWrite && slot.syncHost && slot.ownerObject)
                 slot.syncHost(slot.ownerObject, *hostExecutor);
+            slot.pendingExecutor = nullptr;
             slot.initial.reset();
             slot.current.reset();
             slot.activeReduce = ReduceOp::None;
         }
 
-        const bool measureOps = runtime->detailedTimings();
-        if (measureOps) opTimings.assign(ops.size(), 0.0);
         const auto stepStart = std::chrono::steady_clock::now();
+        const bool detailed = runtime->detailedTimings();
+        const bool periodicGpu =
+            !allHost && (needInitialTimings || (stepStart - lastGpuTimingAt) >= std::chrono::milliseconds(50));
+        const bool measureGpu = !allHost && (detailed || periodicGpu);
+        needInitialTimings = false;
+        if (measureGpu) lastGpuTimingAt = stepStart;
+        const bool collectTimings = allHost || measureGpu;
+        if (collectTimings) opTimings.assign(ops.size(), OpTiming{});
 
-        for (size_t i = 0; i < ops.size(); ++i) {
-            auto& op = ops[i];
-            if (op.info.every > 1 && (stepCount % op.info.every != 0)) continue;
-            if (measureOps) {
-                op.executor->wait();
-                const auto t0 = std::chrono::steady_clock::now();
-                executeOp(op);
-                op.executor->wait();
-                const auto t1 = std::chrono::steady_clock::now();
-                opTimings[i] = std::chrono::duration<double, std::micro>(t1 - t0).count();
-            } else {
-                executeOp(op);
+        if (allHost) {
+            double prevUs = 0.0;
+            for (size_t i = 0; i < ops.size(); ++i) {
+                auto& op = ops[i];
+                if (op.info.every > 1 && (stepCount % op.info.every != 0)) continue;
+                executeOp(op, stepStart, false, true);
+                const double nowUs = elapsedUs(stepStart, std::chrono::steady_clock::now());
+                opTimings[i] = {prevUs, nowUs, std::max(0.0, nowUs - prevUs)};
+                prevUs = nowUs;
             }
+        } else {
+            runOverlappedDag(stepStart, measureGpu, collectTimings);
+            flushAllFlights(stepStart, collectTimings);
         }
 
-        for (auto* ex : touchedExecutors) {
-            ex->wait();
-            ex->serve();
-        }
         for (auto& pub : publications) pub.publication->publish();
-        const auto stepEnd = std::chrono::steady_clock::now();
-        const double stepUs = std::chrono::duration<double, std::micro>(stepEnd - stepStart).count();
+        const double stepUs = elapsedUs(stepStart, std::chrono::steady_clock::now());
         ++stepCount;
         const uint64_t nextStep = stepCount;
         const uint64_t pid = programId;
         auto partRows = collectPartRows(compiledParts());
-        std::span<const double> timingsSpan =
-            measureOps ? std::span<const double>(opTimings) : std::span<const double>{};
+        auto dataInfo = collectDataInfo();
+        std::span<const OpTiming> timingsSpan =
+            collectTimings ? std::span<const OpTiming>(opTimings) : std::span<const OpTiming>{};
 
-        if (pid != 0) runtime->recordStepMetrics(pid, nextStep, stepUs, timingsSpan, std::move(partRows));
+        if (pid != 0)
+            runtime->recordStepMetrics(pid, nextStep, stepUs, timingsSpan, std::move(partRows), std::move(dataInfo),
+                                       inPlaceReuses, cowFallbacks, crossDomainCopies);
     }
 };
 
@@ -848,11 +1200,25 @@ uint64_t Compiled::cowFallbacks() const noexcept { return state_ ? state_->cowFa
 uint64_t Compiled::crossDomainCopies() const noexcept { return state_ ? state_->crossDomainCopies : 0; }
 uint64_t Compiled::stepCount() const noexcept { return state_ ? state_->stepCount : 0; }
 
+void Compiled::setResourceMaxBuffers(size_t slotIndex, size_t maxBuffers) {
+    if (!state_) throw Error("cannot update buffer limit on an empty Compiled function");
+    state_->checkAlive();
+    if (maxBuffers == 0) throw Error("compiled '{}': max_buffers must be >= 1", state_->name);
+    if (slotIndex >= state_->slots.size())
+        throw Error("compiled '{}': data row {} out of range ({})", state_->name, slotIndex, state_->slots.size());
+    auto& slot = state_->slots[slotIndex];
+    if (!slot.versions) throw Error("compiled '{}': data row '{}' has no version pool", state_->name, slot.name);
+    auto limits = slot.versions->limits();
+    limits.buffers = maxBuffers;
+    slot.versions->setLimits(limits);
+    if (state_->programId != 0) state_->runtime->updateProgramData(state_->programId, state_->collectDataInfo());
+}
+
 void PlanTables::update(const Compiled& compiled) {
     std::vector<OpRow> nextOps;
     for (const auto& op : compiled.ops())
-        nextOps.push_back({compiled.name(), int64_t(op.id), op.path, int64_t(op.part), op.deviceId, op.backend,
-                           op.variant, op.inPlaceEligible});
+        nextOps.push_back({compiled.name(), int64_t(op.id), std::string(kindName(op.kind)), op.path, int64_t(op.part),
+                           0, op.deviceId, op.backend, op.variant, 0.0, 0.0, 0.0});
     std::vector<EdgeRow> nextEdges;
     for (const auto& e : compiled.edges())
         nextEdges.push_back({compiled.name(), e.fromOp == UINT32_MAX ? int64_t{-1} : int64_t(e.fromOp), int64_t(e.toOp),
@@ -892,9 +1258,18 @@ bool Runtime::hasDevice(std::string_view id) const noexcept {
     return std::ranges::any_of(devices_, [&](const DeviceEntry& d) { return d.id == id; });
 }
 
-bool Runtime::hasDomain(Transfer::DomainId id) const noexcept {
-    return std::ranges::any_of(devices_,
-                               [&](const DeviceEntry& d) { return d.executor->memory().provider().domain() == id; });
+bool Runtime::hasDomain(Transfer::DomainId id) const noexcept { return executorForDomain(id) != nullptr; }
+
+BackendExecutorAPI* Runtime::executorForDomain(Transfer::DomainId id) const noexcept {
+    for (const auto& d : devices_)
+        if (d.executor->memory().provider().domain() == id) return d.executor.get();
+    return nullptr;
+}
+
+std::string Runtime::deviceIdForDomain(Transfer::DomainId id) const {
+    for (const auto& d : devices_)
+        if (d.executor->memory().provider().domain() == id) return d.id;
+    return {};
 }
 
 std::vector<std::string> Runtime::deviceIds() const {
@@ -902,6 +1277,32 @@ std::vector<std::string> Runtime::deviceIds() const {
     ids.reserve(devices_.size());
     for (const auto& d : devices_) ids.push_back(d.id);
     return ids;
+}
+
+std::vector<DeviceInfo> Runtime::devices() const {
+    std::vector<DeviceInfo> out;
+    out.reserve(devices_.size());
+    for (const auto& d : devices_)
+        out.push_back({.id = d.id, .backend = std::string(d.executor->backend()), .host = d.executor->isHost()});
+    return out;
+}
+
+std::vector<KernelInfo> Runtime::kernels() const {
+    std::vector<KernelInfo> out;
+    for (const auto& [opKey, entries] : catalog_) {
+        for (const auto& e : entries)
+            out.push_back({.opKey = opKey,
+                           .backend = e.backend,
+                           .variant = e.variant,
+                           .priority = int64_t(e.priority),
+                           .requiredCaps = e.requiredCaps});
+    }
+    std::ranges::sort(out, [](const KernelInfo& a, const KernelInfo& b) {
+        if (a.opKey != b.opKey) return a.opKey < b.opKey;
+        if (a.backend != b.backend) return a.backend < b.backend;
+        return a.variant < b.variant;
+    });
+    return out;
 }
 
 BackendExecutorAPI& Runtime::device(std::string_view id) {
@@ -923,7 +1324,7 @@ const std::string& Runtime::hostDeviceId() const {
 }
 
 void Runtime::serveAll() {
-    for (auto& d : devices_) d.executor->serve();
+    for (auto& d : devices_) d.executor->memory().serve();
 }
 
 uint64_t Runtime::topologyRevision() const noexcept { return topologyRevision_; }
@@ -969,14 +1370,30 @@ void Runtime::publishProgramSnapshot(ProgramSnapshot snapshot) {
 }
 
 void Runtime::recordStepMetrics(uint64_t programId, uint64_t stepCount, double stepUs,
-                                std::span<const double> opTimingsUs, std::vector<size_t> partRows) {
+                                std::span<const OpTiming> opTimings, std::vector<size_t> partRows,
+                                std::vector<DataInfo> data, uint64_t inPlaceReuses, uint64_t cowFallbacks,
+                                uint64_t crossDomainCopies) {
     const auto it = programs_.find(programId);
     if (it == programs_.end()) return;
     it->second.stepCount = stepCount;
     it->second.lastStepUs = stepUs;
     it->second.hz = stepUs > 0.0 ? (1e6 / stepUs) : 0.0;
-    if (!opTimingsUs.empty()) it->second.opTimingsUs.assign(opTimingsUs.begin(), opTimingsUs.end());
+    it->second.inPlaceReuses = inPlaceReuses;
+    it->second.cowFallbacks = cowFallbacks;
+    it->second.crossDomainCopies = crossDomainCopies;
+    if (!opTimings.empty()) {
+        it->second.opTimings.assign(opTimings.begin(), opTimings.end());
+        it->second.opTimingsStep = stepCount;
+    }
     it->second.partRows = std::move(partRows);
+    it->second.data = std::move(data);
+    syncPlanTables();
+}
+
+void Runtime::updateProgramData(uint64_t programId, std::vector<DataInfo> data) {
+    const auto it = programs_.find(programId);
+    if (it == programs_.end()) return;
+    it->second.data = std::move(data);
 }
 
 void Runtime::unregisterProgram(uint64_t programId) {
@@ -987,9 +1404,13 @@ void Runtime::syncPlanTables() {
     std::vector<OpRow> nextOps;
     std::vector<EdgeRow> nextEdges;
     for (const auto& [_, prog] : programs_) {
-        for (const auto& op : prog.ops)
-            nextOps.push_back({prog.name, int64_t(op.id), op.path, int64_t(op.part), op.deviceId, op.backend,
-                               op.variant, op.inPlaceEligible});
+        for (size_t i = 0; i < prog.ops.size(); ++i) {
+            const auto& op = prog.ops[i];
+            const int64_t rows = op.part < prog.partRows.size() ? int64_t(prog.partRows[op.part]) : 0;
+            const OpTiming t = i < prog.opTimings.size() ? prog.opTimings[i] : OpTiming{};
+            nextOps.push_back({prog.name, int64_t(op.id), std::string(kindName(op.kind)), op.path, int64_t(op.part),
+                               rows, op.deviceId, op.backend, op.variant, t.startUs, t.endUs, t.durUs});
+        }
         for (const auto& e : prog.edges)
             nextEdges.push_back({prog.name, e.fromOp == UINT32_MAX ? int64_t{-1} : int64_t(e.fromOp), int64_t(e.toOp),
                                  e.resourceName, int64_t(e.part), int64_t(e.bytes), e.crossDomain});
@@ -1035,11 +1456,12 @@ void Runtime::rebuildState(Compiled::State& state) {
                 for (auto& d : devices_) d.executor->wait();
             };
             const auto serve = [this] { serveAll(); };
+            const auto findExec = [this](Transfer::DomainId dom) { return executorForDomain(dom); };
             for (const auto& res : state.resources) {
                 for (const auto& slot : res.slots) {
                     if (slot.autoRebalance && slot.ownerTable && slot.ownerTable->count() > 1)
                         rebalanceTable(*slot.ownerTable, placementRules, stageNames, state.name, *state.hostExecutor,
-                                       waitAll, serve);
+                                       waitAll, serve, findExec);
                 }
             }
         }
@@ -1063,6 +1485,10 @@ void Runtime::rebuildState(Compiled::State& state) {
             }
         }
 
+        state.totalParts = parts;
+        const bool hasExchange = std::ranges::any_of(state.resources, [](const BoundResource& r) {
+            return std::ranges::any_of(r.slots, [](const ResourceSlot& s) { return s.isExchange; });
+        });
         const auto isPartEmpty = [&](size_t part) {
             if (parts <= 1 || part == 0) return false;
             bool sawTable = false;
@@ -1078,14 +1504,16 @@ void Runtime::rebuildState(Compiled::State& state) {
         };
 
         std::map<SlotKey, size_t> slotIndexMap;
-        const auto ensureSlot = [&](const SlotKey& key, std::string slotName, Transfer::Versions* versions,
-                                    Data::Table* table, Data::Buffer* buffer, bool isUniform,
-                                    void (*syncHost)(void*, BackendExecutorAPI&), void (*markSynced)(void*),
-                                    void* ownerObject) -> size_t {
+        const auto ensureSlot = [&](const SlotKey& key, std::string slotName, std::string kind, std::string type,
+                                    Transfer::Versions* versions, Data::Table* table, Data::Buffer* buffer,
+                                    bool isUniform, void (*syncHost)(void*, BackendExecutorAPI&),
+                                    void (*markSynced)(void*), void* ownerObject) -> size_t {
             if (const auto it = slotIndexMap.find(key); it != slotIndexMap.end()) return it->second;
             const size_t idx = state.slots.size();
             state.slots.push_back({.key = key,
                                    .name = std::move(slotName),
+                                   .kind = std::move(kind),
+                                   .type = std::move(type),
                                    .versions = versions,
                                    .table = table,
                                    .buffer = buffer,
@@ -1193,11 +1621,10 @@ void Runtime::rebuildState(Compiled::State& state) {
             std::set<std::pair<uint64_t, std::string_view>> leafWrites;
 
             for (size_t part = 0; part < parts; ++part) {
+                if (usePlacement && !hasExchange && isPartEmpty(part)) continue;
                 std::string devId;
                 if (usePlacement) {
-                    devId = isPartEmpty(part)
-                                ? hostDevId
-                                : resolvePlacement(placementRules, leaf.fn->name, part, hostDevId, state.name);
+                    devId = resolvePlacement(placementRules, leaf.fn->name, part, hostDevId, state.name);
                 } else {
                     devId = lookupOption(opts.deviceByOp, leaf.path, leaf.fn->name, leaf.fn->opKey, part,
                                          opts.defaultDevice);
@@ -1261,9 +1688,10 @@ void Runtime::rebuildState(Compiled::State& state) {
                         resolved.edges.reserve(list.size());
                         resolved.edgeActualBytes.reserve(list.size());
                         for (uint32_t edgeId : list) {
-                            const size_t idx = ensureSlot({resolved.resourceId, arg.typeKey, size_t(edgeId)},
-                                                          resolved.resourceName, srcSlot->versions[edgeId], nullptr,
-                                                          nullptr, false, nullptr, nullptr, nullptr);
+                            const size_t idx =
+                                ensureSlot({resolved.resourceId, arg.typeKey, size_t(edgeId)}, resolved.resourceName,
+                                           "exchange", shortTypeName(arg.typeName), srcSlot->versions[edgeId], nullptr,
+                                           nullptr, false, nullptr, nullptr, nullptr);
                             resolved.edgeSlotIndices.push_back(idx);
                             resolved.edges.push_back(srcSlot->exchangeEdges[edgeId]);
                             resolved.edgeActualBytes.push_back(srcSlot->exchangeActualBytes[edgeId]);
@@ -1277,22 +1705,29 @@ void Runtime::rebuildState(Compiled::State& state) {
                                         leaf.path, arg.typeName);
                         resolved.allSlotIndices.reserve(totalParts);
                         resolved.allVersions.reserve(totalParts);
+                        const std::string slotKind =
+                            resolved.table ? "table" : (resolved.isUniform ? "uniform" : "buffer");
+                        const std::string slotType = formatSlotType(resolved.table, resolved.tableField, arg.typeName);
                         for (size_t p = 0; p < totalParts; ++p) {
                             Transfer::Versions* ver = resolved.table ? &resolved.table->field(resolved.tableField, p)
                                                                      : &resolved.buffer->part(p);
-                            const size_t idx = ensureSlot({resolved.resourceId, arg.typeKey, p}, resolved.resourceName,
-                                                          ver, resolved.table, resolved.buffer, resolved.isUniform,
-                                                          resolved.syncHost, resolved.markSynced, resolved.userObj);
+                            const size_t idx =
+                                ensureSlot({resolved.resourceId, arg.typeKey, p}, resolved.resourceName, slotKind,
+                                           slotType, ver, resolved.table, resolved.buffer, resolved.isUniform,
+                                           resolved.syncHost, resolved.markSynced, resolved.userObj);
                             resolved.allSlotIndices.push_back(idx);
                             resolved.allVersions.push_back(ver);
                         }
                         resolved.slotIndex = resolved.allSlotIndices.front();
                         leafAllReads.emplace(resolved.resourceId, arg.typeKey);
                     } else {
+                        const std::string slotKind =
+                            resolved.table ? "table" : (resolved.isUniform ? "uniform" : "buffer");
+                        const std::string slotType = formatSlotType(resolved.table, resolved.tableField, arg.typeName);
                         resolved.slotIndex =
                             ensureSlot({resolved.resourceId, arg.typeKey, resolved.resourcePart}, resolved.resourceName,
-                                       resolved.versions, resolved.table, resolved.buffer, resolved.isUniform,
-                                       resolved.syncHost, resolved.markSynced, resolved.userObj);
+                                       slotKind, slotType, resolved.versions, resolved.table, resolved.buffer,
+                                       resolved.isUniform, resolved.syncHost, resolved.markSynced, resolved.userObj);
                         if (arg.access != AccessMode::Read) {
                             if (!opWriteSlots.insert(resolved.slotIndex).second)
                                 throw Error("compile('{}'): op '{}' writes resource '{}' more than once", state.name,
@@ -1313,101 +1748,210 @@ void Runtime::rebuildState(Compiled::State& state) {
             }
         }
 
-        for (const auto& op : state.ops)
-            for (const auto& a : op.args)
-                if (a.desc.scope == Scope::Initial) state.slots[a.slotIndex].needsInitial = true;
+        std::vector<CompiledOp> rawOps = std::move(state.ops);
+        state.ops.clear();
+        state.opInfos.clear();
+        state.edges.clear();
+        state.schedDeps.clear();
+
+        for (const auto& op : rawOps) {
+            for (const auto& a : op.args) {
+                const auto mark = [&](size_t s) {
+                    if (a.desc.access == AccessMode::Read)
+                        state.slots[s].hasRead = true;
+                    else if (a.desc.access == AccessMode::Write)
+                        state.slots[s].hasWrite = true;
+                    else if (a.desc.access == AccessMode::ReadWrite)
+                        state.slots[s].hasRead = state.slots[s].hasWrite = true;
+                    else if (a.desc.access == AccessMode::Reduce)
+                        state.slots[s].hasReduce = true;
+                };
+                if (a.desc.scope == Scope::Incoming || a.desc.scope == Scope::Outgoing) {
+                    for (size_t es : a.edgeSlotIndices) mark(es);
+                } else if (a.desc.scope == Scope::All) {
+                    for (size_t ps : a.allSlotIndices) mark(ps);
+                } else {
+                    if (a.desc.scope == Scope::Initial) state.slots[a.slotIndex].needsInitial = true;
+                    mark(a.slotIndex);
+                }
+            }
+        }
+
+        // Вычисляем устройство финального писателя каждого слота за шаг (для межшаговых copy).
+        std::vector<std::string> finalWriterDev(state.slots.size());
+        for (const auto& op : rawOps) {
+            for (const auto& a : op.args) {
+                if (a.desc.scope == Scope::Outgoing && a.desc.access == AccessMode::Write) {
+                    for (size_t es : a.edgeSlotIndices) finalWriterDev[es] = op.info.deviceId;
+                } else if (a.desc.access != AccessMode::Read) {
+                    finalWriterDev[a.slotIndex] = op.info.deviceId;
+                }
+            }
+        }
 
         std::vector<std::optional<uint32_t>> lastWriter(state.slots.size());
+        std::vector<std::string> lastWriterDev = finalWriterDev;
         std::vector<bool> alwaysWritten(state.slots.size(), false);
         std::vector<ReduceOp> lastReduce(state.slots.size(), ReduceOp::None);
-        for (uint32_t opIdx = 0; opIdx < state.ops.size(); ++opIdx) {
-            auto& op = state.ops[opIdx];
+        std::vector<std::vector<uint32_t>> lastReaders(state.slots.size());
+        std::map<std::tuple<size_t, uint32_t, std::string>, uint32_t> copyCache;
+
+        const auto addSchedDep = [&](uint32_t to, uint32_t from) {
+            if (from == UINT32_MAX || from == to) return;
+            auto& deps = state.schedDeps[to];
+            if (std::ranges::find(deps, from) == deps.end()) deps.push_back(from);
+        };
+
+        for (auto& op : rawOps) {
+            struct DeferredRead {
+                size_t slot = 0;
+                uint32_t srcOp = UINT32_MAX;
+                std::string resName;
+                size_t part = 0;
+                uint64_t bytes = 0;
+                bool fromCopy = false;
+            };
+            std::vector<DeferredRead> reads;
+
+            const auto wireRead = [&](size_t s, bool fromInitial, std::string_view resName, size_t part,
+                                      uint64_t bytes) {
+                const uint32_t writer = (fromInitial || !lastWriter[s]) ? UINT32_MAX : *lastWriter[s];
+                const std::string& srcDev =
+                    fromInitial ? finalWriterDev[s] : (lastWriter[s] ? lastWriterDev[s] : finalWriterDev[s]);
+                if (!srcDev.empty() && srcDev != op.info.deviceId) {
+                    const auto key = std::tuple{s, writer, op.info.deviceId};
+                    uint32_t copyIdx = 0;
+                    if (const auto it = copyCache.find(key); it != copyCache.end()) {
+                        copyIdx = it->second;
+                        const uint32_t mergedEvery = std::gcd(state.ops[copyIdx].info.every, op.info.every);
+                        state.ops[copyIdx].info.every = mergedEvery;
+                        state.opInfos[copyIdx].every = mergedEvery;
+                    } else {
+                        copyIdx = uint32_t(state.ops.size());
+                        CompiledOp copyOp;
+                        copyOp.info = {.id = copyIdx,
+                                       .kind = OpKind::Copy,
+                                       .path = "copy/" + std::string(resName),
+                                       .deviceId = srcDev + " -> " + op.info.deviceId,
+                                       .backend = "transfer",
+                                       .variant = "copy",
+                                       .part = part,
+                                       .every = op.info.every};
+                        copyOp.executor = op.executor;
+                        copyOp.copySlot = s;
+                        copyOp.copyFromInitial = fromInitial;
+                        state.opInfos.push_back(copyOp.info);
+                        state.ops.push_back(std::move(copyOp));
+                        state.schedDeps.emplace_back();
+                        state.edges.push_back({.fromOp = writer,
+                                               .toOp = copyIdx,
+                                               .resourceName = std::string(resName),
+                                               .part = part,
+                                               .bytes = bytes,
+                                               .crossDomain = true});
+                        addSchedDep(copyIdx, writer);
+                        lastReaders[s].push_back(copyIdx);
+                        copyCache.emplace(key, copyIdx);
+                    }
+                    reads.push_back({s, copyIdx, std::string(resName), part, bytes, true});
+                } else {
+                    reads.push_back({s, writer, std::string(resName), part, bytes, false});
+                }
+            };
+
+            // 1. Вставляем необходимые `copy`-шаги до самого `run`-шага (топологический порядок!).
             for (auto& a : op.args) {
                 const size_t s = a.slotIndex;
                 const uint64_t bytes = argBytes(a);
-                if (a.desc.scope == Scope::Outgoing && a.desc.access == AccessMode::Write) {
-                    for (size_t es : a.edgeSlotIndices) {
-                        lastWriter[es] = opIdx;
-                        if (op.info.every == 1) alwaysWritten[es] = true;
-                    }
-                } else if (a.desc.scope == Scope::Incoming && a.desc.access == AccessMode::Read) {
-                    for (size_t es : a.edgeSlotIndices) {
-                        const uint32_t from = lastWriter[es] ? *lastWriter[es] : UINT32_MAX;
-                        const bool cross = from != UINT32_MAX && state.ops[from].info.deviceId != op.info.deviceId;
-                        state.edges.push_back({.fromOp = from,
-                                               .toOp = opIdx,
-                                               .resourceName = a.resourceName,
-                                               .part = op.info.part,
-                                               .bytes = bytes,
-                                               .crossDomain = cross});
-                    }
+                if (a.desc.scope == Scope::Incoming && a.desc.access == AccessMode::Read) {
+                    for (size_t es : a.edgeSlotIndices) wireRead(es, false, a.resourceName, op.info.part, bytes);
                 } else if (a.desc.scope == Scope::All && a.desc.access == AccessMode::Read) {
                     for (size_t p = 0; p < a.allSlotIndices.size(); ++p) {
                         const size_t ps = a.allSlotIndices[p];
                         if (!alwaysWritten[ps]) state.slots[ps].readBeforeWrite = true;
-                        const uint32_t from = lastWriter[ps] ? *lastWriter[ps] : UINT32_MAX;
-                        const bool cross = from != UINT32_MAX && state.ops[from].info.deviceId != op.info.deviceId;
-                        state.edges.push_back({.fromOp = from,
-                                               .toOp = opIdx,
-                                               .resourceName = a.resourceName,
-                                               .part = p,
-                                               .bytes = bytes,
-                                               .crossDomain = cross});
+                        wireRead(ps, false, a.resourceName, p, bytes);
                     }
                 } else if (a.desc.access == AccessMode::Read) {
                     if (a.desc.scope == Scope::Initial || !alwaysWritten[s]) state.slots[s].readBeforeWrite = true;
-                    const uint32_t from =
-                        (a.desc.scope == Scope::Initial || !lastWriter[s]) ? UINT32_MAX : *lastWriter[s];
-                    const bool cross = from != UINT32_MAX && state.ops[from].info.deviceId != op.info.deviceId;
-                    state.edges.push_back({.fromOp = from,
-                                           .toOp = opIdx,
-                                           .resourceName = a.resourceName,
-                                           .part = op.info.part,
-                                           .bytes = bytes,
-                                           .crossDomain = cross});
+                    wireRead(s, a.desc.scope == Scope::Initial, a.resourceName, op.info.part, bytes);
                 } else if (a.desc.access == AccessMode::ReadWrite) {
                     if (!alwaysWritten[s]) state.slots[s].readBeforeWrite = true;
-                    const uint32_t from = lastWriter[s] ? *lastWriter[s] : UINT32_MAX;
-                    const bool cross = from != UINT32_MAX && state.ops[from].info.deviceId != op.info.deviceId;
-                    state.edges.push_back({.fromOp = from,
-                                           .toOp = opIdx,
-                                           .resourceName = a.resourceName,
-                                           .part = op.info.part,
-                                           .bytes = bytes,
-                                           .crossDomain = cross});
-                    a.inPlaceEligible = opts.allowInPlace && !state.slots[s].needsInitial;
-                    if (a.inPlaceEligible) op.info.inPlaceEligible = state.opInfos[opIdx].inPlaceEligible = true;
-                    lastWriter[s] = opIdx;
-                    lastReduce[s] = ReduceOp::None;
-                    if (op.info.every == 1) alwaysWritten[s] = true;
+                    const std::string& srcDev = lastWriter[s] ? lastWriterDev[s] : finalWriterDev[s];
+                    const bool sameDev = srcDev.empty() || srcDev == op.info.deviceId;
+                    wireRead(s, false, a.resourceName, op.info.part, bytes);
+                    a.inPlaceEligible = opts.allowInPlace && !state.slots[s].needsInitial && sameDev;
+                    if (a.inPlaceEligible) op.info.inPlaceEligible = true;
                 } else if (a.desc.access == AccessMode::Reduce) {
                     if (lastReduce[s] != ReduceOp::None && lastReduce[s] != a.desc.reduce)
                         throw Error("compile('{}'): op '{}' mixes incompatible ReduceOps on '{}'", state.name,
                                     op.info.path, a.resourceName);
-                    if (lastWriter[s]) {
-                        const uint32_t from = *lastWriter[s];
-                        const bool cross = state.ops[from].info.deviceId != op.info.deviceId;
-                        state.edges.push_back({.fromOp = from,
-                                               .toOp = opIdx,
-                                               .resourceName = a.resourceName,
-                                               .part = op.info.part,
-                                               .bytes = bytes,
-                                               .crossDomain = cross});
-                    }
-                    lastWriter[s] = opIdx;
-                    lastReduce[s] = a.desc.reduce;
-                    if (op.info.every == 1) alwaysWritten[s] = true;
-                } else {
-                    lastWriter[s] = opIdx;
-                    lastReduce[s] = ReduceOp::None;
-                    if (op.info.every == 1) alwaysWritten[s] = true;
+                    if (lastWriter[s]) wireRead(s, false, a.resourceName, op.info.part, bytes);
                 }
             }
+
+            // 2. Регистрируем сам `run`-шаг и подключаем его рёбра и зависимости планировщика.
+            const uint32_t opIdx = uint32_t(state.ops.size());
+            op.info.id = opIdx;
+            state.opInfos.push_back(op.info);
+            state.ops.push_back(std::move(op));
+            state.schedDeps.emplace_back();
+            auto& placed = state.ops[opIdx];
+
+            for (const auto& r : reads) {
+                state.edges.push_back({.fromOp = r.srcOp,
+                                       .toOp = opIdx,
+                                       .resourceName = r.resName,
+                                       .part = r.part,
+                                       .bytes = r.bytes,
+                                       .crossDomain = false});
+                addSchedDep(opIdx, r.srcOp);
+                lastReaders[r.slot].push_back(opIdx);
+            }
+
+            for (const auto& a : placed.args) {
+                if (a.desc.scope == Scope::Outgoing && a.desc.access == AccessMode::Write) {
+                    for (size_t es : a.edgeSlotIndices) {
+                        if (lastWriter[es]) addSchedDep(opIdx, *lastWriter[es]);
+                        for (uint32_t rd : lastReaders[es]) addSchedDep(opIdx, rd);
+                        lastReaders[es].clear();
+                        lastWriter[es] = opIdx;
+                        lastWriterDev[es] = placed.info.deviceId;
+                        if (placed.info.every == 1) alwaysWritten[es] = true;
+                    }
+                } else if (a.desc.access != AccessMode::Read) {
+                    const size_t s = a.slotIndex;
+                    if (lastWriter[s]) addSchedDep(opIdx, *lastWriter[s]);
+                    for (uint32_t rd : lastReaders[s]) addSchedDep(opIdx, rd);
+                    lastReaders[s].clear();
+                    lastWriter[s] = opIdx;
+                    lastWriterDev[s] = placed.info.deviceId;
+                    lastReduce[s] = a.desc.access == AccessMode::Reduce ? a.desc.reduce : ReduceOp::None;
+                    if (placed.info.every == 1) alwaysWritten[s] = true;
+                }
+            }
+        }
+
+        // Вычисляем `feedsGpu` снизу вверх для приоритетного запуска GPU-веток.
+        const size_t totalOps = state.ops.size();
+        std::vector<std::vector<uint32_t>> succ(totalOps);
+        for (uint32_t i = 0; i < totalOps; ++i)
+            for (uint32_t dep : state.schedDeps[i]) succ[dep].push_back(i);
+        state.feedsGpu.assign(totalOps, false);
+        for (size_t i = totalOps; i-- > 0;) {
+            bool feeds = state.ops[i].info.kind == OpKind::Run && !state.ops[i].executor->isHost();
+            for (uint32_t child : succ[i])
+                if (state.feedsGpu[child]) feeds = true;
+            state.feedsGpu[i] = feeds;
         }
 
         state.usedRuntimePlacement = usePlacement;
         state.placementStamp = placementStamp;
         state.compiledRevision = topologyRevision_;
+        state.allHost = std::ranges::all_of(state.ops, [](const CompiledOp& op) {
+            return op.info.kind == OpKind::Run && op.executor && op.executor->isHost();
+        });
+        state.needInitialTimings = true;
+        state.lastGpuTimingAt = {};
         partRows = state.collectPartRows(parts);
     }
 
@@ -1417,10 +1961,14 @@ void Runtime::rebuildState(Compiled::State& state) {
                                 .parts = parts,
                                 .explicitPlacement = state.explicitPlacement,
                                 .stepCount = state.stepCount,
+                                .inPlaceReuses = state.inPlaceReuses,
+                                .cowFallbacks = state.cowFallbacks,
+                                .crossDomainCopies = state.crossDomainCopies,
                                 .stages = state.stageSupport,
                                 .ops = state.opInfos,
                                 .edges = state.edges,
-                                .partRows = std::move(partRows)});
+                                .partRows = std::move(partRows),
+                                .data = state.collectDataInfo()});
     }
 }
 

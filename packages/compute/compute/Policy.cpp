@@ -17,17 +17,21 @@ std::vector<std::string> collectStageNames(const ProgramSnapshot& prog) {
 
 void ManualPolicy::tick(const PolicyInput& in, PlacementTable&, PolicyOutput& out) {
     out.wantDetailedTimings = false;
-    out.model.clear();
-    out.functions.clear();
-    out.functions.reserve(in.programs.size());
+    out.programs.clear();
+    out.programs.reserve(in.programs.size());
     for (const auto& prog : in.programs) {
-        out.functions.push_back({.program = prog.name,
-                                 .phase = prog.explicitPlacement ? "explicit" : "manual",
-                                 .predictedUs = 0.0,
-                                 .actualUs = prog.lastStepUs,
-                                 .hz = prog.hz,
-                                 .replans = 0});
+        out.programs.push_back({.program = prog.name,
+                                .phase = prog.explicitPlacement ? "explicit" : "manual",
+                                .predictedUs = 0.0,
+                                .actualUs = prog.lastStepUs,
+                                .hz = prog.hz,
+                                .replans = 0});
     }
+}
+
+void HeftPolicy::reset() {
+    entries_.clear();
+    publishModelOnOwner({});
 }
 
 void HeftPolicy::tick(const PolicyInput& in, PlacementTable& placement, PolicyOutput& out) {
@@ -92,24 +96,24 @@ void HeftPolicy::replanActivePrograms(const PolicyInput& in, PlacementTable& pla
     }
 }
 
-void HeftPolicy::collectOutput(const PolicyInput& in, PolicyOutput& out) const {
+void HeftPolicy::collectOutput(const PolicyInput& in, PolicyOutput& out) {
     out.wantDetailedTimings = false;
-    out.functions.clear();
-    out.model.clear();
-    out.functions.reserve(in.programs.size());
+    out.programs.clear();
+    out.programs.reserve(in.programs.size());
+    std::vector<ModelRow> nextModel;
     for (const auto& prog : in.programs) {
         if (prog.explicitPlacement) {
-            out.functions.push_back({.program = prog.name,
-                                     .phase = "explicit",
-                                     .predictedUs = 0.0,
-                                     .actualUs = prog.lastStepUs,
-                                     .hz = prog.hz,
-                                     .replans = 0});
+            out.programs.push_back({.program = prog.name,
+                                    .phase = "explicit",
+                                    .predictedUs = 0.0,
+                                    .actualUs = prog.lastStepUs,
+                                    .hz = prog.hz,
+                                    .replans = 0});
             continue;
         }
         const auto& entry = entries_.at(prog.name);
         out.wantDetailedTimings |= entry.heft.wantsFreshTimings();
-        out.functions.push_back(
+        out.programs.push_back(
             {.program = prog.name,
              .phase = entry.heft.phase(),
              .predictedUs = entry.heft.predictedUs(),
@@ -117,7 +121,7 @@ void HeftPolicy::collectOutput(const PolicyInput& in, PolicyOutput& out) const {
              .hz = prog.hz,
              .replans = entry.heft.replans()});
         for (const auto& st : entry.heft.costSnapshot()) {
-            out.model.push_back({.program = prog.name,
+            nextModel.push_back({.program = prog.name,
                                  .stage = st.stage,
                                  .device = st.device,
                                  .rows = static_cast<int64_t>(st.rows),
@@ -125,6 +129,15 @@ void HeftPolicy::collectOutput(const PolicyInput& in, PolicyOutput& out) const {
                                  .samples = static_cast<int64_t>(st.samples)});
         }
     }
+    publishModelOnOwner(std::move(nextModel));
+}
+
+void HeftPolicy::publishModelOnOwner(std::vector<ModelRow> next) {
+    if (next == ownerModel_) return;
+    ownerModel_ = std::move(next);
+    ++ownerModelStamp_;
+    auto* snap = new ModelSnapshot{.rows = ownerModel_, .stamp = ownerModelStamp_};
+    delete pendingModel_.exchange(snap, std::memory_order_acq_rel);
 }
 
 } // namespace Compute

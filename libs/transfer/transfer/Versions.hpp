@@ -61,6 +61,10 @@ public:
     Completion whenWritable(DomainAPI& domain);
     /// Статистика пула писателя в домене `domain`.
     PoolStats poolStats(DomainAPI& domain) const;
+    /// Суммарная статистика пулов (писатели и реплики) по всем доменам.
+    PoolStats totalPoolStats() const;
+    PoolLimits limits() const noexcept { return limits_; }
+    void setLimits(PoolLimits limits);
 
     /// Новая раскладка следующих версий (ёмкость, колонки); прежние версии живут в своей.
     void relayout(Layout layout);

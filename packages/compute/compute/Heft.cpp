@@ -151,6 +151,37 @@ void insertSlot(std::vector<std::pair<double, double>>& busy, double start, doub
     busy.insert(it, {start, end});
 }
 
+ProgramSnapshot computeOnlySnapshot(const ProgramSnapshot& prog) {
+    const bool hasCopy = std::ranges::any_of(prog.ops, [](const OpInfo& op) { return op.kind == OpKind::Copy; });
+    if (!hasCopy) return prog;
+    ProgramSnapshot out = prog;
+    out.ops.clear();
+    out.opTimings.clear();
+    out.edges.clear();
+    std::vector<uint32_t> oldToNew(prog.ops.size(), UINT32_MAX);
+    std::vector<uint32_t> copySrc(prog.ops.size(), UINT32_MAX);
+    for (const auto& e : prog.edges)
+        if (e.toOp < prog.ops.size() && prog.ops[e.toOp].kind == OpKind::Copy) copySrc[e.toOp] = e.fromOp;
+    for (size_t i = 0; i < prog.ops.size(); ++i) {
+        if (prog.ops[i].kind != OpKind::Run) continue;
+        oldToNew[i] = uint32_t(out.ops.size());
+        auto op = prog.ops[i];
+        op.id = oldToNew[i];
+        out.ops.push_back(std::move(op));
+        if (i < prog.opTimings.size()) out.opTimings.push_back(prog.opTimings[i]);
+    }
+    for (const auto& e : prog.edges) {
+        if (e.toOp >= prog.ops.size() || prog.ops[e.toOp].kind != OpKind::Run) continue;
+        uint32_t from = e.fromOp;
+        if (from < prog.ops.size() && prog.ops[from].kind == OpKind::Copy) from = copySrc[from];
+        auto edge = e;
+        edge.fromOp = (from < oldToNew.size()) ? oldToNew[from] : UINT32_MAX;
+        edge.toOp = oldToNew[e.toOp];
+        out.edges.push_back(std::move(edge));
+    }
+    return out;
+}
+
 } // namespace
 
 void CostModel::clear() {
@@ -446,8 +477,9 @@ void HeftProgramState::applyPlan(const ProgramSnapshot& prog, std::span<const st
     }
 }
 
-void HeftProgramState::observe(const ProgramSnapshot& prog, std::span<const std::string> devices,
+void HeftProgramState::observe(const ProgramSnapshot& rawProg, std::span<const std::string> devices,
                                PlacementTable& placement) {
+    const ProgramSnapshot prog = computeOnlySnapshot(rawProg);
     if (devices.empty() || prog.ops.empty()) return;
     if (devices.size() != lastDevices_.size() || !std::equal(devices.begin(), devices.end(), lastDevices_.begin())) {
         lastDevices_.assign(devices.begin(), devices.end());
@@ -486,11 +518,13 @@ void HeftProgramState::observe(const ProgramSnapshot& prog, std::span<const std:
             skipNextSample_ = false;
             return;
         }
-        if (prog.opTimingsUs.size() == prog.ops.size()) {
+        const bool freshTimings = prog.opTimings.size() == prog.ops.size() &&
+                                  (prog.opTimingsStep == 0 || prog.opTimingsStep == prog.stepCount);
+        if (freshTimings) {
             for (size_t i = 0; i < prog.ops.size(); ++i) {
                 const auto& op = prog.ops[i];
                 const size_t rows = op.part < prog.partRows.size() ? prog.partRows[op.part] : 1;
-                costModel_.recordStage(op.stageName, op.deviceId, rows, prog.opTimingsUs[i]);
+                costModel_.recordStage(op.stageName, op.deviceId, rows, prog.opTimings[i].durUs);
             }
             ++probeSamples_;
         }
@@ -510,11 +544,11 @@ void HeftProgramState::observe(const ProgramSnapshot& prog, std::span<const std:
     }
 
     if (!newStep) return;
-    if (prog.opTimingsUs.size() == prog.ops.size()) {
+    if (prog.opTimings.size() == prog.ops.size() && (prog.opTimingsStep == 0 || prog.opTimingsStep == prog.stepCount)) {
         for (size_t i = 0; i < prog.ops.size(); ++i) {
             const auto& op = prog.ops[i];
             const size_t rows = op.part < prog.partRows.size() ? prog.partRows[op.part] : 1;
-            costModel_.recordStage(op.stageName, op.deviceId, rows, prog.opTimingsUs[i]);
+            costModel_.recordStage(op.stageName, op.deviceId, rows, prog.opTimings[i].durUs);
         }
     }
     ++stepsSincePlan_;
@@ -522,8 +556,9 @@ void HeftProgramState::observe(const ProgramSnapshot& prog, std::span<const std:
     if (stepsSincePlan_ >= replanInterval || forceReplan_) applyPlan(prog, devices, placement);
 }
 
-void HeftProgramState::replanIfReady(const ProgramSnapshot& prog, std::span<const std::string> devices,
+void HeftProgramState::replanIfReady(const ProgramSnapshot& rawProg, std::span<const std::string> devices,
                                      PlacementTable& placement) {
+    const ProgramSnapshot prog = computeOnlySnapshot(rawProg);
     if (phase_ == "active" && !devices.empty() && !prog.ops.empty()) applyPlan(prog, devices, placement);
 }
 

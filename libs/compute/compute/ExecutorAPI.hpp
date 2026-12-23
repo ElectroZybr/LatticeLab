@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include <data/Schema.hpp>
 #include <transfer/Domain.hpp>
@@ -53,6 +54,14 @@ struct ExecArg {
     std::span<const EdgeBinding> edgeBindings;
 };
 
+/// Диапазон исполнения одной операции на аппаратном таймере бэкенда (от начала пачки, мкс).
+struct OpTimingSpan {
+    uint32_t opId = 0;
+    double startUs = 0.0;
+    double endUs = 0.0;
+    double durUs = 0.0;
+};
+
 /// Открытый интерфейс исполнителя одного устройства (CPU, WGPU, CUDA, HIP, удалённая нода).
 class BackendExecutorAPI {
 public:
@@ -62,8 +71,14 @@ public:
     virtual Transfer::DomainAPI& memory() noexcept = 0;
     virtual bool isHost() const noexcept { return false; }
     virtual uint64_t capsMask() const noexcept { return 0; }
-    virtual void serve() { memory().serve(); }
+    virtual void serve() {}
     virtual void wait() {}
+    virtual bool supportsHardwareTimings() const noexcept { return false; }
+    virtual void beginTimingBatch() {}
+    virtual void setNextOpTiming(uint32_t /*opId*/, bool /*enabled*/) {}
+    virtual std::vector<OpTimingSpan> readTimingBatch() { return {}; }
+    virtual std::span<const std::byte> mapRead(const Transfer::ReadLease&) const { return {}; }
+    virtual std::span<std::byte> mapWrite(Transfer::WriteLease&) const { return {}; }
     virtual void writeBytes(Transfer::WriteLease& dst, std::span<const std::byte> src) = 0;
     virtual void readBytes(const Transfer::ReadLease& src, std::span<std::byte> dst) = 0;
     /// Поэлементная редукция `dst[i] = op(dst[i], src[i])` на `dataBytes` байтах (кросс-устройственное сведение).

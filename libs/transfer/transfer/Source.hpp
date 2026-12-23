@@ -35,6 +35,7 @@ public:
     Completion whenWritable() const;
     PoolStats poolStats() const;
     std::size_t bufferCapacity() const override;
+    void setBufferCapacityHint(std::size_t buffers);
     Subscription subscribe(std::function<void()> changed) override;
     void close();
     bool isClosed() const override;

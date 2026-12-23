@@ -52,15 +52,20 @@ inline std::vector<std::vector<float>> readFloatSnapshot(Data::Table& table, Run
                 result.emplace_back();
                 continue;
             }
-            auto d = v.read(*latest, host);
-            while (d.completion().status() == Transfer::Completion::Status::Pending) {
-                rt.serveAll();
-                host.serve();
-            }
-            d.completion().requireReady();
             const size_t dataBytes = schema.header();
             std::vector<float> floats(dataBytes / sizeof(float));
-            hostExec.readBytes(d.read(), std::as_writable_bytes(std::span{floats}));
+            if (auto* srcExec = rt.executorForDomain(latest->domain())) {
+                srcExec->wait();
+                srcExec->readBytes(latest->read(), std::as_writable_bytes(std::span{floats}));
+            } else {
+                auto d = v.read(*latest, host);
+                while (d.completion().status() == Transfer::Completion::Status::Pending) {
+                    rt.serveAll();
+                    host.serve();
+                }
+                d.completion().requireReady();
+                hostExec.readBytes(d.read(), std::as_writable_bytes(std::span{floats}));
+            }
             // Обнуляем неинициализированный хвост `[total, capacity)`, чтобы случайные NaN не ломали сравнение.
             const size_t cap = schema.capacity;
             const size_t cols = schema.columns.size();

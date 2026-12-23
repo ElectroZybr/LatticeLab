@@ -152,7 +152,8 @@ TEST(ClassicMD_stepRunsThroughTheProgram, Lattice::Fixture) {
     world.setDt(0.01f);
     world.step();
     REQUIRE((world.all<Pos>()[0].y > 0.0f), "the step moved the atom");
-    REQUIRE((world.runtime.planTables().opsSize() == 5), "five ops over one part without LJ");
+    REQUIRE((world.runtime.planTables().opsSize() == 3),
+            "three active ops (predict, walls, correct) over one part without LJ");
     auto& publication = world.particles;
     const auto pos = world.atoms.parts().id<Pos>();
     REQUIRE((publication.fields() == std::vector{pos, world.atoms.parts().id<ClassicMD::DataId>()}),

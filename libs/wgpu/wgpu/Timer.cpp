@@ -1,5 +1,6 @@
 #include "Timer.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 #include <lattice-tools/Exception.hpp>
@@ -91,12 +92,27 @@ std::vector<Timer::Interval> Timer::read() {
         commands.submit();
         const auto bytes = device_.readBuffer(*resolved_, 0, uint64_t(used) * 16);
         const double period = device_.timestampPeriod();
+        uint64_t minTick = UINT64_MAX;
+        for (uint32_t i = 0; i < used; ++i) {
+            uint64_t ticks[2];
+            std::memcpy(ticks, bytes.data() + i * 16, 16);
+            minTick = std::min(minTick, ticks[0]);
+        }
         for (uint32_t i = 0; i < used; ++i) {
             uint64_t ticks[2];
             std::memcpy(ticks, bytes.data() + i * 16, 16);
             // Timestamps of one pass can come out of order on some drivers: no negatives.
             const double nanoseconds = ticks[1] > ticks[0] ? double(ticks[1] - ticks[0]) * period : 0.0;
+            const double s = ticks[0] >= minTick ? double(ticks[0] - minTick) * period : 0.0;
+            const double e = ticks[1] >= minTick ? double(ticks[1] - minTick) * period : s;
             auto& interval = intervals_[owners_[i]];
+            if (interval.count == 0) {
+                interval.startNs = s;
+                interval.endNs = std::max(s, e);
+            } else {
+                interval.startNs = std::min(interval.startNs, s);
+                interval.endNs = std::max(interval.endNs, e);
+            }
             interval.nanoseconds += nanoseconds;
             ++interval.count;
         }

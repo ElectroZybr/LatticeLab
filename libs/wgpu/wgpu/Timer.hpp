@@ -41,6 +41,8 @@ public:
     struct Interval {
         std::string name;
         double nanoseconds = 0; // sum over the measured intervals
+        double startNs = 0;     // earliest begin timestamp relative to the batch's first tick
+        double endNs = 0;       // latest end timestamp relative to the batch's first tick
         uint64_t count = 0;     // measured intervals
         uint64_t skipped = 0;   // not measured: the timer was full
     };

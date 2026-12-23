@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <cstring>
 #include <limits>
 #include <unordered_map>
@@ -127,6 +128,10 @@ struct WgpuExecutor::State {
     uint32_t ringSlots = 256;
     uint32_t ringCursor = 0;
     uint32_t ringBatchUsed = 0;
+    std::unique_ptr<::Wgpu::Timer> timer;
+    bool timingBatchActive = false;
+    bool timingCurrentOp = false;
+    uint32_t currentOpId = 0;
 };
 
 WgpuExecutor::WgpuExecutor(Machine::GpuDevice& device) : WgpuExecutor(device.device(), device.memory()) {}
@@ -139,19 +144,55 @@ WgpuExecutor::WgpuExecutor(::Wgpu::Device& device, Transfer::DomainAPI& memory)
         device_, ::Wgpu::BufferDesc{.size = size_t(uniformAlignment_) * state_->ringSlots,
                                     .usage = ::Wgpu::BufferUsage::Uniform | ::Wgpu::BufferUsage::CopyDestination,
                                     .label = "Compute/uniform-ring"});
+    if (device_.has(::Wgpu::Feature::Timestamps))
+        state_->timer = std::make_unique<::Wgpu::Timer>(device_, 1024, "Compute/timer");
 }
 
-WgpuExecutor::~WgpuExecutor() { state_.reset(); }
-
-void WgpuExecutor::serve() {
-    device_.serve();
-    memory_.serve();
+WgpuExecutor::~WgpuExecutor() {
+    if (state_) device_.wait();
+    state_.reset();
 }
+
+void WgpuExecutor::serve() {}
 
 void WgpuExecutor::wait() {
     device_.wait();
-    device_.serve();
-    memory_.serve();
+    if (state_ && state_->ringBatchUsed == 0) state_->ringCursor = 0;
+}
+
+bool WgpuExecutor::supportsHardwareTimings() const noexcept {
+    return state_ && state_->timer && state_->timer->available();
+}
+
+void WgpuExecutor::beginTimingBatch() {
+    if (!supportsHardwareTimings()) return;
+    state_->timingBatchActive = true;
+    state_->timingCurrentOp = false;
+}
+
+void WgpuExecutor::setNextOpTiming(uint32_t opId, bool enabled) {
+    if (!state_) return;
+    state_->currentOpId = opId;
+    state_->timingCurrentOp = enabled && state_->timingBatchActive;
+}
+
+std::vector<OpTimingSpan> WgpuExecutor::readTimingBatch() {
+    std::vector<OpTimingSpan> out;
+    if (!state_ || !state_->timingBatchActive) return out;
+    state_->timingBatchActive = false;
+    state_->timingCurrentOp = false;
+    if (!state_->timer || !state_->timer->available()) return out;
+    const auto intervals = state_->timer->read();
+    out.reserve(intervals.size());
+    for (const auto& iv : intervals) {
+        if (iv.count == 0) continue;
+        uint32_t id = 0;
+        const auto [ptr, ec] = std::from_chars(iv.name.data(), iv.name.data() + iv.name.size(), id);
+        if (ec != std::errc{} || ptr != iv.name.data() + iv.name.size()) continue;
+        out.push_back(
+            {.opId = id, .startUs = iv.startNs * 1e-3, .endUs = iv.endNs * 1e-3, .durUs = iv.nanoseconds * 1e-3});
+    }
+    return out;
 }
 
 void WgpuExecutor::writeBytes(Transfer::WriteLease& dst, std::span<const std::byte> src) {
@@ -168,8 +209,18 @@ void WgpuExecutor::writeBytes(Transfer::WriteLease& dst, std::span<const std::by
     device_.writeBuffer(buf, 0, padded);
 }
 
-void WgpuExecutor::readBytes(const Transfer::ReadLease&, std::span<std::byte>) {
-    throw Error("WgpuExecutor::readBytes: direct host read from GPU buffer requires a host device");
+void WgpuExecutor::readBytes(const Transfer::ReadLease& src, std::span<std::byte> dst) {
+    if (dst.empty()) return;
+    auto& buf = const_cast<::Wgpu::Buffer&>(Transfer::Wgpu::buffer(src));
+    const size_t aligned = (dst.size() + 3u) & ~size_t{3u};
+    if (aligned > buf.size()) throw Error("readBytes {} bytes exceeds GPU buffer size {}", aligned, buf.size());
+    if (aligned == dst.size()) {
+        device_.readBuffer(buf, 0, dst);
+        return;
+    }
+    std::vector<std::byte> padded(aligned);
+    device_.readBuffer(buf, 0, padded);
+    std::memcpy(dst.data(), padded.data(), dst.size());
 }
 
 void WgpuExecutor::warmup(const ImplEntry& impl, std::string_view /*opPath*/) {
@@ -185,7 +236,7 @@ WgpuExecutor::RingSlice WgpuExecutor::writeRingUniform(::Wgpu::CommandList& comm
         throw Error("inline uniform of {} bytes exceeds ring slot size {}", data.size(), uniformAlignment_);
     if (state_->ringCursor >= state_->ringSlots) {
         if (state_->ringBatchUsed == 0) {
-            device_.wait();
+            wait();
             state_->ringCursor = 0;
         } else {
             // Текущий CommandList ещё не отправлен: нельзя перезаписывать его слоты — растим кольцо.
@@ -289,7 +340,12 @@ void WgpuExecutor::dispatch(CachedPipeline& cached, ::Wgpu::CommandList& command
         for (const auto& b : bindSpan) cached.natives.push_back(b.buffer->native());
     }
 
-    ::Wgpu::ComputePass pass{commands, cached.shaderDesc.label};
+    ::Wgpu::Timer* activeTimer =
+        (state_->timingBatchActive && state_->timingCurrentOp && state_->timer && state_->timer->available())
+            ? state_->timer.get()
+            : nullptr;
+    const std::string passLabel = activeTimer ? std::to_string(state_->currentOpId) : cached.shaderDesc.label;
+    ::Wgpu::ComputePass pass{commands, passLabel, activeTimer};
     pass.setPipeline(*cached.pipeline);
     pass.setBindings(0, *cached.bindingSet, offSpan);
     pass.dispatchCovering(count, cached.workgroup);
@@ -314,15 +370,8 @@ Transfer::Completion WgpuExecutor::reduceBuffer(ReduceOp op, const Transfer::Rea
     const uint32_t opCode = op == ReduceOp::Sum ? kOpSum : (op == ReduceOp::Min ? kOpMin : kOpMax);
     pass.dispatch(kReduceF32Shader, count, dstBuf, srcBuf, ReduceInfo{uint32_t(count), opCode, 0u, 0u});
 
-    auto source = std::make_shared<Async::CompletionSource>();
     commands.submit();
-    device_.onSubmittedWorkDone([source](std::exception_ptr error) {
-        if (error)
-            source->fail(std::move(error));
-        else
-            source->succeed();
-    });
-    return source->completion();
+    return {};
 }
 
 Transfer::Completion WgpuExecutor::execute(const ImplEntry& impl, std::string_view /*opPath*/, size_t part,
@@ -458,15 +507,8 @@ Transfer::Completion WgpuExecutor::execute(const ImplEntry& impl, std::string_vi
         device_.writeBuffer(dstBuf, a.dataBytes, std::as_bytes(std::span{&hdr, 1}));
     }
 
-    auto source = std::make_shared<Async::CompletionSource>();
     commands.submit();
-    device_.onSubmittedWorkDone([source](std::exception_ptr error) {
-        if (error)
-            source->fail(std::move(error));
-        else
-            source->succeed();
-    });
-    return source->completion();
+    return {};
 }
 
 } // namespace Compute

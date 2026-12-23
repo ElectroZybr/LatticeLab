@@ -31,6 +31,8 @@ public:
     std::optional<WriteLease> acquire();
     Completion available() const; // level-triggered hint; acquire may race another writer
     PoolStats stats() const;
+    PoolLimits limits() const;
+    void setLimits(PoolLimits limits);
     void close();
     Layout layout() const;
     bool owns(const WriteLease& write) const;

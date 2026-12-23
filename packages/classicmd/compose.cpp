@@ -8,6 +8,7 @@
 #include <classicmd/FillRegion.hpp>
 #include <classicmd/Simulation.hpp>
 #include <compute/ComputeAPI.hpp>
+#include <data-cpu/TableView.hpp>
 #include <data/Publication.hpp>
 #include <forcefields-cpu/Register.hpp>
 #include <forcefields-wgpu/Register.hpp>
@@ -67,22 +68,27 @@ void composeSpace(Lattice::NodeBuild& root, Boundaries::Domain*& outSpace, Class
     auto space = spaceBranch.construct<Boundaries::Domain, Geometry::ShapeSourceAPI>().share();
     outSpace = space.get();
     space.param("shape", &Boundaries::Domain::shape)
-        .setter([](Boundaries::Domain& self, const std::string& text) -> Lattice::ParamResult {
+        .setter([sim, simAlive](Boundaries::Domain& self, const std::string& text) -> Lattice::ParamResult {
+            const auto wasPeriodic = self.space().periodic();
             auto r = self.setShapeText(text);
             if (!r)
                 return Lattice::reject(Lattice::ParamError::Invalid, r.error().message, r.error().begin, r.error().end,
                                        std::move(r.error().expected));
+            if (self.space().periodic() != wasPeriodic && !simAlive.expired()) sim->rebuildProgram();
             return {};
         });
 
     auto laws = spaceBranch.emplace<Boundaries::WallLaws, Compute::FlowSourceAPI>("laws", space);
-    laws.onRetire([sim, simAlive = std::move(simAlive)](Boundaries::WallLaws&) {
+    laws.onRetire([sim, simAlive](Boundaries::WallLaws&) {
         if (!simAlive.expired()) sim->clearProgram();
     });
     laws.param("law", &Boundaries::WallLaws::law)
-        .setter([](Boundaries::WallLaws& self, const std::string& v) -> Lattice::ParamResult {
+        .setter([sim, simAlive](Boundaries::WallLaws& self, const std::string& v) -> Lattice::ParamResult {
+            const std::string prev = self.law;
             auto r = self.setLaw(v);
-            return r ? Lattice::ParamResult{} : Lattice::reject(Lattice::ParamError::Invalid, r.error());
+            if (!r) return Lattice::reject(Lattice::ParamError::Invalid, r.error());
+            if (self.law != prev && !simAlive.expired()) sim->rebuildProgram();
+            return {};
         })
         .choices(
             {Boundaries::WallLaws::LawNames[0], Boundaries::WallLaws::LawNames[1], Boundaries::WallLaws::LawNames[2]});
@@ -113,9 +119,8 @@ void composeSpace(Lattice::NodeBuild& root, Boundaries::Domain*& outSpace, Class
         .range(1.0f, 12.0f);
 }
 
-void composeStep(Lattice::NodeBuild& root, ClassicMD::Simulation* sim, std::weak_ptr<int> simAlive) {
-    auto step = root.branch("step");
-    auto interactions = step.branch("interactions");
+void composeForcesAndIntegrator(Lattice::NodeBuild& root, ClassicMD::Simulation* sim, std::weak_ptr<int> simAlive) {
+    auto interactions = root.branch("interactions");
     auto lj = interactions.emplace<ForceFields::LennardJonesForce, Compute::FlowSourceAPI>("lj");
     lj.onRetire([sim, simAlive = std::move(simAlive)](ForceFields::LennardJonesForce&) {
         if (!simAlive.expired()) sim->clearProgram();
@@ -138,7 +143,7 @@ void composeStep(Lattice::NodeBuild& root, ClassicMD::Simulation* sim, std::weak
             return {};
         })
         .range(1e-3f, 30.0f);
-    step.addSlot<ParticleDynamics::IntegratorAPI>("integrator");
+    root.addSlot<ParticleDynamics::IntegratorAPI>("integrator");
 }
 
 } // namespace
@@ -154,8 +159,15 @@ extern "C" void compose(Lattice::NodeBuild root) {
     registerKernels(*compute);
 
     auto atoms = root.emplace<ClassicMD::Atoms>("atoms", Data::Table::Shape{.parts = PartSlots, .capacity = AtomCount});
-    atoms.onRetire([](ClassicMD::Atoms& self) { self.parts().close(); });
-    atoms.readyToDestroy([](const ClassicMD::Atoms& self) { return self.parts().idle(); });
+    auto atomsView = std::make_shared<Data::Cpu::TableView>(atoms->parts(), host->memory());
+    atoms.table("rows", atomsView);
+    atoms.onMaintain([atomsView](ClassicMD::Atoms&) { atomsView->trim(); });
+    atoms.onRetire([atomsView](ClassicMD::Atoms& self) {
+        atomsView->close();
+        self.parts().close();
+    });
+    atoms.readyToDestroy(
+        [atomsView](const ClassicMD::Atoms& self) { return atomsView->idle() && self.parts().idle(); });
 
     auto sim = root.construct<ClassicMD::Simulation, Data::PublishedSource>(compute, host->memory(),
                                                                             std::string(root.name()) + "/step", *atoms)
@@ -164,7 +176,7 @@ extern "C" void compose(Lattice::NodeBuild root) {
     composeSpace(root, space, sim.get(), sim->aliveToken());
     ClassicMD::fillRegion(*atoms, host->memory(), *space, AtomCount, 0.05f, 1.0f, 0.2f, 1, /*activeParts=*/1);
     sim->publication().publish();
-    composeStep(root, sim.get(), sim->aliveToken());
+    composeForcesAndIntegrator(root, sim.get(), sim->aliveToken());
     sim.service(&ClassicMD::Simulation::run, &ClassicMD::Simulation::requestStop);
     sim.onRetire(&ClassicMD::Simulation::close);
     sim.readyToDestroy(&ClassicMD::Simulation::idle);
@@ -201,7 +213,5 @@ extern "C" void configure(Lattice::NodeConfigure root) {
         sim->clearProgram();
         return;
     }
-    Compute::Flow body("interactions");
-    for (auto* contribution : root.collect<Compute::FlowSourceAPI>()) body.add(contribution->flow());
-    sim->setProgram(integrators.front()->buildStep(body), integrators.front(), atomsList.front()->parts());
+    sim->configure(integrators.front(), &atomsList.front()->parts(), root.collect<Compute::FlowSourceAPI>());
 }

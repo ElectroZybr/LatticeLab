@@ -2,6 +2,7 @@
 #include <data/Buffer.hpp>
 #include <data/Exchange.hpp>
 #include <data-cpu/Cpu.hpp>
+#include <data-cpu/TableView.hpp>
 #include <data/Input.hpp>
 #include <data/Publication.hpp>
 #include <data/Table.hpp>
@@ -442,5 +443,75 @@ TEST(Data_exchange_sendlists_and_field_gather_append, Lattice::Fixture) {
     exElem.close();
     exPos.close();
     lists.close();
+    table.close();
+}
+
+TEST(Data_tableViewReadsMultiPartAndRemoteDomain, Lattice::Fixture) {
+    Inline executor;
+    Transfer::Cpu::Domain host{{1}, executor};
+    Transfer::Cpu::Domain remote{{2}, executor};
+
+    Data::Table table{{.parts = 2, .capacity = 64}};
+    table.add<Pos>({.buffers = 4});
+    table.add<Mass>({.buffers = 4});
+    table.setRows(0, 3);
+    table.setRows(1, 2);
+
+    // Part 0 lives on host; part 1 lives in a second domain (exercises lazy non-blocking FieldInput delivery).
+    {
+        auto wp = table.field<Pos>(0).write(host);
+        auto vp = Data::Cpu::write<Pos>(*wp, 3);
+        auto wm = table.field<Mass>(0).write(host);
+        auto vm = Data::Cpu::write<Mass>(*wm, 3);
+        for (size_t i = 0; i < 3; ++i) {
+            vp.column<Pos::X>()[i] = float(i + 1);
+            vp.column<Pos::Y>()[i] = float(i + 10);
+            vp.column<Pos::Z>()[i] = 0.0f;
+            vm.column()[i] = float(i + 100);
+        }
+        table.field<Pos>(0).publish(std::move(*wp));
+        table.field<Mass>(0).publish(std::move(*wm));
+    }
+    {
+        auto wp = table.field<Pos>(1).write(remote);
+        auto vp = Data::Cpu::write<Pos>(*wp, 2);
+        auto wm = table.field<Mass>(1).write(remote);
+        auto vm = Data::Cpu::write<Mass>(*wm, 2);
+        for (size_t i = 0; i < 2; ++i) {
+            vp.column<Pos::X>()[i] = float(i + 20);
+            vp.column<Pos::Y>()[i] = float(i + 30);
+            vp.column<Pos::Z>()[i] = 0.0f;
+            vm.column()[i] = float(i + 200);
+        }
+        table.field<Pos>(1).publish(std::move(*wp));
+        table.field<Mass>(1).publish(std::move(*wm));
+    }
+
+    Data::Cpu::TableView view{table, host};
+    // First probe triggers lazy FieldInput for remote part 1; inline executor delivers synchronously.
+    REQUIRE(view.columns() == 5, "part + x, y, z + Mass");
+    REQUIRE(view.column(0).name() == "part" && view.column(1).name() == "x" && view.column(4).name() == "Mass");
+    REQUIRE(view.rows() == 5, "stitches host part 0 (3) and remote part 1 (2)");
+    REQUIRE(view.cell(0, 0).get<int64_t>() == 0 && view.cell(0, 3).get<int64_t>() == 1);
+    REQUIRE(std::abs(view.cell(1, 2).get<double>() - 3.0) < 1e-5);
+    REQUIRE(std::abs(view.cell(1, 4).get<double>() - 21.0) < 1e-5);
+    REQUIRE(std::abs(view.cell(4, 3).get<double>() - 200.0) < 1e-5);
+
+    const auto rows = view.readRows({.firstRow = 2, .rowCount = 3});
+    REQUIRE(rows.size() == 3);
+    REQUIRE(rows[0].require<Lattice::Array>()[0].get<int64_t>() == 0);
+    REQUIRE(rows[1].require<Lattice::Array>()[0].get<int64_t>() == 1);
+    REQUIRE(std::abs(rows[2].require<Lattice::Array>()[4].get<double>() - 201.0) < 1e-5);
+
+    std::vector<std::byte> bin;
+    uint64_t stamp = 0;
+    REQUIRE(view.readBinaryWindow({.firstRow = 1, .rowCount = 4}, bin, stamp));
+    REQUIRE(!bin.empty() && stamp != 0);
+    REQUIRE(view.readBinaryWindow({.firstRow = 1, .rowCount = 4}, bin, stamp));
+    REQUIRE(bin.empty(), "unchanged stamp emits zero bytes");
+
+    view.trim(std::chrono::seconds{0});
+    view.close();
+    REQUIRE(view.idle());
     table.close();
 }

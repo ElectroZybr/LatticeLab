@@ -34,6 +34,13 @@ Compute::ProgramSnapshot makeSnapshot(uint64_t id, std::string name, uint64_t st
                                       std::vector<Compute::StageDeviceSupport> stages, std::vector<Compute::OpInfo> ops,
                                       std::vector<Compute::EdgeInfo> edges, std::vector<double> opTimingsUs,
                                       size_t rows = 1000) {
+    std::vector<Compute::OpTiming> timings;
+    timings.reserve(opTimingsUs.size());
+    double cursor = 0.0;
+    for (const double us : opTimingsUs) {
+        timings.push_back({cursor, cursor + us, us});
+        cursor += us;
+    }
     return {.id = id,
             .name = std::move(name),
             .parts = 1,
@@ -43,7 +50,7 @@ Compute::ProgramSnapshot makeSnapshot(uint64_t id, std::string name, uint64_t st
             .stages = std::move(stages),
             .ops = std::move(ops),
             .edges = std::move(edges),
-            .opTimingsUs = std::move(opTimingsUs),
+            .opTimings = std::move(timings),
             .partRows = {rows}};
 }
 
@@ -233,19 +240,53 @@ TEST(ComputePkg_loadsWithNodesAndSyncsDevices, Lattice::Fixture) {
     REQUIRE(mounted.get() != nullptr, "Compute::ComputeAPI is mounted via Context");
 
     ExportsView exports{nodes};
-    for (const auto* tbl : {"functions", "placement", "ops", "edges", "model"}) {
+    for (const auto* tbl : {"devices", "kernels", "placement"}) {
         const auto id = exports.find(computeBranch, tbl);
         REQUIRE(id != InvalidExportId && exports.kind(id) == ExportKind::Table);
     }
+    REQUIRE(exports.table(exports.find(computeBranch, "kernels"))->findColumn("function").has_value(),
+            "kernels table exposes 'function' column");
+    REQUIRE(exports.find(computeBranch, "programs") == InvalidExportId,
+            "Compute root does not duplicate per-program Program child nodes");
+    REQUIRE(exports.find(computeBranch, "model") == InvalidExportId, "model lives on HEFT policy, not Compute root");
+    REQUIRE(exports.find(policySlot, "model") == InvalidExportId, "Manual policy does not expose empty model table");
+    REQUIRE(exports.table(exports.find(computeBranch, "devices"))->rows() >= 1, "Compute exposes connected devices");
     const auto placementId = exports.find(computeBranch, "placement");
     REQUIRE(exports.table(placementId)->rows() == 1, "Compute seeds default placement rule");
     REQUIRE(exports.find(computeBranch, "programs_count") != InvalidExportId);
+    const auto timingsId = exports.find(computeBranch, "timings");
+    REQUIRE(timingsId != InvalidExportId && nodes.exports.set(timingsId, Value{true}));
 
     REQUIRE(nodes.choices.select(policySlot, "HEFT"));
     nodes.ops.maintain();
     const auto warmupId = exports.find(policySlot, "warmup_steps");
     REQUIRE(warmupId != InvalidExportId && nodes.exports.set(warmupId, Value{int64_t{7}}));
     REQUIRE(nodes.exports.value<int64_t>(warmupId) == 7);
+    const auto modelId = exports.find(policySlot, "model");
+    REQUIRE(modelId != InvalidExportId && exports.kind(modelId) == ExportKind::Table,
+            "HEFT policy exposes cost model table on policy slot");
+
+    // Program node lifetime matches ProgramHandle (created on createProgram, preserved on update, removed on close).
+    const auto findChild = [&](std::string_view name) {
+        for (const NodeId child : nodes.registry.children(computeBranch))
+            if (nodes.registry.require(child).name == name) return child;
+        return InvalidNodeId;
+    };
+    auto prog = mounted->createProgram("Sim1/step");
+    nodes.ops.maintain();
+    const auto progNode = findChild("Sim1.step");
+    REQUIRE(progNode != InvalidNodeId &&
+                nodes.exports.value<int64_t>(exports.find(computeBranch, "programs_count")) == 1,
+            "createProgram spawns Compute/Sim1.step immediately");
+    REQUIRE(nodes.exports.value<std::string>(exports.find(progNode, "phase")) == "pending");
+    prog.update(Compute::Flow{});
+    nodes.ops.maintain();
+    REQUIRE(findChild("Sim1.step") == progNode, "update() preserves the exact same Program node without flapping");
+    prog.close();
+    nodes.ops.maintain();
+    REQUIRE(findChild("Sim1.step") == InvalidNodeId &&
+                nodes.exports.value<int64_t>(exports.find(computeBranch, "programs_count")) == 0,
+            "close() removes Compute/Sim1.step");
 
     nodes.ops.destroyBranch(root);
 }

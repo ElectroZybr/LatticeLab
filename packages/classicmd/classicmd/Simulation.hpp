@@ -34,6 +34,24 @@ public:
     Simulation(const Simulation&) = delete;
     Simulation& operator=(const Simulation&) = delete;
 
+    void configure(ParticleDynamics::IntegratorAPI* integrator, Data::Table* atomsTable,
+                   std::vector<Compute::FlowSourceAPI*> sources) {
+        configuredIntegrator_ = integrator;
+        configuredAtoms_ = atomsTable;
+        configuredSources_ = std::move(sources);
+        rebuildProgram();
+    }
+
+    void rebuildProgram() {
+        if (!configuredIntegrator_ || !configuredAtoms_) {
+            clearProgram();
+            return;
+        }
+        Compute::Flow body("interactions");
+        for (auto* contribution : configuredSources_) body.add(contribution->flow());
+        setProgram(configuredIntegrator_->buildStep(body), configuredIntegrator_, *configuredAtoms_);
+    }
+
     void setProgram(Compute::Flow flow, const ParticleDynamics::IntegratorAPI* integrator, Data::Table& atomsTable) {
         flow.bind(atomsTable, Compute::PartitionPolicy::Rebalance).publish(published_);
         commands_.call([this, flow = std::move(flow), integrator]() mutable {
@@ -44,6 +62,9 @@ public:
     }
 
     void clearProgram() {
+        configuredIntegrator_ = nullptr;
+        configuredAtoms_ = nullptr;
+        configuredSources_.clear();
         commands_.call([this] {
             hasProgram_.store(false, std::memory_order_release);
             integrator_.store(nullptr, std::memory_order_release);
@@ -55,6 +76,9 @@ public:
     void requestStop() { loop_.requestStop(); }
 
     void close() {
+        configuredIntegrator_ = nullptr;
+        configuredAtoms_ = nullptr;
+        configuredSources_.clear();
         loop_.requestStop();
         commands_.call([this] {
             hasProgram_.store(false, std::memory_order_release);
@@ -102,6 +126,9 @@ private:
     std::atomic<const ParticleDynamics::IntegratorAPI*> integrator_{nullptr};
     std::atomic<double> simTime_{0.0};
     Async::Job lastJob_;
+    ParticleDynamics::IntegratorAPI* configuredIntegrator_ = nullptr;
+    Data::Table* configuredAtoms_ = nullptr;
+    std::vector<Compute::FlowSourceAPI*> configuredSources_;
 };
 
 } // namespace ClassicMD

@@ -22,7 +22,8 @@ Compute::ProgramSnapshot makeSyntheticDag(size_t opCount, uint64_t step) {
     snap.partRows = {50000, 50000};
     snap.stages.reserve(opCount);
     snap.ops.reserve(opCount);
-    snap.opTimingsUs.reserve(opCount);
+    snap.opTimings.reserve(opCount);
+    double cursor = 0.0;
     for (size_t i = 0; i < opCount; ++i) {
         std::string name = "op" + std::to_string(i);
         snap.stages.push_back({name, {"cpu0", "gpu0"}});
@@ -32,7 +33,9 @@ Compute::ProgramSnapshot makeSyntheticDag(size_t opCount, uint64_t step) {
                             .opKey = name,
                             .deviceId = (i % 2 == 0) ? "cpu0" : "gpu0",
                             .part = i % 2});
-        snap.opTimingsUs.push_back(double(15 + (i % 7) * 5));
+        const double dur = double(15 + (i % 7) * 5);
+        snap.opTimings.push_back({cursor, cursor + dur, dur});
+        cursor += dur;
         if (i > 0) {
             snap.edges.push_back({.fromOp = uint32_t(i - 1),
                                   .toOp = uint32_t(i),
