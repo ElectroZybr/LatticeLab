@@ -6,7 +6,7 @@ target("ForceFields")
     set_kind("headeronly")
     add_headerfiles("(forcefields/*.hpp)")
     add_includedirs(".", {public = true})
-    add_deps("Boundaries", "Compute", {public = true})
+    add_deps("Boundaries", "Compute.core", {public = true})
 
 target("ForceFields.cpu")
     set_kind("static")

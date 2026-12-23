@@ -7,8 +7,8 @@
 #include <memory>
 #include <vector>
 
-#include <boundaries-cpu/Walls.hpp>
-#include <boundaries-wgpu/Walls.hpp>
+#include <boundaries-cpu/Register.hpp>
+#include <boundaries-wgpu/Register.hpp>
 #include <boundaries/Domain.hpp>
 #include <boundaries/WallLaws.hpp>
 #include <compute-cpu/Executor.hpp>
@@ -18,8 +18,8 @@
 #include <data-cpu/Cpu.hpp>
 #include <data/Table.hpp>
 #include <data/Uniform.hpp>
-#include <forcefields-cpu/Pairs.hpp>
-#include <forcefields-wgpu/Pairs.hpp>
+#include <forcefields-cpu/Register.hpp>
+#include <forcefields-wgpu/Register.hpp>
 #include <geometry/Shape.hpp>
 #include <machine/CpuDevice.hpp>
 #include <machinewgpu/GpuDevice.hpp>
@@ -101,13 +101,6 @@ bool anyNonZero(const ForceRows& f, float eps = 1e-3f) {
     return false;
 }
 
-auto wallForceFn(std::string name = "walls") {
-    auto fn = Compute::fn<Boundaries::WallForce>(std::move(name));
-    fn.impl("scalar", Boundaries::Cpu::wallForceScalar);
-    fn.impl("wgpu", Boundaries::Wgpu::wallForce, &Boundaries::Wgpu::kWallForceShader);
-    return fn;
-}
-
 } // namespace
 
 TEST(ForceFields_compute_cpu_matches_reference_across_parts, Lattice::Fixture) {
@@ -117,7 +110,6 @@ TEST(ForceFields_compute_cpu_matches_reference_across_parts, Lattice::Fixture) {
     Tasks::Team team{pool, 1, 1};
     Compute::Runtime rt;
     Compute::Cpu::addDevice(rt, "cpu0", cpu, team);
-    ForceFields::Cpu::registerPairs(rt);
 
     const Geometry::Space space{glm::vec3(-1.0f), glm::vec3(2.0f), glm::bvec3(true, false, false)};
     const ForceFields::LennardJones lj{.epsilon = 1.0f, .sigma = 0.2f, .cutoff = 0.5f};
@@ -135,6 +127,7 @@ TEST(ForceFields_compute_cpu_matches_reference_across_parts, Lattice::Fixture) {
     atoms.add<Force>({.buffers = 2});
     uploadPositions(atoms, cpu.memory(), {6, 4}, pos);
 
+    ForceFields::Cpu::registerKernels(rt);
     Data::Uniform<Boundaries::SpaceBox> box{Boundaries::SpaceBox::from(space)};
     Data::Uniform<ForceFields::LennardJones> potential{lj};
 
@@ -178,8 +171,8 @@ TEST(ForceFields_compute_wgpu_parity_and_hybrid, Lattice::Fixture) {
         Compute::Runtime rt;
         Compute::Cpu::addDevice(rt, "cpu0", cpu, team);
         Compute::Wgpu::addDevice(rt, "gpu0", *gpu);
-        ForceFields::Cpu::registerPairs(rt);
-        ForceFields::Wgpu::registerPairs(rt);
+        ForceFields::Cpu::registerKernels(rt);
+        ForceFields::Wgpu::registerKernels(rt);
 
         const Geometry::Space space{glm::vec3(0.0f), glm::vec3(1.25f), glm::bvec3(true, false, false)};
         const ForceFields::LennardJones lj{.epsilon = 1.0f, .sigma = 0.2f, .cutoff = 0.5f};
@@ -249,24 +242,20 @@ TEST(ForceFields_compute_sum_force_accumulates_with_wall_force, Lattice::Fixture
     {
         Compute::Runtime rt;
         Compute::Cpu::addDevice(rt, "cpu0", cpu, team);
-        ForceFields::Cpu::registerPairs(rt);
-        if (hasGpu) {
-            Compute::Wgpu::addDevice(rt, "gpu0", *gpu);
-            ForceFields::Wgpu::registerPairs(rt);
-        }
+        if (hasGpu) Compute::Wgpu::addDevice(rt, "gpu0", *gpu);
+        Boundaries::Cpu::registerKernels(rt);
+        Boundaries::Wgpu::registerKernels(rt);
+        ForceFields::Cpu::registerKernels(rt);
+        ForceFields::Wgpu::registerKernels(rt);
 
         Boundaries::Domain domain{Geometry::Shape::sphere(1.0f)};
         Boundaries::WallLaws laws{domain};
         REQUIRE(laws.setLaw("soft").has_value());
-        laws.stiffness = 10.0f;
-        laws.range = 0.5f;
-        laws.exponent = 2.0f;
-        Data::Array<Geometry::Instruction> code{1};
-        Data::Array<Boundaries::Material> materials{1};
-        REQUIRE(laws.sync(code, materials, rt));
+        laws.setStiffness(10.0f);
+        laws.setRange(0.5f);
+        laws.setExponent(2.0f);
 
         const ForceFields::LennardJones lj{.epsilon = 1.0f, .sigma = 0.2f, .cutoff = 0.5f};
-        Data::Uniform<Boundaries::SpaceBox> box{Boundaries::SpaceBox::from(domain.space())};
         Data::Uniform<ForceFields::LennardJones> potential{lj};
 
         // Частицы близко к стенке сферы (r ≈ 0.85 при range = 0.5) и друг к другу (< cutoff = 0.5).
@@ -283,7 +272,7 @@ TEST(ForceFields_compute_sum_force_accumulates_with_wall_force, Lattice::Fixture
         atoms.add<Force>({.buffers = 4});
         uploadPositions(atoms, cpu.memory(), {8, 8}, pos);
 
-        auto walls = wallForceFn("walls");
+        auto walls = Compute::fn<Boundaries::WallForce>("walls");
         auto pairs = Compute::fn<ForceFields::Pairs>("pairs");
         Compute::Flow flow("total_forces");
         flow.add(walls);
@@ -291,17 +280,18 @@ TEST(ForceFields_compute_sum_force_accumulates_with_wall_force, Lattice::Fixture
 
         const auto runCheck = [&](const std::string& dev, const std::string& var, float absTol, float relTol) {
             const Compute::CompileOptions opts{.defaultDevice = dev, .defaultVariant = var};
-            auto cWall = rt.compile("sum/wall", walls, opts, atoms, code, materials);
+            auto cWall = rt.compile("sum/wall", walls, opts, atoms, domain.code(), laws.materials());
             cWall();
             const ForceRows fWall = downloadForces(atoms, rt);
             cWall.close();
 
-            auto cPairs = rt.compile("sum/pairs", pairs, opts, atoms, box, potential);
+            auto cPairs = rt.compile("sum/pairs", pairs, opts, atoms, domain.spaceBox(), potential);
             cPairs();
             const ForceRows fPairs = downloadForces(atoms, rt);
             cPairs.close();
 
-            auto cFlow = rt.compile("sum/flow", flow, opts, atoms, code, materials, box, potential);
+            auto cFlow = rt.compile("sum/flow", flow, opts, atoms, domain.code(), laws.materials(), domain.spaceBox(),
+                                    potential);
             cFlow();
             const ForceRows fTotal = downloadForces(atoms, rt);
             cFlow.close();
@@ -323,9 +313,6 @@ TEST(ForceFields_compute_sum_force_accumulates_with_wall_force, Lattice::Fixture
         runCheck("cpu0", "scalar", 1e-5f, 1e-5f);
         if (hasGpu) runCheck("gpu0", "wgpu", 1e-3f, 1e-4f);
 
-        code.close();
-        materials.close();
-        box.buffer().close();
         potential.buffer().close();
         atoms.close();
         if (hasGpu) rt.removeDevice("gpu0");

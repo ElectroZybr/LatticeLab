@@ -1,25 +1,26 @@
 #include <lbm-runner/Benchmarks.hpp>
-#include <Lattice/kernel/PipelineAPI.hpp>
-#include <boundariescpu/Stages.hpp>
-#include <geometry/Shape.hpp>
-#include <data-cpu/Cpu.hpp>
-#include <classicmd/Atoms.hpp>
-#include <classicmd/FillRegion.hpp>
-#include <forcefieldscpu/Stages.hpp>
-#include <integrators/Stages.hpp>
-#include <parallelcpu/Executor.hpp>
-#include <particledynamics/ParticleSource.hpp>
-#include <tasks/Loop.hpp>
-#include <tasks/Queue.hpp>
-#include <tasks/Team.hpp>
-#include <tasks/Workers.hpp>
-#include <transfer-cpu/Domain.hpp>
 
-#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstring>
+#include <memory>
 #include <thread>
 #include <vector>
+
+#include <boundaries-cpu/Register.hpp>
+#include <boundaries/WallLaws.hpp>
+#include <classicmd/Atoms.hpp>
+#include <classicmd/FillRegion.hpp>
+#include <compute-cpu/Executor.hpp>
+#include <data-cpu/Cpu.hpp>
+#include <data/Publication.hpp>
+#include <forcefields-cpu/Register.hpp>
+#include <forcefields/Pairs.hpp>
+#include <geometry/Shape.hpp>
+#include <integrators-cpu/Register.hpp>
+#include <integrators/Schemes.hpp>
+#include <machine/CpuDevice.hpp>
+#include <tasks/Workers.hpp>
 
 namespace {
 
@@ -29,45 +30,46 @@ using Lattice::Benchmarks::Trace;
 
 struct LiveInput { size_t atoms; };
 
-class Inline final : public Transfer::ExecutorAPI {
-public:
-    bool post(std::function<void()> task) override {
-        task();
-        return true;
-    }
-};
-
 struct LiveWorld : Lattice::Fixture {
     static constexpr size_t Parts = 4;
     static constexpr size_t WindowRows = 40;
     static constexpr size_t WindowFirst = 240;
 
     explicit LiveWorld(size_t count, bool runLoop)
-        : atoms({.parts = Parts, .capacity = (count + Parts - 1) / Parts}), team(Tasks::benchPool()),
-          loop(step, commands, std::chrono::milliseconds(16)) {
-        ClassicMD::fillRegion(atoms, memory, domain, count, 0.05f, 1.0f, 0.2f);
-        program.setStages({{&predict, &predictCpu},
-                           {&wrap, &wrapCpu},
-                           {&walls, &wallsCpu},
-                           {&wallForce, &wallForceCpu},
-                           {&pairs, &pairsCpu},
-                           {&correct, &correctCpu}});
-        publish.setStages({&particles});
-        step.setStages({&program, &publish});
+        : events(std::make_shared<Machine::Events>()), cpu({}, Transfer::DomainId{1}, events, true),
+          atoms({.parts = Parts, .capacity = (count + Parts - 1) / Parts}), domain(Geometry::Shape::sphere(1.5f)),
+          laws(domain), integrator(ForceFields::Pairs::StableStep),
+          particles(atoms.parts(), {atoms.parts().id<Pos>(), atoms.parts().id<ClassicMD::DataId>()}) {
+        Compute::Cpu::addDevice(runtime, "cpu0", cpu);
+        Integrators::Cpu::registerKernels(runtime);
+        Boundaries::Cpu::registerKernels(runtime);
+        ForceFields::Cpu::registerKernels(runtime);
+        ClassicMD::fillRegion(atoms, cpu.memory(), domain, count, 0.05f, 1.0f, 0.2f);
+        Compute::Flow interactions("interactions");
+        interactions.add(laws.flow()).add(lj.flow());
+        auto flow = integrator.buildStep(interactions);
+        flow.bind(atoms.parts()).publish(particles);
+        compiled = runtime.compile("step", flow);
         binaryOut.resize(WindowRows * 11 * sizeof(float));
         if (runLoop) {
-            thread = std::thread([this] { loop.run(); });
-            while (!commands.serving()) std::this_thread::yield();
+            thread = std::thread([this] {
+                while (!stop.load(std::memory_order_relaxed)) {
+                    compiled();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(16));
+                }
+            });
         }
     }
 
     ~LiveWorld() {
         if (thread.joinable()) {
-            loop.requestStop();
+            stop.store(true, std::memory_order_relaxed);
             thread.join();
         }
-        publish.setStages({});
+        compiled.close();
+        particles.close();
         atoms.parts().close();
+        runtime.clearDevices();
     }
 
     size_t readSnapshotBinary(size_t first, size_t count) {
@@ -106,30 +108,17 @@ struct LiveWorld : Lattice::Fixture {
         return outRow * 11;
     }
 
-    Inline executor;
-    Transfer::Cpu::Domain memory{{1}, executor};
+    std::shared_ptr<Machine::Events> events;
+    Machine::CpuDevice cpu;
     ClassicMD::Atoms atoms;
-    Boundaries::Cpu::Domain domain{Geometry::Shape::sphere(1.5f)};
-    Boundaries::Cpu::WallLaws laws{domain};
-    Tasks::Team team;
-    float dt = ForceFields::Pairs::StableStep;
-    Integrators::VerletPredict predict{dt};
-    Integrators::Cpu::VerletPredict predictCpu{predict, atoms};
-    Boundaries::Wrap wrap{domain.space()};
-    Boundaries::Cpu::Wrap wrapCpu{wrap, atoms};
-    Boundaries::WallConstraint walls{laws};
-    Boundaries::Cpu::WallConstraint wallsCpu{walls, atoms};
-    Boundaries::WallForce wallForce{laws};
-    Boundaries::Cpu::WallForce wallForceCpu{wallForce, atoms};
-    ForceFields::Pairs pairs{domain.space()};
-    ForceFields::Cpu::Pairs pairsCpu{pairs, atoms};
-    Integrators::VerletCorrect correct{dt};
-    Integrators::Cpu::VerletCorrect correctCpu{correct, atoms};
-    Parallel::Cpu::Executor program{atoms.parts(), memory, team};
-    ParticleDynamics::ParticleSource<ClassicMD::DataId> particles{atoms};
-    Lattice::Pipeline publish, step;
-    Tasks::Queue commands;
-    Tasks::Loop loop;
+    Boundaries::Domain domain;
+    Boundaries::WallLaws laws;
+    Integrators::Verlet integrator;
+    ForceFields::LennardJonesForce lj;
+    Compute::Runtime runtime;
+    Compute::Compiled compiled;
+    Data::Publication particles;
+    std::atomic<bool> stop{false};
     std::vector<std::byte> binaryOut;
     std::thread thread;
 };
@@ -157,7 +146,7 @@ BENCH_WORK(LiveTable, StepWithPairs, LiveInput, "full ClassicMD Verlet + Pairs s
 BENCH_IMPLEMENTATION(LiveTable, StepWithPairs, "cpu", IdleWorld) {
     impl.measure([](IdleWorld& w, Trace& trace) {
         auto span = trace.span(Phase::Execute);
-        w.step.run();
+        w.compiled();
         return w.atoms.parts().count();
     });
 }

@@ -7,6 +7,7 @@
 #include <memory>
 #include <random>
 #include <string_view>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -1394,6 +1395,126 @@ TEST(Compute_single_part_mixed_two_compiled_and_header_grow, Lattice::Fixture) {
     sp.buffer().close();
     refTable.close();
     atoms.close();
+}
+
+TEST(Compute_sharedRuntimeMultiplePrograms, Lattice::Fixture) {
+    auto events = std::make_shared<Machine::Events>();
+    Machine::CpuDevice cpu{{}, Transfer::DomainId{1}, events, true};
+    Tasks::Team team{cpu.pool()};
+    Compute::Runtime rt;
+    Compute::Cpu::addDevice(rt, "cpu0", cpu, team);
+
+    std::shared_ptr<::Wgpu::Instance> instance;
+    std::unique_ptr<Machine::GpuDevice> gpu;
+    bool hasGpu = false;
+    try {
+        instance = std::make_shared<::Wgpu::Instance>();
+        gpu = std::make_unique<Machine::GpuDevice>(instance, Transfer::DomainId{2}, events);
+        Compute::Wgpu::addDevice(rt, "gpu0", *gpu);
+        hasGpu = true;
+    } catch (const std::exception&) {}
+    const uint64_t errorsBefore = hasGpu ? ::Wgpu::errorCount() : 0;
+
+    auto initTable = [&](Data::Table& tbl, float start) {
+        tbl.add<Fields::Mass>({.buffers = 2});
+        tbl.setRows(0, 64);
+        auto w = tbl.field<Fields::Mass>(0).write(cpu.memory());
+        auto v = Data::Cpu::write<Fields::Mass>(*w, 64);
+        for (size_t i = 0; i < 64; ++i) v.column()[i] = start;
+        tbl.field<Fields::Mass>(0).publish(std::move(*w));
+    };
+
+    Data::Table tableA{{.parts = 1, .capacity = 64}};
+    Data::Table tableB{{.parts = 1, .capacity = 64}};
+    initTable(tableA, 1.0f);
+    initTable(tableB, 2.0f);
+
+    Data::Uniform<ScaleParam> spA{{.factor = 1.0f}};
+    Data::Uniform<ScaleParam> spB{{.factor = 1.0f}};
+    auto fnA = Compute::fn<ReadParamScaleDesc>("scaleA");
+    fnA.impl("scalar", readParamScaleCpu);
+    auto fnB = Compute::fn<ReadParamScaleDesc>("scaleB");
+    fnB.impl("scalar", readParamScaleCpu);
+
+    auto cA = rt.compile("progA", fnA, tableA, spA);
+    auto cB = rt.compile("progB", fnB, tableB, spB);
+    REQUIRE(rt.programCount() == 2 && rt.programs().size() == 2, "runtime tracks both active programs");
+    REQUIRE(rt.planTables().opsSize() == 2, "shared planTables contains ops for both programs");
+
+    for (int i = 0; i < 16; ++i) {
+        cA();
+        cB();
+    }
+
+    REQUIRE(cA.stepCount() == 16 && cB.stepCount() == 16);
+    {
+        auto rA = tableA.field<Fields::Mass>(0).source().latest()->read();
+        auto rB = tableB.field<Fields::Mass>(0).source().latest()->read();
+        REQUIRE(Data::Cpu::read<Fields::Mass>(rA, 64).column()[0] == 1.0f);
+        REQUIRE(Data::Cpu::read<Fields::Mass>(rB, 64).column()[0] == 2.0f);
+    }
+
+    cA.close();
+    REQUIRE(rt.programCount() == 1 && rt.planTables().opsSize() == 1, "closing progA unregisters it");
+    cB.close();
+    REQUIRE(rt.programCount() == 0 && rt.planTables().opsSize() == 0, "closing progB clears registry and planTables");
+
+    spA.buffer().close();
+    spB.buffer().close();
+    tableA.close();
+    tableB.close();
+    rt.clearDevices();
+    if (hasGpu) REQUIRE(::Wgpu::errorCount() == errorsBefore, "zero WGPU validation errors");
+}
+
+TEST(Compute_perProgramPlacementRouting, Lattice::Fixture) {
+    auto events = std::make_shared<Machine::Events>();
+    Machine::CpuDevice cpu0{{}, Transfer::DomainId{1}, events, true};
+    Machine::CpuDevice cpu1{{}, Transfer::DomainId{2}, events, true};
+    Compute::Runtime rt;
+    Compute::Cpu::addDevice(rt, "cpu0", cpu0);
+    Compute::Cpu::addDevice(rt, "cpu1", cpu1);
+
+    auto initTable = [&](Data::Table& tbl, float v0) {
+        tbl.add<Fields::Mass>({.buffers = 2});
+        tbl.setRows(0, 8);
+        auto w = tbl.field<Fields::Mass>(0).write(cpu0.memory());
+        auto v = Data::Cpu::write<Fields::Mass>(*w, 8);
+        for (size_t i = 0; i < 8; ++i) v.column()[i] = v0;
+        tbl.field<Fields::Mass>(0).publish(std::move(*w));
+    };
+
+    Data::Table tableA{{.parts = 1, .capacity = 64}};
+    Data::Table tableB{{.parts = 1, .capacity = 64}};
+    initTable(tableA, 1.0f);
+    initTable(tableB, 1.0f);
+    Data::Uniform<ScaleParam> spA{{.factor = 1.0f}};
+    Data::Uniform<ScaleParam> spB{{.factor = 1.0f}};
+
+    auto fn = Compute::fn<ReadParamScaleDesc>("scale");
+    fn.impl("scalar", readParamScaleCpu);
+
+    rt.placement().ensureDefaultRule("cpu0");
+    auto cA = rt.compile("progA", fn, tableA, spA);
+    auto cB = rt.compile("progB", fn, tableB, spB);
+    REQUIRE(cA.ops()[0].deviceId == "cpu0" && cB.ops()[0].deviceId == "cpu0");
+
+    REQUIRE(rt.placement().replaceProgramRules("progB", {{"scale", "*", "cpu1", "progB"}}));
+    REQUIRE(Compute::resolvePlacement(rt.placement().rules(), "scale", 0, "cpu0", "*") == "cpu0",
+            "wildcard program query does not match program-specific rule");
+    REQUIRE(cA.stale() && cB.stale());
+    cA();
+    cB();
+    REQUIRE(cA.ops()[0].deviceId == "cpu0", "progA stays on cpu0");
+    REQUIRE(cB.ops()[0].deviceId == "cpu1", "progB routes to cpu1");
+
+    cA.close();
+    cB.close();
+    spA.buffer().close();
+    spB.buffer().close();
+    tableA.close();
+    tableB.close();
+    rt.clearDevices();
 }
 
 } // namespace

@@ -20,12 +20,8 @@
 #include <graphics/BoundaryMesher.hpp>
 #include <graphics/TransformMode.hpp>
 #include <graphics/Viewport.hpp>
-#include <machine/CpuDevice.hpp>
 #include <machinewgpu/GpuDevice.hpp>
 #include <window-manager/WindowAPI.hpp>
-#include <data/Input.hpp>
-#include <format>
-#include <transfer/Input.hpp>
 
 // A scene: its objects, lights and cameras are children, put there by code or by the
 // configuration (`config/Scene.toml`). Frames of it are drawn by whoever asks for them —
@@ -111,16 +107,6 @@ auto composeShadedMesh(Lattice::NodeBuild& slot) {
 // The lighting model of a scene (its `lighting` slot).
 auto composeBlinnPhong(Lattice::NodeBuild& slot) { return slot.construct<BlinnPhong, LightingModel>(); }
 
-// A version of a source in a domain (Transfer::Input, Data::FieldInput), followed while the
-// input lives; closed when it retires, destroyed once drained and released by the draws that used it.
-template<class In, class... Args>
-Lattice::ObjectBuild<In> input(Lattice::NodeBuild& node, std::string_view name, Args&&... args) {
-    auto in = node.emplace<In>(name, std::forward<Args>(args)...);
-    in.onRetire([](In& self) { self.close(); });
-    in.readyToDestroy([](const In& self) { return self.idle(); });
-    return in;
-}
-
 // A material of the scenes: a candidate every object chooses from by its `material`
 // parameter (the scene's choice is the default). Edits show at once.
 auto composeMaterial(Lattice::NodeBuild& node) {
@@ -143,26 +129,15 @@ void bindParam(Lattice::ObjectBuild<Spheres>& spheres, std::string_view name, st
     });
 }
 
-// Spheres of the published tabular data (`Data::PublishedSource`): the published fields of
-// their parts and optional lookup table, on the GPU, drawn part by part.
+// Spheres of a published table (`Data::PublishedSource`): owns its GPU `Data::FieldInput`s and follows the source.
 auto composeSpheres(Lattice::NodeBuild& node) {
     auto source = node.mount<Data::PublishedSource>();
     auto gpu = node.mount<Machine::GpuDevice>();
-    // A version of every published field of every part, delivered to the GPU.
-    auto& published = source->publication();
-    std::vector<Spheres::Part> parts(published.table().count());
-    for (size_t part = 0; part < parts.size(); ++part)
-        for (const auto field : published.fields())
-            parts[part].push_back(input<Data::FieldInput>(node,
-                                                          std::format("{}.{}", published.table().name(field), part),
-                                                          published, field, part, gpu->memory())
-                                      .get());
-    Data::FieldInput* kinds = nullptr;
-    if (auto* table = source->lookup())
-        kinds = input<Data::FieldInput>(node, "kinds", *table, table->fields().front(), 0, gpu->memory()).get();
     node.focus<Material>();
     node.addSlot<SphereRenderer>("renderer");
-    auto spheres = node.construct<Spheres, SceneObject>(std::move(parts), kinds);
+    auto spheres = node.construct<Spheres, SceneObject>(source, gpu->memory());
+    spheres.onRetire(&Spheres::close);
+    spheres.readyToDestroy(&Spheres::idle);
     bindParam(spheres, "x", &Spheres::x, Spheres::Value::X);
     bindParam(spheres, "y", &Spheres::y, Spheres::Value::Y);
     bindParam(spheres, "z", &Spheres::z, Spheres::Value::Z);
@@ -173,16 +148,12 @@ auto composeSpheres(Lattice::NodeBuild& node) {
     return spheres;
 }
 
-// The walls of a published CSG/SDF shape (`Geometry::ShapeSourceAPI`): their blocks in host memory, a mesh, the
-// generator of its surface and geometric frame, a mesh object and its renderer.
+// The walls of a CSG/SDF shape (`Geometry::ShapeSourceAPI`): mesh, mesher, mesh object and renderer.
 auto composeWalls(Lattice::NodeBuild& node) {
     auto shapes = node.mount<Geometry::ShapeSourceAPI>();
-    auto host = node.mount<Machine::CpuDevice>();
     auto gpu = node.mount<Machine::GpuDevice>();
-    auto published = input<Transfer::Input>(node, "boundaries", shapes->shape(), host->memory());
-    // The generator owns geometric construction; the mesh holds its output, the object draws it.
     auto mesh = node.emplace<GpuMesh>("mesh", gpu->device(), std::string("walls"));
-    auto generator = node.emplace<BoundaryMesher>("generator", published.get(), *mesh, 128u);
+    auto generator = node.emplace<BoundaryMesher>("generator", shapes.get(), *mesh, 128u);
     generator.onMaintain([](BoundaryMesher& self) { self.update(); });
     generator.param("resolution", &BoundaryMesher::resolution).range(8u, 1024u).unit("count");
     node.focus<Material>();

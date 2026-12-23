@@ -6,14 +6,14 @@
 
 - **Слой:** библиотеки симуляции (`libs/`), без runtime Lattice и без `Parallel`.
 - **Зависит от:** `Boundaries` → `Geometry`, `ParticleDynamics`, `Compute`; `Boundaries.cpu` → `Boundaries`, `Compute.cpu`; `Boundaries.wgpu` → `Boundaries`, `Compute.wgpu`, `Geometry.wgpu` (без зависимости от `Boundaries.cpu`).
-- **Подключение:** `<boundaries/{Laws,Materials,Checks,Domain,SpaceBox,WallLaws,Signature}.hpp>`, `<boundaries-cpu/{Wrap,Walls}.hpp>`, `<boundaries-wgpu/{Wrap,Walls}.hpp>`.
-- **Не делает:** не знает о `particles_.mobile`, не владеет `Wgpu::Device&`, не объявляет пользовательских `ViewTraits`/`Surfaces`-обёрток, не зависит от `Lattice::PipelineAPI`, ничего не рисует.
+- **Подключение:** `<boundaries/{Laws,Materials,Checks,Domain,SpaceBox,WallLaws,Signature}.hpp>`, `<boundaries-cpu/{Wrap,Walls,Register}.hpp>`, `<boundaries-wgpu/{Wrap,Walls,Register}.hpp>`.
+- **Не делает:** не знает о `particles_.mobile`, не владеет `Wgpu::Device&`, не объявляет пользовательских `ViewTraits`/`Surfaces`-обёрток, не смешивает CPU и WGPU-заголовки (`boundaries-cpu/` не зависит от `boundaries-wgpu/`), не зависит от `Lattice::PipelineAPI`, ничего не рисует.
 
 ```cpp
 // Модель (boundaries/)
 struct SpaceBox;   // 64B WgslUniformCompatible: origin, size, inverse, periodic; from(), wrapDelta()
-class Domain;      // SDF-форма с текстом и версией, spaceOf(), checkPeriodicSeams()
-class WallLaws;    // hard / soft / open; sync(Data::Array<Instruction>&, Data::Array<Material>&, rt)
+class Domain;      // Geometry::ShapeSourceAPI: SDF-форма + lock-free ShapeSnapshot, владеет spaceBox() и code()
+class WallLaws;    // Compute::FlowSourceAPI: hard / soft / open, владеет materials(), отдаёт flow()
 
 struct Wrap           { using Signature = void(Pos&, const SpaceBox&); };
 struct WallConstraint { using Signature = void(Pos&, Vel&, const Data::Array<Geometry::Instruction>&,
@@ -22,14 +22,9 @@ struct WallForce      { using Signature = void(const Pos&, Compute::Sum<Force>,
                                                const Data::Array<Geometry::Instruction>&,
                                                const Data::Array<Material>&); };
 
-// Привязка реализаций напрямую к Compute::fn<Desc>()
-auto wrap = Compute::fn<Boundaries::Wrap>("wrap");
-wrap.impl("scalar", Boundaries::Cpu::wrapScalar);
-wrap.impl("wgpu",   Boundaries::Wgpu::wrap, &Boundaries::Wgpu::kWrapShader);
-
-auto walls = Compute::fn<Boundaries::WallConstraint>("walls");
-walls.impl("scalar", Boundaries::Cpu::wallConstraintScalar);
-walls.impl("wgpu",   Boundaries::Wgpu::wallConstraint, &Boundaries::Wgpu::kWallConstraintShader);
+// Регистрация реализаций в Compute::KernelRegistry (Runtime / ComputeAPI)
+Boundaries::Cpu::registerKernels(registry);
+Boundaries::Wgpu::registerKernels(registry);
 ```
 
 ## Устройство
@@ -37,8 +32,8 @@ walls.impl("wgpu",   Boundaries::Wgpu::wallConstraint, &Boundaries::Wgpu::kWallC
 | Цель | Каталог | Содержимое |
 | --- | --- | --- |
 | `Boundaries` | `boundaries/` | `Laws.hpp`, `Materials.hpp`, `Checks.hpp`, `Domain.hpp`, `SpaceBox.hpp`, `WallLaws.hpp`, `Signature.hpp` |
-| `Boundaries.cpu` | `boundaries-cpu/` | `Wrap.hpp` (header-only), `Walls.{hpp,cpp}` (`Cpu::Walls` + `Compute`-ядра) |
-| `Boundaries.wgpu` | `boundaries-wgpu/` | header-only: `Wrap.hpp`, `Walls.hpp` (`Wgpu::ShaderSpec`, in-place `Field*.wgsl`) |
+| `Boundaries.cpu` | `boundaries-cpu/` | `Wrap.hpp`, `Walls.{hpp,cpp}`, `Register.hpp` (`Boundaries::Cpu::registerKernels`) |
+| `Boundaries.wgpu` | `boundaries-wgpu/` | header-only: `Wrap.hpp`, `Walls.hpp`, `Register.hpp` (`Boundaries::Wgpu::registerKernels`) |
 
 Шейдеры `shaders/Field{Wrap,Constrain,Forces}.wgsl` читаются при компиляции программы (`sourceGenerator` для стенок с `Geometry.wgsl`, проверки `WORKGROUP = 64`, `LAW_HARD = 1`, `LAW_SOFT = 2`) и раскладываются рядом с артефактами через `lab.layout`.
 

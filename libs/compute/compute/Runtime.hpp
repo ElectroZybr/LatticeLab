@@ -1,9 +1,9 @@
 #pragma once
 
 #include <array>
-#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -20,8 +20,10 @@
 #include <transfer/Versions.hpp>
 
 #include "Access.hpp"
+#include "ComputeAPI.hpp"
 #include "ExecutorAPI.hpp"
 #include "Function.hpp"
+#include "Placement.hpp"
 #include "Traits.hpp"
 
 namespace Compute {
@@ -30,6 +32,7 @@ namespace Compute {
 struct OpInfo {
     uint32_t id = 0;
     std::string path;
+    std::string stageName;
     std::string opKey;
     std::string deviceId;
     std::string backend;
@@ -45,7 +48,30 @@ struct EdgeInfo {
     uint32_t toOp = 0;
     std::string resourceName;
     size_t part = 0;
+    uint64_t bytes = 0;
     bool crossDomain = false;
+};
+
+/// Какие зарегистрированные устройства поддерживают стадию программы.
+struct StageDeviceSupport {
+    std::string name;
+    std::vector<std::string> devices;
+};
+
+/// Снимок зарегистрированной в `Runtime` скомпилированной программы (для таблиц и планировщика).
+struct ProgramSnapshot {
+    uint64_t id = 0;
+    std::string name;
+    size_t parts = 1;
+    bool explicitPlacement = false;
+    uint64_t stepCount = 0;
+    double lastStepUs = 0.0;
+    double hz = 0.0;
+    std::vector<StageDeviceSupport> stages;
+    std::vector<OpInfo> ops;
+    std::vector<EdgeInfo> edges;
+    std::vector<double> opTimingsUs;
+    std::vector<size_t> partRows;
 };
 
 /// Опции компиляции `Flow`/`Function` в `Runtime`.
@@ -72,11 +98,12 @@ public:
     Compiled(const Compiled&) = delete;
     Compiled& operator=(const Compiled&) = delete;
 
-    /// Синхронный запуск одного шага (автоматически пересобирается при смене топологии `Runtime`).
+    /// Синхронный запуск одного шага (автоматически пересобирается при смене топологии `Runtime` или правил
+    /// размещения).
     void operator()();
     /// Запуск `steps` шагов подряд.
     void run(uint64_t steps);
-    /// true, если состав устройств `Runtime` изменился после последней компиляции.
+    /// true, если состав устройств `Runtime` или применимые правила размещения изменились после компиляции.
     bool stale() const noexcept;
     /// Явная пересборка плана на текущих устройствах с сохранением счётчика шагов и статистики.
     void recompile();
@@ -97,25 +124,37 @@ private:
     friend class Runtime;
 };
 
-/// Единый владелец зарегистрированных устройств, каталога реализаций `(opKey, backend, variant)`
-/// и скомпилированных программ.
-class Runtime {
+/// Однопоточный владелец зарегистрированных устройств, каталога реализаций `(opKey, backend, variant)`,
+/// таблицы размещения, таблиц планов и реестра активных программ.
+/// В приложении принадлежит потоку сервиса `Compute`.
+class Runtime : public KernelRegistry {
 public:
     Runtime() = default;
-    ~Runtime();
+    ~Runtime() override;
     Runtime(const Runtime&) = delete;
     Runtime& operator=(const Runtime&) = delete;
 
     void addDevice(std::string id, std::unique_ptr<BackendExecutorAPI> executor);
     void removeDevice(std::string_view id);
+    void clearDevices();
     bool hasDevice(std::string_view id) const noexcept;
     bool hasDomain(Transfer::DomainId id) const noexcept;
     std::vector<std::string> deviceIds() const;
     BackendExecutorAPI& device(std::string_view id);
     BackendExecutorAPI& hostExecutor();
-    Transfer::DomainAPI& hostDomain();
     void serveAll();
-    uint64_t topologyRevision() const noexcept { return topologyRevision_; }
+    uint64_t topologyRevision() const noexcept;
+
+    PlacementTable& placement() noexcept { return placement_; }
+    const PlacementTable& placement() const noexcept { return placement_; }
+    PlanTables& planTables() noexcept { return planTables_; }
+    const PlanTables& planTables() const noexcept { return planTables_; }
+
+    std::vector<ProgramSnapshot> programs() const;
+    size_t programCount() const noexcept;
+
+    void setDetailedTimings(bool enabled) noexcept { detailedTimings_ = enabled; }
+    bool detailedTimings() const noexcept { return detailedTimings_; }
 
     /// Доставляет последнюю опубликованную версию `Data::Uniform<T>` на host-исполнитель и возвращает значение.
     template<Data::WgslUniformCompatible T>
@@ -137,26 +176,9 @@ public:
         return uniform.value();
     }
 
-    /// Единый каталог реализаций (используется и сторонними плагинами, и удалёнными воркерами).
-    void registerImpl(std::string opKey, ImplEntry entry);
-
-    template<class Desc, class FnPtr, class... Opts>
-        requires(std::is_pointer_v<FnPtr> && std::is_function_v<std::remove_pointer_t<FnPtr>>)
-    void registerImpl(std::string variant, FnPtr func, Opts&&... opts) {
-        using Pass = typename KernelTraits<FnPtr>::PassType;
-        ImplEntry entry = BackendImplFactory<Pass>::make(std::move(variant), func, std::forward<Opts>(opts)...);
-        const auto expected = SignatureTraits<typename Desc::Signature>::args();
-        if (entry.args != expected)
-            throw Lattice::Exception<Runtime>("registerImpl<{}>('{}'): signature mismatch", Lattice::typeName<Desc>(),
-                                              entry.variant);
-        registerImpl(std::string(Lattice::typeKey<Desc>()), std::move(entry));
-    }
-
-    template<class Desc, class FnSig, class... Opts>
-        requires std::is_function_v<FnSig>
-    void registerImpl(std::string variant, std::type_identity_t<FnSig>* func, Opts&&... opts) {
-        registerImpl<Desc, FnSig*>(std::move(variant), func, std::forward<Opts>(opts)...);
-    }
+    /// Единый каталог реализаций (используется и локально, и пакетами через `KernelRegistry`).
+    void registerImpl(std::string opKey, ImplEntry entry) override;
+    using KernelRegistry::registerImpl;
 
     template<class... Ts>
     struct FirstIsOptions : std::false_type {};
@@ -196,6 +218,11 @@ public:
         return compile(std::move(name), static_cast<Function>(flow), opts, resources...);
     }
 
+    Compiled compile(std::string name, const Function& fn, std::vector<BoundResource> resources,
+                     const CompileOptions& opts = {}) {
+        return compileImpl(std::move(name), fn, opts, std::move(resources));
+    }
+
     std::vector<ImplEntry> implementationsFor(const Function& fn) const;
 
 private:
@@ -204,14 +231,28 @@ private:
         std::unique_ptr<BackendExecutorAPI> executor;
     };
 
+    const std::string& hostDeviceId() const;
+
     Compiled compileImpl(std::string name, const Function& fn, const CompileOptions& opts,
                          std::vector<BoundResource> resources);
     void rebuildState(Compiled::State& state);
+    void publishProgramSnapshot(ProgramSnapshot snapshot);
+    void recordStepMetrics(uint64_t programId, uint64_t stepCount, double stepUs, std::span<const double> opTimingsUs,
+                           std::vector<size_t> partRows);
+    void unregisterProgram(uint64_t programId);
+    void syncPlanTables();
 
-    std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     std::vector<DeviceEntry> devices_;
     std::unordered_map<std::string, std::vector<ImplEntry>> catalog_;
     uint64_t topologyRevision_ = 1;
+
+    // Начинает пустым, чтобы автономные вызовы compile() без правил выбирали лучшую реализацию.
+    PlacementTable placement_{{}, {}};
+    PlanTables planTables_;
+    std::map<uint64_t, ProgramSnapshot> programs_;
+    uint64_t nextProgramId_ = 1;
+    bool detailedTimings_ = false;
     friend class Compiled;
 };
 

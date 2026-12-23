@@ -1,40 +1,61 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <string>
 #include <string_view>
 
+#include <data/Array.hpp>
+#include <data/Uniform.hpp>
 #include <geometry/Field.hpp>
 #include <geometry/Shape.hpp>
+#include <geometry/ShapeSource.hpp>
 #include <geometry/ShapeText.hpp>
 #include <geometry/Space.hpp>
 #include <lattice-tools/Exception.hpp>
 
 #include "Checks.hpp"
+#include "SpaceBox.hpp"
 
 namespace Boundaries {
 
+/// Глубина стека программы геометрии на GPU (`GEOMETRY_DEPTH` в `Geometry.wgsl`).
+constexpr uint32_t MaxGeometryDepth = 16;
+
 /// The region of a simulation: the SDF shape of its vessel, with the text it was written as (Geometry::parseShape),
 /// and the box it lives in — not set apart, but the bounds of the shape with a margin, one period along an axis it
-/// repeats along. `version` grows with every change, so readers (the walls, the rendering) rebuild what they made from
-/// it.
-class Domain final {
+/// repeats along. Publishes an immutable `Snapshot` lock-free so `Compute` and `Graphics` read it without locks.
+class Domain final : public Geometry::ShapeSourceAPI {
 public:
+    struct Snapshot : Geometry::ShapeSnapshot { Geometry::Field geometry; };
+
     static constexpr std::string_view DefaultShape = "cube(10)";
-    /// Room the box leaves around a bounded shape, a share of its largest side: the walls are meshed with cells on
-    /// both sides of them.
     static constexpr float Margin = 0.05f;
 
     Domain() : Domain(*Geometry::parseShape(DefaultShape), std::string(DefaultShape)) {}
 
     /// Throws when the shape holds nothing, is open along an axis it does not repeat along, or tears at its seam.
-    explicit Domain(const Geometry::Shape& shape, std::string text = {})
-        : shape(std::move(text)), space_(spaceOf(shape)), geometry_(shape) {
-        checkPeriodicSeams(space_, geometry_);
+    explicit Domain(const Geometry::Shape& shape, std::string text = {}) : shape(std::move(text)) {
+        Geometry::Space space = spaceOf(shape);
+        Geometry::Field geometry(shape);
+        checkPeriodicSeams(space, geometry);
+        auto program = geometry.program();
+        validateProgram(program);
+        spaceBox_.set(SpaceBox::from(space));
+        code_.set(std::span(program.code));
+        hostSnapshot_ = std::make_shared<Snapshot>(Snapshot{{space, std::move(program), 1}, std::move(geometry)});
+        published_.store(hostSnapshot_, std::memory_order_release);
     }
+    ~Domain() override {
+        code_.close();
+        spaceBox_.buffer().close();
+    }
+    Domain(const Domain&) = delete;
+    Domain& operator=(const Domain&) = delete;
 
     /// The shape as the param shows it; change it with the setters.
     std::string shape;
@@ -57,24 +78,41 @@ public:
         const Geometry::Space space = spaceOf(value);
         Geometry::Field geometry(value);
         checkPeriodicSeams(space, geometry);
-        space_ = space;
-        geometry_ = std::move(geometry);
+        auto program = geometry.program();
+        validateProgram(program);
+        const uint64_t nextVersion = hostSnapshot_->version + 1;
+        spaceBox_.set(SpaceBox::from(space));
+        code_.set(std::span(program.code));
+        auto next = std::make_shared<Snapshot>(Snapshot{{space, std::move(program), nextVersion}, std::move(geometry)});
+        hostSnapshot_ = next;
+        published_.store(std::move(next), std::memory_order_release);
         shape = std::move(text);
-        ++version_;
     }
 
-    /// The box of a shape: its bounds with Margin around them, one period centred at the origin along a repeating
-    /// axis.
     static Geometry::Space spaceOf(const Geometry::Shape& shape) { return Geometry::spaceOf(shape, Margin); }
 
-    const Geometry::Space& space() const noexcept { return space_; }
-    const Geometry::Field& geometry() const noexcept { return geometry_; }
-    uint64_t version() const noexcept { return version_; }
+    const Geometry::Space& space() const noexcept { return hostSnapshot_->space; }
+    const Geometry::Field& geometry() const noexcept { return hostSnapshot_->geometry; }
+    uint64_t version() const noexcept { return hostSnapshot_->version; }
+    Data::Uniform<SpaceBox>& spaceBox() noexcept { return spaceBox_; }
+    Data::Array<Geometry::Instruction>& code() noexcept { return code_; }
+    std::shared_ptr<const Snapshot> snapshot() const noexcept { return published_.load(std::memory_order_acquire); }
+    std::shared_ptr<const Geometry::ShapeSnapshot> shapeSnapshot() const noexcept override {
+        return published_.load(std::memory_order_acquire);
+    }
 
 private:
-    Geometry::Space space_;
-    Geometry::Field geometry_;
-    uint64_t version_ = 1;
+    static void validateProgram(const Geometry::Program& program) {
+        using Error = Lattice::Exception<Domain>;
+        if (program.code.empty()) throw Error("geometry program is empty");
+        if (program.depth > MaxGeometryDepth)
+            throw Error("geometry needs a stack of {}, max supported is {}", program.depth, MaxGeometryDepth);
+    }
+
+    Data::Uniform<SpaceBox> spaceBox_{};
+    Data::Array<Geometry::Instruction> code_{1};
+    std::shared_ptr<const Snapshot> hostSnapshot_;
+    std::atomic<std::shared_ptr<const Snapshot>> published_;
 };
 
 } // namespace Boundaries

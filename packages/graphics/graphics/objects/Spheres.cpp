@@ -14,10 +14,31 @@ ColumnType typeOf(Spheres::Value value) {
 
 }
 
-Spheres::Spheres(std::vector<Part> parts, Data::FieldInput* table)
-    : parts_(std::move(parts)), table_(table),
-      tableColumns_(table ? shaderColumns(table->schema()) : std::vector<ColumnInfo>{}), looks_(parts_.size()),
-      bindings_(parts_.size()) {
+Spheres::Spheres(std::vector<Part> parts, Data::FieldInput* table) : parts_(std::move(parts)), table_(table) { init(); }
+
+Spheres::Spheres(Data::PublishedSource& source, Transfer::DomainAPI& memory) : table_(nullptr) {
+    auto& published = source.publication();
+    parts_.resize(published.table().count());
+    ownedInputs_.reserve(parts_.size() * published.fields().size() + (source.lookup() ? 1u : 0u));
+    for (size_t part = 0; part < parts_.size(); ++part) {
+        for (const auto field : published.fields()) {
+            auto in = std::make_unique<Data::FieldInput>(published, field, part, memory);
+            parts_[part].push_back(in.get());
+            ownedInputs_.push_back(std::move(in));
+        }
+    }
+    if (auto* table = source.lookup(); table && !table->fields().empty()) {
+        auto in = std::make_unique<Data::FieldInput>(*table, table->fields().front(), 0, memory);
+        table_ = in.get();
+        ownedInputs_.push_back(std::move(in));
+    }
+    init();
+}
+
+void Spheres::init() {
+    tableColumns_ = table_ ? shaderColumns(table_->schema()) : std::vector<ColumnInfo>{};
+    looks_.resize(parts_.size());
+    bindings_.resize(parts_.size());
     if (parts_.empty() || parts_.front().empty() || parts_.front().size() > 2)
         throw Lattice::Exception<Spheres>("elements are one or two fields of at least one part");
     for (uint32_t field = 0; field < parts_.front().size(); ++field) {
@@ -26,6 +47,17 @@ Spheres::Spheres(std::vector<Part> parts, Data::FieldInput* table)
     }
     for (const auto& [value, spec] : {std::pair{Value::X, "x"}, std::pair{Value::Y, "y"}, std::pair{Value::Z, "z"}})
         if (const auto error = bind(value, spec)) throw Lattice::Exception<Spheres>("{}", *error);
+}
+
+void Spheres::close() {
+    for (auto& binding : bindings_) binding.reset();
+    for (auto& input : ownedInputs_) input->close();
+}
+
+bool Spheres::idle() const {
+    for (const auto& input : ownedInputs_)
+        if (!input->idle()) return false;
+    return true;
 }
 
 std::optional<std::string> Spheres::bind(Value value, const std::string& spec) {

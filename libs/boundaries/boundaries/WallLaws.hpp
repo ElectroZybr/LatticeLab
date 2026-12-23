@@ -1,36 +1,33 @@
 #pragma once
 
 #include <algorithm>
-#include <cstdint>
 #include <expected>
 #include <span>
 #include <string>
 
-#include <compute/Runtime.hpp>
+#include <compute/ComputeAPI.hpp>
 #include <data/Array.hpp>
 
 #include "Domain.hpp"
 #include "Laws.hpp"
 #include "Materials.hpp"
+#include "Signature.hpp"
 
 namespace Boundaries {
 
-/// Глубина стека программы геометрии на GPU (`GEOMETRY_DEPTH` в `Geometry.wgsl`).
-constexpr uint32_t MaxGeometryDepth = 16;
-
-/// What the walls of a domain do: the materials of its surfaces. Data, not a stage —
-/// `sync(code, materials, rt)` publishes new versions to `Data::Array` only when the domain or law changes.
-class WallLaws final {
+/// Законы стенок сосуда: публикует `Data::Array<Material>` без доступа к `Compute::Runtime`
+/// и отдаёт чистый `Compute::Flow` (`wrap`, `walls`, `wall_force`) как `Compute::FlowSourceAPI`.
+class WallLaws final : public Compute::FlowSourceAPI {
 public:
-    explicit WallLaws(const Domain& domain) : domain_(domain) {}
-
-    /// `hard` — atoms bounce off the surface; `soft` — a repulsive layer pushes them back
-    /// before it; `open` — they pass.
     static constexpr const char* LawNames[] = {"hard", "soft", "open"};
+
+    explicit WallLaws(Domain& domain) : domain_(domain) { publishMaterial(); }
+    ~WallLaws() override { materials_.close(); }
+    WallLaws(const WallLaws&) = delete;
+    WallLaws& operator=(const WallLaws&) = delete;
+
     std::string law = "hard";
-    /// Hard: normal velocity kept, 1 — elastic, 0 — the atom stops at the wall.
     float restitution = 1.0f;
-    /// Soft: U = stiffness / exponent · (range − d)^exponent inside the layer of thickness range.
     float stiffness = 100.0f;
     float range = 0.2f;
     float exponent = 2.0f;
@@ -39,61 +36,53 @@ public:
         if (std::ranges::find(LawNames, value) == std::end(LawNames))
             return std::unexpected("unknown law '" + value + "'");
         law = value;
+        publishMaterial();
         return {};
     }
-
-    bool sync(Data::Array<Geometry::Instruction>& code, Data::Array<Material>& materials, Compute::Runtime& rt) {
-        using Error = Lattice::Exception<WallLaws>;
-        const Material mat = material();
-        if (synced_ && syncedCode_ == code.id() && syncedMaterials_ == materials.id() &&
-            syncedVersion_ == domain_.version() && syncedMaterial_ == mat)
-            return false;
-
-        const auto& program = domain_.geometry().program();
-        if (program.code.empty()) throw Error("geometry program is empty");
-        if (program.depth > MaxGeometryDepth)
-            throw Error("geometry needs a stack of {}, max supported is {}", program.depth, MaxGeometryDepth);
-        (void)checkMaterials(program, std::span(&mat, 1));
-
-        auto& hostExec = rt.hostExecutor();
-        auto& hostMem = hostExec.memory();
-        const auto publishArray = [&]<class T>(Data::Array<T>& array, std::span<const T> values) {
-            if (array.size() != values.size()) array.relayout(values.size());
-            auto write = array.write(hostMem);
-            if (!write) {
-                rt.serveAll();
-                write = array.write(hostMem);
-            }
-            if (!write) throw Error("no free buffer to sync WallLaws");
-            hostExec.writeBytes(*write, std::as_bytes(values));
-            array.publish(std::move(*write));
-        };
-        publishArray(code, std::span(program.code));
-        publishArray(materials, std::span(&mat, 1));
-
-        synced_ = true;
-        syncedCode_ = code.id();
-        syncedMaterials_ = materials.id();
-        syncedVersion_ = domain_.version();
-        syncedMaterial_ = mat;
-        return true;
+    void setRestitution(float v) {
+        restitution = v;
+        publishMaterial();
+    }
+    void setStiffness(float v) {
+        stiffness = v;
+        publishMaterial();
+    }
+    void setRange(float v) {
+        range = v;
+        publishMaterial();
+    }
+    void setExponent(float v) {
+        exponent = v;
+        publishMaterial();
     }
 
-    const Domain& domain() const noexcept { return domain_; }
-
-    Material material() const {
+    Material material() const noexcept {
         if (law == "soft") return Laws::Soft::make(stiffness, range, exponent);
         if (law == "open") return Laws::Open::make();
         return Laws::Hard::make(restitution);
     }
 
+    Domain& domain() noexcept { return domain_; }
+    const Domain& domain() const noexcept { return domain_; }
+    Data::Array<Material>& materials() noexcept { return materials_; }
+
+    Compute::Flow flow() override {
+        Compute::Flow f("boundaries");
+        f.add(Compute::fn<Wrap>("wrap"));
+        f.add(Compute::fn<WallConstraint>("walls"));
+        f.add(Compute::fn<WallForce>("wall_force"));
+        f.bind(domain_.spaceBox()).bind(domain_.code()).bind(materials_);
+        return f;
+    }
+
 private:
-    const Domain& domain_;
-    bool synced_ = false;
-    uint64_t syncedCode_ = 0;
-    uint64_t syncedMaterials_ = 0;
-    uint64_t syncedVersion_ = 0;
-    Material syncedMaterial_{};
+    void publishMaterial() {
+        const Material m = material();
+        materials_.set(std::span(&m, 1));
+    }
+
+    Domain& domain_;
+    Data::Array<Material> materials_{1};
 };
 
 } // namespace Boundaries

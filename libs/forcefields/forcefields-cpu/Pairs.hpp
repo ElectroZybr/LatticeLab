@@ -4,7 +4,6 @@
 #include <span>
 
 #include <compute-cpu/Pass.hpp>
-#include <compute/Runtime.hpp>
 #include <forcefields/Signature.hpp>
 #include <geometry/Space.hpp>
 
@@ -34,7 +33,5 @@ double addPairForces(const LennardJones& potential, const Geometry::Space& space
 void pairsScalar(Compute::CpuPass& pass, const Compute::All<Data::Cpu::Field<Pos>>& allPos,
                  Compute::Sum<Data::Cpu::Field<Force>> force, const Boundaries::SpaceBox& box,
                  const LennardJones& potential);
-
-inline void registerPairs(Compute::Runtime& rt) { rt.registerImpl<Pairs>("scalar", pairsScalar); }
 
 } // namespace ForceFields::Cpu

@@ -23,7 +23,10 @@
 
 namespace Compute {
 
-/// Один версионный ресурс (поле таблицы, буфер `Uniform<T>`, `Exchange<Packet>` или пользовательский `Grid2D`).
+/// Политика перераспределения строк `Data::Table` между активными частями при смене `PlacementTable`.
+enum class PartitionPolicy : uint8_t { Fixed, Rebalance };
+
+/// Один версионный ресурс (поле таблицы, буфер `Uniform<T>`, `Array<T>`, `Exchange<Packet>` или пользовательский тип).
 struct ResourceSlot {
     std::string_view typeKey;
     std::string_view name;
@@ -32,12 +35,13 @@ struct ResourceSlot {
     std::vector<Transfer::Versions*> versions; // размер == parts (или edgeCount для Exchange)
     Data::Table* ownerTable = nullptr;
     Data::Table::FieldId tableField = 0;
+    bool autoRebalance = false;
     Data::Buffer* ownerBuffer = nullptr;
     void* ownerObject = nullptr;
     bool isUniform = false;
     uint64_t uniformBytes = 0;
-    void (*syncUniform)(void*, BackendExecutorAPI&) = nullptr;
-    void (*markUniformSynced)(void*) = nullptr;
+    void (*syncHost)(void*, BackendExecutorAPI&) = nullptr;
+    void (*markSynced)(void*) = nullptr;
     // Поля для `Data::Exchange<Packet>`:
     bool isExchange = false;
     std::vector<Data::ExchangeEdge> exchangeEdges;
@@ -50,6 +54,7 @@ struct ResourceSlot {
 struct BoundResource {
     uint64_t id = 0;
     std::shared_ptr<const std::atomic<bool>> alive;
+    std::shared_ptr<void> keepAlive;
     std::vector<ResourceSlot> slots;
 
     bool isAlive() const noexcept { return alive && alive->load(std::memory_order_acquire); }
@@ -78,28 +83,47 @@ struct ViewTraits;
 /// Специализация для нешаблонной `Data::Table` (каждое поле таблицы — отдельный слот).
 template<>
 struct ResourceTraits<Data::Table> {
-    static BoundResource bind(Data::Table& table) {
+    static BoundResource bind(Data::Table& table, PartitionPolicy policy = PartitionPolicy::Fixed) {
         BoundResource bound{.id = table.id(), .alive = table.aliveToken()};
-        // Для `Data::Table` слоты разрешаются лениво по `typeKey` аргумента в момент `compile(...)`.
-        // Храним ссылку на таблицу через первый служебный слот для `findByTypeKey`.
         bound.slots.push_back({.typeKey = Lattice::typeKey<Data::Table>(),
                                .name = "Data::Table",
                                .parts = table.count(),
-                               .ownerTable = &table});
+                               .ownerTable = &table,
+                               .autoRebalance = (policy == PartitionPolicy::Rebalance)});
         return bound;
     }
 };
 
-/// Специализация для `Data::Array<T>` (1-частный типизированный массив с `relayout`).
+/// Специализация для `Data::Array<T>` (1-частный типизированный массив с `relayout` и host-staging).
 template<class T>
 struct ResourceTraits<Data::Array<T>> {
+    static void sync(void* ptr, BackendExecutorAPI& host) {
+        auto& array = *static_cast<Data::Array<T>*>(ptr);
+        if (!array.dirty()) return;
+        const uint64_t rev = array.hostRevision();
+        const auto snap = array.snapshot();
+        if (!snap || snap->empty()) return;
+        if (array.size() != snap->size()) array.relayout(snap->size());
+        auto write = array.write(host.memory());
+        if (!write) {
+            host.serve();
+            write = array.write(host.memory());
+        }
+        if (!write)
+            throw Lattice::Exception<Data::Array<T>>("no free buffer to publish array '{}'", Lattice::typeName<T>());
+        host.writeBytes(*write, std::as_bytes(std::span(*snap)));
+        array.publish(std::move(*write));
+        array.markSynced(rev);
+    }
+
     static BoundResource bind(Data::Array<T>& array) {
         ResourceSlot slot{.typeKey = Lattice::typeKey<Data::Array<T>>(),
                           .name = Lattice::typeName<Data::Array<T>>(),
                           .role = Data::ResourceRole::State,
                           .parts = 1,
                           .versions = {&array.versions()},
-                          .ownerObject = &array};
+                          .ownerObject = &array,
+                          .syncHost = &sync};
         return {.id = array.id(), .alive = array.aliveToken(), .slots = {std::move(slot)}};
     }
 };
@@ -126,13 +150,19 @@ struct ResourceTraits<Data::Uniform<T>> {
     static void sync(void* ptr, BackendExecutorAPI& host) {
         auto& uniform = *static_cast<Data::Uniform<T>*>(ptr);
         if (!uniform.dirty()) return;
+        const uint64_t rev = uniform.hostRevision();
+        const T snap = uniform.snapshot();
         auto write = uniform.buffer().part(0).write(host.memory());
+        if (!write) {
+            host.serve();
+            write = uniform.buffer().part(0).write(host.memory());
+        }
         if (!write)
             throw Lattice::Exception<Data::Uniform<T>>("no free buffer to publish uniform '{}'",
                                                        Lattice::typeName<T>());
-        host.writeBytes(*write, uniform.bytes());
+        host.writeBytes(*write, std::as_bytes(std::span{&snap, 1}));
         uniform.buffer().part(0).publish(std::move(*write));
-        uniform.markSynced();
+        uniform.markSynced(rev);
     }
 
     static void markSynced(void* ptr) noexcept { static_cast<Data::Uniform<T>*>(ptr)->markSynced(); }
@@ -147,8 +177,8 @@ struct ResourceTraits<Data::Uniform<T>> {
                           .ownerObject = &uniform,
                           .isUniform = true,
                           .uniformBytes = sizeof(T),
-                          .syncUniform = &sync,
-                          .markUniformSynced = &markSynced};
+                          .syncHost = &sync,
+                          .markSynced = &markSynced};
         return {.id = uniform.id(), .alive = uniform.aliveToken(), .slots = {std::move(slot)}};
     }
 };

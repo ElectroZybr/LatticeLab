@@ -6,7 +6,7 @@ target("Boundaries")
     set_kind("headeronly")
     add_headerfiles("(boundaries/*.hpp)")
     add_includedirs(".", {public = true})
-    add_deps("Geometry", "ParticleDynamics", "Compute", {public = true})
+    add_deps("Geometry", "ParticleDynamics", "Compute.core", {public = true})
 
 target("Boundaries.cpu")
     set_kind("static")

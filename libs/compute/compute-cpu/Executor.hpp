@@ -51,6 +51,10 @@ inline void addDevice(Runtime& rt, std::string id, Machine::CpuDevice& device, T
     rt.addDevice(std::move(id), makeExecutor(device, team));
 }
 
+inline void addDevice(Runtime& rt, std::string id, Machine::CpuDevice& device) {
+    addDevice(rt, std::move(id), device, Tasks::Team{device.pool()});
+}
+
 } // namespace Cpu
 
 } // namespace Compute

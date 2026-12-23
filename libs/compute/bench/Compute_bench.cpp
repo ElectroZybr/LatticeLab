@@ -304,7 +304,10 @@ struct ComputeVerletFixture : Lattice::Fixture {
         step.close();
         params.buffer().close();
         atoms.close();
-        if (gpu) rt.removeDevice("gpu0");
+        if (gpu) {
+            while (!atoms.idle()) gpu->memory().serve();
+            rt.removeDevice("gpu0");
+        }
     }
     void run(Run& run) {
         if (!gpu)
@@ -325,10 +328,13 @@ struct ComputeVerletFixture : Lattice::Fixture {
 };
 
 constexpr char kCpu0[] = "cpu0";
+constexpr char kGpu0[] = "gpu0";
 constexpr char kScalar[] = "scalar";
 constexpr char kAvx2[] = "avx2";
+constexpr char kWgpu[] = "wgpu";
 using ScalarVerlet = ComputeVerletFixture<kCpu0, kScalar>;
 using Avx2Verlet = ComputeVerletFixture<kCpu0, kAvx2>;
+using WgpuVerlet = ComputeVerletFixture<kGpu0, kWgpu>;
 
 } // namespace
 
@@ -357,5 +363,9 @@ BENCH_IMPLEMENTATION(Compute, Verlet, "avx2", Avx2Verlet) {
     impl.measure([](Avx2Verlet& step, Run& run) { step.run(run); });
 }
 #endif
+
+BENCH_IMPLEMENTATION(Compute, Verlet, "wgpu", WgpuVerlet) {
+    impl.measure([](WgpuVerlet& step, Run& run) { step.run(run); });
+}
 
 int main(int argc, char** argv) { return Lattice::Benchmarks::main(argc, argv); }

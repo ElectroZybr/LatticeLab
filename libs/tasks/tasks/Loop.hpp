@@ -7,7 +7,6 @@
 #include <memory>
 #include <stdexcept>
 
-#include <Lattice/kernel/PipelineAPI.hpp>
 #include <async/Job.hpp>
 
 #include "Queue.hpp"
@@ -18,9 +17,9 @@ namespace Tasks {
 /// период, а во время прогона `runSteps` — подряд. Без `run` шаги идут сразу у вызывающего.
 class Loop final {
 public:
-    Loop(Lattice::PipelineAPI& step, Queue& commands, std::chrono::milliseconds period = std::chrono::milliseconds(16),
+    Loop(std::function<void()> step, Queue& commands, std::chrono::milliseconds period = std::chrono::milliseconds(16),
          std::function<void()> onStep = {})
-        : step_(step), commands_(commands), period_(period), onStep_(std::move(onStep)) {}
+        : step_(std::move(step)), commands_(commands), period_(period), onStep_(std::move(onStep)) {}
 
     /// Незаконченный прогон кончается отказом: сохранённая работа не ждёт вечно.
     ~Loop() { finish("loop destroyed"); }
@@ -28,7 +27,7 @@ public:
     /// Один шаг на потоке-владельце: из `run` или командой. Исключение шага — отказ прогона.
     void step() {
         try {
-            step_.run();
+            if (step_) step_();
         } catch (...) {
             finish(std::current_exception());
             throw;
@@ -121,7 +120,7 @@ private:
         if (run_) finish(std::make_exception_ptr(std::runtime_error(reason)));
     }
 
-    Lattice::PipelineAPI& step_;
+    std::function<void()> step_;
     Queue& commands_;
     std::chrono::milliseconds period_;
     std::function<void()> onStep_;

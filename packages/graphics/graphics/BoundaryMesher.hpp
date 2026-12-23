@@ -1,20 +1,21 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <geometry/Program.hpp>
+#include <geometry/ShapeSource.hpp>
 #include <geometry/Space.hpp>
-#include <transfer/Input.hpp>
 #include "GpuMesh.hpp"
 
 class ImplicitSurface;
 
-/// Builds a published CSG/SDF expression into a mesh and its geometric frame. Ordinary CSG uses analytic
+/// Builds a CSG/SDF expression into a mesh and its geometric frame. Ordinary CSG uses analytic
 /// surfaces and topological curves through Open CASCADE; SmoothUnion keeps its implicit formula. No silhouettes
 /// or artificial parameter seams are generated. update() rebuilds only after a new expression or resolution.
 class BoundaryMesher {
 public:
-    BoundaryMesher(Transfer::Input*, GpuMesh&, uint32_t resolution = 128);
+    BoundaryMesher(const Geometry::ShapeSourceAPI* source, GpuMesh&, uint32_t resolution = 128);
     ~BoundaryMesher();
     void set(const Geometry::Space&, Geometry::Program);
     bool update();
@@ -25,9 +26,9 @@ public:
     uint32_t resolution;
 
 private:
-    Transfer::Input* input_;
+    const Geometry::ShapeSourceAPI* source_;
     GpuMesh& mesh_;
-    std::optional<Transfer::Stamp> arrived_;
+    uint64_t sourceVersion_ = 0;
     std::optional<Geometry::Space> space_;
     Geometry::Program program_;
     std::unique_ptr<ImplicitSurface> implicit_;

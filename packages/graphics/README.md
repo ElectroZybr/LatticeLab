@@ -12,14 +12,13 @@
 ## Граница
 
 - **Слой:** инфраструктурный пакет.
-- **Зависит от:** Shell, Machine, Transfer.wgpu, Wgpu, Lattice; пока также Boundaries.cpu/wgpu и
-  ParticleDynamics — известные нарушения слоя в [графе](../../docs/ru/Dependencies.md). Open CASCADE — внешнее
+- **Зависит от:** WindowManager, Machine, Geometry, Data, Transfer.wgpu, Wgpu, Lattice (без зависимости от `Compute`). Open CASCADE — внешнее
   геометрическое ядро, без его визуализации; типы OCCT используются только внутри построителя геометрии.
 - **Подключение:** `Graphics.core` — реализация без runtime, `Graphics` — композиция сцены.
-- **Не делает:** не исполняет физику и не меняет состояние симуляции; читает опубликованные версии.
+- **Не делает:** не исполняет физику, не зависит от `Compute` и не меняет состояние симуляции; читает опубликованные версии и снимки.
 
 ```cpp
-BoundaryMesher(Transfer::Input*, GpuMesh&, uint32_t resolution = 128); // вход в host-памяти, меш и GPU живут дольше
+BoundaryMesher(const Geometry::ShapeSourceAPI*, GpuMesh&, uint32_t resolution = 128); // снимок формы lock-free, меш и GPU живут дольше
 void BoundaryMesher::set(const Geometry::Space&, Geometry::Program); // следующая программа, перестройка в update
 bool BoundaryMesher::update(); // host: новая версия/точность → build; false, если изменений нет
 void BoundaryMesher::build(); // явная перестройка; ошибка геометрии бросает Exception, версии отмечаются после успеха
@@ -33,14 +32,11 @@ Graphics:main                           объект Scene (общий): объ�
 ├── Slot<TransformController>:controller   choice TrackballCamera, …; общий — цель ввода окна
 ├── Material:plastic, Material:walls    из конфигурации; выбор material — у сцены
 ├── Camera:front                        param position; ещё камеры — из конфигурации (Graphics::Camera); две и больше — выбор camera у сцены
-├── Spheres:atoms                       из конфигурации: частицы, которые публикует дерево
-│   ├── Input:positions, particleKinds   Transfer::Input в памяти GPU ← ParticleSourceAPI
-│   ├── SphereKinds:kinds, Input:table  таблица видов и она же на GPU (SphereKind)
+├── Spheres:atoms                       из конфигурации: частицы из Data::PublishedSource (владеет своими Data::FieldInput на GPU)
 │   └── Slot<SphereRenderer>:renderer   Impostor; программа — при первом draw
-├── Walls:vessel                        из конфигурации: стенки опубликованных границ
-│   ├── Input:boundaries                Transfer::Input в host-памяти ← BoundarySourceAPI
+├── Walls:vessel                        из конфигурации: стенки из Geometry::ShapeSourceAPI (без Transfer::Input)
 │   ├── GpuMesh:mesh                    сетка — только данные
-│   ├── BoundaryMesher:generator             поверхность и каркас программы формы; param resolution
+│   ├── BoundaryMesher:generator        поверхность и каркас программы формы; param resolution
 │   └── Slot<MeshRenderer>:renderer     Shaded
 ├── Light:sun, Light:fill               из конфигурации
 └── Viewport:window                     строит Graphics::WindowFrame окна; камера — фокус среди камер сцены
@@ -69,10 +65,11 @@ Shell
   контроллер меряет по настоящему размеру вьюпорта в цели (`ViewportArea::extent`, его ставит
   `Render` каждый кадр). `cursor` окна — глобальный параметр: бинды ищут экспорты от контроллера,
   а окно ему не предок. `rotationSpeed` контроллера — множитель вращения мышью (1,5 по умолчанию).
-* **Graphics не знает о симуляции.** Данные приходят через контракты библиотек
-  (`ParticleDynamics::ParticleSourceAPI`, `Boundaries::BoundarySourceAPI`), найденные через
-  Context, и `Transfer::Input` в нужном домене. Без источника объект не собирается:
-  конфигурация предупреждает, сцена работает пустой.
+* **Graphics не знает ни о симуляции, ни о Compute.** Данные приходят напрямую через
+  `Data::PublishedSource` (`Data::Publication` + опциональная lookup-таблица) и `Geometry::ShapeSourceAPI`
+  (lock-free снимок `ShapeSnapshot`), найденные через Context. `Spheres` сам владеет своими `Data::FieldInput`
+  на GPU; `BoundaryMesher` читает снимок напрямую. Без источника объект не собирается: конфигурация
+  предупреждает, сцена работает пустой.
 * **Ленивые программы.** Слот реализации отрисовки (`renderer`) — у объекта, которому она
   нужна. Реализация дешёвая: шейдер и pipeline создаются при первом draw. Объект получает
   реализацию в `configure` (`setRenderer`), поэтому её замена не пересобирает ни объект, ни его

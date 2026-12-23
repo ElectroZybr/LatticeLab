@@ -6,7 +6,7 @@ target("Integrators")
     set_kind("headeronly")
     add_headerfiles("(integrators/*.hpp)")
     add_includedirs(".", {public = true})
-    add_deps("ParticleDynamics", "Compute", {public = true})
+    add_deps("ParticleDynamics", "Compute.core", {public = true})
 
 target("Integrators.cpu")
     set_kind("static")

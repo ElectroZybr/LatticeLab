@@ -1,7 +1,6 @@
 #pragma once
 
-#include <functional>
-#include <mutex>
+#include <cstdint>
 #include <string_view>
 
 #include <particledynamics/Fields.hpp>
@@ -28,25 +27,6 @@ public:
         parts().add<InvMass>();
         parts().add<DataId>({.buffers = 6});
     }
-
-    /// Hook called on the simulation thread after a manual edit (e.g. from inspector/CLI) so readers see it while
-    /// paused.
-    void setOnEdited(std::function<void()> callback) {
-        std::lock_guard lock(onEditedMutex_);
-        onEdited_ = std::move(callback);
-    }
-    void notifyEdited() const {
-        std::function<void()> callback;
-        {
-            std::lock_guard lock(onEditedMutex_);
-            callback = onEdited_;
-        }
-        if (callback) callback();
-    }
-
-private:
-    mutable std::mutex onEditedMutex_;
-    std::function<void()> onEdited_;
 };
 
 } // namespace ClassicMD

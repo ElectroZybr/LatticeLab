@@ -3,14 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <span>
-#include <geometry/ShapeSource.hpp>
 #include <lattice-tools/Exception.hpp>
-#include <transfer-cpu/Storage.hpp>
 #include "BrepMesh.hpp"
 #include "ImplicitSurface.hpp"
 
-BoundaryMesher::BoundaryMesher(Transfer::Input* input, GpuMesh& mesh, uint32_t resolution)
-    : resolution(resolution), input_(input), mesh_(mesh), builtVersion_(0), builtResolution_(resolution) {}
+BoundaryMesher::BoundaryMesher(const Geometry::ShapeSourceAPI* source, GpuMesh& mesh, uint32_t resolution)
+    : resolution(resolution), source_(source), mesh_(mesh), builtVersion_(0), builtResolution_(resolution) {}
 
 BoundaryMesher::~BoundaryMesher() = default;
 
@@ -21,12 +19,12 @@ void BoundaryMesher::set(const Geometry::Space& space, Geometry::Program program
 }
 
 bool BoundaryMesher::update() {
-    if (input_)
-        if (const auto latest = input_->latest(); latest && latest->stamp() != arrived_) {
-            auto published = Geometry::PublishedShape::decode(Transfer::Cpu::map(*latest));
-            set(published.space, std::move(published.program));
-            arrived_ = latest->stamp();
+    if (source_) {
+        if (const auto snap = source_->shapeSnapshot(); snap && snap->version != sourceVersion_) {
+            set(snap->space, snap->program);
+            sourceVersion_ = snap->version;
         }
+    }
     if (version_ == builtVersion_ && resolution == builtResolution_) return false;
     build();
     return true;

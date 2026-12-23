@@ -1,9 +1,14 @@
 #pragma once
 
+#include <compute/Function.hpp>
+
 namespace ParticleDynamics {
 
-/// Схема шага (Verlet, KDK, термостаты) — обёртка вокруг тела шага: её стадии и место тела
-/// (`Parallel::Body`) — дети её узла по порядку. Смена схемы не трогает тело.
-struct IntegratorAPI { virtual ~IntegratorAPI() = default; };
+/// Схема шага (Verlet, KDK, термостаты): строит итоговый `Compute::Flow` вокруг тела взаимодействий.
+struct IntegratorAPI {
+    virtual ~IntegratorAPI() = default;
+    virtual float dt() const noexcept = 0;
+    virtual Compute::Flow buildStep(const Compute::Flow& interactions) = 0;
+};
 
-}
+} // namespace ParticleDynamics

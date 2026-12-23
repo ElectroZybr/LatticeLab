@@ -169,26 +169,21 @@ TEST(Tasks_teamSharesAPool, Lattice::Fixture) {
 }
 
 namespace {
-struct Counted final : Lattice::PipelineAPI {
+struct Counted {
     std::atomic<int> runs = 0;
     std::atomic<std::thread::id> thread;
-    void run() override {
+    void operator()() {
         ++runs;
         thread = std::this_thread::get_id();
     }
 };
-}
-
-struct Failing final : Lattice::PipelineAPI {
-    void run() override { throw std::runtime_error("step failed"); }
-};
+} // namespace
 
 // A failed step ends the loop, not its queue: later commands run on their callers instead of waiting for a
 // thread that is gone (a dead simulation used to hang every read of its exports and the shutdown).
 TEST(Tasks_failedLoopReleasesItsQueue, Lattice::Fixture) {
-    Failing step;
     Tasks::Queue commands;
-    Tasks::Loop loop{step, commands, std::chrono::hours(1)};
+    Tasks::Loop loop{[] { throw std::runtime_error("step failed"); }, commands, std::chrono::hours(1)};
     bool failed = false;
     std::thread worker([&] {
         try {
@@ -204,7 +199,7 @@ TEST(Tasks_failedLoopReleasesItsQueue, Lattice::Fixture) {
 TEST(Tasks_loopRunsCommandsBetweenItsSteps, Lattice::Fixture) {
     Counted step;
     Tasks::Queue commands;
-    Tasks::Loop loop{step, commands, std::chrono::hours(1)};
+    Tasks::Loop loop{std::ref(step), commands, std::chrono::hours(1)};
     std::thread worker([&] { loop.run(); });
     // The first step comes right away, the next one in an hour.
     while (loop.steps() == 0) std::this_thread::yield();
@@ -224,7 +219,7 @@ TEST(Tasks_loopRunsCommandsBetweenItsSteps, Lattice::Fixture) {
 TEST(Tasks_loopRunsStepsAsAJob, Lattice::Fixture) {
     Counted step;
     Tasks::Queue commands;
-    Tasks::Loop loop{step, commands, std::chrono::hours(1)};
+    Tasks::Loop loop{std::ref(step), commands, std::chrono::hours(1)};
     const auto at = loop.runSteps(3);
     REQUIRE((step.runs == 3 && at.progress().done == 3 && at.completion().status() == Async::Completion::Status::Ready),
             "without a loop the steps run at once");
@@ -244,7 +239,7 @@ TEST(Tasks_loopRunsStepsAsAJob, Lattice::Fixture) {
 TEST(Tasks_loopRunIsCancelledOrReplaced, Lattice::Fixture) {
     Counted step;
     Tasks::Queue commands;
-    Tasks::Loop loop{step, commands, std::chrono::hours(1)};
+    Tasks::Loop loop{std::ref(step), commands, std::chrono::hours(1)};
     std::thread worker([&] { loop.run(); });
     while (loop.steps() == 0) std::this_thread::yield(); // serving: commands go to the loop's thread
     const auto endless = commands.call([&] { return loop.runSteps(uint64_t(1) << 60); });

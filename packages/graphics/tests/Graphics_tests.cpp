@@ -667,6 +667,81 @@ TEST(Graphics_spheresOfPublishedParticles, Lattice::Fixture) {
     REQUIRE((Wgpu::errorCount() == errors), "sphere draws have no validation errors");
 }
 
+TEST(Graphics_spheresOwnInputsFromPublishedSource, Lattice::Fixture) {
+    Wgpu::Instance instance;
+    std::unique_ptr<Wgpu::Device> native;
+    try {
+        native = std::make_unique<Wgpu::Device>(instance);
+    } catch (const std::exception& e) { SKIP(e.what()); }
+    auto& device = *native;
+    const auto errors = Wgpu::errorCount();
+    {
+        Domains domains{device};
+        const auto f32 = Data::typeDesc<float>();
+        Data::Table table{{.parts = 1, .capacity = 4}};
+        const auto posField = table.add("positions", {{"x", f32}, {"y", f32}, {"z", f32}}, {.buffers = 4});
+        const auto kindField = table.add("kinds", {{"kind", Data::typeDesc<uint32_t>()}}, {.buffers = 4});
+        Data::Table lookup{{.parts = 1, .capacity = 4}};
+        const auto lookupField = lookup.add("kinds", {{"Color", Data::typeDesc<Lattice::Rgba8>()}, {"Radius", f32}});
+        {
+            auto w = lookup.field(lookupField, 0).write(domains.host);
+            const auto v = Data::Cpu::columns(*w, lookup.schema(lookupField));
+            v.setRows(1);
+            v.column<Lattice::Rgba8>(0)[0] = Lattice::Rgba8{0, 255, 0, 255};
+            v.column<float>(1)[0] = 0.8f;
+            lookup.field(lookupField, 0).publish(std::move(*w));
+        }
+        Data::Publication published{table, {posField, kindField}, &lookup};
+        {
+            auto wp = table.field(posField, 0).write(domains.host);
+            auto wk = table.field(kindField, 0).write(domains.host);
+            const auto vp = Data::Cpu::columns(*wp, table.schema(posField));
+            const auto vk = Data::Cpu::columns(*wk, table.schema(kindField));
+            vp.setRows(1);
+            vk.setRows(1);
+            vp.column<float>(0)[0] = vp.column<float>(1)[0] = vp.column<float>(2)[0] = 0.0f;
+            vk.column<uint32_t>(0)[0] = 0;
+            table.field(posField, 0).publish(std::move(*wp));
+            table.field(kindField, 0).publish(std::move(*wk));
+            published.publish();
+        }
+        {
+            Scene scene{device, Wgpu::TextureFormat::RGBA8Unorm};
+            BlinnPhong lighting;
+            scene.layout().setLighting(&lighting);
+            Camera camera;
+            camera.setPosition({0, 0, 3});
+            Viewport viewport{scene};
+            viewport.setCamera(&camera);
+            Light light{.direction = {0, 0, -1}};
+            scene.setLights({&light});
+
+            Spheres spheres{published, domains.gpu};
+            REQUIRE((!spheres.bind(Spheres::Value::Kind, "kind") &&
+                     !spheres.bind(Spheres::Value::Color, "table.Color") &&
+                     !spheres.bind(Spheres::Value::Radius, "table.Radius")));
+            spheres.radiusScale() = 1.0f;
+            ImpostorSpheres renderer{scene.layout()};
+            spheres.setRenderer(&renderer);
+            scene.setObjects({&spheres});
+
+            std::vector<uint8_t> pixels;
+            domains.serveUntil([&] {
+                pixels = drawFrame(device, viewport);
+                return spheres.count() > 0;
+            });
+            REQUIRE(green(pixels), "Spheres(PublishedSource, DomainAPI) draws directly without external FieldInputs");
+            spheres.close();
+            domains.serveUntil([&] { return spheres.idle(); });
+        }
+        published.close();
+        lookup.close();
+        domains.serveUntil([&] { return published.idle() && lookup.idle(); });
+    }
+    REQUIRE((device.pendingCallbacks() == 0 && device.resources().size() == 0));
+    REQUIRE((Wgpu::errorCount() == errors));
+}
+
 TEST(Graphics_gpuSourceIsAliasedWithoutACopy, Lattice::Fixture) {
     Wgpu::Instance instance;
     std::unique_ptr<Wgpu::Device> native;
@@ -710,35 +785,26 @@ TEST(Graphics_wallsOfPublishedBoundaries, Lattice::Fixture) {
     auto& device = *native;
     const auto errors = Wgpu::errorCount();
     {
-        Domains domains{device};
-        Transfer::Cpu::Provider owner{{1}};
-        Transfer::Source source{{9, 5}};
-        const Geometry::Space space{glm::vec3(-1.0f), glm::vec3(2.0f)};
-        const auto publishShape = [&](const Geometry::Shape& shape) {
-            const auto program = shape.compile();
-            auto write = owner.allocate({.bytes = Geometry::PublishedShape::bytes(program),
-                                         .alignment = 16,
-                                         .schema = Geometry::PublishedShape::Schema});
-            Geometry::PublishedShape::encode(Transfer::Cpu::map(write), space, program);
-            source.publish(std::move(write));
+        struct TestShapeSource final : Geometry::ShapeSourceAPI {
+            std::shared_ptr<const Geometry::ShapeSnapshot> current;
+            uint64_t nextVersion = 1;
+            void set(const Geometry::Space& space, const Geometry::Shape& shape) {
+                current = std::make_shared<Geometry::ShapeSnapshot>(
+                    Geometry::ShapeSnapshot{space, shape.compile(), nextVersion++});
+            }
+            std::shared_ptr<const Geometry::ShapeSnapshot> shapeSnapshot() const noexcept override { return current; }
         };
-        Transfer::Input boundaries{source, domains.host};
-        {
-            GpuMesh mesh{device};
-            BoundaryMesher mesher{&boundaries, mesh, 32};
-            REQUIRE((!mesher.update() && mesh.indexCount() == 0), "nothing published, no surface");
-            publishShape(Geometry::Shape::sphere(0.61f));
-            domains.serveUntil([&] { return bool(boundaries.latest()); });
-            REQUIRE((mesher.update() && mesh.indexCount() > 0), "published boundaries build the net");
-            const auto sphere = mesh.indexCount();
-            REQUIRE((!mesher.update()), "the same version is not rebuilt");
-            publishShape(Geometry::Shape::sphere(0.83f));
-            bool rebuilt = false;
-            domains.serveUntil([&] { return rebuilt = rebuilt || mesher.update(); });
-            REQUIRE((mesh.indexCount() != sphere), "a new shape rebuilds the surface");
-        }
-        boundaries.close();
-        domains.serveUntil([&] { return boundaries.idle(); });
+        TestShapeSource source;
+        const Geometry::Space space{glm::vec3(-1.0f), glm::vec3(2.0f)};
+        GpuMesh mesh{device};
+        BoundaryMesher mesher{&source, mesh, 32};
+        REQUIRE((!mesher.update() && mesh.indexCount() == 0), "nothing published, no surface");
+        source.set(space, Geometry::Shape::sphere(0.61f));
+        REQUIRE((mesher.update() && mesh.indexCount() > 0), "published boundaries build the net");
+        const auto sphere = mesh.indexCount();
+        REQUIRE((!mesher.update()), "the same version is not rebuilt");
+        source.set(space, Geometry::Shape::sphere(0.83f));
+        REQUIRE((mesher.update() && mesh.indexCount() != sphere), "a new shape rebuilds the surface");
     }
     REQUIRE((device.pendingCallbacks() == 0 && device.resources().size() == 0));
     REQUIRE((Wgpu::errorCount() == errors), "the walls of published boundaries are valid");

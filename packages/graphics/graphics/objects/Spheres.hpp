@@ -1,13 +1,13 @@
 #pragma once
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
-#include <array>
-
 #include <data/Input.hpp>
+#include <data/Publication.hpp>
 
 #include <graphics/Material.hpp>
 #include <graphics/SceneObject.hpp>
@@ -26,6 +26,11 @@ public:
     using Part = std::vector<Data::FieldInput*>;
 
     explicit Spheres(std::vector<Part> parts, Data::FieldInput* table = nullptr);
+    Spheres(Data::PublishedSource& source, Transfer::DomainAPI& memory);
+    ~Spheres() override { close(); }
+
+    void close();
+    bool idle() const;
 
     /// Where each value comes from, as bound: "" — none, "name" — a column of the elements,
     /// "table.name" — a column of the table, by the row the kind gives.
@@ -47,6 +52,9 @@ public:
     size_t count() const noexcept { return count_; }
 
 private:
+    void init();
+
+    std::vector<std::unique_ptr<Data::FieldInput>> ownedInputs_;
     std::vector<Part> parts_;
     Data::FieldInput* table_;
     std::vector<ColumnInfo> elementColumns_, tableColumns_;

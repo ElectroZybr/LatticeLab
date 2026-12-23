@@ -12,7 +12,7 @@
 | Слой | Цвет | Модули |
 | --- | --- | --- |
 | Симуляция | оранжевый | ClassicMD |
-| Инфраструктурные пакеты | фиолетовый | Graphics, Capture, Nodes, Nodes-cli, Nodes-wgui, Scheduler, WindowManager, Serialization, StdIo, Actions, CLI, Checks, History, Journal, Telemetry, Theme, ParamSettings, Units, Wgui, Rgui, Rgui-dock, Lattice-wgui, Graphics-wgui, Journal-wgui, Terminal-wgui, CLI-wgui, Telemetry-wgui |
+| Инфраструктурные пакеты | фиолетовый | Graphics, Capture, Compute, Nodes, Nodes-cli, Nodes-wgui, WindowManager, Serialization, StdIo, Actions, CLI, Checks, History, Journal, Telemetry, Theme, ParamSettings, Units, Wgui, Rgui, Rgui-dock, Lattice-wgui, Graphics-wgui, Journal-wgui, Terminal-wgui, CLI-wgui, Telemetry-wgui |
 | Библиотеки симуляции | зелёный | Integrators, ForceFields, ParticleDynamics, Boundaries |
 | Инфраструктура | голубой | Algorithms, Compute, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async, Json |
 | Ядро Lattice | серый пунктир | Lattice — внешний, runtime |
@@ -45,13 +45,13 @@ flowchart TD
     classDef infra stroke:#0ea5e9,stroke-width:2px
     classDef core stroke:#9ca3af,stroke-width:2px,stroke-dasharray:5 3
 
-    ClassicMD --> Integrators & ForceFields & Machine & Lattice
+    ClassicMD --> Integrators & ForceFields & ComputePkg & Lattice
 
     Graphics --> WindowManager & Machine & Geometry
     Capture --> Graphics
+    ComputePkg["Compute"] --> Compute & Lattice
     Nodes --> Machine & Transfer & Control & Fabric & Topology & Lattice
     Nodes-cli --> Nodes & CLI
-    Scheduler --> Parallel & Topology & Lattice
     Serialization --> Lattice
     Serialization -. договорённость .-> StdIo
     WindowManager --> Actions & Lattice
@@ -82,7 +82,7 @@ flowchart TD
 
     Integrators --> ParticleDynamics & Compute
     ForceFields --> Boundaries
-    ParticleDynamics --> Parallel
+    ParticleDynamics --> Compute
     Boundaries --> ParticleDynamics & Geometry & Compute
 
     Algorithms --> Tasks
@@ -101,7 +101,7 @@ flowchart TD
     Tasks & Json ~~~ Lattice
 
     class ClassicMD simulation
-    class Graphics,Capture,Nodes,Nodes-cli,Nodes-wgui,Scheduler,WindowManager,Serialization,StdIo,Actions,CLI,Checks,History,Journal,Telemetry,Theme,ParamSettings,Units,Wgui,Rgui,Rgui-dock,Lattice-wgui,Graphics-wgui,Journal-wgui,Terminal-wgui,CLI-wgui,Telemetry-wgui infrapackage
+    class Graphics,Capture,ComputePkg,Nodes,Nodes-cli,Nodes-wgui,WindowManager,Serialization,StdIo,Actions,CLI,Checks,History,Journal,Telemetry,Theme,ParamSettings,Units,Wgui,Rgui,Rgui-dock,Lattice-wgui,Graphics-wgui,Journal-wgui,Terminal-wgui,CLI-wgui,Telemetry-wgui infrapackage
     class Integrators,ForceFields,ParticleDynamics,Boundaries simlib
     class Algorithms,Compute,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async,Json infra
     class Lattice core

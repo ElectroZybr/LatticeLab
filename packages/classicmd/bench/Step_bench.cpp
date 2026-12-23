@@ -1,77 +1,66 @@
 #include <lbm-runner/Benchmarks.hpp>
 #include <lbm-runner/Main.hpp>
-#include <Lattice/kernel/PipelineAPI.hpp>
-#include <boundariescpu/Stages.hpp>
-#include <geometry/Shape.hpp>
+#include <lbm-runner/Metrics/MemoryTraffic.hpp>
+
+#include <memory>
+
+#include <boundaries-cpu/Register.hpp>
+#include <boundaries/WallLaws.hpp>
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
-#include <integrators/Stages.hpp>
-#include <lbm-runner/Metrics/MemoryTraffic.hpp>
-#include <parallelcpu/Executor.hpp>
+#include <compute-cpu/Executor.hpp>
+#include <geometry/Shape.hpp>
+#include <integrators-cpu/Register.hpp>
+#include <integrators/Schemes.hpp>
+#include <machine/CpuDevice.hpp>
 #include <tasks/Team.hpp>
 #include <tasks/Workers.hpp>
-#include <transfer-cpu/Domain.hpp>
 
-// One integrator step of N atoms in a sphere: predict, wrap, hard walls, soft walls, correct —
-// by the program over fields of parts. The former pipeline over one table (cpu, kdk) is run
-// r0019 of lbm.
+// One Verlet step of N atoms in a sphere: predict, wrap, hard walls, soft walls, correct —
+// directly over `Compute::Runtime`.
 namespace {
 using Lattice::Benchmarks::Phase;
 using Lattice::Benchmarks::Run;
 struct Atoms { size_t n; };
 
-class Inline final : public Transfer::ExecutorAPI {
-public:
-    bool post(std::function<void()> task) override {
-        task();
-        return true;
-    }
-};
-
-/// Atoms of a region in `parts` parts, their fields in `memory`.
-struct Region {
-    Region(size_t n, size_t parts) : atoms({.parts = parts, .capacity = (n + parts - 1) / parts}) {
-        ClassicMD::fillRegion(atoms, memory, domain, n, 0.02f, 1.0f);
-    }
-    Inline executor;
-    Transfer::Cpu::Domain memory{{1}, executor};
-    ClassicMD::Atoms atoms;
-    Boundaries::Cpu::Domain domain{Geometry::Shape::sphere(1.5f)};
-};
-
-/// The step by the program: the stages over the fields of `Parts` parts.
 template<size_t Parts>
-struct Program : Lattice::Fixture, Region {
+struct Program : Lattice::Fixture {
     using Input = Atoms;
     static constexpr bool Reuse = true;
-    explicit Program(const Input& input) : Region(input.n, Parts), team(Tasks::benchPool()) {
-        program.setStages({{&predict, &predictCpu},
-                           {&wrap, &wrapCpu},
-                           {&walls, &wallsCpu},
-                           {&wallForce, &wallForceCpu},
-                           {&correct, &correctCpu}});
+    explicit Program(const Input& input)
+        : events(std::make_shared<Machine::Events>()), cpu({}, Transfer::DomainId{1}, events, true),
+          team(Tasks::benchPool()), atoms({.parts = Parts, .capacity = (input.n + Parts - 1) / Parts}),
+          domain(Geometry::Shape::sphere(1.5f)), laws(domain), integrator(0.01f) {
+        Compute::Cpu::addDevice(runtime, "cpu0", cpu, team);
+        Integrators::Cpu::registerKernels(runtime);
+        Boundaries::Cpu::registerKernels(runtime);
+        ClassicMD::fillRegion(atoms, cpu.memory(), domain, input.n, 0.02f, 1.0f);
+        auto flow = integrator.buildStep(laws.flow());
+        flow.bind(atoms.parts());
+        compiled = runtime.compile("step", flow);
+    }
+    ~Program() {
+        compiled.close();
+        atoms.parts().close();
+        runtime.clearDevices();
     }
     void run(Run& run) {
         team.workers = uint32_t(run.value<Tasks::Workers>());
         auto execute = run.trace().span(Phase::Execute);
-        program.run();
+        compiled();
     }
-    Boundaries::Cpu::WallLaws laws{domain};
+    std::shared_ptr<Machine::Events> events;
+    Machine::CpuDevice cpu;
     Tasks::Team team;
-    float dt = 0.01f;
-    Integrators::VerletPredict predict{dt};
-    Integrators::Cpu::VerletPredict predictCpu{predict, atoms};
-    Boundaries::Wrap wrap{domain.space()};
-    Boundaries::Cpu::Wrap wrapCpu{wrap, atoms};
-    Boundaries::WallConstraint walls{laws};
-    Boundaries::Cpu::WallConstraint wallsCpu{walls, atoms};
-    Boundaries::WallForce wallForce{laws};
-    Boundaries::Cpu::WallForce wallForceCpu{wallForce, atoms};
-    Integrators::VerletCorrect correct{dt};
-    Integrators::Cpu::VerletCorrect correctCpu{correct, atoms};
-    Parallel::Cpu::Executor program{atoms.parts(), memory, team};
+    ClassicMD::Atoms atoms;
+    Boundaries::Domain domain;
+    Boundaries::WallLaws laws;
+    Integrators::Verlet integrator;
+    Compute::Runtime runtime;
+    Compute::Compiled compiled;
 };
-}
+} // namespace
+
 // DRAM bytes per step (AMD Data Fabric counters): whether a step is bound by memory.
 BENCH_GROUP(Step) {
     bench.config.sizes = {1'000, 10'000, 100'000, 1'000'000};
@@ -81,7 +70,6 @@ BENCH_GROUP(Step) {
 BENCH_WORK(Step, Verlet, Atoms, "one Verlet step of N atoms in a sphere with hard and soft walls") {
     work.input([](size_t n) { return Atoms{n}; });
 }
-// The program over fields: one part, and four, as the package splits them.
 BENCH_IMPLEMENTATION(Step, Verlet, "program", Program<1>) {
     impl.axis<Tasks::Workers>();
     impl.measure([](Program<1>& world, Run& run) { world.run(run); });

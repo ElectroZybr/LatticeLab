@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <set>
@@ -37,8 +39,8 @@ struct ResolvedArg {
     bool isUniform = false;
     bool isExchange = false;
     uint64_t uniformBytes = 0;
-    void (*syncUniform)(void*, BackendExecutorAPI&) = nullptr;
-    void (*markUniformSynced)(void*) = nullptr;
+    void (*syncHost)(void*, BackendExecutorAPI&) = nullptr;
+    void (*markSynced)(void*) = nullptr;
     void* userObj = nullptr;
     size_t slotIndex = 0; // индекс в state->slots
     std::vector<size_t> allSlotIndices;
@@ -66,8 +68,8 @@ struct SlotState {
     bool needsInitial = false;
     bool readBeforeWrite = false;
     ReduceOp activeReduce = ReduceOp::None;
-    void (*syncUniform)(void*, BackendExecutorAPI&) = nullptr;
-    void (*markUniformSynced)(void*) = nullptr;
+    void (*syncHost)(void*, BackendExecutorAPI&) = nullptr;
+    void (*markSynced)(void*) = nullptr;
     void* ownerObject = nullptr;
     std::optional<Transfer::Snapshot> initial;
     std::optional<Transfer::Snapshot> current;
@@ -85,27 +87,44 @@ uint64_t combineEvery(uint64_t a, uint64_t b) {
     return a * b;
 }
 
-void flattenFunction(const std::string& prefix, const Function& fn, uint64_t parentEvery, std::vector<FlatLeaf>& out) {
+void mergeResources(std::vector<BoundResource>& all, const std::vector<BoundResource>& incoming) {
+    for (const auto& res : incoming) {
+        const auto it = std::ranges::find_if(all, [&](const BoundResource& existing) { return existing.id == res.id; });
+        if (it == all.end()) {
+            all.push_back(res);
+        } else {
+            for (size_t i = 0; i < it->slots.size() && i < res.slots.size(); ++i)
+                it->slots[i].autoRebalance = it->slots[i].autoRebalance || res.slots[i].autoRebalance;
+        }
+    }
+}
+
+void mergePublications(std::vector<BoundPublication>& all, const std::vector<BoundPublication>& incoming) {
+    for (const auto& pub : incoming) {
+        if (!pub.publication) continue;
+        const auto it = std::ranges::find_if(
+            all, [&](const BoundPublication& existing) { return existing.publication == pub.publication; });
+        if (it == all.end()) all.push_back(pub);
+    }
+}
+
+void flattenFunction(const std::string& prefix, const Function& fn, uint64_t parentEvery, std::vector<FlatLeaf>& out,
+                     std::vector<BoundResource>& boundOut, std::vector<BoundPublication>& pubsOut) {
+    mergeResources(boundOut, fn.bound);
+    mergePublications(pubsOut, fn.publications);
     if (!fn.steps.empty()) {
         for (const auto& step : fn.steps) {
             const uint64_t stepEvery = combineEvery(parentEvery, step.every);
             for (uint32_t r = 0; r < step.repeat; ++r) {
                 std::string childPath = prefix.empty() ? step.fn->name : (prefix + "/" + step.fn->name);
                 if (step.repeat > 1) childPath += "[" + std::to_string(r) + "]";
-                flattenFunction(childPath, *step.fn, stepEvery, out);
+                flattenFunction(childPath, *step.fn, stepEvery, out, boundOut, pubsOut);
             }
         }
         return;
     }
     if (!fn.signature.empty() || !fn.impls.empty()) {
         out.push_back({prefix.empty() ? fn.name : prefix, std::make_shared<Function>(fn), parentEvery});
-    }
-}
-
-void mergeResources(std::vector<BoundResource>& all, const std::vector<BoundResource>& incoming) {
-    for (const auto& res : incoming) {
-        const auto it = std::ranges::find_if(all, [&](const BoundResource& existing) { return existing.id == res.id; });
-        if (it == all.end()) all.push_back(res);
     }
 }
 
@@ -149,22 +168,120 @@ Data::FieldSchema::Header makeTableHeader(const Data::FieldSchema& schema, uint3
     return {rows, uint32_t(schema.capacity), uint32_t(schema.columns.size()), 0, schema.key(), 0};
 }
 
+void rebalanceTableField(Data::Table& table, Data::Table::FieldId fid, std::span<const uint32_t> current,
+                         std::span<const size_t> targetRows, std::span<const size_t> targetStart, size_t totalRows,
+                         BackendExecutorAPI& hostExec, const std::function<void()>& serveAll,
+                         std::string_view programName) {
+    const auto& schema = table.schema(fid);
+    std::vector<std::vector<std::byte>> cols(schema.columns.size());
+    for (size_t c = 0; c < schema.columns.size(); ++c) cols[c].resize(totalRows * schema.columns[c].type.size);
+
+    auto& hostMem = hostExec.memory();
+    std::vector<std::byte> buf(schema.bytes());
+    size_t rowOff = 0;
+    for (const uint32_t p : current) {
+        auto& versions = table.field(fid, p);
+        const auto snap = versions.source().latest();
+        if (!snap) return;
+        auto delivery = versions.read(*snap, hostMem);
+        while (delivery.completion().status() == Transfer::Completion::Status::Pending) {
+            serveAll();
+            hostMem.serve();
+        }
+        delivery.completion().requireReady();
+        hostExec.readBytes(delivery.read(), buf);
+        const size_t n = table.rows(p);
+        for (size_t c = 0; c < schema.columns.size(); ++c) {
+            const size_t elem = schema.columns[c].type.size;
+            std::memcpy(cols[c].data() + rowOff * elem, buf.data() + schema.offset(c), n * elem);
+        }
+        rowOff += n;
+    }
+
+    for (uint32_t p = 0; p < table.count(); ++p) {
+        const size_t n = targetRows[p];
+        const size_t start = targetStart[p];
+        std::fill(buf.begin(), buf.end(), std::byte{0});
+        for (size_t c = 0; c < schema.columns.size(); ++c) {
+            const size_t elem = schema.columns[c].type.size;
+            if (n > 0) std::memcpy(buf.data() + schema.offset(c), cols[c].data() + start * elem, n * elem);
+        }
+        const auto hdr = makeTableHeader(schema, uint32_t(n));
+        std::memcpy(buf.data() + schema.header(), &hdr, sizeof(hdr));
+        auto& versions = table.field(fid, p);
+        auto lease = versions.write(hostMem);
+        if (!lease) {
+            serveAll();
+            hostMem.serve();
+            lease = versions.write(hostMem);
+        }
+        if (!lease) throw Error("rebalance '{}': no free buffer for field '{}'", programName, table.name(fid));
+        hostExec.writeBytes(*lease, buf);
+        versions.publish(std::move(*lease));
+    }
+}
+
+void rebalanceTable(Data::Table& table, std::span<const PlacementRule> rules, std::span<const std::string> stageNames,
+                    std::string_view programName, BackendExecutorAPI& hostExec, const std::function<void()>& waitAll,
+                    const std::function<void()>& serveAll) {
+    const size_t totalParts = table.count();
+    std::vector<uint32_t> target = Compute::activeParts(rules, stageNames, totalParts, programName);
+    std::ranges::sort(target);
+    target.erase(std::ranges::unique(target).begin(), target.end());
+
+    std::vector<uint32_t> current;
+    size_t totalRows = 0;
+    for (uint32_t p = 0; p < totalParts; ++p) {
+        const size_t r = table.rows(p);
+        totalRows += r;
+        if (r > 0) current.push_back(p);
+    }
+    if (target.empty() || current == target || totalRows == 0) return;
+
+    waitAll();
+    serveAll();
+
+    const size_t k = target.size();
+    const size_t base = totalRows / k, rem = totalRows % k;
+    std::vector<size_t> targetRows(totalParts, 0), targetStart(totalParts, 0);
+    size_t cursor = 0;
+    for (size_t i = 0; i < k; ++i) {
+        const uint32_t p = target[i];
+        targetStart[p] = cursor;
+        targetRows[p] = base + (i < rem ? 1u : 0u);
+        cursor += targetRows[p];
+        if (targetRows[p] > table.capacity())
+            throw Error("rebalance '{}': part {} needs {} rows, capacity {}", programName, p, targetRows[p],
+                        table.capacity());
+    }
+    for (const auto fid : table.fields())
+        rebalanceTableField(table, fid, current, targetRows, targetStart, totalRows, hostExec, serveAll, programName);
+    for (uint32_t p = 0; p < totalParts; ++p) table.setRows(p, targetRows[p]);
+}
+
 } // namespace
 
 struct Compiled::State {
+    uint64_t programId = 0;
     std::string name;
     Runtime* runtime = nullptr;
-    std::shared_ptr<const std::atomic<bool>> runtimeAlive;
+    std::shared_ptr<const bool> runtimeAlive;
     BackendExecutorAPI* hostExecutor = nullptr;
     Function sourceFn;
     CompileOptions opts;
+    bool explicitPlacement = false;
+    bool usedRuntimePlacement = false;
+    uint64_t placementStamp = 0;
     uint64_t compiledRevision = 0;
     uint64_t stepCount = 0;
     std::vector<BoundResource> resources;
+    std::vector<BoundPublication> publications;
     std::vector<SlotState> slots;
     std::vector<CompiledOp> ops;
     std::vector<OpInfo> opInfos;
     std::vector<EdgeInfo> edges;
+    std::vector<StageDeviceSupport> stageSupport;
+    std::vector<double> opTimings;
     std::set<BackendExecutorAPI*> touchedExecutors;
 
     // Статистика исполнения
@@ -210,9 +327,7 @@ struct Compiled::State {
     std::vector<PendingEdgeWrite> pendingEdgeWrites;
     std::vector<PendingMerge> pendingMerges;
 
-    bool isRuntimeAlive() const noexcept {
-        return runtime && runtimeAlive && runtimeAlive->load(std::memory_order_acquire);
-    }
+    bool isRuntimeAlive() const noexcept { return runtime && runtimeAlive && *runtimeAlive; }
 
     void requireRuntimeAlive() const {
         if (!isRuntimeAlive()) throw Error("compiled '{}': owning Compute::Runtime was destroyed", name);
@@ -223,6 +338,10 @@ struct Compiled::State {
         for (const auto& res : resources) {
             if (!res.isAlive())
                 throw Error("compiled '{}': bound resource {} was destroyed before execution", name, res.id);
+        }
+        for (const auto& pub : publications) {
+            if (!pub.isAlive())
+                throw Error("compiled '{}': bound Data::Publication was destroyed before execution", name);
         }
     }
 
@@ -250,6 +369,35 @@ struct Compiled::State {
         releaseTransient();
         ops.clear();
         touchedExecutors.clear();
+    }
+
+    void unregister() {
+        if (programId != 0 && isRuntimeAlive()) {
+            runtime->unregisterProgram(programId);
+            programId = 0;
+        }
+    }
+
+    std::vector<size_t> collectPartRows(size_t parts) const {
+        std::vector<size_t> rows(std::max<size_t>(1, parts), 0);
+        for (const auto& res : resources) {
+            for (const auto& slot : res.slots) {
+                if (slot.isExchange) continue;
+                if (slot.ownerTable && slot.ownerTable->count() == parts) {
+                    for (size_t p = 0; p < parts; ++p) rows[p] = std::max(rows[p], slot.ownerTable->rows(p));
+                } else if (slot.ownerBuffer && !slot.isUniform && slot.ownerBuffer->parts() == parts) {
+                    for (size_t p = 0; p < parts; ++p)
+                        rows[p] = std::max<size_t>(rows[p], slot.ownerBuffer->meta(p).owned);
+                }
+            }
+        }
+        return rows;
+    }
+
+    size_t compiledParts() const noexcept {
+        size_t p = 1;
+        for (const auto& op : opInfos) p = std::max(p, op.part + 1);
+        return p;
     }
 
     void waitCompletion(const Transfer::Completion& completion, Transfer::DomainId sourceDomain,
@@ -580,15 +728,21 @@ struct Compiled::State {
             auto& outSlot = slots[pw.slotIndex];
             outSlot.current = std::move(snap);
             outSlot.activeReduce = pw.reduceOp;
-            if (outSlot.isUniform && outSlot.markUniformSynced && outSlot.ownerObject)
-                outSlot.markUniformSynced(outSlot.ownerObject);
+            if (outSlot.markSynced && outSlot.ownerObject) outSlot.markSynced(outSlot.ownerObject);
             writeLeases[i].reset();
         }
     }
 
+    bool placementChanged() const noexcept {
+        if (explicitPlacement || !isRuntimeAlive()) return false;
+        const size_t pSize = runtime->placement_.size();
+        if (pSize == 0) return false;
+        return !usedRuntimePlacement || runtime->placement_.stamp() != placementStamp;
+    }
+
     void stepOnce() {
         requireRuntimeAlive();
-        if (runtime->topologyRevision() != compiledRevision) runtime->rebuildState(*this);
+        if (placementChanged() || runtime->topologyRevision_ != compiledRevision) runtime->rebuildState(*this);
         checkAlive();
 
         struct StepGuard {
@@ -597,23 +751,47 @@ struct Compiled::State {
         } guard{*this};
 
         for (auto& slot : slots) {
-            if (slot.isUniform && slot.readBeforeWrite && slot.syncUniform && slot.ownerObject)
-                slot.syncUniform(slot.ownerObject, *hostExecutor);
+            if (slot.readBeforeWrite && slot.syncHost && slot.ownerObject)
+                slot.syncHost(slot.ownerObject, *hostExecutor);
             slot.initial.reset();
             slot.current.reset();
             slot.activeReduce = ReduceOp::None;
         }
 
-        for (auto& op : ops) {
+        const bool measureOps = runtime->detailedTimings();
+        if (measureOps) opTimings.assign(ops.size(), 0.0);
+        const auto stepStart = std::chrono::steady_clock::now();
+
+        for (size_t i = 0; i < ops.size(); ++i) {
+            auto& op = ops[i];
             if (op.info.every > 1 && (stepCount % op.info.every != 0)) continue;
-            executeOp(op);
+            if (measureOps) {
+                op.executor->wait();
+                const auto t0 = std::chrono::steady_clock::now();
+                executeOp(op);
+                op.executor->wait();
+                const auto t1 = std::chrono::steady_clock::now();
+                opTimings[i] = std::chrono::duration<double, std::micro>(t1 - t0).count();
+            } else {
+                executeOp(op);
+            }
         }
 
         for (auto* ex : touchedExecutors) {
             ex->wait();
             ex->serve();
         }
+        for (auto& pub : publications) pub.publication->publish();
+        const auto stepEnd = std::chrono::steady_clock::now();
+        const double stepUs = std::chrono::duration<double, std::micro>(stepEnd - stepStart).count();
         ++stepCount;
+        const uint64_t nextStep = stepCount;
+        const uint64_t pid = programId;
+        auto partRows = collectPartRows(compiledParts());
+        std::span<const double> timingsSpan =
+            measureOps ? std::span<const double>(opTimings) : std::span<const double>{};
+
+        if (pid != 0) runtime->recordStepMetrics(pid, nextStep, stepUs, timingsSpan, std::move(partRows));
     }
 };
 
@@ -634,7 +812,9 @@ void Compiled::run(uint64_t steps) {
 }
 
 bool Compiled::stale() const noexcept {
-    return state_ && state_->isRuntimeAlive() && state_->runtime->topologyRevision() != state_->compiledRevision;
+    if (!state_ || !state_->isRuntimeAlive()) return false;
+    if (state_->placementChanged()) return true;
+    return state_->runtime->topologyRevision() != state_->compiledRevision;
 }
 
 void Compiled::recompile() {
@@ -644,7 +824,10 @@ void Compiled::recompile() {
 }
 
 void Compiled::close() {
-    if (state_) state_->close();
+    if (state_) {
+        state_->close();
+        state_->unregister();
+    }
     state_.reset();
 }
 
@@ -665,21 +848,44 @@ uint64_t Compiled::cowFallbacks() const noexcept { return state_ ? state_->cowFa
 uint64_t Compiled::crossDomainCopies() const noexcept { return state_ ? state_->crossDomainCopies : 0; }
 uint64_t Compiled::stepCount() const noexcept { return state_ ? state_->stepCount : 0; }
 
+void PlanTables::update(const Compiled& compiled) {
+    std::vector<OpRow> nextOps;
+    for (const auto& op : compiled.ops())
+        nextOps.push_back({compiled.name(), int64_t(op.id), op.path, int64_t(op.part), op.deviceId, op.backend,
+                           op.variant, op.inPlaceEligible});
+    std::vector<EdgeRow> nextEdges;
+    for (const auto& e : compiled.edges())
+        nextEdges.push_back({compiled.name(), e.fromOp == UINT32_MAX ? int64_t{-1} : int64_t(e.fromOp), int64_t(e.toOp),
+                             e.resourceName, int64_t(e.part), int64_t(e.bytes), e.crossDomain});
+    updateAll(std::move(nextOps), std::move(nextEdges));
+}
+
 Runtime::~Runtime() {
-    alive_->store(false, std::memory_order_release);
+    *alive_ = false;
     devices_.clear();
 }
 
 void Runtime::addDevice(std::string id, std::unique_ptr<BackendExecutorAPI> executor) {
     if (id.empty() || !executor) throw Error("addDevice requires non-empty id and executor");
-    if (hasDevice(id)) throw Error("device '{}' already registered", id);
+    if (std::ranges::any_of(devices_, [&](const DeviceEntry& d) { return d.id == id; }))
+        throw Error("device '{}' already registered", id);
     devices_.push_back({std::move(id), std::move(executor)});
     ++topologyRevision_;
+    placement_.setAllowedDevices(deviceIds());
 }
 
 void Runtime::removeDevice(std::string_view id) {
     const auto erased = std::erase_if(devices_, [&](const DeviceEntry& d) { return d.id == id; });
-    if (erased > 0) ++topologyRevision_;
+    if (erased == 0) return;
+    ++topologyRevision_;
+    placement_.setAllowedDevices(deviceIds());
+}
+
+void Runtime::clearDevices() {
+    if (devices_.empty()) return;
+    devices_.clear();
+    ++topologyRevision_;
+    placement_.setAllowedDevices({});
 }
 
 bool Runtime::hasDevice(std::string_view id) const noexcept {
@@ -710,15 +916,37 @@ BackendExecutorAPI& Runtime::hostExecutor() {
     throw Error("Runtime has no host (CPU) device registered");
 }
 
-Transfer::DomainAPI& Runtime::hostDomain() { return hostExecutor().memory(); }
+const std::string& Runtime::hostDeviceId() const {
+    for (const auto& d : devices_)
+        if (d.executor->isHost()) return d.id;
+    return devices_.front().id;
+}
 
 void Runtime::serveAll() {
     for (auto& d : devices_) d.executor->serve();
 }
 
+uint64_t Runtime::topologyRevision() const noexcept { return topologyRevision_; }
+
+std::vector<ProgramSnapshot> Runtime::programs() const {
+    std::vector<ProgramSnapshot> out;
+    out.reserve(programs_.size());
+    for (const auto& [_, snap] : programs_) out.push_back(snap);
+    return out;
+}
+
+size_t Runtime::programCount() const noexcept { return programs_.size(); }
+
 void Runtime::registerImpl(std::string opKey, ImplEntry entry) {
     if (opKey.empty()) throw Error("registerImpl requires non-empty opKey");
-    catalog_[std::move(opKey)].push_back(std::move(entry));
+    auto& entries = catalog_[std::move(opKey)];
+    for (auto& existing : entries) {
+        if (existing.backend == entry.backend && existing.variant == entry.variant) {
+            existing = std::move(entry);
+            return;
+        }
+    }
+    entries.push_back(std::move(entry));
 }
 
 std::vector<ImplEntry> Runtime::implementationsFor(const Function& fn) const {
@@ -734,349 +962,485 @@ std::vector<ImplEntry> Runtime::implementationsFor(const Function& fn) const {
     return all;
 }
 
+void Runtime::publishProgramSnapshot(ProgramSnapshot snapshot) {
+    const uint64_t id = snapshot.id;
+    programs_[id] = std::move(snapshot);
+    syncPlanTables();
+}
+
+void Runtime::recordStepMetrics(uint64_t programId, uint64_t stepCount, double stepUs,
+                                std::span<const double> opTimingsUs, std::vector<size_t> partRows) {
+    const auto it = programs_.find(programId);
+    if (it == programs_.end()) return;
+    it->second.stepCount = stepCount;
+    it->second.lastStepUs = stepUs;
+    it->second.hz = stepUs > 0.0 ? (1e6 / stepUs) : 0.0;
+    if (!opTimingsUs.empty()) it->second.opTimingsUs.assign(opTimingsUs.begin(), opTimingsUs.end());
+    it->second.partRows = std::move(partRows);
+}
+
+void Runtime::unregisterProgram(uint64_t programId) {
+    if (programs_.erase(programId) > 0) syncPlanTables();
+}
+
+void Runtime::syncPlanTables() {
+    std::vector<OpRow> nextOps;
+    std::vector<EdgeRow> nextEdges;
+    for (const auto& [_, prog] : programs_) {
+        for (const auto& op : prog.ops)
+            nextOps.push_back({prog.name, int64_t(op.id), op.path, int64_t(op.part), op.deviceId, op.backend,
+                               op.variant, op.inPlaceEligible});
+        for (const auto& e : prog.edges)
+            nextEdges.push_back({prog.name, e.fromOp == UINT32_MAX ? int64_t{-1} : int64_t(e.fromOp), int64_t(e.toOp),
+                                 e.resourceName, int64_t(e.part), int64_t(e.bytes), e.crossDomain});
+    }
+    planTables_.updateAll(std::move(nextOps), std::move(nextEdges));
+}
+
 void Runtime::rebuildState(Compiled::State& state) {
-    if (devices_.empty()) throw Error("compile('{}'): Runtime has no registered devices", state.name);
+    const std::vector<PlacementRule> emptyRules;
+    const std::vector<PlacementRule>& placementRules = !state.explicitPlacement ? placement_.rules() : emptyRules;
+    const uint64_t placementStamp = placement_.stamp();
+    const bool usePlacement = !state.explicitPlacement && !placementRules.empty();
 
-    state.close();
-    state.slots.clear();
-    state.ops.clear();
-    state.opInfos.clear();
-    state.edges.clear();
-    state.touchedExecutors.clear();
-
-    std::vector<FlatLeaf> leaves;
-    flattenFunction({}, state.sourceFn, 1, leaves);
-    if (leaves.empty()) throw Error("compile('{}'): function has no executable ops", state.name);
-
-    state.hostExecutor = &hostExecutor();
-    for (const auto& leaf : leaves) mergeResources(state.resources, leaf.fn->bound);
-
-    // Определяем и проверяем согласованность числа частей у всех многочастных не-Exchange ресурсов.
     size_t parts = 1;
-    for (const auto& res : state.resources) {
-        for (const auto& slot : res.slots) {
-            if (slot.isExchange || slot.parts <= 1) continue;
-            if (parts == 1)
-                parts = slot.parts;
-            else if (slot.parts != parts)
-                throw Error("compile('{}'): mismatched part counts ({} vs {}) on resource '{}'", state.name, parts,
-                            slot.parts, slot.name);
-        }
-    }
-    for (const auto& res : state.resources) {
-        for (const auto& slot : res.slots) {
-            if (slot.isExchange && slot.parts > parts)
-                throw Error("compile('{}'): Exchange '{}' has {} parts, exceeding compiled part count {}", state.name,
-                            slot.name, slot.parts, parts);
-        }
-    }
+    std::vector<size_t> partRows;
+    {
+        if (devices_.empty()) throw Error("compile('{}'): Runtime has no registered devices", state.name);
 
-    std::map<SlotKey, size_t> slotIndexMap;
-    const auto ensureSlot = [&](const SlotKey& key, std::string slotName, Transfer::Versions* versions,
-                                Data::Table* table, Data::Buffer* buffer, bool isUniform,
-                                void (*syncUniform)(void*, BackendExecutorAPI&), void (*markUniformSynced)(void*),
-                                void* ownerObject) -> size_t {
-        if (const auto it = slotIndexMap.find(key); it != slotIndexMap.end()) return it->second;
-        const size_t idx = state.slots.size();
-        state.slots.push_back({.key = key,
-                               .name = std::move(slotName),
-                               .versions = versions,
-                               .table = table,
-                               .buffer = buffer,
-                               .isUniform = isUniform,
-                               .syncUniform = syncUniform,
-                               .markUniformSynced = markUniformSynced,
-                               .ownerObject = ownerObject});
-        slotIndexMap.emplace(key, idx);
-        return idx;
-    };
+        state.close();
+        state.publications.clear();
+        state.slots.clear();
+        state.ops.clear();
+        state.opInfos.clear();
+        state.edges.clear();
+        state.stageSupport.clear();
+        state.touchedExecutors.clear();
 
-    const auto findResourceForArg = [&](const ArgDesc& arg,
-                                        size_t part) -> std::pair<ResolvedArg, const ResourceSlot*> {
-        std::vector<std::pair<ResolvedArg, const ResourceSlot*>> matches;
-        for (size_t ri = 0; ri < state.resources.size(); ++ri) {
-            const auto& res = state.resources[ri];
-            for (const auto& slot : res.slots) {
-                if (arg.scope == Scope::Outgoing || arg.scope == Scope::Incoming) {
-                    if (slot.isExchange && slot.typeKey == arg.typeKey) {
-                        matches.push_back({{.desc = arg,
-                                            .resourceIndex = ri,
-                                            .resourceId = res.id,
-                                            .resourcePart = part,
-                                            .resourceName = std::string(slot.name),
-                                            .isExchange = true,
-                                            .userObj = slot.ownerObject},
-                                           &slot});
-                    }
-                    continue;
+        std::vector<FlatLeaf> leaves;
+        flattenFunction({}, state.sourceFn, 1, leaves, state.resources, state.publications);
+        if (leaves.empty()) throw Error("compile('{}'): function has no executable ops", state.name);
+
+        state.hostExecutor = &hostExecutor();
+        const std::string hostDevId = hostDeviceId();
+
+        // Автоматическая ребалансировка строк таблиц с `PartitionPolicy::Rebalance` под активные части
+        // `PlacementTable`.
+        if (usePlacement) {
+            std::vector<std::string> stageNames;
+            for (const auto& leaf : leaves)
+                if (std::ranges::find(stageNames, leaf.fn->name) == stageNames.end())
+                    stageNames.push_back(leaf.fn->name);
+            const auto waitAll = [this] {
+                for (auto& d : devices_) d.executor->wait();
+            };
+            const auto serve = [this] { serveAll(); };
+            for (const auto& res : state.resources) {
+                for (const auto& slot : res.slots) {
+                    if (slot.autoRebalance && slot.ownerTable && slot.ownerTable->count() > 1)
+                        rebalanceTable(*slot.ownerTable, placementRules, stageNames, state.name, *state.hostExecutor,
+                                       waitAll, serve);
                 }
-                if (slot.isExchange) continue;
-                if (slot.ownerTable) {
-                    if (const auto fid = slot.ownerTable->findByTypeKey(arg.typeKey)) {
-                        const size_t p = slot.ownerTable->count() == 1 ? 0 : part;
+            }
+        }
+
+        // Определяем и проверяем согласованность числа частей у всех многочастных не-Exchange ресурсов.
+        for (const auto& res : state.resources) {
+            for (const auto& slot : res.slots) {
+                if (slot.isExchange || slot.parts <= 1) continue;
+                if (parts == 1)
+                    parts = slot.parts;
+                else if (slot.parts != parts)
+                    throw Error("compile('{}'): mismatched part counts ({} vs {}) on resource '{}'", state.name, parts,
+                                slot.parts, slot.name);
+            }
+        }
+        for (const auto& res : state.resources) {
+            for (const auto& slot : res.slots) {
+                if (slot.isExchange && slot.parts > parts)
+                    throw Error("compile('{}'): Exchange '{}' has {} parts, exceeding compiled part count {}",
+                                state.name, slot.name, slot.parts, parts);
+            }
+        }
+
+        const auto isPartEmpty = [&](size_t part) {
+            if (parts <= 1 || part == 0) return false;
+            bool sawTable = false;
+            for (const auto& res : state.resources) {
+                for (const auto& slot : res.slots) {
+                    if (!slot.isExchange && slot.ownerTable && slot.ownerTable->count() == parts) {
+                        sawTable = true;
+                        if (slot.ownerTable->rows(part) > 0) return false;
+                    }
+                }
+            }
+            return sawTable;
+        };
+
+        std::map<SlotKey, size_t> slotIndexMap;
+        const auto ensureSlot = [&](const SlotKey& key, std::string slotName, Transfer::Versions* versions,
+                                    Data::Table* table, Data::Buffer* buffer, bool isUniform,
+                                    void (*syncHost)(void*, BackendExecutorAPI&), void (*markSynced)(void*),
+                                    void* ownerObject) -> size_t {
+            if (const auto it = slotIndexMap.find(key); it != slotIndexMap.end()) return it->second;
+            const size_t idx = state.slots.size();
+            state.slots.push_back({.key = key,
+                                   .name = std::move(slotName),
+                                   .versions = versions,
+                                   .table = table,
+                                   .buffer = buffer,
+                                   .isUniform = isUniform,
+                                   .syncHost = syncHost,
+                                   .markSynced = markSynced,
+                                   .ownerObject = ownerObject});
+            slotIndexMap.emplace(key, idx);
+            return idx;
+        };
+
+        const auto findResourceForArg = [&](const ArgDesc& arg,
+                                            size_t part) -> std::pair<ResolvedArg, const ResourceSlot*> {
+            std::vector<std::pair<ResolvedArg, const ResourceSlot*>> matches;
+            for (size_t ri = 0; ri < state.resources.size(); ++ri) {
+                const auto& res = state.resources[ri];
+                for (const auto& slot : res.slots) {
+                    if (arg.scope == Scope::Outgoing || arg.scope == Scope::Incoming) {
+                        if (slot.isExchange && slot.typeKey == arg.typeKey) {
+                            matches.push_back({{.desc = arg,
+                                                .resourceIndex = ri,
+                                                .resourceId = res.id,
+                                                .resourcePart = part,
+                                                .resourceName = std::string(slot.name),
+                                                .isExchange = true,
+                                                .userObj = slot.ownerObject},
+                                               &slot});
+                        }
+                        continue;
+                    }
+                    if (slot.isExchange) continue;
+                    if (slot.ownerTable) {
+                        if (const auto fid = slot.ownerTable->findByTypeKey(arg.typeKey)) {
+                            const size_t p = slot.ownerTable->count() == 1 ? 0 : part;
+                            matches.push_back({{.desc = arg,
+                                                .resourceIndex = ri,
+                                                .resourceId = res.id,
+                                                .resourcePart = p,
+                                                .resourceName = slot.ownerTable->name(*fid),
+                                                .versions = &slot.ownerTable->field(*fid, p),
+                                                .table = slot.ownerTable,
+                                                .tableField = *fid},
+                                               &slot});
+                        }
+                    } else if (slot.typeKey == arg.typeKey) {
+                        const size_t p = slot.parts == 1 ? 0 : part;
                         matches.push_back({{.desc = arg,
                                             .resourceIndex = ri,
                                             .resourceId = res.id,
                                             .resourcePart = p,
-                                            .resourceName = slot.ownerTable->name(*fid),
-                                            .versions = &slot.ownerTable->field(*fid, p),
-                                            .table = slot.ownerTable,
-                                            .tableField = *fid},
+                                            .resourceName = std::string(slot.name),
+                                            .versions = slot.versions.at(p),
+                                            .buffer = slot.ownerBuffer,
+                                            .isUniform = slot.isUniform,
+                                            .uniformBytes = slot.uniformBytes,
+                                            .syncHost = slot.syncHost,
+                                            .markSynced = slot.markSynced,
+                                            .userObj = slot.ownerObject ? slot.ownerObject : slot.ownerBuffer},
                                            &slot});
                     }
-                } else if (slot.typeKey == arg.typeKey) {
-                    const size_t p = slot.parts == 1 ? 0 : part;
-                    matches.push_back({{.desc = arg,
-                                        .resourceIndex = ri,
-                                        .resourceId = res.id,
-                                        .resourcePart = p,
-                                        .resourceName = std::string(slot.name),
-                                        .versions = slot.versions.at(p),
-                                        .buffer = slot.ownerBuffer,
-                                        .isUniform = slot.isUniform,
-                                        .uniformBytes = slot.uniformBytes,
-                                        .syncUniform = slot.syncUniform,
-                                        .markUniformSynced = slot.markUniformSynced,
-                                        .userObj = slot.ownerObject ? slot.ownerObject : slot.ownerBuffer},
-                                       &slot});
                 }
             }
-        }
-        if (matches.empty())
-            throw Error("compile('{}'): no bound resource matches arg '{}' ({})", state.name, arg.typeName,
-                        arg.typeKey);
-        if (matches.size() > 1) {
-            std::string candidates;
-            for (size_t i = 0; i < matches.size(); ++i) {
-                if (i > 0) candidates += ", ";
-                candidates +=
-                    matches[i].first.resourceName + "(id=" + std::to_string(matches[i].first.resourceId) + ")";
-            }
-            throw Error("compile('{}'): ambiguous resource for arg '{}': [{}]", state.name, arg.typeName, candidates);
-        }
-        return matches.front();
-    };
-
-    const auto& opts = state.opts;
-    for (const auto& leaf : leaves) {
-        const auto candidates = implementationsFor(*leaf.fn);
-        if (candidates.empty())
-            throw Error("compile('{}'): function '{}' has no implementations", state.name, leaf.path);
-
-        std::set<std::pair<uint64_t, std::string_view>> leafAllReads;
-        std::set<std::pair<uint64_t, std::string_view>> leafWrites;
-
-        for (size_t part = 0; part < parts; ++part) {
-            const std::string devId =
-                lookupOption(opts.deviceByOp, leaf.path, leaf.fn->name, leaf.fn->opKey, part, opts.defaultDevice);
-            const std::string variant =
-                lookupOption(opts.variantByOp, leaf.path, leaf.fn->name, leaf.fn->opKey, part, opts.defaultVariant);
-
-            DeviceEntry* chosenDev = nullptr;
-            const ImplEntry* chosenImpl = nullptr;
-            int bestScore = std::numeric_limits<int>::min();
-
-            for (auto& dev : devices_) {
-                if (!devId.empty() && dev.id != devId) continue;
-                for (const auto& impl : candidates) {
-                    if (!matchImplForDevice(impl, *dev.executor)) continue;
-                    if (!variant.empty() && impl.variant != variant) continue;
-                    if (!chosenImpl || impl.priority > bestScore) {
-                        chosenDev = &dev;
-                        chosenImpl = &impl;
-                        bestScore = impl.priority;
-                    }
+            if (matches.empty())
+                throw Error("compile('{}'): no bound resource matches arg '{}' ({})", state.name, arg.typeName,
+                            arg.typeKey);
+            if (matches.size() > 1) {
+                std::string candidates;
+                for (size_t i = 0; i < matches.size(); ++i) {
+                    if (i > 0) candidates += ", ";
+                    candidates +=
+                        matches[i].first.resourceName + "(id=" + std::to_string(matches[i].first.resourceId) + ")";
                 }
+                throw Error("compile('{}'): ambiguous resource for arg '{}': [{}]", state.name, arg.typeName,
+                            candidates);
             }
-            if (!chosenDev || !chosenImpl)
-                throw Error("compile('{}'): no compatible implementation for '{}' part {} (device='{}', variant='{}')",
-                            state.name, leaf.path, part, devId, variant);
+            return matches.front();
+        };
 
-            chosenDev->executor->warmup(*chosenImpl, leaf.path);
-            state.touchedExecutors.insert(chosenDev->executor.get());
+        const auto argBytes = [](const ResolvedArg& a) -> uint64_t {
+            if (a.table) return a.table->schema(a.tableField).header();
+            if (a.isUniform) return a.uniformBytes;
+            if (a.buffer) return a.buffer->bytes();
+            if (a.versions) return a.versions->layout().bytes;
+            return 0;
+        };
 
-            CompiledOp op;
-            op.info = {.id = uint32_t(state.ops.size()),
-                       .path = leaf.path,
-                       .opKey = leaf.fn->opKey,
-                       .deviceId = chosenDev->id,
-                       .backend = std::string(chosenDev->executor->backend()),
-                       .variant = chosenImpl->variant,
-                       .part = part,
-                       .every = leaf.every};
-            op.impl = *chosenImpl;
-            op.executor = chosenDev->executor.get();
-            op.args.reserve(leaf.fn->signature.size());
+        const auto& opts = state.opts;
+        std::set<std::string> seenStages;
+        for (const auto& leaf : leaves) {
+            const auto candidates = implementationsFor(*leaf.fn);
+            if (candidates.empty())
+                throw Error("compile('{}'): function '{}' has no implementations", state.name, leaf.path);
 
-            std::set<size_t> opWriteSlots;
-            for (size_t argIdx = 0; argIdx < leaf.fn->signature.size(); ++argIdx) {
-                const auto& arg = leaf.fn->signature[argIdx];
-                if (arg.access == AccessMode::Reduce && op.impl.args[argIdx].reduceType != ReduceType::Float32)
-                    throw Error("compile('{}'): op '{}' uses Reduce on non-f32 resource '{}'", state.name, leaf.path,
-                                arg.typeName);
+            if (seenStages.insert(leaf.fn->name).second) {
+                StageDeviceSupport support{.name = leaf.fn->name};
+                for (const auto& dev : devices_) {
+                    const bool ok = std::ranges::any_of(
+                        candidates, [&](const ImplEntry& impl) { return matchImplForDevice(impl, *dev.executor); });
+                    if (ok) support.devices.push_back(dev.id);
+                }
+                state.stageSupport.push_back(std::move(support));
+            }
 
-                auto [resolved, srcSlot] = findResourceForArg(arg, part);
-                if (arg.scope == Scope::Outgoing || arg.scope == Scope::Incoming) {
-                    const auto& list = arg.scope == Scope::Outgoing
-                                           ? (part < srcSlot->outgoingByPart.size() ? srcSlot->outgoingByPart[part]
-                                                                                    : std::vector<uint32_t>{})
-                                           : (part < srcSlot->incomingByPart.size() ? srcSlot->incomingByPart[part]
-                                                                                    : std::vector<uint32_t>{});
-                    resolved.edgeSlotIndices.reserve(list.size());
-                    resolved.edges.reserve(list.size());
-                    resolved.edgeActualBytes.reserve(list.size());
-                    for (uint32_t edgeId : list) {
-                        const size_t idx =
-                            ensureSlot({resolved.resourceId, arg.typeKey, size_t(edgeId)}, resolved.resourceName,
-                                       srcSlot->versions[edgeId], nullptr, nullptr, false, nullptr, nullptr, nullptr);
-                        resolved.edgeSlotIndices.push_back(idx);
-                        resolved.edges.push_back(srcSlot->exchangeEdges[edgeId]);
-                        resolved.edgeActualBytes.push_back(srcSlot->exchangeActualBytes[edgeId]);
-                    }
-                    if (!resolved.edgeSlotIndices.empty()) resolved.slotIndex = resolved.edgeSlotIndices.front();
-                } else if (arg.scope == Scope::All) {
-                    const size_t totalParts =
-                        resolved.table ? resolved.table->count() : (resolved.buffer ? resolved.buffer->parts() : 1);
-                    if (totalParts == 0)
-                        throw Error("compile('{}'): op '{}' reads All<{}> on 0-part resource", state.name, leaf.path,
-                                    arg.typeName);
-                    resolved.allSlotIndices.reserve(totalParts);
-                    resolved.allVersions.reserve(totalParts);
-                    for (size_t p = 0; p < totalParts; ++p) {
-                        Transfer::Versions* ver =
-                            resolved.table ? &resolved.table->field(resolved.tableField, p) : &resolved.buffer->part(p);
-                        const size_t idx =
-                            ensureSlot({resolved.resourceId, arg.typeKey, p}, resolved.resourceName, ver,
-                                       resolved.table, resolved.buffer, resolved.isUniform, resolved.syncUniform,
-                                       resolved.markUniformSynced, resolved.userObj);
-                        resolved.allSlotIndices.push_back(idx);
-                        resolved.allVersions.push_back(ver);
-                    }
-                    resolved.slotIndex = resolved.allSlotIndices.front();
-                    leafAllReads.emplace(resolved.resourceId, arg.typeKey);
+            std::set<std::pair<uint64_t, std::string_view>> leafAllReads;
+            std::set<std::pair<uint64_t, std::string_view>> leafWrites;
+
+            for (size_t part = 0; part < parts; ++part) {
+                std::string devId;
+                if (usePlacement) {
+                    devId = isPartEmpty(part)
+                                ? hostDevId
+                                : resolvePlacement(placementRules, leaf.fn->name, part, hostDevId, state.name);
                 } else {
-                    resolved.slotIndex =
-                        ensureSlot({resolved.resourceId, arg.typeKey, resolved.resourcePart}, resolved.resourceName,
-                                   resolved.versions, resolved.table, resolved.buffer, resolved.isUniform,
-                                   resolved.syncUniform, resolved.markUniformSynced, resolved.userObj);
-                    if (arg.access != AccessMode::Read) {
-                        if (!opWriteSlots.insert(resolved.slotIndex).second)
-                            throw Error("compile('{}'): op '{}' writes resource '{}' more than once", state.name,
-                                        leaf.path, resolved.resourceName);
-                        leafWrites.emplace(resolved.resourceId, arg.typeKey);
+                    devId = lookupOption(opts.deviceByOp, leaf.path, leaf.fn->name, leaf.fn->opKey, part,
+                                         opts.defaultDevice);
+                }
+                const std::string variant =
+                    lookupOption(opts.variantByOp, leaf.path, leaf.fn->name, leaf.fn->opKey, part, opts.defaultVariant);
+
+                DeviceEntry* chosenDev = nullptr;
+                const ImplEntry* chosenImpl = nullptr;
+                int bestScore = std::numeric_limits<int>::min();
+
+                for (auto& dev : devices_) {
+                    if (!devId.empty() && dev.id != devId) continue;
+                    for (const auto& impl : candidates) {
+                        if (!matchImplForDevice(impl, *dev.executor)) continue;
+                        if (!variant.empty() && impl.variant != variant) continue;
+                        if (!chosenImpl || impl.priority > bestScore) {
+                            chosenDev = &dev;
+                            chosenImpl = &impl;
+                            bestScore = impl.priority;
+                        }
                     }
                 }
-                op.args.push_back(std::move(resolved));
-            }
-            state.opInfos.push_back(op.info);
-            state.ops.push_back(std::move(op));
-        }
+                if (!chosenDev || !chosenImpl)
+                    throw Error(
+                        "compile('{}'): no compatible implementation for '{}' part {} (device='{}', variant='{}')",
+                        state.name, leaf.path, part, devId, variant);
 
-        for (const auto& key : leafAllReads) {
-            if (leafWrites.contains(key))
-                throw Error("compile('{}'): leaf '{}' cannot both read All<T> and write T on the same resource",
-                            state.name, leaf.path);
-        }
-    }
+                chosenDev->executor->warmup(*chosenImpl, leaf.path);
+                state.touchedExecutors.insert(chosenDev->executor.get());
 
-    for (const auto& op : state.ops)
-        for (const auto& a : op.args)
-            if (a.desc.scope == Scope::Initial) state.slots[a.slotIndex].needsInitial = true;
+                CompiledOp op;
+                op.info = {.id = uint32_t(state.ops.size()),
+                           .path = leaf.path,
+                           .stageName = leaf.fn->name,
+                           .opKey = leaf.fn->opKey,
+                           .deviceId = chosenDev->id,
+                           .backend = std::string(chosenDev->executor->backend()),
+                           .variant = chosenImpl->variant,
+                           .part = part,
+                           .every = leaf.every};
+                op.impl = *chosenImpl;
+                op.executor = chosenDev->executor.get();
+                op.args.reserve(leaf.fn->signature.size());
 
-    std::vector<std::optional<uint32_t>> lastWriter(state.slots.size());
-    std::vector<bool> alwaysWritten(state.slots.size(), false);
-    std::vector<ReduceOp> lastReduce(state.slots.size(), ReduceOp::None);
-    for (uint32_t opIdx = 0; opIdx < state.ops.size(); ++opIdx) {
-        auto& op = state.ops[opIdx];
-        for (auto& a : op.args) {
-            const size_t s = a.slotIndex;
-            if (a.desc.scope == Scope::Outgoing && a.desc.access == AccessMode::Write) {
-                for (size_t es : a.edgeSlotIndices) {
-                    lastWriter[es] = opIdx;
-                    if (op.info.every == 1) alwaysWritten[es] = true;
+                std::set<size_t> opWriteSlots;
+                for (size_t argIdx = 0; argIdx < leaf.fn->signature.size(); ++argIdx) {
+                    const auto& arg = leaf.fn->signature[argIdx];
+                    if (arg.access == AccessMode::Reduce && op.impl.args[argIdx].reduceType != ReduceType::Float32)
+                        throw Error("compile('{}'): op '{}' uses Reduce on non-f32 resource '{}'", state.name,
+                                    leaf.path, arg.typeName);
+
+                    auto [resolved, srcSlot] = findResourceForArg(arg, part);
+                    if (arg.scope == Scope::Outgoing || arg.scope == Scope::Incoming) {
+                        const auto& list = arg.scope == Scope::Outgoing
+                                               ? (part < srcSlot->outgoingByPart.size() ? srcSlot->outgoingByPart[part]
+                                                                                        : std::vector<uint32_t>{})
+                                               : (part < srcSlot->incomingByPart.size() ? srcSlot->incomingByPart[part]
+                                                                                        : std::vector<uint32_t>{});
+                        resolved.edgeSlotIndices.reserve(list.size());
+                        resolved.edges.reserve(list.size());
+                        resolved.edgeActualBytes.reserve(list.size());
+                        for (uint32_t edgeId : list) {
+                            const size_t idx = ensureSlot({resolved.resourceId, arg.typeKey, size_t(edgeId)},
+                                                          resolved.resourceName, srcSlot->versions[edgeId], nullptr,
+                                                          nullptr, false, nullptr, nullptr, nullptr);
+                            resolved.edgeSlotIndices.push_back(idx);
+                            resolved.edges.push_back(srcSlot->exchangeEdges[edgeId]);
+                            resolved.edgeActualBytes.push_back(srcSlot->exchangeActualBytes[edgeId]);
+                        }
+                        if (!resolved.edgeSlotIndices.empty()) resolved.slotIndex = resolved.edgeSlotIndices.front();
+                    } else if (arg.scope == Scope::All) {
+                        const size_t totalParts =
+                            resolved.table ? resolved.table->count() : (resolved.buffer ? resolved.buffer->parts() : 1);
+                        if (totalParts == 0)
+                            throw Error("compile('{}'): op '{}' reads All<{}> on 0-part resource", state.name,
+                                        leaf.path, arg.typeName);
+                        resolved.allSlotIndices.reserve(totalParts);
+                        resolved.allVersions.reserve(totalParts);
+                        for (size_t p = 0; p < totalParts; ++p) {
+                            Transfer::Versions* ver = resolved.table ? &resolved.table->field(resolved.tableField, p)
+                                                                     : &resolved.buffer->part(p);
+                            const size_t idx = ensureSlot({resolved.resourceId, arg.typeKey, p}, resolved.resourceName,
+                                                          ver, resolved.table, resolved.buffer, resolved.isUniform,
+                                                          resolved.syncHost, resolved.markSynced, resolved.userObj);
+                            resolved.allSlotIndices.push_back(idx);
+                            resolved.allVersions.push_back(ver);
+                        }
+                        resolved.slotIndex = resolved.allSlotIndices.front();
+                        leafAllReads.emplace(resolved.resourceId, arg.typeKey);
+                    } else {
+                        resolved.slotIndex =
+                            ensureSlot({resolved.resourceId, arg.typeKey, resolved.resourcePart}, resolved.resourceName,
+                                       resolved.versions, resolved.table, resolved.buffer, resolved.isUniform,
+                                       resolved.syncHost, resolved.markSynced, resolved.userObj);
+                        if (arg.access != AccessMode::Read) {
+                            if (!opWriteSlots.insert(resolved.slotIndex).second)
+                                throw Error("compile('{}'): op '{}' writes resource '{}' more than once", state.name,
+                                            leaf.path, resolved.resourceName);
+                            leafWrites.emplace(resolved.resourceId, arg.typeKey);
+                        }
+                    }
+                    op.args.push_back(std::move(resolved));
                 }
-            } else if (a.desc.scope == Scope::Incoming && a.desc.access == AccessMode::Read) {
-                for (size_t es : a.edgeSlotIndices) {
-                    const uint32_t from = lastWriter[es] ? *lastWriter[es] : UINT32_MAX;
+                state.opInfos.push_back(op.info);
+                state.ops.push_back(std::move(op));
+            }
+
+            for (const auto& key : leafAllReads) {
+                if (leafWrites.contains(key))
+                    throw Error("compile('{}'): leaf '{}' cannot both read All<T> and write T on the same resource",
+                                state.name, leaf.path);
+            }
+        }
+
+        for (const auto& op : state.ops)
+            for (const auto& a : op.args)
+                if (a.desc.scope == Scope::Initial) state.slots[a.slotIndex].needsInitial = true;
+
+        std::vector<std::optional<uint32_t>> lastWriter(state.slots.size());
+        std::vector<bool> alwaysWritten(state.slots.size(), false);
+        std::vector<ReduceOp> lastReduce(state.slots.size(), ReduceOp::None);
+        for (uint32_t opIdx = 0; opIdx < state.ops.size(); ++opIdx) {
+            auto& op = state.ops[opIdx];
+            for (auto& a : op.args) {
+                const size_t s = a.slotIndex;
+                const uint64_t bytes = argBytes(a);
+                if (a.desc.scope == Scope::Outgoing && a.desc.access == AccessMode::Write) {
+                    for (size_t es : a.edgeSlotIndices) {
+                        lastWriter[es] = opIdx;
+                        if (op.info.every == 1) alwaysWritten[es] = true;
+                    }
+                } else if (a.desc.scope == Scope::Incoming && a.desc.access == AccessMode::Read) {
+                    for (size_t es : a.edgeSlotIndices) {
+                        const uint32_t from = lastWriter[es] ? *lastWriter[es] : UINT32_MAX;
+                        const bool cross = from != UINT32_MAX && state.ops[from].info.deviceId != op.info.deviceId;
+                        state.edges.push_back({.fromOp = from,
+                                               .toOp = opIdx,
+                                               .resourceName = a.resourceName,
+                                               .part = op.info.part,
+                                               .bytes = bytes,
+                                               .crossDomain = cross});
+                    }
+                } else if (a.desc.scope == Scope::All && a.desc.access == AccessMode::Read) {
+                    for (size_t p = 0; p < a.allSlotIndices.size(); ++p) {
+                        const size_t ps = a.allSlotIndices[p];
+                        if (!alwaysWritten[ps]) state.slots[ps].readBeforeWrite = true;
+                        const uint32_t from = lastWriter[ps] ? *lastWriter[ps] : UINT32_MAX;
+                        const bool cross = from != UINT32_MAX && state.ops[from].info.deviceId != op.info.deviceId;
+                        state.edges.push_back({.fromOp = from,
+                                               .toOp = opIdx,
+                                               .resourceName = a.resourceName,
+                                               .part = p,
+                                               .bytes = bytes,
+                                               .crossDomain = cross});
+                    }
+                } else if (a.desc.access == AccessMode::Read) {
+                    if (a.desc.scope == Scope::Initial || !alwaysWritten[s]) state.slots[s].readBeforeWrite = true;
+                    const uint32_t from =
+                        (a.desc.scope == Scope::Initial || !lastWriter[s]) ? UINT32_MAX : *lastWriter[s];
                     const bool cross = from != UINT32_MAX && state.ops[from].info.deviceId != op.info.deviceId;
                     state.edges.push_back({.fromOp = from,
                                            .toOp = opIdx,
                                            .resourceName = a.resourceName,
                                            .part = op.info.part,
+                                           .bytes = bytes,
                                            .crossDomain = cross});
-                }
-            } else if (a.desc.scope == Scope::All && a.desc.access == AccessMode::Read) {
-                for (size_t p = 0; p < a.allSlotIndices.size(); ++p) {
-                    const size_t ps = a.allSlotIndices[p];
-                    if (!alwaysWritten[ps]) state.slots[ps].readBeforeWrite = true;
-                    const uint32_t from = lastWriter[ps] ? *lastWriter[ps] : UINT32_MAX;
+                } else if (a.desc.access == AccessMode::ReadWrite) {
+                    if (!alwaysWritten[s]) state.slots[s].readBeforeWrite = true;
+                    const uint32_t from = lastWriter[s] ? *lastWriter[s] : UINT32_MAX;
                     const bool cross = from != UINT32_MAX && state.ops[from].info.deviceId != op.info.deviceId;
                     state.edges.push_back({.fromOp = from,
                                            .toOp = opIdx,
                                            .resourceName = a.resourceName,
-                                           .part = p,
-                                           .crossDomain = cross});
-                }
-            } else if (a.desc.access == AccessMode::Read) {
-                if (a.desc.scope == Scope::Initial || !alwaysWritten[s]) state.slots[s].readBeforeWrite = true;
-                const uint32_t from = (a.desc.scope == Scope::Initial || !lastWriter[s]) ? UINT32_MAX : *lastWriter[s];
-                const bool cross = from != UINT32_MAX && state.ops[from].info.deviceId != op.info.deviceId;
-                state.edges.push_back({.fromOp = from,
-                                       .toOp = opIdx,
-                                       .resourceName = a.resourceName,
-                                       .part = op.info.part,
-                                       .crossDomain = cross});
-            } else if (a.desc.access == AccessMode::ReadWrite) {
-                if (!alwaysWritten[s]) state.slots[s].readBeforeWrite = true;
-                const uint32_t from = lastWriter[s] ? *lastWriter[s] : UINT32_MAX;
-                const bool cross = from != UINT32_MAX && state.ops[from].info.deviceId != op.info.deviceId;
-                state.edges.push_back({.fromOp = from,
-                                       .toOp = opIdx,
-                                       .resourceName = a.resourceName,
-                                       .part = op.info.part,
-                                       .crossDomain = cross});
-                a.inPlaceEligible = opts.allowInPlace && !state.slots[s].needsInitial;
-                if (a.inPlaceEligible) op.info.inPlaceEligible = state.opInfos[opIdx].inPlaceEligible = true;
-                lastWriter[s] = opIdx;
-                lastReduce[s] = ReduceOp::None;
-                if (op.info.every == 1) alwaysWritten[s] = true;
-            } else if (a.desc.access == AccessMode::Reduce) {
-                if (lastReduce[s] != ReduceOp::None && lastReduce[s] != a.desc.reduce)
-                    throw Error("compile('{}'): op '{}' mixes incompatible ReduceOps on '{}'", state.name, op.info.path,
-                                a.resourceName);
-                if (lastWriter[s]) {
-                    const uint32_t from = *lastWriter[s];
-                    const bool cross = state.ops[from].info.deviceId != op.info.deviceId;
-                    state.edges.push_back({.fromOp = from,
-                                           .toOp = opIdx,
-                                           .resourceName = a.resourceName,
                                            .part = op.info.part,
+                                           .bytes = bytes,
                                            .crossDomain = cross});
+                    a.inPlaceEligible = opts.allowInPlace && !state.slots[s].needsInitial;
+                    if (a.inPlaceEligible) op.info.inPlaceEligible = state.opInfos[opIdx].inPlaceEligible = true;
+                    lastWriter[s] = opIdx;
+                    lastReduce[s] = ReduceOp::None;
+                    if (op.info.every == 1) alwaysWritten[s] = true;
+                } else if (a.desc.access == AccessMode::Reduce) {
+                    if (lastReduce[s] != ReduceOp::None && lastReduce[s] != a.desc.reduce)
+                        throw Error("compile('{}'): op '{}' mixes incompatible ReduceOps on '{}'", state.name,
+                                    op.info.path, a.resourceName);
+                    if (lastWriter[s]) {
+                        const uint32_t from = *lastWriter[s];
+                        const bool cross = state.ops[from].info.deviceId != op.info.deviceId;
+                        state.edges.push_back({.fromOp = from,
+                                               .toOp = opIdx,
+                                               .resourceName = a.resourceName,
+                                               .part = op.info.part,
+                                               .bytes = bytes,
+                                               .crossDomain = cross});
+                    }
+                    lastWriter[s] = opIdx;
+                    lastReduce[s] = a.desc.reduce;
+                    if (op.info.every == 1) alwaysWritten[s] = true;
+                } else {
+                    lastWriter[s] = opIdx;
+                    lastReduce[s] = ReduceOp::None;
+                    if (op.info.every == 1) alwaysWritten[s] = true;
                 }
-                lastWriter[s] = opIdx;
-                lastReduce[s] = a.desc.reduce;
-                if (op.info.every == 1) alwaysWritten[s] = true;
-            } else {
-                lastWriter[s] = opIdx;
-                lastReduce[s] = ReduceOp::None;
-                if (op.info.every == 1) alwaysWritten[s] = true;
             }
         }
+
+        state.usedRuntimePlacement = usePlacement;
+        state.placementStamp = placementStamp;
+        state.compiledRevision = topologyRevision_;
+        partRows = state.collectPartRows(parts);
     }
 
-    state.compiledRevision = topologyRevision_;
+    if (state.programId != 0) {
+        publishProgramSnapshot({.id = state.programId,
+                                .name = state.name,
+                                .parts = parts,
+                                .explicitPlacement = state.explicitPlacement,
+                                .stepCount = state.stepCount,
+                                .stages = state.stageSupport,
+                                .ops = state.opInfos,
+                                .edges = state.edges,
+                                .partRows = std::move(partRows)});
+    }
 }
 
 Compiled Runtime::compileImpl(std::string name, const Function& fn, const CompileOptions& opts,
                               std::vector<BoundResource> resources) {
     auto state = std::make_unique<Compiled::State>();
+    state->programId = nextProgramId_++;
     state->name = std::move(name);
     state->runtime = this;
     state->runtimeAlive = alive_;
     state->sourceFn = fn;
     state->opts = opts;
+    state->explicitPlacement = !opts.deviceByOp.empty() || !opts.defaultDevice.empty();
     state->resources = std::move(resources);
-    rebuildState(*state);
+    try {
+        rebuildState(*state);
+    } catch (...) {
+        state->unregister();
+        throw;
+    }
     return Compiled{std::move(state)};
 }
 

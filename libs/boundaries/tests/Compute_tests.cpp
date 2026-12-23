@@ -5,10 +5,8 @@
 #include <memory>
 #include <vector>
 
-#include <boundaries-cpu/Walls.hpp>
-#include <boundaries-cpu/Wrap.hpp>
-#include <boundaries-wgpu/Walls.hpp>
-#include <boundaries-wgpu/Wrap.hpp>
+#include <boundaries-cpu/Register.hpp>
+#include <boundaries-wgpu/Register.hpp>
 #include <boundaries/Domain.hpp>
 #include <boundaries/WallLaws.hpp>
 #include <compute-cpu/Executor.hpp>
@@ -95,27 +93,6 @@ bool sameBits(const std::vector<float>& a, const std::vector<float>& b) {
     return true;
 }
 
-auto wrapFn(std::string name = "wrap") {
-    auto fn = Compute::fn<Boundaries::Wrap>(std::move(name));
-    fn.impl("scalar", Boundaries::Cpu::wrapScalar);
-    fn.impl("wgpu", Boundaries::Wgpu::wrap, &Boundaries::Wgpu::kWrapShader);
-    return fn;
-}
-
-auto wallConstraintFn(std::string name = "walls") {
-    auto fn = Compute::fn<Boundaries::WallConstraint>(std::move(name));
-    fn.impl("scalar", Boundaries::Cpu::wallConstraintScalar);
-    fn.impl("wgpu", Boundaries::Wgpu::wallConstraint, &Boundaries::Wgpu::kWallConstraintShader);
-    return fn;
-}
-
-auto wallForceFn(std::string name = "soft") {
-    auto fn = Compute::fn<Boundaries::WallForce>(std::move(name));
-    fn.impl("scalar", Boundaries::Cpu::wallForceScalar);
-    fn.impl("wgpu", Boundaries::Wgpu::wallForce, &Boundaries::Wgpu::kWallForceShader);
-    return fn;
-}
-
 } // namespace
 
 TEST(Boundaries_computeMatchesDirectCpu, Lattice::Fixture) {
@@ -125,12 +102,10 @@ TEST(Boundaries_computeMatchesDirectCpu, Lattice::Fixture) {
     Tasks::Team team{pool, 1, 1};
     Compute::Runtime rt;
     Compute::Cpu::addDevice(rt, "cpu0", cpu, team);
+    Boundaries::Cpu::registerKernels(rt);
 
     Boundaries::Domain domain{Geometry::Shape::sphere(1.5f).periodic({4.0f, 0.0f, 0.0f})};
     Boundaries::WallLaws laws{domain};
-    Data::Array<Geometry::Instruction> code{1};
-    Data::Array<Boundaries::Material> materials{1};
-    Data::Uniform<Boundaries::SpaceBox> spaceBox{Boundaries::SpaceBox::from(domain.space())};
     Data::Table atoms{{.parts = 2, .capacity = 64}};
     atoms.add<Pos>({.buffers = 2});
     atoms.add<Vel>({.buffers = 2});
@@ -141,7 +116,7 @@ TEST(Boundaries_computeMatchesDirectCpu, Lattice::Fixture) {
     // Wrap
     {
         uploadRows(atoms, cpu.memory(), initial);
-        auto c = rt.compile("wrap", wrapFn(), opts, atoms, spaceBox);
+        auto c = rt.compile("wrap", Compute::fn<Boundaries::Wrap>("wrap"), opts, atoms, domain.spaceBox());
         c();
         c.close();
         const auto got = downloadRows(atoms);
@@ -153,10 +128,10 @@ TEST(Boundaries_computeMatchesDirectCpu, Lattice::Fixture) {
     // Hard walls
     {
         REQUIRE(laws.setLaw("hard").has_value());
-        laws.restitution = 0.5f;
-        REQUIRE(laws.sync(code, materials, rt));
+        laws.setRestitution(0.5f);
         uploadRows(atoms, cpu.memory(), initial);
-        auto c = rt.compile("hard", wallConstraintFn("hard"), opts, atoms, code, materials);
+        auto c = rt.compile("hard", Compute::fn<Boundaries::WallConstraint>("hard"), opts, atoms, domain.code(),
+                            laws.materials());
         c();
         c.close();
         const auto got = downloadRows(atoms);
@@ -170,12 +145,12 @@ TEST(Boundaries_computeMatchesDirectCpu, Lattice::Fixture) {
     // Soft walls (Sum<Force> zeroes Force before adding)
     {
         REQUIRE(laws.setLaw("soft").has_value());
-        laws.stiffness = 10.0f;
-        laws.range = 0.5f;
-        laws.exponent = 2.0f;
-        REQUIRE(laws.sync(code, materials, rt));
+        laws.setStiffness(10.0f);
+        laws.setRange(0.5f);
+        laws.setExponent(2.0f);
         uploadRows(atoms, cpu.memory(), initial);
-        auto c = rt.compile("soft", wallForceFn(), opts, atoms, code, materials);
+        auto c = rt.compile("soft", Compute::fn<Boundaries::WallForce>("soft"), opts, atoms, domain.code(),
+                            laws.materials());
         c();
         c.close();
         const auto got = downloadRows(atoms);
@@ -186,9 +161,6 @@ TEST(Boundaries_computeMatchesDirectCpu, Lattice::Fixture) {
                 "soft walls match bit-for-bit");
     }
 
-    code.close();
-    materials.close();
-    spaceBox.buffer().close();
     atoms.close();
 }
 
@@ -209,15 +181,16 @@ TEST(Boundaries_backendParityAndHybrid, Lattice::Fixture) {
 
     Compute::Runtime rt;
     Compute::Cpu::addDevice(rt, "cpu0", cpu, team);
-    if (hasGpu) Compute::Wgpu::addDevice(rt, "gpu0", *gpu);
+    Boundaries::Cpu::registerKernels(rt);
+    if (hasGpu) {
+        Compute::Wgpu::addDevice(rt, "gpu0", *gpu);
+        Boundaries::Wgpu::registerKernels(rt);
+    }
 
     const uint64_t gpuErrorsBefore = hasGpu ? Wgpu::errorCount() : 0;
     {
         Boundaries::Domain domain{Geometry::Shape::sphere(1.5f).periodic({4.0f, 0.0f, 0.0f})};
         Boundaries::WallLaws laws{domain};
-        Data::Array<Geometry::Instruction> code{1};
-        Data::Array<Boundaries::Material> materials{1};
-        Data::Uniform<Boundaries::SpaceBox> spaceBox{Boundaries::SpaceBox::from(domain.space())};
 
         Data::Table atoms{{.parts = 4, .capacity = 256}};
         atoms.add<Pos>({.buffers = 3});
@@ -228,46 +201,42 @@ TEST(Boundaries_backendParityAndHybrid, Lattice::Fixture) {
         const Compute::ParityOptions parityOpts{.absTol = 1e-4f, .relTol = 1e-4f};
 
         if (hasGpu) {
-            const auto wrapReport = Compute::verifyBackendParity(rt, wrapFn(), atoms, parityOpts, spaceBox);
+            const auto wrapReport = Compute::verifyBackendParity(rt, Compute::fn<Boundaries::Wrap>("wrap"), atoms,
+                                                                 parityOpts, domain.spaceBox());
             REQUIRE((!wrapReport.entries.empty() && wrapReport.allPassed()), "Wrap parity");
 
             REQUIRE(laws.setLaw("hard").has_value());
-            laws.restitution = 0.5f;
-            REQUIRE(laws.sync(code, materials, rt));
-            const auto hardReport =
-                Compute::verifyBackendParity(rt, wallConstraintFn("hard"), atoms, parityOpts, code, materials);
+            laws.setRestitution(0.5f);
+            const auto hardReport = Compute::verifyBackendParity(rt, Compute::fn<Boundaries::WallConstraint>("hard"),
+                                                                 atoms, parityOpts, domain.code(), laws.materials());
             REQUIRE((!hardReport.entries.empty() && hardReport.allPassed()), "WallConstraint parity");
 
             REQUIRE(laws.setLaw("soft").has_value());
-            laws.stiffness = 10.0f;
-            laws.range = 0.5f;
-            laws.exponent = 2.0f;
-            REQUIRE(laws.sync(code, materials, rt));
-            const auto softReport = Compute::verifyBackendParity(rt, wallForceFn(), atoms, parityOpts, code, materials);
+            laws.setStiffness(10.0f);
+            laws.setRange(0.5f);
+            laws.setExponent(2.0f);
+            const auto softReport = Compute::verifyBackendParity(rt, Compute::fn<Boundaries::WallForce>("soft"), atoms,
+                                                                 parityOpts, domain.code(), laws.materials());
             REQUIRE((!softReport.entries.empty() && softReport.allPassed()), "WallForce parity");
 
             // Живое обновление формы и закона (включая `relayout` на `Data::Array`) без пересоздания пайплайнов.
             domain.setShape(Geometry::Shape::box({2.0f, 2.0f, 2.0f}), "cube(4)");
             REQUIRE(laws.setLaw("hard").has_value());
-            REQUIRE(laws.sync(code, materials, rt));
-            REQUIRE(!laws.sync(code, materials, rt));
-            spaceBox.set(Boundaries::SpaceBox::from(domain.space()));
-            const auto liveReport =
-                Compute::verifyBackendParity(rt, wallConstraintFn("hard"), atoms, parityOpts, code, materials);
+            const auto liveReport = Compute::verifyBackendParity(rt, Compute::fn<Boundaries::WallConstraint>("hard"),
+                                                                 atoms, parityOpts, domain.code(), laws.materials());
             REQUIRE((!liveReport.entries.empty() && liveReport.allPassed()), "live updated shape parity");
 
             // Гибридный прогон: wrap на cpu0 → WallConstraint на gpu0.
             Compute::Flow flow("wrap_and_walls");
-            flow.add(wrapFn());
-            flow.add(wallConstraintFn("walls"));
+            flow.add(Compute::fn<Boundaries::Wrap>("wrap"));
+            flow.add(Compute::fn<Boundaries::WallConstraint>("walls"));
 
             domain.setShape(Geometry::Shape::sphere(1.5f).periodic({4.0f, 0.0f, 0.0f}));
-            spaceBox.set(Boundaries::SpaceBox::from(domain.space()));
-            laws.sync(code, materials, rt);
 
             const auto saved = Compute::Detail::readFloatSnapshot(atoms, rt);
             Compute::CompileOptions refOpts{.defaultDevice = "cpu0", .defaultVariant = "scalar"};
-            auto ref = rt.compile("hybrid/ref", flow, refOpts, atoms, spaceBox, code, materials);
+            auto ref =
+                rt.compile("hybrid/ref", flow, refOpts, atoms, domain.spaceBox(), domain.code(), laws.materials());
             ref();
             REQUIRE((ref.inPlaceReuses() > 0 && ref.cowFallbacks() == 0), "CPU flow runs in-place");
             ref.close();
@@ -277,7 +246,8 @@ TEST(Boundaries_backendParityAndHybrid, Lattice::Fixture) {
             Compute::CompileOptions hybridOpts;
             hybridOpts.deviceByOp = {{"wrap", "cpu0"}, {"walls", "gpu0"}};
             hybridOpts.variantByOp = {{"wrap", "scalar"}, {"walls", "wgpu"}};
-            auto hybrid = rt.compile("hybrid/run", flow, hybridOpts, atoms, spaceBox, code, materials);
+            auto hybrid =
+                rt.compile("hybrid/run", flow, hybridOpts, atoms, domain.spaceBox(), domain.code(), laws.materials());
             hybrid();
             REQUIRE(hybrid.crossDomainCopies() > 0, "automatic cross-domain copy inserted");
             hybrid.close();
@@ -291,9 +261,6 @@ TEST(Boundaries_backendParityAndHybrid, Lattice::Fixture) {
             }
         }
 
-        code.close();
-        materials.close();
-        spaceBox.buffer().close();
         atoms.close();
     }
     if (hasGpu) {

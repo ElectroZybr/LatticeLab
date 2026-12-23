@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -9,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include <data/Publication.hpp>
 #include <lattice-tools/Exception.hpp>
 #include <lattice-tools/TypeName.hpp>
 
@@ -16,6 +18,16 @@
 #include "Traits.hpp"
 
 namespace Compute {
+
+class Runtime;
+
+/// Невладеющая привязка `Data::Publication` к `Flow`: в конце шага `Runtime` вызывает `publish()`.
+struct BoundPublication {
+    Data::Publication* publication = nullptr;
+    std::shared_ptr<const std::atomic<bool>> alive;
+
+    bool isAlive() const noexcept { return publication && alive && alive->load(std::memory_order_acquire); }
+};
 
 /// Единая type-erased запись реализации ядра (подходит и для локальных `fn.impl`, и для каталога `Runtime`).
 struct ImplEntry {
@@ -58,8 +70,8 @@ struct Function {
     std::vector<ArgDesc> signature;
     std::vector<ImplEntry> impls;
     std::vector<BoundResource> bound; // явно привязанные внешние ресурсы (не владеет буферами)
-    std::vector<Step> steps;          // непусто для составного `Flow`
-    bool publishFlag = false;
+    std::vector<BoundPublication> publications;
+    std::vector<Step> steps; // непусто для составного `Flow`
 
     bool isFlow() const noexcept { return !steps.empty() || (signature.empty() && impls.empty()); }
 
@@ -122,6 +134,15 @@ public:
     template<class Resource>
     Fn& bind(Resource& res) {
         fn_->bound.push_back(ResourceTraits<Resource>::bind(res));
+        return *this;
+    }
+
+    template<class Resource>
+    Fn& bind(std::shared_ptr<Resource> res) {
+        if (!res) throw Lattice::Exception<Fn>("Fn::bind: null resource");
+        auto bound = ResourceTraits<Resource>::bind(*res);
+        bound.keepAlive = std::move(res);
+        fn_->bound.push_back(std::move(bound));
         return *this;
     }
 
@@ -207,8 +228,24 @@ public:
         return *this;
     }
     template<class Resource>
-    Flow& publish(Resource&) {
-        fn_->publishFlag = true;
+    Flow& bind(Resource& res) {
+        fn_->bound.push_back(ResourceTraits<Resource>::bind(res));
+        return *this;
+    }
+    Flow& bind(Data::Table& table, PartitionPolicy policy) {
+        fn_->bound.push_back(ResourceTraits<Data::Table>::bind(table, policy));
+        return *this;
+    }
+    template<class Resource>
+    Flow& bind(std::shared_ptr<Resource> res) {
+        if (!res) throw Lattice::Exception<Flow>("Flow::bind: null resource");
+        auto bound = ResourceTraits<Resource>::bind(*res);
+        bound.keepAlive = std::move(res);
+        fn_->bound.push_back(std::move(bound));
+        return *this;
+    }
+    Flow& publish(Data::Publication& publication) {
+        fn_->publications.push_back({.publication = &publication, .alive = publication.aliveToken()});
         return *this;
     }
 
@@ -222,5 +259,14 @@ private:
     }
     std::shared_ptr<Function> fn_;
 };
+
+inline bool hasExecutableOps(const Function& fn) noexcept {
+    if (!fn.steps.empty()) {
+        for (const auto& s : fn.steps)
+            if (s.fn && hasExecutableOps(*s.fn)) return true;
+        return false;
+    }
+    return !fn.signature.empty() || !fn.impls.empty();
+}
 
 } // namespace Compute

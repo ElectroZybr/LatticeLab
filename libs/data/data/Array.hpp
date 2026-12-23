@@ -4,8 +4,10 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <span>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <transfer/Versions.hpp>
 
@@ -15,7 +17,8 @@
 namespace Data {
 
 /// Владеющий массив без привязки к домену: версии ведёт `Transfer::Versions`, память выбирает
-/// писатель при `write(domain)`. Доступ к байтам версии — через `Data::Cpu` или `Data::Wgpu`.
+/// писатель при `write(domain)`. Для host-управляемых массивов `set(span)` публикует lock-free
+/// снимок, который `Compute::Runtime` синхронизирует в `Transfer` при изменении.
 template<class T>
 class Array {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T>);
@@ -39,6 +42,19 @@ public:
     static Transfer::Layout layout(size_t count) { return ArraySchema<T>::layout(count); }
     size_t size() const noexcept { return size_; }
     const Transfer::Layout& layout() const noexcept { return versions_.layout(); }
+
+    void set(std::span<const T> values) {
+        auto next = std::make_shared<std::vector<T>>(values.begin(), values.end());
+        staged_.store(std::move(next), std::memory_order_release);
+        hostRevision_.fetch_add(1, std::memory_order_release);
+    }
+    std::shared_ptr<const std::vector<T>> snapshot() const noexcept { return staged_.load(std::memory_order_acquire); }
+    uint64_t hostRevision() const noexcept { return hostRevision_.load(std::memory_order_acquire); }
+    bool dirty() const noexcept {
+        const uint64_t rev = hostRevision();
+        return rev != 0 && (syncedRevision_ != rev || !versions_.source().latest());
+    }
+    void markSynced(uint64_t rev) noexcept { syncedRevision_ = rev; }
 
     std::optional<Transfer::WriteLease> write(Transfer::DomainAPI& domain) { return versions_.write(domain); }
     Transfer::Snapshot publish(Transfer::WriteLease lease, Async::Completion produced = {}) {
@@ -75,6 +91,9 @@ private:
     std::shared_ptr<std::atomic<bool>> alive_;
     size_t size_;
     Transfer::Versions versions_;
+    std::atomic<std::shared_ptr<const std::vector<T>>> staged_{};
+    std::atomic<uint64_t> hostRevision_{0};
+    uint64_t syncedRevision_ = 0;
 };
 
 } // namespace Data

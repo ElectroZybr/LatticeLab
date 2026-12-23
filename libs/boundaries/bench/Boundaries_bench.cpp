@@ -230,11 +230,10 @@ struct GpuTubeFixture : TubeParticles {
         Compute::Wgpu::addDevice(rt, "gpu0", gpu);
         if constexpr (IsForce) {
             (void)laws.setLaw("soft");
-            laws.stiffness = 10.0f;
-            laws.range = 0.5f;
-            laws.exponent = 6.0f;
+            laws.setStiffness(10.0f);
+            laws.setRange(0.5f);
+            laws.setExponent(6.0f);
         }
-        laws.sync(code, materials, rt);
 
         const size_t n = table.size();
         atoms.setRows(0, n);
@@ -249,11 +248,11 @@ struct GpuTubeFixture : TubeParticles {
         if constexpr (IsForce) {
             auto fn = Compute::fn<Boundaries::WallForce>("force");
             fn.impl("wgpu", Boundaries::Wgpu::wallForce, &Boundaries::Wgpu::kWallForceShader);
-            step = rt.compile("bench.walls.force", fn, opts, atoms, code, materials);
+            step = rt.compile("bench.walls.force", fn, opts, atoms, domain.code(), laws.materials());
         } else {
             auto fn = Compute::fn<Boundaries::WallConstraint>("constrain");
             fn.impl("wgpu", Boundaries::Wgpu::wallConstraint, &Boundaries::Wgpu::kWallConstraintShader);
-            step = rt.compile("bench.walls.constrain", fn, opts, atoms, code, materials);
+            step = rt.compile("bench.walls.constrain", fn, opts, atoms, domain.code(), laws.materials());
         }
         // Прогрев для резидентности буферов и шейдеров на GPU.
         step();
@@ -261,8 +260,6 @@ struct GpuTubeFixture : TubeParticles {
     }
     ~GpuTubeFixture() override {
         step.close();
-        code.close();
-        materials.close();
         atoms.close();
         rt.removeDevice("gpu0");
     }
@@ -340,8 +337,6 @@ struct GpuTubeFixture : TubeParticles {
     Data::Table atoms;
     Boundaries::Domain domain;
     Boundaries::WallLaws laws;
-    Data::Array<Geometry::Instruction> code{1};
-    Data::Array<Boundaries::Material> materials{1};
     Compute::Compiled step;
 };
 

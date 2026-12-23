@@ -3,7 +3,6 @@
 #include <cstdint>
 
 #include <compute-wgpu/Pass.hpp>
-#include <compute/Runtime.hpp>
 #include <forcefields/Signature.hpp>
 
 namespace ForceFields::Wgpu {
@@ -31,7 +30,5 @@ inline void pairs(Compute::WgpuPass& pass, const Compute::All<Data::Wgpu::Field<
                       PairInfo{uint32_t(rows), capacity, uint32_t(other.rows()), part == pass.part() ? 1u : 0u});
     }
 }
-
-inline void registerPairs(Compute::Runtime& rt) { rt.registerImpl<Pairs>("wgpu", pairs, &kPairsShader); }
 
 } // namespace ForceFields::Wgpu
