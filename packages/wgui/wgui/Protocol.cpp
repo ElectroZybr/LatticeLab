@@ -23,7 +23,7 @@ using nlohmann::json;
 constexpr double DefaultHz = 5.0;
 constexpr double MaxHz = 60.0;
 constexpr double MaxDataHz = 120.0;
-constexpr auto StructurePeriod = std::chrono::milliseconds(250);
+constexpr auto StructurePeriod = std::chrono::milliseconds(1000);
 constexpr int MaxUnshown = 2;
 constexpr size_t BinaryHeaderSize = 24;
 
@@ -47,7 +47,21 @@ json failureToJson(const Failure& failure) {
 
 Protocol::Protocol(Runtime rt, Lattice::NodeId root, Hooks hooks)
     : rt_(std::move(rt)), hooks_(std::move(hooks)), token_(randomToken()), transport_(token_),
-      inspector_(rt_.exports, rt_.tree, rt_.statuses, root), snapshot_(json::object()) {}
+      inspector_(rt_.exports, rt_.tree, rt_.statuses, root), snapshot_(json::object()),
+      buildObserver_(rt_.tree.observeBuilds([this] { invalidateStructure(); })),
+      statusObserver_(
+          rt_.statuses.observe([this](Lattice::NodeId, const Lattice::Status::Snapshot&) { invalidateStructure(); })) {}
+
+Protocol::~Protocol() {
+    if (statusObserver_ != 0) rt_.statuses.unobserve(statusObserver_);
+    if (buildObserver_ != 0) rt_.tree.unobserveBuilds(buildObserver_);
+}
+
+json Protocol::currentSnapshot() const {
+    json copy = snapshot_;
+    if (hooks_.decorateSnapshot) hooks_.decorateSnapshot(copy);
+    return copy;
+}
 
 std::string Protocol::url() const { return std::format("ws://127.0.0.1:{}", transport_.port()); }
 
@@ -436,9 +450,9 @@ json Protocol::dispatch(uint64_t clientId, Client& client, const json& request) 
     if (op == "hello") {
         if (request.value("protocol", 0) != Version)
             throw Failure("Protocol", std::format("Server speaks protocol {}", Version));
-        return json{{"protocol", Version}, {"snapshot", snapshot_}};
+        return json{{"protocol", Version}, {"snapshot", currentSnapshot()}};
     }
-    if (op == "tree") return snapshot_;
+    if (op == "tree") return currentSnapshot();
     if (op == "node") {
         const auto id = request.at("id").get<Lattice::NodeId>();
         auto description = Json::toJson(inspector_.node(id));
@@ -552,7 +566,7 @@ void Protocol::publishStructure(Clock::time_point now) {
     structure_ = std::move(text);
     snapshot_ = std::move(next);
     snapshot_["revision"] = ++revision_;
-    broadcast(json{{"event", "tree"}, {"snapshot", snapshot_}});
+    broadcast(json{{"event", "tree"}, {"snapshot", currentSnapshot()}});
 }
 
 json Protocol::readLink(Lattice::ExportId id) const {

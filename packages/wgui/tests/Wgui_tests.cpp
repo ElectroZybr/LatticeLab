@@ -1031,10 +1031,33 @@ args = ["$selectedPath"]
     CHECK(bridge.selectedPath().empty());
 
     sendReq({{"req", 2}, {"op", "set"}, {"id", selectedExport}, {"value", static_cast<int64_t>(targetId)}});
-    REQUIRE(waitReply(2).at("ok") == true);
+    bool sawReply2 = false;
+    bool sawSelection = false;
+    bool sawTreeOnSelect = false;
+    REQUIRE(eventually([&] {
+        bridge.tick();
+        for (const auto& msg : peer.takeJson()) {
+            if (msg.contains("req") && msg["req"] == 2) {
+                CHECK(msg.at("ok") == true);
+                sawReply2 = true;
+            }
+            if (msg.value("event", "") == "selection" && msg.value("selected", int64_t{-1}) == int64_t(targetId) &&
+                msg.value("selectedPath", "") == "/Target")
+                sawSelection = true;
+            if (msg.value("event", "") == "tree") sawTreeOnSelect = true;
+        }
+        return sawReply2 && sawSelection;
+    }));
+    CHECK(!sawTreeOnSelect);
     CHECK(bridge.hasSelected());
     CHECK(bridge.selectedNode() == static_cast<int64_t>(targetId));
     CHECK(bridge.selectedPath() == "/Target");
+
+    sendReq({{"req", 20}, {"op", "tree"}});
+    const auto treeAfterSelect = waitReply(20);
+    REQUIRE(treeAfterSelect.at("ok") == true);
+    CHECK(treeAfterSelect.at("result").at("selected") == static_cast<int64_t>(targetId));
+    CHECK(treeAfterSelect.at("result").at("selectedPath") == "/Target");
 
     sendReq({{"req", 3}, {"op", "set"}, {"id", selectedExport}, {"value", -1}});
     REQUIRE(waitReply(3).at("ok") == true);

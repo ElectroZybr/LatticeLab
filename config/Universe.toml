@@ -1,2 +1,19 @@
-# Default ClassicMD universe built at startup; common defaults stay in ClassicMD.toml.
+# Default ClassicMD universe and scene generators built at startup; common defaults stay in ClassicMD.toml.
 [ClassicMD.Universe1]
+
+[ClassicMD.Universe1.space.Box.vessel]
+size = [100.0, 100.0, 100.0]
+
+[Generators.scene]
+generate_on_start = true
+
+[Generators.scene.RandomFill.gas]
+count = 1000
+spacing = 2.0
+speed = 1.0
+margin = 0.5
+seed = 1
+
+[ParamSettings.Editor.universe1_rate]
+target = "/ClassicMD:Universe1/rate"
+scale = "log"

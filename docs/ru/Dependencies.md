@@ -11,8 +11,8 @@
 
 | Слой | Цвет | Модули |
 | --- | --- | --- |
-| Симуляция | оранжевый | ClassicMD |
-| Инфраструктурные пакеты | фиолетовый | Graphics, Capture, Compute, Nodes, Nodes-cli, Nodes-wgui, WindowManager, Serialization, StdIo, Actions, CLI, Checks, History, Journal, Telemetry, Theme, ParamSettings, Units, Wgui, Rgui, Rgui-dock, Lattice-wgui, Graphics-wgui, Journal-wgui, Terminal-wgui, CLI-wgui, Telemetry-wgui |
+| Симуляция | оранжевый | ClassicMD, Generators |
+| Инфраструктурные пакеты | фиолетовый | Graphics, Capture, Compute, Geometry (пакет), Nodes, Nodes-cli, Nodes-wgui, WindowManager, Serialization, StdIo, Actions, CLI, Checks, History, Journal, Telemetry, Theme, ParamSettings, Units, Wgui, Rgui, Rgui-dock, Lattice-wgui, Graphics-wgui, Journal-wgui, Terminal-wgui, CLI-wgui, Telemetry-wgui |
 | Библиотеки симуляции | зелёный | Integrators, ForceFields, ParticleDynamics, Boundaries |
 | Инфраструктура | голубой | Algorithms, Compute, Geometry, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async, Json |
 | Ядро Lattice | серый пунктир | Lattice — внешний, runtime |
@@ -46,10 +46,12 @@ flowchart TD
     classDef core stroke:#9ca3af,stroke-width:2px,stroke-dasharray:5 3
 
     ClassicMD --> Integrators & ForceFields & ComputePkg & Lattice
+    Generators --> ParticleDynamics & Geometry & Lattice
 
     Graphics --> WindowManager & Machine & Geometry
     Capture --> Graphics
     ComputePkg["Compute"] --> Compute & Lattice
+    GeometryPkg["Geometry"] --> Geometry & Lattice
     Nodes --> Machine & Transfer & Control & Fabric & Topology & Lattice
     Nodes-cli --> Nodes & CLI
     Serialization --> Lattice
@@ -99,8 +101,8 @@ flowchart TD
     %% ядро внизу, рядом с Async
     Tasks & Json ~~~ Lattice
 
-    class ClassicMD simulation
-    class Graphics,Capture,ComputePkg,Nodes,Nodes-cli,Nodes-wgui,WindowManager,Serialization,StdIo,Actions,CLI,Checks,History,Journal,Telemetry,Theme,ParamSettings,Units,Wgui,Rgui,Rgui-dock,Lattice-wgui,Graphics-wgui,Journal-wgui,Terminal-wgui,CLI-wgui,Telemetry-wgui infrapackage
+    class ClassicMD,Generators simulation
+    class Graphics,Capture,ComputePkg,GeometryPkg,Nodes,Nodes-cli,Nodes-wgui,WindowManager,Serialization,StdIo,Actions,CLI,Checks,History,Journal,Telemetry,Theme,ParamSettings,Units,Wgui,Rgui,Rgui-dock,Lattice-wgui,Graphics-wgui,Journal-wgui,Terminal-wgui,CLI-wgui,Telemetry-wgui infrapackage
     class Integrators,ForceFields,ParticleDynamics,Boundaries simlib
     class Algorithms,Compute,Geometry,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async,Json infra
     class Lattice core

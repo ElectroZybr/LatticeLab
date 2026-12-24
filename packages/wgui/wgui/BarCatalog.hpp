@@ -27,6 +27,7 @@ public:
 
     bool poll();
     void reload();
+    const std::filesystem::path& appRoot() const noexcept { return appRoot_; }
     bool hasWindow(std::string_view name) const;
 
     nlohmann::json project(const Lattice::TreeView& tree, const Lattice::ExportsView& exports, Lattice::NodeId wguiId,

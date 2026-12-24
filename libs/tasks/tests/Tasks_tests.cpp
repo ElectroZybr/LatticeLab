@@ -258,3 +258,54 @@ TEST(Tasks_loopRunIsCancelledOrReplaced, Lattice::Fixture) {
     worker.join();
     REQUIRE((stopped.completion().status() == Async::Completion::Status::Failed), "stopping the loop ends its run");
 }
+
+// Pause holds automatic steps while keeping commands and runSteps working; live period changes wake immediately.
+TEST(Tasks_loopPauseAndRateControl, Lattice::Fixture) {
+    Counted step;
+    Tasks::Queue commands;
+    Tasks::Loop loop{std::ref(step), commands, std::chrono::hours(1)};
+    loop.setPaused(true);
+    std::thread worker([&] { loop.run(); });
+    struct Guard {
+        Tasks::Loop& loop;
+        std::thread& worker;
+        ~Guard() {
+            loop.requestStop();
+            if (worker.joinable()) worker.join();
+        }
+    } guard{loop, worker};
+    while (!commands.serving()) std::this_thread::yield();
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    REQUIRE((loop.steps() == 0), "starting paused does not execute an automatic step");
+
+    const auto job = commands.call([&] { return loop.runSteps(3); });
+    while (job.completion().status() == Async::Completion::Status::Pending) std::this_thread::yield();
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    REQUIRE((loop.steps() == 3 && step.runs == 3), "runSteps works while paused and stays paused afterward");
+
+    // Unpausing right after runSteps respects the 1h period; shortening to 1ms wakes the loop without waiting an hour.
+    loop.setPaused(false);
+    commands.call([] {});
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    REQUIRE((loop.steps() == 3), "unpausing respects the remaining period after recent steps");
+
+    const auto waitForSteps = [&](uint64_t target) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (loop.steps() < target && std::chrono::steady_clock::now() < until) std::this_thread::yield();
+        return loop.steps() >= target;
+    };
+    const auto changed = std::chrono::steady_clock::now();
+    loop.setPeriod(std::chrono::milliseconds(1));
+    REQUIRE(waitForSteps(10), "shortening period wakes the sleeping loop immediately");
+    REQUIRE((std::chrono::steady_clock::now() - changed < std::chrono::seconds(1)));
+
+    // Zero period runs without waiting; re-pausing stops automatic steps.
+    loop.setPeriod(Tasks::Loop::Duration::zero());
+    const uint64_t beforeUnlimited = loop.steps();
+    REQUIRE(waitForSteps(beforeUnlimited + 50), "zero period runs unlimited steps");
+    loop.setPaused(true);
+    commands.call([] {}); // wait until the owner finishes any in-flight step and returns to the pause wait
+    const uint64_t atPause = loop.steps();
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    REQUIRE((loop.steps() == atPause), "pausing stops further automatic steps");
+}

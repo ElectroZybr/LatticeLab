@@ -1,0 +1,15 @@
+-- Parametric CSG/SDF shape primitives package (provider-only, no root service).
+target("Geometry.pkg")
+    set_kind("shared")
+    set_basename("Geometry")
+    add_files("compose.cpp")
+    add_includedirs(".")
+    add_deps("Lattice", "Geometry")
+
+target("Geometry.pkg.tests")
+    add_rules("lab.test")
+    add_files("tests/*.cpp")
+    add_includedirs(".")
+    add_deps("Geometry", "Lattice")
+    add_deps("Geometry.pkg", {inherit = false})
+    set_rundir(path.absolute("../..", os.scriptdir()))

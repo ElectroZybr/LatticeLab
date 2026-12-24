@@ -5,7 +5,6 @@
 #include <boundaries-wgpu/Register.hpp>
 #include <boundaries/Domain.hpp>
 #include <boundaries/WallLaws.hpp>
-#include <classicmd/FillRegion.hpp>
 #include <classicmd/Simulation.hpp>
 #include <compute/ComputeAPI.hpp>
 #include <data-cpu/TableView.hpp>
@@ -13,12 +12,15 @@
 #include <forcefields-cpu/Register.hpp>
 #include <forcefields-wgpu/Register.hpp>
 #include <forcefields/Pairs.hpp>
+#include <geometry/ShapeNode.hpp>
 #include <geometry/ShapeSource.hpp>
 #include <integrators-cpu/Register.hpp>
 #include <integrators-wgpu/Register.hpp>
 #include <integrators/Schemes.hpp>
 #include <machine/CpuDevice.hpp>
+#include <machinewgpu/GpuDevice.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
+#include <particledynamics/ParticleSink.hpp>
 
 extern "C" constinit const Lattice::Package lattice_package{
     .id = "ClassicMD",
@@ -34,7 +36,7 @@ extern "C" constinit const Lattice::Package lattice_package{
 
 namespace {
 
-constexpr size_t AtomCount = 1000;
+constexpr size_t InitialCapacity = 1024;
 constexpr size_t PartSlots = 2;
 
 void registerKernels(Compute::KernelRegistry& registry) {
@@ -62,24 +64,27 @@ auto composeIntegrator(Lattice::NodeBuild& slot) {
     return scheme;
 }
 
-void composeSpace(Lattice::NodeBuild& root, Boundaries::Domain*& outSpace, ClassicMD::Simulation* sim,
-                  std::weak_ptr<int> simAlive) {
+void composeSpace(Lattice::NodeBuild& root, ClassicMD::Simulation* sim, std::weak_ptr<int> simAlive) {
     auto spaceBranch = root.branch("space");
     auto space = spaceBranch
                      .construct<Boundaries::Domain, Geometry::ShapeSourceAPI>(*Geometry::parseShape("cube(100)"),
                                                                               std::string("cube(100)"))
                      .share();
-    outSpace = space.get();
-    space.param("shape", &Boundaries::Domain::shape)
-        .setter([sim, simAlive](Boundaries::Domain& self, const std::string& text) -> Lattice::ParamResult {
+    space.param("periodic", &Boundaries::Domain::periodic)
+        .setter([sim, simAlive](Boundaries::Domain& self, glm::vec3 v) -> Lattice::ParamResult {
             const auto wasPeriodic = self.space().periodic();
-            auto r = self.setShapeText(text);
-            if (!r)
-                return Lattice::reject(Lattice::ParamError::Invalid, r.error().message, r.error().begin, r.error().end,
-                                       std::move(r.error().expected));
+            if (auto r = self.setPeriodic(v); !r) return Lattice::reject(Lattice::ParamError::Invalid, r.error());
             if (self.space().periodic() != wasPeriodic && !simAlive.expired()) sim->rebuildProgram();
             return {};
         });
+    space.onMaintain([sim, simAlive](Boundaries::Domain& self) {
+        if (!self.hasShapeNodes()) return;
+        const auto wasPeriodic = self.space().periodic();
+        try {
+            if (self.syncShapeNodes() && self.space().periodic() != wasPeriodic && !simAlive.expired())
+                sim->rebuildProgram();
+        } catch (const Lattice::ExceptionBase&) {}
+    });
 
     auto laws = spaceBranch.emplace<Boundaries::WallLaws, Compute::FunctionSourceAPI>("laws", space);
     laws.onRetire([sim, simAlive](Boundaries::WallLaws&) {
@@ -149,7 +154,8 @@ extern "C" void compose(Lattice::NodeBuild root) {
     auto host = root.mount<Machine::CpuDevice>();
     registerKernels(*compute);
 
-    auto atoms = root.emplace<ClassicMD::Atoms>("atoms", Data::Table::Shape{.parts = PartSlots, .capacity = AtomCount});
+    auto atoms =
+        root.emplace<ClassicMD::Atoms>("atoms", Data::Table::Shape{.parts = PartSlots, .capacity = InitialCapacity});
     auto atomsView = std::make_shared<Data::Cpu::TableView>(atoms->parts(), host->memory());
     atoms.table("rows", atomsView);
     atoms.onMaintain([atomsView](ClassicMD::Atoms&) { atomsView->trim(); });
@@ -160,19 +166,35 @@ extern "C" void compose(Lattice::NodeBuild root) {
     atoms.readyToDestroy(
         [atomsView](const ClassicMD::Atoms& self) { return atomsView->idle() && self.parts().idle(); });
 
-    auto sim = root.construct<ClassicMD::Simulation, Data::PublishedSource>(compute, host->memory(),
-                                                                            std::string(root.name()) + "/step", *atoms)
-                   .share();
-    Boundaries::Domain* space = nullptr;
-    composeSpace(root, space, sim.get(), sim->aliveToken());
-    ClassicMD::fillRegion(*atoms, host->memory(), *space, AtomCount, 0.5f, 1.0f, 2.0f, 1, /*activeParts=*/1);
-    sim->publication().publish();
+    auto sim = root.construct<ClassicMD::Simulation, Data::PublishedSource, ParticleDynamics::ParticleSinkAPI>(
+                       compute, host->memory(), std::string(root.name()) + "/step", *atoms)
+                   .share<Data::PublishedSource, ParticleDynamics::ParticleSinkAPI>();
+    composeSpace(root, sim.get(), sim->aliveToken());
     composeForcesAndIntegrator(root, sim.get(), sim->aliveToken());
     sim.service(&ClassicMD::Simulation::run, &ClassicMD::Simulation::requestStop);
     sim.onRetire(&ClassicMD::Simulation::close);
     sim.readyToDestroy(&ClassicMD::Simulation::idle);
     sim.param("steps", &ClassicMD::Simulation::steps).unit("count").watch(sim->revision);
     sim.param("sim_time", &ClassicMD::Simulation::simTime).watch(sim->revision);
+    sim.param("paused", &ClassicMD::Simulation::paused)
+        .setter([](ClassicMD::Simulation& self, bool v) -> Lattice::ParamResult {
+            self.setPaused(v);
+            return {};
+        });
+    sim.param("unlimited", &ClassicMD::Simulation::unlimited)
+        .setter([](ClassicMD::Simulation& self, bool v) -> Lattice::ParamResult {
+            self.setUnlimited(v);
+            return {};
+        });
+    sim.param("rate", &ClassicMD::Simulation::rateHz)
+        .setter([](ClassicMD::Simulation& self, double v) -> Lattice::ParamResult {
+            if (!(v > 0.0)) return Lattice::reject(Lattice::ParamError::Range, "rate must be positive");
+            self.setRate(v);
+            return {};
+        })
+        .range(0.1, 10000.0)
+        .unit("Hz");
+    sim.action("clear", &ClassicMD::Simulation::clearParticles);
     using Entry = ClassicMD::AtomData::Entry;
     auto writeCol = []<class V>(V Entry::* member) {
         return [member](ClassicMD::Simulation& self, size_t row, const V& v) {
@@ -205,6 +227,14 @@ extern "C" void compose(Lattice::NodeBuild root) {
 extern "C" void configure(Lattice::NodeConfigure root) {
     auto* sim = root.self<ClassicMD::Simulation>();
     if (!sim) return;
+    std::vector<Transfer::DomainAPI*> serveDomains;
+    for (auto* gpu : root.candidates<Machine::GpuDevice>()) serveDomains.push_back(&gpu->memory());
+    sim->setServeDomains(std::move(serveDomains));
+    for (auto [domain, spaceNode] : root.childNodes<Boundaries::Domain>()) {
+        try {
+            domain->setShapeNodes(spaceNode.children<Geometry::ShapeNodeAPI>());
+        } catch (const Lattice::ExceptionBase&) {}
+    }
     const auto integrators = root.collect<ParticleDynamics::IntegratorAPI>();
     const auto atomsList = root.collect<ClassicMD::Atoms>();
     if (integrators.size() != 1 || atomsList.size() != 1) {

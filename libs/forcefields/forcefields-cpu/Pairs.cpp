@@ -71,9 +71,6 @@ void mixLjScalar(Compute::CpuPass&, const Data::Cpu::Field<ElementLj>& elements,
 void pairsScalar(Compute::CpuPass& pass, const Compute::All<Data::Cpu::Field<Pos>>& allPos,
                  const Compute::All<Data::Cpu::Field<DataId>>& allIds, Compute::Sum<Data::Cpu::Field<Force>> force,
                  const Boundaries::SpaceBox& box, const Data::Cpu::Tensor<LjPair, 2>& mix) {
-    const size_t begin = pass.begin(), end = pass.end();
-    if (begin >= end) return;
-
     struct PartView {
         std::span<const float> x, y, z;
         std::span<const uint32_t> ids;
@@ -86,14 +83,22 @@ void pairsScalar(Compute::CpuPass& pass, const Compute::All<Data::Cpu::Field<Pos
         heapParts.resize(count);
         parts = heapParts.data();
     }
+    size_t totalRows = 0;
     for (size_t p = 0; p < count; ++p) {
         const auto& pos = allPos[p];
-        if (pos.rows() == 0) {
+        const size_t rows = pos.rows();
+        if (rows == 0) {
             parts[p] = {};
             continue;
         }
+        totalRows += rows;
         parts[p] = {pos.column<Pos::X>(), pos.column<Pos::Y>(), pos.column<Pos::Z>(), allIds[p].column()};
     }
+
+    const size_t own = pass.part();
+    const PartView& mine = parts[own];
+    const size_t ownRows = mine.x.size();
+    if (ownRows == 0 || totalRows == 0) return;
 
     const glm::vec3 mask{float(box.periodic.x != 0u), float(box.periodic.y != 0u), float(box.periodic.z != 0u)};
     const glm::vec3 period = mask * box.size;
@@ -101,35 +106,37 @@ void pairsScalar(Compute::CpuPass& pass, const Compute::All<Data::Cpu::Field<Pos
     const bool periodic = (box.periodic.x | box.periodic.y | box.periodic.z) != 0u;
     const uint32_t dim = mix.extent(0);
     const LjPair* mixData = mix.data();
-    const size_t own = pass.part();
-    const PartView& mine = parts[own];
     const Forces forces{force.column<Force::X>(), force.column<Force::Y>(), force.column<Force::Z>()};
 
-    for (size_t i = begin; i < end; ++i) {
-        const uint32_t ti = mine.ids[i];
-        if (ti >= dim) continue;
-        const LjPair* mixRow = mixData + size_t(ti) * dim;
-        const glm::vec3 at{mine.x[i], mine.y[i], mine.z[i]};
-        glm::vec3 sum{0.0f};
-        for (size_t part = 0; part < count; ++part) {
-            const PartView& other = parts[part];
-            for (size_t j = 0; j < other.x.size(); ++j) {
-                if (part == own && j == i) continue;
-                const uint32_t tj = other.ids[j];
-                if (tj >= dim) continue;
-                const LjPair& pair = mixRow[tj];
-                glm::vec3 delta = at - glm::vec3{other.x[j], other.y[j], other.z[j]};
-                if (periodic) delta -= period * glm::round(delta * inverse);
-                const float r2 = glm::dot(delta, delta);
-                if (r2 >= pair.cutoff2) continue;
-                const float s2 = pair.sigma2 / r2, s6 = s2 * s2 * s2;
-                sum += (pair.eps24 * s6 * (2.0f * s6 - 1.0f) / r2) * delta;
+    // O(N²) работа: стоимость строки пропорциональна `totalRows`, чтобы пул подключал ядра уже с нескольких сотен
+    // частиц.
+    pass.team().forRows(ownRows, totalRows, [&](size_t begin, size_t end) {
+        for (size_t i = begin; i < end; ++i) {
+            const uint32_t ti = mine.ids[i];
+            if (ti >= dim) continue;
+            const LjPair* mixRow = mixData + size_t(ti) * dim;
+            const glm::vec3 at{mine.x[i], mine.y[i], mine.z[i]};
+            glm::vec3 sum{0.0f};
+            for (size_t part = 0; part < count; ++part) {
+                const PartView& other = parts[part];
+                for (size_t j = 0; j < other.x.size(); ++j) {
+                    if (part == own && j == i) continue;
+                    const uint32_t tj = other.ids[j];
+                    if (tj >= dim) continue;
+                    const LjPair& pair = mixRow[tj];
+                    glm::vec3 delta = at - glm::vec3{other.x[j], other.y[j], other.z[j]};
+                    if (periodic) delta -= period * glm::round(delta * inverse);
+                    const float r2 = glm::dot(delta, delta);
+                    if (!(r2 < pair.cutoff2)) continue;
+                    const float s2 = pair.sigma2 / r2, s6 = s2 * s2 * s2;
+                    sum += (pair.eps24 * s6 * (2.0f * s6 - 1.0f) / r2) * delta;
+                }
             }
+            forces.x[i] += sum.x;
+            forces.y[i] += sum.y;
+            forces.z[i] += sum.z;
         }
-        forces.x[i] += sum.x;
-        forces.y[i] += sum.y;
-        forces.z[i] += sum.z;
-    }
+    });
 }
 
 } // namespace ForceFields::Cpu

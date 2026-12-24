@@ -13,6 +13,7 @@
 #include <data/Uniform.hpp>
 #include <geometry/Field.hpp>
 #include <geometry/Shape.hpp>
+#include <geometry/ShapeNode.hpp>
 #include <geometry/ShapeSource.hpp>
 #include <geometry/ShapeText.hpp>
 #include <geometry/Space.hpp>
@@ -59,6 +60,56 @@ public:
 
     /// The shape as the param shows it; change it with the setters.
     std::string shape;
+    /// Внешняя периодичность при сборке формы из дочерних узлов `Geometry::ShapeNodeAPI` (0 — не периодична).
+    glm::vec3 periodic{0.0f};
+
+    std::expected<void, std::string> setPeriodic(glm::vec3 value) {
+        if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z) || value.x < 0.0f ||
+            value.y < 0.0f || value.z < 0.0f)
+            return std::unexpected("periodic components must be >= 0 and finite");
+        const glm::vec3 prev = periodic;
+        periodic = value;
+        if (!shapeNodes_.empty()) {
+            try {
+                lastNodesRev_ = 0;
+                (void)syncShapeNodes();
+            } catch (const Lattice::ExceptionBase& error) {
+                periodic = prev;
+                return std::unexpected(std::string(error.what()));
+            }
+        }
+        return {};
+    }
+
+    void setShapeNodes(std::vector<Geometry::ShapeNodeAPI*> nodes) {
+        const bool hadNodes = hasSyncedNodes_;
+        shapeNodes_ = std::move(nodes);
+        hasSyncedNodes_ = false;
+        if (!shapeNodes_.empty()) {
+            (void)syncShapeNodes();
+        } else if (hadNodes && !shape.empty()) {
+            (void)setShapeText(shape);
+        }
+    }
+
+    bool hasShapeNodes() const noexcept { return !shapeNodes_.empty(); }
+
+    /// Пересобирает форму, если изменились дочерние узлы `ShapeNodeAPI` или их параметры.
+    /// Возвращает `true`, если форма действительно обновилась. Текст `shape` сохраняется как fallback-формула.
+    bool syncShapeNodes() {
+        if (shapeNodes_.empty()) return false;
+        const uint64_t rev = Geometry::combineShapeRevisions(shapeNodes_);
+        if (hasSyncedNodes_ && rev == lastNodesRev_) return false;
+        auto combined = Geometry::combineShapes(shapeNodes_);
+        if (!combined) return false;
+        Geometry::Shape next = std::move(*combined);
+        if (!next.repeats() && glm::any(glm::greaterThan(periodic, glm::vec3(0.0f))))
+            next = std::move(next).periodic(periodic);
+        applyShape(next);
+        lastNodesRev_ = rev;
+        hasSyncedNodes_ = true;
+        return true;
+    }
 
     /// Форма текстом (parseShape); ошибка разбора — с местом и тем, что подошло бы; форма без коробки или с разрывом на
     /// шве — отказ всего текста. Прежняя форма остаётся.
@@ -75,17 +126,7 @@ public:
 
     /// Throws as the constructor; the old shape stays then.
     void setShape(const Geometry::Shape& value, std::string text = {}) {
-        const Geometry::Space space = spaceOf(value);
-        Geometry::Field geometry(value);
-        checkPeriodicSeams(space, geometry);
-        auto program = geometry.program();
-        validateProgram(program);
-        const uint64_t nextVersion = hostSnapshot_->version + 1;
-        spaceBox_.set(SpaceBox::from(space));
-        code_.set(std::span(program.code));
-        auto next = std::make_shared<Snapshot>(Snapshot{{space, std::move(program), nextVersion}, std::move(geometry)});
-        hostSnapshot_ = next;
-        published_.store(std::move(next), std::memory_order_release);
+        applyShape(value);
         shape = std::move(text);
     }
 
@@ -102,6 +143,20 @@ public:
     }
 
 private:
+    void applyShape(const Geometry::Shape& value) {
+        const Geometry::Space space = spaceOf(value);
+        Geometry::Field geometry(value);
+        checkPeriodicSeams(space, geometry);
+        auto program = geometry.program();
+        validateProgram(program);
+        const uint64_t nextVersion = hostSnapshot_->version + 1;
+        spaceBox_.set(SpaceBox::from(space));
+        code_.set(std::span(program.code));
+        auto next = std::make_shared<Snapshot>(Snapshot{{space, std::move(program), nextVersion}, std::move(geometry)});
+        hostSnapshot_ = next;
+        published_.store(std::move(next), std::memory_order_release);
+    }
+
     static void validateProgram(const Geometry::Program& program) {
         using Error = Lattice::Exception<Domain>;
         if (program.code.empty()) throw Error("geometry program is empty");
@@ -113,6 +168,9 @@ private:
     Data::Array<Geometry::Instruction> code_{1};
     std::shared_ptr<const Snapshot> hostSnapshot_;
     std::atomic<std::shared_ptr<const Snapshot>> published_;
+    std::vector<Geometry::ShapeNodeAPI*> shapeNodes_;
+    uint64_t lastNodesRev_ = 0;
+    bool hasSyncedNodes_ = false;
 };
 
 } // namespace Boundaries

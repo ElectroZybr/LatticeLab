@@ -71,6 +71,7 @@ void Workspace::run(const std::function<void()>& idle) {
 }
 
 void Workspace::maintain() {
+    bridge_.tick();
     if (const int pid = electronPid_.load(); pid > 0) {
         if (!placement_ || placementPid_ != pid) {
             placement_.reset();

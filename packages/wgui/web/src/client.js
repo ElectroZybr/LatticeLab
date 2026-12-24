@@ -174,6 +174,11 @@ class Client {
   }
 
   #receiveEvent(message) {
+    if (message.event === "selection") {
+      this.#wgui = { ...this.#wgui, selected: message.selected ?? null, selectedPath: message.selectedPath ?? "" };
+      this.#emit();
+      return true;
+    }
     if (message.event === "windowCommand") {
       for (const listener of this.#windowCommandListeners) listener(message.window, message.command);
       return true;

@@ -75,6 +75,12 @@ test("the client batches watches and delivers each value with its link and refer
     [11, [100, 200], null, 0],
     ["cached", [100, 200], null, 0],
   ]);
+
+  const revBefore = client.getState().revision;
+  activePeer.receive({ event: "selection", selected: 42, selectedPath: "/Target" });
+  assert.equal(client.getState().selected, 42);
+  assert.equal(client.getState().selectedPath, "/Target");
+  assert.equal(client.getState().revision, revBefore);
 });
 
 test("client.sdk.channel('terminal') sends raw binary I/O, decodes kind=2 snapshots/chunks, and re-opens on reconnect", async () => {

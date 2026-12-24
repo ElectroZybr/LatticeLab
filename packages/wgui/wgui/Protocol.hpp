@@ -42,6 +42,7 @@ public:
         std::function<bool(Lattice::ExportId from, Lattice::ExportId to)> respectsLink;
         std::function<void()> prepareSnapshot;
         std::function<void(nlohmann::json& snapshot)> extendSnapshot;
+        std::function<void(nlohmann::json& snapshot)> decorateSnapshot;
         std::function<void(Lattice::NodeId id, nlohmann::json& description)> decorateNode;
         std::function<bool(Lattice::ExportId id, const nlohmann::json& value, const nlohmann::json& request)> trySet;
         std::function<std::optional<nlohmann::json>(uint64_t client, std::string_view op,
@@ -52,6 +53,7 @@ public:
     };
 
     Protocol(Runtime rt, Lattice::NodeId root, Hooks hooks = {});
+    ~Protocol();
 
     Protocol(const Protocol&) = delete;
     Protocol& operator=(const Protocol&) = delete;
@@ -142,6 +144,10 @@ private:
     Clock::time_point nextStructure_{};
     bool rulesChanged_ = false;
     std::unordered_set<Lattice::ExportId> changedParams_;
+    uint64_t buildObserver_ = 0;
+    uint64_t statusObserver_ = 0;
+
+    nlohmann::json currentSnapshot() const;
 
     template<typename Visit>
     void forEachReference(Visit visit) const;

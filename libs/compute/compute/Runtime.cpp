@@ -255,20 +255,24 @@ void rebalanceTableField(Data::Table& table, Data::Table::FieldId fid, std::span
                          const std::function<void()>& serveAll,
                          const std::function<BackendExecutorAPI*(Transfer::DomainId)>& findExec,
                          std::string_view programName) {
-    const auto& schema = table.schema(fid);
-    std::vector<std::vector<std::byte>> cols(schema.columns.size());
-    for (size_t c = 0; c < schema.columns.size(); ++c) cols[c].resize(totalRows * schema.columns[c].type.size);
+    const auto& dstSchema = table.schema(fid);
+    const auto schemas = table.schemas(fid);
+    std::vector<std::vector<std::byte>> cols(dstSchema.columns.size());
+    for (size_t c = 0; c < dstSchema.columns.size(); ++c) cols[c].resize(totalRows * dstSchema.columns[c].type.size);
 
     auto& hostMem = hostExec.memory();
-    std::vector<std::byte> buf(schema.bytes());
+    std::vector<std::byte> srcBuf;
     size_t rowOff = 0;
     for (const uint32_t p : current) {
         auto& versions = table.field(fid, p);
         const auto snap = versions.source().latest();
         if (!snap) return;
+        const auto foundSchema = schemas ? schemas->find(snap->layout().schema) : nullptr;
+        const Data::FieldSchema& srcSchema = foundSchema ? *foundSchema : dstSchema;
+        srcBuf.resize(srcSchema.bytes());
         if (auto* srcExec = findExec(snap->domain())) {
             if (snap->produced().status() == Transfer::Completion::Status::Pending) srcExec->wait();
-            srcExec->readBytes(snap->read(), buf);
+            srcExec->readBytes(snap->read(), srcBuf);
         } else {
             auto delivery = versions.read(*snap, hostMem);
             while (delivery.completion().status() == Transfer::Completion::Status::Pending) {
@@ -276,34 +280,44 @@ void rebalanceTableField(Data::Table& table, Data::Table::FieldId fid, std::span
                 hostMem.serve();
             }
             delivery.completion().requireReady();
-            hostExec.readBytes(delivery.read(), buf);
+            hostExec.readBytes(delivery.read(), srcBuf);
         }
         const size_t n = table.rows(p);
-        for (size_t c = 0; c < schema.columns.size(); ++c) {
-            const size_t elem = schema.columns[c].type.size;
-            std::memcpy(cols[c].data() + rowOff * elem, buf.data() + schema.offset(c), n * elem);
+        for (size_t c = 0; c < srcSchema.columns.size(); ++c) {
+            const size_t elem = srcSchema.columns[c].type.size;
+            std::memcpy(cols[c].data() + rowOff * elem, srcBuf.data() + srcSchema.offset(c), n * elem);
         }
         rowOff += n;
     }
 
+    std::vector<std::byte> dstBuf(dstSchema.bytes());
+    constexpr size_t kMaxAutoBuffers = 64;
     for (uint32_t p = 0; p < table.count(); ++p) {
         const size_t n = targetRows[p];
         const size_t start = targetStart[p];
-        std::fill(buf.begin(), buf.end(), std::byte{0});
-        for (size_t c = 0; c < schema.columns.size(); ++c) {
-            const size_t elem = schema.columns[c].type.size;
-            if (n > 0) std::memcpy(buf.data() + schema.offset(c), cols[c].data() + start * elem, n * elem);
+        std::fill(dstBuf.begin(), dstBuf.end(), std::byte{0});
+        for (size_t c = 0; c < dstSchema.columns.size(); ++c) {
+            const size_t elem = dstSchema.columns[c].type.size;
+            if (n > 0) std::memcpy(dstBuf.data() + dstSchema.offset(c), cols[c].data() + start * elem, n * elem);
         }
-        const auto hdr = makeTableHeader(schema, uint32_t(n));
-        std::memcpy(buf.data() + schema.header(), &hdr, sizeof(hdr));
+        const auto hdr = makeTableHeader(dstSchema, uint32_t(n));
+        std::memcpy(dstBuf.data() + dstSchema.header(), &hdr, sizeof(hdr));
         auto& versions = table.field(fid, p);
         auto lease = versions.write(hostMem);
         if (!lease) {
             waitAll();
             lease = versions.write(hostMem);
         }
+        if (!lease) {
+            auto limits = versions.limits();
+            if (limits.buffers < kMaxAutoBuffers) {
+                ++limits.buffers;
+                versions.setLimits(limits);
+                lease = versions.write(hostMem);
+            }
+        }
         if (!lease) throw Error("rebalance '{}': no free buffer for field '{}'", programName, table.name(fid));
-        hostExec.writeBytes(*lease, buf);
+        hostExec.writeBytes(*lease, dstBuf);
         versions.publish(std::move(*lease));
         versions.trimCache();
         versions.shrinkIdle();
@@ -332,16 +346,15 @@ void rebalanceTable(Data::Table& table, size_t activeCount, std::string_view pro
     const size_t k = target.size();
     const size_t base = totalRows / k, rem = totalRows % k;
     std::vector<size_t> targetRows(totalParts, 0), targetStart(totalParts, 0);
-    size_t cursor = 0;
+    size_t cursor = 0, maxTargetRows = 0;
     for (size_t i = 0; i < k; ++i) {
         const uint32_t p = target[i];
         targetStart[p] = cursor;
         targetRows[p] = base + (i < rem ? 1u : 0u);
         cursor += targetRows[p];
-        if (targetRows[p] > table.capacity())
-            throw Error("rebalance '{}': part {} needs {} rows, capacity {}", programName, p, targetRows[p],
-                        table.capacity());
+        maxTargetRows = std::max(maxTargetRows, targetRows[p]);
     }
+    if (maxTargetRows > table.capacity()) table.relayout(std::max(maxTargetRows, table.capacity() * 2));
     for (const auto fid : table.fields())
         rebalanceTableField(table, fid, current, targetRows, targetStart, totalRows, hostExec, waitAll, serveAll,
                             findExec, programName);

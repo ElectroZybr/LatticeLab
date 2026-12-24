@@ -136,7 +136,6 @@ extern "C" void compose(Lattice::NodeBuild root) {
     bridge->useLocales(*io.get());
     bridge->useBars(*io.get());
     bridge->useIcons();
-    bridge.onMaintain(&Wgui::Bridge::tick);
     bridge.param("tick_ms", bridge->tickMs).unit("ms").locked();
     bridge.param("peak_ms", bridge->peakMs).unit("ms").locked();
 
@@ -158,7 +157,10 @@ extern "C" void compose(Lattice::NodeBuild root) {
         }
     });
     workspace.service(&Wgui::Workspace::run, &Wgui::Workspace::requestStop, Lattice::ServiceLaunch::Worker);
-    workspace.onMaintain(&Wgui::Workspace::maintain);
+    workspace.onMaintain([view = bridge.get()](Wgui::Workspace& self) {
+        self.maintain();
+        return view->period();
+    });
     workspace.param("snap_px", bridge->snapPx).unit("px").setter([view = bridge.get()](int64_t px) {
         return view->setSnapPx(px);
     });

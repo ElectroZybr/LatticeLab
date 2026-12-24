@@ -112,11 +112,9 @@
   ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
   :is(.wgui-panel-content, .floating-panel, .wgui-context-menu, .titlebar-menu-list, .tree-list, .tree-panel .pending, .packages-list, .journal-list, .journal-toast-list, .inspector, .table-frame, .terminal-viewport, textarea, pre) {
     --scroll-thumb: transparent;
-    transition: --scroll-thumb 0.8s ease-out;
   }
   :is(.wgui-panel-content, .floating-panel, .wgui-context-menu, .titlebar-menu-list, .tree-list, .tree-panel .pending, .packages-list, .journal-list, .journal-toast-list, .inspector, .table-frame, .terminal-viewport, textarea, pre):hover {
     --scroll-thumb: var(--scroll-thumb-hover);
-    transition-duration: 0.3s;
   }
   ::-webkit-scrollbar-thumb { background: var(--scroll-thumb); border-radius: min(4px, var(--radius-sm)); }
   ::-webkit-scrollbar-thumb:vertical { min-height: 24px; }

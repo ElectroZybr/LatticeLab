@@ -15,6 +15,7 @@ public:
     explicit IconCatalog(std::vector<std::filesystem::path> roots = {});
 
     uint64_t revision() const noexcept { return revision_; }
+    const std::filesystem::path& appRoot() const noexcept { return appRoot_; }
     bool poll();
     void reload();
     nlohmann::json payload() const;

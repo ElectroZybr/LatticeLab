@@ -60,11 +60,16 @@ public:
 // У самого цикла прогресса нет — он бесконечен; прогресс у прогона.
 class Loop {
 public:
-    Loop(std::function<void()> step, Queue& commands, std::chrono::milliseconds period = 16ms,
+    using Duration = std::chrono::nanoseconds;
+    Loop(std::function<void()> step, Queue& commands, Duration period = 16ms,
          std::function<void()> onStep = {});
     void step();                                      // один шаг
     const Async::Job& runSteps(uint64_t count);       // работа из count шагов подряд; новый прогон отменяет прежний
     void run();                                       // сервис: шагает до requestStop
+    Duration period() const noexcept;                 // текущий период между шагами (0 — без ожидания)
+    void setPeriod(Duration period) noexcept;         // меняет период на лету и будит цикл
+    bool paused() const noexcept;
+    void setPaused(bool value) noexcept;              // пауза автоматических шагов; очередь и runSteps работают
     void requestStop();
     uint64_t steps() const noexcept;
 };

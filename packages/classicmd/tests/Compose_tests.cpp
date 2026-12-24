@@ -15,9 +15,30 @@
 #include <machinewgpu/GpuDevice.hpp>
 #include <nodes/Network.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
+#include <particledynamics/ParticleSink.hpp>
 #include <thread>
 
 using namespace Lattice;
+
+namespace {
+
+ParticleDynamics::ParticleBatch makeTestBatch(size_t count) {
+    ParticleDynamics::ParticleBatch batch;
+    batch.positions.reserve(count);
+    batch.velocities.reserve(count);
+    batch.dataIds.assign(count, 0u);
+    const size_t side = 10;
+    for (size_t i = 0; i < count; ++i) {
+        const float x = -40.0f + 8.0f * float(i % side);
+        const float y = -40.0f + 8.0f * float((i / side) % side);
+        const float z = -40.0f + 8.0f * float((i / (side * side)) % side);
+        batch.positions.emplace_back(x, y, z);
+        batch.velocities.emplace_back(0.5f * float((i % 3) - 1), 0.5f * float(((i / 3) % 3) - 1), 0.25f);
+    }
+    return batch;
+}
+
+} // namespace
 
 TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     const std::filesystem::path project = LAB_ROOT;
@@ -66,8 +87,27 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     const auto runId = nodes.exports.find(branch, "run");
     const ExportId stepsId = nodes.exports.find(branch, "steps");
     const ExportId simTimeId = nodes.exports.find(branch, "sim_time");
-    REQUIRE((runId != InvalidExportId && stepsId != InvalidExportId && simTimeId != InvalidExportId),
-            "ClassicMD exports run, steps and sim_time on the root node");
+    const ExportId pausedId = nodes.exports.find(branch, "paused");
+    const ExportId unlimitedId = nodes.exports.find(branch, "unlimited");
+    const ExportId rateId = nodes.exports.find(branch, "rate");
+    REQUIRE((runId != InvalidExportId && stepsId != InvalidExportId && simTimeId != InvalidExportId &&
+             pausedId != InvalidExportId && unlimitedId != InvalidExportId && rateId != InvalidExportId),
+            "ClassicMD exports run, steps, sim_time, paused, unlimited and rate on the root node");
+    REQUIRE((nodes.exports.value<bool>(pausedId) == false && nodes.exports.value<bool>(unlimitedId) == false &&
+             nodes.exports.value<double>(rateId) == 60.0),
+            "default pacing is unpaused, limited and 60 Hz");
+    REQUIRE((nodes.exports.set(pausedId, true) && nodes.exports.value<bool>(pausedId) == true &&
+             nodes.exports.set(pausedId, false) && nodes.exports.set(unlimitedId, true) &&
+             nodes.exports.value<bool>(unlimitedId) == true && nodes.exports.set(unlimitedId, false) &&
+             nodes.exports.set(rateId, 10000.0) && nodes.exports.value<double>(rateId) == 10000.0 &&
+             !nodes.exports.set(rateId, 0.0)),
+            "pacing exports accept valid values and reject out-of-range rate");
+    REQUIRE((ExportsView{nodes}.setRange(rateId, ParamRange{Value{0.01}, Value{50000.0}}, Value{25000.0}).ok() &&
+             nodes.exports.value<double>(rateId) == 25000.0 && ExportsView{nodes}.resetRange(rateId, Value{60.0}).ok()),
+            "rate range can be expanded via setRange without hidden clamping");
+    const TreeView tree{nodes};
+    const auto relPath = tree.path(branch).substr(tree.path(root).size());
+    REQUIRE((relPath == "/ClassicMD:Universe1"), "ClassicMD node path matches ParamSettings target convention");
     const auto runSteps = [&](uint64_t count) -> Async::Job {
         ActionContext ctx{branch};
         const std::vector<Value> args{Value{static_cast<int64_t>(count)}};
@@ -123,6 +163,10 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     const auto atomsNode = nodes.registry.find("atoms", branch, runtime.blueprints.id<ClassicMD::Atoms>());
     REQUIRE(atomsNode != InvalidNodeId);
     const ExportId atomsRowsId = exports.find(atomsNode, "rows");
+    auto sinkRef = NodeBuild{root, nodes}.tryMount<ParticleDynamics::ParticleSinkAPI>();
+    REQUIRE((sinkRef.get() != nullptr && sinkRef->particleCount() == 0 && exports.table(atomsRowsId)->rows() == 0),
+            "ClassicMD starts empty and exposes ParticleSinkAPI");
+    sinkRef->replaceParticles(makeTestBatch(1000));
     REQUIRE((atomsRowsId != InvalidExportId && exports.table(atomsRowsId)->rows() == 1000 &&
              exports.table(atomsRowsId)->column(0).name() == "part" &&
              exports.table(atomsRowsId)->column(1).name() == "x"),
@@ -205,8 +249,8 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
                           std::get<int64_t>(dataTbl->cell(*memCol, r)) > 0);
             }
             if (name == "DataId") sawDataId = (cellStr(dataId, "type", r) == "u32");
-            // 1 from fillRegion + 1 from sync_mass on step 1; skipped on steps 2..3 via whenChanged.
-            if (name == "InvMass") sawInvMass = (std::get<int64_t>(dataTbl->cell(*versionCol, r)) == 2);
+            // 1 from empty init + 1 from replaceParticles + 1 from sync_mass on step 1; skipped on steps 2..3.
+            if (name == "InvMass") sawInvMass = (std::get<int64_t>(dataTbl->cell(*versionCol, r)) == 3);
             if (name == "ElementMass") sawElMass = (cellStr(dataId, "kind", r) == "table");
             if (name == "ElementLj") sawElLj = (cellStr(dataId, "kind", r) == "table");
             if (name == "LjConfig") sawLjConfig = (cellStr(dataId, "kind", r) == "uniform");
@@ -670,6 +714,9 @@ TEST(ClassicMD_heftRunsConcurrentlyWithHostGpuServeAndSpheres, Lattice::Fixture)
     const auto scene = nodes.builder.add(root, runtime.blueprints.resolve("Graphics"), "main");
     const auto spheres = nodes.builder.add(scene, runtime.blueprints.resolve("Graphics::Spheres"), "atoms");
     REQUIRE(spheres != InvalidNodeId);
+    auto sinkRef = NodeBuild{root, nodes}.tryMount<ParticleDynamics::ParticleSinkAPI>();
+    REQUIRE(sinkRef.get() != nullptr);
+    sinkRef->replaceParticles(makeTestBatch(1000));
     nodes.ops.maintain();
 
     // Start Compute and ClassicMD services on real worker threads, then switch Manual -> HEFT

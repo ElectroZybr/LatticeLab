@@ -52,7 +52,7 @@ void SceneFrames::switchPath(bool shared) {
     ++epoch_;
     ready_ = false;
     fresh_ = true;
-    lastHanded_ = {};
+    handed_.clear();
 }
 
 bool SceneFrames::share(bool enable) {
@@ -66,11 +66,13 @@ void SceneFrames::released(uint32_t buffer) {
 
 void SceneFrames::count(Clock::time_point now) {
     everHanded_ = true;
-    if (lastHanded_ != Clock::time_point{}) {
-        const double dt = std::chrono::duration<double>(now - lastHanded_).count();
-        if (dt > 0.0) fps = 1.0 / dt;
+    constexpr auto Window = std::chrono::milliseconds(250);
+    handed_.push_back(now);
+    while (handed_.size() > 2 && now - handed_.front() > Window) handed_.pop_front();
+    if (handed_.size() >= 2) {
+        const double dt = std::chrono::duration<double>(now - handed_.front()).count();
+        if (dt > 0.0) fps = double(handed_.size() - 1) / dt;
     }
-    lastHanded_ = now;
 }
 
 // The rendered texture into a free shared buffer on the GPU; the frame is handed once its fence is signaled.
@@ -80,18 +82,16 @@ FrameSourceAPI::Frame SceneFrames::tickShared(bool draw) {
         render_.frame(0);
         if (auto* texture = target_->texture(); texture && ring_->push(*texture, uint64_t(drawn) + 1)) ++drawn;
     };
-    const bool wasFresh = fresh_;
-    const bool syncFirst = wasFresh && !everHanded_;
-    // Wait synchronously only on the very first frame of the stream; live resizes stay non-blocking on the host thread.
-    if (draw && wasFresh) push();
-    auto frame = ring_->ready(syncFirst ? 50 : 0);
+    const bool syncFirst = fresh_ && !everHanded_;
+    if (draw && fresh_ && !ring_->hasDrawing()) push();
+    auto frame = ring_->ready(syncFirst ? 50 : (fresh_ ? 4 : 0));
     if (!frame) {
-        if (draw && !wasFresh) push();
+        if (draw && !fresh_) push();
         return {};
     }
     fresh_ = false;
     count(now);
-    if (draw && !wasFresh) push();
+    if (draw) push();
     frame->contain = locked_;
     return *frame;
 }

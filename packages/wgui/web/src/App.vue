@@ -33,7 +33,8 @@ const mainStageComponent = ref(null);
 const mainStageEl = computed(() => mainStageComponent.value?.el ?? null);
 const parkingEl = ref(null);
 const mainWindow = window;
-const layoutSignature = computed(() => JSON.stringify(state.value.layout));
+const layoutState = computed(() => state.value.layout);
+const layoutSignature = computed(() => JSON.stringify(layoutState.value));
 let composed = false;
 let unloading = false;
 let loadingViews = null;
@@ -127,9 +128,13 @@ function contextMenuOptions(targetView = window) {
   };
 }
 
+const snapshotPanelViews = computed(() => state.value.panelViews);
+const snapshotWindows = computed(() => state.value.windows);
 const viewSignature = computed(() => {
-  const { panelViews, floatingViews: overlays = [], windows: savedWindows, panelBars: bars = {}, groups: savedGroups = [], windowBar } = state.value;
+  const panelViews = snapshotPanelViews.value;
+  const savedWindows = snapshotWindows.value;
   if (!panelViews) return null;
+  const { floatingViews: overlays = [], panelBars: bars = {}, groups: savedGroups = [], windowBar } = client.getState();
   const widgets = [
     ...savedWindows.flatMap(({ titleBar }) => collectBarWidgets(titleBar)),
     ...Object.values(bars).flatMap((bar) => collectBarWidgets(bar)),

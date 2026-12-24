@@ -48,7 +48,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) g
         var delta = at - vec3<f32>(other[j], other[c + j], other[2u * c + j]);
         delta = delta - period * round(delta * inverse);
         let r2 = dot(delta, delta);
-        if (r2 >= pair.z) { continue; }
+        if (!(r2 < pair.z)) { continue; }
         let s2 = pair.x / r2;
         let s6 = s2 * s2 * s2;
         sum = sum + (pair.y * s6 * (2.0 * s6 - 1.0) / r2) * delta;

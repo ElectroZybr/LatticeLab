@@ -27,6 +27,7 @@ public:
 
     const std::string& current() const noexcept { return current_; }
     uint64_t revision() const noexcept { return revision_; }
+    const std::filesystem::path& appRoot() const noexcept { return appRoot_; }
     std::vector<std::string> choices() const;
 
     Lattice::ParamResult select(std::string_view code);

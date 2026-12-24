@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -14,12 +15,16 @@
 namespace Tasks {
 
 /// Повторяет шаг на потоке-владельце очереди и между шагами выполняет её команды: раз в
-/// период, а во время прогона `runSteps` — подряд. Без `run` шаги идут сразу у вызывающего.
+/// период (0 — без ожидания, на паузе — только команды и `runSteps`), а во время прогона
+/// `runSteps` — подряд. Без `run` шаги идут сразу у вызывающего.
 class Loop final {
 public:
-    Loop(std::function<void()> step, Queue& commands, std::chrono::milliseconds period = std::chrono::milliseconds(16),
+    using Duration = std::chrono::nanoseconds;
+
+    Loop(std::function<void()> step, Queue& commands, Duration period = std::chrono::milliseconds(16),
          std::function<void()> onStep = {})
-        : step_(std::move(step)), commands_(commands), period_(period), onStep_(std::move(onStep)) {}
+        : step_(std::move(step)), commands_(commands), periodNs_(std::max<int64_t>(0, period.count())),
+          onStep_(std::move(onStep)) {}
 
     /// Незаконченный прогон кончается отказом: сохранённая работа не ждёт вечно.
     ~Loop() { finish("loop destroyed"); }
@@ -57,18 +62,51 @@ public:
     /// Исключение шага кончает сервис, но не очередь: дальше команды идут у вызывающих, а не ждут
     /// ушедший поток.
     void run() {
+        using Clock = std::chrono::steady_clock;
         commands_.beginServing();
         try {
-            auto next = std::chrono::steady_clock::now();
+            auto next = Clock::now();
+            auto lastStep = next;
+            bool stepped = false;
+            auto reschedule = [&](Clock::time_point now) {
+                const auto p = period();
+                next = p <= Duration::zero() ? now : lastStep + p;
+            };
             while (!stop_) {
                 settle();
-                if (running())
-                    commands_.runUntil(std::chrono::steady_clock::now(), [this] { return stop_.load(); });
-                else
-                    commands_.runUntil(next, [this] { return stop_ || running(); });
+                const uint64_t ver = paceVersion_.load(std::memory_order_acquire);
+                const auto wake = [this, ver] {
+                    return stop_.load(std::memory_order_acquire) || running() ||
+                           paceVersion_.load(std::memory_order_acquire) != ver;
+                };
+                if (running()) {
+                    commands_.runUntil(Clock::now(), [this] { return stop_.load(std::memory_order_acquire); });
+                } else if (paused_.load(std::memory_order_acquire)) {
+                    commands_.runUntil(Clock::time_point::max(), wake);
+                    if (stepped) reschedule(Clock::now());
+                    continue;
+                } else {
+                    const auto p = period();
+                    commands_.runUntil(p <= Duration::zero() ? Clock::now() : next, wake);
+                    if (stop_) break;
+                    if (running() || paceVersion_.load(std::memory_order_acquire) != ver) {
+                        if (stepped) reschedule(Clock::now());
+                        continue;
+                    }
+                }
                 if (stop_) break;
+                const auto stepStart = Clock::now();
                 step();
-                next = std::chrono::steady_clock::now() + period_;
+                const auto now = Clock::now();
+                lastStep = stepStart;
+                stepped = true;
+                const auto p = period();
+                if (p <= Duration::zero()) {
+                    next = now;
+                } else {
+                    const auto base = (stepStart >= next && stepStart - next <= p) ? next : stepStart;
+                    next = std::max(base + p, now);
+                }
             }
         } catch (...) {
             commands_.endServing();
@@ -76,6 +114,22 @@ public:
         }
         finish("loop stopped");
         commands_.endServing();
+    }
+
+    Duration period() const noexcept { return Duration(periodNs_.load(std::memory_order_acquire)); }
+
+    void setPeriod(Duration period) noexcept {
+        periodNs_.store(std::max<int64_t>(0, period.count()), std::memory_order_release);
+        paceVersion_.fetch_add(1, std::memory_order_acq_rel);
+        commands_.wake();
+    }
+
+    bool paused() const noexcept { return paused_.load(std::memory_order_acquire); }
+
+    void setPaused(bool value) noexcept {
+        paused_.store(value, std::memory_order_release);
+        paceVersion_.fetch_add(1, std::memory_order_acq_rel);
+        commands_.wake();
     }
 
     void requestStop() {
@@ -122,7 +176,9 @@ private:
 
     std::function<void()> step_;
     Queue& commands_;
-    std::chrono::milliseconds period_;
+    std::atomic<int64_t> periodNs_{0};
+    std::atomic<bool> paused_{false};
+    std::atomic<uint64_t> paceVersion_{0};
     std::function<void()> onStep_;
     std::atomic<bool> stop_{false};
     std::atomic<uint64_t> steps_{0};

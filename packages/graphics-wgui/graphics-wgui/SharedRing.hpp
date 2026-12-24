@@ -34,6 +34,8 @@ public:
     void released(uint32_t buffer);
     /// No GPU work in flight into the buffers.
     bool idle() const;
+    /// At least one non-stale buffer is currently drawing on the GPU.
+    bool hasDrawing() const;
     /// No buffer of the current size could be made: frames go copied instead.
     bool failed() const noexcept { return failed_; }
 

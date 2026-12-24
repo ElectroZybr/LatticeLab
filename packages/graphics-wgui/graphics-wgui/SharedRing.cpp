@@ -8,7 +8,7 @@
 #include <wgpu/CommandList.hpp>
 
 namespace {
-constexpr size_t Buffers = 3;
+constexpr size_t Buffers = 4;
 constexpr uint32_t DrmFormatArgb8888 = 0x34325241; // 'AR24': BGRA8 in memory
 // Buffer numbers are unique in the process: the page keeps the handles of every source by number.
 std::atomic<uint32_t> nextId{1};
@@ -269,4 +269,9 @@ bool SharedRing::idle() const {
     return std::ranges::none_of(buffers_, [](const Buffer& buffer) {
         return buffer.state == State::Drawing && buffer.fence >= 0 && !Platform::signaled(buffer.fence);
     });
+}
+
+bool SharedRing::hasDrawing() const {
+    return std::ranges::any_of(buffers_,
+                               [](const Buffer& buffer) { return buffer.state == State::Drawing && !buffer.stale; });
 }

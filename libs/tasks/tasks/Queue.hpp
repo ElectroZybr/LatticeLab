@@ -91,7 +91,14 @@ public:
         while (!stop()) {
             runPending();
             std::unique_lock lock(mutex_);
-            if (!wake_.wait_until(lock, deadline, [&] { return !tasks_.empty() || stop(); })) return;
+            auto ready = [&] { return !tasks_.empty() || stop(); };
+            if (deadline == std::chrono::steady_clock::time_point::max()) {
+                wake_.wait(lock, ready);
+            } else {
+                if (!tasks_.empty()) continue;
+                if (deadline <= std::chrono::steady_clock::now()) return;
+                if (!wake_.wait_until(lock, deadline, ready)) return;
+            }
         }
     }
 

@@ -6,6 +6,7 @@
 #include "HandleChannel.hpp"
 #include "IconCatalog.hpp"
 #include "Instances.hpp"
+#include "LayeredFiles.hpp"
 #include "Locale.hpp"
 #include "PageInput.hpp"
 #include "PanelView.hpp"
@@ -20,13 +21,18 @@
 #include <lattice-tools/Document.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <filesystem>
 #include <format>
+#include <iterator>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -48,6 +54,121 @@ constexpr std::string_view TerminalType = "TerminalStreamAPI";
 constexpr std::string_view DataStreamType = "DataStreamAPI";
 constexpr int MaxUnshown = 2;
 constexpr auto IdlePeriod = std::chrono::milliseconds(16);
+
+// Polls catalog directories off the host thread so idle ticks do zero filesystem I/O.
+class CatalogWatcher {
+public:
+    ~CatalogWatcher() {
+        {
+            std::lock_guard lock(mutex_);
+            stopping_ = true;
+        }
+        cv_.notify_all();
+        if (worker_.joinable()) worker_.join();
+    }
+
+    void configure(std::filesystem::path appRoot, bool locales, bool bars, std::vector<std::filesystem::path> barRoots,
+                   bool icons, std::vector<std::filesystem::path> iconRoots) {
+        {
+            std::lock_guard lock(mutex_);
+            if (!appRoot.empty()) appRoot_ = std::move(appRoot);
+            locales_ = locales;
+            bars_ = bars;
+            barRoots_ = std::move(barRoots);
+            icons_ = icons;
+            iconRoots_ = std::move(iconRoots);
+            ++configRev_;
+            if (!worker_.joinable() && (locales_ || bars_ || icons_)) worker_ = std::thread([this] { run(); });
+        }
+        dirty_.store(false, std::memory_order_release);
+        cv_.notify_all();
+    }
+
+    void setActive(bool active) {
+        if (activeHost_ == active) return;
+        activeHost_ = active;
+        {
+            std::lock_guard lock(mutex_);
+            active_ = active;
+        }
+        cv_.notify_all();
+    }
+
+    bool takeDirty() noexcept {
+        return dirty_.load(std::memory_order_relaxed) && dirty_.exchange(false, std::memory_order_acquire);
+    }
+
+private:
+    static std::vector<Layered::ScannedFile> scanAll(const std::filesystem::path& appRoot, bool locales, bool bars,
+                                                     const std::vector<std::filesystem::path>& barRoots, bool icons,
+                                                     const std::vector<std::filesystem::path>& iconRoots) {
+        std::vector<Layered::Root> roots;
+        const auto appendRoots = [&](const std::vector<std::filesystem::path>& explicitRoots,
+                                     const std::filesystem::path& subpath) {
+            if (!explicitRoots.empty()) {
+                for (const auto& folder : explicitRoots) roots.push_back({folder, {}});
+            } else if (!appRoot.empty()) {
+                auto collected = Layered::collectRoots(appRoot, subpath);
+                roots.insert(roots.end(), std::make_move_iterator(collected.begin()),
+                             std::make_move_iterator(collected.end()));
+            }
+        };
+        if (locales) appendRoots({}, "locales");
+        if (bars) appendRoots(barRoots, std::filesystem::path("wgui") / "bars");
+        if (icons) appendRoots(iconRoots, std::filesystem::path("wgui") / "icons");
+        return Layered::scan(roots, [](const std::filesystem::path&) { return true; });
+    }
+
+    void run() {
+        std::vector<Layered::ScannedFile> baseline;
+        uint64_t seenRev = 0;
+        bool hasBaseline = false;
+        for (;;) {
+            std::filesystem::path appRoot;
+            std::vector<std::filesystem::path> barRoots, iconRoots;
+            bool locales = false, bars = false, icons = false;
+            uint64_t rev = 0;
+            {
+                std::unique_lock lock(mutex_);
+                cv_.wait(lock, [this] { return stopping_ || (active_ && (locales_ || bars_ || icons_)); });
+                if (stopping_) return;
+                appRoot = appRoot_;
+                locales = locales_;
+                bars = bars_;
+                barRoots = barRoots_;
+                icons = icons_;
+                iconRoots = iconRoots_;
+                rev = configRev_;
+            }
+            auto scanned = scanAll(appRoot, locales, bars, barRoots, icons, iconRoots);
+            if (!hasBaseline || rev != seenRev) {
+                baseline = std::move(scanned);
+                seenRev = rev;
+                hasBaseline = true;
+            } else if (scanned != baseline) {
+                baseline = std::move(scanned);
+                dirty_.store(true, std::memory_order_release);
+            }
+            std::unique_lock lock(mutex_);
+            cv_.wait_for(lock, LocalePollPeriod, [this, rev] { return stopping_ || !active_ || configRev_ != rev; });
+        }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::filesystem::path appRoot_;
+    std::vector<std::filesystem::path> barRoots_;
+    std::vector<std::filesystem::path> iconRoots_;
+    bool locales_ = false;
+    bool bars_ = false;
+    bool icons_ = false;
+    bool active_ = false;
+    bool stopping_ = false;
+    bool activeHost_ = false;
+    uint64_t configRev_ = 0;
+    std::atomic<bool> dirty_{false};
+    std::thread worker_;
+};
 } // namespace
 
 struct Bridge::State {
@@ -63,11 +184,13 @@ struct Bridge::State {
     uint64_t nextScreenshot = 0;
 
     json cachedPanelViews = json::array();
-    Clock::time_point nextLocalePoll{};
     Clock::time_point peakStart = Clock::now();
     std::unique_ptr<LocaleCatalog> locales;
     std::unique_ptr<BarCatalog> bars;
     std::unique_ptr<IconCatalog> icons;
+    std::vector<std::filesystem::path> barRoots;
+    std::vector<std::filesystem::path> iconRoots;
+    CatalogWatcher watcher;
 
     std::optional<uint64_t> viewsRevision;
     uint64_t lastBindsRevision = 0;
@@ -87,6 +210,7 @@ struct Bridge::State {
                                               Lattice::ExportId to) { return layout.respectsLayout(from, to); },
                        .prepareSnapshot = [this] { cachedPanelViews = catalogViews(); },
                        .extendSnapshot = [this](json& next) { extendSnapshot(next); },
+                       .decorateSnapshot = [this](json& next) { decorateSnapshot(next); },
                        .decorateNode = [this](NodeId id, json& description) { layout.decorateNode(id, description); },
                        .trySet = [this](Lattice::ExportId id, const json& value,
                                         const json& request) { return layout.trySet(id, value, request); },
@@ -377,7 +501,9 @@ struct Bridge::State {
         for (const auto name : {"selected", "selected_path"})
             if (const auto exportId = rt.exports.find(instances.id(), name); exportId != Lattice::InvalidExportId)
                 protocol.notifyParamChanged(exportId);
-        protocol.invalidateStructure();
+        protocol.broadcast(json{{"event", "selection"},
+                                {"selected", hasSelected() ? json(*selectedNode) : json(nullptr)},
+                                {"selectedPath", selectedPath()}});
         return {};
     }
 
@@ -460,8 +586,6 @@ struct Bridge::State {
         next["windowBar"] =
             bars ? bars->project(rt.tree, rt.exports, instances.id(), "window", "default", cachedPanelViews, linkDesc)
                  : json(nullptr);
-        next["selected"] = hasSelected() ? json(*selectedNode) : json(nullptr);
-        next["selectedPath"] = selectedPath();
         next["windows"] = std::move(windows);
         next["locale"] = locales ? locales->current() : std::string("en");
         next["localeRevision"] = locales ? locales->revision() : uint64_t{0};
@@ -473,6 +597,22 @@ struct Bridge::State {
         next["groups"] = std::move(groups);
         next["layoutEdits"] = layout.layoutEdits();
         next["layoutStructureEdit"] = layout.layoutStructureEdit();
+    }
+
+    void decorateSnapshot(json& next) const {
+        next["selected"] = hasSelected() ? json(*selectedNode) : json(nullptr);
+        next["selectedPath"] = selectedPath();
+    }
+
+    void syncWatcher() {
+        std::filesystem::path appRoot;
+        if (locales)
+            appRoot = locales->appRoot();
+        else if (bars)
+            appRoot = bars->appRoot();
+        else if (icons)
+            appRoot = icons->appRoot();
+        watcher.configure(std::move(appRoot), bool(locales), bool(bars), barRoots, bool(icons), iconRoots);
     }
 
     // Null until every package panel view, header widget, and floating view has its child: the interface waits.
@@ -526,7 +666,7 @@ int64_t Bridge::layoutChanges() const noexcept { return state_->layout.layoutCha
 
 void Bridge::useLocales(Lattice::DocumentIO& io, std::string fallback) {
     state_->locales = std::make_unique<LocaleCatalog>(io, std::move(fallback));
-    state_->nextLocalePoll = {};
+    state_->syncWatcher();
     state_->protocol.invalidateStructure();
 }
 
@@ -546,32 +686,37 @@ std::vector<std::string> Bridge::localeChoices() const {
 void Bridge::reloadLocales() {
     if (!state_->locales) return;
     state_->locales->reload();
+    state_->syncWatcher();
     state_->protocol.markRulesChanged();
     state_->protocol.invalidateStructure();
 }
 
 void Bridge::useBars(Lattice::DocumentIO& io, std::vector<std::filesystem::path> roots) {
+    state_->barRoots = roots;
     state_->bars = std::make_unique<BarCatalog>(io, std::move(roots));
-    state_->nextLocalePoll = {};
+    state_->syncWatcher();
     state_->protocol.invalidateStructure();
 }
 
 void Bridge::reloadBars() {
     if (!state_->bars) return;
     state_->bars->reload();
+    state_->syncWatcher();
     state_->protocol.markRulesChanged();
     state_->protocol.invalidateStructure();
 }
 
 void Bridge::useIcons(std::vector<std::filesystem::path> roots) {
+    state_->iconRoots = roots;
     state_->icons = std::make_unique<IconCatalog>(std::move(roots));
-    state_->nextLocalePoll = {};
+    state_->syncWatcher();
     state_->protocol.invalidateStructure();
 }
 
 void Bridge::reloadIcons() {
     if (!state_->icons) return;
     state_->icons->reload();
+    state_->syncWatcher();
     state_->protocol.markRulesChanged();
     state_->protocol.invalidateStructure();
 }
@@ -713,9 +858,9 @@ std::chrono::steady_clock::duration Bridge::period() const {
 
 void Bridge::tick() {
     const auto start = Clock::now();
-    if (state_->protocol.hasClients() && (state_->locales || state_->bars || state_->icons) &&
-        start >= state_->nextLocalePoll) {
-        state_->nextLocalePoll = start + LocalePollPeriod;
+    const bool hasClients = state_->protocol.hasClients();
+    state_->watcher.setActive(hasClients);
+    if (hasClients && state_->watcher.takeDirty()) {
         bool reloaded = state_->locales && state_->locales->poll();
         if (state_->bars && state_->bars->poll()) reloaded = true;
         if (state_->icons && state_->icons->poll()) reloaded = true;
@@ -724,7 +869,7 @@ void Bridge::tick() {
             state_->protocol.invalidateStructure();
         }
     }
-    if (state_->protocol.hasClients() && state_->router.revision() != state_->lastBindsRevision) {
+    if (hasClients && state_->router.revision() != state_->lastBindsRevision) {
         state_->lastBindsRevision = state_->router.revision();
         state_->protocol.invalidateStructure();
     }

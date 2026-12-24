@@ -58,7 +58,7 @@ struct LjParams {
 
     /// The pair at squared distance `r2`; nothing past the cutoff.
     Pair pair(float r2) const noexcept {
-        if (r2 >= cutoff * cutoff) return {};
+        if (!(r2 < cutoff * cutoff)) return {};
         const float s2 = sigma * sigma / r2, s6 = s2 * s2 * s2;
         return {.forceOverR = 24.0f * epsilon * s6 * (2.0f * s6 - 1.0f) / r2,
                 .energy = 4.0f * epsilon * s6 * (s6 - 1.0f) - shift()};
