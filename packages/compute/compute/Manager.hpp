@@ -39,7 +39,7 @@ public:
 
     // ComputeAPI
     void registerImpl(std::string opKey, ImplEntry entry) override;
-    ProgramHandle createProgram(std::string name, Flow flow = Flow{}) override;
+    ProgramHandle createProgram(std::string name, Function fn = Function{}) override;
 
     // Сервис и жизненный цикл (host / Lattice)
     void run();
@@ -54,25 +54,32 @@ public:
     // Host-side доступ к последнему опубликованному снимку таблиц (0 мьютексов)
     bool timings = false;
     void setTimings(bool enabled);
+    const std::string& defaultDevice() const noexcept { return snapshots_.current().defaultDevice; }
+    std::vector<std::string> deviceChoices() const;
+    void setDefaultDevice(std::string device);
+    void setProgramParts(std::string_view nodeName, int64_t parts);
+    void setProgramFunctionDevice(std::string_view nodeName, size_t row, std::string device);
+    void setProgramTriggerDevice(std::string_view nodeName, size_t row, std::string device);
     const TableSnapshot& tables() const noexcept { return snapshots_.current(); }
     const ProgramViewSnapshot* program(std::string_view nodeName) const noexcept {
         return snapshots_.findProgram(nodeName);
     }
     size_t programCount() const noexcept { return snapshots_.current().programCount; }
     Lattice::Revision& programsRevision() noexcept { return snapshots_.programsRevision; }
-    void editPlacement(std::function<void(PlacementTable&)> fn);
-    void setProgramDataMaxBuffers(std::string_view nodeName, size_t row, int64_t maxBuffers);
+    Lattice::Revision& defaultDeviceRevision() noexcept { return snapshots_.defaultDeviceRevision; }
 
 private:
     struct ProgramSlot {
         std::string name;
-        Flow flow;
+        Function fn;
         Compute::Compiled compiled;
-        bool dirtyFlow = true;
+        bool dirtyFn = true;
     };
     class ProgramControl;
 
-    void updateProgram(uint64_t id, Flow flow);
+    ProgramSlot* findSlotByNodeName(std::string_view nodeName);
+    void mutatePlacementOnOwner(const std::function<void()>& mutate, ProgramSlot* onlySlot = nullptr);
+    void updateProgram(uint64_t id, Function fn);
     void stepProgram(uint64_t id);
     void removeProgram(uint64_t id);
     void syncDevicesOnOwner(const std::vector<CpuDeviceRef>& cpus, const std::vector<GpuDeviceRef>& gpus);

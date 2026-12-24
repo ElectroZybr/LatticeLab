@@ -227,18 +227,18 @@ TEST(Boundaries_backendParityAndHybrid, Lattice::Fixture) {
             REQUIRE((!liveReport.entries.empty() && liveReport.allPassed()), "live updated shape parity");
 
             // Гибридный прогон: wrap на cpu0 → WallConstraint на gpu0.
-            Compute::Flow flow("wrap_and_walls");
-            flow.add(Compute::fn<Boundaries::Wrap>("wrap"));
-            flow.add(Compute::fn<Boundaries::WallConstraint>("walls"));
+            Compute::Function step("wrap_and_walls");
+            step.add(Compute::fn<Boundaries::Wrap>("wrap"));
+            step.add(Compute::fn<Boundaries::WallConstraint>("walls"));
 
             domain.setShape(Geometry::Shape::sphere(1.5f).periodic({4.0f, 0.0f, 0.0f}));
 
             const auto saved = Compute::Detail::readFloatSnapshot(atoms, rt);
             Compute::CompileOptions refOpts{.defaultDevice = "cpu0", .defaultVariant = "scalar"};
             auto ref =
-                rt.compile("hybrid/ref", flow, refOpts, atoms, domain.spaceBox(), domain.code(), laws.materials());
+                rt.compile("hybrid/ref", step, refOpts, atoms, domain.spaceBox(), domain.code(), laws.materials());
             ref();
-            REQUIRE((ref.inPlaceReuses() > 0 && ref.cowFallbacks() == 0), "CPU flow runs in-place");
+            REQUIRE((ref.inPlaceReuses() > 0 && ref.cowFallbacks() == 0), "CPU function runs in-place");
             ref.close();
             const auto expected = Compute::Detail::readFloatSnapshot(atoms, rt);
 
@@ -247,7 +247,7 @@ TEST(Boundaries_backendParityAndHybrid, Lattice::Fixture) {
             hybridOpts.deviceByOp = {{"wrap", "cpu0"}, {"walls", "gpu0"}};
             hybridOpts.variantByOp = {{"wrap", "scalar"}, {"walls", "wgpu"}};
             auto hybrid =
-                rt.compile("hybrid/run", flow, hybridOpts, atoms, domain.spaceBox(), domain.code(), laws.materials());
+                rt.compile("hybrid/run", step, hybridOpts, atoms, domain.spaceBox(), domain.code(), laws.materials());
             hybrid();
             REQUIRE(hybrid.crossDomainCopies() > 0, "automatic cross-domain copy inserted");
             hybrid.close();

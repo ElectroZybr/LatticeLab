@@ -65,7 +65,6 @@ const stream = useTableStream({
     if (next) widths.value = next;
   },
   growBinary: (decoded) => {
-    if (widths.value.length >= decoded.types.length) return;
     const next = measurer.computeGrownBinaryWidths(columns.value, widths.value, stream.types.value, stream.colKinds.value, decoded);
     if (next) widths.value = next;
   },
@@ -113,10 +112,16 @@ const columnLayout = computed(() => computeColumnLayout(
   ColumnGap, tableTheme.value?.paddingInlinePx ?? 16,
 ));
 
+const cellTooltip = (row: number, col: number): string =>
+  measurer.resolveCellTooltip(
+    columns.value[col], stream.types.value[col], stream.hasData.value && stream.hasRowData(row) ? cellValue(row, col) : undefined,
+    isColorColumn(col, row), (columnLayout.value.colRights[col] ?? 0) - (columnLayout.value.colLefts[col] ?? 0), tableTheme.value,
+  );
+
 const ui = useTableInteraction({
   tableId, body, columns, types: stream.types, total: stream.total, columnLayout, rowHeight: RowHeight,
   focused: () => props.focused, tabStop: () => props.tabStop, cellEditable, hasRowData: stream.hasRowData,
-  cellValue, isColorColumn, commit: stream.commit, scheduleDraw,
+  cellValue, cellTooltip, isColorColumn, commit: stream.commit, scheduleDraw,
 });
 
 const visibleOverriddenRows = computed(() => {
@@ -183,7 +188,7 @@ onBeforeUnmount(() => { alive = false; if (drawRaf) cancelAnimationFrame(drawRaf
     <div class="table-head-frame" :style="{ width: contentWidth }">
       <div class="table-grid table-head" :style="{ gridTemplateColumns: gridColumns }">
         <span class="table-index">#</span>
-        <span v-for="column in columns" :key="column.name" class="table-column" :title="column.type">{{ column.name }}</span>
+        <span v-for="(column, c) in columns" :key="column.name" class="table-column" :title="measurer.resolveHeaderTooltip(column, widths[c] ?? 64)">{{ column.name }}</span>
       </div>
     </div>
     <div ref="frame" class="table-frame" :style="{ width: contentWidth }">
@@ -228,7 +233,7 @@ onBeforeUnmount(() => { alive = false; if (drawRaf) cancelAnimationFrame(drawRaf
             @keydown.capture="ui.onCellEditorKeydown($event, ui.activeOverlay.value.row, ui.activeOverlay.value.col)"
             @keydown.esc="ui.onCellEditorEscape($event, ui.activeOverlay.value.row, ui.activeOverlay.value.col)">
             <ParamEditor :type="ui.activeOverlay.value.type" :rules="EmptyRules" :value="cellValue(ui.activeOverlay.value.row, ui.activeOverlay.value.col)"
-              commit-on-release :link-title="ui.activeOverlay.value.column.type"
+              commit-on-release :link-title="cellTooltip(ui.activeOverlay.value.row, ui.activeOverlay.value.col)"
               @commit="stream.commit(ui.activeOverlay.value.row, ui.activeOverlay.value.col, $event, ui.getEditGesture())"
               @invalid="stream.error.value = { row: ui.activeOverlay.value.row, column: ui.activeOverlay.value.col, message: $event.message }"
               @gesture-start="ui.startGesture(ui.activeOverlay.value.row, ui.activeOverlay.value.col)"

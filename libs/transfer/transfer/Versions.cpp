@@ -88,6 +88,61 @@ PoolStats Versions::totalPoolStats() const {
     return total;
 }
 
+std::size_t Versions::activeDomains() const {
+    std::vector<DomainId> doms;
+    const auto mark = [&](DomainId id, std::size_t allocated) {
+        if (allocated == 0) return;
+        if (std::ranges::find(doms, id) == doms.end()) doms.push_back(id);
+    };
+    for (const auto& entry : writers_) mark(entry.domain->provider().domain(), entry.pool->stats().allocated);
+    for (const auto& reader : readers_) mark(reader.to, reader.replica->poolStats().allocated);
+    return doms.size();
+}
+
+void Versions::trimCache() {
+    const auto latest = source_.latest();
+    std::vector<std::pair<DomainId, Snapshot>> dropped;
+    {
+        std::lock_guard lock(cacheMutex_);
+        for (auto it = cached_.begin(); it != cached_.end();) {
+            if (!latest || it->second.stamp() != latest->stamp()) {
+                dropped.push_back(std::move(*it));
+                it = cached_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    dropped.clear();
+}
+
+void Versions::shrinkIdle(std::size_t minBuffers) {
+    const auto latest = source_.latest();
+    for (auto& entry : writers_) {
+        const auto st = entry.pool->stats();
+        if (latest && entry.domain->provider().domain() != latest->domain() && st.allocated > 0 &&
+            st.free == st.allocated)
+            entry.pool->releaseIdle();
+    }
+    for (auto& reader : readers_) {
+        const auto st = reader.replica->poolStats();
+        if (latest && reader.to != latest->domain() && st.allocated > 0 && st.free == st.allocated)
+            reader.replica->releaseIdle();
+    }
+    if (limits_.buffers <= minBuffers) return;
+    for (const auto& entry : writers_) {
+        const auto st = entry.pool->stats();
+        if (st.allocated >= limits_.buffers && st.free < 2) return;
+    }
+    for (const auto& reader : readers_) {
+        const auto st = reader.replica->poolStats();
+        if (st.allocated >= limits_.buffers && st.free < 2) return;
+    }
+    auto next = limits_;
+    --next.buffers;
+    setLimits(next);
+}
+
 void Versions::setLimits(PoolLimits limits) {
     if (!limits.buffers) throw Lattice::Exception<Versions>("Versions requires a nonzero buffer limit");
     limits_ = limits;

@@ -8,24 +8,19 @@
 
 namespace ClassicMD {
 
-/// The element of an atom: its row in AtomData.
-struct DataId {
-    using type = uint32_t;
-    static constexpr std::string_view name = "DataId";
-};
+/// The element of an atom: its row in AtomData (shared tag from ParticleDynamics).
+using DataId = ::DataId;
 
 /// Atoms in parts: positions, velocities, forces, inverse masses and elements of every part.
 class Atoms final : public ParticleDynamics::Particles {
 public:
     explicit Atoms(Data::Table::Shape shape) : Particles(shape) {
-        // Positions and kinds: working, next, published, and in-flight reader/copy buffers.
-        parts().add<Pos>({.buffers = 8});
-        // Extra versions prevent starvation across batched GPU steps and multi-device copies.
-        parts().add<Vel>({.buffers = 4});
-        // Forces live through the step (Verlet's previous forces) plus an extra buffer for copies.
-        parts().add<Force>({.buffers = 4});
+        // Базово по 2 буфера на поле; при одновременных внешних читателях Compute расширяет и сжимает пул сам.
+        parts().add<Pos>();
+        parts().add<Vel>();
+        parts().add<Force>();
         parts().add<InvMass>();
-        parts().add<DataId>({.buffers = 6});
+        parts().add<DataId>();
     }
 };
 

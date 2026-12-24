@@ -63,6 +63,12 @@ public:
     PoolStats poolStats(DomainAPI& domain) const;
     /// Суммарная статистика пулов (писатели и реплики) по всем доменам.
     PoolStats totalPoolStats() const;
+    /// Число доменов с выделенными буферами (писатели и реплики).
+    std::size_t activeDomains() const;
+    /// Удаляет из кросс-доменного кэша копии версий, устаревших относительно `source().latest()`.
+    void trimCache();
+    /// Если во всех доменах достаточно свободных буферов сверх `minBuffers`, уменьшает лимит на 1.
+    void shrinkIdle(std::size_t minBuffers = 2);
     PoolLimits limits() const noexcept { return limits_; }
     void setLimits(PoolLimits limits);
 

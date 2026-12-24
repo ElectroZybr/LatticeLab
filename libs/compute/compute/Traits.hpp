@@ -13,6 +13,7 @@
 #include <data/Buffer.hpp>
 #include <data/Exchange.hpp>
 #include <data/Table.hpp>
+#include <data/Tensor.hpp>
 #include <data/Uniform.hpp>
 #include <lattice-tools/Exception.hpp>
 #include <lattice-tools/TypeName.hpp>
@@ -23,7 +24,7 @@
 
 namespace Compute {
 
-/// Политика перераспределения строк `Data::Table` между активными частями при смене `PlacementTable`.
+/// Политика перераспределения строк `Data::Table` между активными частями при смене `Placement`.
 enum class PartitionPolicy : uint8_t { Fixed, Rebalance };
 
 /// Один версионный ресурс (поле таблицы, буфер `Uniform<T>`, `Array<T>`, `Exchange<Packet>` или пользовательский тип).
@@ -39,6 +40,9 @@ struct ResourceSlot {
     Data::Buffer* ownerBuffer = nullptr;
     void* ownerObject = nullptr;
     bool isUniform = false;
+    bool isArray = false;
+    bool isTensor = false;
+    size_t (*arraySize)(const void*) = nullptr;
     uint64_t uniformBytes = 0;
     void (*syncHost)(void*, BackendExecutorAPI&) = nullptr;
     void (*markSynced)(void*) = nullptr;
@@ -70,6 +74,11 @@ template<class T>
 struct IsDataExchange : std::false_type {};
 template<class P>
 struct IsDataExchange<Data::Exchange<P>> : std::true_type {};
+
+template<class T>
+struct IsDataTensor : std::false_type {};
+template<class U, size_t R>
+struct IsDataTensor<Data::Tensor<U, R>> : std::true_type {};
 } // namespace Detail
 
 /// Открытый неинтрузивный контракт данных: какие `Transfer::Versions` лежат внутри ресурса `T`.
@@ -116,13 +125,17 @@ struct ResourceTraits<Data::Array<T>> {
         array.markSynced(rev);
     }
 
+    static size_t count(const void* ptr) noexcept { return static_cast<const Data::Array<T>*>(ptr)->size(); }
+
     static BoundResource bind(Data::Array<T>& array) {
         ResourceSlot slot{.typeKey = Lattice::typeKey<Data::Array<T>>(),
-                          .name = Lattice::typeName<Data::Array<T>>(),
+                          .name = Lattice::typeName<T>(),
                           .role = Data::ResourceRole::State,
                           .parts = 1,
                           .versions = {&array.versions()},
                           .ownerObject = &array,
+                          .isArray = true,
+                          .arraySize = &count,
                           .syncHost = &sync};
         return {.id = array.id(), .alive = array.aliveToken(), .slots = {std::move(slot)}};
     }
@@ -212,11 +225,27 @@ struct ResourceTraits<Data::Exchange<Packet>> {
     }
 };
 
+/// Специализация для `Data::Tensor<T, Rank>`.
+template<class T, size_t Rank>
+struct ResourceTraits<Data::Tensor<T, Rank>> {
+    static size_t count(const void* ptr) noexcept { return static_cast<const Data::Tensor<T, Rank>*>(ptr)->elements(); }
+
+    static BoundResource bind(Data::Tensor<T, Rank>& tensor) {
+        auto b = ResourceTraits<Data::Buffer>::bind(tensor.buffer());
+        b.slots[0].typeKey = Lattice::typeKey<Data::Tensor<T, Rank>>();
+        b.slots[0].name = Lattice::typeName<T>();
+        b.slots[0].ownerObject = &tensor;
+        b.slots[0].isTensor = true;
+        b.slots[0].arraySize = &count;
+        return b;
+    }
+};
+
 /// Автоматическая специализация для любого однобуферного типа с `Data::Buffer& buffer()`
-/// (`Data::Tensor`, `Data::CSR`, `Data::SendLists`, пользовательский `Grid2D` и др.).
+/// (`Data::CSR`, `Data::SendLists`, пользовательский `Grid2D` и др.).
 template<class T>
     requires(!std::is_same_v<T, Data::Buffer> && !std::is_same_v<T, Data::Table> && !Detail::IsDataUniform<T>::value &&
-             !Detail::IsDataExchange<T>::value &&
+             !Detail::IsDataExchange<T>::value && !Detail::IsDataTensor<T>::value &&
              requires(T& obj) {
                  { obj.buffer() } -> std::same_as<Data::Buffer&>;
              })

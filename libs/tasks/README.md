@@ -55,12 +55,13 @@ public:
     void runPending();
 };
 
-// Loop.hpp — шаг (Lattice::PipelineAPI) на потоке-владельце очереди: между шагами — её команды;
+// Loop.hpp — шаг (`std::function<void()>`) на потоке-владельце очереди: между шагами — её команды;
 // раз в период, а во время прогона runSteps — подряд. Без run шаги идут сразу у вызывающего.
 // У самого цикла прогресса нет — он бесконечен; прогресс у прогона.
 class Loop {
 public:
-    Loop(Lattice::PipelineAPI& step, Queue& commands, std::chrono::milliseconds period = 16ms);
+    Loop(std::function<void()> step, Queue& commands, std::chrono::milliseconds period = 16ms,
+         std::function<void()> onStep = {});
     void step();                                      // один шаг
     const Async::Job& runSteps(uint64_t count);       // работа из count шагов подряд; новый прогон отменяет прежний
     void run();                                       // сервис: шагает до requestStop

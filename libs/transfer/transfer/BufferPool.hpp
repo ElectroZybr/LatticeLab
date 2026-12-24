@@ -33,6 +33,7 @@ public:
     PoolStats stats() const;
     PoolLimits limits() const;
     void setLimits(PoolLimits limits);
+    void releaseIdle();
     void close();
     Layout layout() const;
     bool owns(const WriteLease& write) const;

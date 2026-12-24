@@ -36,10 +36,10 @@ struct KernelRegistry {
     }
 };
 
-/// Контракт узла-вклада в шаг (`interactions`): возвращает фрагмент `Flow` со своими ресурсами.
-struct FlowSourceAPI {
-    virtual ~FlowSourceAPI() = default;
-    virtual Flow flow() = 0;
+/// Контракт узла-вклада в шаг (`interactions`): возвращает составную или листовую `Function` со своими ресурсами.
+struct FunctionSourceAPI {
+    virtual ~FunctionSourceAPI() = default;
+    virtual Function function() = 0;
 };
 
 /// RAII-хэндл программы, зарегистрированной в сервисе `Compute`.
@@ -47,7 +47,7 @@ class ProgramHandle final {
 public:
     struct Control {
         virtual ~Control() = default;
-        virtual void update(Flow flow) = 0;
+        virtual void update(Function fn) = 0;
         virtual void step() = 0;
         virtual void close() = 0;
     };
@@ -67,8 +67,8 @@ public:
     ProgramHandle& operator=(const ProgramHandle&) = delete;
 
     explicit operator bool() const noexcept { return control_ != nullptr; }
-    void update(Flow flow) {
-        if (control_) control_->update(std::move(flow));
+    void update(Function fn) {
+        if (control_) control_->update(std::move(fn));
     }
     void step() {
         if (control_) control_->step();
@@ -85,10 +85,10 @@ private:
 };
 
 /// Контракт единого сервиса вычислений процесса (`Compute`):
-/// каталог реализаций ядер и исполнение программ (`Flow`) на устройствах процесса.
+/// каталог реализаций ядер и исполнение программ (`Function`) на устройствах процесса.
 struct ComputeAPI : KernelRegistry {
     ~ComputeAPI() override = default;
-    virtual ProgramHandle createProgram(std::string name, Flow flow = Flow{}) = 0;
+    virtual ProgramHandle createProgram(std::string name, Function fn = Function{}) = 0;
 };
 
 } // namespace Compute

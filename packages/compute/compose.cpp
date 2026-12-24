@@ -18,7 +18,7 @@ extern "C" constinit const Lattice::Package lattice_package{
 
 namespace Compute::Detail {
 
-/// Read-only узел одной программы `Compute` (синхронизируется из снимков `Manager` в `onMaintain`).
+/// Узел одной программы `Compute`: параметры, граф функций/рёбер и прямое управление размещением.
 class Program final {
 public:
     Program(Manager* manager, std::weak_ptr<int> alive, std::string nodeName)
@@ -31,17 +31,31 @@ public:
         return found ? *found : empty;
     }
 
+    void setParts(int64_t parts) {
+        if (alive_.expired() || !manager_) throw Lattice::Exception<Program>("Compute manager is gone");
+        manager_->setProgramParts(nodeName_, parts);
+        maintain();
+    }
+
+    void setFunctionDevice(size_t row, const std::string& device) {
+        if (alive_.expired() || !manager_) throw Lattice::Exception<Program>("Compute manager is gone");
+        manager_->setProgramFunctionDevice(nodeName_, row, device);
+        maintain();
+    }
+
+    void setTriggerDevice(size_t row, const std::string& device) {
+        if (alive_.expired() || !manager_) throw Lattice::Exception<Program>("Compute manager is gone");
+        manager_->setProgramTriggerDevice(nodeName_, row, device);
+        maintain();
+    }
+
     void maintain() {
         const auto& v = view();
-        Metrics cur{v.phase,    v.steps,       v.replans, v.inPlaceReuses, v.cowFallbacks, v.crossDomainCopies,
+        Metrics cur{v.phase,    v.parts,       v.steps, v.replans, v.inPlaceReuses, v.cowFallbacks, v.crossDomainCopies,
                     v.actualUs, v.predictedUs, v.hz};
         if (cur == last_) return;
         last_ = std::move(cur);
         revision.bump();
-    }
-
-    void setMaxBuffers(size_t row, int64_t maxBuffers) {
-        if (!alive_.expired() && manager_) manager_->setProgramDataMaxBuffers(nodeName_, row, maxBuffers);
     }
 
     Lattice::Revision revision;
@@ -49,7 +63,7 @@ public:
 private:
     struct Metrics {
         std::string phase;
-        int64_t steps = -1, replans = -1, inPlace = -1, cow = -1, copies = -1;
+        int64_t parts = -1, steps = -1, replans = -1, inPlace = -1, cow = -1, copies = -1;
         double actualUs = -1.0, predictedUs = -1.0, hz = -1.0;
         bool operator==(const Metrics&) const = default;
     };
@@ -124,6 +138,15 @@ auto composeProgram(NodeBuild& node) {
     prog.onMaintain(&Program::maintain);
     prog.param("program", [](const Program& self) { return self.view().name; }).watch(prog->revision);
     prog.param("phase", [](const Program& self) { return self.view().phase; }).watch(prog->revision);
+    prog.param("parts", [](const Program& self) { return self.view().parts; })
+        .setter([](Program& self, int64_t v) -> ParamResult {
+            try {
+                self.setParts(v);
+                return {};
+            } catch (const std::exception& err) { return reject(ParamError::Range, err.what()); }
+        })
+        .unit("count")
+        .watch(prog->revision);
     prog.param("steps", [](const Program& self) { return self.view().steps; }).unit("count").watch(prog->revision);
     prog.param("actual_us", [](const Program& self) { return self.view().actualUs; }).unit("us").watch(prog->revision);
     prog.param("predicted_us", [](const Program& self) { return self.view().predictedUs; })
@@ -139,25 +162,16 @@ auto composeProgram(NodeBuild& node) {
         .unit("count")
         .watch(prog->revision);
 
-    prog.table("parts", [](const Program& self) -> const std::vector<Compute::PartRow>& { return self.view().parts; })
-        .stamp([](const Program& self) { return self.view().partsStamp; })
-        .column("part", &Compute::PartRow::part)
-        .column("rows", &Compute::PartRow::rows);
-
     prog.table("data", [](const Program& self) -> const std::vector<Compute::DataRow>& { return self.view().data; })
         .stamp([](const Program& self) { return self.view().dataStamp; })
         .column("name", &Compute::DataRow::name)
         .column("kind", &Compute::DataRow::kind)
         .column("type", &Compute::DataRow::type)
         .column("part", &Compute::DataRow::part)
-        .column("access", &Compute::DataRow::access)
-        .column("bytes", &Compute::DataRow::bytes)
-        .column("device", &Compute::DataRow::device)
-        .column("resident", &Compute::DataRow::resident)
+        .column("rows", &Compute::DataRow::rows)
+        .column("version", &Compute::DataRow::version)
+        .column("domains", &Compute::DataRow::domains)
         .column("buffers", &Compute::DataRow::buffers)
-        .column("in_use", &Compute::DataRow::inUse)
-        .column("max_buffers", &Compute::DataRow::maxBuffers,
-                [](Program& self, size_t row, int64_t v) { self.setMaxBuffers(row, v); })
         .column("mem_bytes", &Compute::DataRow::memBytes);
 
     prog.table("functions",
@@ -165,15 +179,28 @@ auto composeProgram(NodeBuild& node) {
         .stamp([](const Program& self) { return self.view().functionsStamp; })
         .column("id", &Compute::OpRow::id)
         .column("kind", &Compute::OpRow::kind)
-        .column("path", &Compute::OpRow::path)
+        .column("name", &Compute::OpRow::path)
         .column("part", &Compute::OpRow::part)
         .column("rows", &Compute::OpRow::rows)
-        .column("device", &Compute::OpRow::device)
+        .column("device", &Compute::OpRow::device,
+                [](Program& self, size_t row, const std::string& v) { self.setFunctionDevice(row, v); })
         .column("backend", &Compute::OpRow::backend)
         .column("variant", &Compute::OpRow::variant)
         .column("start_us", &Compute::OpRow::startUs)
         .column("end_us", &Compute::OpRow::endUs)
         .column("dur_us", &Compute::OpRow::durUs);
+
+    prog.table("triggers",
+               [](const Program& self) -> const std::vector<Compute::TriggerRow>& { return self.view().triggers; })
+        .stamp([](const Program& self) { return self.view().triggersStamp; })
+        .column("name", &Compute::TriggerRow::name)
+        .column("condition", &Compute::TriggerRow::condition)
+        .column("part", &Compute::TriggerRow::part)
+        .column("ops", &Compute::TriggerRow::ops)
+        .column("device", &Compute::TriggerRow::device,
+                [](Program& self, size_t row, const std::string& v) { self.setTriggerDevice(row, v); })
+        .column("fires", &Compute::TriggerRow::fires)
+        .column("last_us", &Compute::TriggerRow::lastUs);
 
     prog.table("edges", [](const Program& self) -> const std::vector<Compute::EdgeRow>& { return self.view().edges; })
         .stamp([](const Program& self) { return self.view().edgesStamp; })
@@ -181,8 +208,8 @@ auto composeProgram(NodeBuild& node) {
         .column("to", &Compute::EdgeRow::to)
         .column("resource", &Compute::EdgeRow::resource)
         .column("part", &Compute::EdgeRow::part)
-        .column("bytes", &Compute::EdgeRow::bytes)
-        .column("cross_domain", &Compute::EdgeRow::crossDomain);
+        .column("access", &Compute::EdgeRow::access)
+        .column("bytes", &Compute::EdgeRow::bytes);
     return prog;
 }
 
@@ -225,6 +252,15 @@ extern "C" void compose(Lattice::NodeBuild root) {
     });
     manager.onRetire(&Compute::Manager::close);
 
+    manager.param("default_device", [](const Compute::Manager& self) { return self.defaultDevice(); })
+        .setter([](Compute::Manager& self, const std::string& v) -> ParamResult {
+            try {
+                self.setDefaultDevice(v);
+                return {};
+            } catch (const std::exception& err) { return reject(ParamError::Invalid, err.what()); }
+        })
+        .options([](const Compute::Manager& self) { return self.deviceChoices(); })
+        .watch(manager->defaultDeviceRevision());
     manager.param("timings", &Compute::Manager::timings).setter([](Compute::Manager& self, bool v) -> ParamResult {
         self.setTimings(v);
         return {};
@@ -250,36 +286,10 @@ extern "C" void compose(Lattice::NodeBuild root) {
                    return self.tables().kernels;
                })
         .stamp([](const Compute::Manager& self) { return self.tables().kernelsStamp; })
-        .column("function", &Compute::KernelInfo::opKey)
+        .column("module", &Compute::KernelInfo::module)
+        .column("function", &Compute::KernelInfo::function)
         .column("backend", &Compute::KernelInfo::backend)
-        .column("variant", &Compute::KernelInfo::variant)
-        .column("priority", &Compute::KernelInfo::priority);
-
-    manager
-        .table("placement",
-               [](const Compute::Manager& self) -> const std::vector<Compute::PlacementRule>& {
-                   return self.tables().placement;
-               })
-        .stamp([](const Compute::Manager& self) { return self.tables().placementStamp; })
-        .resize([](Compute::Manager& self, size_t n) {
-            self.editPlacement([n](Compute::PlacementTable& p) { p.resize(n); });
-        })
-        .column("program", &Compute::PlacementRule::program,
-                [](Compute::Manager& self, size_t row, const std::string& v) {
-                    self.editPlacement([row, &v](Compute::PlacementTable& p) { p.setProgram(row, v); });
-                })
-        .column("stage", &Compute::PlacementRule::stage,
-                [](Compute::Manager& self, size_t row, const std::string& v) {
-                    self.editPlacement([row, &v](Compute::PlacementTable& p) { p.setStage(row, v); });
-                })
-        .column("parts", &Compute::PlacementRule::parts,
-                [](Compute::Manager& self, size_t row, const std::string& v) {
-                    self.editPlacement([row, &v](Compute::PlacementTable& p) { p.setParts(row, v); });
-                })
-        .column("device", &Compute::PlacementRule::device,
-                [](Compute::Manager& self, size_t row, const std::string& v) {
-                    self.editPlacement([row, &v](Compute::PlacementTable& p) { p.setDevice(row, v); });
-                });
+        .column("variant", &Compute::KernelInfo::variant);
 }
 
 extern "C" void configure(Lattice::NodeConfigure root) {

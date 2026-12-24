@@ -14,7 +14,7 @@
 | Симуляция | оранжевый | ClassicMD |
 | Инфраструктурные пакеты | фиолетовый | Graphics, Capture, Compute, Nodes, Nodes-cli, Nodes-wgui, WindowManager, Serialization, StdIo, Actions, CLI, Checks, History, Journal, Telemetry, Theme, ParamSettings, Units, Wgui, Rgui, Rgui-dock, Lattice-wgui, Graphics-wgui, Journal-wgui, Terminal-wgui, CLI-wgui, Telemetry-wgui |
 | Библиотеки симуляции | зелёный | Integrators, ForceFields, ParticleDynamics, Boundaries |
-| Инфраструктура | голубой | Algorithms, Compute, Geometry, Parallel, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async, Json |
+| Инфраструктура | голубой | Algorithms, Compute, Geometry, Machine, Data, Transfer, Wgpu, Control, Fabric, Topology, Tasks, Async, Json |
 | Ядро Lattice | серый пунктир | Lattice — внешний, runtime |
 
 ## Граф
@@ -25,7 +25,7 @@
 - Транзитивных рёбер нет: если B достижим из A через другие модули, прямой `add_deps` A → B
   на графе не рисуется. Прямые зависимости модуля — в его README.
 - Ядро Lattice — runtime: от него зависят только пакеты. Заголовки ядра без runtime
-  (`Table`, `Exception`, `PipelineAPI`…), которые берут библиотеки, и библиотеки Lattice
+  (`Table`, `Exception`, `Revision`…), которые берут библиотеки, и библиотеки Lattice
   (`lattice-logger`, `lattice-sysinfo`, `lattice-test`, `lbm-runner`) не рисуются.
 - Пунктир — нарушение (ниже). «слой» — ребро, запрещённое слоями. «цикл» — нижний модуль
   подключает верхний; модуль стоит там, где должен быть после исправления. «интерфейс» —
@@ -88,7 +88,6 @@ flowchart TD
     Algorithms --> Tasks
     Compute --> Data & Machine & Topology
     Geometry --> Data & Wgpu
-    Parallel --> Data
     Machine --> Transfer
     Data --> Transfer
     Transfer --> Wgpu & Fabric
@@ -103,7 +102,7 @@ flowchart TD
     class ClassicMD simulation
     class Graphics,Capture,ComputePkg,Nodes,Nodes-cli,Nodes-wgui,WindowManager,Serialization,StdIo,Actions,CLI,Checks,History,Journal,Telemetry,Theme,ParamSettings,Units,Wgui,Rgui,Rgui-dock,Lattice-wgui,Graphics-wgui,Journal-wgui,Terminal-wgui,CLI-wgui,Telemetry-wgui infrapackage
     class Integrators,ForceFields,ParticleDynamics,Boundaries simlib
-    class Algorithms,Compute,Geometry,Parallel,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async,Json infra
+    class Algorithms,Compute,Geometry,Machine,Data,Transfer,Wgpu,Control,Fabric,Topology,Tasks,Async,Json infra
     class Lattice core
 ```
 

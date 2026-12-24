@@ -13,7 +13,7 @@
 // Модель (boundaries/)
 struct SpaceBox;   // 64B WgslUniformCompatible: origin, size, inverse, periodic; from(), wrapDelta()
 class Domain;      // Geometry::ShapeSourceAPI: SDF-форма + lock-free ShapeSnapshot, владеет spaceBox() и code()
-class WallLaws;    // Compute::FlowSourceAPI: hard / soft / open, владеет materials(), отдаёт flow()
+class WallLaws;    // Compute::FunctionSourceAPI: hard / soft / open, владеет materials(), отдаёт function()
 
 struct Wrap           { using Signature = void(Pos&, const SpaceBox&); };
 struct WallConstraint { using Signature = void(Pos&, Vel&, const Data::Array<Geometry::Instruction>&,

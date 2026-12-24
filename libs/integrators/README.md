@@ -24,11 +24,11 @@ Integrators::Wgpu::registerKernels(registry);
 
 | Цель | Каталог | Файлы |
 | --- | --- | --- |
-| `Integrators` | `integrators/` | `Signature.hpp` (`StepParams`, `Verlet*`, `Kdk*`), `Schemes.hpp` (`Verlet`, `Kdk`) |
-| `Integrators.cpu` | `integrators-cpu/` | `Verlet.{hpp,cpp}`, `Kdk.{hpp,cpp}` (`scalar` / `avx2`), `Register.hpp` |
-| `Integrators.wgpu` | `integrators-wgpu/` | header-only: `Verlet.hpp`, `Kdk.hpp` (`Wgpu::ShaderSpec`), `Register.hpp` |
+| `Integrators` | `integrators/` | `Signature.hpp` (`StepParams`, `Verlet*`, `Kdk*`, `SyncInvMass`), `Schemes.hpp` (`Verlet`, `Kdk`) |
+| `Integrators.cpu` | `integrators-cpu/` | `Verlet.{hpp,cpp}`, `Kdk.{hpp,cpp}` (`scalar` / `avx2`), `SyncInvMass.hpp`, `Register.hpp` |
+| `Integrators.wgpu` | `integrators-wgpu/` | header-only: `Verlet.hpp`, `Kdk.hpp`, `SyncInvMass.hpp` (`Wgpu::ShaderSpec`), `Register.hpp` |
 
-Шейдеры `shaders/{VerletPredict,VerletCorrect,KdkKickDrift,KdkKick}.wgsl` читаются при компиляции программы и раскладываются рядом с артефактами через `lab.layout`.
+Шейдеры `shaders/{VerletPredict,VerletCorrect,KdkKickDrift,KdkKick,SyncInvMass}.wgsl` читаются при компиляции программы и раскладываются рядом с артефактами через `lab.layout`.
 
 ## Проверка
 

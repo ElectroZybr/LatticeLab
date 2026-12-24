@@ -16,7 +16,7 @@ enum class Scope : uint8_t { Local, Initial, All, Outgoing, Incoming };
 enum class ReduceOp : uint8_t { None, Sum, Min, Max };
 enum class ReduceType : uint8_t { Unsupported, Float32 };
 
-/// Область чтения: версия на входе в `Function` (прежний `Parallel::StepStart`).
+/// Область чтения: версия на входе в `Function` (начальное состояние шага).
 template<class T>
 struct Initial {
     using ValueType = T;

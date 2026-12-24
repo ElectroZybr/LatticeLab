@@ -37,7 +37,7 @@ struct BruteForce : Lattice::Fixture {
             ForceFields::Cpu::addPairForces(potential, space, {x, y, z}, {fx, fy, fz}, begin, end);
         });
     }
-    ForceFields::LennardJones potential{.sigma = 0.2f, .cutoff = 0.5f};
+    ForceFields::LjParams potential{.sigma = 0.2f, .cutoff = 0.5f};
     std::vector<float> x, y, z, fx, fy, fz;
     Geometry::Space space;
     Tasks::Team team;

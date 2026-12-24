@@ -24,16 +24,16 @@ public:
     }
     Data::Uniform<StepParams>& params() noexcept { return params_; }
 
-    static Compute::Flow flow(const Compute::Flow& interactions) {
-        Compute::Flow step("verlet");
+    static Compute::Function function(const Compute::Function& interactions) {
+        Compute::Function step;
         step.add(Compute::fn<VerletPredict>("predict"));
         step.add(interactions);
         step.add(Compute::fn<VerletCorrect>("correct"));
         return step;
     }
 
-    Compute::Flow buildStep(const Compute::Flow& interactions) override {
-        auto step = flow(interactions);
+    Compute::Function buildStep(const Compute::Function& interactions) override {
+        auto step = function(interactions);
         step.bind(params_);
         return step;
     }
@@ -58,16 +58,16 @@ public:
     }
     Data::Uniform<StepParams>& params() noexcept { return params_; }
 
-    static Compute::Flow flow(const Compute::Flow& interactions) {
-        Compute::Flow step("kdk");
+    static Compute::Function function(const Compute::Function& interactions) {
+        Compute::Function step;
         step.add(Compute::fn<KdkKickDrift>("drift"));
         step.add(interactions);
         step.add(Compute::fn<KdkKick>("kick"));
         return step;
     }
 
-    Compute::Flow buildStep(const Compute::Flow& interactions) override {
-        auto step = flow(interactions);
+    Compute::Function buildStep(const Compute::Function& interactions) override {
+        auto step = function(interactions);
         step.bind(params_);
         return step;
     }

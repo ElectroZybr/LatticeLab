@@ -22,6 +22,7 @@ struct ProgramStatus {
     double actualUs = 0.0;
     double hz = 0.0;
     int64_t replans = 0;
+    std::vector<ScheduledSpan> schedule;
 
     bool operator==(const ProgramStatus&) const = default;
 };
@@ -51,14 +52,21 @@ struct PolicyOutput {
 /// Полиморфный контракт политики слота `Compute/policy` (`Manual` | `HEFT` | ...).
 struct PolicyAPI {
     virtual ~PolicyAPI() = default;
-    virtual void tick(const PolicyInput& in, PlacementTable& placement, PolicyOutput& out) = 0;
+    virtual void tick(const PolicyInput& in, Placement& placement, PolicyOutput& out) = 0;
     virtual void reset() = 0;
 };
 
 class ManualPolicy final : public PolicyAPI {
 public:
-    void tick(const PolicyInput& in, PlacementTable& placement, PolicyOutput& out) override;
-    void reset() override {}
+    void tick(const PolicyInput& in, Placement& placement, PolicyOutput& out) override;
+    void reset() override { entries_.clear(); }
+
+private:
+    struct Entry {
+        CostModel model;
+        uint64_t lastTimingsStep = 0;
+    };
+    std::map<std::string, Entry> entries_;
 };
 
 class HeftPolicy final : public PolicyAPI {
@@ -90,7 +98,7 @@ public:
 
     void reprofile() noexcept { reprofileEpoch_.fetch_add(1, std::memory_order_release); }
 
-    void tick(const PolicyInput& in, PlacementTable& placement, PolicyOutput& out) override;
+    void tick(const PolicyInput& in, Placement& placement, PolicyOutput& out) override;
     void reset() override;
 
     /// Вызывается на host-потоке (`onMaintain`): переносит свежий снимок `model` без мьютексов.
@@ -111,8 +119,8 @@ private:
         uint64_t stamp = 1;
     };
 
-    void observePrograms(const PolicyInput& in, PlacementTable& placement);
-    void replanActivePrograms(const PolicyInput& in, PlacementTable& placement);
+    void observePrograms(const PolicyInput& in, Placement& placement);
+    void replanActivePrograms(const PolicyInput& in, Placement& placement);
     void collectOutput(const PolicyInput& in, PolicyOutput& out);
     void publishModelOnOwner(std::vector<ModelRow> next);
 

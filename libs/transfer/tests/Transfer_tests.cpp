@@ -541,6 +541,38 @@ TEST(Transfer_versions_set_limits, Lattice::Fixture) {
     w1.reset();
     REQUIRE((values.totalPoolStats().allocated == 2 && values.totalPoolStats().free == 2));
 
+    // trimCache evicts stale cross-domain copies while keeping copies of the current latest version.
+    Cpu::Domain remote{DomainId{9}, executor};
+    {
+        const auto s1 = versionOf(values, host, std::byte{1});
+        auto r1 = values.write(remote);
+        REQUIRE(r1.has_value());
+        (void)values.place(s1, std::move(*r1));
+        REQUIRE((values.find(s1, remote).has_value() && values.activeDomains() == 2));
+        values.trimCache();
+        REQUIRE(values.find(s1, remote).has_value(), "trimCache keeps copy matching latest stamp");
+        const auto s2 = versionOf(values, host, std::byte{2});
+        (void)s2;
+        values.trimCache();
+        REQUIRE(!values.find(s1, remote).has_value(), "trimCache evicts stale cached copy after newer publish");
+        REQUIRE(values.poolStats(remote).free == 1);
+    }
+
+    // shrinkIdle steps limit down only when enough idle buffers exist and releases completely idle non-latest domains.
+    values.setLimits({.buffers = 4});
+    auto a1 = values.write(host);
+    auto a2 = values.write(host);
+    auto a3 = values.write(host);
+    REQUIRE((a1 && a2 && a3));
+    a1.reset();
+    a2.reset();
+    a3.reset();
+    values.shrinkIdle(2);
+    REQUIRE(values.limits().buffers == 3);
+    REQUIRE((values.poolStats(remote).allocated == 0 && values.activeDomains() == 1));
+    values.shrinkIdle(2);
+    REQUIRE(values.limits().buffers == 2);
+
     values.close();
     REQUIRE(values.idle());
 }

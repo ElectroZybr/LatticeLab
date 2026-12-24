@@ -20,11 +20,7 @@ struct SlotKey {
     std::string_view typeKey;
     size_t part = 0;
 
-    friend bool operator<(const SlotKey& a, const SlotKey& b) noexcept {
-        if (a.resourceId != b.resourceId) return a.resourceId < b.resourceId;
-        if (a.typeKey != b.typeKey) return a.typeKey < b.typeKey;
-        return a.part < b.part;
-    }
+    auto operator<=>(const SlotKey&) const = default;
 };
 
 struct ResolvedArg {
@@ -38,6 +34,9 @@ struct ResolvedArg {
     Data::Table::FieldId tableField = 0;
     Data::Buffer* buffer = nullptr;
     bool isUniform = false;
+    bool isArray = false;
+    bool isTensor = false;
+    size_t (*arraySize)(const void*) = nullptr;
     bool isExchange = false;
     uint64_t uniformBytes = 0;
     void (*syncHost)(void*, BackendExecutorAPI&) = nullptr;
@@ -59,7 +58,27 @@ struct CompiledOp {
     std::vector<ResolvedArg> args;
     size_t copySlot = 0;
     bool copyFromInitial = false;
+    uint32_t triggerId = UINT32_MAX; // UINT32_MAX = регулярная операция шага
 };
+
+struct CompiledTrigger {
+    TriggerInfo info;
+    Trigger trigger;
+    uint32_t parentTrigger = UINT32_MAX;
+    std::vector<uint32_t> opIds;
+    std::vector<size_t> inputSlots;
+    std::vector<bool> inputInitial;
+    std::vector<uint32_t> entryDeps;
+    bool hasRun = false;
+    std::vector<Transfer::Stamp> lastInputStamps;
+    std::vector<Transfer::Stamp> pendingStamps;
+};
+
+std::string formatTriggerCondition(Trigger t) {
+    if (t.kind == Trigger::Kind::OnChange) return "on_change";
+    if (t.kind == Trigger::Kind::Every) return "every(" + std::to_string(t.period) + ")";
+    return "always";
+}
 
 struct SlotState {
     SlotKey key;
@@ -70,9 +89,7 @@ struct SlotState {
     Data::Table* table = nullptr;
     Data::Buffer* buffer = nullptr;
     bool isUniform = false;
-    bool hasRead = false;
-    bool hasWrite = false;
-    bool hasReduce = false;
+    size_t (*arraySize)(const void*) = nullptr;
     bool needsInitial = false;
     bool readBeforeWrite = false;
     ReduceOp activeReduce = ReduceOp::None;
@@ -119,24 +136,26 @@ std::string formatSlotType(const Data::Table* table, Data::Table::FieldId field,
     return out;
 }
 
-std::string slotAccessLabel(const SlotState& slot) {
-    if (slot.hasReduce) return "reduce";
-    if (slot.hasRead && slot.hasWrite) return "rw";
-    if (slot.hasWrite) return "wo";
-    return "ro";
+size_t slotRowCount(const SlotState& slot) {
+    if (slot.table) return slot.table->rows(slot.key.part);
+    if (slot.arraySize && slot.ownerObject) return slot.arraySize(slot.ownerObject);
+    if (slot.buffer && !slot.isUniform) return slot.buffer->meta(slot.key.part).owned;
+    if (slot.isUniform) return 1;
+    return 0;
 }
+
+struct FlatGroup {
+    uint32_t id = 0; // 1-based; 0 = регулярный шаг
+    std::string name;
+    Trigger trigger;
+    uint32_t parentGroup = 0;
+};
 
 struct FlatLeaf {
     std::string path;
     std::shared_ptr<Function> fn;
-    uint64_t every = 1;
+    uint32_t triggerGroup = 0;
 };
-
-uint64_t combineEvery(uint64_t a, uint64_t b) {
-    if (a == 0 || b == 0) throw Error("Flow::every period must be >= 1");
-    if (a > std::numeric_limits<uint64_t>::max() / b) throw Error("Flow::every period overflow");
-    return a * b;
-}
 
 void mergeResources(std::vector<BoundResource>& all, const std::vector<BoundResource>& incoming) {
     for (const auto& res : incoming) {
@@ -159,24 +178,34 @@ void mergePublications(std::vector<BoundPublication>& all, const std::vector<Bou
     }
 }
 
-void flattenFunction(const std::string& prefix, const Function& fn, uint64_t parentEvery, std::vector<FlatLeaf>& out,
+void flattenFunction(const std::string& prefix, const Function& fn, uint32_t activeGroup,
+                     std::vector<FlatGroup>& groupsOut, std::vector<FlatLeaf>& out,
                      std::vector<BoundResource>& boundOut, std::vector<BoundPublication>& pubsOut) {
     mergeResources(boundOut, fn.bound);
     mergePublications(pubsOut, fn.publications);
     if (!fn.steps.empty()) {
         for (const auto& step : fn.steps) {
-            const uint64_t stepEvery = combineEvery(parentEvery, step.every);
             for (uint32_t r = 0; r < step.repeat; ++r) {
                 std::string childPath =
                     step.fn->name.empty() ? prefix : (prefix.empty() ? step.fn->name : (prefix + "/" + step.fn->name));
                 if (step.repeat > 1) childPath += "[" + std::to_string(r) + "]";
-                flattenFunction(childPath, *step.fn, stepEvery, out, boundOut, pubsOut);
+                uint32_t childGroup = activeGroup;
+                if (step.trigger.isConditional()) {
+                    childGroup = uint32_t(groupsOut.size() + 1);
+                    groupsOut.push_back({.id = childGroup,
+                                         .name = childPath.empty() ? step.fn->name : childPath,
+                                         .trigger = step.trigger,
+                                         .parentGroup = activeGroup});
+                }
+                flattenFunction(childPath, *step.fn, childGroup, groupsOut, out, boundOut, pubsOut);
             }
         }
         return;
     }
     if (!fn.signature.empty() || !fn.impls.empty()) {
-        out.push_back({prefix.empty() ? fn.name : prefix, std::make_shared<Function>(fn), parentEvery});
+        const std::string leafPath = prefix.empty() ? fn.name : prefix;
+        if (activeGroup > 0 && groupsOut[activeGroup - 1].name.empty()) groupsOut[activeGroup - 1].name = leafPath;
+        out.push_back({leafPath, std::make_shared<Function>(fn), activeGroup});
     }
 }
 
@@ -276,17 +305,18 @@ void rebalanceTableField(Data::Table& table, Data::Table::FieldId fid, std::span
         if (!lease) throw Error("rebalance '{}': no free buffer for field '{}'", programName, table.name(fid));
         hostExec.writeBytes(*lease, buf);
         versions.publish(std::move(*lease));
+        versions.trimCache();
+        versions.shrinkIdle();
     }
 }
 
-void rebalanceTable(Data::Table& table, std::span<const PlacementRule> rules, std::span<const std::string> stageNames,
-                    std::string_view programName, BackendExecutorAPI& hostExec, const std::function<void()>& waitAll,
-                    const std::function<void()>& serveAll,
+void rebalanceTable(Data::Table& table, size_t activeCount, std::string_view programName, BackendExecutorAPI& hostExec,
+                    const std::function<void()>& waitAll, const std::function<void()>& serveAll,
                     const std::function<BackendExecutorAPI*(Transfer::DomainId)>& findExec) {
     const size_t totalParts = table.count();
-    std::vector<uint32_t> target = Compute::activeParts(rules, stageNames, totalParts, programName);
-    std::ranges::sort(target);
-    target.erase(std::ranges::unique(target).begin(), target.end());
+    const size_t targetCount = std::clamp<size_t>(activeCount, 1, totalParts);
+    std::vector<uint32_t> target(targetCount);
+    std::iota(target.begin(), target.end(), 0u);
 
     std::vector<uint32_t> current;
     size_t totalRows = 0;
@@ -295,7 +325,7 @@ void rebalanceTable(Data::Table& table, std::span<const PlacementRule> rules, st
         totalRows += r;
         if (r > 0) current.push_back(p);
     }
-    if (target.empty() || current == target || totalRows == 0) return;
+    if (current == target || totalRows == 0) return;
 
     waitAll();
 
@@ -337,17 +367,24 @@ struct Compiled::State {
     std::vector<BoundPublication> publications;
     std::vector<SlotState> slots;
     std::vector<CompiledOp> ops;
+    std::vector<CompiledTrigger> triggers;
+    std::vector<uint32_t> stepOpIndices;
     std::vector<OpInfo> opInfos;
+    std::vector<TriggerInfo> triggerInfos;
     std::vector<EdgeInfo> edges;
     std::vector<std::vector<uint32_t>> schedDeps;
     std::vector<bool> feedsGpu;
     std::vector<StageDeviceSupport> stageSupport;
     std::vector<OpTiming> opTimings;
+    std::vector<OpTiming> stepTimings;
+    std::vector<uint8_t> trigState;
+    std::vector<double> trigFireStartUs;
     std::set<BackendExecutorAPI*> touchedExecutors;
     size_t totalParts = 1;
     bool allHost = true;
     bool needInitialTimings = true;
     std::chrono::steady_clock::time_point lastGpuTimingAt{};
+    std::chrono::steady_clock::time_point lastIdleTrimAt{};
 
     struct DeviceFlight {
         std::vector<uint32_t> opIds;
@@ -399,6 +436,7 @@ struct Compiled::State {
     std::vector<SpanRange> edgeRanges;
     std::vector<PendingEdgeWrite> pendingEdgeWrites;
     std::vector<PendingMerge> pendingMerges;
+    std::vector<Transfer::Stamp> scratchStamps;
 
     bool isRuntimeAlive() const noexcept { return runtime && runtimeAlive && *runtimeAlive; }
 
@@ -490,6 +528,8 @@ struct Compiled::State {
         releaseTransient();
         flights.clear();
         ops.clear();
+        triggers.clear();
+        stepOpIndices.clear();
         schedDeps.clear();
         feedsGpu.clear();
         touchedExecutors.clear();
@@ -520,39 +560,38 @@ struct Compiled::State {
 
     size_t compiledParts() const noexcept { return totalParts; }
 
+    std::vector<size_t> collectOpRows() {
+        std::vector<size_t> out;
+        out.reserve(stepOpIndices.size());
+        for (size_t k = 0; k < stepOpIndices.size(); ++k) {
+            const auto& op = ops[stepOpIndices[k]];
+            const size_t r = op.info.kind == OpKind::Copy ? slotRowCount(slots[op.copySlot]) : computeOpMeta(op).owned;
+            opInfos[k].rows = r;
+            out.push_back(r);
+        }
+        return out;
+    }
+
     std::vector<DataInfo> collectDataInfo() const {
         std::vector<DataInfo> out;
         out.reserve(slots.size());
         for (const auto& slot : slots) {
             const auto* ver = slot.versions;
-            const uint64_t bytes = ver ? ver->layout().bytes : 0;
-            std::string device;
-            std::string resident;
-            if (ver && isRuntimeAlive()) {
-                if (const auto latest = ver->source().latest()) {
-                    device = runtime->deviceIdForDomain(latest->domain());
-                    for (const auto& d : runtime->devices_) {
-                        if (!ver->resident(*latest, d.executor->memory())) continue;
-                        if (!resident.empty()) resident += ", ";
-                        resident += d.id;
-                    }
-                }
-            }
-            const auto stats = ver ? ver->totalPoolStats() : Transfer::PoolStats{};
-            const size_t inUse = stats.allocated >= stats.free ? (stats.allocated - stats.free) : 0;
-            const size_t maxBuf = ver ? ver->limits().buffers : 0;
+            const auto totalStats = ver ? ver->totalPoolStats() : Transfer::PoolStats{};
+            const auto latest = ver ? ver->source().latest() : std::nullopt;
+            const uint64_t version = latest ? latest->stamp().version.revision : 0;
+            const size_t domains = ver ? ver->activeDomains() : 0;
+            const size_t buffers =
+                totalStats.allocated >= totalStats.free ? (totalStats.allocated - totalStats.free) : 0;
             out.push_back({.name = slot.name,
                            .kind = slot.kind,
                            .type = slot.type,
                            .part = slot.key.part,
-                           .access = slotAccessLabel(slot),
-                           .bytes = bytes,
-                           .device = std::move(device),
-                           .resident = std::move(resident),
-                           .buffers = stats.allocated,
-                           .inUse = inUse,
-                           .maxBuffers = maxBuf,
-                           .memBytes = stats.bytes});
+                           .rows = slotRowCount(slot),
+                           .version = version,
+                           .domains = domains,
+                           .buffers = buffers,
+                           .memBytes = totalStats.bytes});
         }
         return out;
     }
@@ -583,11 +622,22 @@ struct Compiled::State {
                                                      std::string_view resName,
                                                      std::chrono::steady_clock::time_point stepStart,
                                                      bool collectTimings) {
+        constexpr size_t kMaxAutoBuffers = 64;
         auto leased = versions.write(targetMem);
         if (!leased) {
             flushAllFlights(stepStart, collectTimings);
             for (auto* ex : touchedExecutors) ex->wait();
             leased = versions.write(targetMem);
+        }
+        if (!leased) {
+            // Все буферы заняты живыми внешними читателями (Graphics, Input, Gate, TableView):
+            // автоматически расширяем пул на +1, не роняя исполнение.
+            auto limits = versions.limits();
+            if (limits.buffers < kMaxAutoBuffers) {
+                ++limits.buffers;
+                versions.setLimits(limits);
+                leased = versions.write(targetMem);
+            }
         }
         if (!leased) throw Error("compiled '{}': no free buffer to write '{}'", name, resName);
         return leased;
@@ -702,8 +752,8 @@ struct Compiled::State {
                                 a.resourceName);
                 allReadLeases.push_back(
                     waitReadSnap(*pSlot.versions, *pSlot.current, targetMem, stepStart, collectTimings));
-                const Data::PartMeta pm =
-                    a.table ? a.table->fieldMeta(a.tableField, p) : (a.buffer ? a.buffer->meta(p) : Data::PartMeta{});
+                const Data::PartMeta pm = a.table ? a.table->fieldMeta(a.tableField, pSlot.key.part)
+                                                  : (a.buffer ? a.buffer->meta(pSlot.key.part) : Data::PartMeta{});
                 allPartBindings.push_back({.readLease = nullptr, .meta = pm});
             }
             allRanges.push_back({.argIndex = i, .offset = offset, .count = count});
@@ -828,6 +878,41 @@ struct Compiled::State {
         }
         if (!snap) return;
         (void)waitReadSnap(*slot.versions, *snap, op.executor->memory(), stepStart, collectTimings);
+    }
+
+    bool collectTriggerStamps(const CompiledTrigger& trig, std::vector<Transfer::Stamp>& out) const {
+        out.clear();
+        out.reserve(trig.inputSlots.size());
+        for (size_t k = 0; k < trig.inputSlots.size(); ++k) {
+            const auto& slot = slots[trig.inputSlots[k]];
+            if (trig.inputInitial[k]) {
+                if (slot.initial) {
+                    out.push_back(slot.initial->stamp());
+                    continue;
+                }
+            } else if (slot.current) {
+                out.push_back(slot.current->stamp());
+                continue;
+            }
+            if (!slot.versions) return false;
+            const auto latest = slot.versions->source().latest();
+            if (!latest) return false;
+            out.push_back(latest->stamp());
+        }
+        return true;
+    }
+
+    bool evaluateTrigger(CompiledTrigger& trig) {
+        if (trig.trigger.kind == Trigger::Kind::Every) return (stepCount % trig.trigger.period) == 0;
+        if (trig.trigger.kind == Trigger::Kind::OnChange) {
+            const bool ok = collectTriggerStamps(trig, scratchStamps);
+            if (!trig.hasRun || !ok || scratchStamps != trig.lastInputStamps) {
+                trig.pendingStamps = ok ? scratchStamps : std::vector<Transfer::Stamp>{};
+                return true;
+            }
+            return false;
+        }
+        return true;
     }
 
     void executeOp(CompiledOp& op, std::chrono::steady_clock::time_point stepStart, bool measureGpu,
@@ -1014,14 +1099,10 @@ struct Compiled::State {
         const size_t n = ops.size();
         std::vector<uint8_t> done(n, 0);
         size_t doneCount = 0;
-        for (size_t i = 0; i < n; ++i) {
-            if (ops[i].info.every > 1 && (stepCount % ops[i].info.every != 0)) {
-                done[i] = 1;
-                ++doneCount;
-            }
-        }
         const auto ready = [&](size_t idx) {
             if (done[idx]) return false;
+            const uint32_t tid = ops[idx].triggerId;
+            if (tid != UINT32_MAX && trigState[tid] != 1) return false;
             for (const uint32_t dep : schedDeps[idx])
                 if (!done[dep]) return false;
             return true;
@@ -1031,6 +1112,36 @@ struct Compiled::State {
         };
 
         while (doneCount < n) {
+            bool trigProgressed = false;
+            for (size_t tid = 0; tid < triggers.size(); ++tid) {
+                if (trigState[tid] != 0) continue;
+                auto& trig = triggers[tid];
+                if (trig.parentTrigger != UINT32_MAX && trigState[trig.parentTrigger] == 0) continue;
+                bool depsReady = true;
+                for (const uint32_t dep : trig.entryDeps) {
+                    if (!done[dep]) {
+                        depsReady = false;
+                        break;
+                    }
+                }
+                if (!depsReady) continue;
+                const bool parentSkipped = trig.parentTrigger != UINT32_MAX && trigState[trig.parentTrigger] == 2;
+                if (parentSkipped || !evaluateTrigger(trig)) {
+                    trigState[tid] = 2;
+                    for (const uint32_t opId : trig.opIds) {
+                        if (!done[opId]) {
+                            done[opId] = 1;
+                            ++doneCount;
+                        }
+                    }
+                } else {
+                    trigState[tid] = 1;
+                    trigFireStartUs[tid] = elapsedUs(stepStart, std::chrono::steady_clock::now());
+                }
+                trigProgressed = true;
+            }
+            if (trigProgressed) continue;
+
             bool progress = false;
             // 1. Приоритет: CPU-шаги и CPU→GPU копии, питающие GPU (запускаем GPU как можно раньше).
             bool fed = true;
@@ -1081,9 +1192,7 @@ struct Compiled::State {
     }
 
     bool placementChanged() const noexcept {
-        if (explicitPlacement || !isRuntimeAlive()) return false;
-        const size_t pSize = runtime->placement_.size();
-        if (pSize == 0) return false;
+        if (explicitPlacement || !isRuntimeAlive() || runtime->placement_.empty()) return false;
         return !usedRuntimePlacement || runtime->placement_.stamp() != placementStamp;
     }
 
@@ -1115,12 +1224,29 @@ struct Compiled::State {
         if (measureGpu) lastGpuTimingAt = stepStart;
         const bool collectTimings = allHost || measureGpu;
         if (collectTimings) opTimings.assign(ops.size(), OpTiming{});
+        trigState.assign(triggers.size(), 0);
+        trigFireStartUs.assign(triggers.size(), 0.0);
 
         if (allHost) {
             double prevUs = 0.0;
+            auto resolveHostTrigger = [&](auto& self, uint32_t tid) -> uint8_t {
+                if (trigState[tid] != 0) return trigState[tid];
+                auto& tr = triggers[tid];
+                if (tr.parentTrigger != UINT32_MAX && self(self, tr.parentTrigger) == 2) {
+                    trigState[tid] = 2;
+                    return 2;
+                }
+                if (evaluateTrigger(tr)) {
+                    trigState[tid] = 1;
+                    trigFireStartUs[tid] = prevUs;
+                } else {
+                    trigState[tid] = 2;
+                }
+                return trigState[tid];
+            };
             for (size_t i = 0; i < ops.size(); ++i) {
                 auto& op = ops[i];
-                if (op.info.every > 1 && (stepCount % op.info.every != 0)) continue;
+                if (op.triggerId != UINT32_MAX && resolveHostTrigger(resolveHostTrigger, op.triggerId) == 2) continue;
                 executeOp(op, stepStart, false, true);
                 const double nowUs = elapsedUs(stepStart, std::chrono::steady_clock::now());
                 opTimings[i] = {prevUs, nowUs, std::max(0.0, nowUs - prevUs)};
@@ -1131,19 +1257,63 @@ struct Compiled::State {
             flushAllFlights(stepStart, collectTimings);
         }
 
+        const auto belongsToTrigger = [&](uint32_t opTid, uint32_t targetTid) {
+            for (uint32_t cur = opTid; cur != UINT32_MAX; cur = triggers[cur].parentTrigger)
+                if (cur == targetTid) return true;
+            return false;
+        };
+        const double afterExecUs = elapsedUs(stepStart, std::chrono::steady_clock::now());
+        for (size_t tid = 0; tid < triggers.size(); ++tid) {
+            if (trigState[tid] != 1) continue;
+            auto& trig = triggers[tid];
+            if (trig.trigger.kind == Trigger::Kind::OnChange) {
+                trig.lastInputStamps = trig.pendingStamps;
+                trig.hasRun = true;
+            }
+            ++trig.info.fires;
+            double dur = 0.0;
+            if (collectTimings) {
+                for (size_t opId = 0; opId < ops.size() && opId < opTimings.size(); ++opId) {
+                    const uint32_t opTid = ops[opId].triggerId;
+                    if (opTid != UINT32_MAX && trigState[opTid] == 1 && belongsToTrigger(opTid, uint32_t(tid)))
+                        dur += opTimings[opId].durUs;
+                }
+            }
+            if (dur <= 0.0) dur = std::max(0.0, afterExecUs - trigFireStartUs[tid]);
+            trig.info.lastUs = dur;
+            triggerInfos[tid] = trig.info;
+        }
+
         for (auto& pub : publications) pub.publication->publish();
-        const double stepUs = elapsedUs(stepStart, std::chrono::steady_clock::now());
+        const auto stepEnd = std::chrono::steady_clock::now();
+        const double stepUs = elapsedUs(stepStart, stepEnd);
+        releaseTransient();
+        const bool doIdleShrink = (stepEnd - lastIdleTrimAt) >= std::chrono::seconds(2);
+        if (doIdleShrink) lastIdleTrimAt = stepEnd;
+        for (auto& slot : slots) {
+            if (!slot.versions) continue;
+            slot.versions->trimCache();
+            if (doIdleShrink) slot.versions->shrinkIdle();
+        }
         ++stepCount;
         const uint64_t nextStep = stepCount;
         const uint64_t pid = programId;
         auto partRows = collectPartRows(compiledParts());
+        auto opRows = collectOpRows();
         auto dataInfo = collectDataInfo();
+        stepTimings.clear();
+        if (collectTimings) {
+            stepTimings.reserve(stepOpIndices.size());
+            for (const uint32_t opId : stepOpIndices)
+                stepTimings.push_back(opId < opTimings.size() ? opTimings[opId] : OpTiming{});
+        }
         std::span<const OpTiming> timingsSpan =
-            collectTimings ? std::span<const OpTiming>(opTimings) : std::span<const OpTiming>{};
+            collectTimings ? std::span<const OpTiming>(stepTimings) : std::span<const OpTiming>{};
 
         if (pid != 0)
-            runtime->recordStepMetrics(pid, nextStep, stepUs, timingsSpan, std::move(partRows), std::move(dataInfo),
-                                       inPlaceReuses, cowFallbacks, crossDomainCopies);
+            runtime->recordStepMetrics(pid, nextStep, stepUs, timingsSpan, std::move(partRows), std::move(opRows),
+                                       std::move(dataInfo), triggerInfos, inPlaceReuses, cowFallbacks,
+                                       crossDomainCopies);
     }
 };
 
@@ -1191,6 +1361,10 @@ const std::vector<OpInfo>& Compiled::ops() const noexcept {
     static const std::vector<OpInfo> empty;
     return state_ ? state_->opInfos : empty;
 }
+const std::vector<TriggerInfo>& Compiled::triggers() const noexcept {
+    static const std::vector<TriggerInfo> empty;
+    return state_ ? state_->triggerInfos : empty;
+}
 const std::vector<EdgeInfo>& Compiled::edges() const noexcept {
     static const std::vector<EdgeInfo> empty;
     return state_ ? state_->edges : empty;
@@ -1200,29 +1374,15 @@ uint64_t Compiled::cowFallbacks() const noexcept { return state_ ? state_->cowFa
 uint64_t Compiled::crossDomainCopies() const noexcept { return state_ ? state_->crossDomainCopies : 0; }
 uint64_t Compiled::stepCount() const noexcept { return state_ ? state_->stepCount : 0; }
 
-void Compiled::setResourceMaxBuffers(size_t slotIndex, size_t maxBuffers) {
-    if (!state_) throw Error("cannot update buffer limit on an empty Compiled function");
-    state_->checkAlive();
-    if (maxBuffers == 0) throw Error("compiled '{}': max_buffers must be >= 1", state_->name);
-    if (slotIndex >= state_->slots.size())
-        throw Error("compiled '{}': data row {} out of range ({})", state_->name, slotIndex, state_->slots.size());
-    auto& slot = state_->slots[slotIndex];
-    if (!slot.versions) throw Error("compiled '{}': data row '{}' has no version pool", state_->name, slot.name);
-    auto limits = slot.versions->limits();
-    limits.buffers = maxBuffers;
-    slot.versions->setLimits(limits);
-    if (state_->programId != 0) state_->runtime->updateProgramData(state_->programId, state_->collectDataInfo());
-}
-
 void PlanTables::update(const Compiled& compiled) {
     std::vector<OpRow> nextOps;
     for (const auto& op : compiled.ops())
         nextOps.push_back({compiled.name(), int64_t(op.id), std::string(kindName(op.kind)), op.path, int64_t(op.part),
-                           0, op.deviceId, op.backend, op.variant, 0.0, 0.0, 0.0});
+                           int64_t(op.rows), op.deviceId, op.backend, op.variant, 0.0, 0.0, 0.0});
     std::vector<EdgeRow> nextEdges;
     for (const auto& e : compiled.edges())
         nextEdges.push_back({compiled.name(), e.fromOp == UINT32_MAX ? int64_t{-1} : int64_t(e.fromOp), int64_t(e.toOp),
-                             e.resourceName, int64_t(e.part), int64_t(e.bytes), e.crossDomain});
+                             e.resourceName, int64_t(e.part), e.access, int64_t(e.bytes)});
     updateAll(std::move(nextOps), std::move(nextEdges));
 }
 
@@ -1266,12 +1426,6 @@ BackendExecutorAPI* Runtime::executorForDomain(Transfer::DomainId id) const noex
     return nullptr;
 }
 
-std::string Runtime::deviceIdForDomain(Transfer::DomainId id) const {
-    for (const auto& d : devices_)
-        if (d.executor->memory().provider().domain() == id) return d.id;
-    return {};
-}
-
 std::vector<std::string> Runtime::deviceIds() const {
     std::vector<std::string> ids;
     ids.reserve(devices_.size());
@@ -1290,15 +1444,18 @@ std::vector<DeviceInfo> Runtime::devices() const {
 std::vector<KernelInfo> Runtime::kernels() const {
     std::vector<KernelInfo> out;
     for (const auto& [opKey, entries] : catalog_) {
+        std::string mod;
+        std::string fn = opKey;
+        if (const auto sep = opKey.rfind("::"); sep != std::string::npos) {
+            mod = opKey.substr(0, sep);
+            fn = opKey.substr(sep + 2);
+        }
         for (const auto& e : entries)
-            out.push_back({.opKey = opKey,
-                           .backend = e.backend,
-                           .variant = e.variant,
-                           .priority = int64_t(e.priority),
-                           .requiredCaps = e.requiredCaps});
+            out.push_back({.module = mod, .function = fn, .backend = e.backend, .variant = e.variant});
     }
     std::ranges::sort(out, [](const KernelInfo& a, const KernelInfo& b) {
-        if (a.opKey != b.opKey) return a.opKey < b.opKey;
+        if (a.module != b.module) return a.module < b.module;
+        if (a.function != b.function) return a.function < b.function;
         if (a.backend != b.backend) return a.backend < b.backend;
         return a.variant < b.variant;
     });
@@ -1371,7 +1528,8 @@ void Runtime::publishProgramSnapshot(ProgramSnapshot snapshot) {
 
 void Runtime::recordStepMetrics(uint64_t programId, uint64_t stepCount, double stepUs,
                                 std::span<const OpTiming> opTimings, std::vector<size_t> partRows,
-                                std::vector<DataInfo> data, uint64_t inPlaceReuses, uint64_t cowFallbacks,
+                                std::vector<size_t> opRows, std::vector<DataInfo> data,
+                                std::vector<TriggerInfo> triggers, uint64_t inPlaceReuses, uint64_t cowFallbacks,
                                 uint64_t crossDomainCopies) {
     const auto it = programs_.find(programId);
     if (it == programs_.end()) return;
@@ -1385,15 +1543,11 @@ void Runtime::recordStepMetrics(uint64_t programId, uint64_t stepCount, double s
         it->second.opTimings.assign(opTimings.begin(), opTimings.end());
         it->second.opTimingsStep = stepCount;
     }
+    for (size_t i = 0; i < it->second.ops.size() && i < opRows.size(); ++i) it->second.ops[i].rows = opRows[i];
     it->second.partRows = std::move(partRows);
     it->second.data = std::move(data);
+    it->second.triggers = std::move(triggers);
     syncPlanTables();
-}
-
-void Runtime::updateProgramData(uint64_t programId, std::vector<DataInfo> data) {
-    const auto it = programs_.find(programId);
-    if (it == programs_.end()) return;
-    it->second.data = std::move(data);
 }
 
 void Runtime::unregisterProgram(uint64_t programId) {
@@ -1406,52 +1560,77 @@ void Runtime::syncPlanTables() {
     for (const auto& [_, prog] : programs_) {
         for (size_t i = 0; i < prog.ops.size(); ++i) {
             const auto& op = prog.ops[i];
-            const int64_t rows = op.part < prog.partRows.size() ? int64_t(prog.partRows[op.part]) : 0;
             const OpTiming t = i < prog.opTimings.size() ? prog.opTimings[i] : OpTiming{};
             nextOps.push_back({prog.name, int64_t(op.id), std::string(kindName(op.kind)), op.path, int64_t(op.part),
-                               rows, op.deviceId, op.backend, op.variant, t.startUs, t.endUs, t.durUs});
+                               int64_t(op.rows), op.deviceId, op.backend, op.variant, t.startUs, t.endUs, t.durUs});
         }
         for (const auto& e : prog.edges)
             nextEdges.push_back({prog.name, e.fromOp == UINT32_MAX ? int64_t{-1} : int64_t(e.fromOp), int64_t(e.toOp),
-                                 e.resourceName, int64_t(e.part), int64_t(e.bytes), e.crossDomain});
+                                 e.resourceName, int64_t(e.part), e.access, int64_t(e.bytes)});
     }
     planTables_.updateAll(std::move(nextOps), std::move(nextEdges));
 }
 
 void Runtime::rebuildState(Compiled::State& state) {
-    const std::vector<PlacementRule> emptyRules;
-    const std::vector<PlacementRule>& placementRules = !state.explicitPlacement ? placement_.rules() : emptyRules;
     const uint64_t placementStamp = placement_.stamp();
-    const bool usePlacement = !state.explicitPlacement && !placementRules.empty();
+    const bool usePlacement = !state.explicitPlacement && !placement_.empty();
 
     size_t parts = 1;
+    size_t activeParts = 1;
     std::vector<size_t> partRows;
     {
         if (devices_.empty()) throw Error("compile('{}'): Runtime has no registered devices", state.name);
+
+        struct PrevTriggerState {
+            uint64_t fires = 0;
+            double lastUs = 0.0;
+            bool hasRun = false;
+            std::vector<std::pair<SlotKey, bool>> inputKeys;
+            std::vector<Transfer::Stamp> lastInputStamps;
+        };
+        std::map<std::pair<std::string, size_t>, PrevTriggerState> prevTriggerState;
+        for (const auto& t : state.triggers) {
+            PrevTriggerState ps{.fires = t.info.fires,
+                                .lastUs = t.info.lastUs,
+                                .hasRun = t.hasRun,
+                                .lastInputStamps = t.lastInputStamps};
+            ps.inputKeys.reserve(t.inputSlots.size());
+            for (size_t k = 0; k < t.inputSlots.size(); ++k)
+                ps.inputKeys.emplace_back(state.slots[t.inputSlots[k]].key, t.inputInitial[k]);
+            prevTriggerState.emplace(std::pair{t.info.name, t.info.part}, std::move(ps));
+        }
 
         state.close();
         state.publications.clear();
         state.slots.clear();
         state.ops.clear();
+        state.triggers.clear();
+        state.stepOpIndices.clear();
         state.opInfos.clear();
+        state.triggerInfos.clear();
         state.edges.clear();
         state.stageSupport.clear();
         state.touchedExecutors.clear();
 
+        std::vector<FlatGroup> groups;
         std::vector<FlatLeaf> leaves;
-        flattenFunction({}, state.sourceFn, 1, leaves, state.resources, state.publications);
+        flattenFunction({}, state.sourceFn, 0, groups, leaves, state.resources, state.publications);
         if (leaves.empty()) throw Error("compile('{}'): function has no executable ops", state.name);
 
         state.hostExecutor = &hostExecutor();
         const std::string hostDevId = hostDeviceId();
 
-        // Автоматическая ребалансировка строк таблиц с `PartitionPolicy::Rebalance` под активные части
-        // `PlacementTable`.
+        // Автоматическая ребалансировка строк таблиц с `PartitionPolicy::Rebalance` под активные части `Placement`.
         if (usePlacement) {
             std::vector<std::string> stageNames;
             for (const auto& leaf : leaves)
-                if (std::ranges::find(stageNames, leaf.fn->name) == stageNames.end())
+                if (leaf.triggerGroup == 0 && std::ranges::find(stageNames, leaf.fn->name) == stageNames.end())
                     stageNames.push_back(leaf.fn->name);
+            if (stageNames.empty()) {
+                for (const auto& leaf : leaves)
+                    if (std::ranges::find(stageNames, leaf.fn->name) == stageNames.end())
+                        stageNames.push_back(leaf.fn->name);
+            }
             const auto waitAll = [this] {
                 for (auto& d : devices_) d.executor->wait();
             };
@@ -1459,9 +1638,12 @@ void Runtime::rebuildState(Compiled::State& state) {
             const auto findExec = [this](Transfer::DomainId dom) { return executorForDomain(dom); };
             for (const auto& res : state.resources) {
                 for (const auto& slot : res.slots) {
-                    if (slot.autoRebalance && slot.ownerTable && slot.ownerTable->count() > 1)
-                        rebalanceTable(*slot.ownerTable, placementRules, stageNames, state.name, *state.hostExecutor,
-                                       waitAll, serve, findExec);
+                    if (slot.autoRebalance && slot.ownerTable && slot.ownerTable->count() > 1) {
+                        const size_t wanted =
+                            placement_.activePartCount(state.name, stageNames, slot.ownerTable->count());
+                        rebalanceTable(*slot.ownerTable, wanted, state.name, *state.hostExecutor, waitAll, serve,
+                                       findExec);
+                    }
                 }
             }
         }
@@ -1502,12 +1684,18 @@ void Runtime::rebuildState(Compiled::State& state) {
             }
             return sawTable;
         };
+        activeParts = parts;
+        if (usePlacement && !hasExchange) {
+            const size_t minActive = std::max<size_t>(1, std::min(placement_.programParts(state.name), parts));
+            while (activeParts > minActive && isPartEmpty(activeParts - 1)) --activeParts;
+        }
 
         std::map<SlotKey, size_t> slotIndexMap;
         const auto ensureSlot = [&](const SlotKey& key, std::string slotName, std::string kind, std::string type,
                                     Transfer::Versions* versions, Data::Table* table, Data::Buffer* buffer,
-                                    bool isUniform, void (*syncHost)(void*, BackendExecutorAPI&),
-                                    void (*markSynced)(void*), void* ownerObject) -> size_t {
+                                    bool isUniform, size_t (*arraySize)(const void*),
+                                    void (*syncHost)(void*, BackendExecutorAPI&), void (*markSynced)(void*),
+                                    void* ownerObject) -> size_t {
             if (const auto it = slotIndexMap.find(key); it != slotIndexMap.end()) return it->second;
             const size_t idx = state.slots.size();
             state.slots.push_back({.key = key,
@@ -1518,6 +1706,7 @@ void Runtime::rebuildState(Compiled::State& state) {
                                    .table = table,
                                    .buffer = buffer,
                                    .isUniform = isUniform,
+                                   .arraySize = arraySize,
                                    .syncHost = syncHost,
                                    .markSynced = markSynced,
                                    .ownerObject = ownerObject});
@@ -1568,6 +1757,9 @@ void Runtime::rebuildState(Compiled::State& state) {
                                             .versions = slot.versions.at(p),
                                             .buffer = slot.ownerBuffer,
                                             .isUniform = slot.isUniform,
+                                            .isArray = slot.isArray,
+                                            .isTensor = slot.isTensor,
+                                            .arraySize = slot.arraySize,
                                             .uniformBytes = slot.uniformBytes,
                                             .syncHost = slot.syncHost,
                                             .markSynced = slot.markSynced,
@@ -1600,54 +1792,214 @@ void Runtime::rebuildState(Compiled::State& state) {
             return 0;
         };
 
-        const auto& opts = state.opts;
-        std::set<std::string> seenStages;
-        for (const auto& leaf : leaves) {
-            const auto candidates = implementationsFor(*leaf.fn);
-            if (candidates.empty())
-                throw Error("compile('{}'): function '{}' has no implementations", state.name, leaf.path);
-
-            if (seenStages.insert(leaf.fn->name).second) {
-                StageDeviceSupport support{.name = leaf.fn->name};
-                for (const auto& dev : devices_) {
-                    const bool ok = std::ranges::any_of(
-                        candidates, [&](const ImplEntry& impl) { return matchImplForDevice(impl, *dev.executor); });
-                    if (ok) support.devices.push_back(dev.id);
+        const auto pickDeviceImpl = [&](const std::vector<ImplEntry>& candidates, const std::string& devId,
+                                        const std::string& variant) -> std::pair<DeviceEntry*, const ImplEntry*> {
+            DeviceEntry* chosenDev = nullptr;
+            const ImplEntry* chosenImpl = nullptr;
+            int bestScore = std::numeric_limits<int>::min();
+            for (auto& dev : devices_) {
+                if (!devId.empty() && dev.id != devId) continue;
+                for (const auto& impl : candidates) {
+                    if (!matchImplForDevice(impl, *dev.executor)) continue;
+                    if (!variant.empty() && impl.variant != variant) continue;
+                    if (!chosenImpl || impl.priority > bestScore) {
+                        chosenDev = &dev;
+                        chosenImpl = &impl;
+                        bestScore = impl.priority;
+                    }
                 }
-                state.stageSupport.push_back(std::move(support));
             }
+            return {chosenDev, chosenImpl};
+        };
+
+        const auto& opts = state.opts;
+        std::vector<std::vector<ImplEntry>> leafCandidates(leaves.size());
+        std::vector<bool> leafMultiPart(leaves.size(), false);
+        std::vector<bool> groupMultiPart(groups.size() + 1, false);
+        for (size_t li = 0; li < leaves.size(); ++li) {
+            const auto& leaf = leaves[li];
+            leafCandidates[li] = implementationsFor(*leaf.fn);
+            if (leafCandidates[li].empty())
+                throw Error("compile('{}'): function '{}' has no implementations", state.name, leaf.path);
+            if (activeParts > 1) {
+                for (const auto& arg : leaf.fn->signature) {
+                    auto [_, srcSlot] = findResourceForArg(arg, 0);
+                    if (srcSlot->isExchange || srcSlot->parts > 1) {
+                        leafMultiPart[li] = true;
+                        for (uint32_t g = leaf.triggerGroup; g > 0; g = groups[g - 1].parentGroup)
+                            groupMultiPart[g] = true;
+                        break;
+                    }
+                }
+            }
+        }
+        std::vector<size_t> leafPartCounts(leaves.size(), 1);
+        for (size_t li = 0; li < leaves.size(); ++li) {
+            const bool multi =
+                leaves[li].triggerGroup > 0 ? groupMultiPart[leaves[li].triggerGroup] : leafMultiPart[li];
+            leafPartCounts[li] = multi ? activeParts : 1;
+        }
+
+        // Определяем устройства потребителей ресурсов в регулярном шаге для авторазмещения триггеров.
+        std::map<SlotKey, std::string> consumerDev;
+        for (size_t li = 0; li < leaves.size(); ++li) {
+            const auto& leaf = leaves[li];
+            if (leaf.triggerGroup > 0) continue;
+            for (size_t part = 0; part < leafPartCounts[li]; ++part) {
+                const std::string devId = usePlacement ? placement_.resolve(state.name, leaf.fn->name, part, hostDevId)
+                                                       : lookupOption(opts.deviceByOp, leaf.path, leaf.fn->name,
+                                                                      leaf.fn->opKey, part, opts.defaultDevice);
+                const std::string variant =
+                    lookupOption(opts.variantByOp, leaf.path, leaf.fn->name, leaf.fn->opKey, part, opts.defaultVariant);
+                auto [chosenDev, chosenImpl] = pickDeviceImpl(leafCandidates[li], devId, variant);
+                if (!chosenDev || !chosenImpl) continue;
+                for (const auto& arg : leaf.fn->signature) {
+                    if (arg.access != AccessMode::Read && arg.access != AccessMode::ReadWrite) continue;
+                    if (arg.scope == Scope::Incoming || arg.scope == Scope::Outgoing) continue;
+                    auto [resolved, _] = findResourceForArg(arg, part);
+                    if (arg.scope == Scope::All) {
+                        const size_t totalP =
+                            resolved.table ? resolved.table->count() : (resolved.buffer ? resolved.buffer->parts() : 1);
+                        const size_t allLimit =
+                            (usePlacement && !hasExchange && totalP == parts) ? activeParts : totalP;
+                        for (size_t p = 0; p < allLimit; ++p)
+                            consumerDev.try_emplace({resolved.resourceId, arg.typeKey, p}, chosenDev->id);
+                    } else {
+                        consumerDev.try_emplace({resolved.resourceId, arg.typeKey, resolved.resourcePart},
+                                                chosenDev->id);
+                    }
+                }
+            }
+        }
+        std::map<std::pair<uint32_t, size_t>, std::string> groupConsumerDev;
+        for (size_t li = 0; li < leaves.size(); ++li) {
+            const auto& leaf = leaves[li];
+            if (leaf.triggerGroup == 0) continue;
+            for (size_t part = 0; part < leafPartCounts[li]; ++part) {
+                if (groupConsumerDev.contains({leaf.triggerGroup, part})) continue;
+                for (const auto& arg : leaf.fn->signature) {
+                    if (arg.access == AccessMode::Read) continue;
+                    if (arg.scope == Scope::Incoming || arg.scope == Scope::Outgoing) continue;
+                    auto [resolved, _] = findResourceForArg(arg, part);
+                    if (const auto it = consumerDev.find({resolved.resourceId, arg.typeKey, resolved.resourcePart});
+                        it != consumerDev.end()) {
+                        for (uint32_t g = leaf.triggerGroup; g > 0; g = groups[g - 1].parentGroup)
+                            groupConsumerDev.try_emplace(std::pair{g, part}, it->second);
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Создаём экземпляры скомпилированных триггеров `(FlatGroup, part)`.
+        std::map<std::pair<uint32_t, size_t>, uint32_t> triggerIdMap;
+        for (const auto& grp : groups) {
+            const size_t gParts = groupMultiPart[grp.id] ? activeParts : 1;
+            for (size_t p = 0; p < gParts; ++p) {
+                const uint32_t tid = uint32_t(state.triggers.size());
+                uint32_t parentTid = UINT32_MAX;
+                if (grp.parentGroup > 0) {
+                    const size_t parentPart = groupMultiPart[grp.parentGroup] ? p : 0;
+                    if (const auto pit = triggerIdMap.find({grp.parentGroup, parentPart}); pit != triggerIdMap.end())
+                        parentTid = pit->second;
+                }
+                CompiledTrigger ct;
+                ct.info = {
+                    .id = tid, .name = grp.name, .condition = formatTriggerCondition(grp.trigger), .part = p, .ops = 0};
+                if (const auto pit = prevTriggerState.find({grp.name, p}); pit != prevTriggerState.end()) {
+                    ct.info.fires = pit->second.fires;
+                    ct.info.lastUs = pit->second.lastUs;
+                }
+                ct.trigger = grp.trigger;
+                ct.parentTrigger = parentTid;
+                triggerIdMap.emplace(std::pair{grp.id, p}, tid);
+                state.triggers.push_back(std::move(ct));
+            }
+        }
+
+        const auto slotKindOf = [](const ResolvedArg& r) -> std::string {
+            if (r.table) return "table";
+            if (r.isUniform) return "uniform";
+            if (r.isArray) return "array";
+            if (r.isTensor) return "tensor";
+            return "buffer";
+        };
+        const auto slotTypeOf = [](const ResolvedArg& r, std::string_view fallback) -> std::string {
+            if (r.isArray || r.isTensor) return shortTypeName(r.resourceName);
+            return formatSlotType(r.table, r.tableField, fallback);
+        };
+
+        std::set<std::string> seenStages;
+        std::vector<bool> triggerDevicesSeeded(state.triggers.size(), false);
+        for (size_t li = 0; li < leaves.size(); ++li) {
+            const auto& leaf = leaves[li];
+            const auto& candidates = leafCandidates[li];
+
+            std::vector<std::string> leafSupportedDevs;
+            for (const auto& dev : devices_) {
+                if (std::ranges::any_of(candidates,
+                                        [&](const ImplEntry& impl) { return matchImplForDevice(impl, *dev.executor); }))
+                    leafSupportedDevs.push_back(dev.id);
+            }
+            if (leaf.triggerGroup == 0 && seenStages.insert(leaf.fn->name).second)
+                state.stageSupport.push_back({.name = leaf.fn->name, .devices = leafSupportedDevs});
 
             std::set<std::pair<uint64_t, std::string_view>> leafAllReads;
             std::set<std::pair<uint64_t, std::string_view>> leafWrites;
 
-            for (size_t part = 0; part < parts; ++part) {
-                if (usePlacement && !hasExchange && isPartEmpty(part)) continue;
+            for (size_t part = 0; part < leafPartCounts[li]; ++part) {
+                const uint32_t tid = leaf.triggerGroup > 0 ? triggerIdMap.at({leaf.triggerGroup, part}) : UINT32_MAX;
+                const std::string variant =
+                    lookupOption(opts.variantByOp, leaf.path, leaf.fn->name, leaf.fn->opKey, part, opts.defaultVariant);
                 std::string devId;
-                if (usePlacement) {
-                    devId = resolvePlacement(placementRules, leaf.fn->name, part, hostDevId, state.name);
+                if (tid != UINT32_MAX) {
+                    const auto findConsumerDev = [&]() -> std::optional<std::string> {
+                        for (uint32_t g = leaf.triggerGroup; g > 0; g = groups[g - 1].parentGroup) {
+                            if (const auto cit = groupConsumerDev.find({g, part});
+                                cit != groupConsumerDev.end() &&
+                                std::ranges::find(leafSupportedDevs, cit->second) != leafSupportedDevs.end())
+                                return cit->second;
+                        }
+                        return std::nullopt;
+                    };
+                    if (usePlacement) {
+                        if (const auto explicitDev = placement_.explicitOpDevice(state.name, leaf.fn->name, part)) {
+                            devId = *explicitDev;
+                        } else if (const auto colDev = findConsumerDev()) {
+                            devId = *colDev;
+                        } else {
+                            devId = placement_.resolve(state.name, leaf.fn->name, part, hostDevId);
+                        }
+                    } else {
+                        devId = lookupOption(opts.deviceByOp, leaf.path, leaf.fn->name, leaf.fn->opKey, part, "");
+                        if (devId.empty()) {
+                            if (const auto colDev = findConsumerDev())
+                                devId = *colDev;
+                            else
+                                devId = opts.defaultDevice;
+                        }
+                    }
+                    for (uint32_t curTid = tid; curTid != UINT32_MAX; curTid = state.triggers[curTid].parentTrigger) {
+                        auto& trigInfo = state.triggers[curTid].info;
+                        if (std::ranges::find(trigInfo.stageNames, leaf.fn->name) == trigInfo.stageNames.end())
+                            trigInfo.stageNames.push_back(leaf.fn->name);
+                        if (!triggerDevicesSeeded[curTid]) {
+                            trigInfo.supportedDevices = leafSupportedDevs;
+                            triggerDevicesSeeded[curTid] = true;
+                        } else {
+                            std::erase_if(trigInfo.supportedDevices, [&](const std::string& d) {
+                                return std::ranges::find(leafSupportedDevs, d) == leafSupportedDevs.end();
+                            });
+                        }
+                    }
+                } else if (usePlacement) {
+                    devId = placement_.resolve(state.name, leaf.fn->name, part, hostDevId);
                 } else {
                     devId = lookupOption(opts.deviceByOp, leaf.path, leaf.fn->name, leaf.fn->opKey, part,
                                          opts.defaultDevice);
                 }
-                const std::string variant =
-                    lookupOption(opts.variantByOp, leaf.path, leaf.fn->name, leaf.fn->opKey, part, opts.defaultVariant);
 
-                DeviceEntry* chosenDev = nullptr;
-                const ImplEntry* chosenImpl = nullptr;
-                int bestScore = std::numeric_limits<int>::min();
-
-                for (auto& dev : devices_) {
-                    if (!devId.empty() && dev.id != devId) continue;
-                    for (const auto& impl : candidates) {
-                        if (!matchImplForDevice(impl, *dev.executor)) continue;
-                        if (!variant.empty() && impl.variant != variant) continue;
-                        if (!chosenImpl || impl.priority > bestScore) {
-                            chosenDev = &dev;
-                            chosenImpl = &impl;
-                            bestScore = impl.priority;
-                        }
-                    }
-                }
+                auto [chosenDev, chosenImpl] = pickDeviceImpl(candidates, devId, variant);
                 if (!chosenDev || !chosenImpl)
                     throw Error(
                         "compile('{}'): no compatible implementation for '{}' part {} (device='{}', variant='{}')",
@@ -1664,10 +2016,10 @@ void Runtime::rebuildState(Compiled::State& state) {
                            .deviceId = chosenDev->id,
                            .backend = std::string(chosenDev->executor->backend()),
                            .variant = chosenImpl->variant,
-                           .part = part,
-                           .every = leaf.every};
+                           .part = part};
                 op.impl = *chosenImpl;
                 op.executor = chosenDev->executor.get();
+                op.triggerId = tid;
                 op.args.reserve(leaf.fn->signature.size());
 
                 std::set<size_t> opWriteSlots;
@@ -1691,7 +2043,7 @@ void Runtime::rebuildState(Compiled::State& state) {
                             const size_t idx =
                                 ensureSlot({resolved.resourceId, arg.typeKey, size_t(edgeId)}, resolved.resourceName,
                                            "exchange", shortTypeName(arg.typeName), srcSlot->versions[edgeId], nullptr,
-                                           nullptr, false, nullptr, nullptr, nullptr);
+                                           nullptr, false, nullptr, nullptr, nullptr, nullptr);
                             resolved.edgeSlotIndices.push_back(idx);
                             resolved.edges.push_back(srcSlot->exchangeEdges[edgeId]);
                             resolved.edgeActualBytes.push_back(srcSlot->exchangeActualBytes[edgeId]);
@@ -1703,31 +2055,31 @@ void Runtime::rebuildState(Compiled::State& state) {
                         if (totalParts == 0)
                             throw Error("compile('{}'): op '{}' reads All<{}> on 0-part resource", state.name,
                                         leaf.path, arg.typeName);
-                        resolved.allSlotIndices.reserve(totalParts);
-                        resolved.allVersions.reserve(totalParts);
-                        const std::string slotKind =
-                            resolved.table ? "table" : (resolved.isUniform ? "uniform" : "buffer");
-                        const std::string slotType = formatSlotType(resolved.table, resolved.tableField, arg.typeName);
-                        for (size_t p = 0; p < totalParts; ++p) {
+                        const size_t allLimit =
+                            (usePlacement && !hasExchange && totalParts == parts) ? activeParts : totalParts;
+                        resolved.allSlotIndices.reserve(allLimit);
+                        resolved.allVersions.reserve(allLimit);
+                        const std::string slotKind = slotKindOf(resolved);
+                        const std::string slotType = slotTypeOf(resolved, arg.typeName);
+                        for (size_t p = 0; p < allLimit; ++p) {
                             Transfer::Versions* ver = resolved.table ? &resolved.table->field(resolved.tableField, p)
                                                                      : &resolved.buffer->part(p);
-                            const size_t idx =
-                                ensureSlot({resolved.resourceId, arg.typeKey, p}, resolved.resourceName, slotKind,
-                                           slotType, ver, resolved.table, resolved.buffer, resolved.isUniform,
-                                           resolved.syncHost, resolved.markSynced, resolved.userObj);
+                            const size_t idx = ensureSlot({resolved.resourceId, arg.typeKey, p}, resolved.resourceName,
+                                                          slotKind, slotType, ver, resolved.table, resolved.buffer,
+                                                          resolved.isUniform, resolved.arraySize, resolved.syncHost,
+                                                          resolved.markSynced, resolved.userObj);
                             resolved.allSlotIndices.push_back(idx);
                             resolved.allVersions.push_back(ver);
                         }
                         resolved.slotIndex = resolved.allSlotIndices.front();
                         leafAllReads.emplace(resolved.resourceId, arg.typeKey);
                     } else {
-                        const std::string slotKind =
-                            resolved.table ? "table" : (resolved.isUniform ? "uniform" : "buffer");
-                        const std::string slotType = formatSlotType(resolved.table, resolved.tableField, arg.typeName);
-                        resolved.slotIndex =
-                            ensureSlot({resolved.resourceId, arg.typeKey, resolved.resourcePart}, resolved.resourceName,
-                                       slotKind, slotType, resolved.versions, resolved.table, resolved.buffer,
-                                       resolved.isUniform, resolved.syncHost, resolved.markSynced, resolved.userObj);
+                        const std::string slotKind = slotKindOf(resolved);
+                        const std::string slotType = slotTypeOf(resolved, arg.typeName);
+                        resolved.slotIndex = ensureSlot(
+                            {resolved.resourceId, arg.typeKey, resolved.resourcePart}, resolved.resourceName, slotKind,
+                            slotType, resolved.versions, resolved.table, resolved.buffer, resolved.isUniform,
+                            resolved.arraySize, resolved.syncHost, resolved.markSynced, resolved.userObj);
                         if (arg.access != AccessMode::Read) {
                             if (!opWriteSlots.insert(resolved.slotIndex).second)
                                 throw Error("compile('{}'): op '{}' writes resource '{}' more than once", state.name,
@@ -1737,7 +2089,6 @@ void Runtime::rebuildState(Compiled::State& state) {
                     }
                     op.args.push_back(std::move(resolved));
                 }
-                state.opInfos.push_back(op.info);
                 state.ops.push_back(std::move(op));
             }
 
@@ -1750,32 +2101,12 @@ void Runtime::rebuildState(Compiled::State& state) {
 
         std::vector<CompiledOp> rawOps = std::move(state.ops);
         state.ops.clear();
-        state.opInfos.clear();
-        state.edges.clear();
         state.schedDeps.clear();
+        std::vector<EdgeInfo> internalEdges;
 
-        for (const auto& op : rawOps) {
-            for (const auto& a : op.args) {
-                const auto mark = [&](size_t s) {
-                    if (a.desc.access == AccessMode::Read)
-                        state.slots[s].hasRead = true;
-                    else if (a.desc.access == AccessMode::Write)
-                        state.slots[s].hasWrite = true;
-                    else if (a.desc.access == AccessMode::ReadWrite)
-                        state.slots[s].hasRead = state.slots[s].hasWrite = true;
-                    else if (a.desc.access == AccessMode::Reduce)
-                        state.slots[s].hasReduce = true;
-                };
-                if (a.desc.scope == Scope::Incoming || a.desc.scope == Scope::Outgoing) {
-                    for (size_t es : a.edgeSlotIndices) mark(es);
-                } else if (a.desc.scope == Scope::All) {
-                    for (size_t ps : a.allSlotIndices) mark(ps);
-                } else {
-                    if (a.desc.scope == Scope::Initial) state.slots[a.slotIndex].needsInitial = true;
-                    mark(a.slotIndex);
-                }
-            }
-        }
+        for (const auto& op : rawOps)
+            for (const auto& a : op.args)
+                if (a.desc.scope == Scope::Initial) state.slots[a.slotIndex].needsInitial = true;
 
         // Вычисляем устройство финального писателя каждого слота за шаг (для межшаговых copy).
         std::vector<std::string> finalWriterDev(state.slots.size());
@@ -1794,7 +2125,7 @@ void Runtime::rebuildState(Compiled::State& state) {
         std::vector<bool> alwaysWritten(state.slots.size(), false);
         std::vector<ReduceOp> lastReduce(state.slots.size(), ReduceOp::None);
         std::vector<std::vector<uint32_t>> lastReaders(state.slots.size());
-        std::map<std::tuple<size_t, uint32_t, std::string>, uint32_t> copyCache;
+        std::map<std::tuple<size_t, uint32_t, std::string, uint32_t>, uint32_t> copyCache;
 
         const auto addSchedDep = [&](uint32_t to, uint32_t from) {
             if (from == UINT32_MAX || from == to) return;
@@ -1808,54 +2139,50 @@ void Runtime::rebuildState(Compiled::State& state) {
                 uint32_t srcOp = UINT32_MAX;
                 std::string resName;
                 size_t part = 0;
+                std::string access;
                 uint64_t bytes = 0;
-                bool fromCopy = false;
             };
             std::vector<DeferredRead> reads;
 
-            const auto wireRead = [&](size_t s, bool fromInitial, std::string_view resName, size_t part,
-                                      uint64_t bytes) {
+            const auto wireRead = [&](size_t s, bool fromInitial, std::string_view resName, size_t part, uint64_t bytes,
+                                      std::string_view access) {
                 const uint32_t writer = (fromInitial || !lastWriter[s]) ? UINT32_MAX : *lastWriter[s];
                 const std::string& srcDev =
                     fromInitial ? finalWriterDev[s] : (lastWriter[s] ? lastWriterDev[s] : finalWriterDev[s]);
                 if (!srcDev.empty() && srcDev != op.info.deviceId) {
-                    const auto key = std::tuple{s, writer, op.info.deviceId};
+                    const auto key = std::tuple{s, writer, op.info.deviceId, op.triggerId};
                     uint32_t copyIdx = 0;
                     if (const auto it = copyCache.find(key); it != copyCache.end()) {
                         copyIdx = it->second;
-                        const uint32_t mergedEvery = std::gcd(state.ops[copyIdx].info.every, op.info.every);
-                        state.ops[copyIdx].info.every = mergedEvery;
-                        state.opInfos[copyIdx].every = mergedEvery;
                     } else {
                         copyIdx = uint32_t(state.ops.size());
                         CompiledOp copyOp;
                         copyOp.info = {.id = copyIdx,
                                        .kind = OpKind::Copy,
-                                       .path = "copy/" + std::string(resName),
+                                       .path = std::string(resName),
                                        .deviceId = srcDev + " -> " + op.info.deviceId,
                                        .backend = "transfer",
                                        .variant = "copy",
-                                       .part = part,
-                                       .every = op.info.every};
+                                       .part = part};
                         copyOp.executor = op.executor;
                         copyOp.copySlot = s;
                         copyOp.copyFromInitial = fromInitial;
-                        state.opInfos.push_back(copyOp.info);
+                        copyOp.triggerId = op.triggerId;
                         state.ops.push_back(std::move(copyOp));
                         state.schedDeps.emplace_back();
-                        state.edges.push_back({.fromOp = writer,
-                                               .toOp = copyIdx,
-                                               .resourceName = std::string(resName),
-                                               .part = part,
-                                               .bytes = bytes,
-                                               .crossDomain = true});
+                        internalEdges.push_back({.fromOp = writer,
+                                                 .toOp = copyIdx,
+                                                 .resourceName = std::string(resName),
+                                                 .part = part,
+                                                 .access = "r",
+                                                 .bytes = bytes});
                         addSchedDep(copyIdx, writer);
                         lastReaders[s].push_back(copyIdx);
                         copyCache.emplace(key, copyIdx);
                     }
-                    reads.push_back({s, copyIdx, std::string(resName), part, bytes, true});
+                    reads.push_back({s, copyIdx, std::string(resName), part, std::string(access), bytes});
                 } else {
-                    reads.push_back({s, writer, std::string(resName), part, bytes, false});
+                    reads.push_back({s, writer, std::string(resName), part, std::string(access), bytes});
                 }
             };
 
@@ -1864,46 +2191,46 @@ void Runtime::rebuildState(Compiled::State& state) {
                 const size_t s = a.slotIndex;
                 const uint64_t bytes = argBytes(a);
                 if (a.desc.scope == Scope::Incoming && a.desc.access == AccessMode::Read) {
-                    for (size_t es : a.edgeSlotIndices) wireRead(es, false, a.resourceName, op.info.part, bytes);
+                    for (size_t es : a.edgeSlotIndices) wireRead(es, false, a.resourceName, op.info.part, bytes, "r");
                 } else if (a.desc.scope == Scope::All && a.desc.access == AccessMode::Read) {
                     for (size_t p = 0; p < a.allSlotIndices.size(); ++p) {
                         const size_t ps = a.allSlotIndices[p];
                         if (!alwaysWritten[ps]) state.slots[ps].readBeforeWrite = true;
-                        wireRead(ps, false, a.resourceName, p, bytes);
+                        wireRead(ps, false, a.resourceName, p, bytes, "r");
                     }
                 } else if (a.desc.access == AccessMode::Read) {
-                    if (a.desc.scope == Scope::Initial || !alwaysWritten[s]) state.slots[s].readBeforeWrite = true;
-                    wireRead(s, a.desc.scope == Scope::Initial, a.resourceName, op.info.part, bytes);
+                    const bool isInitial = a.desc.scope == Scope::Initial;
+                    if (isInitial || !alwaysWritten[s]) state.slots[s].readBeforeWrite = true;
+                    wireRead(s, isInitial, a.resourceName, op.info.part, bytes, isInitial ? "in" : "r");
                 } else if (a.desc.access == AccessMode::ReadWrite) {
                     if (!alwaysWritten[s]) state.slots[s].readBeforeWrite = true;
                     const std::string& srcDev = lastWriter[s] ? lastWriterDev[s] : finalWriterDev[s];
                     const bool sameDev = srcDev.empty() || srcDev == op.info.deviceId;
-                    wireRead(s, false, a.resourceName, op.info.part, bytes);
+                    wireRead(s, false, a.resourceName, op.info.part, bytes, "rw");
                     a.inPlaceEligible = opts.allowInPlace && !state.slots[s].needsInitial && sameDev;
                     if (a.inPlaceEligible) op.info.inPlaceEligible = true;
                 } else if (a.desc.access == AccessMode::Reduce) {
                     if (lastReduce[s] != ReduceOp::None && lastReduce[s] != a.desc.reduce)
                         throw Error("compile('{}'): op '{}' mixes incompatible ReduceOps on '{}'", state.name,
                                     op.info.path, a.resourceName);
-                    if (lastWriter[s]) wireRead(s, false, a.resourceName, op.info.part, bytes);
+                    if (lastWriter[s]) wireRead(s, false, a.resourceName, op.info.part, bytes, "re");
                 }
             }
 
             // 2. Регистрируем сам `run`-шаг и подключаем его рёбра и зависимости планировщика.
             const uint32_t opIdx = uint32_t(state.ops.size());
             op.info.id = opIdx;
-            state.opInfos.push_back(op.info);
             state.ops.push_back(std::move(op));
             state.schedDeps.emplace_back();
             auto& placed = state.ops[opIdx];
 
             for (const auto& r : reads) {
-                state.edges.push_back({.fromOp = r.srcOp,
-                                       .toOp = opIdx,
-                                       .resourceName = r.resName,
-                                       .part = r.part,
-                                       .bytes = r.bytes,
-                                       .crossDomain = false});
+                internalEdges.push_back({.fromOp = r.srcOp,
+                                         .toOp = opIdx,
+                                         .resourceName = r.resName,
+                                         .part = r.part,
+                                         .access = r.access,
+                                         .bytes = r.bytes});
                 addSchedDep(opIdx, r.srcOp);
                 lastReaders[r.slot].push_back(opIdx);
             }
@@ -1916,7 +2243,7 @@ void Runtime::rebuildState(Compiled::State& state) {
                         lastReaders[es].clear();
                         lastWriter[es] = opIdx;
                         lastWriterDev[es] = placed.info.deviceId;
-                        if (placed.info.every == 1) alwaysWritten[es] = true;
+                        if (placed.triggerId == UINT32_MAX) alwaysWritten[es] = true;
                     }
                 } else if (a.desc.access != AccessMode::Read) {
                     const size_t s = a.slotIndex;
@@ -1926,9 +2253,98 @@ void Runtime::rebuildState(Compiled::State& state) {
                     lastWriter[s] = opIdx;
                     lastWriterDev[s] = placed.info.deviceId;
                     lastReduce[s] = a.desc.access == AccessMode::Reduce ? a.desc.reduce : ReduceOp::None;
-                    if (placed.info.every == 1) alwaysWritten[s] = true;
+                    if (placed.triggerId == UINT32_MAX) alwaysWritten[s] = true;
                 }
             }
+        }
+
+        // Собираем метаданные триггеров (внешние входы, внешние зависимости, устройства).
+        const auto belongsToTrigger = [&](uint32_t opTid, uint32_t targetTid) {
+            for (uint32_t cur = opTid; cur != UINT32_MAX; cur = state.triggers[cur].parentTrigger)
+                if (cur == targetTid) return true;
+            return false;
+        };
+        for (size_t tid = 0; tid < state.triggers.size(); ++tid) {
+            auto& trig = state.triggers[tid];
+            std::set<size_t> writtenInside;
+            std::set<std::pair<size_t, bool>> seenInputs;
+            std::set<uint32_t> seenDeps;
+            const auto addInput = [&](size_t slotIdx, bool initial) {
+                if (!initial && writtenInside.contains(slotIdx)) return;
+                if (seenInputs.emplace(slotIdx, initial).second) {
+                    trig.inputSlots.push_back(slotIdx);
+                    trig.inputInitial.push_back(initial);
+                }
+            };
+            for (uint32_t opId = 0; opId < state.ops.size(); ++opId) {
+                const auto& op = state.ops[opId];
+                if (!belongsToTrigger(op.triggerId, uint32_t(tid))) continue;
+                if (op.triggerId == tid) trig.opIds.push_back(opId);
+                for (const uint32_t dep : state.schedDeps[opId]) {
+                    if (!belongsToTrigger(state.ops[dep].triggerId, uint32_t(tid)) && seenDeps.insert(dep).second)
+                        trig.entryDeps.push_back(dep);
+                }
+                if (op.info.kind != OpKind::Run) continue;
+                ++trig.info.ops;
+                if (trig.info.deviceId.empty())
+                    trig.info.deviceId = op.info.deviceId;
+                else if (trig.info.deviceId != op.info.deviceId)
+                    trig.info.deviceId = "mixed";
+                for (const auto& a : op.args) {
+                    if (a.desc.access == AccessMode::Read || a.desc.access == AccessMode::ReadWrite) {
+                        if (a.desc.scope == Scope::Incoming) {
+                            for (const size_t es : a.edgeSlotIndices) addInput(es, false);
+                        } else if (a.desc.scope == Scope::All) {
+                            for (const size_t ps : a.allSlotIndices) addInput(ps, false);
+                        } else {
+                            addInput(a.slotIndex, a.desc.scope == Scope::Initial);
+                        }
+                    }
+                    if (a.desc.access != AccessMode::Read) {
+                        if (a.desc.scope == Scope::Outgoing) {
+                            for (const size_t es : a.edgeSlotIndices) writtenInside.insert(es);
+                        } else {
+                            writtenInside.insert(a.slotIndex);
+                        }
+                    }
+                }
+            }
+            if (const auto pit = prevTriggerState.find({trig.info.name, trig.info.part});
+                pit != prevTriggerState.end() && pit->second.hasRun) {
+                std::vector<std::pair<SlotKey, bool>> currKeys;
+                currKeys.reserve(trig.inputSlots.size());
+                for (size_t k = 0; k < trig.inputSlots.size(); ++k)
+                    currKeys.emplace_back(state.slots[trig.inputSlots[k]].key, trig.inputInitial[k]);
+                if (currKeys == pit->second.inputKeys) {
+                    trig.hasRun = true;
+                    trig.lastInputStamps = pit->second.lastInputStamps;
+                }
+            }
+            state.triggerInfos.push_back(trig.info);
+        }
+
+        // Строим чистую проекцию регулярного шага (`opInfos`, `edges`) без триггерных операций.
+        std::vector<uint32_t> internalToPublic(state.ops.size(), UINT32_MAX);
+        for (uint32_t i = 0; i < state.ops.size(); ++i) {
+            if (state.ops[i].triggerId != UINT32_MAX) continue;
+            const uint32_t pubId = uint32_t(state.stepOpIndices.size());
+            internalToPublic[i] = pubId;
+            state.stepOpIndices.push_back(i);
+            auto info = state.ops[i].info;
+            info.id = pubId;
+            state.opInfos.push_back(std::move(info));
+        }
+        for (const auto& e : internalEdges) {
+            if (e.toOp >= internalToPublic.size() || internalToPublic[e.toOp] == UINT32_MAX) continue;
+            const uint32_t pubFrom = (e.fromOp < internalToPublic.size() && internalToPublic[e.fromOp] != UINT32_MAX)
+                                         ? internalToPublic[e.fromOp]
+                                         : UINT32_MAX;
+            state.edges.push_back({.fromOp = pubFrom,
+                                   .toOp = internalToPublic[e.toOp],
+                                   .resourceName = e.resourceName,
+                                   .part = e.part,
+                                   .access = e.access,
+                                   .bytes = e.bytes});
         }
 
         // Вычисляем `feedsGpu` снизу вверх для приоритетного запуска GPU-веток.
@@ -1952,6 +2368,8 @@ void Runtime::rebuildState(Compiled::State& state) {
         });
         state.needInitialTimings = true;
         state.lastGpuTimingAt = {};
+        state.lastIdleTrimAt = {};
+        (void)state.collectOpRows();
         partRows = state.collectPartRows(parts);
     }
 
@@ -1959,6 +2377,7 @@ void Runtime::rebuildState(Compiled::State& state) {
         publishProgramSnapshot({.id = state.programId,
                                 .name = state.name,
                                 .parts = parts,
+                                .activeParts = activeParts,
                                 .explicitPlacement = state.explicitPlacement,
                                 .stepCount = state.stepCount,
                                 .inPlaceReuses = state.inPlaceReuses,
@@ -1966,6 +2385,7 @@ void Runtime::rebuildState(Compiled::State& state) {
                                 .crossDomainCopies = state.crossDomainCopies,
                                 .stages = state.stageSupport,
                                 .ops = state.opInfos,
+                                .triggers = state.triggerInfos,
                                 .edges = state.edges,
                                 .partRows = std::move(partRows),
                                 .data = state.collectDataInfo()});

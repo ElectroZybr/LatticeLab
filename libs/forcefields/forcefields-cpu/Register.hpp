@@ -6,6 +6,9 @@
 
 namespace ForceFields::Cpu {
 
-inline void registerKernels(Compute::KernelRegistry& registry) { registry.registerImpl<Pairs>("scalar", pairsScalar); }
+inline void registerKernels(Compute::KernelRegistry& registry) {
+    registry.registerImpl<MixLj>("scalar", mixLjScalar, Compute::CpuCaps::None, Compute::CpuExecMode::Part);
+    registry.registerImpl<LennardJones>("scalar", pairsScalar);
+}
 
 } // namespace ForceFields::Cpu

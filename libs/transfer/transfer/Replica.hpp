@@ -33,6 +33,7 @@ public:
     Completion available() const;
     PoolStats poolStats() const;
     void setLimits(PoolLimits limits);
+    void releaseIdle();
 
     DatasetId dataset() const override { return dataset_; }
     std::optional<Snapshot> latest() const override;

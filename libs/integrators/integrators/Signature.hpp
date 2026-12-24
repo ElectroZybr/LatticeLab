@@ -32,4 +32,7 @@ struct KdkKickDrift {
 /// KDK, вторая половина: полтолчка in-place по новым силам.
 struct KdkKick { using Signature = void(Vel&, const Force&, const InvMass&, const StepParams&); };
 
+/// Заполнение поатомного поля `InvMass` из справочника масс типов частиц `ElementMass`.
+struct SyncInvMass { using Signature = void(const DataId&, const ElementMass&, Compute::Write<InvMass>); };
+
 } // namespace Integrators

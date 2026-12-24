@@ -9,6 +9,7 @@
 
 #include <boundaries-cpu/Register.hpp>
 #include <boundaries/WallLaws.hpp>
+#include <classicmd/AtomData.hpp>
 #include <classicmd/Atoms.hpp>
 #include <classicmd/FillRegion.hpp>
 #include <compute-cpu/Executor.hpp>
@@ -37,19 +38,25 @@ struct LiveWorld : Lattice::Fixture {
 
     explicit LiveWorld(size_t count, bool runLoop)
         : events(std::make_shared<Machine::Events>()), cpu({}, Transfer::DomainId{1}, events, true),
-          atoms({.parts = Parts, .capacity = (count + Parts - 1) / Parts}), domain(Geometry::Shape::sphere(1.5f)),
-          laws(domain), integrator(ForceFields::Pairs::StableStep),
+          atoms({.parts = Parts, .capacity = (count + Parts - 1) / Parts}), atomData(cpu.memory()),
+          domain(Geometry::Shape::sphere(15.0f)), laws(domain), integrator(ForceFields::LennardJones::StableStep),
           particles(atoms.parts(), {atoms.parts().id<Pos>(), atoms.parts().id<ClassicMD::DataId>()}) {
         Compute::Cpu::addDevice(runtime, "cpu0", cpu);
         Integrators::Cpu::registerKernels(runtime);
         Boundaries::Cpu::registerKernels(runtime);
         ForceFields::Cpu::registerKernels(runtime);
-        ClassicMD::fillRegion(atoms, cpu.memory(), domain, count, 0.05f, 1.0f, 0.2f);
-        Compute::Flow interactions("interactions");
-        interactions.add(laws.flow()).add(lj.flow());
-        auto flow = integrator.buildStep(interactions);
-        flow.bind(atoms.parts()).publish(particles);
-        compiled = runtime.compile("step", flow);
+        const size_t z = atomData.addRow("Z");
+        atomData.set(z, &ClassicMD::AtomData::Entry::mass, 1.0f);
+        atomData.set(z, &ClassicMD::AtomData::Entry::ljA0, 2.0f);
+        atomData.set(z, &ClassicMD::AtomData::Entry::ljEps, 1.0f);
+        ClassicMD::fillRegion(atoms, cpu.memory(), domain, count, 0.5f, 1.0f, 2.0f);
+        Compute::Function interactions("interactions");
+        interactions.add(laws.function()).add(lj.function());
+        Compute::Function stepFn;
+        stepFn.whenChanged(Compute::fn<Integrators::SyncInvMass>("sync_mass"));
+        stepFn.add(integrator.buildStep(interactions));
+        stepFn.bind(atomData.table()).bind(atoms.parts()).publish(particles);
+        compiled = runtime.compile("step", stepFn);
         binaryOut.resize(WindowRows * 11 * sizeof(float));
         if (runLoop) {
             thread = std::thread([this] {
@@ -68,6 +75,7 @@ struct LiveWorld : Lattice::Fixture {
         }
         compiled.close();
         particles.close();
+        atomData.table().close();
         atoms.parts().close();
         runtime.clearDevices();
     }
@@ -111,6 +119,7 @@ struct LiveWorld : Lattice::Fixture {
     std::shared_ptr<Machine::Events> events;
     Machine::CpuDevice cpu;
     ClassicMD::Atoms atoms;
+    ClassicMD::AtomData atomData;
     Boundaries::Domain domain;
     Boundaries::WallLaws laws;
     Integrators::Verlet integrator;

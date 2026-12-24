@@ -17,13 +17,13 @@ C++, без runtime `Lattice` и зависимости от `Parallel`.
 
 | Цель | Содержимое |
 | --- | --- |
-| `ForceFields` (`forcefields/`) | `LennardJones.hpp` (16-байтная WGSL-совместимая структура: ε, σ, радиус обрезки; сила и энергия пары, энергия сдвинута к нулю на обрезке), `Signature.hpp` (`Pairs`: `const Compute::All<Pos>&`, `Compute::Sum<Force>`, `const Boundaries::SpaceBox&`, `const LennardJones&`), `Pairs.hpp` (`LennardJonesForce : Compute::FlowSourceAPI` без бэкендов) |
-| `ForceFields.cpu` (`forcefields-cpu/`) | `Pairs.{hpp,cpp}` (`addPairForces`, `pairsScalar`), `Register.hpp` (`ForceFields::Cpu::registerKernels`, без зависимости от WGPU) |
-| `ForceFields.wgpu` (`forcefields-wgpu/`) | `Pairs.hpp` (`kPairsShader`, `pairs`), `Register.hpp` (`ForceFields::Wgpu::registerKernels`) |
+| `ForceFields` (`forcefields/`) | `LennardJones.hpp` (`LjParams`, `LjConfig`, `LjPair` по правилу Лоренца — Бертло, `LjMixTable = Data::Tensor<LjPair, 2>` на `kMaxLjSpecies = 128`), `Signature.hpp` (`MixLj`, `LennardJones`: `All<Pos>`, `All<DataId>`, `Sum<Force>`, `SpaceBox`, `LjMixTable`), `Pairs.hpp` (`LennardJonesForce : Compute::FunctionSourceAPI` с `whenChanged(MixLj)` и одноэкземплярной `LjMixTable`) |
+| `ForceFields.cpu` (`forcefields-cpu/`) | `Pairs.{hpp,cpp}` (`addPairForces`, `mixLjScalar`, `pairsScalar`), `Register.hpp` (`ForceFields::Cpu::registerKernels`, без зависимости от WGPU) |
+| `ForceFields.wgpu` (`forcefields-wgpu/`) | `Pairs.hpp` (`kMixLjShader`, `kPairsShader`, `mixLj`, `pairs`), `Register.hpp` (`ForceFields::Wgpu::registerKernels`) |
 
 Сетка соседей по `Space` придёт другой реализацией той же работы
-([план](../../docs/ru/plans/Simulation.md#границы-симуляции)). В `ClassicMD` операция `Pairs` —
-стадия `interactions/lj`.
+([план](../../docs/ru/plans/Simulation.md#границы-симуляции)). В `ClassicMD` операция `LennardJones` —
+стадия `lj`.
 
 ```sh
 xmake build -y ForceFields.tests ForceFields.bench && xmake run ForceFields.tests

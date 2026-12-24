@@ -60,7 +60,7 @@ struct PubVal { using type = float; };
 
 TEST(ComputePkg_heftMultiProgramLoadBalancing, Lattice::Fixture) {
     const std::vector<std::string> devices{"cpu0", "gpu0"};
-    Compute::PlacementTable placement{devices, {{"*", "*", "cpu0", "*"}}};
+    Compute::Placement placement{devices, "cpu0"};
 
     Compute::HeftProgramState heavy;
     Compute::HeftProgramState light;
@@ -71,7 +71,7 @@ TEST(ComputePkg_heftMultiProgramLoadBalancing, Lattice::Fixture) {
 
     auto runStep = [&](Compute::HeftProgramState& st, uint64_t id, const std::string& name, uint64_t step, double cpuUs,
                        double gpuUs) {
-        const auto curDev = Compute::resolvePlacement(placement.rules(), "compute", 0, "cpu0", name);
+        const auto curDev = placement.resolve(name, "compute", 0, "cpu0");
         const double us = (curDev == "gpu0") ? gpuUs : cpuUs;
         auto snap = makeSnapshot(id, name, step, stages,
                                  {{.id = 0, .path = "compute", .stageName = "compute", .deviceId = curDev, .part = 0}},
@@ -94,9 +94,8 @@ TEST(ComputePkg_heftMultiProgramLoadBalancing, Lattice::Fixture) {
     }
 
     REQUIRE(heavy.phase() == "active" && light.phase() == "active");
-    REQUIRE(Compute::resolvePlacement(placement.rules(), "compute", 0, "cpu0", "heavy") == "gpu0",
-            "heavier program gets gpu0");
-    REQUIRE(Compute::resolvePlacement(placement.rules(), "compute", 0, "cpu0", "light") == "cpu0",
+    REQUIRE(placement.resolve("heavy", "compute", 0, "cpu0") == "gpu0", "heavier program gets gpu0");
+    REQUIRE(placement.resolve("light", "compute", 0, "cpu0") == "cpu0",
             "lighter program offloads to cpu0 when gpu0 is loaded by heavier program");
     REQUIRE(heavy.costSnapshot().size() == 2 && light.costSnapshot().size() == 2,
             "cost model captures cpu0 and gpu0 samples for both programs");
@@ -104,7 +103,7 @@ TEST(ComputePkg_heftMultiProgramLoadBalancing, Lattice::Fixture) {
 
 TEST(ComputePkg_heftUsesTopologyTransferCosts, Lattice::Fixture) {
     const std::vector<std::string> devices{"cpu0", "gpu0"};
-    Compute::PlacementTable placement{devices, {{"*", "*", "cpu0", "*"}}};
+    Compute::Placement placement{devices, "cpu0"};
     MockTopology topo;
     topo.fixedLatencyUs = 500.0;
 
@@ -123,7 +122,7 @@ TEST(ComputePkg_heftUsesTopologyTransferCosts, Lattice::Fixture) {
     };
 
     for (uint64_t step = 1; step <= 8; ++step) {
-        const auto compDev = Compute::resolvePlacement(placement.rules(), "compute", 0, "cpu0", "prog");
+        const auto compDev = placement.resolve("prog", "compute", 0, "cpu0");
         const double compUs = (compDev == "gpu0") ? 15.0 : 20.0;
         auto snap = makeSnapshot(1, "prog", step, stages,
                                  {{.id = 0, .path = "prepare", .stageName = "prepare", .deviceId = "cpu0", .part = 0},
@@ -133,7 +132,7 @@ TEST(ComputePkg_heftUsesTopologyTransferCosts, Lattice::Fixture) {
     }
 
     REQUIRE(st.phase() == "active");
-    REQUIRE(Compute::resolvePlacement(placement.rules(), "compute", 0, "cpu0", "prog") == "cpu0",
+    REQUIRE(placement.resolve("prog", "compute", 0, "cpu0") == "cpu0",
             "HEFT reads TopologyAPI link cost and avoids expensive copy to gpu0");
     bool sawCpu = false, sawGpu = false;
     for (const auto& s : st.costSnapshot()) {
@@ -167,10 +166,10 @@ TEST(ComputePkg_serviceRunsMultipleProgramsLockFree, Lattice::Fixture) {
 
     Data::Uniform<NoopParam> bufA{{.v = 1.0f}};
     Data::Uniform<NoopParam> bufB{{.v = 2.0f}};
-    Compute::Flow flowA("noopA");
-    flowA.add(noopFn).bind(bufA);
-    Compute::Flow flowB("noopB");
-    flowB.add(noopFn).bind(bufB);
+    Compute::Function fnA("noopA");
+    fnA.add(noopFn).bind(bufA);
+    Compute::Function fnB("noopB");
+    fnB.add(noopFn).bind(bufB);
 
     Data::Table pubA{{.parts = 1, .capacity = 4}};
     const auto fieldA = pubA.add<PubVal>();
@@ -181,10 +180,10 @@ TEST(ComputePkg_serviceRunsMultipleProgramsLockFree, Lattice::Fixture) {
     }
     Data::Publication pub{pubA, {fieldA}};
     pub.publish();
-    flowA.publish(pub);
+    fnA.publish(pub);
 
-    auto progA = manager.createProgram("progA", flowA);
-    auto progB = manager.createProgram("progB", flowB);
+    auto progA = manager.createProgram("progA", fnA);
+    auto progB = manager.createProgram("progB", fnB);
 
     bufA.set({.v = 7.0f});
     for (int i = 0; i < 5; ++i) progA.step();
@@ -240,19 +239,25 @@ TEST(ComputePkg_loadsWithNodesAndSyncsDevices, Lattice::Fixture) {
     REQUIRE(mounted.get() != nullptr, "Compute::ComputeAPI is mounted via Context");
 
     ExportsView exports{nodes};
-    for (const auto* tbl : {"devices", "kernels", "placement"}) {
+    for (const auto* tbl : {"devices", "kernels"}) {
         const auto id = exports.find(computeBranch, tbl);
         REQUIRE(id != InvalidExportId && exports.kind(id) == ExportKind::Table);
     }
-    REQUIRE(exports.table(exports.find(computeBranch, "kernels"))->findColumn("function").has_value(),
-            "kernels table exposes 'function' column");
+    REQUIRE(exports.find(computeBranch, "placement") == InvalidExportId,
+            "string-DSL placement table was replaced by default_device and per-program graph placement");
+    const auto kernelsTbl = exports.table(exports.find(computeBranch, "kernels"));
+    REQUIRE(kernelsTbl->findColumn("module").has_value() && kernelsTbl->findColumn("function").has_value() &&
+                kernelsTbl->findColumn("backend").has_value() && kernelsTbl->findColumn("variant").has_value() &&
+                !kernelsTbl->findColumn("priority").has_value(),
+            "kernels table exposes module, function, backend, variant without priority");
     REQUIRE(exports.find(computeBranch, "programs") == InvalidExportId,
             "Compute root does not duplicate per-program Program child nodes");
     REQUIRE(exports.find(computeBranch, "model") == InvalidExportId, "model lives on HEFT policy, not Compute root");
     REQUIRE(exports.find(policySlot, "model") == InvalidExportId, "Manual policy does not expose empty model table");
     REQUIRE(exports.table(exports.find(computeBranch, "devices"))->rows() >= 1, "Compute exposes connected devices");
-    const auto placementId = exports.find(computeBranch, "placement");
-    REQUIRE(exports.table(placementId)->rows() == 1, "Compute seeds default placement rule");
+    const auto defaultDevId = exports.find(computeBranch, "default_device");
+    REQUIRE(defaultDevId != InvalidExportId && nodes.exports.value<std::string>(defaultDevId) == "cpu0",
+            "Compute exposes default_device seeded with host CPU");
     REQUIRE(exports.find(computeBranch, "programs_count") != InvalidExportId);
     const auto timingsId = exports.find(computeBranch, "timings");
     REQUIRE(timingsId != InvalidExportId && nodes.exports.set(timingsId, Value{true}));
@@ -279,7 +284,7 @@ TEST(ComputePkg_loadsWithNodesAndSyncsDevices, Lattice::Fixture) {
                 nodes.exports.value<int64_t>(exports.find(computeBranch, "programs_count")) == 1,
             "createProgram spawns Compute/Sim1.step immediately");
     REQUIRE(nodes.exports.value<std::string>(exports.find(progNode, "phase")) == "pending");
-    prog.update(Compute::Flow{});
+    prog.update(Compute::Function{});
     nodes.ops.maintain();
     REQUIRE(findChild("Sim1.step") == progNode, "update() preserves the exact same Program node without flapping");
     prog.close();

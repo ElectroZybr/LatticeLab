@@ -8,7 +8,7 @@
 
 namespace {
 
-using ForceFields::LennardJones;
+using ForceFields::LjParams;
 
 struct Set {
     std::vector<float> x, y, z, fx, fy, fz;
@@ -18,7 +18,7 @@ struct Set {
 };
 
 TEST(ForceFields_lennardJonesForceIsMinusTheSlope, Lattice::Fixture) {
-    const LennardJones lj{.epsilon = 1.5f, .sigma = 0.3f, .cutoff = 0.9f};
+    const LjParams lj{.epsilon = 1.5f, .sigma = 0.3f, .cutoff = 0.9f};
     for (const float r : {0.28f, 0.33f, 0.45f, 0.7f}) {
         const float h = 1e-3f * r;
         const float slope = (lj.pair((r + h) * (r + h)).energy - lj.pair((r - h) * (r - h)).energy) / (2.0f * h);
@@ -33,7 +33,7 @@ TEST(ForceFields_lennardJonesForceIsMinusTheSlope, Lattice::Fixture) {
 }
 
 TEST(ForceFields_pairsPushEqualAndOpposite, Lattice::Fixture) {
-    const LennardJones lj{.sigma = 0.2f, .cutoff = 0.6f};
+    const LjParams lj{.sigma = 0.2f, .cutoff = 0.6f};
     const Geometry::Space space{glm::vec3(0.0f), glm::vec3(2.0f)};
     Set set(300);
     std::mt19937 random(3);
@@ -64,7 +64,7 @@ TEST(ForceFields_pairsPushEqualAndOpposite, Lattice::Fixture) {
 }
 
 TEST(ForceFields_periodicPairsMeetAcrossTheBox, Lattice::Fixture) {
-    const LennardJones lj{.sigma = 0.2f, .cutoff = 0.6f};
+    const LjParams lj{.sigma = 0.2f, .cutoff = 0.6f};
     Set set(2);
     set.x = {0.05f, 1.95f};
     ForceFields::Cpu::addPairForces(lj, {glm::vec3(0.0f), glm::vec3(2.0f), glm::bvec3(true, false, false)},

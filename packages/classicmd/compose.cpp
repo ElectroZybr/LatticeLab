@@ -65,7 +65,10 @@ auto composeIntegrator(Lattice::NodeBuild& slot) {
 void composeSpace(Lattice::NodeBuild& root, Boundaries::Domain*& outSpace, ClassicMD::Simulation* sim,
                   std::weak_ptr<int> simAlive) {
     auto spaceBranch = root.branch("space");
-    auto space = spaceBranch.construct<Boundaries::Domain, Geometry::ShapeSourceAPI>().share();
+    auto space = spaceBranch
+                     .construct<Boundaries::Domain, Geometry::ShapeSourceAPI>(*Geometry::parseShape("cube(100)"),
+                                                                              std::string("cube(100)"))
+                     .share();
     outSpace = space.get();
     space.param("shape", &Boundaries::Domain::shape)
         .setter([sim, simAlive](Boundaries::Domain& self, const std::string& text) -> Lattice::ParamResult {
@@ -78,7 +81,7 @@ void composeSpace(Lattice::NodeBuild& root, Boundaries::Domain*& outSpace, Class
             return {};
         });
 
-    auto laws = spaceBranch.emplace<Boundaries::WallLaws, Compute::FlowSourceAPI>("laws", space);
+    auto laws = spaceBranch.emplace<Boundaries::WallLaws, Compute::FunctionSourceAPI>("laws", space);
     laws.onRetire([sim, simAlive](Boundaries::WallLaws&) {
         if (!simAlive.expired()) sim->clearProgram();
     });
@@ -121,28 +124,16 @@ void composeSpace(Lattice::NodeBuild& root, Boundaries::Domain*& outSpace, Class
 
 void composeForcesAndIntegrator(Lattice::NodeBuild& root, ClassicMD::Simulation* sim, std::weak_ptr<int> simAlive) {
     auto interactions = root.branch("interactions");
-    auto lj = interactions.emplace<ForceFields::LennardJonesForce, Compute::FlowSourceAPI>("lj");
+    auto lj = interactions.emplace<ForceFields::LennardJonesForce, Compute::FunctionSourceAPI>("lj");
     lj.onRetire([sim, simAlive = std::move(simAlive)](ForceFields::LennardJonesForce&) {
         if (!simAlive.expired()) sim->clearProgram();
     });
-    lj.param("epsilon", &ForceFields::LennardJonesForce::epsilon)
+    lj.param("cutoff_ratio", &ForceFields::LennardJonesForce::cutoffRatio)
         .setter([](ForceFields::LennardJonesForce& self, float v) -> Lattice::ParamResult {
-            self.setEpsilon(v);
+            self.setCutoffRatio(v);
             return {};
         })
-        .range(0.0f, 1e3f);
-    lj.param("sigma", &ForceFields::LennardJonesForce::sigma)
-        .setter([](ForceFields::LennardJonesForce& self, float v) -> Lattice::ParamResult {
-            self.setSigma(v);
-            return {};
-        })
-        .range(1e-3f, 10.0f);
-    lj.param("cutoff", &ForceFields::LennardJonesForce::cutoff)
-        .setter([](ForceFields::LennardJonesForce& self, float v) -> Lattice::ParamResult {
-            self.setCutoff(v);
-            return {};
-        })
-        .range(1e-3f, 30.0f);
+        .range(1.0f, 10.0f);
     root.addSlot<ParticleDynamics::IntegratorAPI>("integrator");
 }
 
@@ -174,7 +165,7 @@ extern "C" void compose(Lattice::NodeBuild root) {
                    .share();
     Boundaries::Domain* space = nullptr;
     composeSpace(root, space, sim.get(), sim->aliveToken());
-    ClassicMD::fillRegion(*atoms, host->memory(), *space, AtomCount, 0.05f, 1.0f, 0.2f, 1, /*activeParts=*/1);
+    ClassicMD::fillRegion(*atoms, host->memory(), *space, AtomCount, 0.5f, 1.0f, 2.0f, 1, /*activeParts=*/1);
     sim->publication().publish();
     composeForcesAndIntegrator(root, sim.get(), sim->aliveToken());
     sim.service(&ClassicMD::Simulation::run, &ClassicMD::Simulation::requestStop);
@@ -184,17 +175,24 @@ extern "C" void compose(Lattice::NodeBuild root) {
     sim.param("sim_time", &ClassicMD::Simulation::simTime).watch(sim->revision);
     using Entry = ClassicMD::AtomData::Entry;
     auto writeCol = []<class V>(V Entry::* member) {
-        return [member](ClassicMD::Simulation& self, size_t row, const V& v) { self.atomData().set(row, member, v); };
+        return [member](ClassicMD::Simulation& self, size_t row, const V& v) {
+            self.editAtomData([&](ClassicMD::AtomData& d) { d.set(row, member, v); });
+        };
     };
     sim.table("AtomData", [](const ClassicMD::Simulation& self) -> const auto& { return self.atomData().entries(); })
         .stamp([](const ClassicMD::Simulation& self) { return self.atomData().stamp(); })
-        .resize([](ClassicMD::Simulation& self, size_t n) { self.atomData().resize(n); })
+        .resize([](ClassicMD::Simulation& self, size_t n) {
+            self.editAtomData([n](ClassicMD::AtomData& d) { d.resize(n); });
+        })
         .findRow([](const ClassicMD::Simulation& self, std::string_view k) { return self.atomData().findRow(k); })
-        .column(
-            "Element", &Entry::element,
-            [](ClassicMD::Simulation& self, size_t row, const std::string& v) { self.atomData().setElement(row, v); })
+        .column("Element", &Entry::element,
+                [](ClassicMD::Simulation& self, size_t row, const std::string& v) {
+                    self.editAtomData([&](ClassicMD::AtomData& d) { d.setElement(row, v); });
+                })
         .column("Mass", &Entry::mass, writeCol(&Entry::mass))
         .column("Valence", &Entry::valence, writeCol(&Entry::valence))
+        .column("ljA0", &Entry::ljA0, writeCol(&Entry::ljA0))
+        .column("ljEps", &Entry::ljEps, writeCol(&Entry::ljEps))
         .column("Color", &Entry::color, writeCol(&Entry::color))
         .column("Radius", &Entry::radius, writeCol(&Entry::radius));
     sim.action("run",
@@ -213,5 +211,5 @@ extern "C" void configure(Lattice::NodeConfigure root) {
         sim->clearProgram();
         return;
     }
-    sim->configure(integrators.front(), &atomsList.front()->parts(), root.collect<Compute::FlowSourceAPI>());
+    sim->configure(integrators.front(), &atomsList.front()->parts(), root.collect<Compute::FunctionSourceAPI>());
 }

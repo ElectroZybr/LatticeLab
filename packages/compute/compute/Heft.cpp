@@ -35,13 +35,13 @@ std::vector<std::string> probingDevices(const ProgramSnapshot& prog, std::span<c
     return out;
 }
 
-std::vector<PlacementRule> probeRulesForDevice(const ProgramSnapshot& prog, std::string_view probeDev) {
-    std::vector<PlacementRule> rules{{"*", "*", std::string(probeDev), prog.name}};
+void applyProbeDevice(const ProgramSnapshot& prog, std::string_view probeDev, Placement& placement) {
+    std::map<std::pair<std::string, size_t>, std::string> overrides;
     for (const auto& st : prog.stages) {
-        if (std::ranges::find(st.devices, probeDev) != st.devices.end()) continue;
-        if (!st.devices.empty()) rules.push_back({st.name, "*", st.devices.front(), prog.name});
+        if (std::ranges::find(st.devices, probeDev) != st.devices.end() || st.devices.empty()) continue;
+        for (size_t p = 0; p < std::max<size_t>(1, prog.parts); ++p) overrides[{st.name, p}] = st.devices.front();
     }
-    return rules;
+    (void)placement.setProgramAssignment(prog.name, std::string(probeDev), std::move(overrides));
 }
 
 std::vector<std::string> commonDevices(const ProgramSnapshot& prog, std::span<const std::string> devices) {
@@ -64,48 +64,6 @@ bool stageSupports(const ProgramSnapshot& prog, std::string_view stageName, std:
         if (st.name == stageName) return std::ranges::find(st.devices, device) != st.devices.end();
     }
     return false;
-}
-
-std::string partSpec(std::span<const size_t> parts) {
-    if (parts.empty()) return "*";
-    if (parts.size() == 1) return std::to_string(parts.front());
-    return std::to_string(parts.front()) + ".." + std::to_string(parts.back());
-}
-
-std::vector<PlacementRule> compactRules(std::string_view program,
-                                        const std::map<std::string, std::map<size_t, std::string>>& byStage) {
-    // Pick the most frequent device as the program-wide default.
-    std::map<std::string, size_t> counts;
-    for (const auto& [_, partMap] : byStage)
-        for (const auto& [__, dev] : partMap) ++counts[dev];
-    std::string baseDev = "cpu0";
-    size_t bestCount = 0;
-    for (const auto& [dev, count] : counts) {
-        if (count > bestCount) {
-            bestCount = count;
-            baseDev = dev;
-        }
-    }
-
-    std::vector<PlacementRule> rules{{"*", "*", baseDev, std::string(program)}};
-    for (const auto& [stage, partMap] : byStage) {
-        std::map<std::string, std::vector<size_t>> devParts;
-        for (const auto& [part, dev] : partMap) {
-            if (dev != baseDev) devParts[dev].push_back(part);
-        }
-        for (auto& [dev, parts] : devParts) {
-            std::ranges::sort(parts);
-            size_t begin = 0;
-            while (begin < parts.size()) {
-                size_t end = begin;
-                while (end + 1 < parts.size() && parts[end + 1] == parts[end] + 1) ++end;
-                rules.push_back(
-                    {stage, partSpec(std::span{parts}.subspan(begin, end - begin + 1)), dev, std::string(program)});
-                begin = end + 1;
-            }
-        }
-    }
-    return rules;
 }
 
 double findSlot(const std::vector<std::pair<double, double>>& busy, double ready, double dur) {
@@ -288,7 +246,7 @@ double HeftProgramState::stageEstimate(std::string_view stage, std::string_view 
 HeftProgramState::Candidate HeftProgramState::evaluateUniform(const ProgramSnapshot& prog,
                                                               std::string_view device) const {
     Candidate cand;
-    cand.rules = {{"*", "*", std::string(device), prog.name}};
+    cand.baseDevice = std::string(device);
     double total = 0.0;
     for (const auto& op : prog.ops) {
         const size_t rows = op.part < prog.partRows.size() ? prog.partRows[op.part] : 1;
@@ -301,8 +259,10 @@ HeftProgramState::Candidate HeftProgramState::evaluateUniform(const ProgramSnaps
     return cand;
 }
 
-HeftProgramState::Candidate HeftProgramState::evaluateCurrent(const ProgramSnapshot& prog,
-                                                              std::span<const PlacementRule> rules) const {
+HeftProgramState::Candidate HeftProgramState::evaluateSchedule(
+    const ProgramSnapshot& prog,
+    const std::function<std::string(std::string_view stage, size_t part, std::string_view fallback)>& resolveDev)
+    const {
     const size_t n = prog.ops.size();
     std::vector<std::vector<std::pair<uint32_t, uint64_t>>> pred(n);
     for (const auto& e : prog.edges) {
@@ -318,7 +278,7 @@ HeftProgramState::Candidate HeftProgramState::evaluateCurrent(const ProgramSnaps
     for (size_t i = 0; i < n; ++i) {
         const auto& op = prog.ops[i];
         const std::string fallback = op.deviceId.empty() ? std::string("cpu0") : op.deviceId;
-        const std::string dev = resolvePlacement(rules, op.stageName, op.part, fallback, prog.name);
+        const std::string dev = resolveDev(op.stageName, op.part, fallback);
         assigned[i] = dev;
         double ready = 0.0;
         for (const auto& [p, bytes] : pred[i])
@@ -336,7 +296,14 @@ HeftProgramState::Candidate HeftProgramState::evaluateCurrent(const ProgramSnaps
         const double ext = externalLoadUs_.contains(dev) ? externalLoadUs_.at(dev) : 0.0;
         maxWithExt = std::max(maxWithExt, l + ext);
     }
-    return {.rules = {}, .makespanUs = makespan, .scoreUs = maxWithExt, .deviceLoadUs = std::move(load)};
+    return {.makespanUs = makespan, .scoreUs = maxWithExt, .deviceLoadUs = std::move(load)};
+}
+
+HeftProgramState::Candidate HeftProgramState::evaluateCurrent(const ProgramSnapshot& prog,
+                                                              const Placement& placement) const {
+    return evaluateSchedule(prog, [&](std::string_view stage, size_t part, std::string_view fallback) {
+        return placement.resolve(prog.name, stage, part, fallback);
+    });
 }
 
 std::vector<double> computeUpwardRanks(const ProgramSnapshot& prog, std::span<const std::string> devices,
@@ -437,28 +404,44 @@ HeftProgramState::Candidate HeftProgramState::evaluateHeft(const ProgramSnapshot
         makespan = std::max(makespan, bestFinish);
     }
 
-    // Recompute standalone makespan (excluding externalLoad offsets) for reporting.
-    std::map<std::string, std::map<size_t, std::string>> byStage;
-    for (size_t i = 0; i < n; ++i) byStage[prog.ops[i].stageName][prog.ops[i].part] = assigned[i];
+    // Pick the most frequent device as the program-wide default, keeping only differing ops as overrides.
+    std::map<std::string, size_t> counts;
+    for (const auto& dev : assigned)
+        if (!dev.empty()) ++counts[dev];
     Candidate cand;
-    cand.rules = compactRules(prog.name, byStage);
-    cand.makespanUs = evaluateCurrent(prog, cand.rules).makespanUs;
+    cand.baseDevice = devices.front();
+    size_t bestCount = 0;
+    for (const auto& [dev, count] : counts) {
+        if (count > bestCount) {
+            bestCount = count;
+            cand.baseDevice = dev;
+        }
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (!assigned[i].empty() && assigned[i] != cand.baseDevice)
+            cand.opDevices[{prog.ops[i].stageName, prog.ops[i].part}] = assigned[i];
+    }
+    cand.makespanUs =
+        evaluateSchedule(prog, [&](std::string_view stage, size_t part, std::string_view) {
+            if (const auto it = cand.opDevices.find({std::string(stage), part}); it != cand.opDevices.end())
+                return it->second;
+            return cand.baseDevice;
+        }).makespanUs;
     cand.scoreUs = makespan;
     cand.deviceLoadUs = std::move(load);
     return cand;
 }
 
 void HeftProgramState::applyPlan(const ProgramSnapshot& prog, std::span<const std::string> devices,
-                                 PlacementTable& placement) {
+                                 Placement& placement) {
     Candidate best = evaluateHeft(prog, devices);
     for (const auto& dev : commonDevices(prog, devices)) {
         auto u = evaluateUniform(prog, dev);
-        if (best.rules.empty() || u.scoreUs < best.scoreUs) best = std::move(u);
+        if (best.baseDevice.empty() || u.scoreUs < best.scoreUs) best = std::move(u);
     }
-    if (best.rules.empty()) return;
+    if (best.baseDevice.empty()) return;
 
-    const auto currentRules = placement.rules();
-    const auto cur = evaluateCurrent(prog, currentRules);
+    const auto cur = evaluateCurrent(prog, placement);
     const bool improve = !hasAppliedPlan_ || forceReplan_ ||
                          (cur.scoreUs > 0.0 && (cur.scoreUs - best.scoreUs) > hysteresis * cur.scoreUs);
     forceReplan_ = false;
@@ -467,7 +450,7 @@ void HeftProgramState::applyPlan(const ProgramSnapshot& prog, std::span<const st
     wantsFresh_ = false;
 
     if (improve) {
-        if (placement.replaceProgramRules(prog.name, best.rules) && hasAppliedPlan_) ++replans_;
+        if (placement.setProgramAssignment(prog.name, best.baseDevice, best.opDevices) && hasAppliedPlan_) ++replans_;
         hasAppliedPlan_ = true;
         predictedUs_ = best.makespanUs;
         deviceLoadUs_ = std::move(best.deviceLoadUs);
@@ -478,7 +461,7 @@ void HeftProgramState::applyPlan(const ProgramSnapshot& prog, std::span<const st
 }
 
 void HeftProgramState::observe(const ProgramSnapshot& rawProg, std::span<const std::string> devices,
-                               PlacementTable& placement) {
+                               Placement& placement) {
     const ProgramSnapshot prog = computeOnlySnapshot(rawProg);
     if (devices.empty() || prog.ops.empty()) return;
     if (devices.size() != lastDevices_.size() || !std::equal(devices.begin(), devices.end(), lastDevices_.begin())) {
@@ -510,7 +493,7 @@ void HeftProgramState::observe(const ProgramSnapshot& rawProg, std::span<const s
             probingIndex_ = 0;
             probeSamples_ = 0;
             skipNextSample_ = true;
-            placement.replaceProgramRules(prog.name, probeRulesForDevice(prog, probeDevs[0]));
+            applyProbeDevice(prog, probeDevs[0], placement);
             return;
         }
         if (!newStep) return;
@@ -534,7 +517,7 @@ void HeftProgramState::observe(const ProgramSnapshot& rawProg, std::span<const s
                 probingIndex_ = next;
                 probeSamples_ = 0;
                 skipNextSample_ = true;
-                placement.replaceProgramRules(prog.name, probeRulesForDevice(prog, probeDevs[next]));
+                applyProbeDevice(prog, probeDevs[next], placement);
             } else {
                 probingIndex_.reset();
                 applyPlan(prog, devices, placement);
@@ -557,9 +540,64 @@ void HeftProgramState::observe(const ProgramSnapshot& rawProg, std::span<const s
 }
 
 void HeftProgramState::replanIfReady(const ProgramSnapshot& rawProg, std::span<const std::string> devices,
-                                     PlacementTable& placement) {
+                                     Placement& placement) {
     const ProgramSnapshot prog = computeOnlySnapshot(rawProg);
     if (phase_ == "active" && !devices.empty() && !prog.ops.empty()) applyPlan(prog, devices, placement);
+}
+
+ProgramSchedule scheduleProgram(const ProgramSnapshot& prog, const CostModel& model,
+                                const TransferCostFn& transferCost) {
+    const size_t n = prog.ops.size();
+    ProgramSchedule out;
+    if (n == 0) return out;
+    out.spans.resize(n);
+
+    std::vector<std::vector<uint32_t>> pred(n);
+    std::vector<uint64_t> copyBytes(n, 0);
+    for (const auto& e : prog.edges) {
+        if (e.toOp < n && prog.ops[e.toOp].kind == OpKind::Copy)
+            copyBytes[e.toOp] = std::max(copyBytes[e.toOp], e.bytes);
+        if (e.fromOp != UINT32_MAX && e.fromOp < n && e.toOp < n && e.fromOp != e.toOp)
+            pred[e.toOp].push_back(e.fromOp);
+    }
+
+    const auto evalCopy = [&](std::string_view devPair, uint64_t bytes) -> double {
+        if (bytes == 0) return 0.0;
+        const auto arrow = devPair.find(" -> ");
+        if (arrow != std::string_view::npos && transferCost) {
+            const std::string_view from = devPair.substr(0, arrow);
+            const std::string_view to = devPair.substr(arrow + 4);
+            return std::max(0.0, transferCost(from, to, bytes));
+        }
+        return CostModel::DefaultCopyLatencyUs + static_cast<double>(bytes) / CostModel::DefaultCopyBytesPerUs;
+    };
+
+    std::map<std::string, std::vector<std::pair<double, double>>> busy;
+    std::vector<double> finish(n, 0.0);
+    for (size_t i = 0; i < n; ++i) {
+        const auto& op = prog.ops[i];
+        double ready = 0.0;
+        for (const uint32_t p : pred[i]) ready = std::max(ready, finish[p]);
+
+        const size_t rows =
+            std::max<size_t>(1, op.rows ? op.rows : (op.part < prog.partRows.size() ? prog.partRows[op.part] : 1));
+        const std::string key = op.kind == OpKind::Copy ? ("copy:" + op.path) : op.stageName;
+        double dur = 0.0;
+        if (const auto est = model.estimateStageUs(key, op.deviceId, rows)) {
+            dur = *est;
+        } else if (op.kind == OpKind::Copy) {
+            dur = evalCopy(op.deviceId, copyBytes[i]);
+        } else if (i < prog.opTimings.size() && prog.opTimings[i].durUs > 0.0) {
+            dur = prog.opTimings[i].durUs;
+        }
+
+        const double start = findSlot(busy[op.deviceId], ready, dur);
+        insertSlot(busy[op.deviceId], start, start + dur);
+        finish[i] = start + dur;
+        out.spans[i] = {start, finish[i]};
+        out.makespanUs = std::max(out.makespanUs, finish[i]);
+    }
+    return out;
 }
 
 } // namespace Compute

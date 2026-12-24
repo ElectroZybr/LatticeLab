@@ -130,6 +130,23 @@ void BufferPool::setLimits(PoolLimits limits) {
     freed.clear();
     if (changed) changed->succeed();
 }
+void BufferPool::releaseIdle() {
+    std::vector<std::shared_ptr<StorageAPI>> freed;
+    std::shared_ptr<CompletionSource> changed;
+    {
+        std::lock_guard lock(state_->mutex);
+        if (state_->free.empty()) return;
+        freed.swap(state_->free);
+        state_->stats.allocated -= freed.size();
+        state_->stats.bytes -= freed.size() * state_->charge;
+        state_->stats.free = 0;
+        if (!state_->closed && state_->stats.allocated < state_->limits.buffers &&
+            state_->stats.bytes <= state_->limits.bytes && state_->charge <= state_->limits.bytes - state_->stats.bytes)
+            changed = state_->changed;
+    }
+    freed.clear();
+    if (changed) changed->succeed();
+}
 void BufferPool::close() {
     std::vector<std::shared_ptr<StorageAPI>> freed;
     std::shared_ptr<CompletionSource> changed;

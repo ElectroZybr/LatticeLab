@@ -3,7 +3,7 @@ target("ParticleDynamics")
     set_kind("headeronly")
     add_headerfiles("(particledynamics/*.hpp)")
     add_includedirs(".", {public = true})
-    -- Compute::Flow under IntegratorAPI.
+    -- Compute::Function under IntegratorAPI.
     add_deps("Data", "Tasks", "Transfer.cpu", "Compute.core", {public = true})
     add_packages("glm", {public = true})
     -- Header-only Lattice headers; no runtime.

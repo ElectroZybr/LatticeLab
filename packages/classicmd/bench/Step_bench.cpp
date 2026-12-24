@@ -35,9 +35,9 @@ struct Program : Lattice::Fixture {
         Integrators::Cpu::registerKernels(runtime);
         Boundaries::Cpu::registerKernels(runtime);
         ClassicMD::fillRegion(atoms, cpu.memory(), domain, input.n, 0.02f, 1.0f);
-        auto flow = integrator.buildStep(laws.flow());
-        flow.bind(atoms.parts());
-        compiled = runtime.compile("step", flow);
+        auto stepFn = integrator.buildStep(laws.function());
+        stepFn.bind(atoms.parts());
+        compiled = runtime.compile("step", stepFn);
     }
     ~Program() {
         compiled.close();

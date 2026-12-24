@@ -16,6 +16,7 @@ export interface TableInteractionOptions {
   cellEditable: (column: TableColumn | undefined) => boolean;
   hasRowData: (row: number) => boolean;
   cellValue: (row: number, col: number) => LatticeValue | undefined;
+  cellTooltip: (row: number, col: number) => string;
   isColorColumn: (col: number, row: number) => boolean;
   commit: (row: number, col: number, value: LatticeValue, gesture?: string | null) => Promise<void>;
   scheduleDraw: () => void;
@@ -137,8 +138,12 @@ export function useTableInteraction(opts: TableInteractionOptions) {
     }
     const column = opts.columns.value[hit.col];
     const colType = opts.types.value[hit.col];
-    if (column?.type) opts.body.value.title = column.type;
-    else opts.body.value.removeAttribute("title");
+    const title = opts.cellTooltip(hit.row, hit.col);
+    if (title) {
+      if (opts.body.value.title !== title) opts.body.value.title = title;
+    } else if (opts.body.value.hasAttribute("title")) {
+      opts.body.value.removeAttribute("title");
+    }
     if (isEditableNonBool(hit.row, hit.col)) {
       opts.body.value.style.cursor = (colType === "float" || colType === "int") ? "ew-resize" : opts.isColorColumn(hit.col, hit.row) ? "pointer" : "text";
       if (!sameCell(hovered.value, hit.row, hit.col)) hovered.value = { row: hit.row, col: hit.col };

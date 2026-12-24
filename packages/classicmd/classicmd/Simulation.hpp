@@ -9,6 +9,7 @@
 #include <async/Job.hpp>
 #include <compute/ComputeAPI.hpp>
 #include <data/Publication.hpp>
+#include <integrators/Signature.hpp>
 #include <particledynamics/IntegratorAPI.hpp>
 #include <tasks/Loop.hpp>
 #include <tasks/Queue.hpp>
@@ -19,7 +20,7 @@
 namespace ClassicMD {
 
 /// Владелец симуляции молекулярной динамики: управляет собственным циклом шагов (`Tasks::Loop`),
-/// публикует частицы и `AtomData` через `Data::PublishedSource` и делегирует исполнение `Flow` в `Compute`.
+/// публикует частицы и `AtomData` через `Data::PublishedSource` и делегирует исполнение `Function` в `Compute`.
 class Simulation final : public Data::PublishedSource {
 public:
     Simulation(Compute::ComputeAPI& compute, Transfer::DomainAPI& hostMem, std::string programName, Atoms& atoms,
@@ -35,7 +36,7 @@ public:
     Simulation& operator=(const Simulation&) = delete;
 
     void configure(ParticleDynamics::IntegratorAPI* integrator, Data::Table* atomsTable,
-                   std::vector<Compute::FlowSourceAPI*> sources) {
+                   std::vector<Compute::FunctionSourceAPI*> sources) {
         configuredIntegrator_ = integrator;
         configuredAtoms_ = atomsTable;
         configuredSources_ = std::move(sources);
@@ -47,16 +48,20 @@ public:
             clearProgram();
             return;
         }
-        Compute::Flow body("interactions");
-        for (auto* contribution : configuredSources_) body.add(contribution->flow());
-        setProgram(configuredIntegrator_->buildStep(body), configuredIntegrator_, *configuredAtoms_);
+        Compute::Function body;
+        for (auto* contribution : configuredSources_) body.add(contribution->function());
+        Compute::Function step;
+        step.whenChanged(Compute::fn<Integrators::SyncInvMass>("sync_mass"));
+        step.add(configuredIntegrator_->buildStep(body));
+        step.bind(atomData_.table());
+        setProgram(std::move(step), configuredIntegrator_, *configuredAtoms_);
     }
 
-    void setProgram(Compute::Flow flow, const ParticleDynamics::IntegratorAPI* integrator, Data::Table& atomsTable) {
-        flow.bind(atomsTable, Compute::PartitionPolicy::Rebalance).publish(published_);
-        commands_.call([this, flow = std::move(flow), integrator]() mutable {
+    void setProgram(Compute::Function fn, const ParticleDynamics::IntegratorAPI* integrator, Data::Table& atomsTable) {
+        fn.bind(atomsTable, Compute::PartitionPolicy::Rebalance).publish(published_);
+        commands_.call([this, fn = std::move(fn), integrator]() mutable {
             integrator_.store(integrator, std::memory_order_release);
-            program_.update(std::move(flow));
+            program_.update(std::move(fn));
             hasProgram_.store(true, std::memory_order_release);
         });
     }
@@ -68,7 +73,7 @@ public:
         commands_.call([this] {
             hasProgram_.store(false, std::memory_order_release);
             integrator_.store(nullptr, std::memory_order_release);
-            program_.update(Compute::Flow{});
+            program_.update(Compute::Function{});
         });
     }
 
@@ -104,6 +109,10 @@ public:
     double simTime() const noexcept { return simTime_.load(std::memory_order_acquire); }
     AtomData& atomData() noexcept { return atomData_; }
     const AtomData& atomData() const noexcept { return atomData_; }
+    template<class F>
+    auto editAtomData(F&& fn) {
+        return commands_.call([this, fn = std::forward<F>(fn)]() mutable { return fn(atomData_); });
+    }
     Lattice::Revision revision;
 
 private:
@@ -128,7 +137,7 @@ private:
     Async::Job lastJob_;
     ParticleDynamics::IntegratorAPI* configuredIntegrator_ = nullptr;
     Data::Table* configuredAtoms_ = nullptr;
-    std::vector<Compute::FlowSourceAPI*> configuredSources_;
+    std::vector<Compute::FunctionSourceAPI*> configuredSources_;
 };
 
 } // namespace ClassicMD

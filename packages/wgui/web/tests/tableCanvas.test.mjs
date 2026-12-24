@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ref } from "vue";
 import { BinaryColumn } from "../packages/lattice-sdk/src/index.ts";
 import { computeCanvasWindow, computeColumnLayout, hitTestCell, quantizeUp } from "../src/panel/tableView/geometry.ts";
+import { createTextMeasurer, formatCellTooltip, MaxColumnWidth } from "../src/panel/tableView/measure.ts";
 import { uiTypeForBinary } from "../src/panel/tableView/types.ts";
 
 test("quantizeUp snaps positive values to multiples of step", () => {
@@ -76,4 +78,66 @@ test("uiTypeForBinary maps BinaryColumn kinds to UI editor types", () => {
   assert.equal(uiTypeForBinary(BinaryColumn.Rgba8), "string");
   assert.equal(uiTypeForBinary(BinaryColumn.Utf8), "string");
   assert.equal(uiTypeForBinary(BinaryColumn.Null), null);
+});
+
+function makeUtf8Binary(strings) {
+  const enc = new TextEncoder();
+  const encoded = strings.map((s) => enc.encode(s));
+  const offsets = new Uint32Array(strings.length + 1);
+  let total = 0;
+  for (let i = 0; i < encoded.length; ++i) {
+    offsets[i] = total;
+    total += encoded[i].byteLength;
+  }
+  offsets[strings.length] = total;
+  const pool = new Uint8Array(total);
+  for (let i = 0; i < encoded.length; ++i) pool.set(encoded[i], offsets[i]);
+  return { offsets, buffer: pool.buffer, bytesStart: 0, poolBytes: total };
+}
+
+test("computeGrownBinaryWidths grows columns across subsequent frames up to MaxColumnWidth", () => {
+  const ctx = { font: "", measureText: (text) => ({ width: text.length * 8 }) };
+  const doc = {
+    createElement: () => ({ getContext: () => ctx }),
+    defaultView: { getComputedStyle: () => ({ fontWeight: "400", fontSize: "12px", fontFamily: "mono" }) },
+  };
+  const fakeEl = { ownerDocument: doc };
+  const measurer = createTextMeasurer(ref(fakeEl), ref(fakeEl));
+  const cols = [
+    { name: "kind", type: "string", readable: true },
+    { name: "device", type: "string", readable: true },
+    { name: "path", type: "string", readable: true },
+  ];
+  const types = ["string", "string", "string"];
+  const kinds = [BinaryColumn.Utf8, BinaryColumn.Utf8, BinaryColumn.Utf8];
+
+  const frame1 = {
+    total: 1, first: 0, count: 1, totalCols: 3, firstCol: 0,
+    types: new Uint8Array(kinds),
+    columns: [makeUtf8Binary(["run"]), makeUtf8Binary(["gpu0"]), makeUtf8Binary(["predict"])],
+  };
+  const w1 = measurer.computeGrownBinaryWidths(cols, [], types, kinds, frame1);
+  assert.ok(w1 && w1[0] === 52 && w1[1] === 68 && w1[2] === 76);
+
+  const longPath = "interactions/very/long/submodule/name/exceeding/max/column/width";
+  const frame2 = {
+    total: 2, first: 0, count: 2, totalCols: 3, firstCol: 0,
+    types: new Uint8Array(kinds),
+    columns: [
+      makeUtf8Binary(["run", "copy"]),
+      makeUtf8Binary(["gpu0", "cpu0 -> gpu0"]),
+      makeUtf8Binary(["predict", longPath]),
+    ],
+  };
+  const w2 = measurer.computeGrownBinaryWidths(cols, w1, types, kinds, frame2);
+  assert.ok(w2 && w2[1] === 116 && w2[2] === MaxColumnWidth);
+  assert.equal(measurer.computeGrownBinaryWidths(cols, w2, types, kinds, frame2), null);
+});
+
+test("formatCellTooltip returns full value when truncated and column type when it fits", () => {
+  const measure = (s) => s.length * 8;
+  assert.equal(formatCellTooltip("gpu0", "string", 80, measure), "string");
+  const full = "interactions/very/long/name/that/clips/with/ellipsis";
+  assert.equal(formatCellTooltip(full, "string", 120, measure), full);
+  assert.equal(formatCellTooltip("", "string", 120, measure), "string");
 });

@@ -127,31 +127,31 @@ void correct(Compute::WgpuPass& pass, Vel& vel, const Force& force, const PrevFo
 }
 } // namespace RtWgpu
 
-Compute::Fn<RtPredict> makePredictFn(std::string name = "predict") {
+Compute::Function makePredictFn(std::string name = "predict") {
     auto fn = Compute::fn<RtPredict>(std::move(name));
     fn.impl("cpu", RtCpu::predict);
     fn.impl("wgpu", RtWgpu::predict, &RtWgpu::kPredictShader);
     return fn;
 }
 
-Compute::Fn<RtCorrect> makeCorrectFn(std::string name = "correct") {
+Compute::Function makeCorrectFn(std::string name = "correct") {
     auto fn = Compute::fn<RtCorrect>(std::move(name));
     fn.impl("cpu", RtCpu::correct);
     fn.impl("wgpu", RtWgpu::correct, &RtWgpu::kCorrectShader);
     return fn;
 }
 
-Compute::Flow makeVerletFlow() {
-    Compute::Flow flow("verlet");
-    flow.add(makePredictFn());
-    flow.add(makeCorrectFn());
-    return flow;
+Compute::Function makeVerletFn() {
+    Compute::Function fn("verlet");
+    fn.add(makePredictFn());
+    fn.add(makeCorrectFn());
+    return fn;
 }
 
-Compute::Flow makeChainFlow(size_t ops) {
-    Compute::Flow flow("chain");
-    for (size_t i = 0; i < ops; ++i) flow.add(makeCorrectFn("op" + std::to_string(i)));
-    return flow;
+Compute::Function makeChainFn(size_t ops) {
+    Compute::Function fn("chain");
+    for (size_t i = 0; i < ops; ++i) fn.add(makeCorrectFn("op" + std::to_string(i)));
+    return fn;
 }
 
 void initAtomsTable(Data::Table& atoms, Transfer::DomainAPI& host, size_t rowsPerPart) {
@@ -231,7 +231,7 @@ struct RuntimeDispatchFixture : Lattice::Fixture {
         initAtomsTable(atoms, cpu.memory(), Rows);
         Compute::CompileOptions opts{.defaultDevice = UseGpu ? "gpu0" : "cpu0",
                                      .defaultVariant = UseGpu ? "wgpu" : "cpu"};
-        step = rt.compile("dispatch", makeChainFlow(input.n), opts, atoms, params);
+        step = rt.compile("dispatch", makeChainFn(input.n), opts, atoms, params);
         rt.setDetailedTimings(DetailedTimings);
         step();
     }
@@ -286,10 +286,10 @@ struct MultiProgramFixture : Lattice::Fixture {
         initAtomsTable(atomsB, cpu.memory(), input.n);
         Compute::CompileOptions opts{.defaultDevice = UseGpu ? "gpu0" : "cpu0",
                                      .defaultVariant = UseGpu ? "wgpu" : "cpu"};
-        stepA = rt.compile("progA", makeVerletFlow(), opts, atomsA, paramsA);
+        stepA = rt.compile("progA", makeVerletFn(), opts, atomsA, paramsA);
         stepA();
         if constexpr (!ExecThenWrite) {
-            stepB = rt.compile("progB", makeVerletFlow(), opts, atomsB, paramsB);
+            stepB = rt.compile("progB", makeVerletFn(), opts, atomsB, paramsB);
             stepB();
         } else {
             writeVersions = std::make_unique<Transfer::Versions>(
@@ -370,7 +370,7 @@ struct RecompileFixture : Lattice::Fixture {
         initAtomsTable(atoms, cpu.memory(), Rows);
         Compute::CompileOptions opts{.defaultDevice = UseGpu ? "gpu0" : "cpu0",
                                      .defaultVariant = UseGpu ? "wgpu" : "cpu"};
-        compiled = rt.compile("recompile", makeChainFlow(input.n), opts, atoms, params);
+        compiled = rt.compile("recompile", makeChainFn(input.n), opts, atoms, params);
     }
 
     ~RecompileFixture() override {
@@ -432,7 +432,7 @@ struct CrossDomainFixture : Lattice::Fixture {
             opts.deviceByOp["correct"] = "gpu0";
             opts.variantByOp["correct"] = "wgpu";
         }
-        step = rt.compile("transfer", makeVerletFlow(), opts, atoms, params);
+        step = rt.compile("transfer", makeVerletFn(), opts, atoms, params);
         step();
     }
 

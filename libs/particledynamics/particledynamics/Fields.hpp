@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string_view>
 #include <tuple>
 
@@ -32,3 +33,22 @@ struct Force {
 };
 
 struct InvMass { using type = float; };
+
+struct DataId {
+    using type = uint32_t;
+    static constexpr std::string_view name = "DataId";
+};
+
+/// Справочные поля типов частиц (1-частные таблицы параметров элементов).
+struct ElementMass {
+    using type = float;
+    static constexpr std::string_view name = "Mass";
+};
+
+struct ElementLj {
+    // clang-format off
+    struct Sigma   { using type = float; static constexpr std::string_view name = "ljA0"; };
+    struct Epsilon { using type = float; static constexpr std::string_view name = "ljEps"; };
+    // clang-format on
+    using Columns = std::tuple<Sigma, Epsilon>;
+};

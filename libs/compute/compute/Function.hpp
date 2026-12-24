@@ -21,7 +21,7 @@ namespace Compute {
 
 class Runtime;
 
-/// Невладеющая привязка `Data::Publication` к `Flow`: в конце шага `Runtime` вызывает `publish()`.
+/// Невладеющая привязка `Data::Publication` к `Function`: в конце шага `Runtime` вызывает `publish()`.
 struct BoundPublication {
     Data::Publication* publication = nullptr;
     std::shared_ptr<const std::atomic<bool>> alive;
@@ -56,13 +56,31 @@ struct ArgTuple<void(Args...)> {
 template<class Pass>
 struct BackendImplFactory;
 
-/// Лёгкий копируемый дескриптор вычислений: либо лист (`Leaf`) с контрактом и реализациями,
-/// либо составной `Flow` (последовательность вложенных `Function`). Не владеет буферами.
+/// Условие срабатывания триггерного шага (листовой или составной `Function`) в своей фазе.
+struct Trigger {
+    enum class Kind : uint8_t { Always, Every, OnChange };
+
+    Kind kind = Kind::Always;
+    uint64_t period = 1;
+
+    static constexpr Trigger always() noexcept { return {}; }
+    static Trigger every(uint64_t n) {
+        if (n == 0) throw Lattice::Exception<Trigger>("Trigger::every period must be >= 1");
+        return {.kind = Kind::Every, .period = n};
+    }
+    static constexpr Trigger onChange() noexcept { return {.kind = Kind::OnChange}; }
+
+    bool isConditional() const noexcept { return kind != Kind::Always; }
+    bool operator==(const Trigger&) const = default;
+};
+
+/// Единый копируемый дескриптор вычислений: либо лист (контракт и реализации ядра),
+/// либо составная функция (список вложенных `Function` с повторами и триггерами). Не владеет буферами.
 struct Function {
     struct Step {
         std::shared_ptr<Function> fn;
         uint32_t repeat = 1;
-        uint64_t every = 1;
+        Trigger trigger{};
     };
 
     std::string name;
@@ -71,9 +89,102 @@ struct Function {
     std::vector<ImplEntry> impls;
     std::vector<BoundResource> bound; // явно привязанные внешние ресурсы (не владеет буферами)
     std::vector<BoundPublication> publications;
-    std::vector<Step> steps; // непусто для составного `Flow`
+    std::vector<Step> steps; // непусто для составной функции
 
-    bool isFlow() const noexcept { return !steps.empty() || (signature.empty() && impls.empty()); }
+    explicit Function(std::string name = {}) : name(std::move(name)) {}
+
+    bool isLeaf() const noexcept { return !signature.empty() || !impls.empty(); }
+    bool isComposite() const noexcept { return !steps.empty() || !isLeaf(); }
+
+    bool hasExecutableOps() const noexcept {
+        if (!steps.empty()) {
+            for (const auto& s : steps)
+                if (s.fn && s.fn->hasExecutableOps()) return true;
+            return false;
+        }
+        return isLeaf();
+    }
+
+    template<class FnPtr, class... Opts>
+        requires(std::is_pointer_v<FnPtr> && std::is_function_v<std::remove_pointer_t<FnPtr>>)
+    Function& impl(std::string variant, FnPtr func, Opts&&... opts) {
+        if (!steps.empty()) throw Lattice::Exception<Function>("{}: cannot attach impl to composite Function", name);
+        using Pass = typename KernelTraits<FnPtr>::PassType;
+        ImplEntry entry = BackendImplFactory<Pass>::make(std::move(variant), func, std::forward<Opts>(opts)...);
+        checkSignature(entry.args, entry.variant);
+        impls.push_back(std::move(entry));
+        return *this;
+    }
+
+    /// Явная подсказка сигнатуры для перегруженных или шаблонных функций.
+    template<class FnSig, class... Opts>
+        requires std::is_function_v<FnSig>
+    Function& impl(std::string variant, std::type_identity_t<FnSig>* func, Opts&&... opts) {
+        return impl<FnSig*>(std::move(variant), func, std::forward<Opts>(opts)...);
+    }
+
+    template<class FnPtr, class... Opts>
+        requires(std::is_pointer_v<FnPtr> && std::is_function_v<std::remove_pointer_t<FnPtr>>)
+    Function& implPart(std::string variant, FnPtr func, Opts&&... opts) {
+        if (!steps.empty()) throw Lattice::Exception<Function>("{}: cannot attach impl to composite Function", name);
+        using Pass = typename KernelTraits<FnPtr>::PassType;
+        ImplEntry entry = BackendImplFactory<Pass>::makePart(std::move(variant), func, std::forward<Opts>(opts)...);
+        checkSignature(entry.args, entry.variant);
+        impls.push_back(std::move(entry));
+        return *this;
+    }
+
+    template<class FnSig, class... Opts>
+        requires std::is_function_v<FnSig>
+    Function& implPart(std::string variant, std::type_identity_t<FnSig>* func, Opts&&... opts) {
+        return implPart<FnSig*>(std::move(variant), func, std::forward<Opts>(opts)...);
+    }
+
+    Function& add(Function child) {
+        if (isLeaf()) throw Lattice::Exception<Function>("{}: cannot add child steps to leaf Function", name);
+        steps.push_back({std::make_shared<Function>(std::move(child)), 1, Trigger::always()});
+        return *this;
+    }
+
+    Function& repeat(uint32_t count, Function child) {
+        if (isLeaf()) throw Lattice::Exception<Function>("{}: cannot add child steps to leaf Function", name);
+        steps.push_back({std::make_shared<Function>(std::move(child)), count, Trigger::always()});
+        return *this;
+    }
+
+    Function& when(Trigger trigger, Function child) {
+        if (isLeaf()) throw Lattice::Exception<Function>("{}: cannot add child steps to leaf Function", name);
+        steps.push_back({std::make_shared<Function>(std::move(child)), 1, trigger});
+        return *this;
+    }
+
+    Function& every(uint64_t period, Function child) { return when(Trigger::every(period), std::move(child)); }
+    Function& whenChanged(Function child) { return when(Trigger::onChange(), std::move(child)); }
+
+    template<class Resource>
+    Function& bind(Resource& res) {
+        bound.push_back(ResourceTraits<Resource>::bind(res));
+        return *this;
+    }
+
+    Function& bind(Data::Table& table, PartitionPolicy policy) {
+        bound.push_back(ResourceTraits<Data::Table>::bind(table, policy));
+        return *this;
+    }
+
+    template<class Resource>
+    Function& bind(std::shared_ptr<Resource> res) {
+        if (!res) throw Lattice::Exception<Function>("Function::bind: null resource");
+        auto b = ResourceTraits<Resource>::bind(*res);
+        b.keepAlive = std::move(res);
+        bound.push_back(std::move(b));
+        return *this;
+    }
+
+    Function& publish(Data::Publication& publication) {
+        publications.push_back({.publication = &publication, .alive = publication.aliveToken()});
+        return *this;
+    }
 
     void checkSignature(const std::vector<ArgDesc>& candidate, std::string_view variant) const {
         if (signature.empty()) return;
@@ -88,83 +199,19 @@ struct Function {
     }
 };
 
-/// Типизированная обёртка над `Function` для описания `Desc` с `using Signature = void(...)`.
+/// Создание листовой `Function` по описанию `Desc` с `using Signature = void(...)`.
 template<class Desc>
-class Fn {
-public:
-    explicit Fn(std::string name = {}) : fn_(std::make_shared<Function>()) {
-        fn_->opKey = std::string(Lattice::typeKey<Desc>());
-        fn_->name = name.empty() ? std::string(Lattice::typeName<Desc>()) : std::move(name);
-        fn_->signature = SignatureTraits<typename Desc::Signature>::args();
-    }
-
-    template<class FnPtr, class... Opts>
-        requires(std::is_pointer_v<FnPtr> && std::is_function_v<std::remove_pointer_t<FnPtr>>)
-    Fn& impl(std::string variant, FnPtr func, Opts&&... opts) {
-        using Pass = typename KernelTraits<FnPtr>::PassType;
-        ImplEntry entry = BackendImplFactory<Pass>::make(std::move(variant), func, std::forward<Opts>(opts)...);
-        fn_->checkSignature(entry.args, entry.variant);
-        fn_->impls.push_back(std::move(entry));
-        return *this;
-    }
-
-    /// Явная подсказка сигнатуры для перегруженных или шаблонных функций.
-    template<class FnSig, class... Opts>
-        requires std::is_function_v<FnSig>
-    Fn& impl(std::string variant, std::type_identity_t<FnSig>* func, Opts&&... opts) {
-        return impl<FnSig*>(std::move(variant), func, std::forward<Opts>(opts)...);
-    }
-
-    template<class FnPtr, class... Opts>
-        requires(std::is_pointer_v<FnPtr> && std::is_function_v<std::remove_pointer_t<FnPtr>>)
-    Fn& implPart(std::string variant, FnPtr func, Opts&&... opts) {
-        using Pass = typename KernelTraits<FnPtr>::PassType;
-        ImplEntry entry = BackendImplFactory<Pass>::makePart(std::move(variant), func, std::forward<Opts>(opts)...);
-        fn_->checkSignature(entry.args, entry.variant);
-        fn_->impls.push_back(std::move(entry));
-        return *this;
-    }
-
-    template<class FnSig, class... Opts>
-        requires std::is_function_v<FnSig>
-    Fn& implPart(std::string variant, std::type_identity_t<FnSig>* func, Opts&&... opts) {
-        return implPart<FnSig*>(std::move(variant), func, std::forward<Opts>(opts)...);
-    }
-
-    template<class Resource>
-    Fn& bind(Resource& res) {
-        fn_->bound.push_back(ResourceTraits<Resource>::bind(res));
-        return *this;
-    }
-
-    template<class Resource>
-    Fn& bind(std::shared_ptr<Resource> res) {
-        if (!res) throw Lattice::Exception<Fn>("Fn::bind: null resource");
-        auto bound = ResourceTraits<Resource>::bind(*res);
-        bound.keepAlive = std::move(res);
-        fn_->bound.push_back(std::move(bound));
-        return *this;
-    }
-
-    const std::string& name() const noexcept { return fn_->name; }
-    const std::string& opKey() const noexcept { return fn_->opKey; }
-    std::shared_ptr<Function> ptr() const noexcept { return fn_; }
-    operator Function() const { return *fn_; }
-
-private:
-    std::shared_ptr<Function> fn_;
-};
-
-template<class Desc>
-Fn<Desc> fn(std::string name = {}) {
-    return Fn<Desc>{std::move(name)};
+Function fn(std::string name = {}) {
+    Function f(name.empty() ? std::string(Lattice::typeName<Desc>()) : std::move(name));
+    f.opKey = std::string(Lattice::typeKey<Desc>());
+    f.signature = SignatureTraits<typename Desc::Signature>::args();
+    return f;
 }
 
 /// Упрощённое создание локальной функции без описания `Desc`: сигнатура выводится из первой реализации.
 template<class FirstFn, class... RestFns>
 Function fn(std::string name, FirstFn first, RestFns... rest) {
-    Function f;
-    f.name = std::move(name);
+    Function f(std::move(name));
     f.opKey = f.name;
     auto addOne = [&](auto func) {
         using Pass = typename KernelTraits<decltype(func)>::PassType;
@@ -178,95 +225,6 @@ Function fn(std::string name, FirstFn first, RestFns... rest) {
     addOne(first);
     (addOne(rest), ...);
     return f;
-}
-
-/// Составная `Function`: обычный список вложенных `Function` без собственного композитора.
-class Flow {
-public:
-    explicit Flow(std::string name = {}) : fn_(std::make_shared<Function>()) { fn_->name = std::move(name); }
-
-    Flow& add(const Function& child) {
-        fn_->steps.push_back({std::make_shared<Function>(child), 1, 1});
-        return *this;
-    }
-    template<class Desc>
-    Flow& add(const Fn<Desc>& child) {
-        fn_->steps.push_back({child.ptr(), 1, 1});
-        return *this;
-    }
-    Flow& add(const Flow& child) {
-        fn_->steps.push_back({child.ptr(), 1, 1});
-        return *this;
-    }
-    Flow& repeat(uint32_t count, const Function& child) {
-        fn_->steps.push_back({std::make_shared<Function>(child), count, 1});
-        return *this;
-    }
-    template<class Desc>
-    Flow& repeat(uint32_t count, const Fn<Desc>& child) {
-        fn_->steps.push_back({child.ptr(), count, 1});
-        return *this;
-    }
-    Flow& repeat(uint32_t count, const Flow& child) {
-        fn_->steps.push_back({child.ptr(), count, 1});
-        return *this;
-    }
-    Flow& every(uint64_t period, const Function& child) {
-        requirePeriod(period);
-        fn_->steps.push_back({std::make_shared<Function>(child), 1, period});
-        return *this;
-    }
-    template<class Desc>
-    Flow& every(uint64_t period, const Fn<Desc>& child) {
-        requirePeriod(period);
-        fn_->steps.push_back({child.ptr(), 1, period});
-        return *this;
-    }
-    Flow& every(uint64_t period, const Flow& child) {
-        requirePeriod(period);
-        fn_->steps.push_back({child.ptr(), 1, period});
-        return *this;
-    }
-    template<class Resource>
-    Flow& bind(Resource& res) {
-        fn_->bound.push_back(ResourceTraits<Resource>::bind(res));
-        return *this;
-    }
-    Flow& bind(Data::Table& table, PartitionPolicy policy) {
-        fn_->bound.push_back(ResourceTraits<Data::Table>::bind(table, policy));
-        return *this;
-    }
-    template<class Resource>
-    Flow& bind(std::shared_ptr<Resource> res) {
-        if (!res) throw Lattice::Exception<Flow>("Flow::bind: null resource");
-        auto bound = ResourceTraits<Resource>::bind(*res);
-        bound.keepAlive = std::move(res);
-        fn_->bound.push_back(std::move(bound));
-        return *this;
-    }
-    Flow& publish(Data::Publication& publication) {
-        fn_->publications.push_back({.publication = &publication, .alive = publication.aliveToken()});
-        return *this;
-    }
-
-    const std::string& name() const noexcept { return fn_->name; }
-    std::shared_ptr<Function> ptr() const noexcept { return fn_; }
-    operator Function() const { return *fn_; }
-
-private:
-    static void requirePeriod(uint64_t period) {
-        if (period == 0) throw Lattice::Exception<Flow>("Flow::every period must be >= 1");
-    }
-    std::shared_ptr<Function> fn_;
-};
-
-inline bool hasExecutableOps(const Function& fn) noexcept {
-    if (!fn.steps.empty()) {
-        for (const auto& s : fn.steps)
-            if (s.fn && hasExecutableOps(*s.fn)) return true;
-        return false;
-    }
-    return !fn.signature.empty() || !fn.impls.empty();
 }
 
 } // namespace Compute

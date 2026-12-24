@@ -1,5 +1,7 @@
 #include "Spheres.hpp"
 
+#include <algorithm>
+
 #include <lattice-tools/Exception.hpp>
 
 namespace {
@@ -28,7 +30,17 @@ Spheres::Spheres(Data::PublishedSource& source, Transfer::DomainAPI& memory) : t
         }
     }
     if (auto* table = source.lookup(); table && !table->fields().empty()) {
-        auto in = std::make_unique<Data::FieldInput>(*table, table->fields().front(), 0, memory);
+        Data::Table::FieldId chosen = table->fields().front();
+        for (const auto fid : table->fields()) {
+            const auto& cols = table->schema(fid).columns;
+            const bool hasVisual = std::ranges::any_of(
+                cols, [](const Data::ColumnSchema& c) { return c.name == "Color" || c.name == "Radius"; });
+            if (hasVisual) {
+                chosen = fid;
+                break;
+            }
+        }
+        auto in = std::make_unique<Data::FieldInput>(*table, chosen, 0, memory);
         table_ = in.get();
         ownedInputs_.push_back(std::move(in));
     }

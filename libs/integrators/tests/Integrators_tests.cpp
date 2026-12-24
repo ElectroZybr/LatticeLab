@@ -16,8 +16,10 @@
 #include <data/Uniform.hpp>
 #include <glm/vec3.hpp>
 #include <integrators-cpu/Kdk.hpp>
+#include <integrators-cpu/Register.hpp>
 #include <integrators-cpu/Verlet.hpp>
 #include <integrators-wgpu/Kdk.hpp>
+#include <integrators-wgpu/Register.hpp>
 #include <integrators-wgpu/Verlet.hpp>
 #include <machine/CpuDevice.hpp>
 #include <machinewgpu/GpuDevice.hpp>
@@ -117,8 +119,8 @@ auto kdkKickFn() {
     return fn;
 }
 
-Compute::Flow makeVerletFlow(bool withForces = false) {
-    Compute::Flow flow("verlet");
+Compute::Function makeVerletFlow(bool withForces = false) {
+    Compute::Function flow("verlet");
     flow.add(verletPredictFn());
     if (withForces) {
         auto forces = Compute::fn<TestForces>("forces");
@@ -129,8 +131,8 @@ Compute::Flow makeVerletFlow(bool withForces = false) {
     return flow;
 }
 
-Compute::Flow makeKdkFlow(bool withForces = false) {
-    Compute::Flow flow("kdk");
+Compute::Function makeKdkFlow(bool withForces = false) {
+    Compute::Function flow("kdk");
     flow.add(kdkKickDriftFn());
     if (withForces) {
         auto forces = Compute::fn<TestForces>("forces");
@@ -177,7 +179,7 @@ struct CpuWorld {
     }
 };
 
-void checkConstantForce(const Compute::Flow& flow) {
+void checkConstantForce(const Compute::Function& flow) {
     CpuWorld world{{{0, 0, 0}}, {{1, 0, 0}}, 0.5f, {0, 4, 0, 0}, 0.1f};
     Compute::CompileOptions opts{.defaultDevice = "cpu0", .defaultVariant = "scalar"};
     auto step = world.rt.compile("const_force", flow, opts, world.atoms, world.stepParams, world.law);
@@ -193,7 +195,8 @@ void checkConstantForce(const Compute::Flow& flow) {
 }
 
 void checkHybridFlow(Compute::Runtime& rt, Data::Table& atoms, Data::Uniform<Integrators::StepParams>& params,
-                     const Compute::Flow& flow, const char* firstOp, const char* secondOp, uint64_t expectedInPlace) {
+                     const Compute::Function& flow, const char* firstOp, const char* secondOp,
+                     uint64_t expectedInPlace) {
     const auto saved = Compute::Detail::readFloatSnapshot(atoms, rt);
 
     Compute::CompileOptions refOpts{.defaultDevice = "cpu0", .defaultVariant = "scalar"};
@@ -230,7 +233,7 @@ TEST(Integrators_verletFollowsConstantForce, Lattice::Fixture) { checkConstantFo
 TEST(Integrators_kdkFollowsConstantForce, Lattice::Fixture) { checkConstantForce(makeKdkFlow(true)); }
 
 TEST(Integrators_kdkMatchesVerletOnSpring, Lattice::Fixture) {
-    const auto run = [](const Compute::Flow& flow) {
+    const auto run = [](const Compute::Function& flow) {
         CpuWorld world{{{1, 0, 0}}, {{0, 0, 0}}, 1.0f, {0, 0, 0, 1.0f}, 0.05f};
         Compute::CompileOptions opts{.defaultDevice = "cpu0", .defaultVariant = "scalar"};
         auto step = world.rt.compile("spring", flow, opts, world.atoms, world.stepParams, world.law);
@@ -340,4 +343,95 @@ TEST(Integrators_backendParityAndHybrid, Lattice::Fixture) {
         REQUIRE(Wgpu::errorCount() == gpuErrorsBefore, "no WGPU validation errors");
         rt.removeDevice("gpu0");
     }
+}
+
+TEST(Integrators_syncInvMassCpuAndWgpuParity, Lattice::Fixture) {
+    auto events = std::make_shared<Machine::Events>();
+    Machine::CpuDevice cpu{{}, Transfer::DomainId{1}, events, true};
+    Tasks::Pool pool{2};
+    Tasks::Team team{pool, 2, 16};
+
+    std::shared_ptr<Wgpu::Instance> gpuInstance;
+    std::unique_ptr<Machine::GpuDevice> gpu;
+    bool hasGpu = false;
+    try {
+        gpuInstance = std::make_shared<Wgpu::Instance>();
+        gpu = std::make_unique<Machine::GpuDevice>(gpuInstance, Transfer::DomainId{2}, events);
+        hasGpu = true;
+    } catch (const std::exception&) { hasGpu = false; }
+
+    const uint64_t gpuErrorsBefore = hasGpu ? Wgpu::errorCount() : 0;
+    {
+        Compute::Runtime rt;
+        Compute::Cpu::addDevice(rt, "cpu0", cpu, team);
+        if (hasGpu) Compute::Wgpu::addDevice(rt, "gpu0", *gpu);
+        Integrators::Cpu::registerKernels(rt);
+        Integrators::Wgpu::registerKernels(rt);
+
+        Data::Table atoms{{.parts = 2, .capacity = 64}};
+        atoms.add<DataId>({.buffers = 2});
+        atoms.add<InvMass>({.buffers = 2});
+        for (size_t p = 0; p < 2; ++p) {
+            atoms.setRows(p, 8);
+            auto wid = atoms.field<DataId>(p).write(cpu.memory());
+            auto vid = Data::Cpu::write<DataId>(*wid, 8);
+            for (size_t i = 0; i < 8; ++i) vid.column()[i] = uint32_t((p * 8 + i) % 4);
+            atoms.field<DataId>(p).publish(std::move(*wid));
+            auto wim = atoms.field<InvMass>(p).write(cpu.memory());
+            auto vim = Data::Cpu::write<InvMass>(*wim, 8);
+            std::ranges::fill(vim.column(), -1.0f);
+            atoms.field<InvMass>(p).publish(std::move(*wim));
+        }
+
+        Data::Table masses{{.parts = 1, .capacity = 16}};
+        masses.add<ElementMass>({.buffers = 2});
+        auto setMasses = [&](std::span<const float> vals) {
+            masses.setRows(0, vals.size());
+            auto w = masses.field<ElementMass>(0).write(cpu.memory());
+            auto v = Data::Cpu::write<ElementMass>(*w, vals.size());
+            for (size_t i = 0; i < vals.size(); ++i) v.column()[i] = vals[i];
+            masses.field<ElementMass>(0).publish(std::move(*w));
+        };
+
+        auto fn = Compute::fn<Integrators::SyncInvMass>("sync_mass");
+        auto checkExpected = [&](std::string_view dev, std::span<const float> expectedByMod4) {
+            auto compiled = rt.compile("sync", fn, {.defaultDevice = std::string(dev)}, atoms, masses);
+            compiled();
+            compiled.close();
+            for (size_t p = 0; p < 2; ++p) {
+                auto& ver = atoms.field<InvMass>(p);
+                auto snap = ver.source().latest();
+                REQUIRE(snap.has_value());
+                auto d = ver.read(*snap, cpu.memory());
+                while (d.completion().status() == Transfer::Completion::Status::Pending) {
+                    rt.serveAll();
+                    cpu.memory().serve();
+                }
+                d.completion().requireReady();
+                auto view = Data::Cpu::read<InvMass>(d.read(), 8);
+                for (size_t i = 0; i < 8; ++i) {
+                    const float exp = expectedByMod4[(p * 8 + i) % 4];
+                    REQUIRE(std::fabs(view.column()[i] - exp) < 1e-6f);
+                }
+            }
+        };
+
+        // Empty ElementMass -> unit-mass (1.0f) fallback.
+        setMasses({});
+        const std::array<float, 4> unit{1.0f, 1.0f, 1.0f, 1.0f};
+        checkExpected("cpu0", unit);
+        if (hasGpu) checkExpected("gpu0", unit);
+
+        // Populated ElementMass: [2.0, 0.0 (pinned), 4.0]; id 3 is out-of-range -> 0.0.
+        const std::array<float, 3> tableMass{2.0f, 0.0f, 4.0f};
+        const std::array<float, 4> expected{0.5f, 0.0f, 0.25f, 0.0f};
+        setMasses(tableMass);
+        checkExpected("cpu0", expected);
+        if (hasGpu) checkExpected("gpu0", expected);
+
+        masses.close();
+        atoms.close();
+        if (hasGpu) rt.removeDevice("gpu0");
+    }
+    if (hasGpu) REQUIRE(Wgpu::errorCount() == gpuErrorsBefore, "no WGPU validation errors");
 }

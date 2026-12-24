@@ -50,8 +50,8 @@ class Manager::ProgramControl final : public ProgramHandle::Control {
 public:
     ProgramControl(Manager& manager, std::weak_ptr<int> alive, uint64_t id) noexcept
         : manager_(manager), alive_(std::move(alive)), id_(id) {}
-    void update(Flow flow) override {
-        if (!alive_.expired()) manager_.updateProgram(id_, std::move(flow));
+    void update(Function fn) override {
+        if (!alive_.expired()) manager_.updateProgram(id_, std::move(fn));
     }
     void step() override {
         if (!alive_.expired()) manager_.stepProgram(id_);
@@ -75,23 +75,23 @@ void Manager::registerImpl(std::string opKey, ImplEntry entry) {
     if (!commands_.serving()) snapshots_.pullOnHost();
 }
 
-ProgramHandle Manager::createProgram(std::string name, Flow flow) {
+ProgramHandle Manager::createProgram(std::string name, Function fn) {
     const uint64_t id = nextProgramId_.fetch_add(1, std::memory_order_relaxed);
-    commands_.call([this, id, name = std::move(name), flow = std::move(flow)]() mutable {
-        slots_.emplace(id, ProgramSlot{.name = std::move(name), .flow = std::move(flow), .dirtyFlow = true});
+    commands_.call([this, id, name = std::move(name), fn = std::move(fn)]() mutable {
+        slots_.emplace(id, ProgramSlot{.name = std::move(name), .fn = std::move(fn), .dirtyFn = true});
         tickPolicyAndPublish();
     });
     if (!commands_.serving()) snapshots_.pullOnHost();
     return ProgramHandle{std::make_unique<ProgramControl>(*this, alive_, id)};
 }
 
-void Manager::updateProgram(uint64_t id, Flow flow) {
-    commands_.call([this, id, flow = std::move(flow)]() mutable {
+void Manager::updateProgram(uint64_t id, Function fn) {
+    commands_.call([this, id, fn = std::move(fn)]() mutable {
         auto it = slots_.find(id);
         if (it == slots_.end()) return;
         it->second.compiled.close();
-        it->second.flow = std::move(flow);
-        it->second.dirtyFlow = true;
+        it->second.fn = std::move(fn);
+        it->second.dirtyFn = true;
         tickPolicyAndPublish();
     });
     if (!commands_.serving()) snapshots_.pullOnHost();
@@ -102,12 +102,11 @@ void Manager::stepProgram(uint64_t id) {
         auto it = slots_.find(id);
         if (it == slots_.end()) throw Error("unknown compute program {}", id);
         auto& slot = it->second;
-        if (!slot.flow.ptr() || !hasExecutableOps(*slot.flow.ptr()))
-            throw Error("program '{}' has no executable ops", slot.name);
-        if (slot.dirtyFlow) {
+        if (!slot.fn.hasExecutableOps()) throw Error("program '{}' has no executable ops", slot.name);
+        if (slot.dirtyFn) {
             slot.compiled.close();
-            slot.compiled = runtime_.compile(slot.name, slot.flow);
-            slot.dirtyFlow = false;
+            slot.compiled = runtime_.compile(slot.name, slot.fn);
+            slot.dirtyFn = false;
         } else if (slot.compiled.stale()) {
             slot.compiled.recompile();
         }
@@ -172,7 +171,7 @@ void Manager::syncDevicesOnOwner(const std::vector<CpuDeviceRef>& cpus, const st
 
     syncedCpus_ = std::move(nextCpus);
     syncedGpus_ = std::move(nextGpus);
-    if (!firstHost.empty()) runtime_.placement().ensureDefaultRule(firstHost);
+    if (!firstHost.empty()) runtime_.placement().ensureDefaultDevice(firstHost);
 }
 
 void Manager::configure(std::vector<CpuDeviceRef> cpus, std::vector<GpuDeviceRef> gpus, PolicyAPI* policy,
@@ -211,25 +210,118 @@ void Manager::setTimings(bool enabled) {
     if (!commands_.serving()) snapshots_.pullOnHost();
 }
 
-void Manager::editPlacement(std::function<void(PlacementTable&)> fn) {
-    if (!fn) return;
-    commands_.call([this, fn = std::move(fn)] {
-        fn(runtime_.placement());
-        tickPolicyAndPublish();
+std::vector<std::string> Manager::deviceChoices() const {
+    const auto& devs = snapshots_.current().devices;
+    std::vector<std::string> out;
+    out.reserve(devs.size());
+    for (const auto& d : devs) out.push_back(d.id);
+    return out;
+}
+
+Manager::ProgramSlot* Manager::findSlotByNodeName(std::string_view nodeName) {
+    for (auto& [_, slot] : slots_)
+        if (sanitizeProgramNodeName(slot.name) == nodeName) return &slot;
+    return nullptr;
+}
+
+void Manager::mutatePlacementOnOwner(const std::function<void()>& mutate, ProgramSlot* onlySlot) {
+    const Placement prev = runtime_.placement();
+    const auto recompile = [&] {
+        if (onlySlot) {
+            if (!onlySlot->dirtyFn && onlySlot->compiled.stale()) onlySlot->compiled.recompile();
+            return;
+        }
+        for (auto& [_, slot] : slots_)
+            if (!slot.dirtyFn && slot.compiled.stale()) slot.compiled.recompile();
+    };
+    try {
+        mutate();
+        recompile();
+    } catch (...) {
+        runtime_.placement() = prev;
+        try {
+            recompile();
+        } catch (...) {}
+        throw;
+    }
+    tickPolicyAndPublish();
+}
+
+void Manager::setDefaultDevice(std::string device) {
+    commands_.call([this, dev = std::move(device)]() mutable {
+        mutatePlacementOnOwner([&] { runtime_.placement().setDefaultDevice(std::move(dev)); });
     });
     snapshots_.pullOnHost();
 }
 
-void Manager::setProgramDataMaxBuffers(std::string_view nodeName, size_t row, int64_t maxBuffers) {
-    if (maxBuffers < 1) throw Error("max_buffers must be >= 1, got {}", maxBuffers);
-    commands_.call([this, key = std::string(nodeName), row, limit = static_cast<size_t>(maxBuffers)] {
-        for (auto& [_, slot] : slots_) {
-            if (sanitizeProgramNodeName(slot.name) != key) continue;
-            slot.compiled.setResourceMaxBuffers(row, limit);
-            tickPolicyAndPublish();
-            return;
+void Manager::setProgramParts(std::string_view nodeName, int64_t parts) {
+    if (parts < 1) throw Error("parts must be >= 1");
+    commands_.call([this, key = std::string(nodeName), parts] {
+        auto* slot = findSlotByNodeName(key);
+        if (!slot) throw Error("unknown compute program '{}'", key);
+        if (!slot->dirtyFn) {
+            for (const auto& prog : runtime_.programs()) {
+                if (prog.name != slot->name) continue;
+                if (prog.explicitPlacement) throw Error("program '{}' uses explicit compile options", slot->name);
+                if (static_cast<size_t>(parts) > prog.parts)
+                    throw Error("parts {} exceeds available slots {} for '{}'", parts, prog.parts, slot->name);
+            }
         }
-        throw Error("unknown compute program '{}'", key);
+        mutatePlacementOnOwner([&] { runtime_.placement().setProgramParts(slot->name, static_cast<size_t>(parts)); },
+                               slot);
+    });
+    snapshots_.pullOnHost();
+}
+
+void Manager::setProgramFunctionDevice(std::string_view nodeName, size_t row, std::string device) {
+    commands_.call([this, key = std::string(nodeName), row, dev = std::move(device)]() mutable {
+        auto* slot = findSlotByNodeName(key);
+        if (!slot) throw Error("unknown compute program '{}'", key);
+        if (slot->dirtyFn) throw Error("program '{}' is not compiled yet", slot->name);
+        const auto progs = runtime_.programs();
+        const auto progIt = std::ranges::find_if(progs, [&](const ProgramSnapshot& p) { return p.name == slot->name; });
+        if (progIt == progs.end()) throw Error("program '{}' has no compiled snapshot", slot->name);
+        if (progIt->explicitPlacement) throw Error("program '{}' uses explicit compile options", slot->name);
+        if (row >= progIt->ops.size()) throw Error("function row {} out of range [0, {})", row, progIt->ops.size());
+        const auto& op = progIt->ops[row];
+        if (op.kind != OpKind::Run) throw Error("cannot assign device on copy operation '{}'", op.path);
+        const std::string trimmed{detail::trim(dev)};
+        if (!runtime_.hasDevice(trimmed)) throw Error("unknown device '{}'", trimmed);
+        const auto stageIt =
+            std::ranges::find_if(progIt->stages, [&](const StageDeviceSupport& s) { return s.name == op.stageName; });
+        if (stageIt != progIt->stages.end() && std::ranges::find(stageIt->devices, trimmed) == stageIt->devices.end())
+            throw Error("stage '{}' does not support device '{}'", op.stageName, trimmed);
+
+        mutatePlacementOnOwner([&] { runtime_.placement().setOpDevice(slot->name, op.stageName, op.part, trimmed); },
+                               slot);
+    });
+    snapshots_.pullOnHost();
+}
+
+void Manager::setProgramTriggerDevice(std::string_view nodeName, size_t row, std::string device) {
+    commands_.call([this, key = std::string(nodeName), row, dev = std::move(device)]() mutable {
+        auto* slot = findSlotByNodeName(key);
+        if (!slot) throw Error("unknown compute program '{}'", key);
+        if (slot->dirtyFn) throw Error("program '{}' is not compiled yet", slot->name);
+        const auto progs = runtime_.programs();
+        const auto progIt = std::ranges::find_if(progs, [&](const ProgramSnapshot& p) { return p.name == slot->name; });
+        if (progIt == progs.end()) throw Error("program '{}' has no compiled snapshot", slot->name);
+        if (progIt->explicitPlacement) throw Error("program '{}' uses explicit compile options", slot->name);
+        if (row >= progIt->triggers.size())
+            throw Error("trigger row {} out of range [0, {})", row, progIt->triggers.size());
+        const auto& trig = progIt->triggers[row];
+        const std::string trimmed{detail::trim(dev)};
+        if (!runtime_.hasDevice(trimmed)) throw Error("unknown device '{}'", trimmed);
+        if (!trig.supportedDevices.empty() &&
+            std::ranges::find(trig.supportedDevices, trimmed) == trig.supportedDevices.end())
+            throw Error("trigger '{}' does not support device '{}'", trig.name, trimmed);
+
+        mutatePlacementOnOwner(
+            [&] {
+                for (const auto& st : trig.stageNames)
+                    runtime_.placement().setOpDevice(slot->name, st, trig.part, trimmed, /*forceKeep=*/true);
+            },
+            slot);
     });
     snapshots_.pullOnHost();
 }

@@ -101,11 +101,11 @@ inline void restoreFloatSnapshot(Data::Table& table, const std::vector<std::vect
 
 /// Прогоняет `fn` на эталоне (`scalar`) и на каждом другом совместимом `(device, variant)`,
 /// восстанавливая исходное состояние `table` между запусками.
-template<class Desc, class... ExtraResources>
-ParityReport verifyBackendParity(Runtime& rt, const Fn<Desc>& fn, Data::Table& table, const ParityOptions& opts = {},
+template<class... ExtraResources>
+ParityReport verifyBackendParity(Runtime& rt, const Function& fn, Data::Table& table, const ParityOptions& opts = {},
                                  ExtraResources&... extra) {
     const auto initial = Detail::readFloatSnapshot(table, rt);
-    const auto impls = rt.implementationsFor(static_cast<Function>(fn));
+    const auto impls = rt.implementationsFor(fn);
     const auto devices = rt.deviceIds();
     if (devices.empty()) throw Lattice::Exception<Runtime>("verifyBackendParity: no devices in Runtime");
 
@@ -157,12 +157,12 @@ ParityReport verifyBackendParity(Runtime& rt, const Fn<Desc>& fn, Data::Table& t
 /// Упрощённая обёртка для прогона `fn` по всем совместимым `(device, variant)`.
 struct BenchBackendsOptions { uint64_t steps = 1; };
 
-template<class Desc, class... ExtraResources>
-std::vector<std::pair<std::string, std::string>> benchBackends(Runtime& rt, const Fn<Desc>& fn, Data::Table& table,
+template<class... ExtraResources>
+std::vector<std::pair<std::string, std::string>> benchBackends(Runtime& rt, const Function& fn, Data::Table& table,
                                                                const BenchBackendsOptions& opts = {},
                                                                ExtraResources&... extra) {
     std::vector<std::pair<std::string, std::string>> ran;
-    const auto impls = rt.implementationsFor(static_cast<Function>(fn));
+    const auto impls = rt.implementationsFor(fn);
     for (const auto& devId : rt.deviceIds()) {
         auto& exec = rt.device(devId);
         for (const auto& impl : impls) {

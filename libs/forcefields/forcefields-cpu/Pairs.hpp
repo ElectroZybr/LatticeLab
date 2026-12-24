@@ -20,18 +20,22 @@ struct Forces { std::span<float> x, y, z; };
  sharing a write. Returns half the energy of the pairs of these rows: a pair is counted by
  both of its rows.
 */
-double addPairForces(const LennardJones& potential, const Geometry::Space& space, Positions positions, Forces forces,
+double addPairForces(const LjParams& potential, const Geometry::Space& space, Positions positions, Forces forces,
                      size_t begin, size_t end);
 
 /// The same when rows are split into parts: rows [begin, end) of part `own` feel every row of
 /// every part, summed in part order — the same sum as over one table of the parts in a row.
-double addPairForces(const LennardJones& potential, const Geometry::Space& space, std::span<const Positions> parts,
+double addPairForces(const LjParams& potential, const Geometry::Space& space, std::span<const Positions> parts,
                      size_t own, Forces forces, size_t begin, size_t end);
 
+/// Предвычисление матрицы смешения Лоренца — Бертло `LjMixTable` на CPU.
+void mixLjScalar(Compute::CpuPass& pass, const Data::Cpu::Field<ElementLj>& elements, const LjConfig& cfg,
+                 Compute::Write<Data::Cpu::Tensor<LjPair, 2>> mix);
+
 /// Compute-ядро полного перебора Леннарда-Джонса: строки `[pass.begin(), pass.end())` текущей части
-/// прибавляют силы от всех частей `allPos` в `force` (`Sum<Force>`).
+/// прибавляют силы от всех частей `allPos` в `force` (`Sum<Force>`) по таблице смешений `mix`.
 void pairsScalar(Compute::CpuPass& pass, const Compute::All<Data::Cpu::Field<Pos>>& allPos,
-                 Compute::Sum<Data::Cpu::Field<Force>> force, const Boundaries::SpaceBox& box,
-                 const LennardJones& potential);
+                 const Compute::All<Data::Cpu::Field<DataId>>& allIds, Compute::Sum<Data::Cpu::Field<Force>> force,
+                 const Boundaries::SpaceBox& box, const Data::Cpu::Tensor<LjPair, 2>& mix);
 
 } // namespace ForceFields::Cpu

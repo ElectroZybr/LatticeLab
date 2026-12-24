@@ -6,7 +6,6 @@
 #include <functional>
 #include <vector>
 
-#include <Lattice/kernel/PipelineAPI.hpp>
 #include <lattice-tools/Exception.hpp>
 
 #include "TimeSeries.hpp"
@@ -68,9 +67,8 @@ private:
     std::atomic<uint64_t> dropped_{0};
 };
 
-/// Pipeline stage that samples values directly on the pipeline's worker thread into a StepQueue.
-/// The observed simulation/object knows nothing about Telemetry; composition places this stage in a Pipeline.
-class StepSampler final : public Lattice::PipelineAPI {
+/// Callable sampler that pushes `(x, y)` samples directly from a simulation/worker thread into a StepQueue.
+class StepSampler final {
 public:
     using Reader = std::function<double()>;
 
@@ -79,11 +77,13 @@ public:
         if (!readY_) throw Lattice::Exception<StepSampler>("StepSampler requires a Y reader");
     }
 
-    void run() override {
+    void run() {
         const double x = readX_ ? readX_() : static_cast<double>(step_++);
         const double y = readY_();
         queue_.push(x, y);
     }
+
+    void operator()() { run(); }
 
 private:
     StepQueue& queue_;

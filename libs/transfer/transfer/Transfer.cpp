@@ -500,4 +500,12 @@ void Replica::setLimits(PoolLimits limits) {
     }
     if (pool) pool->setLimits(limits);
 }
+void Replica::releaseIdle() {
+    std::shared_ptr<BufferPool> pool;
+    {
+        std::lock_guard lock(mutex_);
+        pool = pool_;
+    }
+    if (pool) pool->releaseIdle();
+}
 }

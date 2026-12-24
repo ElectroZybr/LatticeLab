@@ -414,7 +414,7 @@ TEST(Compute_verlet_parity_and_hybrid_cpu_gpu, Lattice::Fixture) {
         REQUIRE((!correctReport.entries.empty() && correctReport.allPassed()), "VerletCorrect parity across backends");
 
         if (hasGpu) {
-            Compute::Flow step("step");
+            Compute::Function step("step");
             step.add(predict);
             step.add(correct);
 
@@ -495,25 +495,29 @@ TEST(Compute_overload_every_and_topology_recompile, Lattice::Fixture) {
     auto bump = Compute::fn<BumpPos>("bump");
     bump.impl<void(Compute::CpuPass&, CpuViews::Pos&)>("scalar", overloadedBump);
 
-    Compute::Flow flow("periodic");
+    Compute::Function flow("periodic");
     flow.every(3, bump);
 
     gOverloadCalls = 0;
     Compute::CompileOptions opts{.defaultVariant = "scalar"};
     auto compiled = rt.compile("periodic.bump", flow, opts, atoms);
     REQUIRE(!compiled.stale());
-    const std::string initialDev = compiled.ops().front().deviceId;
+    REQUIRE(compiled.ops().empty() && compiled.triggers().size() == 1,
+            "flow.every registers a conditional trigger outside regular step ops");
+    REQUIRE(compiled.triggers().front().condition == "every(3)");
+    const std::string initialDev = compiled.triggers().front().deviceId;
     const std::string expectedFallback = initialDev == "cpu0" ? "cpu1" : "cpu0";
     compiled.run(7); // шаги 0, 3, 6 → 3 вызова
-    REQUIRE((compiled.stepCount() == 7 && gOverloadCalls == 3));
+    REQUIRE((compiled.stepCount() == 7 && gOverloadCalls == 3 && compiled.triggers().front().fires == 3));
 
     // Удаление выбранного устройства → план устарел; следующий запуск пересобирается на оставшееся.
     rt.removeDevice(initialDev);
     REQUIRE(compiled.stale());
     compiled(); // шаг 7 → пропуск (7 % 3 != 0), но пересборка уже случилась
-    REQUIRE((!compiled.stale() && compiled.ops().front().deviceId == expectedFallback && compiled.stepCount() == 8));
+    REQUIRE((!compiled.stale() && compiled.triggers().front().deviceId == expectedFallback &&
+             compiled.stepCount() == 8 && compiled.triggers().front().fires == 3));
     compiled.run(2); // шаг 8 (skip), шаг 9 (run)
-    REQUIRE((gOverloadCalls == 4 && compiled.stepCount() == 10));
+    REQUIRE((gOverloadCalls == 4 && compiled.stepCount() == 10 && compiled.triggers().front().fires == 4));
 
     compiled.close();
     atoms.close();
@@ -618,7 +622,7 @@ TEST(Compute_all_parts_and_multi_stage_sum_parity, Lattice::Fixture) {
         wall.impl("scalar", wallPullScalar);
         wall.impl("wgpu", wallPullWgpu);
 
-        Compute::Flow flow("forces");
+        Compute::Function flow("forces");
         flow.add(pairs);
         flow.add(wall);
 
@@ -825,7 +829,7 @@ TEST(Compute_halo_exchange_cpu_wgpu_and_hybrid, Lattice::Fixture) {
         unpack.implPart("scalar", Compute::Cpu::unpackField<Fields::Pos>);
         unpack.impl("wgpu", Compute::Wgpu::unpackField<Fields::Pos>);
 
-        Compute::Flow halo("halo");
+        Compute::Function halo("halo");
         halo.add(pack);
         halo.add(unpack);
 
@@ -1018,7 +1022,7 @@ TEST(Compute_tensor_slice_halo_and_csr, Lattice::Fixture) {
     auto touch = Compute::fn<TouchCSR>("csr.touch");
     touch.implPart("scalar", touchCsrCpu);
 
-    Compute::Flow flow("tensor.halo");
+    Compute::Function flow("tensor.halo");
     flow.add(pack).add(unpack).add(touch);
     auto compiled = rt.compile("tensor.step", flow, grid, ex, csr);
     compiled();
@@ -1139,7 +1143,7 @@ TEST(Compute_minmax_reduction_and_type_rejection, Lattice::Fixture) {
         };
 
         // Проверка `Min` (CPU / GPU / гибрид)
-        Compute::Flow minFlow("min.flow");
+        Compute::Function minFlow("min.flow");
         minFlow.add(rMin).add(rMin);
         auto cMinCpu = rt.compile("min.cpu", minFlow, {.defaultDevice = "cpu0"}, atoms);
         cMinCpu();
@@ -1152,7 +1156,7 @@ TEST(Compute_minmax_reduction_and_type_rejection, Lattice::Fixture) {
             REQUIRE(readMass0() == -5.0f);
             cMinGpu.close();
 
-            Compute::Flow maxFlow("max.flow");
+            Compute::Function maxFlow("max.flow");
             maxFlow.add(rMax).add(rMax);
             auto cMaxGpu = rt.compile("max.gpu", maxFlow, {.defaultDevice = "gpu0"}, atoms);
             cMaxGpu();
@@ -1161,7 +1165,7 @@ TEST(Compute_minmax_reduction_and_type_rejection, Lattice::Fixture) {
         }
 
         // Write → Sum инициализирует 0 заново (не прибавляет к 100.0f).
-        Compute::Flow wsFlow("write.sum");
+        Compute::Function wsFlow("write.sum");
         wsFlow.add(wMass).add(rSum);
         auto cWs = rt.compile("ws", wsFlow, {.defaultDevice = "cpu0"}, atoms);
         cWs();
@@ -1169,7 +1173,7 @@ TEST(Compute_minmax_reduction_and_type_rejection, Lattice::Fixture) {
         cWs.close();
 
         // Sum → Write → Sum: второй Sum также начинается с 0 (консистентно).
-        Compute::Flow swsFlow("sum.write.sum");
+        Compute::Function swsFlow("sum.write.sum");
         swsFlow.add(rSum).add(wMass).add(rSum);
         auto cSws = rt.compile("sws", swsFlow, {.defaultDevice = "cpu0"}, atoms);
         cSws();
@@ -1177,7 +1181,7 @@ TEST(Compute_minmax_reduction_and_type_rejection, Lattice::Fixture) {
         cSws.close();
 
         // Смешивание Sum → Min в одном шаге отклоняется на compile.
-        Compute::Flow badMix("bad.mix");
+        Compute::Function badMix("bad.mix");
         badMix.add(rSum).add(rMin);
         bool rejectedMix = false;
         try {
@@ -1494,14 +1498,14 @@ TEST(Compute_perProgramPlacementRouting, Lattice::Fixture) {
     auto fn = Compute::fn<ReadParamScaleDesc>("scale");
     fn.impl("scalar", readParamScaleCpu);
 
-    rt.placement().ensureDefaultRule("cpu0");
+    rt.placement().ensureDefaultDevice("cpu0");
     auto cA = rt.compile("progA", fn, tableA, spA);
     auto cB = rt.compile("progB", fn, tableB, spB);
     REQUIRE(cA.ops()[0].deviceId == "cpu0" && cB.ops()[0].deviceId == "cpu0");
 
-    REQUIRE(rt.placement().replaceProgramRules("progB", {{"scale", "*", "cpu1", "progB"}}));
-    REQUIRE(Compute::resolvePlacement(rt.placement().rules(), "scale", 0, "cpu0", "*") == "cpu0",
-            "wildcard program query does not match program-specific rule");
+    REQUIRE(rt.placement().setOpDevice("progB", "scale", 0, "cpu1"));
+    REQUIRE(rt.placement().resolve("progA", "scale", 0, "cpu0") == "cpu0",
+            "per-program device override does not affect other programs");
     REQUIRE(cA.stale() && cB.stale());
     cA();
     cB();
@@ -1514,6 +1518,230 @@ TEST(Compute_perProgramPlacementRouting, Lattice::Fixture) {
     spB.buffer().close();
     tableA.close();
     tableB.close();
+    rt.clearDevices();
+}
+
+struct CacheTensorTag {};
+using CacheTensor = Data::Tensor<float, 2>;
+struct BuildCacheDesc { using Signature = void(const Fields::Mass&, const ScaleParam&, Compute::Write<CacheTensor>); };
+struct ApplyCacheDesc { using Signature = void(Fields::Pos&, const CacheTensor&); };
+
+TEST(Compute_whenChangedAndSinglePartLeaf, Lattice::Fixture) {
+    auto events = std::make_shared<Machine::Events>();
+    Machine::CpuDevice cpu{{}, Transfer::DomainId{1}, events, true};
+    Tasks::Team team{cpu.pool(), 1, 64};
+    Compute::Runtime rt;
+    Compute::Cpu::addDevice(rt, "cpu0", cpu, team);
+
+    static int buildCalls = 0;
+    buildCalls = 0;
+    auto buildCache = +[](Compute::CpuPass&, const Data::Cpu::Field<Fields::Mass>& ref, const ScaleParam& sp,
+                          Compute::Write<Data::Cpu::Tensor<float, 2>> cache) {
+        ++buildCalls;
+        const float base = ref.rows() > 0 ? ref.column()[0] : 0.0f;
+        for (float& v : cache->span()) v = base * sp.factor;
+    };
+    auto applyCache = +[](Compute::CpuPass& pass, CpuViews::Pos& pos, const Data::Cpu::Tensor<float, 2>& cache) {
+        const float v = cache(0, 0);
+        auto x = pos.column<Fields::Pos::X>();
+        for (size_t i = pass.begin(); i < pass.end(); ++i) x[i] += v;
+    };
+
+    Data::Table atoms{{.parts = 2, .capacity = 64}};
+    atoms.add<Fields::Pos>({.buffers = 2});
+    fillAtoms(atoms, cpu.memory(), 8);
+
+    Data::Table refTable{{.parts = 1, .capacity = 16}};
+    refTable.add<Fields::Mass>({.buffers = 2});
+    auto writeRef = [&](float v) {
+        refTable.setRows(0, 1);
+        auto w = refTable.field<Fields::Mass>(0).write(cpu.memory());
+        Data::Cpu::write<Fields::Mass>(*w, 1).column()[0] = v;
+        refTable.field<Fields::Mass>(0).publish(std::move(*w));
+    };
+    writeRef(2.0f);
+
+    Data::Uniform<ScaleParam> sp{{.factor = 3.0f}};
+    CacheTensor cache{1, {4, 4}};
+
+    auto buildFn = Compute::fn<BuildCacheDesc>("build_cache");
+    buildFn.implPart("scalar", buildCache);
+    auto applyFn = Compute::fn<ApplyCacheDesc>("apply_cache");
+    applyFn.impl("scalar", applyCache);
+
+    Compute::Function flow("cached");
+    flow.whenChanged(buildFn);
+    flow.add(applyFn);
+    flow.bind(atoms).bind(refTable).bind(sp).bind(cache);
+
+    auto compiled = rt.compile("cached.step", flow);
+    REQUIRE(compiled.ops().size() == 2, "regular step ops exclude conditional triggers");
+    for (const auto& op : compiled.ops()) REQUIRE(op.stageName == "apply_cache");
+    REQUIRE(compiled.triggers().size() == 1, "1-part trigger compiles once even inside a 2-part program");
+    REQUIRE(compiled.triggers().front().name == "build_cache" && compiled.triggers().front().condition == "on_change" &&
+            compiled.triggers().front().part == 0 && compiled.triggers().front().ops == 1);
+
+    // Step 1: runs build_cache once. Steps 2..4: skips build_cache completely.
+    compiled.run(4);
+    REQUIRE(buildCalls == 1 && compiled.triggers().front().fires == 1,
+            "whenChanged runs once on initial inputs and skips steady steps");
+
+    const auto progs = rt.programs();
+    REQUIRE(progs.size() == 1);
+    bool sawTensorSlot = false;
+    for (const auto& d : progs[0].data) {
+        if (d.kind == "tensor" && d.rows == 16 && d.version == 1) sawTensorSlot = true;
+    }
+    REQUIRE(sawTensorSlot, "Data::Tensor slot exposes kind='tensor', element count, and version");
+
+    // Editing uniform wakes build_cache once, then skips again.
+    sp.set({.factor = 5.0f});
+    compiled.run(3);
+    REQUIRE(buildCalls == 2 && compiled.triggers().front().fires == 2,
+            "updating uniform triggers whenChanged exactly once");
+
+    // Editing lookup table wakes build_cache once, then skips again.
+    writeRef(4.0f);
+    compiled.run(3);
+    REQUIRE(buildCalls == 3 && compiled.triggers().front().fires == 3,
+            "updating lookup table triggers whenChanged exactly once");
+
+    compiled.close();
+    cache.close();
+    sp.buffer().close();
+    refTable.close();
+    atoms.close();
+    rt.clearDevices();
+}
+
+struct MidCache { float value = 0.0f; };
+struct NestedStageADesc { using Signature = void(const Fields::Mass&, const ScaleParam&, Compute::Write<MidCache>); };
+struct NestedStageBDesc { using Signature = void(const MidCache&, Compute::Write<CacheTensor>); };
+
+TEST(Compute_nestedTriggerFlowAndConsumerColocation, Lattice::Fixture) {
+    auto events = std::make_shared<Machine::Events>();
+    Machine::CpuDevice cpu0{{}, Transfer::DomainId{1}, events, true};
+    Machine::CpuDevice cpu1{{}, Transfer::DomainId{2}, events, true};
+    Tasks::Team team0{cpu0.pool(), 1, 64};
+    Tasks::Team team1{cpu1.pool(), 1, 64};
+    Compute::Runtime rt;
+    Compute::Cpu::addDevice(rt, "cpu0", cpu0, team0);
+    Compute::Cpu::addDevice(rt, "cpu1", cpu1, team1);
+    rt.placement().setDefaultDevice("cpu0");
+
+    static int stageACalls = 0;
+    static int stageBCalls = 0;
+    stageACalls = 0;
+    stageBCalls = 0;
+    auto stageA = +[](Compute::CpuPass&, const Data::Cpu::Field<Fields::Mass>& ref, const ScaleParam& sp,
+                      Compute::Write<MidCache> mid) {
+        ++stageACalls;
+        const float base = ref.rows() > 0 ? ref.column()[0] : 0.0f;
+        mid.get().value = base * sp.factor;
+    };
+    auto stageB = +[](Compute::CpuPass&, const MidCache& mid, Compute::Write<Data::Cpu::Tensor<float, 2>> cache) {
+        ++stageBCalls;
+        for (float& v : cache->span()) v = mid.value * 2.0f;
+    };
+    auto applyCache = +[](Compute::CpuPass& pass, CpuViews::Pos& pos, const Data::Cpu::Tensor<float, 2>& cache) {
+        const float v = cache(0, 0);
+        auto x = pos.column<Fields::Pos::X>();
+        for (size_t i = pass.begin(); i < pass.end(); ++i) x[i] += v;
+    };
+
+    Data::Table atoms{{.parts = 2, .capacity = 64}};
+    atoms.add<Fields::Pos>({.buffers = 2});
+    fillAtoms(atoms, cpu0.memory(), 8);
+
+    Data::Table refTable{{.parts = 1, .capacity = 16}};
+    refTable.add<Fields::Mass>({.buffers = 2});
+    refTable.setRows(0, 1);
+    {
+        auto w = refTable.field<Fields::Mass>(0).write(cpu0.memory());
+        Data::Cpu::write<Fields::Mass>(*w, 1).column()[0] = 2.0f;
+        refTable.field<Fields::Mass>(0).publish(std::move(*w));
+    }
+
+    Data::Uniform<ScaleParam> sp{{.factor = 3.0f}};
+    Data::Uniform<MidCache> mid{{.value = 0.0f}};
+    CacheTensor cache{1, {4, 4}};
+
+    auto fnA = Compute::fn<NestedStageADesc>("stage_a");
+    fnA.implPart("scalar", stageA);
+    auto fnB = Compute::fn<NestedStageBDesc>("stage_b");
+    fnB.implPart("scalar", stageB);
+    auto applyFn = Compute::fn<ApplyCacheDesc>("apply_cache");
+    applyFn.impl("scalar", applyCache);
+
+    Compute::Function prep("prep");
+    prep.add(fnA).add(fnB);
+    {
+        bool leafRejected = false;
+        try {
+            auto badLeaf = fnA;
+            badLeaf.add(fnB);
+        } catch (const std::exception&) { leafRejected = true; }
+        bool compRejected = false;
+        try {
+            auto badComp = prep;
+            badComp.implPart("scalar", stageA);
+        } catch (const std::exception&) { compRejected = true; }
+        REQUIRE(leafRejected && compRejected, "Function rejects mixing leaf impls with composite steps");
+    }
+
+    Compute::Function flow("nested");
+    flow.when(Compute::Trigger::onChange(), prep);
+    flow.add(applyFn);
+    flow.bind(atoms).bind(refTable).bind(sp).bind(mid).bind(cache);
+
+    // Pin regular consumer ops to cpu1 while defaultDevice remains cpu0.
+    rt.placement().setOpDevice("nested.step", "apply_cache", 0, "cpu1");
+    rt.placement().setOpDevice("nested.step", "apply_cache", 1, "cpu1");
+
+    Compute::CompileOptions opts{.defaultVariant = "scalar"};
+    auto compiled = rt.compile("nested.step", flow, opts);
+    REQUIRE(compiled.ops().size() == 2, "regular ops contain only apply_cache");
+    REQUIRE(compiled.triggers().size() == 1);
+    const auto& trig0 = compiled.triggers().front();
+    REQUIRE(trig0.name == "prep" && trig0.condition == "on_change" && trig0.ops == 2 && trig0.part == 0);
+    REQUIRE(trig0.deviceId == "cpu1",
+            "nested trigger group auto-colocates onto its consumer device (cpu1) instead of defaultDevice (cpu0)");
+
+    // Step 1 fires both stage_a and stage_b once; internal MidCache write must NOT re-trigger steps 2..4.
+    compiled.run(4);
+    REQUIRE((stageACalls == 1 && stageBCalls == 1 && compiled.triggers().front().fires == 1),
+            "nested trigger evaluates external inputs once and ignores internal intermediate outputs");
+
+    // Updating external input fires both stages together exactly once.
+    sp.set({.factor = 5.0f});
+    compiled.run(3);
+    REQUIRE((stageACalls == 2 && stageBCalls == 2 && compiled.triggers().front().fires == 2));
+
+    // Explicitly pinning the trigger back to cpu0 (== defaultDevice) with forceKeep overrides consumer colocation,
+    // preserves trigger fire counters AND lastInputStamps (no spurious re-fire on unchanged inputs!).
+    for (const auto& stage : compiled.triggers().front().stageNames)
+        rt.placement().setOpDevice("nested.step", stage, 0, "cpu0", /*forceKeep=*/true);
+    compiled.recompile();
+    REQUIRE((compiled.triggers().front().deviceId == "cpu0" && compiled.triggers().front().fires == 2),
+            "explicit trigger override beats consumer auto-colocation and preserves fires across recompile");
+
+    compiled.run(2);
+    REQUIRE((stageACalls == 2 && stageBCalls == 2 && compiled.triggers().front().fires == 2),
+            "recompiling with unchanged inputs does not spuriously re-fire on_change trigger");
+
+    const uint64_t copiesBefore = compiled.crossDomainCopies();
+    sp.set({.factor = 7.0f});
+    compiled.run(2);
+    REQUIRE((stageACalls == 3 && stageBCalls == 3 && compiled.triggers().front().fires == 3 &&
+             compiled.crossDomainCopies() > copiesBefore),
+            "pinned cpu0 trigger fires once and transfers CacheTensor to cpu1 consumer");
+
+    compiled.close();
+    cache.close();
+    mid.buffer().close();
+    sp.buffer().close();
+    refTable.close();
+    atoms.close();
     rt.clearDevices();
 }
 

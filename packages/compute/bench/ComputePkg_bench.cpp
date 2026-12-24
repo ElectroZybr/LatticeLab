@@ -60,23 +60,21 @@ struct HeftFixture : Lattice::Fixture {
     static constexpr bool Reuse = true;
 
     explicit HeftFixture(const Input& input)
-        : devices{"cpu0", "gpu0"}, placement(devices, {{"*", "*", "cpu0", "*"}}), snap(makeSyntheticDag(input.n, 1)) {
+        : devices{"cpu0", "gpu0"}, placement(devices, "cpu0"), snap(makeSyntheticDag(input.n, 1)) {
         heft.warmupSteps = 2;
         heft.replanInterval = 1'000'000;
         heft.hysteresis = 0.0;
         // Drive warmup to active phase before measuring steady observe/replan.
         for (uint64_t s = 1; s <= 10 && heft.phase() != "active"; ++s) {
             snap.stepCount = s;
-            for (auto& op : snap.ops)
-                op.deviceId = Compute::resolvePlacement(placement.rules(), op.stageName, op.part, "cpu0", snap.name);
+            for (auto& op : snap.ops) op.deviceId = placement.resolve(snap.name, op.stageName, op.part, "cpu0");
             heft.observe(snap, devices, placement);
         }
-        for (auto& op : snap.ops)
-            op.deviceId = Compute::resolvePlacement(placement.rules(), op.stageName, op.part, "cpu0", snap.name);
+        for (auto& op : snap.ops) op.deviceId = placement.resolve(snap.name, op.stageName, op.part, "cpu0");
     }
 
     std::vector<std::string> devices;
-    Compute::PlacementTable placement;
+    Compute::Placement placement;
     Compute::ProgramSnapshot snap;
     Compute::HeftProgramState heft;
 };

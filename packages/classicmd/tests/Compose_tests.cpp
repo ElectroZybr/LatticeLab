@@ -51,8 +51,8 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     REQUIRE((nodes.registry.find("boundary", interactions) == InvalidNodeId &&
              nodes.registry.find("forces", interactions) == InvalidNodeId),
             "no empty dummy boundary/forces nodes inside interactions");
-    REQUIRE((nodes.query.collect(branch, runtime.blueprints.id<Compute::FlowSourceAPI>()).size() == 2),
-            "WallLaws and LennardJonesForce are direct FlowSourceAPI children");
+    REQUIRE((nodes.query.collect(branch, runtime.blueprints.id<Compute::FunctionSourceAPI>()).size() == 2),
+            "WallLaws and LennardJonesForce are direct FunctionSourceAPI children");
     REQUIRE((nodes.registry.find("placement", branch) == InvalidNodeId &&
              nodes.registry.find("program", branch) == InvalidNodeId &&
              nodes.registry.find("publish", branch) == InvalidNodeId &&
@@ -95,20 +95,25 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
         REQUIRE(c.has_value());
         return *std::get<std::shared_ptr<std::string>>(tbl->cell(*c, row));
     };
-    auto cellBool = [&](ExportId tblId, std::string_view col, size_t row) {
-        auto* tbl = exports.table(tblId);
-        const auto c = tbl->findColumn(col);
-        REQUIRE(c.has_value());
-        return std::get<bool>(tbl->cell(*c, row));
-    };
 
-    const ExportId placementId = exports.find(computeBranch, "placement");
+    const ExportId defaultDevId = exports.find(computeBranch, "default_device");
     const ExportId devicesId = exports.find(computeBranch, "devices");
     const ExportId kernelsId = exports.find(computeBranch, "kernels");
-    REQUIRE((placementId != InvalidExportId && devicesId != InvalidExportId && kernelsId != InvalidExportId));
-    REQUIRE((exports.table(placementId)->rows() == 1 && cellStr(placementId, "device", 0) == "cpu0"));
+    REQUIRE((defaultDevId != InvalidExportId && devicesId != InvalidExportId && kernelsId != InvalidExportId));
+    REQUIRE(exports.find(computeBranch, "placement") == InvalidExportId,
+            "string-DSL placement table was removed from Compute root");
+    REQUIRE(nodes.exports.value<std::string>(defaultDevId) == "cpu0");
     REQUIRE((exports.table(devicesId)->rows() >= 1 && exports.table(kernelsId)->rows() >= 8),
             "Compute exposes connected devices and registered kernels");
+    REQUIRE((exports.table(kernelsId)->findColumn("module").has_value() &&
+             exports.table(kernelsId)->findColumn("function").has_value() &&
+             exports.table(kernelsId)->findColumn("backend").has_value() &&
+             exports.table(kernelsId)->findColumn("variant").has_value() &&
+             !exports.table(kernelsId)->findColumn("priority").has_value()),
+            "kernels splits module and function and hides internal priority");
+    REQUIRE(
+        (!cellStr(kernelsId, "module", 0).empty() && cellStr(kernelsId, "function", 0).find("::") == std::string::npos),
+        "kernels splits opKey on :: into clean module and function columns");
     REQUIRE((exports.find(computeBranch, "programs") == InvalidExportId &&
              exports.find(computeBranch, "functions") == InvalidExportId &&
              exports.find(computeBranch, "edges") == InvalidExportId &&
@@ -151,45 +156,105 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     };
     const NodeId progNode = findProgramChild("Universe1.step");
     REQUIRE(progNode != InvalidNodeId, "Compute creates a dedicated child node per active program");
-    const ExportId partsId = exports.find(progNode, "parts");
+    const ExportId partsParamId = exports.find(progNode, "parts");
+    REQUIRE((partsParamId != InvalidExportId && exports.kind(partsParamId) == ExportKind::Param &&
+             nodes.exports.value<int64_t>(partsParamId) == 1),
+            "Program exposes editable parts parameter (not redundant parts table)");
     const ExportId dataId = exports.find(progNode, "data");
     const ExportId fnsId = exports.find(progNode, "functions");
+    const ExportId triggersId = exports.find(progNode, "triggers");
     const ExportId edgesId = exports.find(progNode, "edges");
-    REQUIRE((partsId != InvalidExportId && dataId != InvalidExportId && fnsId != InvalidExportId &&
+    REQUIRE((dataId != InvalidExportId && fnsId != InvalidExportId && triggersId != InvalidExportId &&
              edgesId != InvalidExportId));
-    REQUIRE((exports.table(partsId)->rows() == 2), "program node exposes all part slots");
     REQUIRE((exports.table(dataId)->rows() >= 6), "program node exposes bound data resources table");
+    REQUIRE((!exports.table(dataId)->findColumn("access").has_value() &&
+             !exports.table(dataId)->findColumn("resident").has_value() &&
+             !exports.table(dataId)->findColumn("bytes").has_value() &&
+             !exports.table(dataId)->findColumn("device").has_value() &&
+             !exports.table(dataId)->findColumn("in_use").has_value() &&
+             !exports.table(dataId)->findColumn("max_buffers").has_value() &&
+             exports.table(edgesId)->findColumn("access").has_value() &&
+             !exports.table(edgesId)->findColumn("cross_domain").has_value()),
+            "data omits device/in_use/max_buffers/access/resident/bytes; edges has short access and no cross_domain");
     {
         auto* dataTbl = exports.table(dataId);
-        const auto maxBufCol = dataTbl->findColumn("max_buffers");
+        const auto partCol = dataTbl->findColumn("part");
+        const auto rowsCol = dataTbl->findColumn("rows");
+        const auto versionCol = dataTbl->findColumn("version");
+        const auto domainsCol = dataTbl->findColumn("domains");
         const auto buffersCol = dataTbl->findColumn("buffers");
         const auto memCol = dataTbl->findColumn("mem_bytes");
-        REQUIRE(maxBufCol && buffersCol && memCol);
-        std::optional<size_t> posRow;
+        REQUIRE(partCol && rowsCol && versionCol && domainsCol && buffersCol && memCol);
+        bool sawPos = false, sawInvMass = false, sawDataId = false, sawElMass = false, sawElLj = false,
+             sawLjConfig = false, sawLjPair = false, sawInstruction = false, sawMaterial = false;
+        size_t posSlots = 0;
         for (size_t r = 0; r < dataTbl->rows(); ++r) {
-            if (cellStr(dataId, "name", r) == "Pos") {
-                posRow = r;
-                REQUIRE((cellStr(dataId, "kind", r) == "table" && cellStr(dataId, "type", r) == "f32x3" &&
-                         cellStr(dataId, "access", r) == "rw" && cellStr(dataId, "device", r) == "cpu0" &&
-                         std::get<int64_t>(dataTbl->cell(*buffersCol, r)) >= 1 &&
-                         std::get<int64_t>(dataTbl->cell(*maxBufCol, r)) == 8 &&
-                         std::get<int64_t>(dataTbl->cell(*memCol, r)) > 0),
-                        "Program/data exposes Pos type, kind, access, residency and buffer pool metrics");
-                break;
+            const auto name = cellStr(dataId, "name", r);
+            REQUIRE(name != "Array", "Data::Array slots expose element type name, not generic Array");
+            REQUIRE(name != "ElementVisual" && name != "ElementMeta",
+                    "visual and meta lookup fields are not bound into the physics program");
+            if (name == "Pos") {
+                ++posSlots;
+                REQUIRE(std::get<int64_t>(dataTbl->cell(*partCol, r)) == 0 &&
+                            std::get<int64_t>(dataTbl->cell(*rowsCol, r)) == 1000,
+                        "empty part 1 Pos slot is not bound or allocated when parts == 1");
+                sawPos = (cellStr(dataId, "kind", r) == "table" && cellStr(dataId, "type", r) == "f32x3" &&
+                          std::get<int64_t>(dataTbl->cell(*versionCol, r)) >= 3 &&
+                          std::get<int64_t>(dataTbl->cell(*domainsCol, r)) == 1 &&
+                          std::get<int64_t>(dataTbl->cell(*buffersCol, r)) >= 1 &&
+                          std::get<int64_t>(dataTbl->cell(*memCol, r)) > 0);
             }
+            if (name == "DataId") sawDataId = (cellStr(dataId, "type", r) == "u32");
+            // 1 from fillRegion + 1 from sync_mass on step 1; skipped on steps 2..3 via whenChanged.
+            if (name == "InvMass") sawInvMass = (std::get<int64_t>(dataTbl->cell(*versionCol, r)) == 2);
+            if (name == "ElementMass") sawElMass = (cellStr(dataId, "kind", r) == "table");
+            if (name == "ElementLj") sawElLj = (cellStr(dataId, "kind", r) == "table");
+            if (name == "LjConfig") sawLjConfig = (cellStr(dataId, "kind", r) == "uniform");
+            if (name == "LjPair")
+                sawLjPair = (cellStr(dataId, "kind", r) == "tensor" && cellStr(dataId, "type", r) == "LjPair" &&
+                             std::get<int64_t>(dataTbl->cell(*rowsCol, r)) == 128 * 128 &&
+                             std::get<int64_t>(dataTbl->cell(*versionCol, r)) == 1);
+            if (name == "Instruction")
+                sawInstruction =
+                    (cellStr(dataId, "kind", r) == "array" && cellStr(dataId, "type", r) == "Instruction" &&
+                     std::get<int64_t>(dataTbl->cell(*rowsCol, r)) >= 1);
+            if (name == "Material")
+                sawMaterial = (cellStr(dataId, "kind", r) == "array" && cellStr(dataId, "type", r) == "Material" &&
+                               std::get<int64_t>(dataTbl->cell(*rowsCol, r)) >= 1);
         }
-        REQUIRE(posRow.has_value());
-        exports.setTableCell(dataId, *posRow, "max_buffers", Value{int64_t{6}});
-        REQUIRE(std::get<int64_t>(exports.table(dataId)->cell(*maxBufCol, *posRow)) == 6,
-                "editing Program/data max_buffers updates the underlying Transfer::Versions pool limit");
-        bool rejectedZero = false;
-        try {
-            exports.setTableCell(dataId, *posRow, "max_buffers", Value{int64_t{0}});
-        } catch (const std::exception&) { rejectedZero = true; }
-        REQUIRE(rejectedZero, "Program/data max_buffers rejects non-positive limits");
+        REQUIRE(posSlots == 1 && sawPos && sawDataId && sawInvMass && sawElMass && sawElLj && sawLjConfig &&
+                sawLjPair && sawInstruction && sawMaterial);
+        bool sawShortAccess = false;
+        for (size_t r = 0; r < exports.table(edgesId)->rows(); ++r) {
+            const auto acc = cellStr(edgesId, "access", r);
+            REQUIRE((acc == "r" || acc == "rw" || acc == "in" || acc == "w" || acc == "re"));
+            if (acc == "rw") sawShortAccess = true;
+        }
+        REQUIRE(sawShortAccess, "edges expose compact access codes (r, rw, in, w, re)");
     }
     REQUIRE((exports.table(fnsId)->rows() == 4),
-            "only 4 active functions compile on 1 active part (no empty part 1, no inactive wrap/wall_force)");
+            "4 regular step functions compile on 1 active part (predict, walls, lj, correct)");
+    const auto findTriggerRow = [&](std::string_view name, int64_t part = 0) -> std::optional<size_t> {
+        auto* tbl = exports.table(triggersId);
+        const auto partCol = *tbl->findColumn("part");
+        for (size_t r = 0; r < tbl->rows(); ++r)
+            if (cellStr(triggersId, "name", r) == name && std::get<int64_t>(tbl->cell(partCol, r)) == part) return r;
+        return std::nullopt;
+    };
+    const auto triggerFires = [&](std::string_view name, int64_t part = 0) -> int64_t {
+        const auto row = findTriggerRow(name, part);
+        REQUIRE(row.has_value());
+        auto* tbl = exports.table(triggersId);
+        return std::get<int64_t>(tbl->cell(*tbl->findColumn("fires"), *row));
+    };
+    REQUIRE(exports.table(triggersId)->rows() == 2,
+            "Program/triggers exposes sync_mass and mix_lj separately from regular functions");
+    for (const auto* trigName : {"sync_mass", "mix_lj"}) {
+        const auto row = findTriggerRow(trigName, 0);
+        REQUIRE(row.has_value());
+        REQUIRE(cellStr(triggersId, "condition", *row) == "on_change" &&
+                cellStr(triggersId, "device", *row) == "cpu0" && triggerFires(trigName, 0) == 1);
+    }
     REQUIRE((exports.table(fnsId)->findColumn("kind").has_value() &&
              exports.table(fnsId)->findColumn("start_us").has_value() &&
              exports.table(fnsId)->findColumn("end_us").has_value() &&
@@ -203,17 +268,18 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     const auto durCol = *exports.table(fnsId)->findColumn("dur_us");
     for (size_t r = 0; r < exports.table(fnsId)->rows(); ++r) {
         REQUIRE(cellStr(fnsId, "kind", r) == "run");
-        const auto p = cellStr(fnsId, "path", r);
-        REQUIRE(p != "interactions/boundaries/wrap" && p != "interactions/boundaries/wall_force",
-                "inactive boundary laws are omitted from the compiled flow");
-        if (p == "interactions/lj") sawCleanLjPath = true;
+        const auto p = cellStr(fnsId, "name", r);
+        REQUIRE(p != "wrap" && p != "wall_force" && p != "sync_mass" && p != "mix_lj" &&
+                    p.find('/') == std::string::npos,
+                "function names are short and omit inactive boundary laws and conditional triggers");
+        if (p == "lj") sawCleanLjPath = true;
         const double s = std::get<double>(exports.table(fnsId)->cell(startCol, r));
         const double e = std::get<double>(exports.table(fnsId)->cell(endCol, r));
         const double d = std::get<double>(exports.table(fnsId)->cell(durCol, r));
         REQUIRE(s >= 0.0 && e >= s && d >= 0.0, "function timing span is monotonic");
         if (d > 0.0) sawPositiveFnDur = true;
     }
-    REQUIRE(sawCleanLjPath, "LennardJonesForce path is clean 'interactions/lj' without lj/lj duplicate");
+    REQUIRE(sawCleanLjPath, "LennardJonesForce function name is clean 'lj'");
     REQUIRE(sawPositiveFnDur, "CPU per-function timing ranges are measured automatically without toggling timings");
     REQUIRE((exports.table(edgesId)->rows() > 0), "program node exposes dependency edges");
 
@@ -229,23 +295,49 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     nodes.ops.maintain();
     bool sawWallForce = false;
     for (size_t r = 0; r < exports.table(fnsId)->rows(); ++r)
-        if (cellStr(fnsId, "path", r) == "interactions/boundaries/wall_force") sawWallForce = true;
+        if (cellStr(fnsId, "name", r) == "wall_force") sawWallForce = true;
     REQUIRE(sawWallForce && exports.table(fnsId)->rows() == 4, "soft law swaps walls -> wall_force in the active flow");
     REQUIRE(nodes.exports.set(lawId, Value{std::string("hard")}));
     REQUIRE(runSteps(1).completion().status() == Async::Completion::Status::Ready);
     nodes.ops.maintain();
+    const auto dataVersion = [&](std::string_view slotName) -> int64_t {
+        auto* tbl = exports.table(dataId);
+        const auto vCol = *tbl->findColumn("version");
+        for (size_t r = 0; r < tbl->rows(); ++r)
+            if (cellStr(dataId, "name", r) == slotName) return std::get<int64_t>(tbl->cell(vCol, r));
+        return -1;
+    };
     const ExportId atomDataId = exports.find(branch, "AtomData");
     REQUIRE((atomDataId != InvalidExportId), "ClassicMD exports AtomData table on root");
     const uint64_t atomStampBefore = exports.table(atomDataId)->stamp();
+    const int64_t invMassVerBefore = dataVersion("InvMass");
+    const int64_t ljPairVerBefore = dataVersion("LjPair");
     exports.addTableRow(atomDataId);
     exports.setTableCell(atomDataId, 0, "Element", Value{std::string("H")});
-    exports.setTableCell(atomDataId, 0, "Mass", Value{1.008});
+    exports.setTableCell(atomDataId, 0, "Mass", Value{2.0});
+    exports.setTableCell(atomDataId, 0, "ljA0", Value{2.4});
+    exports.setTableCell(atomDataId, 0, "ljEps", Value{0.03});
     REQUIRE((exports.table(atomDataId)->rows() == 1 &&
              exports.table(atomDataId)->findRow("H") == std::optional<size_t>{0} &&
              exports.table(atomDataId)->stamp() > atomStampBefore),
-            "AtomData supports addRow, cell write, findRow and Data::Table-backed stamp");
+            "AtomData supports addRow, cell write, findRow and stamp");
+    REQUIRE(runSteps(2).completion().status() == Async::Completion::Status::Ready);
+    nodes.ops.maintain();
+    const int64_t invMassAfterPhys = dataVersion("InvMass");
+    const int64_t ljPairAfterPhys = dataVersion("LjPair");
+    REQUIRE(invMassAfterPhys == invMassVerBefore + 1 && ljPairAfterPhys == ljPairVerBefore + 1 &&
+                triggerFires("sync_mass") == 2 && triggerFires("mix_lj") == 2,
+            "editing Mass/LJ wakes sync_mass and mix_lj triggers exactly once across 2 steps");
 
-    CHECK(nodes.exports.value<int64_t>(stepsId) == 5);
+    // Visual-only edit must not wake sync_mass or mix_lj.
+    exports.setTableCell(atomDataId, 0, "Radius", Value{2.5});
+    REQUIRE(runSteps(2).completion().status() == Async::Completion::Status::Ready);
+    nodes.ops.maintain();
+    REQUIRE(dataVersion("InvMass") == invMassAfterPhys && dataVersion("LjPair") == ljPairAfterPhys &&
+                triggerFires("sync_mass") == 2 && triggerFires("mix_lj") == 2,
+            "editing Radius publishes only ElementVisual and never wakes physics triggers");
+
+    CHECK(nodes.exports.value<int64_t>(stepsId) == 9);
     const double initialSimTime = nodes.exports.value<double>(simTimeId);
     CHECK(initialSimTime > 0.0);
 
@@ -257,12 +349,12 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     double linkedStep = -1.0;
     const ExportId linkedStepId = NodeBuild{root, nodes}.param("linkedStep", linkedStep);
     REQUIRE(nodes.exports.link(linkedStepId, stepsId));
-    CHECK(linkedStep == 5.0);
+    CHECK(linkedStep == 9.0);
 
     (void)runSteps(4);
-    CHECK(nodes.exports.value<int64_t>(stepsId) == 9);
+    CHECK(nodes.exports.value<int64_t>(stepsId) == 13);
     nodes.ops.maintain();
-    CHECK(linkedStep == 9.0);
+    CHECK(linkedStep == 13.0);
     CHECK(std::abs(nodes.exports.value<double>(simTimeId) - (initialSimTime + 4.0 * 0.005)) < 1e-6,
           "edited dt propagates automatically via Compute without ClassicMD::sync");
 
@@ -272,14 +364,24 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
         SKIP("no GPU device");
     }
 
-    exports.addTableRow(placementId);
-    const auto setPlacement = [&](size_t row, std::string_view col, std::string_view val) {
-        exports.setTableCell(placementId, row, col, Value{std::string(val)});
-    };
-    setPlacement(1, "program", "Universe1/step");
-    setPlacement(1, "stage", "lj");
-    setPlacement(1, "parts", "1");
-    setPlacement(1, "device", "gpu0");
+    // Split program into 2 parts directly on the Program node, then move lj part 1 to gpu0 on the functions table.
+    REQUIRE(!nodes.exports.set(partsParamId, Value{int64_t{3}}), "parts > max slots is rejected");
+    REQUIRE(nodes.exports.set(partsParamId, Value{int64_t{2}}), "Program/parts splits program into 2 active parts");
+    nodes.ops.maintain();
+    REQUIRE((nodes.exports.value<int64_t>(partsParamId) == 2 && exports.table(fnsId)->rows() == 8 &&
+             exports.table(triggersId)->rows() == 3),
+            "setting parts=2 compiles 4x2 regular ops and 3 triggers (sync_mass#0, sync_mass#1, mix_lj#0)");
+
+    const auto fnPartCol = *exports.table(fnsId)->findColumn("part");
+    std::optional<size_t> ljPart1Row;
+    for (size_t r = 0; r < exports.table(fnsId)->rows(); ++r) {
+        if (cellStr(fnsId, "name", r) == "lj" && std::get<int64_t>(exports.table(fnsId)->cell(fnPartCol, r)) == 1)
+            ljPart1Row = r;
+    }
+    REQUIRE(ljPart1Row.has_value());
+    exports.setTableCell(fnsId, *ljPart1Row, "device", Value{std::string("gpu0")});
+    nodes.ops.maintain();
+
     const auto beforeHybrid = published(0);
     const auto hybridJob = runSteps(2);
     REQUIRE((hybridJob.completion().status() == Async::Completion::Status::Ready));
@@ -298,6 +400,7 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     bool sawGpuDur = false;
     bool sawCopyOp = false;
     bool sawCopyDur = false;
+    std::optional<size_t> copyRow;
     size_t runOpsCount = 0;
     for (size_t r = 0; r < exports.table(fnsId)->rows(); ++r) {
         const auto kind = cellStr(fnsId, "kind", r);
@@ -308,6 +411,7 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
         if (kind == "run") ++runOpsCount;
         if (kind == "copy") {
             sawCopyOp = true;
+            if (!copyRow) copyRow = r;
             if (d > 0.0) sawCopyDur = true;
         }
         if (cellStr(fnsId, "device", r) == "gpu0") {
@@ -315,15 +419,51 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
             if (d > 0.0) sawGpuDur = true;
         }
     }
-    bool sawCrossDomain = false;
-    for (size_t r = 0; r < exports.table(edgesId)->rows(); ++r)
-        if (cellBool(edgesId, "cross_domain", r)) sawCrossDomain = true;
-    REQUIRE((runOpsCount == 4 * 2 && sawCopyOp),
-            "hybrid split compiles 4x2 run ops plus explicit copy ops for cpu0 <-> gpu0 transfers");
-    REQUIRE((sawGpuFn && sawGpuDur && sawCopyDur && sawCrossDomain),
+    REQUIRE((runOpsCount == 8 && sawCopyOp && copyRow.has_value()),
+            "hybrid split compiles 4x2 regular run ops plus explicit copy ops");
+    REQUIRE((sawGpuFn && sawGpuDur && sawCopyDur),
             "hybrid placement runs lj on gpu0, exposes explicit copy ops, and records GPU + copy timing spans");
+    bool copyRejected = false;
+    try {
+        exports.setTableCell(fnsId, *copyRow, "device", Value{std::string("cpu0")});
+    } catch (const std::exception&) { copyRejected = true; }
+    REQUIRE(copyRejected, "editing device on a copy row is rejected");
 
-    setPlacement(1, "device", "cpu0");
+    // Switching default_device to gpu0 with parts=1 moves regular ops and auto-colocated triggers to gpu0,
+    // releases unused cpu0 Pos/Vel/Force pools, and supports explicit trigger device override back to cpu0.
+    REQUIRE(nodes.exports.set(partsParamId, Value{int64_t{1}}));
+    REQUIRE(nodes.exports.set(defaultDevId, Value{std::string("gpu0")}));
+    REQUIRE((runSteps(2).completion().status() == Async::Completion::Status::Ready));
+    nodes.ops.maintain();
+    {
+        const auto syncRow = findTriggerRow("sync_mass", 0);
+        const auto mixRow = findTriggerRow("mix_lj", 0);
+        REQUIRE(syncRow && mixRow);
+        REQUIRE(cellStr(triggersId, "device", *syncRow) == "gpu0" && cellStr(triggersId, "device", *mixRow) == "gpu0",
+                "triggers auto-colocate with their gpu0 consumers");
+        exports.setTableCell(triggersId, *mixRow, "device", Value{std::string("cpu0")});
+        nodes.ops.maintain();
+        REQUIRE(cellStr(triggersId, "device", *findTriggerRow("mix_lj", 0)) == "cpu0",
+                "Program/triggers device override pins mix_lj to cpu0 without snapping back");
+        REQUIRE(runSteps(1).completion().status() == Async::Completion::Status::Ready);
+        nodes.ops.maintain();
+    }
+    {
+        auto* dataTbl = exports.table(dataId);
+        const auto domainsCol = *dataTbl->findColumn("domains");
+        size_t gpuSingleDomainWritable = 0;
+        for (size_t r = 0; r < dataTbl->rows(); ++r) {
+            const auto name = cellStr(dataId, "name", r);
+            if (name == "Pos" || name == "Vel" || name == "Force") {
+                REQUIRE(std::get<int64_t>(dataTbl->cell(domainsCol, r)) == 1,
+                        "idle startup cpu0 buffers on Pos/Vel/Force are freed after switching to gpu0");
+                ++gpuSingleDomainWritable;
+            }
+        }
+        REQUIRE(gpuSingleDomainWritable == 3);
+    }
+
+    REQUIRE(nodes.exports.set(defaultDevId, Value{std::string("cpu0")}));
     REQUIRE((nodes.choices.select(slot, "KDK")), "KDK is an implementation of the slot");
     nodes.ops.maintain();
     REQUIRE((findProgramChild("Universe1.step") == progNode),
@@ -335,11 +475,25 @@ TEST(ClassicMD_branchStepsThroughItsLoop, Lattice::Fixture) {
     REQUIRE((runSteps(2).completion().status() == Async::Completion::Status::Ready));
     nodes.ops.maintain();
     REQUIRE((exports.table(fnsId)->rows() == 4),
-            "collapsed placement compiles 4 active KDK functions on 1 active part");
+            "collapsed placement compiles 4 regular KDK functions on 1 active part");
     bool allCpu = true;
     for (size_t r = 0; r < exports.table(fnsId)->rows(); ++r)
         if (cellStr(fnsId, "device", r) != "cpu0") allCpu = false;
     REQUIRE(allCpu, "collapsed placement returns all functions to cpu0");
+
+    // Pinning 3 external ReadLeases on Pos (simulating Graphics render pass + Input + Gate)
+    // automatically grows the pool instead of throwing `no free buffer to write 'Pos'`.
+    {
+        auto& pub = publishedSource->publication();
+        const auto posField = pub.fields().front();
+        std::vector<Transfer::ReadLease> pinned;
+        for (int i = 0; i < 3; ++i) {
+            if (auto snap = pub.source(posField, 0).latest()) pinned.push_back(snap->read());
+            REQUIRE(runSteps(1).completion().status() == Async::Completion::Status::Ready,
+                    "Compute auto-grows buffer pool when external readers hold multiple Pos versions");
+        }
+        pinned.clear();
+    }
 
     nodes.ops.destroyBranch(root);
 }
@@ -552,10 +706,21 @@ TEST(ClassicMD_heftRunsConcurrentlyWithHostGpuServeAndSpheres, Lattice::Fixture)
     auto job = std::get<ActionView>(ctx.output().front()).as<Async::Job>();
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    const ExportId atomDataId = exports.find(u1, "AtomData");
+    REQUIRE(atomDataId != InvalidExportId);
+    bool editedLive = false;
     while (job.completion().status() == Async::Completion::Status::Pending &&
            std::chrono::steady_clock::now() < deadline) {
         nodes.ops.maintain();
-        (void)exports.table(atomsRowsId)->rows();
+        if (!editedLive) {
+            exports.addTableRow(atomDataId);
+            exports.setTableCell(atomDataId, 0, "Element", Value{std::string("Z")});
+            exports.setTableCell(atomDataId, 0, "Mass", Value{1.0});
+            exports.setTableCell(atomDataId, 0, "ljA0", Value{2.0});
+            exports.setTableCell(atomDataId, 0, "ljEps", Value{1.0});
+            editedLive = true;
+        }
+        (void)exports.table(atomsRowsId)->readRows({.firstRow = 0, .rowCount = 4});
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     REQUIRE(job.completion().status() == Async::Completion::Status::Ready,
@@ -569,6 +734,15 @@ TEST(ClassicMD_heftRunsConcurrentlyWithHostGpuServeAndSpheres, Lattice::Fixture)
     const ExportId modelId = exports.find(policySlot, "model");
     REQUIRE(modelId != InvalidExportId && exports.table(modelId)->rows() >= 4,
             "HEFT cost model records cpu0 and gpu0 stage samples");
+    {
+        auto* modelTbl = exports.table(modelId);
+        const auto stageCol = *modelTbl->findColumn("stage");
+        for (size_t r = 0; r < modelTbl->rows(); ++r) {
+            const auto& stage = *std::get<std::shared_ptr<std::string>>(modelTbl->cell(stageCol, r));
+            REQUIRE(stage != "sync_mass" && stage != "mix_lj",
+                    "HEFT profiles only regular step stages and excludes conditional triggers");
+        }
+    }
 
     simSvc->stop();
     computeSvc->stop();

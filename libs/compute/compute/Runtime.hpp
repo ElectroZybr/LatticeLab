@@ -49,8 +49,23 @@ struct OpInfo {
     std::string backend;
     std::string variant;
     size_t part = 0;
-    uint64_t every = 1;
+    size_t rows = 0;
     bool inPlaceEligible = false;
+};
+
+/// Информация об одном триггере (условной группе функций) скомпилированной программы.
+struct TriggerInfo {
+    uint32_t id = 0;
+    std::string name;
+    std::string condition;
+    size_t part = 0;
+    size_t ops = 1;
+    std::string deviceId;
+    uint64_t fires = 0;
+    double lastUs = 0.0;
+    std::vector<std::string> stageNames;
+    std::vector<std::string> supportedDevices;
+    bool operator==(const TriggerInfo&) const = default;
 };
 
 /// Информация о зависимости между операциями / ресурсами (для таблиц `edges` и тестов).
@@ -59,8 +74,8 @@ struct EdgeInfo {
     uint32_t toOp = 0;
     std::string resourceName;
     size_t part = 0;
+    std::string access;
     uint64_t bytes = 0;
-    bool crossDomain = false;
 };
 
 /// Снимок слота данных скомпилированной программы (для таблицы `data`).
@@ -69,13 +84,10 @@ struct DataInfo {
     std::string kind;
     std::string type;
     size_t part = 0;
-    std::string access;
-    uint64_t bytes = 0;
-    std::string device;
-    std::string resident;
+    size_t rows = 0;
+    uint64_t version = 0;
+    size_t domains = 0;
     size_t buffers = 0;
-    size_t inUse = 0;
-    size_t maxBuffers = 0;
     uint64_t memBytes = 0;
     bool operator==(const DataInfo&) const = default;
 };
@@ -96,11 +108,10 @@ struct DeviceInfo {
 
 /// Запись каталога реализаций `KernelRegistry`.
 struct KernelInfo {
-    std::string opKey;
+    std::string module;
+    std::string function;
     std::string backend;
     std::string variant;
-    int64_t priority = 0;
-    uint64_t requiredCaps = 0;
     bool operator==(const KernelInfo&) const = default;
 };
 
@@ -109,6 +120,7 @@ struct ProgramSnapshot {
     uint64_t id = 0;
     std::string name;
     size_t parts = 1;
+    size_t activeParts = 1;
     bool explicitPlacement = false;
     uint64_t stepCount = 0;
     double lastStepUs = 0.0;
@@ -118,6 +130,7 @@ struct ProgramSnapshot {
     uint64_t crossDomainCopies = 0;
     std::vector<StageDeviceSupport> stages;
     std::vector<OpInfo> ops;
+    std::vector<TriggerInfo> triggers;
     std::vector<EdgeInfo> edges;
     std::vector<OpTiming> opTimings;
     uint64_t opTimingsStep = 0;
@@ -125,7 +138,7 @@ struct ProgramSnapshot {
     std::vector<DataInfo> data;
 };
 
-/// Опции компиляции `Flow`/`Function` в `Runtime`.
+/// Опции компиляции `Function` в `Runtime`.
 struct CompileOptions {
     std::string defaultDevice;
     std::string defaultVariant;
@@ -163,12 +176,12 @@ public:
 
     const std::string& name() const noexcept;
     const std::vector<OpInfo>& ops() const noexcept;
+    const std::vector<TriggerInfo>& triggers() const noexcept;
     const std::vector<EdgeInfo>& edges() const noexcept;
     uint64_t inPlaceReuses() const noexcept;
     uint64_t cowFallbacks() const noexcept;
     uint64_t crossDomainCopies() const noexcept;
     uint64_t stepCount() const noexcept;
-    void setResourceMaxBuffers(size_t slotIndex, size_t maxBuffers);
 
 private:
     explicit Compiled(std::unique_ptr<State> state);
@@ -200,8 +213,8 @@ public:
     void serveAll();
     uint64_t topologyRevision() const noexcept;
 
-    PlacementTable& placement() noexcept { return placement_; }
-    const PlacementTable& placement() const noexcept { return placement_; }
+    Placement& placement() noexcept { return placement_; }
+    const Placement& placement() const noexcept { return placement_; }
     PlanTables& planTables() noexcept { return planTables_; }
     const PlanTables& planTables() const noexcept { return planTables_; }
 
@@ -256,28 +269,6 @@ public:
         return compileImpl(std::move(name), fn, opts, {ResourceTraits<Resources>::bind(resources)...});
     }
 
-    template<class Desc, class... Resources>
-        requires(!FirstIsOptions<Resources...>::value)
-    Compiled compile(std::string name, const Fn<Desc>& fn, Resources&... resources) {
-        return compile(std::move(name), static_cast<Function>(fn), resources...);
-    }
-
-    template<class Desc, class... Resources>
-    Compiled compile(std::string name, const Fn<Desc>& fn, const CompileOptions& opts, Resources&... resources) {
-        return compile(std::move(name), static_cast<Function>(fn), opts, resources...);
-    }
-
-    template<class... Resources>
-        requires(!FirstIsOptions<Resources...>::value)
-    Compiled compile(std::string name, const Flow& flow, Resources&... resources) {
-        return compile(std::move(name), static_cast<Function>(flow), resources...);
-    }
-
-    template<class... Resources>
-    Compiled compile(std::string name, const Flow& flow, const CompileOptions& opts, Resources&... resources) {
-        return compile(std::move(name), static_cast<Function>(flow), opts, resources...);
-    }
-
     Compiled compile(std::string name, const Function& fn, std::vector<BoundResource> resources,
                      const CompileOptions& opts = {}) {
         return compileImpl(std::move(name), fn, opts, std::move(resources));
@@ -298,11 +289,10 @@ private:
     void rebuildState(Compiled::State& state);
     void publishProgramSnapshot(ProgramSnapshot snapshot);
     void recordStepMetrics(uint64_t programId, uint64_t stepCount, double stepUs, std::span<const OpTiming> opTimings,
-                           std::vector<size_t> partRows, std::vector<DataInfo> data, uint64_t inPlaceReuses,
-                           uint64_t cowFallbacks, uint64_t crossDomainCopies);
-    void updateProgramData(uint64_t programId, std::vector<DataInfo> data);
+                           std::vector<size_t> partRows, std::vector<size_t> opRows, std::vector<DataInfo> data,
+                           std::vector<TriggerInfo> triggers, uint64_t inPlaceReuses, uint64_t cowFallbacks,
+                           uint64_t crossDomainCopies);
     void unregisterProgram(uint64_t programId);
-    std::string deviceIdForDomain(Transfer::DomainId id) const;
     void syncPlanTables();
 
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
@@ -310,8 +300,8 @@ private:
     std::unordered_map<std::string, std::vector<ImplEntry>> catalog_;
     uint64_t topologyRevision_ = 1;
 
-    // Начинает пустым, чтобы автономные вызовы compile() без правил выбирали лучшую реализацию.
-    PlacementTable placement_{{}, {}};
+    // Начинает пустым, чтобы автономные вызовы compile() без размещения выбирали лучшую реализацию.
+    Placement placement_;
     PlanTables planTables_;
     std::map<uint64_t, ProgramSnapshot> programs_;
     uint64_t nextProgramId_ = 1;

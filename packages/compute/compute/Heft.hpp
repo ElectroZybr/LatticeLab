@@ -25,6 +25,18 @@ struct StageCostSnapshot {
     size_t samples = 0;
 };
 
+struct ScheduledSpan {
+    double startUs = 0.0;
+    double endUs = 0.0;
+    bool operator==(const ScheduledSpan&) const = default;
+};
+
+struct ProgramSchedule {
+    std::vector<ScheduledSpan> spans;
+    double makespanUs = 0.0;
+    bool operator==(const ProgramSchedule&) const = default;
+};
+
 /// Скользящая модель стоимости стадий по замерам `Compute::Runtime`.
 class CostModel {
 public:
@@ -51,6 +63,11 @@ private:
     std::map<std::pair<std::string, std::string>, std::deque<Sample>> samples_;
 };
 
+/// Рассчитывает плановые диапазоны [start_us, end_us] операций программы (run + copy)
+/// по медианной модели стоимости и оценке пересылок без дрожания от единичных замеров.
+ProgramSchedule scheduleProgram(const ProgramSnapshot& prog, const CostModel& model,
+                                const TransferCostFn& transferCost = {});
+
 /// Адаптивное состояние HEFT для одной программы в `Compute::Runtime`.
 class HeftProgramState {
 public:
@@ -69,13 +86,17 @@ public:
     int64_t replans() const noexcept { return replans_; }
     const std::map<std::string, double>& deviceLoadUs() const noexcept { return deviceLoadUs_; }
     std::vector<StageCostSnapshot> costSnapshot() const { return costModel_.snapshot(); }
+    ProgramSchedule schedule(const ProgramSnapshot& prog) const {
+        return scheduleProgram(prog, costModel_, transferCost_);
+    }
 
-    void observe(const ProgramSnapshot& prog, std::span<const std::string> devices, PlacementTable& placement);
-    void replanIfReady(const ProgramSnapshot& prog, std::span<const std::string> devices, PlacementTable& placement);
+    void observe(const ProgramSnapshot& prog, std::span<const std::string> devices, Placement& placement);
+    void replanIfReady(const ProgramSnapshot& prog, std::span<const std::string> devices, Placement& placement);
 
 private:
     struct Candidate {
-        std::vector<PlacementRule> rules;
+        std::string baseDevice;
+        std::map<std::pair<std::string, size_t>, std::string> opDevices;
         double makespanUs = 0.0;
         double scoreUs = 0.0;
         std::map<std::string, double> deviceLoadUs;
@@ -83,10 +104,13 @@ private:
 
     double evalTransfer(std::string_view fromDev, std::string_view toDev, uint64_t bytes) const;
     double stageEstimate(std::string_view stage, std::string_view device, size_t rows) const;
+    Candidate evaluateSchedule(const ProgramSnapshot& prog,
+                               const std::function<std::string(std::string_view stage, size_t part,
+                                                               std::string_view fallback)>& resolveDev) const;
     Candidate evaluateHeft(const ProgramSnapshot& prog, std::span<const std::string> devices) const;
     Candidate evaluateUniform(const ProgramSnapshot& prog, std::string_view device) const;
-    Candidate evaluateCurrent(const ProgramSnapshot& prog, std::span<const PlacementRule> rules) const;
-    void applyPlan(const ProgramSnapshot& prog, std::span<const std::string> devices, PlacementTable& placement);
+    Candidate evaluateCurrent(const ProgramSnapshot& prog, const Placement& placement) const;
+    void applyPlan(const ProgramSnapshot& prog, std::span<const std::string> devices, Placement& placement);
 
     CostModel costModel_;
     TransferCostFn transferCost_;

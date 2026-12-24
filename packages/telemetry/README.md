@@ -19,8 +19,8 @@ struct Telemetry::Sample { double x; double y; };                  // 1D-наб�
 struct Telemetry::Stats { uint64_t count; double last, min, max, avg, rate; };
 class Telemetry::TimeSeries;                                       // SoA кольцевой буфер: push, clear, setCapacity, at, stats, downsample
 class Telemetry::TimeSeriesTable final : public Lattice::Table;    // таблица (x, y) с 8-байтно выровненным readBinaryWindow и правкой ячеек
-class Telemetry::StepQueue;                                        // lock-free SPSC-очередь для снятия замеров из рабочего потока без блокировки host
-class Telemetry::StepSampler final : public Lattice::PipelineAPI;  // стадия конвейера: пишет (x, y) в StepQueue в потоке сервиса
+class Telemetry::StepQueue;    // lock-free SPSC-очередь для снятия замеров из рабочего потока без блокировки host
+class Telemetry::StepSampler;  // вызываемый сэмплер: пишет (x, y) в StepQueue на каждом шаге сервиса
 class Telemetry::SinkAPI;                                          // точка расширения потоковых приёмников (FileSink, удалённая пересылка)
 class Telemetry::Channel;                                          // узел канала: periodic / on_change / step, экспорт, сводка, Lattice::Table
 class Telemetry::Manager;                                          // корень ветки Telemetry: тикает дочерние Channel в onMaintain
@@ -43,7 +43,7 @@ Telemetry                     Manager: onMaintain, param channels (ro), actions 
 - **Режимы семплирования:**
   - `periodic` — опрос `source` в `onMaintain` не чаще `period_ms`;
   - `on_change` — запись при изменении параметра (`observeParameters`) или статуса (`observeStatus`);
-  - `step` — чтение из lock-free `StepQueue` (заполняемой `StepSampler` в потоке `PipelineAPI` без пропусков шагов и без блокировки host).
+  - `step` — чтение из lock-free `StepQueue` (заполняемой `StepSampler` в потоке сервиса без пропусков шагов и без блокировки host).
 - **Адресация `source` / `x_source`:** путь к числовому параметру (`/Node/param`), компоненту
   вектора (`/Node/pos.x` … `.w`) или статусу узла (`status:/Node` / `status:/Node.latency` в мс,
   `status:/Node.state`). При удалении наблюдаемого узла канал сохраняет накопленный ряд и

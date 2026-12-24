@@ -15,17 +15,39 @@ std::vector<std::string> collectStageNames(const ProgramSnapshot& prog) {
 
 } // namespace
 
-void ManualPolicy::tick(const PolicyInput& in, PlacementTable&, PolicyOutput& out) {
+void ManualPolicy::tick(const PolicyInput& in, Placement&, PolicyOutput& out) {
     out.wantDetailedTimings = false;
     out.programs.clear();
     out.programs.reserve(in.programs.size());
+    std::set<std::string> live;
+    for (const auto& prog : in.programs) live.insert(prog.name);
+    std::erase_if(entries_, [&](const auto& item) { return !live.contains(item.first); });
+
+    const TransferCostFn xfer = in.transferCost ? *in.transferCost : TransferCostFn{};
     for (const auto& prog : in.programs) {
+        auto& entry = entries_[prog.name];
+        size_t totalRows = 0;
+        for (const size_t r : prog.partRows) totalRows += r;
+        entry.model.setTotalRows(totalRows);
+        if (prog.opTimings.size() == prog.ops.size() && prog.opTimingsStep != 0 &&
+            prog.opTimingsStep != entry.lastTimingsStep) {
+            entry.lastTimingsStep = prog.opTimingsStep;
+            for (size_t i = 0; i < prog.ops.size(); ++i) {
+                const auto& op = prog.ops[i];
+                const size_t rows = std::max<size_t>(
+                    1, op.rows ? op.rows : (op.part < prog.partRows.size() ? prog.partRows[op.part] : 1));
+                const std::string key = op.kind == OpKind::Copy ? ("copy:" + op.path) : op.stageName;
+                entry.model.recordStage(key, op.deviceId, rows, prog.opTimings[i].durUs);
+            }
+        }
+        auto sched = scheduleProgram(prog, entry.model, xfer);
         out.programs.push_back({.program = prog.name,
                                 .phase = prog.explicitPlacement ? "explicit" : "manual",
-                                .predictedUs = 0.0,
+                                .predictedUs = sched.makespanUs,
                                 .actualUs = prog.lastStepUs,
                                 .hz = prog.hz,
-                                .replans = 0});
+                                .replans = 0,
+                                .schedule = std::move(sched.spans)});
     }
 }
 
@@ -34,7 +56,7 @@ void HeftPolicy::reset() {
     publishModelOnOwner({});
 }
 
-void HeftPolicy::tick(const PolicyInput& in, PlacementTable& placement, PolicyOutput& out) {
+void HeftPolicy::tick(const PolicyInput& in, Placement& placement, PolicyOutput& out) {
     std::set<std::string> live;
     for (const auto& p : in.programs)
         if (!p.explicitPlacement) live.insert(p.name);
@@ -45,7 +67,7 @@ void HeftPolicy::tick(const PolicyInput& in, PlacementTable& placement, PolicyOu
     collectOutput(in, out);
 }
 
-void HeftPolicy::observePrograms(const PolicyInput& in, PlacementTable& placement) {
+void HeftPolicy::observePrograms(const PolicyInput& in, Placement& placement) {
     const uint32_t warmup = warmupSteps();
     const uint32_t interval = replanInterval();
     const double hyst = hysteresis();
@@ -70,7 +92,7 @@ void HeftPolicy::observePrograms(const PolicyInput& in, PlacementTable& placemen
     }
 }
 
-void HeftPolicy::replanActivePrograms(const PolicyInput& in, PlacementTable& placement) {
+void HeftPolicy::replanActivePrograms(const PolicyInput& in, Placement& placement) {
     std::vector<const ProgramSnapshot*> active;
     for (const auto& prog : in.programs) {
         if (prog.explicitPlacement) continue;
@@ -113,13 +135,15 @@ void HeftPolicy::collectOutput(const PolicyInput& in, PolicyOutput& out) {
         }
         const auto& entry = entries_.at(prog.name);
         out.wantDetailedTimings |= entry.heft.wantsFreshTimings();
+        auto sched = entry.heft.schedule(prog);
         out.programs.push_back(
             {.program = prog.name,
              .phase = entry.heft.phase(),
-             .predictedUs = entry.heft.predictedUs(),
+             .predictedUs = entry.heft.predictedUs() > 0.0 ? entry.heft.predictedUs() : sched.makespanUs,
              .actualUs = entry.heft.lastActualUs() > 0.0 ? entry.heft.lastActualUs() : prog.lastStepUs,
              .hz = prog.hz,
-             .replans = entry.heft.replans()});
+             .replans = entry.heft.replans(),
+             .schedule = std::move(sched.spans)});
         for (const auto& st : entry.heft.costSnapshot()) {
             nextModel.push_back({.program = prog.name,
                                  .stage = st.stage,

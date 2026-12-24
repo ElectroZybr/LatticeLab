@@ -16,8 +16,8 @@
 namespace Boundaries {
 
 /// Законы стенок сосуда: публикует `Data::Array<Material>` без доступа к `Compute::Runtime`
-/// и отдаёт чистый `Compute::Flow` (`wrap`, `walls`, `wall_force`) как `Compute::FlowSourceAPI`.
-class WallLaws final : public Compute::FlowSourceAPI {
+/// и отдаёт чистую `Compute::Function` (`wrap`, `walls`, `wall_force`) как `Compute::FunctionSourceAPI`.
+class WallLaws final : public Compute::FunctionSourceAPI {
 public:
     static constexpr const char* LawNames[] = {"hard", "soft", "open"};
 
@@ -66,8 +66,8 @@ public:
     const Domain& domain() const noexcept { return domain_; }
     Data::Array<Material>& materials() noexcept { return materials_; }
 
-    Compute::Flow flow() override {
-        Compute::Flow f("boundaries");
+    Compute::Function function() override {
+        Compute::Function f;
         f.bind(domain_.spaceBox());
         const auto p = domain_.space().periodic();
         if (p.x || p.y || p.z) f.add(Compute::fn<Wrap>("wrap"));

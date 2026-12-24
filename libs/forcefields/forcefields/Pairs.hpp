@@ -9,41 +9,39 @@
 namespace ForceFields {
 
 /// Узел-источник парного взаимодействия Леннарда-Джонса (чистая модель без бэкендов).
-class LennardJonesForce final : public Compute::FlowSourceAPI {
+class LennardJonesForce final : public Compute::FunctionSourceAPI {
 public:
-    explicit LennardJonesForce(LennardJones initial = {.epsilon = 1.0f, .sigma = 0.2f, .cutoff = 0.5f})
-        : epsilon(initial.epsilon), sigma(initial.sigma), cutoff(initial.cutoff), params_(initial) {}
-    ~LennardJonesForce() override { params_.buffer().close(); }
+    explicit LennardJonesForce(float initialCutoffRatio = 2.5f)
+        : cutoffRatio(initialCutoffRatio), config_(LjConfig{.cutoffRatio = initialCutoffRatio}),
+          mixTable_(1, {kMaxLjSpecies, kMaxLjSpecies}) {}
+    ~LennardJonesForce() override {
+        config_.buffer().close();
+        mixTable_.close();
+    }
     LennardJonesForce(const LennardJonesForce&) = delete;
     LennardJonesForce& operator=(const LennardJonesForce&) = delete;
 
-    float epsilon = 1.0f;
-    float sigma = 0.2f;
-    float cutoff = 0.5f;
+    float cutoffRatio = 2.5f;
 
-    void setEpsilon(float v) noexcept {
-        epsilon = v;
-        params_.update([v](LennardJones& p) { p.epsilon = v; });
+    void setCutoffRatio(float v) noexcept {
+        cutoffRatio = v;
+        config_.update([v](LjConfig& c) { c.cutoffRatio = v; });
     }
-    void setSigma(float v) noexcept {
-        sigma = v;
-        params_.update([v](LennardJones& p) { p.sigma = v; });
-    }
-    void setCutoff(float v) noexcept {
-        cutoff = v;
-        params_.update([v](LennardJones& p) { p.cutoff = v; });
-    }
-    Data::Uniform<LennardJones>& params() noexcept { return params_; }
+    Data::Uniform<LjConfig>& config() noexcept { return config_; }
+    LjMixTable& mixTable() noexcept { return mixTable_; }
 
-    Compute::Flow flow() override {
-        Compute::Flow f;
-        f.add(Compute::fn<Pairs>("lj"));
-        f.bind(params_);
+    Compute::Function function() override {
+        Compute::Function f;
+        f.whenChanged(Compute::fn<MixLj>("mix_lj"));
+        f.add(Compute::fn<LennardJones>("lj"));
+        f.bind(config_);
+        f.bind(mixTable_);
         return f;
     }
 
 private:
-    Data::Uniform<LennardJones> params_;
+    Data::Uniform<LjConfig> config_;
+    LjMixTable mixTable_;
 };
 
 } // namespace ForceFields

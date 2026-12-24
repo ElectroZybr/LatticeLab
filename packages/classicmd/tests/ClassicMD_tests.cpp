@@ -42,16 +42,26 @@ void registerAllKernels(Compute::KernelRegistry& registry) {
     ForceFields::Wgpu::registerKernels(registry);
 }
 
-Compute::Flow makeStepFlow(Integrators::Verlet& integrator, Boundaries::WallLaws& laws,
-                           ForceFields::LennardJonesForce* lj, Data::Table& atoms, Data::Publication& particles,
-                           bool autoRebalance = false) {
-    Compute::Flow interactions("interactions");
-    interactions.add(laws.flow());
-    if (lj) interactions.add(lj->flow());
-    auto flow = integrator.buildStep(interactions);
-    flow.bind(atoms, autoRebalance ? Compute::PartitionPolicy::Rebalance : Compute::PartitionPolicy::Fixed)
+Compute::Function makeStepFn(Integrators::Verlet& integrator, Boundaries::WallLaws& laws,
+                             ForceFields::LennardJonesForce* lj, Data::Table& atoms, Data::Publication& particles,
+                             ClassicMD::AtomData* atomData = nullptr, bool autoRebalance = false) {
+    Compute::Function interactions("interactions");
+    interactions.add(laws.function());
+    if (lj) interactions.add(lj->function());
+    Compute::Function fn;
+    if (atomData) fn.whenChanged(Compute::fn<Integrators::SyncInvMass>("sync_mass"));
+    fn.add(integrator.buildStep(interactions));
+    if (atomData) fn.bind(atomData->table());
+    fn.bind(atoms, autoRebalance ? Compute::PartitionPolicy::Rebalance : Compute::PartitionPolicy::Fixed)
         .publish(particles);
-    return flow;
+    return fn;
+}
+
+void seedDefaultElement(ClassicMD::AtomData& data, float mass = 1.0f, float sigma = 2.0f, float eps = 1.0f) {
+    const size_t z = data.addRow("Z");
+    data.set(z, &ClassicMD::AtomData::Entry::mass, mass);
+    data.set(z, &ClassicMD::AtomData::Entry::ljA0, sigma);
+    data.set(z, &ClassicMD::AtomData::Entry::ljEps, eps);
 }
 
 /// A sphere of radius 1.5 in a box of 4, stepped directly over `Compute::Runtime`.
@@ -59,26 +69,28 @@ struct World {
     explicit World(size_t parts = 1, bool withPairs = false,
                    const Geometry::Shape& shape = Geometry::Shape::sphere(1.5f))
         : events(std::make_shared<Machine::Events>()), cpu({}, Transfer::DomainId{1}, events, true),
-          team(cpu.pool(), 0, 64), atoms({.parts = parts, .capacity = 8192 / parts}), domain(shape), laws(domain),
-          withPairs_(withPairs),
+          team(cpu.pool(), 0, 64), atoms({.parts = parts, .capacity = 8192 / parts}), atomData(cpu.memory()),
+          domain(shape), laws(domain), withPairs_(withPairs),
           particles(atoms.parts(), {atoms.parts().id<Pos>(), atoms.parts().id<ClassicMD::DataId>()}) {
         Compute::Cpu::addDevice(runtime, "cpu0", cpu, team);
         registerAllKernels(runtime);
-        runtime.placement().ensureDefaultRule("cpu0");
+        runtime.placement().ensureDefaultDevice("cpu0");
         integrator.setDt(0.01f);
+        if (withPairs_) seedDefaultElement(atomData);
     }
 
     ~World() {
         compiled.close();
         particles.close();
+        atomData.table().close();
         atoms.parts().close();
         runtime.clearDevices();
     }
 
     void step() {
         if (!compiled_) {
-            compiled = runtime.compile(
-                "step", makeStepFlow(integrator, laws, withPairs_ ? &lj : nullptr, atoms.parts(), particles));
+            compiled = runtime.compile("step", makeStepFn(integrator, laws, withPairs_ ? &lj : nullptr, atoms.parts(),
+                                                          particles, withPairs_ ? &atomData : nullptr));
             compiled_ = true;
         }
         compiled();
@@ -121,6 +133,7 @@ struct World {
     Machine::CpuDevice cpu;
     Tasks::Team team;
     ClassicMD::Atoms atoms;
+    ClassicMD::AtomData atomData;
     Boundaries::Domain domain;
     Boundaries::WallLaws laws;
     Integrators::Verlet integrator;
@@ -223,11 +236,11 @@ TEST(ClassicMD_softWallTurnsTheAtomBeforeTheSurface, Lattice::Fixture) {
 }
 
 TEST(ClassicMD_pairForcesKeepTheTotalEnergy, Lattice::Fixture) {
-    World world{2, true};
-    world.fill(300, 0.05f, 1.0f, world.lj.sigma);
+    World world{2, true, Geometry::Shape::sphere(15.0f)};
+    world.fill(300, 0.5f, 1.0f, 2.0f);
     REQUIRE((world.all<Pos>().size() == 300));
-    world.setDt(ForceFields::Pairs::StableStep);
-    const auto potential = world.lj.params().value();
+    world.setDt(ForceFields::LennardJones::StableStep);
+    const ForceFields::LjParams potential{.epsilon = 1.0f, .sigma = 2.0f, .cutoff = 5.0f};
     const auto total = [&] {
         std::vector<float> x, y, z;
         for (const glm::vec3 p : world.all<Pos>()) x.push_back(p.x), y.push_back(p.y), z.push_back(p.z);
@@ -245,10 +258,35 @@ TEST(ClassicMD_atomDataHasNamedRows, Lattice::Fixture) {
     auto events = std::make_shared<Machine::Events>();
     Machine::CpuDevice cpu{{}, Transfer::DomainId{1}, events, true};
     ClassicMD::AtomData data{cpu.memory()};
+    const auto fieldRev = [&]<class Field>() {
+        return data.table().field<Field>(0).source().latest()->stamp().version.revision;
+    };
     const uint64_t initialStamp = data.stamp();
     const size_t h = data.addRow("H");
+    const auto metaAfterAdd = fieldRev.operator()<ClassicMD::ElementMeta>();
+    const auto massAfterAdd = fieldRev.operator()<ElementMass>();
+    const auto ljAfterAdd = fieldRev.operator()<ElementLj>();
+    const auto visAfterAdd = fieldRev.operator()<ClassicMD::ElementVisual>();
+
     data.set(h, &ClassicMD::AtomData::Entry::mass, 1.008f);
-    REQUIRE((data.findRow("H") == h && data.entries()[h].mass == 1.008f && data.stamp() > initialStamp), "atom data");
+    REQUIRE((data.findRow("H") == h && data.entries()[h].mass == 1.008f && data.stamp() > initialStamp &&
+             fieldRev.operator()<ElementMass>() == massAfterAdd + 1 && fieldRev.operator()<ElementLj>() == ljAfterAdd &&
+             fieldRev.operator()<ClassicMD::ElementVisual>() == visAfterAdd &&
+             fieldRev.operator()<ClassicMD::ElementMeta>() == metaAfterAdd),
+            "editing Mass bumps only ElementMass");
+
+    data.set(h, &ClassicMD::AtomData::Entry::ljEps, 0.03f);
+    REQUIRE((fieldRev.operator()<ElementLj>() == ljAfterAdd + 1 &&
+             fieldRev.operator()<ElementMass>() == massAfterAdd + 1 &&
+             fieldRev.operator()<ClassicMD::ElementVisual>() == visAfterAdd),
+            "editing ljEps bumps only ElementLj");
+
+    data.set(h, &ClassicMD::AtomData::Entry::radius, 2.4f);
+    REQUIRE((fieldRev.operator()<ClassicMD::ElementVisual>() == visAfterAdd + 1 &&
+             fieldRev.operator()<ElementMass>() == massAfterAdd + 1 &&
+             fieldRev.operator()<ElementLj>() == ljAfterAdd + 1),
+            "editing Radius bumps only ElementVisual without waking physics");
+
     data.table().close();
 }
 
@@ -290,13 +328,15 @@ TEST(ClassicMD_hybridAndGpuStepMatchCpu, Lattice::Fixture) {
     } catch (const std::exception& error) { SKIP(error.what()); }
     const uint64_t errorsBefore = ::Wgpu::errorCount();
     {
-        auto runMode = [&](std::vector<Compute::PlacementRule> rules) {
+        auto runMode = [&](const std::function<void(Compute::Placement&)>& configurePlacement) {
             Machine::CpuDevice cpu{{}, Transfer::DomainId{1}, events, true};
             Tasks::Team team{cpu.pool(), 0, 64};
             ClassicMD::Atoms atoms({.parts = 4, .capacity = 64});
-            Boundaries::Domain domain{Geometry::Shape::sphere(1.5f)};
+            ClassicMD::AtomData atomData{cpu.memory()};
+            seedDefaultElement(atomData);
+            Boundaries::Domain domain{Geometry::Shape::sphere(15.0f)};
             Boundaries::WallLaws laws{domain};
-            Integrators::Verlet integrator{ForceFields::Pairs::StableStep};
+            Integrators::Verlet integrator{ForceFields::LennardJones::StableStep};
             ForceFields::LennardJonesForce lj;
             Data::Publication particles{atoms.parts(),
                                         {atoms.parts().id<Pos>(), atoms.parts().id<ClassicMD::DataId>()}};
@@ -305,10 +345,11 @@ TEST(ClassicMD_hybridAndGpuStepMatchCpu, Lattice::Fixture) {
             Compute::Cpu::addDevice(runtime, "cpu0", cpu, team);
             Compute::Wgpu::addDevice(runtime, "gpu0", *gpu);
             registerAllKernels(runtime);
-            runtime.placement().replaceRules(std::move(rules));
+            configurePlacement(runtime.placement());
 
-            ClassicMD::fillRegion(atoms, cpu.memory(), domain, 200, 0.05f, 1.0f, 0.2f);
-            auto compiled = runtime.compile("step", makeStepFlow(integrator, laws, &lj, atoms.parts(), particles));
+            ClassicMD::fillRegion(atoms, cpu.memory(), domain, 200, 0.5f, 1.0f, 2.0f);
+            auto compiled =
+                runtime.compile("step", makeStepFn(integrator, laws, &lj, atoms.parts(), particles, &atomData));
             for (int i = 0; i < 10; ++i) compiled();
 
             std::vector<glm::vec3> state;
@@ -325,15 +366,20 @@ TEST(ClassicMD_hybridAndGpuStepMatchCpu, Lattice::Fixture) {
             }
             compiled.close();
             particles.close();
+            atomData.table().close();
             atoms.parts().close();
-            while (!atoms.parts().idle()) gpu->memory().serve();
+            while (!atoms.parts().idle() || !atomData.table().idle()) gpu->memory().serve();
             runtime.removeDevice("gpu0");
             return state;
         };
 
-        const auto cpu = runMode({{"*", "*", "cpu0"}});
-        const auto hybrid = runMode({{"*", "*", "cpu0"}, {"lj", "0..1", "gpu0"}});
-        const auto allGpu = runMode({{"*", "*", "gpu0"}});
+        const auto cpu = runMode([](Compute::Placement& p) { p.setDefaultDevice("cpu0"); });
+        const auto hybrid = runMode([](Compute::Placement& p) {
+            p.setDefaultDevice("cpu0");
+            p.setOpDevice("step", "lj", 0, "gpu0");
+            p.setOpDevice("step", "lj", 1, "gpu0");
+        });
+        const auto allGpu = runMode([](Compute::Placement& p) { p.setDefaultDevice("gpu0"); });
 
         REQUIRE((cpu.size() == hybrid.size() && cpu.size() == allGpu.size()));
         for (size_t i = 0; i < cpu.size(); ++i)
@@ -356,13 +402,15 @@ TEST(ClassicMD_gpuSwitchPreservesHeadersAndMatchesCpu, Lattice::Fixture) {
         constexpr size_t AtomCount = 1000;
         constexpr size_t Parts = 4;
 
-        auto runScenario = [&](const std::vector<Compute::PlacementRule>& switchRules, bool verifyHeaders) {
+        auto runScenario = [&](const std::function<void(Compute::Placement&)>& switchPlacement, bool verifyHeaders) {
             Machine::CpuDevice cpu{{}, Transfer::DomainId{1}, events, true};
             Tasks::Team team{cpu.pool(), 0, 64};
             ClassicMD::Atoms atoms({.parts = Parts, .capacity = AtomCount / Parts});
-            Boundaries::Domain domain;
+            ClassicMD::AtomData atomData{cpu.memory()};
+            seedDefaultElement(atomData);
+            Boundaries::Domain domain{*Geometry::parseShape("cube(100)"), "cube(100)"};
             Boundaries::WallLaws laws{domain};
-            Integrators::Verlet integrator{ForceFields::Pairs::StableStep};
+            Integrators::Verlet integrator{ForceFields::LennardJones::StableStep};
             ForceFields::LennardJonesForce lj;
             Data::Publication particles{atoms.parts(),
                                         {atoms.parts().id<Pos>(), atoms.parts().id<ClassicMD::DataId>()}};
@@ -371,12 +419,13 @@ TEST(ClassicMD_gpuSwitchPreservesHeadersAndMatchesCpu, Lattice::Fixture) {
             Compute::Cpu::addDevice(runtime, "cpu0", cpu, team);
             Compute::Wgpu::addDevice(runtime, "gpu0", *gpu);
             registerAllKernels(runtime);
-            runtime.placement().ensureDefaultRule("cpu0");
+            runtime.placement().ensureDefaultDevice("cpu0");
 
-            ClassicMD::fillRegion(atoms, cpu.memory(), domain, AtomCount, 0.05f, 1.0f, 0.2f);
-            auto compiled = runtime.compile("step", makeStepFlow(integrator, laws, &lj, atoms.parts(), particles));
+            ClassicMD::fillRegion(atoms, cpu.memory(), domain, AtomCount, 0.5f, 1.0f, 2.0f);
+            auto compiled =
+                runtime.compile("step", makeStepFn(integrator, laws, &lj, atoms.parts(), particles, &atomData));
             for (int i = 0; i < 50; ++i) compiled();
-            if (!switchRules.empty()) (void)runtime.placement().replaceRules(switchRules);
+            if (switchPlacement) switchPlacement(runtime.placement());
             for (int i = 50; i < 150; ++i) compiled();
 
             if (verifyHeaders) {
@@ -418,23 +467,29 @@ TEST(ClassicMD_gpuSwitchPreservesHeadersAndMatchesCpu, Lattice::Fixture) {
                     const glm::vec3 vel{v.column<Vel::X>()[r], v.column<Vel::Y>()[r], v.column<Vel::Z>()[r]};
                     REQUIRE((std::isfinite(pos.x) && std::isfinite(pos.y) && std::isfinite(pos.z)), "pos finite");
                     REQUIRE((std::isfinite(vel.x) && std::isfinite(vel.y) && std::isfinite(vel.z)), "vel finite");
-                    REQUIRE((std::abs(pos.x) <= 5.01f && std::abs(pos.y) <= 5.01f && std::abs(pos.z) <= 5.01f),
-                            "atoms remain inside cube(10)");
+                    REQUIRE((std::abs(pos.x) <= 50.05f && std::abs(pos.y) <= 50.05f && std::abs(pos.z) <= 50.05f),
+                            "atoms remain inside cube(100)");
                     state.push_back(pos);
                     state.push_back(vel);
                 }
             }
             compiled.close();
             particles.close();
+            atomData.table().close();
             atoms.parts().close();
-            while (!atoms.parts().idle()) gpu->memory().serve();
+            while (!atoms.parts().idle() || !atomData.table().idle()) gpu->memory().serve();
             runtime.removeDevice("gpu0");
             return state;
         };
 
         const auto cpu = runScenario({}, false);
-        const auto switchedAllGpu = runScenario({{"*", "*", "gpu0"}}, true);
-        const auto switchedLjGpu = runScenario({{"*", "*", "cpu0"}, {"lj", "*", "gpu0"}}, false);
+        const auto switchedAllGpu = runScenario([](Compute::Placement& p) { p.setDefaultDevice("gpu0"); }, true);
+        const auto switchedLjGpu = runScenario(
+            [](Compute::Placement& p) {
+                p.setDefaultDevice("cpu0");
+                for (size_t part = 0; part < Parts; ++part) p.setOpDevice("step", "lj", part, "gpu0");
+            },
+            false);
 
         REQUIRE(
             (cpu.size() == AtomCount * 2 && switchedAllGpu.size() == cpu.size() && switchedLjGpu.size() == cpu.size()));
@@ -460,9 +515,11 @@ TEST(ClassicMD_bspSinglePartAndLiveRebalance, Lattice::Fixture) {
             Machine::CpuDevice cpu{{}, Transfer::DomainId{1}, events, true};
             Tasks::Team team{cpu.pool(), 0, 64};
             ClassicMD::Atoms atoms({.parts = 2, .capacity = N});
-            Boundaries::Domain domain;
+            ClassicMD::AtomData atomData{cpu.memory()};
+            seedDefaultElement(atomData);
+            Boundaries::Domain domain{*Geometry::parseShape("cube(100)"), "cube(100)"};
             Boundaries::WallLaws laws{domain};
-            Integrators::Verlet integrator{ForceFields::Pairs::StableStep};
+            Integrators::Verlet integrator{ForceFields::LennardJones::StableStep};
             ForceFields::LennardJonesForce lj;
             Data::Publication particles{atoms.parts(),
                                         {atoms.parts().id<Pos>(), atoms.parts().id<ClassicMD::DataId>()}};
@@ -471,28 +528,28 @@ TEST(ClassicMD_bspSinglePartAndLiveRebalance, Lattice::Fixture) {
             Compute::Cpu::addDevice(runtime, "cpu0", cpu, team);
             Compute::Wgpu::addDevice(runtime, "gpu0", *gpu);
             registerAllKernels(runtime);
-            runtime.placement().ensureDefaultRule("cpu0");
+            runtime.placement().ensureDefaultDevice("cpu0");
 
-            ClassicMD::fillRegion(atoms, cpu.memory(), domain, N, 0.05f, 1.0f, 0.2f, 1, /*activeParts=*/1);
+            ClassicMD::fillRegion(atoms, cpu.memory(), domain, N, 0.5f, 1.0f, 2.0f, 1, /*activeParts=*/1);
             REQUIRE(atoms.rows(0) == N && atoms.rows(1) == 0);
             auto compiled = runtime.compile(
-                "step", makeStepFlow(integrator, laws, &lj, atoms.parts(), particles, /*autoRebalance=*/true));
+                "step", makeStepFn(integrator, laws, &lj, atoms.parts(), particles, &atomData, /*autoRebalance=*/true));
 
             if (!useRebalanceSequence) {
                 for (int s = 0; s < 30; ++s) compiled();
             } else {
                 for (int s = 0; s < 10; ++s) compiled();
-                (void)runtime.placement().replaceRules({{"*", "*", "gpu0"}});
+                (void)runtime.placement().setDefaultDevice("gpu0");
                 for (int s = 10; s < 18; ++s) compiled();
                 REQUIRE(atoms.rows(0) == N && atoms.rows(1) == 0, "uniform all-GPU stays on 1 active part");
 
-                (void)runtime.placement().replaceRules({{"*", "*", "gpu0"}, {"lj", "1", "cpu0"}});
+                (void)runtime.placement().setOpDevice("step", "lj", 1, "cpu0");
                 compiled();
                 REQUIRE(atoms.rows(0) == N / 2 && atoms.rows(1) == N / 2,
                         "rebalance splits atoms into 2 active parts for hybrid execution");
                 for (int s = 19; s < 24; ++s) compiled();
 
-                (void)runtime.placement().replaceRules({{"*", "*", "gpu0"}});
+                (void)runtime.placement().setDefaultDevice("gpu0");
                 compiled();
                 REQUIRE(atoms.rows(0) == N && atoms.rows(1) == 0,
                         "rebalance collapses atoms back to 1 part when placement is uniform");
@@ -512,8 +569,9 @@ TEST(ClassicMD_bspSinglePartAndLiveRebalance, Lattice::Fixture) {
             }
             compiled.close();
             particles.close();
+            atomData.table().close();
             atoms.parts().close();
-            while (!atoms.parts().idle()) gpu->memory().serve();
+            while (!atoms.parts().idle() || !atomData.table().idle()) gpu->memory().serve();
             runtime.removeDevice("gpu0");
             return state;
         };

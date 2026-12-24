@@ -1,12 +1,13 @@
 #pragma once
 
 #include <algorithm>
-#include <charconv>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <lattice-tools/Exception.hpp>
@@ -14,23 +15,6 @@
 namespace Compute {
 
 class Compiled;
-
-struct PlacementRule {
-    std::string stage;
-    std::string parts;
-    std::string device;
-    std::string program = "*";
-
-    bool operator==(const PlacementRule&) const = default;
-};
-
-struct PartRange {
-    bool all = false;
-    size_t begin = 0;
-    size_t end = 0;
-
-    bool matches(size_t part) const noexcept { return all || (part >= begin && part <= end); }
-};
 
 namespace detail {
 inline std::string_view trim(std::string_view s) noexcept {
@@ -40,157 +24,179 @@ inline std::string_view trim(std::string_view s) noexcept {
         s.remove_suffix(1);
     return s;
 }
-inline std::optional<size_t> parseUint(std::string_view s) noexcept {
-    s = trim(s);
-    size_t v = 0;
-    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
-    return (ec == std::errc{} && ptr == s.data() + s.size() && !s.empty()) ? std::optional(v) : std::nullopt;
-}
 } // namespace detail
 
-inline std::optional<PartRange> parsePartRange(std::string_view spec) noexcept {
-    spec = detail::trim(spec);
-    if (spec.empty()) return std::nullopt;
-    if (spec == "*") return PartRange{.all = true};
-    if (const auto dots = spec.find(".."); dots != std::string_view::npos) {
-        const auto a = detail::parseUint(spec.substr(0, dots));
-        const auto b = detail::parseUint(spec.substr(dots + 2));
-        if (!a || !b || *a > *b) return std::nullopt;
-        return PartRange{.begin = *a, .end = *b};
-    }
-    const auto single = detail::parseUint(spec);
-    return single ? std::optional(PartRange{.begin = *single, .end = *single}) : std::nullopt;
-}
+/// Размещение одной программы: базовое устройство, число активных частей и переопределения `(stage, part) → device`.
+struct ProgramPlacement {
+    std::string defaultDevice;
+    size_t parts = 0; // 0 = автоматически по графу размещения
+    std::map<std::pair<std::string, size_t>, std::string> opDevices;
 
-inline std::string resolvePlacement(std::span<const PlacementRule> rules, std::string_view stage, size_t part,
-                                    std::string_view fallback = "cpu0", std::string_view program = "*") {
-    std::string out{fallback};
-    for (const auto& r : rules) {
-        const auto prog = detail::trim(r.program);
-        const auto st = detail::trim(r.stage);
-        const auto dev = detail::trim(r.device);
-        if (st.empty() || dev.empty()) continue;
-        if (!prog.empty() && prog != "*" && prog != program) continue;
-        if (st != "*" && st != stage) continue;
-        const auto range = parsePartRange(r.parts);
-        if (range && range->matches(part)) out.assign(dev);
-    }
-    return out;
-}
+    bool operator==(const ProgramPlacement&) const = default;
+};
 
-inline std::vector<uint32_t> activeParts(std::span<const PlacementRule> rules, std::span<const std::string> stages,
-                                         size_t slots, std::string_view program = "*") {
-    if (slots == 0) return {};
-    std::vector<uint32_t> result{0u};
-    auto sig = [&](size_t part) {
-        std::vector<std::string> s;
-        s.reserve(stages.size());
-        for (const auto& st : stages) s.push_back(resolvePlacement(rules, st, part, "cpu0", program));
-        return s;
-    };
-    const auto base = sig(0);
-    for (size_t p = 1; p < slots; ++p)
-        if (sig(p) != base) result.push_back(uint32_t(p));
-    return result;
-}
-
-/// Однопоточная таблица правил размещения `(program, stage, parts, device)` у владельца `Compute::Runtime`.
-class PlacementTable final {
-    using Error = Lattice::Exception<PlacementTable>;
+/// Однопоточное размещение операций программ на устройствах у владельца `Compute::Runtime`.
+class Placement final {
+    using Error = Lattice::Exception<Placement>;
 
 public:
-    explicit PlacementTable(std::vector<std::string> allowed = {},
-                            std::vector<PlacementRule> initial = {{"*", "*", "cpu0"}})
+    explicit Placement(std::vector<std::string> allowed = {}, std::string defaultDevice = {})
         : allowed_(std::move(allowed)) {
-        replaceRules(std::move(initial));
+        if (!defaultDevice.empty()) setDefaultDevice(std::move(defaultDevice));
     }
 
     uint64_t stamp() const noexcept { return stamp_; }
-    size_t size() const noexcept { return rules_.size(); }
-    const std::vector<PlacementRule>& rules() const noexcept { return rules_; }
+    bool empty() const noexcept { return defaultDevice_.empty() && programs_.empty(); }
+    const std::string& defaultDevice() const noexcept { return defaultDevice_; }
+    const std::vector<std::string>& allowedDevices() const noexcept { return allowed_; }
 
     void setAllowedDevices(std::vector<std::string> allowed) { allowed_ = std::move(allowed); }
 
-    void ensureDefaultRule(std::string_view device) {
-        if (device.empty() || !rules_.empty()) return;
-        rules_.push_back({"*", "*", std::string(device), "*"});
+    void ensureDefaultDevice(std::string_view device) {
+        if (device.empty() || !defaultDevice_.empty()) return;
+        validateDevice(device);
+        defaultDevice_ = std::string(device);
         ++stamp_;
     }
 
-    bool replaceRules(std::vector<PlacementRule> next) {
-        normalizeAndValidate(next);
-        if (next == rules_) return false;
-        rules_ = std::move(next);
-        ++stamp_;
-        return true;
+    /// Устанавливает глобальное устройство по умолчанию и сбрасывает per-program привязки устройств
+    /// (сохраняя явное разбиение `parts` программ).
+    bool setDefaultDevice(std::string device) {
+        device = std::string(detail::trim(device));
+        validateDevice(device);
+        bool changed = (device != defaultDevice_);
+        defaultDevice_ = std::move(device);
+        for (auto it = programs_.begin(); it != programs_.end();) {
+            if (!it->second.defaultDevice.empty() || !it->second.opDevices.empty()) {
+                it->second.defaultDevice.clear();
+                it->second.opDevices.clear();
+                changed = true;
+            }
+            if (it->second.parts == 0)
+                it = programs_.erase(it);
+            else
+                ++it;
+        }
+        if (changed) ++stamp_;
+        return changed;
     }
 
-    bool replaceProgramRules(std::string_view program, std::vector<PlacementRule> next) {
+    size_t programParts(std::string_view program) const noexcept {
+        if (const auto it = programs_.find(std::string(program)); it != programs_.end()) return it->second.parts;
+        return 0;
+    }
+
+    bool setProgramParts(std::string_view program, size_t parts) {
         const std::string prog{detail::trim(program)};
         if (prog.empty()) throw Error("Placement program must not be empty");
-        for (auto& r : next) {
-            if (detail::trim(r.program).empty() || r.program == "*") r.program = prog;
+        auto& entry = programs_[prog];
+        bool changed = (entry.parts != parts);
+        entry.parts = parts;
+        if (parts > 0) {
+            for (auto it = entry.opDevices.begin(); it != entry.opDevices.end();) {
+                if (it->first.second >= parts) {
+                    it = entry.opDevices.erase(it);
+                    changed = true;
+                } else {
+                    ++it;
+                }
+            }
         }
-        normalizeAndValidate(next);
-        std::vector<PlacementRule> merged;
-        merged.reserve(rules_.size() + next.size());
-        for (const auto& r : rules_) {
-            if (r.program != prog) merged.push_back(r);
+        if (changed) ++stamp_;
+        return changed;
+    }
+
+    bool setOpDevice(std::string_view program, std::string_view stage, size_t part, std::string device,
+                     bool forceKeep = false) {
+        const std::string prog{detail::trim(program)};
+        const std::string st{detail::trim(stage)};
+        device = std::string(detail::trim(device));
+        if (prog.empty()) throw Error("Placement program must not be empty");
+        if (st.empty()) throw Error("Placement stage must not be empty");
+        validateDevice(device);
+        auto& entry = programs_[prog];
+        const std::string& base = !entry.defaultDevice.empty() ? entry.defaultDevice : defaultDevice_;
+        const auto key = std::pair{st, part};
+        if (!forceKeep && device == base) {
+            if (entry.opDevices.erase(key) == 0) return false;
+            ++stamp_;
+            return true;
         }
-        for (auto& r : next) merged.push_back(std::move(r));
-        if (merged == rules_) return false;
-        rules_ = std::move(merged);
+        auto& slot = entry.opDevices[key];
+        if (slot == device) return false;
+        slot = std::move(device);
         ++stamp_;
         return true;
     }
 
-    void resize(size_t n) {
-        if (n == rules_.size()) return;
-        const size_t prev = rules_.size();
-        rules_.resize(n);
-        for (size_t i = prev; i < n; ++i)
-            rules_[i] = {"*", "*", allowed_.empty() ? std::string("cpu0") : allowed_.front(), "*"};
-        ++stamp_;
+    std::optional<std::string> explicitOpDevice(std::string_view program, std::string_view stage, size_t part) const {
+        if (const auto it = programs_.find(std::string(program)); it != programs_.end()) {
+            if (const auto opIt = it->second.opDevices.find({std::string(stage), part});
+                opIt != it->second.opDevices.end())
+                return opIt->second;
+        }
+        return std::nullopt;
     }
-    void setStage(size_t row, const std::string& v) { setField(row, 0, v, &PlacementRule::stage); }
-    void setParts(size_t row, const std::string& v) { setField(row, 1, v, &PlacementRule::parts); }
-    void setDevice(size_t row, const std::string& v) { setField(row, 2, v, &PlacementRule::device); }
-    void setProgram(size_t row, const std::string& v) { setField(row, 3, v, &PlacementRule::program); }
+
+    bool setProgramAssignment(std::string_view program, std::string baseDevice,
+                              std::map<std::pair<std::string, size_t>, std::string> opDevices = {}, size_t parts = 0) {
+        const std::string prog{detail::trim(program)};
+        if (prog.empty()) throw Error("Placement program must not be empty");
+        baseDevice = std::string(detail::trim(baseDevice));
+        if (!baseDevice.empty()) validateDevice(baseDevice);
+        std::map<std::pair<std::string, size_t>, std::string> cleaned;
+        for (const auto& [key, dev] : opDevices) {
+            const std::string st{detail::trim(key.first)};
+            const std::string d{detail::trim(dev)};
+            if (st.empty()) throw Error("Placement stage must not be empty");
+            validateDevice(d);
+            if (d != baseDevice) cleaned.emplace(std::pair{st, key.second}, d);
+        }
+        ProgramPlacement next{.defaultDevice = std::move(baseDevice), .parts = parts, .opDevices = std::move(cleaned)};
+        auto& cur = programs_[prog];
+        if (cur == next) return false;
+        cur = std::move(next);
+        ++stamp_;
+        return true;
+    }
+
+    std::string resolve(std::string_view program, std::string_view stage, size_t part,
+                        std::string_view fallback = "cpu0") const {
+        if (const auto it = programs_.find(std::string(program)); it != programs_.end()) {
+            const auto& entry = it->second;
+            if (const auto opIt = entry.opDevices.find({std::string(stage), part}); opIt != entry.opDevices.end())
+                return opIt->second;
+            if (!entry.defaultDevice.empty()) return entry.defaultDevice;
+        }
+        if (!defaultDevice_.empty()) return defaultDevice_;
+        return std::string(fallback);
+    }
+
+    size_t activePartCount(std::string_view program, std::span<const std::string> stages, size_t totalSlots) const {
+        if (totalSlots <= 1) return totalSlots;
+        size_t needed = std::max<size_t>(1, std::min(programParts(program), totalSlots));
+        auto sig = [&](size_t part) {
+            std::vector<std::string> s;
+            s.reserve(stages.size());
+            for (const auto& st : stages) s.push_back(resolve(program, st, part, "cpu0"));
+            return s;
+        };
+        const auto base = sig(0);
+        for (size_t p = 1; p < totalSlots; ++p)
+            if (sig(p) != base) needed = std::max(needed, p + 1);
+        return needed;
+    }
 
 private:
-    void normalizeAndValidate(std::vector<PlacementRule>& next) const {
-        for (auto& r : next) {
-            r.stage = std::string(detail::trim(r.stage));
-            r.parts = std::string(detail::trim(r.parts));
-            r.device = std::string(detail::trim(r.device));
-            r.program = std::string(detail::trim(r.program));
-            if (r.program.empty()) r.program = "*";
-            validate(0, r.stage);
-            validate(1, r.parts);
-            validate(2, r.device);
-            validate(3, r.program);
-        }
-    }
-    void setField(size_t row, size_t col, std::string_view v, std::string PlacementRule::* field) {
-        const std::string t{detail::trim(v)};
-        if (row >= rules_.size()) throw Error("Row {} out of range [0, {})", row, rules_.size());
-        validate(col, t);
-        rules_[row].*field = t;
-        ++stamp_;
-    }
-    void validate(size_t col, std::string_view t) const {
-        if (col == 0 && t.empty()) throw Error("Placement stage must not be empty");
-        if (col == 1 && !parsePartRange(t)) throw Error("Invalid parts range '{}'", t);
-        if (col == 2) {
-            if (t.empty()) throw Error("Placement device must not be empty");
-            if (!allowed_.empty() && std::ranges::find(allowed_, t) == allowed_.end())
-                throw Error("Unknown device '{}'", t);
-        }
-        if (col == 3 && t.empty()) throw Error("Placement program must not be empty");
+    void validateDevice(std::string_view dev) const {
+        if (dev.empty()) throw Error("Placement device must not be empty");
+        if (!allowed_.empty() && std::ranges::find(allowed_, dev) == allowed_.end())
+            throw Error("Unknown device '{}'", dev);
     }
 
     std::vector<std::string> allowed_;
-    std::vector<PlacementRule> rules_;
+    std::string defaultDevice_;
+    std::map<std::string, ProgramPlacement> programs_;
     uint64_t stamp_ = 1;
 };
 
@@ -213,8 +219,8 @@ struct EdgeRow {
     int64_t from = -1, to = 0;
     std::string resource;
     int64_t part = 0;
+    std::string access;
     int64_t bytes = 0;
-    bool crossDomain = false;
     bool operator==(const EdgeRow&) const = default;
 };
 

@@ -2,6 +2,9 @@
 [Graphics.main]
 material = "plastic"                    # the material of objects that choose none
 
+[Graphics.main.front]
+position = [0.0, 0.0, 150.0]
+
 # The camera controller and its settings: FreeCamera, OrbitCamera, TrackballCamera, Camera2D.
 [Graphics.main.controller.TrackballCamera]
 rotationSpeed = 1.5                     # how fast the mouse turns the camera
@@ -19,7 +22,7 @@ color = "#8ca6bf"
 kind = "DataId"
 color = "table.Color"
 radius = "table.Radius"
-radiusScale = 0.056                     # Radius 2 → 0.11: half the Lennard-Jones well distance (σ 0.2)
+radiusScale = 0.56                      # Radius 2 → 1.12 Å: half the Lennard-Jones well distance (σ 2.0 Å)
 
 # The walls of the published boundaries, a surface and geometric frame built from the formula.
 [Graphics.main.Walls.vessel]

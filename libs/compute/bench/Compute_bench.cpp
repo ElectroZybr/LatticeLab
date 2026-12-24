@@ -292,11 +292,11 @@ struct ComputeVerletFixture : Lattice::Fixture {
 #endif
         correct.impl("wgpu", correctWgpu, &kCorrectShader);
 
-        Compute::Flow flow("step");
-        flow.add(predict);
-        flow.add(correct);
+        Compute::Function stepFn("step");
+        stepFn.add(predict);
+        stepFn.add(correct);
         Compute::CompileOptions opts{.defaultDevice = DeviceId, .defaultVariant = Variant};
-        step = rt.compile("bench.verlet", flow, opts, atoms, params);
+        step = rt.compile("bench.verlet", stepFn, opts, atoms, params);
         // Прогрев перед замером (особенно важно для резидентности данных на GPU).
         step();
     }

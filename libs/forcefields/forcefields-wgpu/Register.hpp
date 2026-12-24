@@ -7,7 +7,8 @@
 namespace ForceFields::Wgpu {
 
 inline void registerKernels(Compute::KernelRegistry& registry) {
-    registry.registerImpl<Pairs>("wgpu", pairs, &kPairsShader);
+    registry.registerImpl<MixLj>("wgpu", mixLj, &kMixLjShader);
+    registry.registerImpl<LennardJones>("wgpu", pairs, &kPairsShader);
 }
 
 } // namespace ForceFields::Wgpu
